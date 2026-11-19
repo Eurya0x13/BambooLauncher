@@ -8,6 +8,8 @@
 cargo run
 ```
 
+链接器使用 [mold](https://github.com/rui314/mold)（通过仓库内 `.cargo/config.toml` 配置：clang + `-fuse-ld=mold`，替代 rustc 默认的 lld）。Void Linux 安装：`sudo xbps-install -S mold`。
+
 ## Linux 依赖
 
 链接需要系统库的开发包（以 Void Linux 为例）：
