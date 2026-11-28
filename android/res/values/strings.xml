@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="startup_wordmark" translatable="false">Bamboo Launcher</string>
+    <string name="startup_copyright">Minecraft copyright belongs to Mojang Studios and Microsoft.</string>
+    <string name="startup_affiliation">Unofficial Minecraft launcher. Not approved by or associated with Mojang or Microsoft.</string>
+    <string name="startup_overall_progress">Overall progress</string>
+    <string name="startup_stage_progress">Current stage progress</string>
+    <string name="startup_stages_complete">%1$d / %2$d stages complete</string>
+    <string name="startup_stage_count">%1$d / %2$d</string>
+    <string name="startup_stage_percent">%1$d%%</string>
+    <string name="startup_preparing_window">Preparing the game window</string>
+    <string name="startup_starting_java">Starting Java</string>
+    <string name="startup_starting_minecraft">Starting Minecraft</string>
+    <string name="startup_constructing_mods">Constructing mods</string>
+    <string name="startup_applying_resources">Applying resources</string>
+    <string name="startup_waiting_for_frame">Waiting for the game frame</string>
+    <string name="startup_window_ready">Game frame ready</string>
+    <string name="game_debug_key" translatable="false">F3</string>
+    <string name="game_debug_hud">Minecraft debug screen (F3)</string>
+    <string name="game_fps_submit">Submit FPS</string>
+    <string name="game_fps_present">Display FPS</string>
+    <string name="game_frame_time_present">Display frame time</string>
+    <string name="game_frame_time_ms" translatable="false">%1$s ms</string>
+    <string name="game_fps_unavailable" translatable="false">—</string>
+    <string name="game_fps_estimated" translatable="false">≈%1$s</string>
+    <string name="game_move_forward">Move forward (W)</string>
+    <string name="game_move_left">Move left (A)</string>
+    <string name="game_move_back">Move backward (S)</string>
+    <string name="game_move_right">Move right (D)</string>
+</resources>

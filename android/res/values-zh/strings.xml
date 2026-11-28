@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="startup_copyright">Minecraft 版权归 Mojang Studios 和 Microsoft 所有。</string>
+    <string name="startup_affiliation">非官方 Minecraft 启动器。未经 Mojang 或 Microsoft 认可，与两者无关联。</string>
+    <string name="startup_overall_progress">总进度</string>
+    <string name="startup_stage_progress">当前阶段进度</string>
+    <string name="startup_stages_complete">%1$d / %2$d 阶段</string>
+    <string name="startup_stage_count">%1$d / %2$d</string>
+    <string name="startup_stage_percent">%1$d%%</string>
+    <string name="startup_preparing_window">正在准备游戏窗口</string>
+    <string name="startup_starting_java">正在启动 Java</string>
+    <string name="startup_starting_minecraft">正在启动 Minecraft</string>
+    <string name="startup_constructing_mods">正在构建模组</string>
+    <string name="startup_applying_resources">正在应用资源</string>
+    <string name="startup_waiting_for_frame">正在等待游戏画面</string>
+    <string name="startup_window_ready">游戏画面已就绪</string>
+    <string name="game_debug_hud">Minecraft 调试信息（F3）</string>
+    <string name="game_fps_submit">提交 FPS</string>
+    <string name="game_fps_present">上屏 FPS</string>
+    <string name="game_frame_time_present">上屏帧时间</string>
+    <string name="game_move_forward">向前移动（W）</string>
+    <string name="game_move_left">向左移动（A）</string>
+    <string name="game_move_back">向后移动（S）</string>
+    <string name="game_move_right">向右移动（D）</string>
+</resources>

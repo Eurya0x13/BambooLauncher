@@ -1,0 +1,388 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+project_dir="$(cd -- "$script_dir/../.." && pwd)"
+android_dir="$project_dir/android"
+game_dir="$android_dir/game"
+third_party="$android_dir/third_party"
+java_dir="$android_dir/java"
+host_dir="$game_dir/host"
+present_dir="$game_dir/present"
+frame_context_dir="$game_dir/probe/frame-context"
+tuner_dir="$game_dir/performance-tuner"
+output="$(mkdir -p -- "${1:-$project_dir/target/android-game-qa}" && cd -- "${1:-$project_dir/target/android-game-qa}" && pwd)"
+sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+ndk="${ANDROID_NDK_HOME:-$sdk/ndk/30.0.16138531}"
+tools="$sdk/build-tools/36.0.0"
+variant="${2:-surface}"
+launch_source="$game_dir/probe/launch.c"
+probe_flags=()
+probe_sources=()
+manifest_args=()
+render_libraries=()
+legacy_objects=()
+lwjgl_sources=()
+swappy_sources=()
+frame_schedule_sources=()
+performance_tuner_sources=()
+swappy=0
+swappy_implementation=bamboo
+hooked_mobilegl=0
+deadline_pacing=0
+draw_pacing=0
+frame_baseline="${BAMBOO_ANDROID_FRAME_BASELINE:-}"
+frame_timeline="${BAMBOO_ANDROID_FRAME_TIMELINE:-0}"
+launcher_filament=0
+performance_tuner="${BAMBOO_ANDROID_PERFORMANCE_TUNER:-0}"
+native_probe=0
+case "$variant" in
+    pacing)
+        native_probe=1
+        vanilla=0; apk_name=bamboo-pacing-probe.apk
+        probe_fps="${BAMBOO_PACING_PROBE_FPS:-30}"
+        case "$probe_fps" in
+            30) ;;
+            60|90|120) apk_name="bamboo-pacing-$probe_fps-probe.apk" ;;
+            *) echo "Choose 30, 60, 90, or 120 FPS for the pacing probe" >&2; exit 2 ;;
+        esac
+        probe_flags=(-DBAMBOO_PACING_PROBE_FPS="$probe_fps")
+        launch_source="$game_dir/probe/pacing_surface.c"; swappy=1; hooked_mobilegl=1
+        render_libraries=(-lEGL -lGLESv2)
+        ;;
+    frame-replay|ball-game)
+        native_probe=1
+        vanilla=0; apk_name=bamboo-frame-replay.apk
+        probe_flags=(-DBAMBOO_ANDROID_FRAME_REPLAY=1)
+        launch_source="$game_dir/probe/frame_replay.c"
+        render_libraries=(-lEGL -lGLESv2)
+        deadline_pacing=1; hooked_mobilegl=1
+        manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.ballreplay)
+        if [[ "$variant" == ball-game ]]; then
+            apk_name=bamboo-ball-game.apk
+            probe_flags+=(-DBAMBOO_ANDROID_BALL_GAME=1 -DBAMBOO_ANDROID_FILAMENT_PACING=1)
+            probe_sources=("$game_dir/probe/ball_scene.c" "$game_dir/probe/filament_pacing.c")
+            manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.ballgame)
+            if [[ "$frame_timeline" == 1 ]]; then
+                apk_name=bamboo-ball-game-timeline.apk
+                manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.ballgame.traceqa)
+            fi
+        fi
+        ;;
+    surface) vanilla=0; apk_name=bamboo-native-probe.apk ;;
+    sdl3)
+        native_probe=1
+        vanilla=0; apk_name=bamboo-sdl3-probe.apk
+        hooked_mobilegl=1
+        launch_source="$project_dir/test/android/native/c/sdl3_surface_probe.c"
+        render_libraries=(-lEGL -lGLESv2)
+        manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.sdlprobe)
+        ;;
+    vanilla) vanilla=1; apk_name=bamboo-vanilla-1.21.4-qa.apk ;;
+    launcher)
+        vanilla=1; launch_source="$host_dir/launch.c"
+        render_libraries=(-lEGL -lGLESv2)
+        launcher_filament="${BAMBOO_ANDROID_FILAMENT_PACING:-0}"
+        if [[ "${BAMBOO_ANDROID_SWAPPY:-}" == 1 ]]; then
+            swappy=1
+        fi
+        ;;
+    *) printf 'Usage: %s [output-directory] [surface|sdl3|pacing|frame-replay|ball-game|vanilla|launcher] [native-output]\n' "$0" >&2; exit 2 ;;
+esac
+if [[ "$frame_timeline" != 0 && "$frame_timeline" != 1 ]]; then
+    printf 'BAMBOO_ANDROID_FRAME_TIMELINE must be 0 or 1\n' >&2
+    exit 2
+fi
+if [[ "$launcher_filament" != 0 && "$launcher_filament" != 1 ]]; then
+    printf 'BAMBOO_ANDROID_FILAMENT_PACING must be 0 or 1\n' >&2
+    exit 2
+fi
+if [[ "$frame_timeline" == 1 && -z "$frame_baseline" && "$launcher_filament" != 1 && "$variant" != ball-game ]]; then
+    printf 'Frame timeline requires an explicit Android frame baseline, a Filament launcher QA build or the ball game\n' >&2
+    exit 2
+fi
+case "$performance_tuner" in
+    0) ;;
+    1)
+        if [[ "$variant" != launcher ]]; then
+            printf 'Performance Tuner requires the launcher variant\n' >&2
+            exit 2
+        fi
+        ;;
+    *) printf 'BAMBOO_ANDROID_PERFORMANCE_TUNER must be 0 or 1\n' >&2; exit 2 ;;
+esac
+if [[ -n "$frame_baseline" ]]; then
+    if [[ "$variant" != launcher && "$variant" != pacing ]]; then
+        printf 'BAMBOO_ANDROID_FRAME_BASELINE requires the launcher variant\n' >&2
+        exit 2
+    fi
+    hooked_mobilegl=1
+    case "$frame_baseline" in
+        system-egl) swappy=0 ;;
+        swappy-upstream) swappy=1; swappy_implementation=upstream ;;
+        swappy-bamboo) swappy=1; swappy_implementation=bamboo ;;
+        *) printf 'Unknown Android frame baseline: %s\n' "$frame_baseline" >&2; exit 2 ;;
+    esac
+elif [[ "$variant" == launcher ]]; then
+    if [[ "$swappy" != 1 ]]; then
+        deadline_pacing=1
+        if [[ "${BAMBOO_ANDROID_SWAPPY:-1}" == 1 && "$launcher_filament" == 0 ]]; then
+            swappy=1
+        fi
+    fi
+    hooked_mobilegl=1
+elif [[ "$swappy" == 1 ]]; then
+    hooked_mobilegl=1
+fi
+if [[ "$launcher_filament" == 1 ]]; then
+    if [[ "$deadline_pacing" != 1 ]]; then
+        printf 'Filament launcher QA requires Bamboo deadline pacing. Omit Swappy and alternate baseline flags.\n' >&2
+        exit 2
+    fi
+    probe_flags+=(-DBAMBOO_ANDROID_FILAMENT_PACING=1)
+    probe_sources+=("$game_dir/probe/filament_pacing.c")
+fi
+if [[ "$deadline_pacing" == 1 || "$frame_timeline" == 1 ]]; then
+    frame_schedule_sources=("$present_dir/frame_schedule.c" "$present_dir/display_timeline.c")
+fi
+if [[ "$variant" == launcher && "$deadline_pacing" == 1 && "$launcher_filament" == 0 ]]; then
+    draw_pacing=1
+fi
+if [[ "$draw_pacing" == 1 || ( "$variant" == ball-game && "$frame_timeline" == 1 ) ]]; then
+    frame_schedule_sources+=("$present_dir/draw_pacing.c")
+fi
+if [[ "$variant" == frame-replay || "$variant" == ball-game ]]; then
+    frame_schedule_sources+=("$game_dir/probe/replay_begin_frame.c")
+fi
+verify() {
+    printf '%s  %s\n' "$2" "$1" | sha256sum --check --status
+}
+
+fetch() {
+    local url="$1" file="$2" digest="$3"
+    if ! verify "$file" "$digest" 2>/dev/null; then
+        curl -fsSL --retry 2 --connect-timeout 15 --max-time 180 "$url" -o "$file.part"
+        verify "$file.part" "$digest"
+        mv -- "$file.part" "$file"
+    fi
+}
+
+mkdir -p "$output/lwjgl" "$output/classes"
+if [[ "$native_probe" == 0 ]]; then
+    fetch https://github.com/AngelAuraMC/Amethyst-Android/releases/download/1.1.7/Amethyst.apk \
+        "$output/Amethyst-1.1.7.apk" 6b5579e93f50a62f4d96279683bb447325e5a4de9015deae787eee56c248211f
+fi
+fetch https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4 \
+    "$output/glfw-3.4.tar.gz" c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01
+
+staging="$(mktemp -d "$output/build.XXXXXX")"
+trap 'rm -rf -- "$staging"' EXIT
+mkdir -p "$staging/lib/arm64-v8a"
+native="$staging/lib/arm64-v8a"
+bindings=()
+if [[ "$variant" == launcher ]]; then
+    lwjgl_343="$output/lwjgl3-343"
+    bash "$script_dir/lwjgl3/build-native.sh" "$lwjgl_343" "$ndk" "$lwjgl_343/native"
+    bindings=(--lwjgl-343 "$lwjgl_343/native")
+    cp -r -- "$lwjgl_343/native/lwjgl3-notices" "$native/"
+fi
+if [[ "$native_probe" == 0 ]]; then
+    legacy_lwjgl_name=$(python3 "$script_dir/prepare-lwjgl-natives.py" "$variant" \
+        "$output/Amethyst-1.1.7.apk" "$third_party/lwjgl/arm64-v8a" "$native" \
+        "$staging/lwjgl-natives.inc" "${bindings[@]}")
+    lwjgl_sources=("$host_dir/lwjgl_native.c")
+fi
+glue="$ndk/sources/android/native_app_glue"
+tar -xf "$output/glfw-3.4.tar.gz" -C "$staging"
+glfw="$staging/glfw-3.4"
+GIT_CEILING_DIRECTORIES="$staging" git -C "$glfw" apply "$third_party/glfw/glfw-android.patch"
+glfw_sources=(context init input monitor platform vulkan window egl_context osmesa_context
+    null_init null_monitor null_window null_joystick posix_time posix_module posix_thread)
+glfw_sources=("${glfw_sources[@]/#/$glfw/src/}")
+glfw_sources=("${glfw_sources[@]/%/.c}")
+
+if [[ "$variant" == launcher || "$variant" == sdl3 ]]; then
+    probe_flags+=(-DBAMBOO_ANDROID_SDL3=1)
+    sdl="$output/sdl3"
+    bash "$script_dir/sdl3/build.sh" "$sdl" "$ndk" "$glfw/include"
+    # Export SDL's C API for lwjgl-sdl without running SDLActivity's Java bootstrap.
+    render_libraries+=(-I "$sdl/include" "-Wl,--version-script=$script_dir/sdl3/exports.map"
+        -Wl,--whole-archive "$sdl/libSDL3.a" -Wl,--no-whole-archive)
+    install -Dm 644 "$sdl/LICENSE.txt" "$native/sdl3-notices/LICENSE.txt"
+fi
+
+if [[ "$swappy" == 1 ]]; then
+    agdk="$output/swappy"
+    bash "$script_dir/swappy/build-swappy.sh" "$agdk" "$sdk" "$ndk" "$native" \
+        "" "$swappy_implementation" "$staging/swappy-notices"
+    swappy_sources=("$game_dir/swappy/presentation.c")
+    render_libraries+=(-I "$agdk/include" -L "$native" -lswappy)
+fi
+if [[ "$performance_tuner" == 1 ]]; then
+    tuner_cache="$output/performance-tuner"
+    bash "$script_dir/performance-tuner/prepare.sh" "$tuner_cache" "$native" "$staging/performance-tuner"
+    performance_tuner_sources=("$tuner_dir/performance_tuner.c")
+    render_libraries=(-I "$tuner_cache/include" "${render_libraries[@]}" -L "$native" -ltuningfork)
+fi
+
+clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+legacy_gl=0
+if [[ "$variant" == launcher ]]; then
+    legacy_gl=1
+    legacy_objects=("$staging/legacy-gl.o")
+    zig build-obj "$game_dir/lwjgl2/compat/compat.zig" -lc -O ReleaseFast -fPIC \
+        -target aarch64-linux-android "-femit-bin=${legacy_objects[0]}"
+fi
+"$clang" \
+    -std=c11 -D_GNU_SOURCE '-D_GLFW_GLESV2_LIBRARY="libGLESv2.so"' \
+    -DBAMBOO_VANILLA_QA="$vanilla" -DBAMBOO_ANDROID_LEGACY_GL="$legacy_gl" "${probe_flags[@]}" \
+    -DBAMBOO_ANDROID_SWAPPY="$swappy" \
+    -DBAMBOO_ANDROID_DEADLINE_PACING="$deadline_pacing" \
+    -DBAMBOO_ANDROID_DRAW_PACING="$draw_pacing" \
+    -DBAMBOO_ANDROID_FRAME_TIMELINE="$frame_timeline" \
+    -DBAMBOO_ANDROID_PERFORMANCE_TUNER="$performance_tuner" \
+    "-DBAMBOO_ANDROID_FRAME_BASELINE=\"$frame_baseline\"" \
+    '-D_GLFW_OPENGL_LIBRARY="libMobileGL.so"' -O2 -Wall -Wextra -Wno-unused-parameter \
+    "-ffile-prefix-map=$glfw=glfw-3.4" \
+    -fPIC -shared -I "$glue" -I "$glfw/src" -I "$glfw/include" \
+    -I "$staging" -I "$host_dir" -I "$present_dir" -I "$frame_context_dir" -I "$tuner_dir" \
+    "$host_dir/activity.c" "$host_dir/display.c" "$host_dir/jvm.c" "$host_dir/window.c" \
+    "$host_dir/startup.c" "$launch_source" "${probe_sources[@]}" \
+    "${lwjgl_sources[@]}" \
+    "$present_dir/controller.c" "$present_dir/presenter.c" "$present_dir/present_timing.c" "$present_dir/frame_rates.c" "${frame_schedule_sources[@]}" \
+    "$frame_context_dir/frame_timeline.c" "$host_dir/touch.c" "$host_dir/event_wait.c" \
+    "$glue/android_native_app_glue.c" \
+    "${swappy_sources[@]}" "${performance_tuner_sources[@]}" \
+    "${glfw_sources[@]}" -Wl,--no-undefined,-soname,libbamboo_game.so -landroid -llog -ldl -lm -lEGL \
+    "${legacy_objects[@]}" "${render_libraries[@]}" -o "$native/libbamboo_game.so"
+if [[ "$variant" == surface ]]; then
+    fetch https://repo.maven.apache.org/maven2/org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1.jar \
+        "$output/lwjgl/lwjgl-3.4.1.jar" 9b1c3a3a078c2377219ecb8a2662730b3dece07c10592cf1d12f957286037b69
+    fetch https://repo.maven.apache.org/maven2/org/lwjgl/lwjgl-glfw/3.4.1/lwjgl-glfw-3.4.1.jar \
+        "$output/lwjgl/lwjgl-glfw-3.4.1.jar" c2d93964f0a8b2a846708c7fb1b0a095e7d79dce8ea4c543969ffef508027190
+    classpath="$output/lwjgl/lwjgl-3.4.1.jar:$output/lwjgl/lwjgl-glfw-3.4.1.jar"
+    javac --release 17 -cp "$classpath" -d "$output/classes" "$project_dir/test/android/java/SurfaceProbe.java"
+    jar --create --file "$output/probe.jar" -C "$output/classes" .
+fi
+
+mg="$output/mobilegl-qa"
+mkdir -p "$mg"
+mg="$(cd -- "$mg" && pwd -P)"
+if [[ "$hooked_mobilegl" == 1 ]]; then
+    bash "$script_dir/mobilegl/build-mobilegl.sh" "$mg" "$ndk" "$native"
+else
+    release=v26.11-alpha.1
+    apk="$mg/MobileGL-plugin-$release.apk"
+    source="$mg/MobileGL-$release.tar.gz"
+    # The release asset matches run 44864389283's release artifact by SHA-256.
+    fetch "https://github.com/MobileGL-Dev/MobileGL/releases/download/$release/MobileGL-plugin-$release.apk" \
+        "$apk" 9ac56df165fd651c84a393744b7f744e5444c95440f6055538eb82e024b892cc
+    fetch "https://codeload.github.com/MobileGL-Dev/MobileGL/tar.gz/refs/tags/$release" \
+        "$source" 02337a30681f398beaca76970c341bb0cd9f31a6cb0a763f8b1f9463e8e51da7
+    for library in MobileGL MobileGLServer; do
+        unzip -p "$apk" "lib/arm64-v8a/lib$library.so" > "$native/lib$library.so"
+    done
+    mkdir -p "$mg/notices"
+    for notice in LICENSE COPYING COPYING.LESSER README.md; do
+        tar -xOf "$source" "MobileGL-${release#v}/$notice" > "$mg/notices/$notice"
+    done
+    printf '%s\n' \
+        https://github.com/MobileGL-Dev/MobileGL/commit/9df3600f878b2059012b4057bcb560daba816f06 \
+        https://github.com/MobileGL-Dev/MobileGL/actions/runs/44864389283/artifacts/14693160770 \
+        "https://github.com/MobileGL-Dev/MobileGL/releases/tag/$release" > "$mg/notices/SOURCE.txt"
+fi
+
+if [[ "$variant" == launcher ]]; then
+    lwjgl2="$output/lwjgl2"
+    mkdir -p "$lwjgl2"
+    fetch https://codeload.github.com/LWJGL/lwjgl/tar.gz/e4b098c5e20b9f4465e3a5efc34cc40684df259d \
+        "$lwjgl2/upstream.tar.gz" 96d10e45502e54357b12b1f604c6345c67fb24680442fa6e22a469467d3d7eb2
+    stock="$lwjgl2/lwjgl-2.9.4-nightly-20150209.jar"
+    fetch https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar \
+        "$stock" 833e721817f70d1445eec13d8ce5a86e12af70efac5014356302e2bbc68b3fe2
+    bash "$script_dir/lwjgl2/build-native.sh" "$lwjgl2/upstream.tar.gz" "$stock" "$glfw/include" \
+        "$clang" "$native" "$legacy_lwjgl_name"
+    install -m 644 "$native/LWJGL2-LICENSE.txt" "$lwjgl2/LWJGL2-LICENSE.txt"
+    oshi="$output/oshi-core-6.6.5.jar"
+    asm="$output/asm-9.6.jar"
+    fetch https://libraries.minecraft.net/com/github/oshi/oshi-core/6.6.5/oshi-core-6.6.5.jar \
+        "$oshi" ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288
+    fetch https://libraries.minecraft.net/org/ow2/asm/asm/9.6/asm-9.6.jar \
+        "$asm" 3c6fac2424db3d4a853b669f4e3d1d9c3c552235e19a319673f887083c2303a1
+    mkdir -p "$staging/oshi/META-INF" "$staging/hardware-tools"
+    javac --release 8 -cp "$oshi" -d "$staging/oshi" "$java_dir/dev/bamboo/game/AndroidHardware.java"
+    javac --release 17 -cp "$asm" -d "$staging/hardware-tools" "$java_dir/tools/PatchOshi.java"
+    java -cp "$asm:$staging/hardware-tools" PatchOshi "$oshi" "$staging/oshi"
+    install -m 644 "$third_party/oshi/OSHI-LICENSE" "$staging/oshi/META-INF/OSHI-LICENSE"
+    jar --create --file "$staging/oshi-android.jar" -C "$staging/oshi" .
+    mv -- "$staging/oshi-android.jar" "$output/oshi-android.jar"
+    install -D -m 644 -t "${3:?pass the launcher native output directory}" "$native"/*.so
+    install -D -m 644 -t "$3/lwjgl3-notices" "$native/lwjgl3-notices/"*
+    install -D -m 644 -t "$3/sdl3-notices" "$native/sdl3-notices/"*
+    if [[ "$swappy" == 1 ]]; then
+        install -D -m 644 -t "$3/swappy-notices" "$staging/swappy-notices"/*
+    fi
+    if [[ "$launcher_filament" == 1 ]]; then
+        install -D -m 644 "$third_party/filament/FILAMENT-LICENSE" "$3/filament-notices/LICENSE"
+        install -D -m 644 "$third_party/filament/FILAMENT-NOTICE" "$3/filament-notices/NOTICE"
+    fi
+    if [[ "$performance_tuner" == 1 ]]; then
+        cp -R -- "$staging/performance-tuner" "$3/"
+    fi
+    exit 0
+fi
+
+android_jar="$sdk/platforms/android-34/android.jar"
+mkdir -p "$staging/classes"
+manifest="$game_dir/probe/AndroidManifest.xml"
+filament_notices=()
+if [[ "$variant" == ball-game ]]; then
+    sed 's/android:label="Bamboo Game Runtime"/android:label="Bamboo 3D Ball"/' "$manifest" > "$staging/AndroidManifest.xml"
+    manifest="$staging/AndroidManifest.xml"
+    filament_notices=("$third_party/filament/FILAMENT-LICENSE" "$third_party/filament/FILAMENT-NOTICE")
+fi
+"$tools/aapt2" compile --dir "$android_dir/res" -o "$staging/resources.zip"
+"$tools/aapt2" link -I "$android_jar" --manifest "$manifest" "${manifest_args[@]}" \
+    --custom-package com.eurya0x13.bamboo.launcher --java "$staging/generated" \
+    "$staging/resources.zip" -o "$staging/unsigned.apk"
+javac --release 8 -cp "$android_jar" -d "$staging/classes" \
+    "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
+    "$java_dir/dev/bamboo/game/GameActivity.java" "$java_dir/dev/bamboo/game/StartupPanel.java" \
+    "$java_dir/dev/bamboo/game/MovementPad.java" "$java_dir/dev/bamboo/game/FrameRateHud.java"
+mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
+"$tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
+python3 - "$staging" "$mg/notices" "${filament_notices[@]}" <<'PY'
+from pathlib import Path
+import sys
+from zipfile import ZIP_STORED, ZipFile
+
+staging, notices, *filament_notices = map(Path, sys.argv[1:])
+with ZipFile(staging / "unsigned.apk", "a", ZIP_STORED) as apk:
+    apk.write(staging / "classes.dex", "classes.dex")
+    for library in (staging / "lib/arm64-v8a").glob("*.so"):
+        apk.write(library, library.relative_to(staging))
+    swappy = staging / "swappy-notices"
+    if swappy.is_dir():
+        for notice in swappy.iterdir():
+            apk.write(notice, "assets/licenses/swappy/" + notice.name)
+    sdl_license = staging / "lib/arm64-v8a/sdl3-notices/LICENSE.txt"
+    if sdl_license.is_file():
+        apk.write(sdl_license, "assets/licenses/sdl3/LICENSE.txt")
+    for notice in sorted(notices.iterdir()):
+        if notice.is_file():
+            apk.write(notice, "assets/licenses/mobilegl/" + notice.name)
+    for notice in filament_notices:
+        apk.write(notice, "assets/licenses/filament/" + notice.name.removeprefix("FILAMENT-"))
+PY
+
+key="$output/probe.jks"
+if [[ ! -f "$key" ]]; then
+    keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias bamboo-probe \
+        -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Bamboo Game Validation'
+fi
+"$tools/zipalign" -P 16 -f 4 "$staging/unsigned.apk" "$staging/aligned.apk"
+"$tools/apksigner" sign --v4-signing-enabled false --ks "$key" --ks-pass pass:android \
+    --out "$staging/probe.apk" "$staging/aligned.apk"
+"$tools/apksigner" verify "$staging/probe.apk"
+mv -- "$staging/probe.apk" "$output/$apk_name"
+printf '%s\n' "$output/$apk_name"

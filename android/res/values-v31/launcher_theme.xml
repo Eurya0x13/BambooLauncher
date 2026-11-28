@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="BambooLauncherTheme" parent="BambooLauncherBaseTheme">
+        <item name="android:windowSplashScreenBackground">@color/launcher_starting_background</item>
+        <!-- The launcher cover owns the bamboo mark after the native window is created. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

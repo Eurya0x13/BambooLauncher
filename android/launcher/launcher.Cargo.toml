@@ -1,0 +1,32 @@
+[package]
+name = "bamboo-launcher-android"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "bamboo_launcher"
+path = "@PROJECT_ROOT@/android/launcher/android_main.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
+anyhow = "1"
+bamboo-core = { path = "@PROJECT_ROOT@/core" }
+bamboo-ui = { package = "bamboo-launcher", path = "@PROJECT_ROOT@/ui" }
+gpui-kit = "=0.10.0"
+gpui-mobile = { package = "gpui-pre-mobile", path = "../gpui-mobile", default-features = false }
+jni = "0.22"
+log = "0.4"
+
+[patch.crates-io]
+cosmic-text = { path = "@PROJECT_ROOT@/vendor/cosmic-text" }
+
+[profile.dev.package.gpui-pre]
+opt-level = 1
+
+[profile.dev.package.cosmic-text]
+opt-level = 2
+
+[workspace]
+resolver = "3"

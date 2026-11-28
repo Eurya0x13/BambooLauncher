@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/launcher_starting_background" />
+    <item android:drawable="@drawable/startup_ink_bamboo"
+        android:width="64dp" android:height="64dp" android:gravity="center" />
+</layer-list>

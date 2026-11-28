@@ -1,0 +1,501 @@
+package dev.bamboo.game;
+
+import android.app.NativeActivity;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Display;
+import android.view.Gravity;
+import android.view.SurfaceHolder;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+import android.widget.Button;
+import android.widget.PopupWindow;
+
+import com.eurya0x13.bamboo.launcher.R;
+
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.Arrays;
+
+public final class GameActivity extends NativeActivity implements DisplayManager.DisplayListener {
+    public static final String LAUNCH_REQUEST = "dev.bamboo.game.LAUNCH_REQUEST";
+    public static final String STARTUP_READY_FILE = "dev.bamboo.game.STARTUP_READY_FILE";
+    public static final String STARTUP_LANGUAGE = "dev.bamboo.game.STARTUP_LANGUAGE";
+    public static final String STARTUP_COLORS = "dev.bamboo.game.STARTUP_COLORS";
+    public static final String STARTUP_PADDING = "dev.bamboo.game.STARTUP_PADDING";
+    public static final String STARTUP_TRACK_HEIGHT = "dev.bamboo.game.STARTUP_TRACK_HEIGHT";
+    private static final long STARTUP_POLL_MS = 80;
+    private static final long MOVEMENT_PAD_POLL_MS = 100;
+    private static final long FRAME_RATE_POLL_MS = 1000;
+    private static final int[] NO_DISPLAY_MODES = new int[0];
+
+    static {
+        System.loadLibrary("bamboo_game");
+    }
+
+    private static native void requestDebugHud();
+    private static native void nativeGameBack();
+    private static native boolean nativeMovementAvailable();
+    private static native void nativeMovementKey(int key, boolean pressed);
+    private static native void nativeShowFrameRates(boolean visible);
+    private static native long nativeFrameRates();
+    private static native void nativeSurfacePaused();
+    private static native void nativeBeginStartup();
+    private static native int[] nativeStartupSnapshot();
+    private static native boolean nativeCompleteStartup(int stage);
+    private static native void nativeDisplayModes(
+            int displayId, int rotation, int refreshMilliHz, int[] modes, int activeModeId);
+
+    private PopupWindow debugButton;
+    private MovementPad movementPad;
+    private FrameRateHud frameRateHud;
+    private Runnable removeBackCallback;
+    private StartupPanel startupPanel;
+    private boolean resumed, surfaceLive, startupFinished;
+    private View fadingPanel;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pollStartup = this::refreshStartup;
+    private final Runnable pollMovementPad = this::refreshMovementPad;
+    private final Runnable pollFrameRates = this::refreshFrameRates;
+    private DisplayManager displayManager;
+    private int publishedDisplayId = Display.INVALID_DISPLAY;
+    private int publishedRotation;
+    private int publishedRefreshMilliHz;
+    private int publishedActiveModeId;
+    private int[] publishedModes = NO_DISPLAY_MODES;
+
+    public String bambooLaunchFile() {
+        return getIntent().getStringExtra(LAUNCH_REQUEST);
+    }
+
+    public void bambooFinishGame(int result) {
+        runOnUiThread(() -> {
+            startupFinished = true;
+            clearOverlays();
+            setResult(result == 0 ? RESULT_OK : RESULT_FIRST_USER);
+            finish();
+        });
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        if (getIntent().hasExtra(LAUNCH_REQUEST)) nativeBeginStartup();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SPLIT_TOUCH);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams attributes = getWindow().getAttributes();
+            attributes.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(attributes);
+        }
+        super.onCreate(state);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+            OnBackInvokedCallback callback = GameActivity::nativeGameBack;
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            removeBackCallback = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+        }
+        hideSystemBars();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        nativeGameBack();
+    }
+
+    @Override public void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        displayManager = getSystemService(DisplayManager.class);
+        if (displayManager != null) {
+            displayManager.registerDisplayListener(this, null);
+        }
+        publishDisplayModes();
+    }
+
+    @Override public void onDetachedFromWindow() {
+        clearOverlays();
+        stopObservingDisplay();
+        super.onDetachedFromWindow();
+    }
+
+    @Override protected void onDestroy() {
+        clearOverlays();
+        stopObservingDisplay();
+        if (removeBackCallback != null) removeBackCallback.run();
+        super.onDestroy();
+    }
+
+    @Override protected void onResume() {
+        publishDisplayModes();
+        super.onResume();
+        resumed = true;
+        refreshStartup();
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        publishDisplayModes();
+        super.surfaceCreated(holder);
+        surfaceLive = true;
+        refreshStartup();
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceLive = false;
+        stopMovementPad();
+        stopFrameRates();
+        cancelFade();
+        super.surfaceDestroyed(holder);
+    }
+
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        publishDisplayModes();
+        super.surfaceChanged(holder, format, width, height);
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        publishDisplayModes();
+        super.onConfigurationChanged(configuration);
+        dismissStartup();
+        stopMovementPad();
+        stopFrameRates();
+        refreshStartup();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) {
+            publishDisplayModes();
+            hideSystemBars();
+            refreshStartup();
+        } else {
+            uiHandler.removeCallbacks(pollStartup);
+            cancelFade();
+            stopMovementPad();
+            stopFrameRates();
+        }
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        clearOverlays();
+        nativeSurfacePaused();
+        super.onPause();
+    }
+
+    @Override public void onDisplayAdded(int displayId) {
+        onDisplayChanged(displayId);
+    }
+
+    @Override public void onDisplayRemoved(int displayId) {
+        onDisplayChanged(displayId);
+    }
+
+    @Override public void onDisplayChanged(int displayId) {
+        if (displayManager != null) {
+            publishDisplayModes();
+        }
+    }
+
+    private void stopObservingDisplay() {
+        if (displayManager != null) {
+            displayManager.unregisterDisplayListener(this);
+            displayManager = null;
+        }
+        publishDisplayModes(Display.INVALID_DISPLAY, 0, 0, NO_DISPLAY_MODES, 0);
+    }
+
+    @SuppressWarnings("deprecation")
+    private Display gameDisplay() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                return getDisplay();
+            } catch (UnsupportedOperationException unavailable) {
+                return null;
+            }
+        }
+        return getWindowManager().getDefaultDisplay();
+    }
+
+    private static void packMode(int[] modes, int offset, Display.Mode mode) {
+        modes[offset] = mode.getModeId();
+        modes[offset + 1] = mode.getPhysicalWidth();
+        modes[offset + 2] = mode.getPhysicalHeight();
+        modes[offset + 3] = Math.round(mode.getRefreshRate() * 1000f);
+    }
+
+    private void publishDisplayModes() {
+        Display display = gameDisplay();
+        Display.Mode active = display != null && display.isValid() ? display.getMode() : null;
+        if (active == null) {
+            publishDisplayModes(Display.INVALID_DISPLAY, 0, 0, NO_DISPLAY_MODES, 0);
+            return;
+        }
+        Display.Mode[] supported = display.getSupportedModes();
+        int[] modes = new int[4 * (supported.length + 1)];
+        // Preserve the active mode even if it is missing from the supported list.
+        packMode(modes, 0, active);
+        int count = 4;
+        for (Display.Mode mode : supported) {
+            if (mode.getModeId() != active.getModeId()) {
+                packMode(modes, count, mode);
+                count += 4;
+            }
+        }
+        int[] packed = count == modes.length ? modes : Arrays.copyOf(modes, count);
+        // Android may apply a different cadence to this Activity than the physical mode.
+        publishDisplayModes(display.getDisplayId(), display.getRotation(),
+                Math.round(display.getRefreshRate() * 1000f), packed, active.getModeId());
+    }
+
+    private void publishDisplayModes(
+            int displayId, int rotation, int refreshMilliHz, int[] modes, int activeModeId) {
+        if (displayId == publishedDisplayId && rotation == publishedRotation &&
+                refreshMilliHz == publishedRefreshMilliHz && activeModeId == publishedActiveModeId &&
+                Arrays.equals(publishedModes, modes)) {
+            return;
+        }
+        nativeDisplayModes(displayId, rotation, refreshMilliHz, modes, activeModeId);
+        publishedDisplayId = displayId;
+        publishedRotation = rotation;
+        publishedRefreshMilliHz = refreshMilliHz;
+        publishedActiveModeId = activeModeId;
+        publishedModes = modes;
+    }
+
+    private void refreshStartup() {
+        uiHandler.removeCallbacks(pollStartup);
+        View decor = getWindow().getDecorView();
+        if (!resumed || !hasWindowFocus() || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) return;
+        if (startupFinished || !getIntent().hasExtra(LAUNCH_REQUEST)) {
+            showDebugButton();
+            refreshMovementPad();
+            if (frameRateHud == null) refreshFrameRates();
+            return;
+        }
+        int[] snapshot = nativeStartupSnapshot();
+        if (snapshot == null) {
+            uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
+            return;
+        }
+        int stage = snapshot[0];
+        if (stage == 0) {
+            finishStartup();
+            return;
+        }
+        if ((stage == StartupPanel.SPLASH || stage == StartupPanel.READY) && surfaceLive) {
+            if (stage == StartupPanel.SPLASH || startupPanel == null) {
+                confirmGameFrame(null, stage);
+            } else if (fadingPanel == null) {
+                StartupPanel panel = startupPanel;
+                panel.update(stage, 100, 100, snapshot[3], snapshot[4]);
+                fadingPanel = panel;
+                panel.animate().alpha(0f).setDuration(180).withEndAction(() -> confirmGameFrame(panel, stage));
+            }
+            return;
+        }
+        if (startupPanel == null) showStartup(decor);
+        if (stage == StartupPanel.SPLASH || stage == StartupPanel.READY) {
+            startupPanel.awaitSurface();
+        } else {
+            startupPanel.update(stage, snapshot[1], snapshot[2], snapshot[3], snapshot[4]);
+        }
+        uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
+    }
+
+    private void showStartup(View decor) {
+        StartupPanel panel = new StartupPanel(this, getIntent());
+        // The game keeps keyboard focus while the startup window absorbs pointer input.
+        panel.setClickable(true);
+        WindowManager.LayoutParams window = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        window.token = decor.getWindowToken();
+        window.gravity = Gravity.FILL;
+        window.setTitle("Bamboo Startup");
+        // Sub-windows have their own cutout policy and insets.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            window.setFitInsetsTypes(0);
+        } else {
+            window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        getWindowManager().addView(panel, window);
+        startupPanel = panel;
+    }
+
+    private void cancelFade() {
+        View panel = fadingPanel;
+        fadingPanel = null;
+        if (panel != null) {
+            panel.animate().withEndAction(null).cancel();
+            panel.setAlpha(1f);
+        }
+    }
+
+    private void dismissStartup() {
+        cancelFade();
+        if (startupPanel != null) {
+            getWindowManager().removeViewImmediate(startupPanel);
+            startupPanel = null;
+        }
+    }
+
+    private void confirmGameFrame(View panel, int stage) {
+        if (panel != null && (panel != fadingPanel || panel != startupPanel)) return;
+        if (!resumed || !hasWindowFocus() || !surfaceLive || isFinishing() || isDestroyed()) {
+            cancelFade();
+            return;
+        }
+        if (nativeCompleteStartup(stage)) {
+            String ready = getIntent().getStringExtra(STARTUP_READY_FILE);
+            if (ready != null) {
+                try (FileOutputStream output = new FileOutputStream(ready)) {
+                    output.write(1);
+                } catch (IOException error) {
+                    Log.w("BambooGame", "Unable to notify the launcher of the first game frame", error);
+                }
+            }
+            fadingPanel = null;
+            finishStartup();
+        } else {
+            // A replacement Surface has to submit its own game frame.
+            cancelFade();
+            if (startupPanel == null) showStartup(getWindow().getDecorView());
+            startupPanel.awaitSurface();
+            uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
+        }
+    }
+
+    private void finishStartup() {
+        startupFinished = true;
+        dismissStartup();
+        if (resumed && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
+            showDebugButton();
+            refreshMovementPad();
+            refreshFrameRates();
+        }
+    }
+
+    private void clearOverlays() {
+        uiHandler.removeCallbacks(pollStartup);
+        dismissStartup();
+        stopMovementPad();
+        stopFrameRates();
+        if (debugButton != null) {
+            debugButton.dismiss();
+            debugButton = null;
+        }
+    }
+
+    private void refreshMovementPad() {
+        uiHandler.removeCallbacks(pollMovementPad);
+        View decor = getWindow().getDecorView();
+        if (!getIntent().hasExtra(LAUNCH_REQUEST) || !startupFinished || !surfaceLive ||
+                !resumed || !hasWindowFocus() || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) {
+            dismissMovementPad();
+            return;
+        }
+        if (nativeMovementAvailable()) {
+            if (movementPad == null) {
+                movementPad = new MovementPad(this, decor, GameActivity::nativeMovementKey);
+            }
+        } else {
+            dismissMovementPad();
+        }
+        uiHandler.postDelayed(pollMovementPad, MOVEMENT_PAD_POLL_MS);
+    }
+
+    private void stopMovementPad() {
+        uiHandler.removeCallbacks(pollMovementPad);
+        dismissMovementPad();
+    }
+
+    private void dismissMovementPad() {
+        if (movementPad != null) {
+            movementPad.dismiss();
+            movementPad = null;
+        }
+    }
+
+    private void refreshFrameRates() {
+        View decor = getWindow().getDecorView();
+        if (!getIntent().hasExtra(LAUNCH_REQUEST) || !startupFinished || !surfaceLive ||
+                !resumed || !hasWindowFocus() || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) {
+            stopFrameRates();
+            return;
+        }
+        if (frameRateHud == null) {
+            frameRateHud = new FrameRateHud(this, decor);
+            nativeShowFrameRates(true);
+        } else {
+            frameRateHud.update(nativeFrameRates());
+        }
+        uiHandler.removeCallbacks(pollFrameRates);
+        uiHandler.postDelayed(pollFrameRates, FRAME_RATE_POLL_MS);
+    }
+
+    private void stopFrameRates() {
+        uiHandler.removeCallbacks(pollFrameRates);
+        if (frameRateHud != null) {
+            nativeShowFrameRates(false);
+            frameRateHud.dismiss();
+            frameRateHud = null;
+        }
+    }
+
+    private void showDebugButton() {
+        if (debugButton != null || isFinishing() ||
+                getPackageName().equals("com.eurya0x13.bamboo.launcher.ballgame")) {
+            return;
+        }
+        Button button = new Button(this);
+        Context strings = StartupPanel.localizedContext(this, getIntent());
+        button.setText(strings.getString(R.string.game_debug_key));
+        button.setContentDescription(strings.getString(R.string.game_debug_hud));
+        button.setTextColor(0xffffffff);
+        button.setBackgroundColor(0xcc245b46);
+        button.setStateListAnimator(null);
+        button.setPadding(0, 0, 0, 0);
+        button.setOnClickListener(view -> requestDebugHud());
+
+        // NativeActivity owns the game window's input queue. The button has its own window.
+        float density = getResources().getDisplayMetrics().density;
+        int size = Math.round(48 * density);
+        int inset = Math.round(12 * density);
+        debugButton = new PopupWindow(button, size, size, false);
+        debugButton.setAnimationStyle(0);
+        debugButton.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, inset, inset);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void hideSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN |
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+}

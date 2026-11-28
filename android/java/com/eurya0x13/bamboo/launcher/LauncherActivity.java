@@ -1,0 +1,374 @@
+package com.eurya0x13.bamboo.launcher;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.Insets;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Typeface;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.DisplayCutout;
+import android.view.Gravity;
+import android.view.SurfaceHolder;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+
+import dev.gpui.mobile.GpuiInputActivity;
+import dev.bamboo.game.GameActivity;
+
+public final class LauncherActivity extends GpuiInputActivity {
+    private static final int EDITOR_CLOSED = 6;
+    private static final int EDITOR_CHANGED = 7;
+    private static final int GAME_REQUEST = 0xba6;
+    // Native completion can arrive after an Activity is recreated in the same process.
+    private static long nextLauncherSurface;
+    private long launcherSurface;
+    private boolean waitingForLauncherFrame = true;
+    private boolean hasShownLauncherFrame;
+    private boolean resumed;
+    private View launcherCover;
+    private KeyboardEditor editor;
+    private Typeface editorFont;
+    private long lastKeyboardSession;
+    private long gameId;
+    private int[] editorColors = {0xff1d2521, 0xffe9eee8, 0xffaebbb0, 0xff8ec8a8};
+    private int[] startupColors;
+    private float startupPadding;
+    private float startupTrackHeight;
+
+    private static native void nativeDisplayCutout(int left, int top, int right, int bottom,
+            int leftStart, int leftEnd, int rightStart, int rightEnd,
+            int waterfallLeft, int waterfallRight);
+    private static native void nativeGameResult(long id, int result);
+    private static native void nativeLauncherSurfaceCreated(long surface);
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        hideNavigationBar();
+        if (state != null) {
+            gameId = state.getLong("bambooGameId");
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            View decor = getWindow().getDecorView();
+            decor.setOnApplyWindowInsetsListener((view, insets) -> {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout == null) {
+                    nativeDisplayCutout(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                } else {
+                    Rect left = cutout.getBoundingRectLeft();
+                    Rect right = cutout.getBoundingRectRight();
+                    Insets waterfall = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                            ? cutout.getWaterfallInsets() : Insets.NONE;
+                    nativeDisplayCutout(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
+                            cutout.getSafeInsetRight(), cutout.getSafeInsetBottom(),
+                            left.top, left.bottom, right.top, right.bottom,
+                            waterfall.left, waterfall.right);
+                }
+                return view.onApplyWindowInsets(insets);
+            });
+            decor.requestApplyInsets();
+        }
+
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        Network active = connectivity.getActiveNetwork();
+        NetworkCapabilities capabilities = active == null ? null : connectivity.getNetworkCapabilities(active);
+        boolean validated = capabilities != null
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+        Log.i("BambooLauncher", "Android default network validated=" + validated);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) {
+            hideNavigationBar();
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        showLauncherCover();
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        launcherSurface = ++nextLauncherSurface;
+        waitingForLauncherFrame = true;
+        // Set the generation before NativeActivity passes this surface to GPUI.
+        nativeLauncherSurfaceCreated(launcherSurface);
+        showLauncherCover();
+        super.surfaceCreated(holder);
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        launcherSurface = 0;
+        waitingForLauncherFrame = true;
+        showLauncherCover();
+        super.surfaceDestroyed(holder);
+    }
+
+    public void bambooLauncherFramePresented(long surface) {
+        runOnUiThread(() -> {
+            if (surface != launcherSurface || isDestroyed()) return;
+            // Remove on the next display frame so the submitted buffer can be latched.
+            getWindow().getDecorView().postOnAnimation(() -> {
+                if (surface != launcherSurface || isDestroyed()) return;
+                waitingForLauncherFrame = false;
+                hasShownLauncherFrame = true;
+                hideLauncherCover();
+                Log.i("BambooLauncher", "Launcher first frame ready for surface " + surface);
+            });
+        });
+    }
+
+    // Called from the Rust export worker after the zip has been finalized.
+    public String bambooPublishPackExport(String path) {
+        ContentResolver resolver = getContentResolver();
+        File source = new File(path);
+        String folder = Environment.DIRECTORY_DOWNLOADS + "/BambooLauncher/";
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
+        values.put(MediaStore.Downloads.MIME_TYPE, "application/x-modrinth-modpack+zip");
+        values.put(MediaStore.Downloads.RELATIVE_PATH, folder);
+        values.put(MediaStore.Downloads.IS_PENDING, 1);
+        Uri target = null;
+        try {
+            target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (target == null) throw new IOException("Cannot create download entry");
+            try (FileInputStream input = new FileInputStream(source);
+                 OutputStream output = resolver.openOutputStream(target, "w")) {
+                if (output == null) throw new IOException("Cannot open download entry");
+                byte[] buffer = new byte[64 * 1024];
+                for (int read; (read = input.read(buffer)) != -1; ) {
+                    output.write(buffer, 0, read);
+                }
+            }
+            String filename;
+            try (Cursor entry = resolver.query(target, new String[]{MediaStore.Downloads.DISPLAY_NAME},
+                    null, null, null)) {
+                if (entry == null || !entry.moveToFirst()) throw new IOException("Cannot identify download entry");
+                filename = entry.getString(0);
+                if (filename == null || !filename.endsWith(".mrpack")) {
+                    throw new IOException("Download entry lost its .mrpack extension");
+                }
+            }
+            values.clear();
+            values.put(MediaStore.Downloads.IS_PENDING, 0);
+            if (resolver.update(target, values, null, null) != 1) {
+                throw new IOException("Cannot publish download entry");
+            }
+            return folder + filename;
+        } catch (IOException | RuntimeException error) {
+            Log.w("BambooLauncher", "Publishing exported modpack failed", error);
+            if (target != null) {
+                try {
+                    resolver.delete(target, null, null);
+                } catch (RuntimeException cleanup) {
+                    Log.w("BambooLauncher", "Removing incomplete modpack export failed", cleanup);
+                }
+            }
+            return null;
+        }
+    }
+
+    private void showLauncherCover() {
+        if (!resumed || !waitingForLauncherFrame || launcherCover != null || isFinishing()) return;
+        // A cold launch shows the mark only once the native surface has been created.
+        if (!hasShownLauncherFrame && launcherSurface == 0) return;
+        View decor = getWindow().getDecorView();
+        if (!decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
+
+        // NativeActivity owns the decor surface. Draw its cover in an attached window.
+        View cover = new View(this);
+        cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (hasShownLauncherFrame && startupColors != null) {
+            cover.setBackgroundColor(startupColors[0]);
+        } else {
+            cover.setBackgroundResource(R.drawable.launcher_starting_content);
+        }
+        WindowManager.LayoutParams window = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.OPAQUE);
+        window.token = decor.getWindowToken();
+        window.gravity = Gravity.FILL;
+        window.setTitle("Bamboo Launcher Cover");
+        window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setFitInsetsTypes(0);
+        }
+        try {
+            getWindowManager().addView(cover, window);
+            launcherCover = cover;
+        } catch (WindowManager.BadTokenException detached) {
+            Log.d("BambooLauncher", "Launcher window detached before the cover could attach", detached);
+        }
+    }
+
+    private void hideLauncherCover() {
+        if (launcherCover == null) return;
+        getWindowManager().removeViewImmediate(launcherCover);
+        launcherCover = null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void hideNavigationBar() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.navigationBars());
+            }
+        } else {
+            View decor = getWindow().getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    public void bambooSetStartupAppearance(int[] colors, float padding, float trackHeight) {
+        runOnUiThread(() -> {
+            startupColors = colors;
+            startupPadding = padding;
+            startupTrackHeight = trackHeight;
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    public void bambooStartGame(long id, String request, String ready, String language) {
+        runOnUiThread(() -> {
+            if (gameId != 0 || isFinishing() || isDestroyed()) {
+                nativeGameResult(id, RESULT_FIRST_USER + 1);
+                return;
+            }
+            gameId = id;
+            try {
+                Intent intent = new Intent(this, GameActivity.class);
+                intent.putExtra(GameActivity.LAUNCH_REQUEST, request);
+                intent.putExtra(GameActivity.STARTUP_READY_FILE, ready);
+                intent.putExtra(GameActivity.STARTUP_LANGUAGE, language);
+                if (startupColors != null) {
+                    intent.putExtra(GameActivity.STARTUP_COLORS, startupColors);
+                    intent.putExtra(GameActivity.STARTUP_PADDING, startupPadding);
+                    intent.putExtra(GameActivity.STARTUP_TRACK_HEIGHT, startupTrackHeight);
+                }
+                startActivityForResult(intent, GAME_REQUEST);
+            } catch (RuntimeException error) {
+                Log.e("BambooLauncher", "Unable to open the game activity", error);
+                gameId = 0;
+                nativeGameResult(id, RESULT_FIRST_USER + 1);
+            }
+        });
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putLong("bambooGameId", gameId);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == GAME_REQUEST && gameId != 0) {
+            long id = gameId;
+            gameId = 0;
+            nativeGameResult(id, result);
+        }
+    }
+
+    public boolean gpuiShowNativeEditor(long session, String text, String hint,
+            int start, int end, boolean multiline) {
+        Configuration config = getResources().getConfiguration();
+        if (config.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+            return false;
+        }
+        if (config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+                && Settings.Secure.getInt(getContentResolver(), "show_ime_with_hard_keyboard", 0) == 0) {
+            return false;
+        }
+        runOnUiThread(() -> {
+            if (session < lastKeyboardSession || isFinishing() || isDestroyed()) return;
+            lastKeyboardSession = session;
+            closeEditor(false);
+            super.gpuiHideKeyboard(session);
+            if (editorFont == null) {
+                editorFont = Typeface.createFromAsset(getAssets(), "GoogleSans-Regular.ttf");
+            }
+            editor = new KeyboardEditor(this, text, hint, start, end, multiline, editorFont,
+                    (value, selectionStart, selectionEnd, closed) -> {
+                        if (closed) editor = null;
+                        nativeIme(session, closed ? EDITOR_CLOSED : EDITOR_CHANGED,
+                                value, selectionStart, selectionEnd);
+                    });
+            applyEditorColors();
+            editor.show();
+        });
+        return true;
+    }
+
+    public void gpuiSetNativeEditorColors(int surface, int text, int muted, int accent) {
+        runOnUiThread(() -> {
+            editorColors = new int[] {surface, text, muted, accent};
+            applyEditorColors();
+        });
+    }
+
+    @Override public void gpuiShowKeyboard(int keyboardType, long session) {
+        runOnUiThread(() -> {
+            if (session < lastKeyboardSession) return;
+            lastKeyboardSession = session;
+            closeEditor(false);
+            super.gpuiShowKeyboard(keyboardType, session);
+        });
+    }
+
+    @Override public void gpuiHideKeyboard(long session) {
+        runOnUiThread(() -> {
+            if (session < lastKeyboardSession) return;
+            lastKeyboardSession = session;
+            closeEditor(false);
+            super.gpuiHideKeyboard(session);
+        });
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        hideLauncherCover();
+        closeEditor(true);
+        super.onPause();
+    }
+
+    private void closeEditor(boolean accept) {
+        if (editor == null) return;
+        KeyboardEditor closing = editor;
+        editor = null;
+        closing.close(accept);
+    }
+
+    private void applyEditorColors() {
+        if (editor != null) {
+            editor.setColors(editorColors[0], editorColors[1], editorColors[2], editorColors[3]);
+        }
+    }
+}

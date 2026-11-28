@@ -1,0 +1,230 @@
+#![cfg(target_os = "android")]
+
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicI64, Ordering},
+};
+
+use android_activity::AndroidApp;
+use anyhow::{Context as _, Result};
+use bamboo_core::{i18n::Locale, tr};
+use bamboo_ui::android::StartupAppearance;
+use gpui_kit::Application;
+use gpui_mobile::android::{jni as activity, window};
+use jni::{
+    objects::JValue,
+    sys::{JNIEnv, jclass, jint, jlong},
+};
+
+static LAUNCHER_SURFACE: AtomicI64 = AtomicI64::new(0);
+
+#[unsafe(no_mangle)]
+fn android_main(app: AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("BambooLauncher"),
+    );
+    activity::install_panic_hook();
+    bamboo_core::android::init(&app, start_game, processor_executable, publish_pack_export);
+    if let Some(path) = app.external_data_path().filter(|path| path.is_absolute()) {
+        log::info!("Android game files: {}", path.display());
+    }
+
+    window::set_first_present_callback(bind_launcher_first_present);
+    activity::init_platform(&app);
+    let platform = activity::shared_platform().expect("Android GPUI platform");
+    bamboo_ui::android::run(
+        Application::with_platform(platform.into_rc()),
+        set_native_appearance,
+        activity::set_native_editor_hint_provider,
+    );
+}
+
+fn publish_pack_export(path: &Path) -> Result<String> {
+    let path = path.to_str().context(tr!("Android 整合包路径无效"))?;
+    let saved = activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        let path = env.new_string(path).map_err(|error| error.to_string())?;
+        let result = env
+            .call_method(
+                &activity,
+                jni::jni_str!("bambooPublishPackExport"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(&path)],
+            )
+            .and_then(|value| value.l());
+        match result {
+            Ok(saved) if !saved.is_null() => Ok(Some(activity::get_string(env, &saved))),
+            Ok(_) => Ok(None),
+            Err(error) => {
+                let _ = env.exception_clear();
+                Err(error.to_string())
+            }
+        }
+    })
+    .map_err(anyhow::Error::msg)?;
+    saved.context(tr!("无法将整合包保存到系统下载目录"))
+}
+
+fn processor_executable() -> Result<PathBuf> {
+    activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        let result = (|| -> jni::errors::Result<String> {
+            let info = env
+                .call_method(
+                    &activity,
+                    jni::jni_str!("getApplicationInfo"),
+                    jni::jni_sig!("()Landroid/content/pm/ApplicationInfo;"),
+                    &[],
+                )?
+                .l()?;
+            let directory = env
+                .get_field(
+                    &info,
+                    jni::jni_str!("nativeLibraryDir"),
+                    jni::jni_sig!("Ljava/lang/String;"),
+                )?
+                .l()?;
+            Ok(activity::get_string(env, &directory))
+        })();
+        result.map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })
+    })
+    .map_err(anyhow::Error::msg)
+    .and_then(|path| {
+        let executable = PathBuf::from(path).join("libbamboo_java_processor.so");
+        anyhow::ensure!(
+            executable.is_absolute() && executable.is_file(),
+            tr!("APK 缺少 Java 安装处理器入口")
+        );
+        Ok(executable)
+    })
+}
+
+fn bind_launcher_first_present() -> window::FirstPresentCallback {
+    let surface = LAUNCHER_SURFACE.load(Ordering::Acquire);
+    Box::new(move || {
+        if let Err(error) = activity::with_env(|env| {
+            let activity = activity::activity(env)?;
+            env.call_method(
+                &activity,
+                jni::jni_str!("bambooLauncherFramePresented"),
+                jni::jni_sig!("(J)V"),
+                &[JValue::Long(surface)],
+            )
+            .map_err(|error| {
+                let _ = env.exception_clear();
+                error.to_string()
+            })?;
+            Ok(())
+        }) {
+            log::warn!("Android launcher first frame notification: {error}");
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeLauncherSurfaceCreated(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    surface: jlong,
+) {
+    LAUNCHER_SURFACE.store(surface, Ordering::Release);
+}
+
+fn set_native_appearance(editor: [i32; 4], startup: StartupAppearance) {
+    activity::set_native_editor_colors(editor);
+    if let Err(error) = activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        let colors = env
+            .new_int_array(startup.colors.len())
+            .map_err(|error| error.to_string())?;
+        colors
+            .set_region(env, 0, &startup.colors)
+            .map_err(|error| error.to_string())?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("bambooSetStartupAppearance"),
+            jni::jni_sig!("([IFF)V"),
+            &[
+                JValue::Object(&colors),
+                JValue::Float(startup.page_padding_dp),
+                JValue::Float(startup.track_height_dp),
+            ],
+        )
+        .map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })?;
+        Ok(())
+    }) {
+        log::warn!("Android startup appearance: {error}");
+    }
+}
+
+fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
+    activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        let path = env.new_string(path).map_err(|error| error.to_string())?;
+        let ready = env.new_string(ready).map_err(|error| error.to_string())?;
+        let language = match Locale::current() {
+            Locale::Chinese => "zh-CN",
+            Locale::English => "en-US",
+        };
+        let language = env
+            .new_string(language)
+            .map_err(|error| error.to_string())?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("bambooStartGame"),
+            jni::jni_sig!("(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[
+                JValue::Long(id),
+                JValue::Object(&path),
+                JValue::Object(&ready),
+                JValue::Object(&language),
+            ],
+        )
+        .map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })?;
+        Ok(())
+    })
+    .map_err(anyhow::Error::msg)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeGameResult(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    id: jlong,
+    code: jint,
+) {
+    bamboo_core::android::game_result(id, code);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeDisplayCutout(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    left: jint,
+    top: jint,
+    right: jint,
+    bottom: jint,
+    left_start: jint,
+    left_end: jint,
+    right_start: jint,
+    right_end: jint,
+    waterfall_left: jint,
+    waterfall_right: jint,
+) {
+    bamboo_ui::android::update_cutout(
+        [left, top, right, bottom],
+        [[left_start, left_end], [right_start, right_end]],
+        [waterfall_left, waterfall_right],
+    );
+}
