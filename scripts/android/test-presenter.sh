@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
+game="$root/android/game"
+tests="$root/test/android"
+c_tests="$tests/native/c"
+cpp_tests="$tests/native/cpp"
+mobilegl="$root/android/third_party/mobilegl"
+mobilegl_source="$(bash "$root/scripts/android/mobilegl/checkout-mobilegl.sh" \
+    "${BAMBOO_PACING_TEST_CACHE:-$root/target/pacing-checks}/mobilegl")"
+mobilegl_gles="$mobilegl_source/MobileGL/MG_Backend/DirectGLES"
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+cc_flags=(-std=c11 -O2 -Wall -Wextra -Werror -I "$game")
+rates_source="$game/present/frame_rates.c"
+"${CC:-cc}" "${cc_flags[@]}" -D_POSIX_C_SOURCE=200809L -pthread \
+    "$game/host/event_wait.c" "$c_tests/event_wait_test.c" -o "$scratch/event_wait_test"
+"${CC:-cc}" "${cc_flags[@]}" "$c_tests/surface_lifecycle_test.c" -o "$scratch/surface_lifecycle_test"
+"${CC:-cc}" "${cc_flags[@]}" "$game/present/present_timing.c" "$c_tests/present_timing_test.c" \
+    -o "$scratch/present_timing_test"
+"${CC:-cc}" "${cc_flags[@]}" "$game/present/present_timing.c" "$game/present/frame_schedule.c" \
+    "$c_tests/frame_schedule_test.c" -o "$scratch/frame_schedule_test"
+"${CC:-cc}" "${cc_flags[@]}" -rdynamic -DBAMBOO_ANDROID_SWAPPY=1 -I "$tests/native/support" \
+    -I "$game/probe/frame-context" -I "$game/performance-tuner" \
+    "$game/present/controller.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
+    "$c_tests/presenter_test.c" "$rates_source" -ldl -lEGL -pthread \
+    -o "$scratch/presenter_test"
+"${CC:-cc}" "${cc_flags[@]}" -rdynamic -DBAMBOO_ANDROID_DEADLINE_PACING=1 -I "$tests/native/support" \
+    -I "$game/probe/frame-context" -I "$game/performance-tuner" \
+    "$game/present/controller.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
+    "$game/present/frame_schedule.c" "$c_tests/presenter_test.c" "$rates_source" -ldl -lEGL -pthread \
+    -o "$scratch/deadline_presenter_test"
+"${CC:-cc}" "${cc_flags[@]}" -rdynamic -DBAMBOO_ANDROID_SWAPPY=1 -DBAMBOO_ANDROID_DEADLINE_PACING=1 \
+    -DBAMBOO_ANDROID_DRAW_PACING=1 \
+    -I "$tests/native/support" -I "$game/probe/frame-context" -I "$game/performance-tuner" \
+    "$game/present/controller.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
+    "$game/present/frame_schedule.c" "$game/present/draw_pacing.c" \
+    "$c_tests/presenter_test.c" "$rates_source" -ldl -lEGL -pthread -o "$scratch/launcher_presenter_test"
+"${CC:-cc}" "${cc_flags[@]}" -pthread "$rates_source" "$c_tests/frame_rates_test.c" \
+    -Wl,--wrap=clock_gettime,--wrap=pthread_cond_wait,--wrap=pthread_cond_signal -o "$scratch/frame_rates_test"
+# Exercise the same result propagation used by the patched virtual and native EGL entries.
+(cd -- "$scratch" && GIT_CEILING_DIRECTORIES="$(dirname -- "$scratch")" git apply \
+    --include='*/AndroidWindowSwap.h' "$mobilegl/mobilegl-swap-result.patch")
+"${CC:-cc}" "${cc_flags[@]}" -DBAMBOO_ANDROID_SWAPPY=0 -I "$tests/native/support" \
+    -I "$game/probe/frame-context" -I "$game/performance-tuner" -c "$game/present/presenter.c" \
+    -o "$scratch/system_presenter.o"
+"${CC:-cc}" "${cc_flags[@]}" -pthread -c "$rates_source" -o "$scratch/frame_rates.o"
+"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
+    -I "$game" -I "$scratch/MobileGL/MG_Backend/DirectGLES" "$cpp_tests/mobilegl_swap_result_test.cpp" \
+    "$scratch/system_presenter.o" "$scratch/frame_rates.o" -lEGL -ldl \
+    -o "$scratch/mobilegl_swap_result_test"
+"$scratch/mobilegl_swap_result_test"
+"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror \
+    -I "$mobilegl_gles" "$cpp_tests/mobilegl_packed_upload_test.cpp" \
+    -o "$scratch/mobilegl_packed_upload_test"
+"$scratch/mobilegl_packed_upload_test"
+"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror \
+    -I "$mobilegl_gles" "$cpp_tests/mobilegl_sampled_texture_upload_test.cpp" \
+    -o "$scratch/mobilegl_sampled_texture_upload_test"
+"$scratch/mobilegl_sampled_texture_upload_test"
+"${CC:-cc}" "${cc_flags[@]}" "$game/host/touch.c" "$c_tests/touch_test.c" -o "$scratch/touch_test"
+"$scratch/touch_test"
+"$scratch/event_wait_test"
+"$scratch/surface_lifecycle_test"
+"$scratch/present_timing_test"
+"$scratch/frame_schedule_test"
+"$scratch/presenter_test"
+"$scratch/deadline_presenter_test"
+"$scratch/launcher_presenter_test"
+"$scratch/frame_rates_test"
+javac --release 17 -d "$scratch" "$root/android/java/dev/bamboo/terrain/FrameLimiter.java" "$tests/java/FrameLimiterTest.java"
+java -cp "$scratch" dev.bamboo.terrain.FrameLimiterTest
+printf 'GLFW event wait, presentation timing and backend tests passed\n'

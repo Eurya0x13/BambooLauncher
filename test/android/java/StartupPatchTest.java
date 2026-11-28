@@ -1,0 +1,233 @@
+package dev.bamboo.terrain;
+
+import java.io.InputStream;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.*;
+
+/** Exercises the injected control flow with real JVM verification and an observable host. */
+public final class StartupPatchTest {
+    public static class Client {
+        public boolean ready;
+        public Overlay overlay;
+        public Gui gui = new Gui();
+        public boolean isGameLoadFinished() { return ready; }
+        public Overlay getOverlay() { return overlay; }
+    }
+
+    public static class Overlay {}
+    public static class LoadingOverlay extends Overlay {}
+    public static class InteractionPrompt extends LoadingOverlay {}
+    public interface Reload {
+        float getActualProgress();
+        CompletableFuture<?> done();
+        default void checkExceptions() {
+            CompletableFuture<?> future = done();
+            if (future.isCompletedExceptionally()) future.join();
+        }
+    }
+
+    public static class Simple implements Reload {
+        public float getActualProgress() { return .625f; }
+        public CompletableFuture<?> done() { return CompletableFuture.completedFuture(null); }
+    }
+
+    public static class Renderer {
+        public Client client = new Client();
+        public String image;
+        public void render(boolean draw) {
+            if (!draw) return;
+            if (client.getOverlay() != null) image = "custom overlay";
+            else image = "game";
+        }
+    }
+
+    public static class Gui {
+        public Overlay overlay;
+        public Overlay overlay() { return overlay; }
+        public void extractRenderState(boolean draw, boolean ready) {}
+    }
+
+    public static class SplitRenderer {
+        public Client client = new Client();
+        public boolean draw;
+        public String image;
+        public void extract(boolean draw) {
+            this.draw = draw;
+            client.gui.extractRenderState(draw, client.ready);
+        }
+        public void render() {
+            if (!draw) return;
+            image = "game";
+        }
+    }
+
+    public static class Signals {
+        public static boolean active = true;
+        public static int began, drawn, fallbacks;
+        public static float progress;
+        public static boolean observingFrames() { return active; }
+        public static void beginFrame() { ++began; }
+        public static void frameDrawn() { ++drawn; }
+        public static void resources(float value) { progress = value; }
+        public static void useGameSplash() { ++fallbacks; active = false; }
+    }
+
+    private static String name(Class<?> type) { return type.getName().replace('.', '/'); }
+
+    private static Class<?> transformed(Class<?> source, StartupNames names, boolean neoForge) throws Exception {
+        return transformed(source, names, neoForge, null);
+    }
+
+    private static Class<?> transformed(Class<?> source, StartupNames names, boolean neoForge,
+                                        StartupPatch.GuiFrames frames) throws Exception {
+        String owner = name(source);
+        byte[] input;
+        try (InputStream in = source.getResourceAsStream("/" + owner + ".class")) {
+            input = in.readAllBytes();
+        }
+        byte[] patched = StartupPatch.patch(names, owner, input, neoForge, frames);
+        if (patched == null) throw new AssertionError(owner + " was not patched");
+        ClassNode type = new ClassNode();
+        new ClassReader(patched).accept(type, 0);
+        for (MethodNode method : type.methods) {
+            for (AbstractInsnNode insn : method.instructions) {
+                if (insn instanceof MethodInsnNode call && call.owner.equals("dev/bamboo/startup/StartupSignals")) {
+                    call.owner = name(Signals.class);
+                }
+            }
+        }
+        ClassWriter writer = new ClassWriter(0);
+        type.accept(writer);
+        return define(writer.toByteArray());
+    }
+
+    private static Class<?> define(byte[] bytes) {
+        return new ClassLoader(StartupPatchTest.class.getClassLoader()) {
+            Class<?> define() { return defineClass(null, bytes, 0, bytes.length); }
+        }.define();
+    }
+
+    private static Overlay neoForgeLoadingOverlay() throws Exception {
+        String owner = "net/neoforged/neoforge/client/loading/NeoForgeLoadingOverlay";
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, owner, null, name(LoadingOverlay.class), null);
+        var init = writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, name(LoadingOverlay.class), "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(0, 0);
+        init.visitEnd();
+        writer.visitEnd();
+        return (Overlay)define(writer.toByteArray()).getConstructor().newInstance();
+    }
+
+    public static void main(String[] args) throws Exception {
+        StartupNames n = new StartupNames(name(Client.class), name(Renderer.class), name(Overlay.class),
+                name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
+                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V");
+        verifyDraws(n, false);
+        verifyDraws(n, true);
+        verifyResources(n);
+        verifySplitDraws();
+        if (args.length != 0 && !StartupPatch.verifyJar(Path.of(args[0]),
+                StartupNames.mojang(args.length == 2 ? Path.of(args[1]) : null))) {
+            throw new AssertionError("known client failed lifecycle preflight");
+        }
+    }
+
+    private static void verifySplitDraws() throws Exception {
+        Signals.active = true;
+        Signals.began = Signals.drawn = Signals.fallbacks = 0;
+        StartupNames n = new StartupNames(name(Client.class), name(SplitRenderer.class), name(Overlay.class),
+                name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
+                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V");
+        Class<?> renderer = transformed(SplitRenderer.class, n, false,
+                new StartupPatch.GuiFrames(name(Gui.class), "gui", "overlay"));
+        Object instance = renderer.getConstructor().newInstance();
+        Client client = (Client)renderer.getField("client").get(instance);
+        var extract = renderer.getMethod("extract", boolean.class);
+        var render = renderer.getMethod("render");
+        client.ready = true;
+        client.gui.overlay = new LoadingOverlay();
+        extract.invoke(instance, true);
+        client.gui.overlay = null;
+        render.invoke(instance);
+        if (Signals.began != 0 || Signals.drawn != 0) throw new AssertionError("extracted loading frame was accepted");
+
+        extract.invoke(instance, false);
+        render.invoke(instance);
+        if (Signals.drawn != 0) throw new AssertionError("skipped draw was accepted");
+        extract.invoke(instance, true);
+        if (Signals.began != 2 || Signals.drawn != 0) throw new AssertionError("wrong extraction signal");
+        render.invoke(instance);
+        if (Signals.drawn != 1) throw new AssertionError("missing split frame draw");
+    }
+
+    private static void verifyDraws(StartupNames n, boolean neoForge) throws Exception {
+        Signals.active = true;
+        Signals.began = Signals.drawn = Signals.fallbacks = 0;
+        Class<?> renderer = transformed(Renderer.class, n, neoForge);
+        Object instance = renderer.getConstructor().newInstance();
+        Client client = (Client)renderer.getField("client").get(instance);
+        var render = renderer.getMethod("render", boolean.class);
+        render.invoke(instance, true);
+        if (Signals.drawn != 0) throw new AssertionError("unready frame was counted");
+        client.overlay = new LoadingOverlay();
+        render.invoke(instance, true);
+        client.ready = true;
+        render.invoke(instance, true);
+        if (neoForge) {
+            client.overlay = neoForgeLoadingOverlay();
+            render.invoke(instance, true);
+        }
+        if (Signals.began != 0 || Signals.drawn != 0 || Signals.fallbacks != 0) {
+            throw new AssertionError("loading overlay caused an early handoff");
+        }
+        client.overlay = null;
+        render.invoke(instance, false);
+        if (Signals.drawn != 0) throw new AssertionError("early return marked drawn");
+        int before = Signals.began;
+        render.invoke(instance, true);
+        if (Signals.began != before + 1 || Signals.drawn != 1) throw new AssertionError("normal frame missing");
+        Signals.active = false;
+        render.invoke(instance, true);
+        if (Signals.began != before + 1 || Signals.drawn != 1) throw new AssertionError("continued after handoff");
+        Signals.active = true;
+        client.ready = false;
+        client.overlay = new InteractionPrompt();
+        render.invoke(instance, true);
+        if (Signals.fallbacks != 1 || Signals.drawn != 1) throw new AssertionError("interactive prompt was hidden");
+    }
+
+    private static void verifyResources(StartupNames n) throws Exception {
+        Signals.fallbacks = 0;
+        Class<?> simple = transformed(Simple.class, n, false);
+        float value = (float)simple.getMethod("getActualProgress").invoke(simple.getConstructor().newInstance());
+        if (Signals.progress != .625f || value != .625f) throw new AssertionError("wrong progress value");
+
+        Class<?> reload = transformed(Reload.class, n, false);
+        var error = new IllegalStateException("broken resources");
+        var ready = CompletableFuture.completedFuture(null);
+        var broken = CompletableFuture.failedFuture(error);
+        for (var future : java.util.List.of(ready, broken)) {
+            Object proxy = Proxy.newProxyInstance(reload.getClassLoader(), new Class<?>[]{reload},
+                    (self, method, values) -> method.isDefault() ? InvocationHandler.invokeDefault(self, method) : future);
+            try {
+                reload.getMethod("checkExceptions").invoke(proxy);
+                if (future == broken || Signals.fallbacks != 0) throw new AssertionError("unexpected reload outcome");
+            } catch (InvocationTargetException failure) {
+                if (future != broken || !(failure.getCause() instanceof CompletionException completion)
+                        || completion.getCause() != error || Signals.fallbacks != 1) throw failure;
+            }
+        }
+    }
+}

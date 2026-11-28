@@ -1,0 +1,2 @@
+typedef struct ANativeWindow ANativeWindow;
+#define ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT 0

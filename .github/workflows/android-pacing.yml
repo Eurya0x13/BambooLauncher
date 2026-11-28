@@ -1,0 +1,49 @@
+name: Android frame pacing
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'scripts/android/**'
+      - 'test/android/**'
+      - '.github/workflows/android-pacing.yml'
+  push:
+    paths:
+      - 'android/**'
+      - 'scripts/android/**'
+      - 'test/android/**'
+      - '.github/workflows/android-pacing.yml'
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Run on the dedicated Bamboo Android test phone
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sudo apt-get update && sudo apt-get install -y libegl-dev libegl1-mesa-dev libgl1-mesa-dri
+      - run: bash scripts/android/check-pacing.sh
+  android:
+    if: github.event_name == 'workflow_dispatch' && inputs.device
+    needs: host
+    runs-on: [self-hosted, linux, bamboo-android]
+    concurrency: bamboo-android-pacing-device
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and install the pacing probe on the test phone
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_SERIAL:?configure the test phone on the runner}"
+          dir=${BAMBOO_PACING_PROBE_BUILD:-target/bfp-probe}
+          BAMBOO_PACING_PROBE_FPS=30 bash scripts/android/build-probe.sh "$dir" pacing
+          adb -s "$ANDROID_SERIAL" install -r "$dir/bamboo-pacing-probe.apk"
+          bash scripts/android/test-pacing-android.sh "$ANDROID_SERIAL" "$dir/bamboo-pacing-probe.apk"
