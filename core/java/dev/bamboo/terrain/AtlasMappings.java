@@ -63,6 +63,7 @@ final class AtlasMappings {
                 || name.equals("com/mojang/blaze3d/vertex/PoseStack$Pose")
                 || name.equals("com/mojang/blaze3d/systems/RenderSystem")
                 || name.equals("com/mojang/blaze3d/platform/GlStateManager")
+                || name.equals("net/minecraft/client/renderer/ChunkBufferBuilderPack")
                 || name.equals("net/minecraft/client/renderer/RenderType")
                 || name.equals("net/minecraft/client/renderer/DynamicGpuData$IndexedDraw")
                 || name.equals("net/minecraft/world/phys/Vec3")

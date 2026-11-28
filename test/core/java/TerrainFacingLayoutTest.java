@@ -1,6 +1,9 @@
 package dev.bamboo.terrain;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.zip.ZipFile;
 import org.objectweb.asm.ClassReader;
@@ -13,6 +16,7 @@ import org.objectweb.asm.tree.analysis.BasicVerifier;
 public final class TerrainFacingLayoutTest {
     public static void main(String[] args) throws Exception {
         if (args.length % 2 != 0) throw new IllegalArgumentException("Pass client JAR and mapping pairs");
+        verifyQueuedRanges();
         for (int i = 0; i < args.length; i += 2) {
             String argument = args[i];
             boolean expected = !argument.startsWith("!");
@@ -36,7 +40,8 @@ public final class TerrainFacingLayoutTest {
                     String compiler = patches.keySet().stream().filter(owner -> {
                         var type = new ClassNode();
                         new ClassReader(patches.get(owner).patched()).accept(type, ClassReader.SKIP_FRAMES);
-                        return type.methods.stream().anyMatch(method -> method.name.equals("bamboo$groupOpaqueFaces"));
+                        return type.methods.stream().anyMatch(method -> method.name.equals("bamboo$finishTerrainLayer")
+                                || (method.name.equals("bamboo$groupOpaqueFaces") && (method.access & Opcodes.ACC_STATIC) != 0));
                     }).findFirst().orElseThrow();
                     verifyIncomplete(names, name -> name.equals(compiler) ? null : classes.read(name));
                     int modified = 0;
@@ -52,12 +57,53 @@ public final class TerrainFacingLayoutTest {
                         modified++;
                     }
                     boolean vertexBuffers = classes.read(names.type("com/mojang/blaze3d/vertex/VertexBuffer")) != null;
-                    if (modified != (vertexBuffers ? 4 : 5)) throw new AssertionError("Unexpected terrain class set");
+                    String builder = names.type("com/mojang/blaze3d/vertex/BufferBuilder");
+                    boolean queuedBuffers = patches.get(builder) != previous.get(builder);
+                    if (modified != (vertexBuffers && !queuedBuffers ? 4 : 5)) {
+                        throw new AssertionError("Unexpected terrain class set");
+                    }
                 } else if (!patches.isEmpty()) {
                     throw new AssertionError("Changed an unsupported renderer");
                 }
                 System.out.println(client.getFileName() + " terrain layout " + (expected ? "verified" : "passed through"));
             }
+        }
+    }
+
+    private static void verifyQueuedRanges() {
+        int vertexSize = 16;
+        int quadSize = 4 * vertexSize;
+        int start = 8;
+        int second = start + 2 * quadSize;
+        int end = second + quadSize;
+        var bytes = ByteBuffer.allocate(end + 8).order(ByteOrder.nativeOrder());
+        int[][] negativeX = {{3, 1, 1}, {3, 1, 2}, {3, 2, 2}, {3, 2, 1}};
+        int[][] positiveX = {{4, 1, 1}, {4, 2, 1}, {4, 2, 2}, {4, 1, 2}};
+        writeQuad(bytes.position(start), negativeX, 1);
+        writeQuad(bytes, positiveX, 2);
+        writeQuad(bytes, negativeX, 3);
+        byte[] first = Arrays.copyOfRange(bytes.array(), start, start + quadSize);
+        byte[] next = Arrays.copyOfRange(bytes.array(), start + quadSize, second);
+        byte[] following = Arrays.copyOfRange(bytes.array(), second, end);
+        bytes.position(4).limit(end);
+
+        int[] ranges = TerrainFaceCulling.groupQueued(bytes, start, second, vertexSize, 8, 12);
+        if (!Arrays.equals(ranges, new int[] {0, 6, 12, 12, 12, 12, 12})
+                || !Arrays.equals(next, Arrays.copyOfRange(bytes.array(), start, start + quadSize))
+                || !Arrays.equals(first, Arrays.copyOfRange(bytes.array(), start + quadSize, second))
+                || !Arrays.equals(following, Arrays.copyOfRange(bytes.array(), second, end))) {
+            throw new AssertionError("Grouping one queued mesh changed another mesh or its vertex data");
+        }
+        int[] secondRanges = TerrainFaceCulling.groupQueued(bytes, second, end, vertexSize, 4, 6);
+        if (!Arrays.equals(secondRanges, new int[] {0, 0, 6, 6, 6, 6, 6}) || bytes.position() != 4 || bytes.limit() != end
+                || TerrainFaceCulling.groupQueued(bytes, second + 1, end + 1, vertexSize, 4, 6) != null) {
+            throw new AssertionError("Queued mesh offsets or buffer state changed");
+        }
+    }
+
+    private static void writeQuad(ByteBuffer bytes, int[][] points, int marker) {
+        for (int[] p : points) {
+            bytes.putFloat(p[0]).putFloat(p[1]).putFloat(p[2]).putInt(marker);
         }
     }
 

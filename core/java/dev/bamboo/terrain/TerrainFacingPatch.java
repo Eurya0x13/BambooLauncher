@@ -27,6 +27,8 @@ final class TerrainFacingPatch {
     private static final String LAYER = CHUNK + "ChunkSectionLayer";
     private static final String SECTION = CHUNK + "SectionRenderDispatcher$RenderSection";
     private static final String RENDER_CHUNK = CHUNK + "ChunkRenderDispatcher$RenderChunk";
+    private static final String COMPILED_CHUNK = CHUNK + "ChunkRenderDispatcher$CompiledChunk";
+    private static final String BUILDER_PACK = "net/minecraft/client/renderer/ChunkBufferBuilderPack";
     private static final String SECTION_MESH = CHUNK + "SectionMesh";
     private static final String SECTION_DRAW = SECTION_MESH + "$SectionDraw";
     private static final String SECTION_BUFFERS = CHUNK + "SectionBuffers";
@@ -35,6 +37,7 @@ final class TerrainFacingPatch {
     private static final String MESH = "com/mojang/blaze3d/vertex/MeshData";
     private static final String BUILDER = "com/mojang/blaze3d/vertex/BufferBuilder";
     private static final String RENDERED_BUFFER = BUILDER + "$RenderedBuffer";
+    private static final String BUILDER_DRAW_STATE = BUILDER + "$DrawState";
     private static final String DRAW_STATE = MESH + "$DrawState";
     private static final String PIPELINE = "com/mojang/renderpearl/api/pipeline/RenderPipeline";
     private static final String TOPOLOGY = "com/mojang/renderpearl/api/pipeline/PrimitiveTopology";
@@ -65,6 +68,7 @@ final class TerrainFacingPatch {
     private static final String FACTORY = "L" + RUNTIME + "$DrawFactory;";
     private static final String BOUNDS = "bamboo$faceBoundaries";
     private static final String BUILD = "bamboo$groupOpaqueFaces";
+    private static final String FINISH_LAYER = "bamboo$finishTerrainLayer";
     private static final String APPEND = "bamboo$appendOpaqueRanges";
     private static final String MASK = "bamboo$hiddenTerrainFaces";
     private static final String RANGE = "bamboo$opaqueRange";
@@ -72,6 +76,10 @@ final class TerrainFacingPatch {
     private static final String DRAW_RANGE = "bamboo$drawOpaqueRange";
     private static final String INDEXED_CTOR = "(IIIII)V";
     private static final String BYTE_BUFFER = "Ljava/nio/ByteBuffer;";
+    private static final String PAIR = "com/mojang/datafixers/util/Pair";
+    private static final String STREAM = "Ljava/util/stream/Stream;";
+    private static final String CONSUMER = "Ljava/util/function/Consumer;";
+    private static final String FUNCTION = "Ljava/util/function/Function;";
     private static final String COLLECT = "(ZLjava/util/List;Ljava/util/Map;)I";
     private static final Handle LAMBDA = new Handle(H_INVOKESTATIC, "java/lang/invoke/LambdaMetafactory", "metafactory",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
@@ -83,6 +91,10 @@ final class TerrainFacingPatch {
     private record SectionBuild(String compiler, String results, String section, String mesh, String state, String finish) {
         boolean renderedBuffer() {
             return mesh.equals(RENDERED_BUFFER);
+        }
+
+        boolean queuedBuffer() {
+            return mesh.equals(BUILDER);
         }
     }
     private record TransferSite(MethodNode method, MethodInsnNode construct) {}
@@ -122,13 +134,18 @@ final class TerrainFacingPatch {
         boolean nestedBuffers = !records && !separateBuffers && classes.read(names.type(NESTED_SECTION_BUFFERS)) != null;
         if (!records && !separateBuffers && !nestedBuffers && classes.read(names.type(VERTEX_BUFFER)) == null) return false;
         sectionBuild = resolveSectionBuild();
-        if (sectionBuild == null || (sectionBuild.renderedBuffer() && (records || separateBuffers || nestedBuffers))) {
+        if (sectionBuild == null || (!sectionBuild.mesh.equals(MESH) && (records || separateBuffers || nestedBuffers))) {
             return false;
         }
         layer = records || separateBuffers ? LAYER : RENDER_TYPE;
         boolean indirect = records && classes.read(names.type(DRAW)) != null;
         layout = meshLayout(indirect);
         if (layout == null) return false;
+        if (sectionBuild.queuedBuffer()) {
+            if (!patchQueuedBuild() || !patchVertexBuffers()) return false;
+            publish(List.of(BUILDER, sectionBuild.state, sectionBuild.compiler, LEVEL, VERTEX_BUFFER));
+            return true;
+        }
         var build = findBuild();
         if (build == null || !addBounds(sectionBuild.mesh)) return false;
         patchBuild(build, buildMethod(nestedBuffers));
@@ -162,12 +179,19 @@ final class TerrainFacingPatch {
         if (classes.read(names.type(COMPILER)) != null) {
             return new SectionBuild(COMPILER, RESULTS, SECTION, MESH, DRAW_STATE, "build");
         }
-        if (classes.read(names.type(RENDERED_BUFFER)) == null) return null;
-        for (String section : List.of(SECTION, RENDER_CHUNK)) {
-            String task = section + "$RebuildTask";
-            String results = task + "$CompileResults";
-            if (classes.read(names.type(results)) != null && classes.read(names.type(task)) != null) {
-                return new SectionBuild(task, results, section, RENDERED_BUFFER, BUILDER + "$DrawState", "endOrDiscardIfEmpty");
+        if (classes.read(names.type(RENDERED_BUFFER)) != null) {
+            for (String section : List.of(SECTION, RENDER_CHUNK)) {
+                String task = section + "$RebuildTask";
+                String results = task + "$CompileResults";
+                if (classes.read(names.type(results)) != null && classes.read(names.type(task)) != null) {
+                    return new SectionBuild(task, results, section, RENDERED_BUFFER, BUILDER_DRAW_STATE, "endOrDiscardIfEmpty");
+                }
+            }
+        } else {
+            String task = RENDER_CHUNK + "$RebuildTask";
+            if (classes.read(names.type(task)) != null && classes.read(names.type(BUILDER_DRAW_STATE)) != null
+                    && classes.read(names.type(BUILDER_PACK)) != null) {
+                return new SectionBuild(task, COMPILED_CHUNK, RENDER_CHUNK, BUILDER, BUILDER_DRAW_STATE, "end");
             }
         }
         return null;
@@ -587,12 +611,124 @@ final class TerrainFacingPatch {
                 + ref(RENDER_SYSTEM + "$AutoStorageIndexBuffer"));
     }
 
-    private MethodNode buildMethod(boolean renderTypeBuffers) throws IOException {
-        String mesh = sectionBuild.mesh;
+    private boolean patchQueuedBuild() throws IOException {
+        ClassNode compiler = input(sectionBuild.compiler).node;
+        MethodNode compile = method(compiler, "compile",
+                "(FFF" + ref(sectionBuild.results) + ref(BUILDER_PACK) + ")Ljava/util/Set;", false);
+        ClassNode builder = input(BUILDER).node;
+        MethodNode end = method(builder, "end", "()V", false);
+        MethodNode pop = method(builder, "popNextBuffer", "()L" + PAIR + ";", false);
+        if (compile == null || end == null || pop == null || !queuesDrawState(end, pop)) return false;
+
+        String builderAccessor = "(" + ref(RENDER_TYPE) + ")" + ref(BUILDER);
+        InvokeDynamicInsnNode lookup = null;
+        for (AbstractInsnNode node : compile.instructions) {
+            if (!methodReference(node, "apply", "(" + ref(BUILDER_PACK) + ")" + FUNCTION,
+                    BUILDER_PACK, "builder", builderAccessor)) continue;
+            if (!callsLibrary(next(node), "java/util/stream/Stream", "map", "(" + FUNCTION + ")" + STREAM)
+                    || !methodReference(next(next(node)), "accept", "()" + CONSUMER, BUILDER, "end", "()V")
+                    || !callsLibrary(next(next(next(node))), "java/util/stream/Stream", "forEach", "(" + CONSUMER + ")V")
+                    || lookup != null) return false;
+            lookup = (InvokeDynamicInsnNode) node;
+        }
+        if (lookup == null || !addBounds(sectionBuild.state)
+                || builder.methods.stream().anyMatch(m -> m.name.equals(BUILD))) return false;
+
+        // Keep the layer identity until its FIFO entry has been written. Other callers keep the original end().
+        var finish = generated(sectionBuild.compiler, FINISH_LAYER, "(" + ref(BUILDER_PACK) + ref(RENDER_TYPE) + ")V");
+        var group = queuedBuildMethod(end);
+        finish.visitVarInsn(ALOAD, 0);
+        finish.visitVarInsn(ALOAD, 1);
+        call(finish, BUILDER_PACK, "builder", builderAccessor);
+        finish.visitVarInsn(ALOAD, 1);
+        finish.visitMethodInsn(INVOKEVIRTUAL, builder.name, BUILD, group.desc, false);
+        finish.visitInsn(RETURN);
+        compiler.methods.add(finish);
+        builder.methods.add(group);
+
+        AbstractInsnNode map = next(lookup);
+        compile.instructions.remove(next(map));
+        compile.instructions.remove(map);
+        compile.instructions.set(lookup, new InvokeDynamicInsnNode("accept", "(" + ref(BUILDER_PACK) + ")" + CONSUMER,
+                LAMBDA, Type.getMethodType("(Ljava/lang/Object;)V"),
+                new Handle(H_INVOKESTATIC, compiler.name, FINISH_LAYER, finish.desc, false),
+                Type.getMethodType("(" + ref(RENDER_TYPE) + ")V")));
+        return true;
+    }
+
+    private boolean methodReference(AbstractInsnNode node, String name, String desc, String owner, String method,
+            String methodDesc) {
+        return node instanceof InvokeDynamicInsnNode dynamic && dynamic.name.equals(name) && dynamic.desc.equals(desc)
+                && LAMBDA.equals(dynamic.bsm) && dynamic.bsmArgs.length == 3 && dynamic.bsmArgs[1] instanceof Handle handle
+                && handle.getTag() == H_INVOKEVIRTUAL && handle.getOwner().equals(names.type(owner))
+                && handle.getDesc().equals(methodDesc) && method.equals(names.member(handle.getOwner(), handle.getName(), methodDesc));
+    }
+
+    private boolean queuesDrawState(MethodNode end, MethodNode pop) {
+        String stateCtor = "(" + ref(layout.format) + "II" + ref(layout.topology) + ref(layout.indexType) + "ZZ)V";
+        int appends = 0;
+        for (AbstractInsnNode node : end.instructions) {
+            if (callsLibrary(node, "java/util/List", "add", "(Ljava/lang/Object;)Z")) {
+                if (!calls(previous(node), sectionBuild.state, "<init>", stateCtor)) return false;
+                appends++;
+            }
+        }
+        if (appends != 1) return false;
+        for (AbstractInsnNode node : pop.instructions) {
+            if (callsLibrary(node, "java/util/List", "get", "(I)Ljava/lang/Object;")
+                    && next(node) instanceof TypeInsnNode cast && cast.getOpcode() == CHECKCAST
+                    && cast.desc.equals(names.type(sectionBuild.state))) return true;
+        }
+        return false;
+    }
+
+    private MethodNode queuedBuildMethod(MethodNode end) throws IOException {
+        var out = new MethodNode(ACC_PUBLIC | ACC_SYNTHETIC, BUILD, "(" + ref(RENDER_TYPE) + ")V", null, null);
+        String builder = names.type(BUILDER);
         String state = sectionBuild.state;
-        var out = generated(sectionBuild.compiler, BUILD, "(" + ref(layer) + ref(mesh) + ")[I");
         var skip = new Label();
         out.visitVarInsn(ALOAD, 0);
+        field(out, BUILDER, "totalRenderedBytes", "I", GETFIELD);
+        out.visitVarInsn(ISTORE, 2);
+        out.visitVarInsn(ALOAD, 0);
+        out.visitMethodInsn(INVOKEVIRTUAL, builder, end.name, end.desc, false);
+        requireSolid(out, 1, skip);
+        out.visitVarInsn(ALOAD, 0);
+        field(out, BUILDER, "drawStates", "Ljava/util/List;", GETFIELD);
+        out.visitInsn(DUP);
+        out.visitMethodInsn(INVOKEINTERFACE, "java/util/List", "size", "()I", true);
+        out.visitInsn(ICONST_1);
+        out.visitInsn(ISUB);
+        out.visitMethodInsn(INVOKEINTERFACE, "java/util/List", "get", "(I)Ljava/lang/Object;", true);
+        out.visitTypeInsn(CHECKCAST, names.type(state));
+        out.visitVarInsn(ASTORE, 3);
+        requireQuadState(out, 3, true, skip);
+        out.visitVarInsn(ALOAD, 3);
+        call(out, state, "format", "()" + ref(layout.format));
+        out.visitVarInsn(ASTORE, 4);
+        requireBlockFormat(out, 4, 5, skip);
+
+        out.visitVarInsn(ALOAD, 3);
+        out.visitVarInsn(ALOAD, 0);
+        field(out, BUILDER, "buffer", BYTE_BUFFER, GETFIELD);
+        out.visitVarInsn(ILOAD, 2);
+        out.visitVarInsn(ALOAD, 0);
+        field(out, BUILDER, "totalRenderedBytes", "I", GETFIELD);
+        out.visitVarInsn(ALOAD, 4);
+        call(out, layout.format, "getVertexSize", "()I");
+        out.visitVarInsn(ALOAD, 3);
+        call(out, state, "vertexCount", "()I");
+        out.visitVarInsn(ALOAD, 3);
+        call(out, state, "indexCount", "()I");
+        out.visitMethodInsn(INVOKESTATIC, RUNTIME, "groupQueued", "(" + BYTE_BUFFER + "IIIII)[I", false);
+        out.visitFieldInsn(PUTFIELD, names.type(state), BOUNDS, "[I");
+        frame(out, skip, builder, names.type(RENDER_TYPE), INTEGER);
+        out.visitInsn(RETURN);
+        return out;
+    }
+
+    private void requireSolid(MethodNode out, int layerSlot, Label skip) throws IOException {
+        out.visitVarInsn(ALOAD, layerSlot);
         if (layer.equals(RENDER_TYPE)) {
             ClassNode type = input(RENDER_TYPE).node;
             MethodNode solid = method(type, "solid", "()" + ref(layer), true);
@@ -602,6 +738,14 @@ final class TerrainFacingPatch {
             field(out, LAYER, "SOLID", ref(LAYER), GETSTATIC);
         }
         out.visitJumpInsn(IF_ACMPNE, skip);
+    }
+
+    private MethodNode buildMethod(boolean renderTypeBuffers) throws IOException {
+        String mesh = sectionBuild.mesh;
+        String state = sectionBuild.state;
+        var out = generated(sectionBuild.compiler, BUILD, "(" + ref(layer) + ref(mesh) + ")[I");
+        var skip = new Label();
+        requireSolid(out, 0, skip);
         if (renderTypeBuffers) {
             out.visitVarInsn(ALOAD, 0);
             call(out, RENDER_TYPE, "mode", "()" + ref(layout.topology));
@@ -633,43 +777,11 @@ final class TerrainFacingPatch {
         out.visitVarInsn(ALOAD, 1);
         call(out, mesh, "drawState", "()" + ref(state));
         out.visitVarInsn(ASTORE, 2);
-        if (sectionBuild.renderedBuffer()) {
-            out.visitVarInsn(ALOAD, 2);
-            call(out, state, "indexOnly", "()Z");
-            out.visitJumpInsn(IFNE, skip);
-            out.visitVarInsn(ALOAD, 2);
-            call(out, state, "sequentialIndex", "()Z");
-            out.visitJumpInsn(IFEQ, skip);
-        }
-        out.visitVarInsn(ALOAD, 2);
-        call(out, state, layout.topologyAccessor(), "()" + ref(layout.topology));
-        field(out, layout.topology, "QUADS", ref(layout.topology), GETSTATIC);
-        out.visitJumpInsn(IF_ACMPNE, skip);
+        requireQuadState(out, 2, sectionBuild.renderedBuffer(), skip);
         out.visitVarInsn(ALOAD, 2);
         call(out, state, "format", "()" + ref(layout.format));
         out.visitVarInsn(ASTORE, 3);
-        if (sectionBuild.renderedBuffer()) {
-            out.visitVarInsn(ALOAD, 3);
-            field(out, DEFAULT_FORMAT, "BLOCK", ref(layout.format), GETSTATIC);
-            out.visitJumpInsn(IF_ACMPNE, skip);
-            out.visitVarInsn(ALOAD, 3);
-            call(out, BLAZE_FORMAT, "getElements", "()Lcom/google/common/collect/ImmutableList;");
-            out.visitInsn(ICONST_0);
-            out.visitMethodInsn(INVOKEVIRTUAL, "com/google/common/collect/ImmutableList", "get", "(I)Ljava/lang/Object;", false);
-            out.visitTypeInsn(CHECKCAST, names.type(BLAZE_ELEMENT));
-            out.visitVarInsn(ASTORE, 4);
-            out.visitVarInsn(ALOAD, 4);
-            call(out, BLAZE_ELEMENT, "isPosition", "()Z");
-            out.visitJumpInsn(IFEQ, skip);
-            out.visitVarInsn(ALOAD, 4);
-            call(out, BLAZE_ELEMENT, "getType", "()" + ref(BLAZE_ELEMENT + "$Type"));
-            field(out, BLAZE_ELEMENT + "$Type", "FLOAT", ref(BLAZE_ELEMENT + "$Type"), GETSTATIC);
-            out.visitJumpInsn(IF_ACMPNE, skip);
-            out.visitVarInsn(ALOAD, 4);
-            call(out, BLAZE_ELEMENT, "getCount", "()I");
-            out.visitInsn(ICONST_3);
-            out.visitJumpInsn(IF_ICMPNE, skip);
-        }
+        if (sectionBuild.renderedBuffer()) requireBlockFormat(out, 3, 4, skip);
         if (layout.gpuFormat != null) {
             out.visitVarInsn(ALOAD, 3);
             out.visitLdcInsn("Position");
@@ -708,14 +820,54 @@ final class TerrainFacingPatch {
         return out;
     }
 
+    private void requireQuadState(MethodNode out, int slot, boolean checkSequential, Label skip) throws IOException {
+        String state = sectionBuild.state;
+        if (checkSequential) {
+            out.visitVarInsn(ALOAD, slot);
+            call(out, state, "indexOnly", "()Z");
+            out.visitJumpInsn(IFNE, skip);
+            out.visitVarInsn(ALOAD, slot);
+            call(out, state, "sequentialIndex", "()Z");
+            out.visitJumpInsn(IFEQ, skip);
+        }
+        out.visitVarInsn(ALOAD, slot);
+        call(out, state, layout.topologyAccessor(), "()" + ref(layout.topology));
+        field(out, layout.topology, "QUADS", ref(layout.topology), GETSTATIC);
+        out.visitJumpInsn(IF_ACMPNE, skip);
+    }
+
+    private void requireBlockFormat(MethodNode out, int format, int element, Label skip) throws IOException {
+        out.visitVarInsn(ALOAD, format);
+        field(out, DEFAULT_FORMAT, "BLOCK", ref(layout.format), GETSTATIC);
+        out.visitJumpInsn(IF_ACMPNE, skip);
+        out.visitVarInsn(ALOAD, format);
+        call(out, BLAZE_FORMAT, "getElements", "()Lcom/google/common/collect/ImmutableList;");
+        out.visitInsn(ICONST_0);
+        out.visitMethodInsn(INVOKEVIRTUAL, "com/google/common/collect/ImmutableList", "get", "(I)Ljava/lang/Object;", false);
+        out.visitTypeInsn(CHECKCAST, names.type(BLAZE_ELEMENT));
+        out.visitVarInsn(ASTORE, element);
+        out.visitVarInsn(ALOAD, element);
+        call(out, BLAZE_ELEMENT, "isPosition", "()Z");
+        out.visitJumpInsn(IFEQ, skip);
+        out.visitVarInsn(ALOAD, element);
+        call(out, BLAZE_ELEMENT, "getType", "()" + ref(BLAZE_ELEMENT + "$Type"));
+        field(out, BLAZE_ELEMENT + "$Type", "FLOAT", ref(BLAZE_ELEMENT + "$Type"), GETSTATIC);
+        out.visitJumpInsn(IF_ACMPNE, skip);
+        out.visitVarInsn(ALOAD, element);
+        call(out, BLAZE_ELEMENT, "getCount", "()I");
+        out.visitInsn(ICONST_3);
+        out.visitJumpInsn(IF_ICMPNE, skip);
+    }
+
     private boolean patchVertexBuffers() throws IOException {
         ClassNode buffer = input(VERTEX_BUFFER).node;
         ClassNode renderer = input(LEVEL).node;
+        boolean queued = sectionBuild.queuedBuffer();
         String vertexType = ref(VERTEX_BUFFER);
         MethodNode terrain = method(renderer, "renderSectionLayer",
                 "(" + ref(RENDER_TYPE) + "DDDLorg/joml/Matrix4f;Lorg/joml/Matrix4f;)V", false);
         int cameraSlot = 2;
-        if (terrain == null && sectionBuild.renderedBuffer()) {
+        if (terrain == null && (sectionBuild.renderedBuffer() || queued)) {
             cameraSlot = 3;
             String layerMethod = sectionBuild.section.equals(SECTION) ? "renderSectionLayer" : "renderChunkLayer";
             for (String matrix : List.of("org/joml/Matrix4f", "com/mojang/math/Matrix4f")) {
@@ -723,8 +875,9 @@ final class TerrainFacingPatch {
                 if (terrain != null) break;
             }
         }
-        MethodNode upload = method(buffer, "upload", "(" + ref(sectionBuild.mesh) + ")V", false);
-        MethodNode draw = method(buffer, "draw", "()V", false);
+        MethodNode upload = method(buffer, queued ? "upload_" : "upload", "(" + ref(sectionBuild.mesh) + ")V", false);
+        String drawMethod = queued ? "drawChunkLayer" : "draw";
+        MethodNode draw = method(buffer, drawMethod, "()V", false);
         if (terrain == null || upload == null || draw == null) return false;
         VarInsnNode origin = resultStore(terrain, sectionBuild.section, "getOrigin", "()" + ref(BLOCK));
         VarInsnNode slice = resultStore(terrain, sectionBuild.section, "getBuffer", "(" + ref(RENDER_TYPE) + ")" + vertexType);
@@ -734,7 +887,7 @@ final class TerrainFacingPatch {
         MethodInsnNode indexedDraw = null;
         FieldInsnNode uploadedMode = null;
         for (AbstractInsnNode node : terrain.instructions) {
-            if (!calls(node, VERTEX_BUFFER, "draw", "()V")) continue;
+            if (!calls(node, VERTEX_BUFFER, drawMethod, "()V")) continue;
             if (sectionDraw != null || !(previous(node) instanceof VarInsnNode load)
                     || load.getOpcode() != ALOAD || load.var != slice.var) return false;
             sectionDraw = (MethodInsnNode) node;
@@ -754,16 +907,28 @@ final class TerrainFacingPatch {
             }
             uploadedMode = field;
         }
-        if (sectionDraw == null || indexedDraw == null || uploadedMode == null
-                || !(previous(previous(indexedDraw)) instanceof MethodInsnNode indexType)
-                || !indexType.owner.equals(buffer.name) || !indexType.desc.equals("()" + ref(layout.indexType))
-                || !addBounds(VERTEX_BUFFER) || !originalGlDraw()) return false;
+        if (sectionDraw == null || indexedDraw == null || uploadedMode == null) return false;
+        AbstractInsnNode indexType = previous(previous(indexedDraw));
+        String indexDesc = ref(layout.indexType);
+        int boundsSlot = 1;
+        String boundsOwner = sectionBuild.mesh;
+        if (queued) {
+            if (!(indexType instanceof FieldInsnNode field) || field.getOpcode() != GETFIELD
+                    || !field.owner.equals(buffer.name) || !field.desc.equals(indexDesc)
+                    || !"indexType".equals(names.member(field.owner, field.name, field.desc))) return false;
+            boundsSlot = queuedStateSlot(upload, uploadedMode);
+            boundsOwner = sectionBuild.state;
+            if (boundsSlot < 0) return false;
+        } else if (!(indexType instanceof MethodInsnNode getter)
+                || !getter.owner.equals(buffer.name) || !getter.desc.equals("()" + indexDesc)) return false;
+        List<AbstractInsnNode> drawCheck = originalGlDrawCheck();
+        if (drawCheck.isEmpty() || !addBounds(VERTEX_BUFFER)) return false;
 
         buffer.fields.add(new FieldNode(ACC_PUBLIC | ACC_SYNTHETIC, VERTEX_MASK, "I", null, null));
         var remember = new InsnList();
         remember.add(new VarInsnNode(ALOAD, 0));
-        remember.add(new VarInsnNode(ALOAD, 1));
-        remember.add(new FieldInsnNode(GETFIELD, names.type(sectionBuild.mesh), BOUNDS, "[I"));
+        remember.add(new VarInsnNode(ALOAD, boundsSlot));
+        remember.add(new FieldInsnNode(GETFIELD, names.type(boundsOwner), BOUNDS, "[I"));
         remember.add(new FieldInsnNode(PUTFIELD, buffer.name, BOUNDS, "[I"));
         upload.instructions.insert(uploadedMode, remember);
 
@@ -779,11 +944,26 @@ final class TerrainFacingPatch {
         mask.add(new FieldInsnNode(PUTFIELD, buffer.name, VERTEX_MASK, "I"));
         terrain.instructions.insert(origin, mask);
 
-        MethodNode helper = vertexRangeMethod(indexType, indexedDraw);
+        MethodNode helper = vertexRangeMethod(indexType, indexedDraw, drawCheck);
         buffer.methods.add(helper);
         draw.instructions.insertBefore(indexedDraw, new VarInsnNode(ALOAD, 0));
         draw.instructions.set(indexedDraw, new MethodInsnNode(INVOKESTATIC, buffer.name, DRAW_RANGE, helper.desc, false));
         return true;
+    }
+
+    private int queuedStateSlot(MethodNode upload, FieldInsnNode mode) {
+        int pair = resultSlot(upload, BUILDER, "popNextBuffer", "()L" + PAIR + ";");
+        if (pair < 0 || !(previous(previous(mode)) instanceof VarInsnNode state) || state.getOpcode() != ALOAD) return -1;
+        for (AbstractInsnNode node = upload.instructions.getFirst(); node != mode; node = node.getNext()) {
+            if (callsLibrary(node, PAIR, "getFirst", "()Ljava/lang/Object;")
+                    && previous(node) instanceof VarInsnNode load && load.getOpcode() == ALOAD && load.var == pair
+                    && next(node) instanceof TypeInsnNode cast && cast.getOpcode() == CHECKCAST
+                    && cast.desc.equals(names.type(sectionBuild.state))
+                    && next(cast) instanceof VarInsnNode store && store.getOpcode() == ASTORE && store.var == state.var) {
+                return state.var;
+            }
+        }
+        return -1;
     }
 
     private MethodInsnNode coordinate(String name) throws IOException {
@@ -793,17 +973,39 @@ final class TerrainFacingPatch {
         return new MethodInsnNode(INVOKEVIRTUAL, vector.name, getter.name, getter.desc, false);
     }
 
-    private boolean originalGlDraw() throws IOException {
-        MethodNode draw = method(input(RENDER_SYSTEM).node, "drawElements", "(III)V", true);
-        if (draw == null) return false;
+    private List<AbstractInsnNode> originalGlDrawCheck() throws IOException {
+        ClassNode renderSystem = input(RENDER_SYSTEM).node;
+        MethodNode draw = method(renderSystem, "drawElements", "(III)V", true);
+        if (draw == null) return List.of();
         List<AbstractInsnNode> code = java.util.Arrays.stream(draw.instructions.toArray())
                 .filter(node -> node.getOpcode() >= 0).toList();
-        return code.size() == 7 && calls(code.get(0), RENDER_SYSTEM, "assertOnRenderThread", "()V")
-                && code.get(4).getOpcode() == LCONST_0 && calls(code.get(5), GL_STATE, "_drawElements", "(IIIJ)V")
-                && code.get(6).getOpcode() == RETURN;
+        int args = code.size() - 6;
+        if (args != 1 && args != 2) return List.of();
+        for (int slot = 0; slot < 3; slot++) {
+            if (!(code.get(args + slot) instanceof VarInsnNode load) || load.getOpcode() != ILOAD || load.var != slot) {
+                return List.of();
+            }
+        }
+        if (code.get(args + 3).getOpcode() != LCONST_0 || !calls(code.get(args + 4), GL_STATE, "_drawElements", "(IIIJ)V")
+                || code.get(args + 5).getOpcode() != RETURN) return List.of();
+        if (args == 1 && calls(code.get(0), RENDER_SYSTEM, "assertOnRenderThread", "()V")) {
+            return code.subList(0, args);
+        }
+        if (args == 2 && code.get(0) instanceof InvokeDynamicInsnNode supplier
+                && supplier.name.equals("get") && supplier.desc.equals("()Ljava/util/function/Supplier;")
+                && LAMBDA.equals(supplier.bsm) && supplier.bsmArgs.length == 3 && supplier.bsmArgs[1] instanceof Handle check
+                && check.getTag() == H_INVOKESTATIC && check.getOwner().equals(renderSystem.name)
+                && check.getDesc().equals("()Z")
+                && calls(code.get(1), RENDER_SYSTEM, "assertThread", "(Ljava/util/function/Supplier;)V")
+                && renderSystem.methods.stream().anyMatch(m -> m.name.equals(check.getName()) && m.desc.equals(check.getDesc())
+                        && (m.access & (ACC_PUBLIC | ACC_STATIC)) == (ACC_PUBLIC | ACC_STATIC))) {
+            return code.subList(0, args);
+        }
+        return List.of();
     }
 
-    private MethodNode vertexRangeMethod(MethodInsnNode indexType, MethodInsnNode originalDraw) throws IOException {
+    private MethodNode vertexRangeMethod(AbstractInsnNode indexType, MethodInsnNode originalDraw,
+            List<AbstractInsnNode> drawCheck) throws IOException {
         String buffer = names.type(VERTEX_BUFFER);
         var out = generated(VERTEX_BUFFER, DRAW_RANGE, "(III" + ref(VERTEX_BUFFER) + ")V");
         var original = new Label();
@@ -817,8 +1019,9 @@ final class TerrainFacingPatch {
         out.visitVarInsn(ILOAD, 4);
         out.visitJumpInsn(IFEQ, original);
         out.visitVarInsn(ALOAD, 3);
-        field(out, VERTEX_BUFFER, "sequentialIndices", ref(RENDER_SYSTEM + "$AutoStorageIndexBuffer"), GETFIELD);
-        out.visitJumpInsn(IFNULL, original);
+        boolean queued = sectionBuild.queuedBuffer();
+        field(out, VERTEX_BUFFER, "sequentialIndices", queued ? "Z" : ref(RENDER_SYSTEM + "$AutoStorageIndexBuffer"), GETFIELD);
+        out.visitJumpInsn(queued ? IFEQ : IFNULL, original);
         out.visitVarInsn(ALOAD, 3);
         out.visitFieldInsn(GETFIELD, buffer, BOUNDS, "[I");
         out.visitVarInsn(ASTORE, 5);
@@ -831,7 +1034,7 @@ final class TerrainFacingPatch {
         out.visitInsn(ICONST_0);
         out.visitMethodInsn(INVOKESTATIC, RUNTIME, "visibleRange", "([IIIIZ)J", false);
         out.visitVarInsn(LSTORE, 6);
-        out.visitMethodInsn(INVOKESTATIC, names.type(RENDER_SYSTEM), "assertOnRenderThread", "()V", false);
+        for (AbstractInsnNode instruction : drawCheck) out.instructions.add(instruction.clone(Map.of()));
         out.visitVarInsn(LLOAD, 6);
         out.visitInsn(L2I);
         out.visitJumpInsn(IFEQ, done);
@@ -1016,7 +1219,8 @@ final class TerrainFacingPatch {
         FieldNode member = type.fields.stream().filter(f -> desc.equals(f.desc)
                 && ((f.access & ACC_STATIC) != 0) == (opcode == GETSTATIC)
                 && symbol.equals(names.member(type.name, f.name, desc))).findFirst().orElse(null);
-        if (member == null || ((member.access & ACC_PUBLIC) == 0 && !owner.equals(LEVEL) && !owner.equals(VERTEX_BUFFER))) {
+        if (member == null || ((member.access & ACC_PUBLIC) == 0
+                && !owner.equals(LEVEL) && !owner.equals(VERTEX_BUFFER) && !owner.equals(BUILDER))) {
             throw new IllegalStateException("missing terrain field: " + owner + "." + symbol);
         }
         out.visitFieldInsn(opcode, type.name, member.name, desc);
@@ -1045,6 +1249,10 @@ final class TerrainFacingPatch {
     private static boolean mapPut(AbstractInsnNode node) {
         return node instanceof MethodInsnNode call && call.getOpcode() == INVOKEINTERFACE && call.owner.equals("java/util/Map")
                 && call.name.equals("put") && call.desc.equals("(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
+    }
+
+    private static boolean callsLibrary(AbstractInsnNode node, String owner, String name, String desc) {
+        return node instanceof MethodInsnNode call && call.owner.equals(owner) && call.name.equals(name) && call.desc.equals(desc);
     }
 
     private static AbstractInsnNode next(AbstractInsnNode node) {

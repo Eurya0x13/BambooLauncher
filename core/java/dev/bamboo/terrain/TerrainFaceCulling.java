@@ -37,12 +37,22 @@ public final class TerrainFaceCulling {
     private TerrainFaceCulling() {}
 
     public static int[] group(ByteBuffer input, int stride, int positionOffset, int vertexCount, int indexCount) {
+        return group(input, input.position(), input.limit(), stride, positionOffset, vertexCount, indexCount);
+    }
+
+    public static int[] groupQueued(ByteBuffer input, int start, int end, int stride, int vertexCount, int indexCount) {
+        return group(input, start, end, stride, 0, vertexCount, indexCount);
+    }
+
+    private static int[] group(ByteBuffer input, int start, int end, int stride, int positionOffset,
+            int vertexCount, int indexCount) {
+        if (start < 0 || end < start || end > input.limit()) return null;
+        int size = end - start;
         if (vertexCount <= 0 || vertexCount % 4 != 0 || (long) vertexCount / 4 * 6 != indexCount
                 || positionOffset < 0 || stride < 12 || positionOffset > stride - 12
-                || input.isReadOnly() || (long) stride * vertexCount != input.remaining()) return null;
+                || input.isReadOnly() || (long) stride * vertexCount != size) return null;
 
         ByteBuffer vertices = input.duplicate().order(ByteOrder.nativeOrder());
-        int base = vertices.position();
         int quadSize = stride * 4;
         int quads = vertexCount / 4;
         Scratch scratch = SCRATCH.get();
@@ -58,7 +68,7 @@ public final class TerrainFaceCulling {
         int previous = 0;
         boolean sorted = true;
         for (int quad = 0; quad < quads; quad++) {
-            int face = face(vertices, base + quad * quadSize + positionOffset, stride);
+            int face = face(vertices, start + quad * quadSize + positionOffset, stride);
             // Moving a known face across arbitrary geometry could change its depth-test ordering.
             if (face < 0) return null;
             directions[quad] = (byte) face;
@@ -73,14 +83,14 @@ public final class TerrainFaceCulling {
             offsets[face] = boundaries[face] / 6 * quadSize;
         }
         if (!sorted) {
-            byte[] storage = scratch.vertexStorage(vertices.remaining());
+            byte[] storage = scratch.vertexStorage(size);
             for (int quad = 0; quad < quads; quad++) {
                 int direction = directions[quad];
                 int offset = offsets[direction];
-                vertices.get(base + quad * quadSize, storage, offset, quadSize);
+                vertices.get(start + quad * quadSize, storage, offset, quadSize);
                 offsets[direction] += quadSize;
             }
-            vertices.put(base, storage, 0, vertices.remaining());
+            vertices.put(start, storage, 0, size);
         }
         return boundaries;
     }
