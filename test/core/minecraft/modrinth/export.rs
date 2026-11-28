@@ -137,16 +137,16 @@ fn offline_export_previews_local_files_and_rejects_changed_content() -> Result<(
 
     let output = temporary.path().join("exports");
     fs::create_dir(&output)?;
-    assert!(
-        plan.write(
+    let error = plan
+        .write(
             &output,
             ExportOptions {
                 saves: false,
                 local: true
-            }
+            },
         )
-        .is_err()
-    );
+        .expect_err("changed local content must be rejected");
+    assert!(error.to_string().contains("mods/local.jar"), "{error:#}");
     assert_eq!(fs::read_dir(&output)?.count(), 0);
     assert!(plan.write(&output, ExportOptions::default())?.is_file());
     Ok(())
