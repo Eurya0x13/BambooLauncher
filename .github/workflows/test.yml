@@ -57,7 +57,7 @@ jobs:
       - name: Install host dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxfixes-dev libxrender-dev libxinerama-dev libxcursor-dev xvfb xauth
+          sudo apt-get install -y build-essential cmake ninja-build fonts-dejavu-core libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxfixes-dev libxrender-dev libxinerama-dev libxcursor-dev xvfb xauth
       - if: matrix.suite == 'android-pacing'
         run: bash scripts/android/check-pacing.sh
       - if: matrix.suite == 'android-startup'

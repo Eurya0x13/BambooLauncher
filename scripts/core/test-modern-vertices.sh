@@ -56,14 +56,28 @@ with ThreadPoolExecutor(max_workers=6) as executor:
 classpath.write_text(':'.join(map(str, paths)))
 PY
 
+while read -r artifact digest; do
+    file="$cache/$artifact"
+    if ! printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status 2>/dev/null; then
+        url="org/lwjgl/lwjgl-tinyfd/3.4.3/$artifact"
+        curl -fsSL --retry 3 --retry-all-errors \
+            "https://maven-central.storage-download.googleapis.com/maven2/$url" -o "$stage/download"
+        printf '%s  %s\n' "$digest" "$stage/download" | sha256sum --check --status
+        mv "$stage/download" "$file"
+    fi
+done <<'EOF'
+lwjgl-tinyfd-3.4.3.jar c05382c17c2e107eecd2b11f65d84b7cd7061ed89f33226d7223db66785f3ced
+lwjgl-tinyfd-3.4.3-natives-linux.jar 69f5798f990c3bd66e70191d3bb1a277bf8a20213e8fb0167783cda41c7b8ecf
+EOF
 client="$cache/26.3.jar"
 python3 scripts/core/build-minecraft-agent.py "$cache" "$stage/agent.jar"
-classpath="$stage/classes:$(cat "$stage/classpath"):$stage/agent.jar"
+classpath="$stage/classes:$(cat "$stage/classpath"):$stage/agent.jar:$cache/lwjgl-tinyfd-3.4.3.jar:$cache/lwjgl-tinyfd-3.4.3-natives-linux.jar"
 mkdir -p "$stage/classes"
 javac -cp "$classpath" -d "$stage/classes" \
     test/core/java/fixtures/cube-corners-26.3/CubeCornerVerticesTest.java \
     test/core/java/fixtures/particle-quads/ParticleQuadVerticesTest.java \
-    test/core/java/fixtures/batched-atlas-26.3/BatchedAtlasRefreshTest.java
+    test/core/java/fixtures/batched-atlas-26.3/BatchedAtlasRefreshTest.java \
+    test/android/java/Lwjgl343NativeTest.java test/android/java/LwjglSharedNativeTest.java
 for test in CubeCornerVerticesTest ParticleQuadVerticesTest; do
     for mode in off on; do
         patched=false
@@ -75,4 +89,6 @@ for test in CubeCornerVerticesTest ParticleQuadVerticesTest; do
 done
 java -ea -Xverify:all -Dbamboo.terrain=on -javaagent:"$stage/agent.jar=$client" \
     -cp "$classpath" BatchedAtlasRefreshTest
+java -ea -Xverify:all -cp "$classpath" Lwjgl343NativeTest
+java -ea -Xverify:all -cp "$classpath" LwjglSharedNativeTest "${BAMBOO_TEST_FONT:-/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf}"
 echo 'Modern cube, particle and atlas tests passed'
