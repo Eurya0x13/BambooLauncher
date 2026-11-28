@@ -1,0 +1,77 @@
+diff --git a/src/android/jni.rs b/src/android/jni.rs
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -1616,9 +1616,12 @@
+     }
+ }
+ 
++pub use super::text_input::set_native_editor_hint_provider;
++
+ pub(super) fn show_native_editor(
+     session: u64,
+     text: &str,
++    hint: &str,
+     start: usize,
+     end: usize,
+     multiline: bool,
+@@ -1626,14 +1629,16 @@
+     let opened = with_env(|env| {
+         let activity = activity(env)?;
+         let text = env.new_string(text).map_err(|error| error.to_string())?;
++        let hint = env.new_string(hint).map_err(|error| error.to_string())?;
+         let opened = env
+             .call_method(
+                 &activity,
+                 jni::jni_str!("gpuiShowNativeEditor"),
+-                jni::jni_sig!("(JLjava/lang/String;IIZ)Z"),
++                jni::jni_sig!("(JLjava/lang/String;Ljava/lang/String;IIZ)Z"),
+                 &[
+                     JValue::Long(session as i64),
+                     JValue::Object(&text),
++                    JValue::Object(&hint),
+                     JValue::Int(start as i32),
+                     JValue::Int(end as i32),
+                     JValue::Bool(multiline),
+diff --git a/src/android/text_input.rs b/src/android/text_input.rs
+--- a/src/android/text_input.rs
++++ b/src/android/text_input.rs
+@@ -2,7 +2,7 @@
+ 
+ use gpui::{
+     DispatchEventResult, FocusId, KeyDownEvent, Keystroke, Modifiers, PlatformInput,
+-    PlatformInputHandler,
++    PlatformInputHandler, SharedString,
+ };
+ use parking_lot::Mutex;
+ use std::{
+@@ -19,6 +19,17 @@
+ static EDITOR_FOCUS: Mutex<Option<FocusId>> = Mutex::new(None);
+ const EDITOR_CLOSED: i32 = 6;
+ const EDITOR_CHANGED: i32 = 7;
++
++type NativeEditorHintProvider = Rc<dyn Fn(FocusId) -> Option<SharedString>>;
++
++thread_local! {
++    static EDITOR_HINT_PROVIDER: RefCell<Option<NativeEditorHintProvider>> = const { RefCell::new(None) };
++}
++
++/// Register the focused field's placeholder provider on the GPUI thread.
++pub fn set_native_editor_hint_provider(provider: NativeEditorHintProvider) {
++    EDITOR_HINT_PROVIDER.with(|slot| *slot.borrow_mut() = Some(provider));
++}
+ 
+ pub(super) struct ImeEvent {
+     pub session: u64,
+@@ -69,7 +80,11 @@
+             };
+             let session = new_session();
+             *EDITOR_FOCUS.lock() = Some(focus);
+-            if !super::jni::show_native_editor(session, &text, start, end, multiline) {
++            let hint = EDITOR_HINT_PROVIDER
++                .with(|provider| provider.borrow().clone())
++                .and_then(|provider| provider(focus))
++                .unwrap_or_default();
++            if !super::jni::show_native_editor(session, &text, &hint, start, end, multiline) {
+                 super::jni::show_keyboard_android(crate::KeyboardType::Default);
+             }
+         } else {

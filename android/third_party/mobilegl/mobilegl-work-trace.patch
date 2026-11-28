@@ -1,0 +1,407 @@
+diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESDraw.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESDraw.cpp
+--- a/MobileGL/MG_Backend/DirectGLES/DirectGLESDraw.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESDraw.cpp
+@@ -8,6 +8,14 @@
+ 
+ #include "DirectGLESInternal.h"
++#include "BambooFrameTrace.h"
+ 
+ namespace MobileGL::MG_Backend::DirectGLES {
++#if defined(__ANDROID__)
++    thread_local bool g_bambooTraceSample = false;
++    extern "C" __attribute__((visibility("default"))) void MobileGL_SetAndroidFrameTraceSample(bool active) {
++        g_bambooTraceSample = active;
++    }
++#endif
++
+     const Uint8* ResolveIndirectCommandBytes(const void* indirect, SizeT requiredBytes, const char* label) {
+         // P5c (hd, CONTRACT-P5C §3.5): under an active transport the command buffer resolves
+@@ -421,5 +429,5 @@
+                             commandBytes, commandOffset, stride, i, static_cast<Uint8>(indexSize), drawIndirectBuffer))
+                         return;
+-                    g_GLESFuncs.glDrawElementsIndirect(mode, type, reinterpret_cast<const void*>(cmdByteOffset));
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsIndirect, mode, type, reinterpret_cast<const void*>(cmdByteOffset));
+                 });
+             }
+@@ -439,6 +447,5 @@
+                             commandBytes, commandOffset, stride, i, static_cast<Uint8>(indexSize), drawIndirectBuffer))
+                         return;
+-                    g_GLESFuncs.glDrawElementsInstancedBaseVertex(
+-                        mode, static_cast<GLsizei>(cmd.count), type, reinterpret_cast<const GLvoid*>(indexByteOffset),
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsInstancedBaseVertex, mode, static_cast<GLsizei>(cmd.count), type, reinterpret_cast<const GLvoid*>(indexByteOffset),
+                         static_cast<GLsizei>(cmd.instanceCount), cmd.baseVertex);
+                 });
+@@ -490,5 +497,5 @@
+                                                                                      stride, i, 0, drawIndirectBuffer))
+                         return;
+-                    g_GLESFuncs.glDrawArraysIndirect(mode, reinterpret_cast<const void*>(cmdByteOffset));
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawArraysIndirect, mode, reinterpret_cast<const void*>(cmdByteOffset));
+                 });
+             }
+@@ -506,5 +513,5 @@
+                                                                                      stride, i, 0, drawIndirectBuffer))
+                         return;
+-                    g_GLESFuncs.glDrawArraysInstanced(mode, static_cast<GLint>(cmd.first),
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawArraysInstanced, mode, static_cast<GLint>(cmd.first),
+                                                       static_cast<GLsizei>(cmd.count),
+                                                       static_cast<GLsizei>(cmd.instanceCount));
+@@ -991,4 +998,5 @@
+ 
+     void DrawElements(GLenum mode, GLsizei count, GLenum type, const void* indices) {
++        const BambooTraceScope trace("BAMBOO_MGL_DRAW_PATH");
+         if (!VertexArrayImpl::SyncClientSideVertexArraysForIndexedFetch(type, count, indices, 1, 0, 0)) return;
+ #if MOBILEGL_LOG_ACTIVE_LEVEL <= MOBILEGL_LOG_LEVEL_DEBUG && MOBILEGL_ENABLE_SCOPE_MARKER
+@@ -1000,8 +1008,9 @@
+         if (!restart.DrawIsValid()) return;
+         ForEachViewportRoutingPass(
+-            [&] { g_GLESFuncs.glDrawElements(mode, count, restart.IndexType(), restart.Indices()); });
++            [&] { BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElements, mode, count, restart.IndexType(), restart.Indices()); });
+     }
+ 
+     void DrawArrays(GLenum mode, GLint first, GLsizei count) {
++        const BambooTraceScope trace("BAMBOO_MGL_DRAW_PATH");
+ #if MOBILEGL_LOG_ACTIVE_LEVEL <= MOBILEGL_LOG_LEVEL_DEBUG && MOBILEGL_ENABLE_SCOPE_MARKER
+         DebugImpl::OpenGLScopeMarker marker(__func__);
+@@ -1010,8 +1019,9 @@
+         PrepareForDraw(syncBit);
+         VertexArrayImpl::SyncClientSideVertexArraysForDrawArrays(first, count);
+-        ForEachViewportRoutingPass([&] { g_GLESFuncs.glDrawArrays(mode, first, count); });
++        ForEachViewportRoutingPass([&] { BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawArrays, mode, first, count); });
+     }
+ 
+     void DrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const GLvoid* indices, GLint basevertex) {
++        const BambooTraceScope trace("BAMBOO_MGL_DRAW_PATH");
+         if (!VertexArrayImpl::SyncClientSideVertexArraysForIndexedFetch(type, count, indices, 1, basevertex, 0)) return;
+ #if MOBILEGL_LOG_ACTIVE_LEVEL <= MOBILEGL_LOG_LEVEL_DEBUG && MOBILEGL_ENABLE_SCOPE_MARKER
+@@ -1024,5 +1034,5 @@
+         SetCurrentBaseVertex(basevertex);
+         ForEachViewportRoutingPass([&] {
+-            g_GLESFuncs.glDrawElementsBaseVertex(mode, count, restart.IndexType(), restart.Indices(), basevertex);
++            BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsBaseVertex, mode, count, restart.IndexType(), restart.Indices(), basevertex);
+         });
+         SetCurrentBaseVertex(0);
+@@ -1045,5 +1055,5 @@
+             VertexArrayImpl::SyncClientSideVertexArraysForDrawArrays(first[i], count[i]);
+             if (feedDrawID) SetCurrentDrawID(static_cast<Uint32>(i));
+-            ForEachViewportRoutingPass([&] { g_GLESFuncs.glDrawArrays(mode, first[i], count[i]); });
++            ForEachViewportRoutingPass([&] { BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawArrays, mode, first[i], count[i]); });
+         }
+         if (feedDrawID) SetCurrentDrawID(0);
+@@ -1298,5 +1308,5 @@
+         SetCurrentBaseVertex(basevertex);
+         ForEachViewportRoutingPass([&] {
+-            g_GLESFuncs.glDrawRangeElementsBaseVertex(mode, start, end, count, restart.IndexType(), restart.Indices(),
++            BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawRangeElementsBaseVertex, mode, start, end, count, restart.IndexType(), restart.Indices(),
+                                                       basevertex);
+         });
+@@ -1311,5 +1321,5 @@
+         if (!restart.DrawIsValid()) return;
+         ForEachViewportRoutingPass(
+-            [&] { g_GLESFuncs.glDrawRangeElements(mode, start, end, count, restart.IndexType(), restart.Indices()); });
++            [&] { BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawRangeElements, mode, start, end, count, restart.IndexType(), restart.Indices()); });
+     }
+ 
+@@ -1349,8 +1359,7 @@
+         ForEachViewportRoutingPass([&] {
+             if (UseNativeBaseInstance()) {
+-                g_GLESFuncs.glDrawElementsInstancedBaseVertexBaseInstanceEXT(
+-                    mode, count, restart.IndexType(), restart.Indices(), instancecount, basevertex, baseinstance);
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsInstancedBaseVertexBaseInstanceEXT, mode, count, restart.IndexType(), restart.Indices(), instancecount, basevertex, baseinstance);
+             } else {
+-                g_GLESFuncs.glDrawElementsInstancedBaseVertex(mode, count, restart.IndexType(), restart.Indices(),
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsInstancedBaseVertex, mode, count, restart.IndexType(), restart.Indices(),
+                                                               instancecount, basevertex);
+             }
+@@ -1371,5 +1380,5 @@
+         SetCurrentBaseVertex(basevertex);
+         ForEachViewportRoutingPass([&] {
+-            g_GLESFuncs.glDrawElementsInstancedBaseVertex(mode, count, type, restart.Indices(), instancecount,
++            BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsInstancedBaseVertex, mode, count, type, restart.Indices(), instancecount,
+                                                           basevertex);
+         });
+@@ -1390,8 +1399,8 @@
+         ForEachViewportRoutingPass([&] {
+             if (UseNativeBaseInstance()) {
+-                g_GLESFuncs.glDrawElementsInstancedBaseInstanceEXT(mode, count, restart.IndexType(), restart.Indices(),
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsInstancedBaseInstanceEXT, mode, count, restart.IndexType(), restart.Indices(),
+                                                                    instancecount, baseinstance);
+             } else {
+-                g_GLESFuncs.glDrawElementsInstanced(mode, count, restart.IndexType(), restart.Indices(), instancecount);
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsInstanced, mode, count, restart.IndexType(), restart.Indices(), instancecount);
+             }
+         });
+@@ -1400,4 +1409,5 @@
+ 
+     void DrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const void* indices, GLsizei instancecount) {
++        const BambooTraceScope trace("BAMBOO_MGL_DRAW_PATH");
+         if (!VertexArrayImpl::SyncClientSideVertexArraysForIndexedFetch(type, count, indices, instancecount, 0, 0))
+             return;
+@@ -1407,5 +1417,5 @@
+         if (!restart.DrawIsValid()) return;
+         ForEachViewportRoutingPass([&] {
+-            g_GLESFuncs.glDrawElementsInstanced(mode, count, restart.IndexType(), restart.Indices(), instancecount);
++            BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawElementsInstanced, mode, count, restart.IndexType(), restart.Indices(), instancecount);
+         });
+     }
+@@ -1445,7 +1455,7 @@
+         ForEachViewportRoutingPass([&] {
+             if (UseNativeBaseInstance()) {
+-                g_GLESFuncs.glDrawArraysInstancedBaseInstanceEXT(mode, first, count, instancecount, baseinstance);
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawArraysInstancedBaseInstanceEXT, mode, first, count, instancecount, baseinstance);
+             } else {
+-                g_GLESFuncs.glDrawArraysInstanced(mode, first, count, instancecount);
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawArraysInstanced, mode, first, count, instancecount);
+             }
+         });
+@@ -1454,7 +1464,8 @@
+ 
+     void DrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instancecount) {
++        const BambooTraceScope trace("BAMBOO_MGL_DRAW_PATH");
+         DrawSyncFlags syncBit = DrawSyncBit::Instancing;
+         PrepareForDraw(syncBit);
+-        ForEachViewportRoutingPass([&] { g_GLESFuncs.glDrawArraysInstanced(mode, first, count, instancecount); });
++        ForEachViewportRoutingPass([&] { BambooTraceDriver("BAMBOO_MGL_DRIVER_DRAW", g_GLESFuncs.glDrawArraysInstanced, mode, first, count, instancecount); });
+     }
+ 
+diff --git a/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp b/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp
+--- a/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp
+@@ -10,5 +10,6 @@
+ #include "DirectGLESInternal.h"
+ #include "PackedTextureUpload.h"
+ #include "TextureUploadBoxes.h"
++#include "BambooFrameTrace.h"
+ 
+ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -340,4 +341,5 @@
+                                                  GLenum uploadType, Vector<Float>& convertedData,
+                                                  Vector<Uint8>& widenedData) {
++            const BambooTraceScope trace("BAMBOO_MGL_TEXTURE_CONVERT");
+             const void* uploadData =
+                 PrepareNormFloatFallbackUpload(format, texelSize, data, byteSize, uploadType, convertedData);
+@@ -488,4 +490,5 @@
+                                                      const IntVec3& texelSize, const void* data, SizeT byteSize,
+                                                      Vector<Uint8>& widenedData) {
++            const BambooTraceScope trace("BAMBOO_MGL_TEXTURE_CONVERT");
+             if (!widening || widening.SourceChannels == 0 || widening.SourceChannels > 4) {
+                 return data;
+@@ -536,4 +539,5 @@
+                                                    const void* data, SizeT byteSize, GLenum* inOutType,
+                                                    Vector<Uint8>& packedData) {
++            const BambooTraceScope trace("BAMBOO_MGL_TEXTURE_CONVERT");
+             if (format != TextureInternalFormat::RGB5 && format != TextureInternalFormat::RGB5A1) {
+                 return data;
+@@ -758,4 +762,5 @@
+         void BackendTextureObject::SyncMipmapsToBackend(
+             const SharedPtr<MG_State::GLState::ITextureObject>& stateTextureObject) {
++            const BambooTraceScope trace("BAMBOO_MGL_TEXTURE_SYNC");
+             // P5e (tx2): null IS the by-handle arm once a handle has been noted on this twin;
+             // see the twin note in SyncBuiltinSamplerToBackend. P5e (fix1): "a handle was noted"
+@@ -1114,5 +1119,5 @@
+                             case TextureTarget::Texture2D:
+                             case TextureTarget::TextureCubeMap:
+-                                g_GLESFuncs.glTexImage2D(glUploadTarget, static_cast<GLint>(level),
++                                BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexImage2D, glUploadTarget, static_cast<GLint>(level),
+                                                          (GLint)glInternalFormat, static_cast<GLsizei>(uploadSize.x()),
+                                                          static_cast<GLsizei>(uploadSize.y()), 0, glFormat, glType,
+@@ -1124,6 +1129,5 @@
+                             // like a 2D array whose depth is 6 * the cube count.
+                             case TextureTarget::TextureCubeMapArray:
+-                                g_GLESFuncs.glTexImage3D(
+-                                    glUploadTarget, static_cast<GLint>(level), (GLint)glInternalFormat,
++                                BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexImage3D, glUploadTarget, static_cast<GLint>(level), (GLint)glInternalFormat,
+                                     static_cast<GLsizei>(uploadSize.x()), static_cast<GLsizei>(uploadSize.y()),
+                                     static_cast<GLsizei>(uploadSize.z()), 0, glFormat, glType, uploadData);
+@@ -1305,5 +1309,5 @@
+                                     case TextureTarget::Texture2D:
+                                     case TextureTarget::TextureCubeMap:
+-                                        g_GLESFuncs.glTexSubImage2D(glUploadTarget, static_cast<GLint>(level), 0, 0,
++                                        BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage2D, glUploadTarget, static_cast<GLint>(level), 0, 0,
+                                                                     static_cast<GLsizei>(uploadSize.x()),
+                                                                     static_cast<GLsizei>(uploadSize.y()), glFormat,
+@@ -1313,6 +1317,5 @@
+                                     case TextureTarget::Texture2DArray:
+                                     case TextureTarget::TextureCubeMapArray:
+-                                        g_GLESFuncs.glTexSubImage3D(
+-                                            glUploadTarget, static_cast<GLint>(level), 0, 0, 0,
++                                        BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage3D, glUploadTarget, static_cast<GLint>(level), 0, 0, 0,
+                                             static_cast<GLsizei>(uploadSize.x()), static_cast<GLsizei>(uploadSize.y()),
+                                             static_cast<GLsizei>(uploadSize.z()), glFormat, glType, uploadData);
+@@ -1375,6 +1378,5 @@
+                                 case TextureTarget::Texture2D:
+                                 case TextureTarget::TextureCubeMap: {
+-                                    g_GLESFuncs.glTexImage2D(
+-                                        glUploadTarget, static_cast<GLint>(level), (GLint)glInternalFormat,
++                                    BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexImage2D, glUploadTarget, static_cast<GLint>(level), (GLint)glInternalFormat,
+                                         static_cast<GLsizei>(uploadSize.x()), static_cast<GLsizei>(uploadSize.y()), 0,
+                                         glFormat, glType, uploadData);
+@@ -1384,6 +1386,5 @@
+                                 case TextureTarget::Texture2DArray:
+                                 case TextureTarget::TextureCubeMapArray: {
+-                                    g_GLESFuncs.glTexImage3D(
+-                                        glUploadTarget, static_cast<GLint>(level), (GLint)glInternalFormat,
++                                    BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexImage3D, glUploadTarget, static_cast<GLint>(level), (GLint)glInternalFormat,
+                                         static_cast<GLsizei>(uploadSize.x()), static_cast<GLsizei>(uploadSize.y()),
+                                         static_cast<GLsizei>(uploadSize.z()), 0, glFormat, glType, uploadData);
+@@ -1959,6 +1960,5 @@
+                                     for (SizeT r = 0; r < uploadRectCount; ++r) {
+                                         const auto& rect = uploadRects[r];
+-                                        g_GLESFuncs.glTexSubImage2D(
+-                                            glUploadTarget, static_cast<GLint>(level), rect.lo.x(), rect.lo.y(),
++                                        BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage2D, glUploadTarget, static_cast<GLint>(level), rect.lo.x(), rect.lo.y(),
+                                             static_cast<GLsizei>(rect.hi.x() - rect.lo.x()),
+                                             static_cast<GLsizei>(rect.hi.y() - rect.lo.y()), glFormat, glType,
+@@ -1970,6 +1970,5 @@
+                                 } else if (subRectEligible) {
+                                     if (!ringStaged) g_GLESFuncs.glPixelStorei(GL_UNPACK_ROW_LENGTH, texelSize.x());
+-                                    g_GLESFuncs.glTexSubImage2D(
+-                                        glUploadTarget, static_cast<GLint>(level), dirtyRegion.lo.x(),
++                                    BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage2D, glUploadTarget, static_cast<GLint>(level), dirtyRegion.lo.x(),
+                                         dirtyRegion.lo.y(), static_cast<GLsizei>(regionSize.x()),
+                                         static_cast<GLsizei>(regionSize.y()), glFormat, glType,
+@@ -1979,6 +1978,5 @@
+                                     if (!ringStaged) g_GLESFuncs.glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                                 } else {
+-                                    g_GLESFuncs.glTexSubImage2D(
+-                                        glUploadTarget, static_cast<GLint>(level), 0, 0,
++                                    BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage2D, glUploadTarget, static_cast<GLint>(level), 0, 0,
+                                         static_cast<GLsizei>(uploadSize.x()), static_cast<GLsizei>(uploadSize.y()),
+                                         glFormat, glType,
+@@ -1998,6 +1996,5 @@
+                                     for (SizeT r = 0; r < uploadRectCount; ++r) {
+                                         const auto box = ToBackendBox(uploadRects[r]);
+-                                        g_GLESFuncs.glTexSubImage3D(
+-                                            glUploadTarget, static_cast<GLint>(level), box.x, box.y, box.z, box.w,
++                                        BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage3D, glUploadTarget, static_cast<GLint>(level), box.x, box.y, box.z, box.w,
+                                             box.h, box.d, glFormat, glType,
+                                             ringStaged ? UnpackRingPixelOffset(stagingBlocks[r].offset)
+@@ -2014,5 +2011,5 @@
+                                     }
+                                     const auto box = ToBackendBox(dirtyRegion);
+-                                    g_GLESFuncs.glTexSubImage3D(glUploadTarget, static_cast<GLint>(level), box.x, box.y,
++                                    BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage3D, glUploadTarget, static_cast<GLint>(level), box.x, box.y,
+                                                                 box.z, box.w, box.h, box.d, glFormat, glType,
+                                                                 ringStaged
+@@ -2024,6 +2021,5 @@
+                                     }
+                                 } else {
+-                                    g_GLESFuncs.glTexSubImage3D(
+-                                        glUploadTarget, static_cast<GLint>(level), 0, 0, 0,
++                                    BambooTraceDriver("BAMBOO_MGL_DRIVER_TEXTURE", g_GLESFuncs.glTexSubImage3D, glUploadTarget, static_cast<GLint>(level), 0, 0, 0,
+                                         static_cast<GLsizei>(uploadSize.x()), static_cast<GLsizei>(uploadSize.y()),
+                                         static_cast<GLsizei>(uploadSize.z()), glFormat, glType,
+diff --git a/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp b/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp
+--- a/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp
+@@ -8,4 +8,5 @@
+ 
+ #include "ManagersInternal.h"
++#include "BambooFrameTrace.h"
+ 
+ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -246,5 +247,5 @@
+                 const Bool extentChanged = !resource.storageInitialized || resource.storageSize != size;
+                 BindBufferId(TempBufferTarget, resource.id);
+-                g_GLESFuncs.glBufferData(TempBufferTarget, (GLsizeiptr)size, initialData, usage);
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferData, TempBufferTarget, (GLsizeiptr)size, initialData, usage);
+                 if (MG_Util::PipeStats::Enabled() && initialData != nullptr) {
+                     // An ORPHANING respecify passes NULL and moves nothing, which is exactly
+@@ -397,4 +398,5 @@
+             // shadow; on the handle arm the base the last content-carrying call handed over.
+             void UploadRangeFrom(GLESBufferResource& resource, const Uint8* hostBase, SizeT start, SizeT end) {
++                const BambooTraceScope trace("BAMBOO_MGL_BUFFER_UPLOAD");
+ #ifdef TRACY_ENABLE
+                 ZoneScopedC(TRACY_ZONECOLOR_BACKEND);
+@@ -403,5 +405,5 @@
+                 MGL_SERVER_STAGED_REQUIRE(resource, hostBase, start, end, "upload_range");
+                 BindBufferId(TempBufferTarget, resource.id);
+-                g_GLESFuncs.glBufferSubData(TempBufferTarget, (GLintptr)start, (GLsizeiptr)(end - start),
++                BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferSubData, TempBufferTarget, (GLintptr)start, (GLsizeiptr)(end - start),
+                                             hostBase + start);
+             }
+@@ -520,5 +522,5 @@
+                     BindBufferId(GL_COPY_READ_BUFFER, UploadRing().store.id);
+                     BindBufferId(GL_COPY_WRITE_BUFFER, resource.id);
+-                    g_GLESFuncs.glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, (GLintptr)ringOffset,
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glCopyBufferSubData, GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, (GLintptr)ringOffset,
+                                                     (GLintptr)start, (GLsizeiptr)size);
+                     // Commands recorded now retire with the fence the next Present inserts.
+@@ -628,9 +630,9 @@
+                     BindBufferId(GL_COPY_READ_BUFFER, UploadRing().store.id);
+                     BindBufferId(GL_COPY_WRITE_BUFFER, resource.id);
+-                    g_GLESFuncs.glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, (GLintptr)ringOffset,
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glCopyBufferSubData, GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, (GLintptr)ringOffset,
+                                                     (GLintptr)write.offset, (GLsizeiptr)size);
+                 } else {
+                     BindBufferId(TempBufferTarget, resource.id);
+-                    g_GLESFuncs.glBufferSubData(TempBufferTarget, (GLintptr)write.offset, (GLsizeiptr)size,
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferSubData, TempBufferTarget, (GLintptr)write.offset, (GLsizeiptr)size,
+                                                 write.bytes.data());
+                 }
+@@ -849,5 +851,5 @@
+                         FlushPendingRangesFrom(*resource, resource->hostBytes, ResourceWidthOf(res));
+                         BindBufferId(TempBufferTarget, resource->id);
+-                        g_GLESFuncs.glBufferSubData(TempBufferTarget, static_cast<GLintptr>(offset),
++                        BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferSubData, TempBufferTarget, static_cast<GLintptr>(offset),
+                                                     static_cast<GLsizeiptr>(size), bytes);
+                         // The store holds everything the record now says (the applier bumped its
+@@ -1564,5 +1566,5 @@
+                     g_GLESFuncs.glGenBuffers(1, &out);
+                     g_GLESFuncs.glBindBuffer(GL_SHADER_STORAGE_BUFFER, out);
+-                    g_GLESFuncs.glBufferData(GL_SHADER_STORAGE_BUFFER, kWords * 4, nullptr, GL_DYNAMIC_READ);
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferData, GL_SHADER_STORAGE_BUFFER, kWords * 4, nullptr, GL_DYNAMIC_READ);
+                     if (!linked) {
+                         std::snprintf(detail, sizeof(detail), "gpu: the test's compute program did not link");
+@@ -2332,5 +2334,5 @@
+                         MGL_SERVER_STAGED_REQUIRE(*resource, liveHostBase(), 0, poolSize, "pool_reuse_whole_store");
+                     }
+-                    g_GLESFuncs.glBufferSubData(TempBufferTarget, 0, (GLsizeiptr)poolSize, liveHostBase());
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferSubData, TempBufferTarget, 0, (GLsizeiptr)poolSize, liveHostBase());
+                     if (MG_Util::PipeStats::Enabled()) {
+                         MG_Util::PipeStats::AddBytes(MG_Util::PipeStats::ByteClass::StageBuffer,
+diff --git a/MobileGL/MG_Backend/DirectGLES/BambooFrameTrace.h b/MobileGL/MG_Backend/DirectGLES/BambooFrameTrace.h
+new file mode 100644
+--- /dev/null
++++ b/MobileGL/MG_Backend/DirectGLES/BambooFrameTrace.h
+@@ -0,0 +1,41 @@
++// Optional Bamboo validation instrumentation.
++#pragma once
++
++#include <utility>
++#if defined(__ANDROID__)
++#include <android/trace.h>
++#endif
++
++namespace MobileGL::MG_Backend::DirectGLES {
++#if defined(__ANDROID__)
++    extern thread_local bool g_bambooTraceSample;
++#endif
++
++    class BambooTraceScope {
++    public:
++        explicit BambooTraceScope(const char* name) {
++#if defined(__ANDROID__)
++            active = g_bambooTraceSample && ATrace_isEnabled();
++            if (active) ATrace_beginSection(name);
++#else
++            (void)name;
++#endif
++        }
++        ~BambooTraceScope() {
++#if defined(__ANDROID__)
++            if (active) ATrace_endSection();
++#endif
++        }
++        BambooTraceScope(const BambooTraceScope&) = delete;
++        BambooTraceScope& operator=(const BambooTraceScope&) = delete;
++
++    private:
++        bool active = false;
++    };
++
++    template <typename Function, typename... Args>
++    decltype(auto) BambooTraceDriver(const char* name, Function function, Args&&... args) {
++        const BambooTraceScope scope(name);
++        return function(std::forward<Args>(args)...);
++    }
++}

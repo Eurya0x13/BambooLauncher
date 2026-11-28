@@ -1,0 +1,252 @@
+diff --git a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java
+index 722f56a..89d7c9b 100644
+--- a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java
++++ b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiPathPicker.java
+@@ -6,6 +6,8 @@ import android.database.Cursor;
+ import android.net.Uri;
+ import android.os.Bundle;
+ import android.os.Looper;
++import android.provider.DocumentsContract;
++import android.provider.DocumentsContract.Document;
+ import android.provider.OpenableColumns;
+ 
+ import java.io.File;
+@@ -13,6 +15,7 @@ import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.util.ArrayList;
++import java.util.HashSet;
+ import java.util.UUID;
+ import java.util.concurrent.CountDownLatch;
+ 
+@@ -25,25 +28,30 @@ public final class GpuiPathPicker extends Activity {
+     private static final class Request {
+         final CountDownLatch done = new CountDownLatch(1);
+         final boolean multiple;
++        final boolean directory;
+         String[] paths;
+         Exception error;
+ 
+-        Request(boolean multiple) { this.multiple = multiple; }
++        Request(boolean directory, boolean multiple) {
++            this.directory = directory;
++            this.multiple = multiple;
++        }
+ 
+-        synchronized void complete(String[] paths, Exception error) {
+-            if (done.getCount() == 0) return;
++        synchronized boolean complete(String[] paths, Exception error) {
++            if (done.getCount() == 0) return false;
+             this.paths = paths;
+             this.error = error;
+             done.countDown();
++            return true;
+         }
+     }
+ 
+     /** Called by a Rust worker, never the UI or GPUI event thread. */
+-    public static String[] openFiles(Activity activity, boolean multiple) throws Exception {
++    public static String[] openPaths(Activity activity, boolean directory, boolean multiple) throws Exception {
+         if (Looper.myLooper() == Looper.getMainLooper()) {
+             throw new IllegalStateException("File prompts must run on a worker thread");
+         }
+-        final Request current = new Request(multiple);
++        final Request current = new Request(directory, multiple);
+         synchronized (GpuiPathPicker.class) {
+             if (pending != null) throw new IllegalStateException("A file picker is already open");
+             pending = current;
+@@ -72,10 +80,12 @@ public final class GpuiPathPicker extends Activity {
+         // After process death the original GPUI request no longer exists.
+         if (request == null) { finish(); return; }
+         if (state != null) return;
+-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+-        intent.addCategory(Intent.CATEGORY_OPENABLE);
+-        intent.setType("*/*");
+-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, request.multiple);
++        Intent intent = new Intent(request.directory ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
++        if (!request.directory) {
++            intent.addCategory(Intent.CATEGORY_OPENABLE);
++            intent.setType("*/*");
++            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, request.multiple);
++        }
+         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+         try {
+             startActivityForResult(intent, PICK_FILES);
+@@ -107,14 +117,15 @@ public final class GpuiPathPicker extends Activity {
+         new Thread(() -> {
+             ArrayList<File> imported = new ArrayList<>();
+             try {
+-                for (Uri uri : uris) imported.add(importFile(uri));
++                for (Uri uri : uris) imported.add(request.directory ? importTree(uri) : importFile(uri));
+                 String[] paths = new String[imported.size()];
+                 for (int i = 0; i < paths.length; i++) paths[i] = imported.get(i).getAbsolutePath();
+-                request.complete(paths, null);
++                if (!request.complete(paths, null)) {
++                    for (File file : imported) deleteTree(file.getParentFile());
++                }
+             } catch (Exception error) {
+                 for (File file : imported) {
+-                    file.delete();
+-                    file.getParentFile().delete();
++                    deleteTree(file.getParentFile());
+                 }
+                 request.complete(null, error);
+             } finally {
+@@ -123,7 +134,7 @@ public final class GpuiPathPicker extends Activity {
+         }, "gpui-file-import").start();
+     }
+ 
+-    private File importFile(Uri uri) throws IOException {
++    private String displayName(Uri uri) {
+         String name = null;
+         try (Cursor cursor = getContentResolver().query(uri,
+                 new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+@@ -132,24 +143,83 @@ public final class GpuiPathPicker extends Activity {
+         // Keep the original extension and Unicode filename for attachment checks,
+         // but never allow a provider's display name to escape the import directory.
+         if (name == null || name.isEmpty()) name = uri.getLastPathSegment();
++        return safeName(name);
++    }
++
++    private static String safeName(String name) {
+         if (name == null) name = "attachment";
+         name = name.replace('/', '_').replace('\\', '_').replace('\0', '_');
+         if (name.isEmpty() || name.equals(".") || name.equals("..")) name = "attachment";
++        return name;
++    }
++
++    private File importDirectory() throws IOException {
+         File directory = new File(getCacheDir(), "gpui-import-" + UUID.randomUUID());
+         if (!directory.mkdir()) throw new IOException("Could not create import directory");
++        return directory;
++    }
++
++    private File importFile(Uri uri) throws IOException {
++        String name = displayName(uri);
++        File directory = importDirectory();
+         File file = new File(directory, name);
++        try {
++            copyFile(uri, file, new byte[64 * 1024]);
++            return file;
++        } catch (Exception error) {
++            deleteTree(directory);
++            throw error;
++        }
++    }
++
++    private File importTree(Uri tree) throws IOException {
++        String id = DocumentsContract.getTreeDocumentId(tree);
++        String name = displayName(DocumentsContract.buildDocumentUriUsingTree(tree, id));
++        File directory = importDirectory();
++        File root = new File(directory, name);
++        try {
++            copyTree(tree, id, root, new HashSet<>(), new byte[64 * 1024]);
++            return root;
++        } catch (Exception error) {
++            deleteTree(directory);
++            throw error;
++        }
++    }
++
++    private void copyTree(Uri tree, String id, File target, HashSet<String> directories, byte[] buffer)
++            throws IOException {
++        if (!directories.add(id) || !target.mkdir()) throw new IOException("Invalid document directory");
++        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
++        try (Cursor cursor = getContentResolver().query(children, new String[] {
++                Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE
++        }, null, null, null)) {
++            if (cursor == null) throw new IOException("Could not list documents");
++            while (cursor.moveToNext()) {
++                String childId = cursor.getString(0);
++                File child = new File(target, safeName(cursor.getString(1)));
++                if (Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
++                    copyTree(tree, childId, child, directories, buffer);
++                } else {
++                    copyFile(DocumentsContract.buildDocumentUriUsingTree(tree, childId), child, buffer);
++                }
++            }
++        }
++    }
++
++    private void copyFile(Uri uri, File file, byte[] buffer) throws IOException {
++        if (!file.createNewFile()) throw new IOException("Duplicate imported filename");
+         try (InputStream input = getContentResolver().openInputStream(uri);
+              FileOutputStream output = new FileOutputStream(file)) {
+             if (input == null) throw new IOException("Could not read selected document");
+-            byte[] buffer = new byte[64 * 1024];
+             int count;
+             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+-        } catch (Exception error) {
+-            file.delete();
+-            directory.delete();
+-            throw error;
+         }
+-        return file;
++    }
++
++    private static void deleteTree(File directory) {
++        File[] files = directory.listFiles();
++        if (files != null) for (File file : files) deleteTree(file);
++        directory.delete();
+     }
+ 
+     @Override protected void onDestroy() {
+diff --git a/src/android/document_picker.rs b/src/android/document_picker.rs
+index e460c80..d55480d 100644
+--- a/src/android/document_picker.rs
++++ b/src/android/document_picker.rs
+@@ -1,7 +1,7 @@
+ //! Android Storage Access Framework bridge returning readable local files.
+ 
+ use super::jni::{self as jni_helpers, JniExt};
+-use anyhow::{anyhow, Result};
++use anyhow::{Result, anyhow};
+ use futures::channel::oneshot;
+ use gpui::PathPromptOptions;
+ use jni::objects::{JObject, JObjectArray, JValue};
+@@ -14,28 +14,34 @@ pub(super) fn prompt(
+     // Waiting for an Activity result on GPUI's native event thread deadlocks
+     // Android's pause/resume handshakes. The Java helper waits only on this worker.
+     std::thread::spawn(move || {
+-        let result = if !options.files || options.directories {
+-            Err(anyhow!(
+-                "Android file prompts support files only; directory URIs are not filesystem paths"
+-            ))
+-        } else {
+-            pick_files(options.multiple).map_err(|error| anyhow!(error))
+-        };
++        let result =
++            if options.files == options.directories || (options.directories && options.multiple) {
++                Err(anyhow!("Choose one folder or select files"))
++            } else {
++                pick_paths(options.directories, options.multiple).map_err(|error| anyhow!(error))
++            };
+         let _ = sender.send(result);
+     });
+     receiver
+ }
+ 
+-fn pick_files(multiple: bool) -> std::result::Result<Option<Vec<PathBuf>>, String> {
++fn pick_paths(
++    directory: bool,
++    multiple: bool,
++) -> std::result::Result<Option<Vec<PathBuf>>, String> {
+     jni_helpers::with_env(|env| {
+         let activity = jni_helpers::activity(env)?;
+         let class = jni_helpers::find_app_class(env, "dev.gpui.mobile.GpuiPathPicker")?;
+         let result = env
+             .call_static_method(
+                 &class,
+-                jni::jni_str!("openFiles"),
+-                jni::jni_sig!("(Landroid/app/Activity;Z)[Ljava/lang/String;"),
+-                &[JValue::Object(&activity), JValue::Bool(multiple)],
++                jni::jni_str!("openPaths"),
++                jni::jni_sig!("(Landroid/app/Activity;ZZ)[Ljava/lang/String;"),
++                &[
++                    JValue::Object(&activity),
++                    JValue::Bool(directory),
++                    JValue::Bool(multiple),
++                ],
+             )
+             .and_then(|value| value.l())
+             .map_err(|error| {

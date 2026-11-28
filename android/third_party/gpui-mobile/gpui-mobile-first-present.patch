@@ -1,0 +1,99 @@
+diff --git a/src/android/window.rs b/src/android/window.rs
+index b602f37..5f15897 100644
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -321,6 +321,16 @@ impl SafeAreaInsets {
+     }
+ }
+ 
++pub type FirstPresentCallback = Box<dyn FnOnce() + Send>;
++
++static FIRST_PRESENT_CALLBACK: OnceLock<fn() -> FirstPresentCallback> = OnceLock::new();
++
++/// Register a factory for a one-shot callback bound to each new native surface.
++/// The callback runs after wgpu submits the first non-empty scene to that surface.
++pub fn set_first_present_callback(factory: fn() -> FirstPresentCallback) {
++    let _ = FIRST_PRESENT_CALLBACK.set(factory);
++}
++
+ struct WindowState {
+     /// The `NativeWindow` handle.  Reference-counted via `ndk::NativeWindow`
+     /// (Clone acquires, Drop releases).  `None` while the surface is
+@@ -333,6 +343,7 @@ struct WindowState {
+ 
+     /// The wgpu renderer from `gpui_wgpu`.  `None` while the surface is unavailable.
+     renderer: Option<WgpuRenderer>,
++    first_present: Option<FirstPresentCallback>,
+ 
+     /// Cached display geometry.
+     width: i32,
+@@ -442,6 +453,7 @@ impl AndroidWindow {
+         scale_factor: f32,
+         transparent: bool,
+     ) -> Result<Arc<Self>> {
++        let first_present = FIRST_PRESENT_CALLBACK.get().map(|factory| factory());
+         request_high_frame_rate(&native_window);
+ 
+         let width = native_window.width();
+@@ -470,6 +482,7 @@ impl AndroidWindow {
+             native_window: Some(native_window),
+             gpu_context,
+             renderer: Some(renderer),
++            first_present,
+             width,
+             height,
+             scale_factor,
+@@ -506,6 +519,7 @@ impl AndroidWindow {
+             native_window: None,
+             gpu_context: Rc::new(RefCell::new(None)),
+             renderer: None,
++            first_present: None,
+             width,
+             height,
+             scale_factor,
+@@ -539,6 +553,7 @@ impl AndroidWindow {
+     /// Called when `APP_CMD_INIT_WINDOW` fires and a new `NativeWindow` is
+     /// available (e.g. after returning from the background).
+     pub fn init_window(&self, native_window: NativeWindow, gpu_context: GpuContext) -> Result<()> {
++        let first_present = FIRST_PRESENT_CALLBACK.get().map(|factory| factory());
+         request_high_frame_rate(&native_window);
+ 
+         let width = native_window.width();
+@@ -634,6 +649,7 @@ impl AndroidWindow {
+         // Store the new native window (drops previous one if any).
+         let size_changed = state.width != width || state.height != height;
+         state.native_window = Some(native_window);
++        state.first_present = first_present;
+         state.width = width;
+         state.height = height;
+         state.is_active = true;
+@@ -704,6 +720,7 @@ impl AndroidWindow {
+ 
+         // Release our reference on the native window.
+         state.native_window = None;
++        state.first_present = None;
+ 
+         state.is_active = false;
+         self.active
+@@ -843,11 +860,19 @@ impl AndroidWindow {
+             }
+         };
+ 
+-        renderer.draw(scene);
++        let presented = renderer.draw(scene);
+ 
+-        // Put the renderer back.
+         let mut state = self.state.lock();
+         state.renderer = Some(renderer);
++        let first_present = if presented { state.first_present.take() } else { None };
++        let retry_first_present = !presented && state.first_present.is_some();
++        drop(state);
++        if let Some(notify) = first_present {
++            notify();
++        } else if retry_first_present {
++            self.force_render_once.store(true, std::sync::atomic::Ordering::Relaxed);
++            super::frame_source::schedule_frame();
++        }
+     }
+ 
+     /// Invoke the `request_frame_callback` if one is registered.

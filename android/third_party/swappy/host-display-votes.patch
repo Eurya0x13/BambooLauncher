@@ -1,0 +1,22 @@
+--- a/common/SwappyCommon.cpp
++++ b/common/SwappyCommon.cpp
+@@ -801,7 +801,7 @@
+     }
+ 
+     mNextModeId = modeId;
+-    mDisplayManager->setPreferredDisplayModeId(modeId);
++    // The Bamboo host owns platform display-mode votes.
+     SWAPPY_LOGV("setPreferredDisplayModeId set to %d", modeId);
+ }
+ 
+@@ -828,9 +828,7 @@
+             FRAME_RATE_VOTE_MARGIN) {
+             mLatestFrameRateVote = frameRate;
+             SWAPPY_LOGV("ANativeWindow_setFrameRate(%.2f)", frameRate);
+-            mANativeWindow_setFrameRate(
+-                mWindow, frameRate,
+-                ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
++            // Keep the timing calculation and leave the platform vote to Bamboo.
+         }
+ 
+         TRACE_INT("preferredRefreshPeriod", (int)frameRate);

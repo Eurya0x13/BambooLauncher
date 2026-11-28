@@ -1,0 +1,78 @@
+diff --git a/common/SwappyCommon.cpp b/common/SwappyCommon.cpp
+index 9ff59f3..4b71314 100644
+--- a/common/SwappyCommon.cpp
++++ b/common/SwappyCommon.cpp
+@@ -277,7 +277,7 @@ void SwappyCommon::onRefreshRateChanged() {
+ nanoseconds SwappyCommon::wakeClient(
+     std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
+     std::lock_guard<std::mutex> lock(mWaitingMutex);
+-    ++mCurrentFrame;
++    mCurrentFrame.fetch_add(1, std::memory_order_relaxed);
+     // We're attempting to align with SurfaceFlinger's vsync, but it's always
+     // better to be a little late than a little early (since a little early
+     // could cause our frame to be picked up prematurely), so we pad by an
+@@ -356,8 +356,10 @@ bool SwappyCommon::waitForNextFrame(const SwapHandlers& h) {
+         (h.lastFrameIsComplete()) ? h.getPrevFrameGpuTime() : -1ns;
+ 
+     // Keep track of durations only if frame pacing is enabled.
+-    if (localFramePacingEnabled)
+-        addFrameDuration({cpuTime, gpuTime, mCurrentFrame > mTargetFrame});
++    if (localFramePacingEnabled) {
++        const bool missed = mCurrentFrame.load(std::memory_order_relaxed) > mTargetFrame;
++        addFrameDuration({cpuTime, gpuTime, missed});
++    }
+ 
+     postWaitCallbacks(cpuTime, gpuTime);
+ 
+@@ -766,7 +768,7 @@ void SwappyCommon::postWaitCallbacks(nanoseconds cpuTime, nanoseconds gpuTime) {
+ }
+ 
+ void SwappyCommon::startFrameCallbacks() {
+-    executeTracers(mInjectedTracers.startFrame, mCurrentFrame,
++    executeTracers(mInjectedTracers.startFrame, mCurrentFrame.load(std::memory_order_relaxed),
+                    (int64_t)mPresentationTime.time_since_epoch().count());
+ }
+ 
+@@ -897,7 +899,7 @@ void SwappyCommon::startFrame() {
+     std::optional<std::chrono::nanoseconds> sfToVsyncDelay;
+     {
+         std::unique_lock<std::mutex> lock(mWaitingMutex);
+-        currentFrame = mCurrentFrame;
++        currentFrame = mCurrentFrame.load(std::memory_order_relaxed);
+         currentFrameTimestamp = mCurrentFrameTimestamp;
+         sfToVsyncDelay = mSfToVsyncDelay;
+     }
+@@ -959,7 +961,7 @@ void SwappyCommon::waitUntil(int32_t target) {
+     TRACE_CALL();
+     std::unique_lock<std::mutex> lock(mWaitingMutex);
+     mWaitingCondition.wait(lock, [&]() {
+-        if (mCurrentFrame < target) {
++        if (mCurrentFrame.load(std::memory_order_relaxed) < target) {
+             if (!mUsingExternalChoreographer) {
+                 mChoreographerThread->postFrameCallbacks();
+             }
+@@ -971,7 +973,9 @@ void SwappyCommon::waitUntil(int32_t target) {
+ 
+ void SwappyCommon::waitUntilTargetFrame() { waitUntil(mTargetFrame); }
+ 
+-void SwappyCommon::waitOneFrame() { waitUntil(mCurrentFrame + 1); }
++void SwappyCommon::waitOneFrame() {
++    waitUntil(mCurrentFrame.load(std::memory_order_relaxed) + 1);
++}
+ 
+ SdkVersion SwappyCommonSettings::getSDKVersion(JNIEnv* env) {
+     const jclass buildClass = env->FindClass("android/os/Build$VERSION");
+diff --git a/common/SwappyCommon.h b/common/SwappyCommon.h
+index f42c01d..d8d11d0 100644
+--- a/common/SwappyCommon.h
++++ b/common/SwappyCommon.h
+@@ -255,7 +255,8 @@ class SwappyCommon {
+     std::condition_variable mWaitingCondition;
+     std::chrono::steady_clock::time_point mCurrentFrameTimestamp =
+         std::chrono::steady_clock::now();
+-    int32_t mCurrentFrame = 0;
++    // Tracing and waits also read this outside mWaitingMutex.
++    std::atomic<int32_t> mCurrentFrame{0};
+     std::optional<std::chrono::nanoseconds> mSfToVsyncDelay;
+     std::atomic<std::chrono::nanoseconds> mMeasuredSwapDuration;
+ 

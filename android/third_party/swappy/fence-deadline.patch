@@ -1,0 +1,507 @@
+diff --git a/common/ChoreographerFilter.cpp b/common/ChoreographerFilter.cpp
+index a18b6aa..54e771e 100644
+--- a/common/ChoreographerFilter.cpp
++++ b/common/ChoreographerFilter.cpp
+@@ -130,10 +130,10 @@ ChoreographerFilter::~ChoreographerFilter() {
+ }
+ 
+ void ChoreographerFilter::onChoreographer(
+-    std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
++    std::optional<FrameTimeline> timeline) {
+     std::lock_guard<std::mutex> lock(mMutex);
+     mLastTimestamp = std::chrono::steady_clock::now();
+-    mSfToVsyncDelay = sfToVsyncDelay;
++    mFrameTimeline = timeline;
+     ++mSequenceNumber;
+     mCondition.notify_all();
+ }
+@@ -231,7 +231,12 @@ void ChoreographerFilter::threadMain(bool useAffinity, int32_t thread) {
+             if (now - mLastWorkRun > mRefreshPeriod / 2) {
+                 // Assume we got here first and there's work to do
+                 gamesdk::ScopedTrace trace("doWork");
+-                mWorkDuration = mDoWork(mSfToVsyncDelay);
++                std::optional<FrameTimeline> timeline;
++                {
++                    std::lock_guard<std::mutex> timingLock(mMutex);
++                    timeline = mFrameTimeline;
++                }
++                mWorkDuration = mDoWork(timeline);
+                 mLastWorkRun = now;
+             }
+         }
+diff --git a/common/ChoreographerFilter.h b/common/ChoreographerFilter.h
+index dd3a5e0..4ee5bdd 100644
+--- a/common/ChoreographerFilter.h
++++ b/common/ChoreographerFilter.h
+@@ -21,6 +21,7 @@
+ #include <optional>
+ #include <vector>
+ 
++#include "ChoreographerThread.h"
+ #include "Settings.h"
+ #include "Thread.h"
+ 
+@@ -29,7 +30,7 @@ namespace swappy {
+ class ChoreographerFilter {
+    public:
+     using Worker = std::function<std::chrono::nanoseconds(
+-        std::optional<std::chrono::nanoseconds>)>;
++        std::optional<FrameTimeline>)>;
+ 
+     explicit ChoreographerFilter(std::chrono::nanoseconds refreshPeriod,
+                                  std::chrono::nanoseconds appToSfDelay,
+@@ -37,7 +38,7 @@ class ChoreographerFilter {
+     ~ChoreographerFilter();
+ 
+     void onChoreographer(
+-        std::optional<std::chrono::nanoseconds> sfToVsyncDelay);
++        std::optional<FrameTimeline> timeline);
+ 
+    private:
+     void launchThreadsLocked();
+@@ -56,7 +57,7 @@ class ChoreographerFilter {
+     bool mIsRunning = true;
+     int64_t mSequenceNumber = 0;
+     std::chrono::steady_clock::time_point mLastTimestamp;
+-    std::optional<std::chrono::nanoseconds> mSfToVsyncDelay;
++    std::optional<FrameTimeline> mFrameTimeline;
+ 
+     std::mutex mWorkMutex;
+     std::chrono::steady_clock::time_point mLastWorkRun;
+diff --git a/common/ChoreographerThread.cpp b/common/ChoreographerThread.cpp
+index 7d94c50..63ae262 100644
+--- a/common/ChoreographerThread.cpp
++++ b/common/ChoreographerThread.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "ChoreographerThread.h"
+ 
++#include <android/choreographer.h>
+ #include <android/looper.h>
+ #include <jni.h>
+ #include <pthread.h>
+@@ -31,7 +32,6 @@
+ #include <cstring>
+ #include <thread>
+ 
+-#include "ChoreographerShim.h"
+ #include "CpuInfo.h"
+ #include "JNIUtil.h"
+ #include "Settings.h"
+@@ -304,10 +304,11 @@ void NDKChoreographerThread::scheduleNextFrameCallback() {
+             const auto expectedDeadline =
+                 me->mAChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(
+                     frameData, idx);
+-            const auto sfToVsyncDelay =
+-                std::chrono::nanoseconds(expectedVsync - expectedDeadline);
+-
+-            me->onChoreographer(sfToVsyncDelay);
++            using Clock = std::chrono::steady_clock;
++            me->onChoreographer(FrameTimeline{
++                Clock::time_point(std::chrono::nanoseconds(expectedVsync)),
++                Clock::time_point(std::chrono::nanoseconds(expectedDeadline)),
++            });
+         };
+ 
+         mAChoreographer_postVsyncCallback(mChoreographer, frameCallback, this);
+@@ -330,8 +331,8 @@ class JavaChoreographerThread : public ChoreographerThread {
+     ~JavaChoreographerThread() override;
+     static void onChoreographer(jlong cookie);
+     void onChoreographer(
+-        std::optional<std::chrono::nanoseconds> sfToVsyncDelay) override {
+-        ChoreographerThread::onChoreographer(sfToVsyncDelay);
++        std::optional<FrameTimeline> timeline) override {
++        ChoreographerThread::onChoreographer(timeline);
+     };
+ 
+    private:
+@@ -555,7 +556,7 @@ void ChoreographerThread::postFrameCallbacks() {
+ }
+ 
+ void ChoreographerThread::onChoreographer(
+-    std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
++    std::optional<FrameTimeline> timeline) {
+     TRACE_CALL();
+ 
+     {
+@@ -566,7 +567,7 @@ void ChoreographerThread::onChoreographer(
+             scheduleNextFrameCallback();
+         }
+     }
+-    mCallback(sfToVsyncDelay);
++    mCallback(timeline);
+ }
+ 
+ std::unique_ptr<ChoreographerThread>
+diff --git a/common/ChoreographerThread.h b/common/ChoreographerThread.h
+index 09fd6d3..c397044 100644
+--- a/common/ChoreographerThread.h
++++ b/common/ChoreographerThread.h
+@@ -25,6 +25,11 @@
+ 
+ namespace swappy {
+ 
++struct FrameTimeline {
++    std::chrono::steady_clock::time_point presentation;
++    std::chrono::steady_clock::time_point deadline;
++};
++
+ class ChoreographerThread {
+    public:
+     enum class Type {
+@@ -41,7 +46,7 @@ class ChoreographerThread {
+ 
+     using RefreshRateChangedCallback = std::function<void()>;
+     using ChoreographerCallback = std::function<void(
+-        std::optional<std::chrono::nanoseconds> sfToVsyncDelay)>;
++        std::optional<FrameTimeline> timeline)>;
+ 
+     static std::unique_ptr<ChoreographerThread> createChoreographerThread(
+         Type type, JavaVM* vm, jobject jactivity,
+@@ -58,7 +63,7 @@ class ChoreographerThread {
+     ChoreographerThread(ChoreographerCallback onChoreographer);
+     virtual void scheduleNextFrameCallback() REQUIRES(mWaitingMutex) = 0;
+     virtual void onChoreographer(
+-        std::optional<std::chrono::nanoseconds> sfToVsyncDelay);
++        std::optional<FrameTimeline> timeline);
+ 
+     std::mutex mWaitingMutex;
+     int mCallbacksBeforeIdle GUARDED_BY(mWaitingMutex) = 0;
+diff --git a/common/Settings.cpp b/common/Settings.cpp
+index cd42747..3e192a9 100644
+--- a/common/Settings.cpp
++++ b/common/Settings.cpp
+@@ -65,7 +65,7 @@ void Settings::setUseAffinity(bool tf) {
+     notifyListeners();
+ }
+ 
+-const Settings::DisplayTimings& Settings::getDisplayTimings() const {
++Settings::DisplayTimings Settings::getDisplayTimings() const {
+     std::lock_guard<std::mutex> lock(mMutex);
+     return mDisplayTimings;
+ }
+diff --git a/common/Settings.h b/common/Settings.h
+index 21ead70..01b5eda 100644
+--- a/common/Settings.h
++++ b/common/Settings.h
+@@ -55,7 +55,7 @@ class Settings {
+     void setSwapDuration(uint64_t swapNs);
+     void setUseAffinity(bool);
+ 
+-    const DisplayTimings& getDisplayTimings() const;
++    DisplayTimings getDisplayTimings() const;
+     std::chrono::nanoseconds getSwapDuration() const;
+     bool getUseAffinity() const;
+ 
+diff --git a/common/SwappyCommon.cpp b/common/SwappyCommon.cpp
+index 7a58478..600ed4f 100644
+--- a/common/SwappyCommon.cpp
++++ b/common/SwappyCommon.cpp
+@@ -161,14 +161,14 @@ SwappyCommon::SwappyCommon(JNIEnv* env, jobject jactivity)
+     mChoreographerFilter = std::make_unique<ChoreographerFilter>(
+         mCommonSettings.refreshPeriod,
+         mCommonSettings.sfVsyncOffset - mCommonSettings.appVsyncOffset,
+-        [this](std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
+-            return wakeClient(sfToVsyncDelay);
++        [this](std::optional<FrameTimeline> timeline) {
++            return wakeClient(timeline);
+         });
+ 
+     mChoreographerThread = ChoreographerThread::createChoreographerThread(
+         ChoreographerThread::Type::Swappy, mJVM, jactivity,
+-        [this](std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
+-            mChoreographerFilter->onChoreographer(sfToVsyncDelay);
++        [this](std::optional<FrameTimeline> timeline) {
++            mChoreographerFilter->onChoreographer(timeline);
+         },
+         [this] { onRefreshRateChanged(); }, mCommonSettings.sdkVersion);
+     if (!mChoreographerThread->isInitialized()) {
+@@ -212,14 +212,14 @@ SwappyCommon::SwappyCommon(const SwappyCommonSettings& settings)
+     mChoreographerFilter = std::make_unique<ChoreographerFilter>(
+         mCommonSettings.refreshPeriod,
+         mCommonSettings.sfVsyncOffset - mCommonSettings.appVsyncOffset,
+-        [this](std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
+-            return wakeClient(sfToVsyncDelay);
++        [this](std::optional<FrameTimeline> timeline) {
++            return wakeClient(timeline);
+         });
+     mUsingExternalChoreographer = true;
+     mChoreographerThread = ChoreographerThread::createChoreographerThread(
+         ChoreographerThread::Type::App, nullptr, nullptr,
+-        [this](std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
+-            mChoreographerFilter->onChoreographer(sfToVsyncDelay);
++        [this](std::optional<FrameTimeline> timeline) {
++            mChoreographerFilter->onChoreographer(timeline);
+         },
+         [] {}, mCommonSettings.sdkVersion);
+ 
+@@ -274,8 +274,7 @@ void SwappyCommon::onRefreshRateChanged() {
+                 1e9f / settings.refreshPeriod.count());
+ }
+ 
+-nanoseconds SwappyCommon::wakeClient(
+-    std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
++nanoseconds SwappyCommon::wakeClient(std::optional<FrameTimeline> timeline) {
+     std::lock_guard<std::mutex> lock(mWaitingMutex);
+     mCurrentFrame.fetch_add(1, std::memory_order_relaxed);
+     // We're attempting to align with SurfaceFlinger's vsync, but it's always
+@@ -285,7 +284,7 @@ nanoseconds SwappyCommon::wakeClient(
+     mCurrentFrameTimestamp =
+         std::chrono::steady_clock::now() + mMeasuredSwapDuration.load() + 1ms;
+ 
+-    mSfToVsyncDelay = sfToVsyncDelay;
++    mFrameTimeline = timeline;
+     mWaitingCondition.notify_all();
+     return mMeasuredSwapDuration;
+ }
+@@ -297,8 +296,8 @@ void SwappyCommon::onChoreographer(int64_t frameTimeNanos) {
+         mUsingExternalChoreographer = true;
+         mChoreographerThread = ChoreographerThread::createChoreographerThread(
+             ChoreographerThread::Type::App, nullptr, nullptr,
+-            [this](std::optional<std::chrono::nanoseconds> sfToVsyncDelay) {
+-                mChoreographerFilter->onChoreographer(sfToVsyncDelay);
++            [this](std::optional<FrameTimeline> timeline) {
++                mChoreographerFilter->onChoreographer(timeline);
+             },
+             [this] { onRefreshRateChanged(); }, mCommonSettings.sdkVersion);
+     }
+@@ -340,6 +339,40 @@ bool SwappyCommon::waitForNextFrame(const SwapHandlers& h) {
+         if (localBlockingWaitEnabled) {
+             // wait for the previous frame to be rendered
+             while (!h.lastFrameIsComplete()) {
++                if (localFramePacingEnabled && mPipelineMode == PipelineMode::On &&
++                    h.waitForFenceUntil) {
++                    using Clock = std::chrono::steady_clock;
++                    int32_t checkedFrame;
++                    std::optional<FrameTimeline> timeline;
++                    {
++                        std::lock_guard<std::mutex> lock(mWaitingMutex);
++                        checkedFrame = mCurrentFrame.load(std::memory_order_relaxed);
++                        timeline = mFrameTimeline;
++                    }
++
++                    const auto period = mCommonSettings.refreshPeriod;
++                    const auto now = Clock::now();
++                    if (timeline && period > 0ns && timeline->deadline <= timeline->presentation &&
++                        timeline->presentation >= now - period &&
++                        timeline->presentation <= now + 4 * period) {
++                        // Select the first display slot at or after Swappy's requested present.
++                        const auto target = mPresentationTime + lateFrames * period;
++                        const auto delta = target - timeline->presentation;
++                        const auto ticks = delta / period + (delta % period > 0ns);
++                        const auto compositorDeadline = timeline->deadline + ticks * period;
++                        const auto swapReserve = mMeasuredSwapDuration.load() + 500us;
++                        const auto deadline = std::min(compositorDeadline, now + period) - swapReserve;
++                        if (deadline > now && h.waitForFenceUntil(deadline)) {
++                            gamesdk::ScopedTrace trace("Bamboo Swappy fence recovered");
++                            break;
++                        }
++                    }
++
++                    // After timing out, account for a tick that already arrived while waiting.
++                    ++lateFrames;
++                    waitUntil(checkedFrame + 1);
++                    continue;
++                }
+                 lateFrames++;
+                 waitOneFrame();
+             }
+@@ -894,13 +927,16 @@ void SwappyCommon::startFrame() {
+ 
+     int32_t currentFrame;
+     std::chrono::steady_clock::time_point currentFrameTimestamp;
+-    std::optional<std::chrono::nanoseconds> sfToVsyncDelay;
++    std::optional<FrameTimeline> timeline;
+     {
+         std::unique_lock<std::mutex> lock(mWaitingMutex);
+         currentFrame = mCurrentFrame.load(std::memory_order_relaxed);
+         currentFrameTimestamp = mCurrentFrameTimestamp;
+-        sfToVsyncDelay = mSfToVsyncDelay;
++        timeline = mFrameTimeline;
+     }
++    const auto sfToVsyncDelay = timeline
++        ? std::optional<nanoseconds>(timeline->presentation - timeline->deadline)
++        : std::nullopt;
+ 
+     // Whether to add a wait to fix buffer stuffing.
+     bool waitFrame = false;
+diff --git a/common/SwappyCommon.h b/common/SwappyCommon.h
+index d8d11d0..22a77f5 100644
+--- a/common/SwappyCommon.h
++++ b/common/SwappyCommon.h
+@@ -66,6 +66,7 @@ class SwappyCommon {
+     struct SwapHandlers {
+         std::function<bool()> lastFrameIsComplete;
+         std::function<std::chrono::nanoseconds()> getPrevFrameGpuTime;
++        std::function<bool(std::chrono::steady_clock::time_point)> waitForFenceUntil = {};
+     };
+ 
+     SwappyCommon(JNIEnv* env, jobject jactivity);
+@@ -198,7 +199,7 @@ class SwappyCommon {
+ 
+     void addFrameDuration(FrameDuration duration);
+     std::chrono::nanoseconds wakeClient(
+-        std::optional<std::chrono::nanoseconds> sfToVsyncDelay);
++        std::optional<FrameTimeline> timeline);
+ 
+     bool swapFaster(int newSwapInterval) REQUIRES(mMutex);
+ 
+@@ -257,7 +258,7 @@ class SwappyCommon {
+         std::chrono::steady_clock::now();
+     // Tracing and waits also read this outside mWaitingMutex.
+     std::atomic<int32_t> mCurrentFrame{0};
+-    std::optional<std::chrono::nanoseconds> mSfToVsyncDelay;
++    std::optional<FrameTimeline> mFrameTimeline;
+     std::atomic<std::chrono::nanoseconds> mMeasuredSwapDuration;
+ 
+     std::chrono::steady_clock::time_point mSwapTime;
+diff --git a/opengl/EGL.cpp b/opengl/EGL.cpp
+index af20723..395d23f 100644
+--- a/opengl/EGL.cpp
++++ b/opengl/EGL.cpp
+@@ -142,6 +142,7 @@ EGL::~EGL() {
+         std::lock_guard<std::mutex> lock(mWaiterThreadContext.lock);
+         mWaiterThreadContext.running = false;
+         mWaiterThreadContext.condition.notify_one();
++        mWaiterThreadContext.fenceCompleted.notify_all();
+     }
+ 
+     mWaiterThreadContext.thread.join();
+@@ -265,6 +266,19 @@ bool EGL::lastFrameIsComplete(EGLDisplay display, bool pipelineMode) {
+     return mWaitPendingSyncs.empty();
+ }
+ 
++bool EGL::waitForPreviousFrameUntil(std::chrono::steady_clock::time_point deadline) {
++    gamesdk::ScopedTrace trace("Bamboo Swappy fence deadline wait");
++    std::unique_lock<std::mutex> lock(mWaiterThreadContext.lock);
++    bool signaled = false;
++    mWaiterThreadContext.fenceCompleted.wait_until(
++        lock, deadline, [this, &signaled]() REQUIRES(mWaiterThreadContext.lock) {
++            if (mWaiterThreadContext.running && mWaitPendingSyncs.size() >= 2) return false;
++            signaled = mWaiterThreadContext.running && mWaiterThreadContext.lastFenceSignaled;
++            return true;
++        });
++    return signaled && std::chrono::steady_clock::now() <= deadline;
++}
++
+ void EGL::waitForFenceThreadMain() {
+     while (true) {
+         bool waitingSyncsEmpty;
+@@ -301,9 +315,9 @@ void EGL::waitForFenceThreadMain() {
+             gamesdk::ScopedTrace tracer("Swappy: GPU frame time");
+             const auto startTime = std::chrono::steady_clock::now();
+ 
+-            EGLBoolean result = eglClientWaitSyncKHR(sync.display, sync.fence,
+-                                                     0, mFenceTimeout.count());
+-            switch (result) {
++            const EGLint waitResult = eglClientWaitSyncKHR(
++                sync.display, sync.fence, 0, mFenceTimeout.count());
++            switch (waitResult) {
+                 case EGL_FALSE:
+                     SWAPPY_LOGE("Failed to wait sync");
+                     break;
+@@ -318,14 +332,18 @@ void EGL::waitForFenceThreadMain() {
+                 std::lock_guard<std::mutex> lock(mWaiterThreadContext.lock);
+                 mWaitPendingSyncs.pop_front();
+ 
+-                // Once the wait has timed out/succeeded, we can submit it for
+-                // deletion as the API allows for pending syncs to be queued for
+-                // deletion.
+-                result = eglDestroySyncKHR(sync.display, sync.fence);
+-                if (result == EGL_FALSE) {
+-                    SWAPPY_LOGE("Failed to destroy sync fence");
+-                }
+                 waitingSyncsEmpty = mWaitPendingSyncs.empty();
++#if BAMBOO_SWAPPY_FENCE_DEADLINE
++                mWaiterThreadContext.lastFenceSignaled = waitResult == EGL_CONDITION_SATISFIED_KHR;
++#endif
++            }
++#if BAMBOO_SWAPPY_FENCE_DEADLINE
++            mWaiterThreadContext.fenceCompleted.notify_one();
++#endif
++            // The fence is no longer in the queue. Driver cleanup can happen
++            // without holding up the render thread's completion check.
++            if (eglDestroySyncKHR(sync.display, sync.fence) == EGL_FALSE) {
++                SWAPPY_LOGE("Failed to destroy sync fence");
+             }
+         }
+     }
+diff --git a/opengl/EGL.h b/opengl/EGL.h
+index 839db69..fcbe820 100644
+--- a/opengl/EGL.h
++++ b/opengl/EGL.h
+@@ -55,6 +55,7 @@ class EGL {
+ 
+     void insertSyncFence(EGLDisplay display);
+     bool lastFrameIsComplete(EGLDisplay display, bool pipelineMode);
++    bool waitForPreviousFrameUntil(std::chrono::steady_clock::time_point deadline);
+     bool setPresentationTime(EGLDisplay display, EGLSurface surface,
+                              std::chrono::steady_clock::time_point time);
+     std::chrono::nanoseconds getFencePendingTime() const {
+@@ -89,8 +90,7 @@ class EGL {
+                                                     EGLint, EGLint *);
+     eglGetSyncAttribKHR_type eglGetSyncAttribKHR = nullptr;
+ 
+-    using eglClientWaitSyncKHR_type = EGLBoolean (*)(EGLDisplay, EGLSyncKHR,
+-                                                     EGLint, EGLTimeKHR);
++    using eglClientWaitSyncKHR_type = PFNEGLCLIENTWAITSYNCKHRPROC;
+     eglClientWaitSyncKHR_type eglClientWaitSyncKHR = nullptr;
+ 
+     using eglGetError_type = EGLint (*)(void);
+@@ -121,8 +121,10 @@ class EGL {
+         Thread thread;
+         std::mutex lock;
+         std::condition_variable_any condition;
++        std::condition_variable fenceCompleted;
+         bool running GUARDED_BY(lock) = true;
+-        bool hasPendingWork GUARDED_BY(lock);
++        bool hasPendingWork GUARDED_BY(lock) = false;
++        bool lastFenceSignaled GUARDED_BY(lock) = false;
+     };
+ 
+     WaiterThreadContext mWaiterThreadContext;
+diff --git a/opengl/SwappyGL.cpp b/opengl/SwappyGL.cpp
+index 1e467da..a4b9725 100644
+--- a/opengl/SwappyGL.cpp
++++ b/opengl/SwappyGL.cpp
+@@ -46,6 +46,15 @@ bool SwappyGL::init(JNIEnv *env, jobject jactivity) {
+         return false;
+     }
+ 
++    // The game JVM can exit the process before the host's explicit shutdown.
++    // Join our workers while the tracing singleton and settings are still alive.
++    (void)gamesdk::Trace::getInstance();
++    static const bool exitCleanupRegistered = std::atexit(&SwappyGL::destroyInstance) == 0;
++    if (!exitCleanupRegistered) {
++        SWAPPY_LOGE("Could not register Swappy shutdown");
++        return false;
++    }
++
+     return true;
+ }
+ 
+@@ -104,6 +113,11 @@ bool SwappyGL::swapInternal(EGLDisplay display, EGLSurface surface) {
+         .lastFrameIsComplete = [&]() { return lastFrameIsComplete(display); },
+         .getPrevFrameGpuTime =
+             [&]() { return getEgl()->getFencePendingTime(); },
++#if BAMBOO_SWAPPY_FENCE_DEADLINE
++        .waitForFenceUntil = [&](std::chrono::steady_clock::time_point deadline) {
++            return getEgl()->waitForPreviousFrameUntil(deadline);
++        },
++#endif
+     };
+ 
+     getEgl()->insertSyncFence(display);
+diff --git a/vulkan/SwappyVkBase.h b/vulkan/SwappyVkBase.h
+index 74884c9..3e44b5c 100644
+--- a/vulkan/SwappyVkBase.h
++++ b/vulkan/SwappyVkBase.h
+@@ -56,7 +56,7 @@
+ #include <map>
+ #include <mutex>
+ 
+-#include "ChoreographerShim.h"
++#include <android/choreographer.h>
+ #include "Settings.h"
+ #include "SwappyCommon.h"
+ #include "Trace.h"

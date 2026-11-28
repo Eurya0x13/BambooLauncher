@@ -1,0 +1,88 @@
+diff --git a/opengl/EGL.cpp b/opengl/EGL.cpp
+index af20723..0ba9d88 100644
+--- a/opengl/EGL.cpp
++++ b/opengl/EGL.cpp
+@@ -19,6 +19,7 @@
+ #include <Trace.h>
+ #include <dlfcn.h>
+ 
++#include <cstdint>
+ #include <vector>
+ 
+ #define LOG_TAG "Swappy::EGL"
+@@ -29,6 +30,24 @@ using namespace std::chrono_literals;
+ 
+ namespace swappy {
+ 
++namespace {
++using BambooFrameObserver = bool (*)(void *, void *, void *, int, std::int64_t);
++
++enum BambooFramePhase {
++    kSwapBegin = 0,
++    kSwapAccepted = 1,
++    kSwapRejected = 2,
++    kPresentationTimeAccepted = 3,
++};
++
++std::atomic<BambooFrameObserver> bambooFrameObserver{nullptr};
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) void
++SwappyGL_setBambooFrameObserver(BambooFrameObserver observer) {
++    bambooFrameObserver.store(observer, std::memory_order_release);
++}
++
+ std::unique_ptr<EGL> EGL::create(std::chrono::nanoseconds fenceTimeout) {
+     auto eglLib = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+     if (eglLib == nullptr) {
+@@ -161,10 +180,33 @@ EGL::~EGL() {
+     }
+ }
+ 
++EGLBoolean EGL::swapBuffers(EGLDisplay display, EGLSurface surface) {
++    const auto observer = bambooFrameObserver.load(std::memory_order_acquire);
++    const bool observed =
++        observer && observer(display, surface, nullptr, kSwapBegin, 0);
++    const EGLBoolean swapped = eglSwapBuffers(display, surface);
++    if (observed) {
++        if (swapped == EGL_TRUE) {
++            observer(display, surface, nullptr, kSwapAccepted, 0);
++        } else {
++            // The host uses the observed error for its existing EGL fallback.
++            const EGLint error = eglGetError();
++            observer(display, surface, nullptr, kSwapRejected, error);
++        }
++    }
++    return swapped;
++}
++
+ bool EGL::setPresentationTime(EGLDisplay display, EGLSurface surface,
+                               std::chrono::steady_clock::time_point time) {
+-    eglPresentationTimeANDROID(display, surface,
+-                               time.time_since_epoch().count());
++    const auto nanos = time.time_since_epoch().count();
++    const EGLBoolean accepted = eglPresentationTimeANDROID(display, surface, nanos);
++    if (accepted == EGL_TRUE) {
++        const auto observer = bambooFrameObserver.load(std::memory_order_acquire);
++        if (observer) {
++            observer(display, surface, nullptr, kPresentationTimeAccepted, nanos);
++        }
++    }
+     return EGL_TRUE;
+ }
+ 
+diff --git a/opengl/EGL.h b/opengl/EGL.h
+index 839db69..3f2ea9c 100644
+--- a/opengl/EGL.h
++++ b/opengl/EGL.h
+@@ -67,9 +67,7 @@ class EGL {
+                                                  EGLSurface surface) const;
+     std::unique_ptr<FrameTimestamps> getFrameTimestamps(
+         EGLDisplay dpy, EGLSurface surface, EGLuint64KHR frameId) const;
+-    EGLBoolean swapBuffers(EGLDisplay dpy, EGLSurface surface) {
+-        return this->eglSwapBuffers(dpy, surface);
+-    }
++    EGLBoolean swapBuffers(EGLDisplay dpy, EGLSurface surface);
+ 
+    private:
+     void *eglLib = nullptr;

@@ -1,0 +1,38 @@
+diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+index feb9542..5afefd6 100644
+--- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+@@ -9,6 +9,7 @@
+ #include "DirectGLESInternal.h"
+ #if defined(__ANDROID__)
+ #include "AndroidWindowSwap.h"
++#include <cstdint>
+ #endif
+ 
+ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -19,13 +20,25 @@ namespace MobileGL::MG_Backend::DirectGLES {
+     extern "C" __attribute__((visibility("default"))) void MobileGL_SetAndroidWindowSwapHook(WindowSwapHook hook) {
+         g_windowSwapHook.store(hook, std::memory_order_release);
+     }
++
++    using WindowSwapObserver = bool (*)(void*, void*, void*, int, std::int64_t);
++    static std::atomic<WindowSwapObserver> g_windowSwapObserver{nullptr};
++
++    extern "C" __attribute__((visibility("default"))) void MobileGL_SetAndroidWindowSwapObserver(
++        WindowSwapObserver observer) {
++        g_windowSwapObserver.store(observer, std::memory_order_release);
++    }
+ #endif
+ 
+     template <typename Swap>
+     static EGLBoolean swapNativeWindow(EGLDisplay display, EGLSurface surface, NativeWindowType window, Swap swap) {
+ #if defined(__ANDROID__)
+         if (window) {
++            const auto observer = g_windowSwapObserver.load(std::memory_order_acquire);
++            void* nativeWindow = reinterpret_cast<void*>(window);
++            const bool tracing = observer && observer(display, surface, nativeWindow, 0, 0);
+             const auto result = AndroidWindowSwap::attempt(swap, g_EGLFuncs.eglGetError);
++            if (tracing) observer(display, surface, nativeWindow, result.ok == EGL_TRUE ? 1 : 2, result.error);
+             return result.ok;
+         }
+ #endif

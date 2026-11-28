@@ -1,0 +1,198 @@
+diff --git a/common/BambooFenceTrace.h b/common/BambooFenceTrace.h
+new file mode 100644
+index 0000000..dbeed5f
+--- /dev/null
++++ b/common/BambooFenceTrace.h
+@@ -0,0 +1,22 @@
++#pragma once
++
++#include <android/trace.h>
++#include <chrono>
++#include <cstdio>
++
++namespace swappy {
++inline long long bambooTraceTime() {
++    return std::chrono::duration_cast<std::chrono::nanoseconds>(
++        std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++
++template <typename... Args>
++inline void bambooFenceTrace(const char* format, Args... args) {
++    if (!ATrace_isEnabled()) return;
++    char name[127];
++    const int length = std::snprintf(name, sizeof(name), format, args...);
++    if (length <= 0 || static_cast<size_t>(length) >= sizeof(name)) return;
++    ATrace_beginSection(name);
++    ATrace_endSection();
++}
++}  // namespace swappy
+diff --git a/common/ChoreographerThread.cpp b/common/ChoreographerThread.cpp
+index 7d94c50..33429fb 100644
+--- a/common/ChoreographerThread.cpp
++++ b/common/ChoreographerThread.cpp
+@@ -17,6 +17,7 @@
+ #define LOG_TAG "ChoreographerThread"
+ 
+ #include "ChoreographerThread.h"
++#include "BambooFenceTrace.h"
+ 
+ #include <android/looper.h>
+ #include <jni.h>
+@@ -304,6 +305,28 @@ void NDKChoreographerThread::scheduleNextFrameCallback() {
+             const auto expectedDeadline =
+                 me->mAChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(
+                     frameData, idx);
++            // Observe the scheduler prediction without voting for a timeline.
++            if (ATrace_isEnabled()) {
++                using TokenFn = int64_t (*)(const AChoreographerFrameCallbackData*, size_t);
++                static const auto token = reinterpret_cast<TokenFn>(dlsym(
++                    me->mLibAndroid, "AChoreographerFrameCallbackData_getFrameTimelineVsyncId"));
++                using CountFn = size_t (*)(const AChoreographerFrameCallbackData*);
++                static const auto count = reinterpret_cast<CountFn>(dlsym(
++                    me->mLibAndroid, "AChoreographerFrameCallbackData_getFrameTimelinesLength"));
++                if (token && count) {
++                    const auto num = count(frameData);
++                    for (size_t i = 0; i < num; ++i) {
++                        if (i == idx) continue;
++                        bambooFenceTrace("BF_OPTION %lld %lld %lld",
++                            static_cast<long long>(token(frameData, i)),
++                            static_cast<long long>(me->mAChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(frameData, i)),
++                            static_cast<long long>(me->mAChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos(frameData, i)));
++                    }
++                }
++                bambooFenceTrace("BF_VSYNC %lld %lld %lld",
++                    token ? static_cast<long long>(token(frameData, idx)) : -1LL,
++                    static_cast<long long>(expectedVsync), static_cast<long long>(expectedDeadline));
++            }
+             const auto sfToVsyncDelay =
+                 std::chrono::nanoseconds(expectedVsync - expectedDeadline);
+ 
+diff --git a/opengl/EGL.cpp b/opengl/EGL.cpp
+index 0ba9d88..48d6d2b 100644
+--- a/opengl/EGL.cpp
++++ b/opengl/EGL.cpp
+@@ -20,6 +20,7 @@
+ #include <dlfcn.h>
+ 
+ #include <cstdint>
++#include "BambooFenceTrace.h"
+ #include <vector>
+ 
+ #define LOG_TAG "Swappy::EGL"
+@@ -280,12 +281,35 @@ std::unique_ptr<EGL::FrameTimestamps> EGL::getFrameTimestamps(
+ #endif
+ }
+ 
++namespace {
++thread_local unsigned long long observedFrameId = 0;
++thread_local unsigned long long inspectedFrameId = 0;
++}
++
++void EGL::observeOriginalTarget(EGLDisplay display, EGLSurface surface, long long target) {
++    observedFrameId = 0;
++    if (!ATrace_isEnabled() || !eglGetNextFrameIdANDROID) return;
++    EGLuint64KHR id = 0;
++    if (!eglGetNextFrameIdANDROID(display, surface, &id)) return;
++    observedFrameId = id;
++    static const auto timing = reinterpret_cast<PFNEGLGETCOMPOSITORTIMINGANDROIDPROC>(
++        eglGetProcAddress("eglGetCompositorTimingANDROID"));
++    constexpr EGLint fields[] = {EGL_COMPOSITE_DEADLINE_ANDROID, EGL_COMPOSITE_INTERVAL_ANDROID,
++                                EGL_COMPOSITE_TO_PRESENT_LATENCY_ANDROID};
++    EGLnsecsANDROID v[3] = {};
++    const bool valid = timing && timing(display, surface, 3, fields, v) == EGL_TRUE;
++    bambooFenceTrace("BF_PLAN %llu %lld %lld %lld %lld", observedFrameId, target,
++                     valid ? static_cast<long long>(v[0]) : 0LL,
++                     valid ? static_cast<long long>(v[1]) : 0LL,
++                     valid ? static_cast<long long>(v[2]) : 0LL);
++}
++
+ void EGL::insertSyncFence(EGLDisplay display) {
+     EGLSyncKHR sync_fence =
+         eglCreateSyncKHR(display, EGL_SYNC_FENCE_KHR, nullptr);
+ 
+     if (sync_fence != EGL_NO_SYNC_KHR) {
+-        EGLSync sync = {display, sync_fence};
++        EGLSync sync = {display, sync_fence, observedFrameId};
+         // kick off the thread work to wait for the fence and measure its time
+         std::lock_guard<std::mutex> lock(mWaiterThreadContext.lock);
+         mWaitPendingSyncs.push_back(sync);
+@@ -300,7 +324,24 @@ bool EGL::lastFrameIsComplete(EGLDisplay display, bool pipelineMode) {
+     std::lock_guard<std::mutex> lock(mWaiterThreadContext.lock);
+     if (pipelineMode) {
+         // We are in pipeline mode so we need to check the fence of frame N-1
+-        return mWaitPendingSyncs.size() < 2;
++        const bool complete = mWaitPendingSyncs.size() < 2;
++        if (!complete && observedFrameId) {
++            const auto previous = std::next(mWaitPendingSyncs.rbegin());
++            const auto checkedAt = bambooTraceTime();
++            if (inspectedFrameId != observedFrameId) {
++                inspectedFrameId = observedFrameId;
++                EGLint state = 0;
++                // The waiter cannot destroy this existing sync while we hold its FIFO lock.
++                // Zero waits, new fences and flushes. Timestamp bracket includes the query cost.
++                const auto ok = eglGetSyncAttribKHR(previous->display, previous->fence,
++                                                    EGL_SYNC_STATUS_KHR, &state);
++                bambooFenceTrace("BF_STATUS %llu %llu %d %lld %lld", observedFrameId,
++                    previous->frameId, ok ? state : 0, checkedAt, bambooTraceTime());
++            }
++            bambooFenceTrace("BF_MISS %llu %llu %lld %zu", observedFrameId, previous->frameId,
++                             checkedAt, mWaitPendingSyncs.size());
++        }
++        return complete;
+     }
+     // We are not in pipeline mode so we need to check the fence of the current
+     // frame. i.e. there are not unsignaled frames
+@@ -343,8 +384,11 @@ void EGL::waitForFenceThreadMain() {
+             gamesdk::ScopedTrace tracer("Swappy: GPU frame time");
+             const auto startTime = std::chrono::steady_clock::now();
+ 
++            if (sync.frameId) bambooFenceTrace("BF_WAIT %llu", sync.frameId);
+             EGLBoolean result = eglClientWaitSyncKHR(sync.display, sync.fence,
+                                                      0, mFenceTimeout.count());
++            const auto observedAt = sync.frameId ? bambooTraceTime() : 0;
++            const auto waitResult = result;
+             switch (result) {
+                 case EGL_FALSE:
+                     SWAPPY_LOGE("Failed to wait sync");
+@@ -369,6 +413,8 @@ void EGL::waitForFenceThreadMain() {
+                 }
+                 waitingSyncsEmpty = mWaitPendingSyncs.empty();
+             }
++            if (sync.frameId) bambooFenceTrace("BF_READY %llu %u %lld", sync.frameId,
++                                              static_cast<unsigned>(waitResult), observedAt);
+         }
+     }
+ }
+diff --git a/opengl/EGL.h b/opengl/EGL.h
+index 3f2ea9c..39e4e70 100644
+--- a/opengl/EGL.h
++++ b/opengl/EGL.h
+@@ -54,6 +54,7 @@ class EGL {
+     static std::unique_ptr<EGL> create(std::chrono::nanoseconds fenceTimeout);
+ 
+     void insertSyncFence(EGLDisplay display);
++    void observeOriginalTarget(EGLDisplay display, EGLSurface surface, long long target);
+     bool lastFrameIsComplete(EGLDisplay display, bool pipelineMode);
+     bool setPresentationTime(EGLDisplay display, EGLSurface surface,
+                              std::chrono::steady_clock::time_point time);
+@@ -109,6 +110,7 @@ class EGL {
+     struct EGLSync {
+         EGLDisplay display;
+         EGLSyncKHR fence;
++        unsigned long long frameId;
+     };
+     std::list<EGLSync> mWaitPendingSyncs;
+     std::atomic<std::chrono::nanoseconds> mFencePendingTime;
+diff --git a/opengl/SwappyGL.cpp b/opengl/SwappyGL.cpp
+index 1e467da..64afc8d 100644
+--- a/opengl/SwappyGL.cpp
++++ b/opengl/SwappyGL.cpp
+@@ -106,6 +106,8 @@ bool SwappyGL::swapInternal(EGLDisplay display, EGLSurface surface) {
+             [&]() { return getEgl()->getFencePendingTime(); },
+     };
+ 
++    getEgl()->observeOriginalTarget(display, surface,
++        mCommonBase.getPresentationTime().time_since_epoch().count());
+     getEgl()->insertSyncFence(display);
+ 
+     mCommonBase.onPreSwap(handlers);

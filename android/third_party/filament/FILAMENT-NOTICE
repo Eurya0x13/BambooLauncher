@@ -1,0 +1,7 @@
+Bamboo 3D Ball contains a C adaptation of the FramePacer policy from
+Google Filament v1.81.0.
+
+Copyright (C) 2026 The Android Open Source Project
+Licensed under the Apache License, Version 2.0.
+
+https://github.com/google/filament/blob/v1.81.0/filament/src/details/FramePacer.cpp

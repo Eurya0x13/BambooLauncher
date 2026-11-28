@@ -1,0 +1,135 @@
+diff --git a/src/null_init.c b/src/null_init.c
+--- a/src/null_init.c
++++ b/src/null_init.c
+@@ -34,6 +34,8 @@
+ //////////////////////////////////////////////////////////////////////////
+ //////                       GLFW platform API                      //////
+ //////////////////////////////////////////////////////////////////////////
++
++extern void bamboo_glfw_platform(_GLFWplatform* platform);
+ 
+ GLFWbool _glfwConnectNull(int platformID, _GLFWplatform* platform)
+ {
+@@ -114,6 +116,7 @@
+     };
+ 
+     *platform = null;
++    bamboo_glfw_platform(platform);
+     return GLFW_TRUE;
+ }
+ 
+diff --git a/src/egl_context.c b/src/egl_context.c
+--- a/src/egl_context.c
++++ b/src/egl_context.c
+@@ -236,6 +236,8 @@
+     return closest != NULL;
+ }
+ 
++extern void bamboo_glfw_context_changed(_GLFWwindow* window);
++
+ static void makeContextCurrentEGL(_GLFWwindow* window)
+ {
+     if (window)
+@@ -262,6 +264,8 @@ static void makeContextCurrentEGL(_GLFWwindow* window)
+         }
+     }
+ 
++    if (_glfwPlatformGetTls(&_glfw.contextSlot) != window)
++        bamboo_glfw_context_changed(window);
+     _glfwPlatformSetTls(&_glfw.contextSlot, window);
+ }
+ 
+@@ -356,6 +356,8 @@
+ 
+ // Initialize EGL
+ //
++extern const char* bamboo_glfw_egl_library(void);
++
+ GLFWbool _glfwInitEGL(void)
+ {
+     int i;
+@@ -363,7 +365,9 @@
+     const char* extensions;
+     const char* sonames[] =
+     {
+-#if defined(_GLFW_EGL_LIBRARY)
++#if defined(__ANDROID__)
++        bamboo_glfw_egl_library(),
++#elif defined(_GLFW_EGL_LIBRARY)
+         _GLFW_EGL_LIBRARY,
+ #elif defined(_GLFW_WIN32)
+         "libEGL.dll",
+diff --git a/src/input.c b/src/input.c
+--- a/src/input.c
++++ b/src/input.c
+@@ -576,6 +576,9 @@ GLFWAPI int glfwGetInputMode(GLFWwindow* handle, int mode)
+             return window->lockKeyMods;
+         case GLFW_RAW_MOUSE_MOTION:
+             return window->rawMouseMotion;
++        case 0x00033007: // GLFW_IME in the LWJGL GLFW extension
++            // The Android game surface has no IME composition provider.
++            return GLFW_FALSE;
+     }
+ 
+     _glfwInputError(GLFW_INVALID_ENUM, "Invalid input mode 0x%08X", mode);
+@@ -591,6 +594,8 @@ GLFWAPI void glfwSetInputMode(GLFWwindow* handle, int mode, int value)
+ 
+     switch (mode)
+     {
++        case 0x00033007: // GLFW_IME in the LWJGL GLFW extension
++            return;
+         case GLFW_CURSOR:
+         {
+             if (value != GLFW_CURSOR_NORMAL &&
+diff --git a/src/monitor.c b/src/monitor.c
+--- a/src/monitor.c
++++ b/src/monitor.c
+@@ -70,7 +70,10 @@ static GLFWbool refreshVideoModes(_GLFWmonitor* monitor)
+     GLFWvidmode* modes;
+ 
++#if !defined(__ANDROID__)
+     if (monitor->modes)
+         return GLFW_TRUE;
++#endif
++    // The same Android monitor handle can now represent another display or orientation.
+ 
+     modes = _glfw.platform.getVideoModes(monitor, &modeCount);
+     if (!modes)
+diff --git a/src/window.c b/src/window.c
+--- a/src/window.c
++++ b/src/window.c
+@@ -298,6 +298,9 @@ GLFWAPI void glfwWindowHint(int hint, int value)
+ 
+     switch (hint)
+     {
++        case 0x00020010: // GLFW_SOFT_FULLSCREEN in the LWJGL GLFW extension
++            // Android already uses a fullscreen surface.
++            return;
+         case GLFW_RED_BITS:
+             _glfw.hints.framebuffer.redBits = value;
+             return;
+diff --git a/src/init.c b/src/init.c
+--- a/src/init.c
++++ b/src/init.c
+@@ -450,6 +450,8 @@ GLFWAPI void glfwInitHint(int hint, int value)
+         case GLFW_PLATFORM:
+             _glfwInitHints.platformID = value;
+             return;
++        case 0x00050004: // GLFW_MANAGE_PREEDIT_CANDIDATE in the LWJGL GLFW extension
++            return;
+         case GLFW_COCOA_CHDIR_RESOURCES:
+             _glfwInitHints.ns.chdir = value;
+             return;
+--- a/src/null_platform.h
++++ b/src/null_platform.h
+@@ -158,8 +158,10 @@
+ 
+ // Null-specific per-window data
+ //
++#include "controller.h"
+ typedef struct _GLFWwindowNull
+ {
++    BambooPacingWindow pacing;
+     int             xpos;
+     int             ypos;
+     int             width;

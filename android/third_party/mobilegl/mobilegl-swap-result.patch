@@ -1,0 +1,149 @@
+diff --git a/MobileGL/MG_Backend/DirectGLES/AndroidWindowSwap.h b/MobileGL/MG_Backend/DirectGLES/AndroidWindowSwap.h
+new file mode 100644
+index 0000000..76c8fa9
+--- /dev/null
++++ b/MobileGL/MG_Backend/DirectGLES/AndroidWindowSwap.h
+@@ -0,0 +1,47 @@
++#pragma once
++
++#include <EGL/egl.h>
++
++namespace MobileGL::MG_Backend {
++    // The registry's shared Present ABI returns void. Only native window swaps
++    // inside this thread's enclosing EGL call contribute a result.
++    class AndroidWindowSwap {
++    public:
++        struct Result {
++            EGLBoolean ok;
++            EGLint error;
++        };
++
++        template <class Submit, class State>
++        static bool submit(Submit submitBackend, State& state) {
++            AndroidWindowSwap scope;
++            const bool ok = submitBackend();
++            if (scope.last.ok == EGL_FALSE) {
++                // MobileGL's SetError(EGL_SUCCESS) leaves an older virtual error intact.
++                if (scope.last.error == EGL_SUCCESS) state.ConsumeError();
++                else state.SetError(scope.last.error);
++                return false;
++            }
++            if (!ok) state.SetError(EGL_BAD_SURFACE);
++            return ok;
++        }
++
++        template <class Swap, class GetError>
++        static Result attempt(Swap swap, GetError getError) {
++            const EGLBoolean ok = swap();
++            // Fetch each failed attempt's error before tracing or GPU cleanup.
++            // The last attempt wins when swapping with damage falls back to plain.
++            const Result result{ok, ok == EGL_FALSE ? getError() : EGL_SUCCESS};
++            if (current) current->last = result;
++            return result;
++        }
++
++    private:
++        inline static thread_local AndroidWindowSwap* current = nullptr;
++        AndroidWindowSwap* previous = current;
++        Result last{EGL_TRUE, EGL_SUCCESS};
++
++        AndroidWindowSwap() { current = this; }
++        ~AndroidWindowSwap() { current = previous; }
++    };
++}
+diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+index 83bca7d..e779d5c 100644
+--- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+@@ -7,6 +7,9 @@
+ // End of Source File Header
+ 
+ #include "DirectGLESInternal.h"
++#if defined(__ANDROID__)
++#include "AndroidWindowSwap.h"
++#endif
+ 
+ namespace MobileGL::MG_Backend::DirectGLES {
+ #if defined(__ANDROID__)
+@@ -18,6 +21,17 @@ namespace MobileGL::MG_Backend::DirectGLES {
+     }
+ #endif
+ 
++    template <typename Swap>
++    static EGLBoolean swapNativeWindow(EGLDisplay display, EGLSurface surface, NativeWindowType window, Swap swap) {
++#if defined(__ANDROID__)
++        if (window) {
++            const auto result = AndroidWindowSwap::attempt(swap, g_EGLFuncs.eglGetError);
++            return result.ok;
++        }
++#endif
++        return swap();
++    }
++
+     namespace {
+         // Backend fence handle: a native ES sync plus the ES context
+         // generation it was created under.
+@@ -642,8 +656,9 @@ namespace MobileGL::MG_Backend::DirectGLES {
+             const MG_Util::Damage::Region& damage = MG_Backend::CurrentPresentDamage();
+             EGLint rects[MG_Util::Damage::kMaxRects * 4] = {};
+             const EGLint count = static_cast<EGLint>(MG_Util::Damage::NativeSwapRects(windowSurface, damage, rects));
+-            mglSwapped =
+-                g_EGLFuncs.eglSwapBuffersWithDamageEXT(g_Display, drawSurface, count > 0 ? rects : nullptr, count);
++            mglSwapped = swapNativeWindow(g_Display, drawSurface, window, [&] {
++                return g_EGLFuncs.eglSwapBuffersWithDamageEXT(g_Display, drawSurface, count > 0 ? rects : nullptr, count);
++            });
+             // A DRIVER THAT NAMES THE ENTRY POINT AND THEN REFUSES THE SWAP. Some vendor EGLs
+             // export eglSwapBuffersWithDamageEXT and answer EGL_FALSE on a window surface without
+             // setting an error (measured on a 4.14 vendor kernel with an Adreno driver; the plain
+@@ -653,10 +668,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
+             if (mglSwapped == EGL_FALSE && g_EGLFuncs.eglSwapBuffers != nullptr) {
+                 MGLOG_W_ONCE("DirectGLES: this driver's eglSwapBuffersWithDamageEXT refused a window "
+                              "surface; presenting through eglSwapBuffers for the rest of the process");
+-                mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
++                mglSwapped = swapNativeWindow(g_Display, drawSurface, window, [&] {
++                    return g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
++                });
+             }
+         } else if (!handled && g_EGLFuncs.eglSwapBuffers != nullptr) {
+-            mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
++            mglSwapped = swapNativeWindow(g_Display, drawSurface, window, [&] {
++                return g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
++            });
+         }
+         if (mglSwapped == EGL_TRUE) TextureImpl::EndDrawTextureBatch();
+         NoteDrawSurfaceMoved(); // a window surface takes a new size at its swap
+diff --git a/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp b/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp
+index cf45d2c..98e8256 100644
+--- a/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp
++++ b/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp
+@@ -52,6 +52,7 @@
+ #include <unordered_set>
+ #if defined(__ANDROID__)
+ #include <sys/system_properties.h>
++#include <MG_Backend/DirectGLES/AndroidWindowSwap.h>
+ #endif
+ #if defined(__unix__) || defined(__linux__) || defined(__ANDROID__)
+ #include <time.h>
+@@ -815,12 +816,19 @@ namespace MobileGL::MG_Impl::EGLImpl {
+             }
+         }
+ #endif
+-        const Bool swapped = damage.IsFull() ? backendObject->SwapEGLBuffers(dpy, draw)
+-                                             : backendObject->SwapEGLBuffersWithDamage(dpy, draw, damage);
++        const auto submit = [&] {
++            return damage.IsFull() ? backendObject->SwapEGLBuffers(dpy, draw)
++                                   : backendObject->SwapEGLBuffersWithDamage(dpy, draw, damage);
++        };
++#if defined(__ANDROID__)
++        const Bool swapped = MG_Backend::AndroidWindowSwap::submit(submit, *state);
++#else
++        const Bool swapped = submit();
++        if (!swapped) state->SetError(EGL_BAD_SURFACE);
++#endif
+         if (!swapped) {
+             MGLOG_E_ONCE("eglSwapBuffers failed on thread=%s dpy=%p draw=%p", CurrentThreadIdString().c_str(), dpy,
+                          draw);
+-            state->SetError(EGL_BAD_SURFACE);
+             return EGL_FALSE;
+         }
+ #if MOBILEGL_WAYLAND_WINDOWS

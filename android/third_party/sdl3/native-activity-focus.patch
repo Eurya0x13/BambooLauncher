@@ -1,0 +1,13 @@
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -4434,8 +4434,9 @@
+     }
+ #endif
+ 
+-#ifdef SDL_PLATFORM_ANDROID
++// Bamboo handles Android window focus through its NativeActivity.
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+     {
+         extern bool Android_JNI_ShouldMinimizeOnFocusLoss(void);
+         if (!Android_JNI_ShouldMinimizeOnFocusLoss()) {
+             return false;

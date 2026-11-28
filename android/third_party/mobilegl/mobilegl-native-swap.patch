@@ -1,0 +1,55 @@
+diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+index 1300d8d..83bca7d 100644
+--- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+@@ -9,6 +9,15 @@
+ #include "DirectGLESInternal.h"
+ 
+ namespace MobileGL::MG_Backend::DirectGLES {
++#if defined(__ANDROID__)
++    using WindowSwapHook = bool (*)(EGLDisplay, EGLSurface, NativeWindowType, bool, EGLBoolean*);
++    static std::atomic<WindowSwapHook> g_windowSwapHook{nullptr};
++
++    extern "C" __attribute__((visibility("default"))) void MobileGL_SetAndroidWindowSwapHook(WindowSwapHook hook) {
++        g_windowSwapHook.store(hook, std::memory_order_release);
++    }
++#endif
++
+     namespace {
+         // Backend fence handle: a native ES sync plus the ES context
+         // generation it was created under.
+@@ -614,14 +623,22 @@ namespace MobileGL::MG_Backend::DirectGLES {
+         // surface's native window, and a pbuffer has none (Android's dereferences it regardless).
+         NativeSessionState& session = ActiveNativeSession(); // before the lock: it takes it too
+         const EGLSurface drawSurface = session.Draw;
+-        Bool windowSurface = false;
++        NativeWindowType window{};
+         if (drawSurface != EGL_NO_SURFACE) {
+             const std::lock_guard<std::mutex> lock(g_nativeRegistryMutex);
+             if (const auto* entry = FindSessionSurfaceLocked(session, drawSurface))
+-                windowSurface = entry->Window != static_cast<NativeWindowType>(0);
++                window = entry->Window;
+         }
++        const Bool windowSurface = window != static_cast<NativeWindowType>(0);
+         EGLBoolean mglSwapped = EGL_FALSE;
+-        if (g_EGLFuncs.eglSwapBuffersWithDamageEXT != nullptr) {
++        Bool handled = false;
++#if defined(__ANDROID__)
++        // A host may perform the native swap while the registry and fence bookkeeping stay here.
++        if (const auto hook = g_windowSwapHook.load(std::memory_order_acquire); hook && windowSurface) {
++            handled = hook(g_Display, drawSurface, window, MG_Backend::CurrentPresentDamage().IsFull(), &mglSwapped);
++        }
++#endif
++        if (!handled && g_EGLFuncs.eglSwapBuffersWithDamageEXT != nullptr) {
+             const MG_Util::Damage::Region& damage = MG_Backend::CurrentPresentDamage();
+             EGLint rects[MG_Util::Damage::kMaxRects * 4] = {};
+             const EGLint count = static_cast<EGLint>(MG_Util::Damage::NativeSwapRects(windowSurface, damage, rects));
+@@ -638,7 +655,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
+                              "surface; presenting through eglSwapBuffers for the rest of the process");
+                 mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
+             }
+-        } else if (g_EGLFuncs.eglSwapBuffers != nullptr) {
++        } else if (!handled && g_EGLFuncs.eglSwapBuffers != nullptr) {
+             mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
+         }
+         if (mglSwapped == EGL_TRUE) TextureImpl::EndDrawTextureBatch();

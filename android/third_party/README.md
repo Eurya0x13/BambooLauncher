@@ -1,0 +1,17 @@
+# Android 第三方构建输入
+
+此目录维护 Android 构建消费的上游补丁、许可、预编译二进制和校验值。
+Bamboo 的 C/C++ 宿主适配位于 [android/game/](../game/)。
+
+| 目录 | 内容 |
+| --- | --- |
+| `android-openjdk/` | 随包 JRE 归档的 SHA-256 清单 |
+| `asm/`、`oshi/`、`filament/` | Java Agent、硬件适配和渲染探针所需的许可 |
+| `glfw/`、`gpui-mobile/` | Android 宿主适配补丁 |
+| `glibc-worker/` | 验证宿主使用的 LZ4 许可 |
+| `lwjgl/` | ARM64 随包库及许可 |
+| `lwjgl2/` | 兼容 Java 源、生成器补丁与运行时许可 |
+| `mobilegl/`、`swappy/` | MobileGL 与 AGDK Frame Pacing 源树的补丁 |
+
+来源、版本和下载校验由 [scripts/android/](../../scripts/android/) 维护。
+更新依赖时，按锁定的上游输入复查补丁，并核对 APK 内的库与许可。

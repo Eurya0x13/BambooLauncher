@@ -1,0 +1,26 @@
+--- a/opengl/EGL.cpp
++++ b/opengl/EGL.cpp
+@@ -258,7 +258,22 @@
+     std::lock_guard<std::mutex> lock(mWaiterThreadContext.lock);
+     if (pipelineMode) {
+         // We are in pipeline mode so we need to check the fence of frame N-1
+-        return mWaitPendingSyncs.size() < 2;
++        if (mWaitPendingSyncs.size() < 2) return true;
++        if (mWaitPendingSyncs.size() != 2) return false;
++        // With only one older fence, the FIFO would pass this check as soon as
++        // the worker retires that fence. Keep ownership and destruction there.
++        const EGLSync& previous = mWaitPendingSyncs.front();
++        if (previous.display != display || mWaitPendingSyncs.back().display != display)
++            return false;
++        gamesdk::ScopedTrace query("Bamboo Swappy fence status");
++        EGLint state = EGL_UNSIGNALED_KHR;
++        if (eglGetSyncAttribKHR(display, previous.fence, EGL_SYNC_STATUS_KHR, &state) != EGL_TRUE) {
++            eglGetError();
++            return false;
++        }
++        if (state != EGL_SIGNALED_KHR) return false;
++        gamesdk::ScopedTrace signaled("Bamboo Swappy fence signaled");
++        return true;
+     }
+     // We are not in pipeline mode so we need to check the fence of the current
+     // frame. i.e. there are not unsignaled frames

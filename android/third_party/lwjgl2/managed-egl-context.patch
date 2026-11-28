@@ -1,0 +1,236 @@
+--- a/SimpleFPEWrapper/fpe/types.h
++++ b/SimpleFPEWrapper/fpe/types.h
+@@ -68,6 +68,8 @@
+ extern SFPEW_TLS_HOT unsigned g_resolve_budget;
+ // SFPEW_RELAXED_CONTEXT=1: each thread promises to use one context forever.
+ extern bool g_sfpew_relaxed_context;
++// Host with exclusive EGL routing: bindings publish the snapshot directly.
++extern const bool g_sfpew_host_managed_egl;
+ // Reconciles against libEGL and resets the counter. Out of line: it is the
+ // 1-in-256 path.
+ void* sfpewReconcileContext();
+@@ -941,6 +943,9 @@
+ // that accessor into a per-EGL-context lookup. New context-scoped state must
+ // live in here — never in file-scope globals.
+ struct glstate_t {
++    explicit glstate_t(void* context = nullptr) : egl_context(context) {}
++    void* const egl_context;
++
+     template <typename K, typename V, typename H = std::hash<K>>
+     using unordered_map = std::unordered_map<K, V, H>;
+ 
+@@ -1260,7 +1265,13 @@
+ // The strict resolve every exported entry point performs, inlined. Only the
+ // context switch and the periodic reconciliation stay out of line: the call
+ // itself was 48% of a glGetFloatv, and every entry point pays it once.
++inline glstate_t& sfpewManagedState() {
++    glstate_t* const state = tls_snapshot_state;
++    return state != nullptr ? *state : glstate_t::get_instance();
++}
++
+ inline void* sfpewCurrentContextInline() {
++    if (g_sfpew_host_managed_egl) return sfpewManagedState().egl_context;
+     // Bounds how long an eglMakeCurrent that bypassed the wrapper can go
+     // unnoticed (docs/context-model.md). The bound adapts - see the interval's
+     // declaration - because on glvnd the query itself costs ~425ns.
+@@ -1353,6 +1364,7 @@
+ }
+ 
+ inline glstate_t& sfpewResolveState() {
++    if (g_sfpew_host_managed_egl) return sfpewManagedState();
+     if (g_resolve_budget != 0u) {
+         --g_resolve_budget;
+         return *tls_snapshot_state;
+@@ -1361,6 +1373,7 @@
+ }
+ 
+ inline glstate_t& sfpewVertexDataState() {
++    if (g_sfpew_host_managed_egl) return sfpewManagedState();
+     // Pin only to a real context: a Begin issued with no current context
+     // lands on the no-context state, and vertices arriving after the app then
+     // makes one current must resolve strictly (and be dropped by the
+--- a/SimpleFPEWrapper/fpe/fpe.cpp
++++ b/SimpleFPEWrapper/fpe/fpe.cpp
+@@ -43,7 +43,20 @@
+     return value != nullptr && value[0] != '\0' && value[0] != '0';
+ }();
+ 
++const bool g_sfpew_host_managed_egl = [] {
++    const char* value = getenv("SFPEW_HOST_MANAGED_EGL");
++    return value != nullptr && std::strcmp(value, "1") == 0;
++}();
++
++namespace {
++glstate_t& publish_context_snapshot(EGLContext context);
++}
++
+ void sfpewNoteCurrentContext(EGLContext context) {
++    if (g_sfpew_host_managed_egl) {
++        publish_context_snapshot(context);
++        return;
++    }
+     g_authoritative_context = context;
+     g_authoritative_context_known = true;
+     // The snapshot the resolve budget vouches for belongs to the OUTGOING
+@@ -106,46 +119,15 @@
+     return g_context_state_count.load(std::memory_order_relaxed) > 1 || sfpewAnyBackendDirectContext();
+ }
+ 
+-glstate_t& glstate_t::get_instance() {
+-    // Per-EGL-context FPE state (plans/07). The current context is resolved
+-    // lazily with a thread-local snapshot: this strict resolve runs once per
+-    // exported entry point and everything downstream uses current()
+-    // (docs/context-model.md). The resolve itself goes through
+-    // sfpewCurrentContext(), so an app that routes eglMakeCurrent through the
+-    // wrapper pays a TLS read rather than the ~425ns glvnd
+-    // eglGetCurrentContext (getpid fork check + dispatch mutex).
+-    //
+-    // Known limits (documented in plans/07): contexts cannot be observed
+-    // being destroyed, so their CPU-side state objects persist for the
+-    // process lifetime (the GL objects inside die with the context); and
+-    // share-group relationships are invisible, so display-list DEFINITIONS
+-    // stay process-global in DisplayListManager.
+-    static std::unordered_map<void*, std::unique_ptr<glstate_t>> instances;
++namespace {
++glstate_t& publish_context_snapshot(EGLContext context) {
++    // Retain per-context state through surface loss and successful unbinds.
++    static std::unordered_map<EGLContext, std::unique_ptr<glstate_t>> instances;
+     static std::mutex instances_mutex;
+-    static glstate_t no_context_state; // keeps backend-less calls crash-free
++    static glstate_t no_context_state;
+ 
+-    SFPEW_PERF_COUNT(context_strict_resolve);
+-    // Refilling the budget is what lets the inlined fast path be a single
+-    // decrement; every return below therefore sets it.
+-    if (g_sfpew_relaxed_context && tls_snapshot_state != nullptr &&
+-        tls_snapshot_context != EGL_NO_CONTEXT) {
+-        // The app promised one context per thread for the process lifetime,
+-        // so the snapshot never needs re-establishing.
+-        g_resolve_budget = ~0u;
+-        return *tls_snapshot_state;
+-    }
+-
+-    // Reconcile outright rather than through the counter-based query: the
+-    // budget refilled below already counts the entry points between two
+-    // reconciliations, and going through the counter as well would multiply
+-    // the two intervals together (64 x 64 entry points between libEGL
+-    // queries, and up to 16M once both had backed off).
+-    const EGLContext context = (EGLContext)sfpewReconcileContext();
+-
+-    if (context == tls_snapshot_context && tls_snapshot_state != nullptr) {
+-        g_resolve_budget = g_context_reconcile_interval;
+-        return *tls_snapshot_state;
+-    }
++    glstate_t* const previous = tls_snapshot_state;
++    if (previous != nullptr && previous->egl_context == context) return *previous;
+ 
+     SFPEW_PERF_COUNT(context_switch);
+     // The thread switched contexts. If the outgoing snapshot still holds an
+@@ -153,9 +135,9 @@
+     // here so the vertex-data pin cannot route later calls (made on other
+     // contexts) into the stale batch. This runs only on actual switches and
+     // implements the documented drop-the-batch semantics (context-model.md).
+-    if (tls_snapshot_state != nullptr && tls_snapshot_context != EGL_NO_CONTEXT &&
+-        tls_snapshot_state->fpe_state.fpe_draw.primitive != kNoPrimitive) {
+-        tls_snapshot_state->fpe_state.fpe_draw.reset();
++    if (previous != nullptr && previous->egl_context != EGL_NO_CONTEXT &&
++        previous->fpe_state.fpe_draw.primitive != kNoPrimitive) {
++        previous->fpe_state.fpe_draw.reset();
+     }
+ 
+     glstate_t* state = &no_context_state;
+@@ -163,25 +145,47 @@
+         std::lock_guard<std::mutex> lock(instances_mutex);
+         auto& slot = instances[context];
+         if (!slot) {
+-            slot = std::make_unique<glstate_t>();
++            slot = std::make_unique<glstate_t>(context);
+             g_context_state_count.fetch_add(1, std::memory_order_relaxed);
+         }
+         state = slot.get();
+     }
+     tls_snapshot_context = context;
+     tls_snapshot_state = state;
+-    g_resolve_budget = g_context_reconcile_interval;
+     return *state;
+ }
++} // namespace
++
++glstate_t& glstate_t::get_instance() {
++    if (g_sfpew_host_managed_egl) {
++        // Before this thread's first managed bind there is no current context.
++        if (glstate_t* const state = tls_snapshot_state) return *state;
++        return publish_context_snapshot(EGL_NO_CONTEXT);
++    }
++
++    SFPEW_PERF_COUNT(context_strict_resolve);
++    if (g_sfpew_relaxed_context && tls_snapshot_state != nullptr &&
++        tls_snapshot_context != EGL_NO_CONTEXT) {
++        g_resolve_budget = ~0u;
++        return *tls_snapshot_state;
++    }
++
++    // Reconcile outright: counting again inside the EGL query would multiply
++    // the two polling intervals and delay detection of a bypassed switch.
++    const auto context = static_cast<EGLContext>(sfpewReconcileContext());
++    g_resolve_budget = g_context_reconcile_interval;
++    return publish_context_snapshot(context);
++}
+ 
+ glstate_t& glstate_t::current() {
+-    if (tls_snapshot_state != nullptr) return *tls_snapshot_state;
+-    return get_instance();
++    glstate_t* const state = tls_snapshot_state;
++    return state != nullptr ? *state : get_instance();
+ }
+ 
+ glstate_t& glstate_t::current_vertex_data() { return sfpewVertexDataState(); }
+ 
+ void* glstate_t::cached_context() {
++    if (g_sfpew_host_managed_egl) return sfpewManagedState().egl_context;
+     if (tls_snapshot_state == nullptr) get_instance();
+     return tls_snapshot_context;
+ }
+--- a/SimpleFPEWrapper/lookup.cpp
++++ b/SimpleFPEWrapper/lookup.cpp
+@@ -52,6 +52,21 @@
+         return (__eglMustCastToProperFunctionPointerType)wrapped;                                                      \
+     }
+ 
++namespace {
++EGLBoolean sfpewEglReleaseThread() {
++    if (!sfpewEnsureBackend() || g_eglFuncs.eglReleaseThread == nullptr) return EGL_FALSE;
++    if (g_sfpew_host_managed_egl) sfpewEntryBarrier();
++    const EGLBoolean ok = g_eglFuncs.eglReleaseThread();
++    if (ok == EGL_TRUE && g_sfpew_host_managed_egl) {
++        sfpewNoteCurrentContext(EGL_NO_CONTEXT);
++        sfpewNoteDispatchCurrentContext(EGL_NO_CONTEXT);
++    }
++    return ok;
++}
++} // namespace
++
++SFPEW_APIENTRY EGLBoolean eglReleaseThread() { return sfpewEglReleaseThread(); }
++
+ SFPEW_APIENTRY __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char* name) {
+     if (!name) return nullptr;
+ 
+@@ -66,6 +81,8 @@
+         return (__eglMustCastToProperFunctionPointerType)sfpewEglCreateContext;
+     if (std::strcmp("eglDestroyContext", name) == 0)
+         return (__eglMustCastToProperFunctionPointerType)sfpewEglDestroyContext;
++    if (g_sfpew_host_managed_egl && std::strcmp("eglReleaseThread", name) == 0)
++        return (__eglMustCastToProperFunctionPointerType)sfpewEglReleaseThread;
+ 
+     // A pointer resolved while a native Core/Compatibility context is current
+     // must be the backend pointer itself, not a forwarding wrapper. Such a
+--- a/SimpleFPEWrapper/egl_exports.cpp
++++ b/SimpleFPEWrapper/egl_exports.cpp
+@@ -78,7 +78,6 @@
+                   (EGLDisplay dpy, EGLenum buftype, EGLClientBuffer buffer, EGLConfig config,
+                    const EGLint* attrib_list),
+                   (dpy, buftype, buffer, config, attrib_list))
+-SFPEW_FORWARD_EGL(EGLBoolean, eglReleaseThread, EGL_FALSE, (void), ())
+ SFPEW_FORWARD_EGL(EGLBoolean, eglWaitClient, EGL_FALSE, (void), ())
+ SFPEW_FORWARD_EGL(EGLContext, eglGetCurrentContext, EGL_NO_CONTEXT, (void), ())
+ 

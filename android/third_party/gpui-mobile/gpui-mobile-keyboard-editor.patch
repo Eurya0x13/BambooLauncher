@@ -1,0 +1,286 @@
+diff --git a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
+index ac45129..9c31f82 100644
+--- a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
++++ b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
+@@ -225,5 +225,5 @@ public class GpuiInputActivity extends NativeActivity {
+         }
+     }
+ 
+-    private static native void nativeIme(long session, int kind, String text, int start, int end);
++    protected static native void nativeIme(long session, int kind, String text, int start, int end);
+ }
+diff --git a/src/android/jni.rs b/src/android/jni.rs
+index c72bf2f..7e351e2 100644
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -1562,8 +1562,10 @@ pub(crate) fn keyboard_dismissed() -> bool {
+ /// Show the keyboard [`keyboard_hidden_by_user`] took away again.
+ pub(crate) fn reshow_dismissed_keyboard() {
+     let dismissed = DISMISSED_KEYBOARD.lock().expect("poisoned").take();
+-    if let Some(keyboard_type) = dismissed {
+-        show_keyboard_android(keyboard_type);
++    match dismissed {
++        Some(crate::KeyboardType::Default) => super::text_input::request_editor(),
++        Some(keyboard_type) => show_keyboard_android(keyboard_type),
++        None => {}
+     }
+ }
+ 
+@@ -1614,10 +1616,62 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
+     }
+ }
+ 
++pub(super) fn show_native_editor(
++    session: u64,
++    text: &str,
++    start: usize,
++    end: usize,
++    multiline: bool,
++) -> bool {
++    let opened = with_env(|env| {
++        let activity = activity(env)?;
++        let text = env.new_string(text).map_err(|error| error.to_string())?;
++        let opened = env
++            .call_method(
++                &activity,
++                jni::jni_str!("gpuiShowNativeEditor"),
++                jni::jni_sig!("(JLjava/lang/String;IIZ)Z"),
++                &[
++                    JValue::Long(session as i64),
++                    JValue::Object(&text),
++                    JValue::Int(start as i32),
++                    JValue::Int(end as i32),
++                    JValue::Bool(multiline),
++                ],
++            )
++            .and_then(|value| value.z());
++        // Other gpui-mobile hosts can keep using the proxy.
++        env.exception_clear();
++        opened.map_err(|error| error.to_string())
++    })
++    .unwrap_or(false);
++    if opened {
++        *SHOWN_KEYBOARD.lock().expect("poisoned") = Some(crate::KeyboardType::Default);
++        *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
++    }
++    opened
++}
++
++/// Pass the launcher's semantic colors through to its optional native editor.
++pub fn set_native_editor_colors(colors: [i32; 4]) {
++    let _ = with_env(|env| {
++        let activity = activity(env)?;
++        let result = env.call_method(
++            &activity,
++            jni::jni_str!("gpuiSetNativeEditorColors"),
++            jni::jni_sig!("(IIII)V"),
++            &colors.map(JValue::Int),
++        );
++        env.exception_clear();
++        result.map(|_| ()).map_err(|error| error.to_string())
++    });
++}
++
+ /// Hide the software keyboard on Android.
+ ///
+ /// Invalidates queued IME callbacks and clears the native composition buffer.
+ pub fn hide_keyboard_android() {
++    super::text_input::cancel_editor_request();
+     *SHOWN_KEYBOARD.lock().expect("poisoned") = None;
+     *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
+     let session = super::text_input::new_session();
+diff --git a/src/android/text_input.rs b/src/android/text_input.rs
+index 9fb7639..a980eae 100644
+--- a/src/android/text_input.rs
++++ b/src/android/text_input.rs
+@@ -1,7 +1,8 @@
+ //! UI-thread IME events are queued, then applied on GPUI's native thread.
+ 
+ use gpui::{
+-    DispatchEventResult, KeyDownEvent, Keystroke, Modifiers, PlatformInput, PlatformInputHandler,
++    DispatchEventResult, FocusId, KeyDownEvent, Keystroke, Modifiers, PlatformInput,
++    PlatformInputHandler,
+ };
+ use parking_lot::Mutex;
+ use std::{
+@@ -14,6 +15,10 @@ use std::{
+ static SESSION: AtomicU64 = AtomicU64::new(0);
+ static COMPOSING: AtomicBool = AtomicBool::new(false);
+ static EVENTS: Mutex<VecDeque<ImeEvent>> = Mutex::new(VecDeque::new());
++static EDITOR_REQUESTED: AtomicBool = AtomicBool::new(false);
++static EDITOR_FOCUS: Mutex<Option<FocusId>> = Mutex::new(None);
++const EDITOR_CLOSED: i32 = 6;
++const EDITOR_CHANGED: i32 = 7;
+ 
+ pub(super) struct ImeEvent {
+     pub session: u64,
+@@ -27,9 +32,55 @@ pub(super) fn new_session() -> u64 {
+     let session = SESSION.fetch_add(1, Ordering::AcqRel) + 1;
+     EVENTS.lock().clear();
+     COMPOSING.store(false, Ordering::Release);
++    *EDITOR_FOCUS.lock() = None;
+     session
+ }
+ 
++pub(super) fn request_editor() {
++    EDITOR_REQUESTED.store(true, Ordering::Release);
++    crate::mark_text_input_dirty();
++}
++
++pub(super) fn cancel_editor_request() {
++    EDITOR_REQUESTED.store(false, Ordering::Release);
++}
++
++pub(super) fn open_requested_editor(
++    slot: &Rc<RefCell<Option<PlatformInputHandler>>>,
++    multiline: bool,
++) {
++    if !EDITOR_REQUESTED.swap(false, Ordering::AcqRel) {
++        return;
++    }
++    // Native text queries update the AsyncWindowContext. Do this between frames,
++    // after GPUI has installed the focused handler and released its window borrow.
++    let Some(mut handler) = slot.borrow_mut().take() else {
++        return;
++    };
++    if handler.query_accepts_focused_text_input() {
++        let text = handler.text_for_range(0..usize::MAX, &mut None);
++        if let (Some(focus), Some(text), Some(selection)) =
++            (handler.focus_id(), text, handler.selected_text_range(false))
++        {
++            let (start, end) = if selection.reversed {
++                (selection.range.end, selection.range.start)
++            } else {
++                (selection.range.start, selection.range.end)
++            };
++            let session = new_session();
++            *EDITOR_FOCUS.lock() = Some(focus);
++            if !super::jni::show_native_editor(session, &text, start, end, multiline) {
++                super::jni::show_keyboard_android(crate::KeyboardType::Default);
++            }
++        } else {
++            super::jni::show_keyboard_android(crate::KeyboardType::Default);
++        }
++    }
++    if slot.borrow().is_none() {
++        *slot.borrow_mut() = Some(handler);
++    }
++}
++
+ pub(super) fn enqueue(event: ImeEvent) {
+     if event.session == SESSION.load(Ordering::Acquire) {
+         EVENTS.lock().push_back(event);
+@@ -67,6 +118,39 @@ pub(super) fn drain(
+             }));
+             continue;
+         }
++        if matches!(event.kind, EDITOR_CLOSED | EDITOR_CHANGED) {
++            let closed = event.kind == EDITOR_CLOSED;
++            let focus = if closed {
++                EDITOR_FOCUS.lock().take()
++            } else {
++                *EDITOR_FOCUS.lock()
++            };
++            let handler = slot.borrow_mut().take();
++            if let Some(mut handler) = handler {
++                if focus.is_some()
++                    && handler.focus_id() == focus
++                    && handler.query_accepts_focused_text_input()
++                {
++                    let mut range = None;
++                    if let Some(previous) = handler.text_for_range(0..usize::MAX, &mut range) {
++                        if previous != event.text {
++                            let range = range.unwrap_or_else(|| 0..previous.encode_utf16().count());
++                            handler.replace_text_in_range(Some(range), &event.text);
++                        }
++                        handler.set_selected_text_range(
++                            event.start.min(event.end)..event.start.max(event.end),
++                        );
++                    }
++                }
++                if slot.borrow().is_none() {
++                    *slot.borrow_mut() = Some(handler);
++                }
++            }
++            if closed {
++                super::jni::keyboard_hidden_by_user();
++            }
++            continue;
++        }
+         // No RefCell borrow spans a GPUI update (which may replace the handler).
+         let Some(mut handler) = slot.borrow_mut().take() else {
+             forward_legacy_text(event.kind, &event.text, event.start, |text| {
+diff --git a/src/android/window.rs b/src/android/window.rs
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -46,7 +46,7 @@ use raw_window_handle::{
+     AndroidDisplayHandle, AndroidNdkWindowHandle, HasDisplayHandle, HasWindowHandle,
+     RawDisplayHandle, RawWindowHandle,
+ };
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::collections::HashMap;
+ use std::ffi::c_void;
+ use std::ptr::NonNull;
+@@ -1444,6 +1445,8 @@ pub struct AndroidPlatformWindow {
+     window: Arc<AndroidWindow>,
+     display: Option<Rc<dyn PlatformDisplay>>,
+     input_handler: Rc<RefCell<Option<PlatformInputHandler>>>,
++    editor_focus: Option<gpui::FocusId>,
++    multiline_editor: Rc<Cell<bool>>,
+     ime_input_callback:
+         Arc<Mutex<Box<dyn FnMut(gpui::PlatformInput) -> DispatchEventResult + Send>>>,
+     title: String,
+@@ -1456,6 +1459,8 @@ impl AndroidPlatformWindow {
+             window,
+             display,
+             input_handler: Rc::new(RefCell::new(None)),
++            editor_focus: None,
++            multiline_editor: Rc::new(Cell::new(false)),
+             ime_input_callback: Arc::new(Mutex::new(Box::new(|_| DispatchEventResult::default()))),
+             title: String::new(),
+         }
+@@ -1562,6 +1567,11 @@ impl PlatformWindow for AndroidPlatformWindow {
+     }
+ 
+     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
++        let focus = input_handler.focus_id();
++        if self.editor_focus.is_some() && focus != self.editor_focus {
++            super::text_input::request_editor();
++        }
++        self.editor_focus = focus;
+         *self.input_handler.borrow_mut() = Some(input_handler);
+     }
+ 
+@@ -1572,13 +1582,18 @@ impl PlatformWindow for AndroidPlatformWindow {
+     fn text_input_state_changed(&self, change: gpui::TextInputStateChange) {
+         match change {
+             gpui::TextInputStateChange::FocusGained => {
+-                super::jni::show_keyboard_android(crate::KeyboardType::Default);
++                super::text_input::request_editor();
+             }
+             gpui::TextInputStateChange::FocusLost => super::jni::hide_keyboard_android(),
+             _ => {}
+         }
+     }
+ 
++    fn set_text_input_configuration(&mut self, config: gpui::TextInputConfiguration) {
++        self.multiline_editor
++            .set(config.input_action == gpui::TextInputAction::Enter);
++    }
++
+     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+         let handlers =
+             super::accessibility::Handlers::new(callbacks, self.window.host.get().copied());
+@@ -1652,9 +1667,11 @@ impl PlatformWindow for AndroidPlatformWindow {
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+         let input_handler = Rc::clone(&self.input_handler);
+         let input_callback = Arc::clone(&self.ime_input_callback);
++        let multiline_editor = Rc::clone(&self.multiline_editor);
+         let mut callback = callback;
+         let callback: Box<dyn FnMut(RequestFrameOptions)> = Box::new(move |options| {
+             super::text_input::drain(&input_handler, &mut **input_callback.lock());
++            super::text_input::open_requested_editor(&input_handler, multiline_editor.get());
+             callback(options);
+         });
+         // PlatformWindow gives us Box<dyn FnMut(...)> (not Send).
