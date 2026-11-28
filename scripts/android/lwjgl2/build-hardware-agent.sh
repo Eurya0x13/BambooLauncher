@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "$0")/../../.." && pwd)"
+cache="$(realpath "${1:?pass the game assets cache}")"
+output="$(realpath -m "${2:?pass the output agent JAR}")"
+asm="$cache/asm-9.6.jar"
+tree="$cache/asm-tree-9.6.jar"
+relocator="$asm:$cache/asm-commons-9.6.jar"
+stage="$(mktemp -d)"
+trap 'rm -rf -- "$stage"' EXIT
+
+launchwrapper="$cache/launchwrapper-1.12.jar"
+launchwrapper_sha=57f402b626d16cc2705bf2a37add7adbb074f0ca3b3102fa6e23aa303dae682f
+if ! printf '%s  %s\n' "$launchwrapper_sha" "$launchwrapper" | sha256sum --check --status; then
+    curl -fsSL --retry 2 --connect-timeout 15 --max-time 90 \
+        https://libraries.minecraft.net/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar \
+        -o "$stage/launchwrapper-1.12.jar"
+    printf '%s  %s\n' "$launchwrapper_sha" "$stage/launchwrapper-1.12.jar" | sha256sum --check --status
+    install -m 644 "$stage/launchwrapper-1.12.jar" "$launchwrapper"
+fi
+
+mkdir -p "$stage/classes" "$stage/tools" "$stage/shaded" "$stage/startup"
+javac --release 8 -d "$stage/startup" "$root/android/java/dev/bamboo/startup/StartupSignals.java"
+javac --release 8 -Xlint:all -Werror -cp "$asm:$tree:$launchwrapper:$stage/startup" -d "$stage/classes" \
+    "$root/core/java/dev/bamboo/atlas/"*.java \
+    "$root/core/java/dev/bamboo/legacy/"*.java \
+    "$root/android/java/dev/bamboo/legacy/"*.java
+unzip -oq "$asm" 'org/objectweb/asm/*.class' -d "$stage/classes"
+unzip -oq "$tree" 'org/objectweb/asm/tree/*.class' -d "$stage/classes"
+javac --release 17 -cp "$relocator" -d "$stage/tools" "$root/core/java/tools/RelocateAsm.java"
+java -cp "$relocator:$stage/tools" RelocateAsm "$stage/classes" "$stage/shaded" dev/bamboo/legacy/asm/
+printf 'Premain-Class: dev.bamboo.legacy.LegacyHardwareAgent\n' > "$stage/manifest.mf"
+jar --create --file "$output" --manifest "$stage/manifest.mf" -C "$stage/shaded" . \
+    -C "$root/core/java/third_party/asm" ASM-LICENSE
