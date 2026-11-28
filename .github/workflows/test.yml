@@ -1,0 +1,73 @@
+name: Test matrix
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust / ${{ matrix.package }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [bamboo-core, bamboo-launcher, bamboo-platform-build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: cargo test --locked -p "${{ matrix.package }}" -j 2
+
+  host:
+    name: Host / ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [android-pacing, android-startup, legacy-gl, legacy-java, minecraft-java, terrain-pixels]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.suite == 'minecraft-java'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: matrix.suite == 'legacy-gl'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xauth
+      - if: matrix.suite == 'android-pacing'
+        run: bash scripts/android/check-pacing.sh
+      - if: matrix.suite == 'android-startup'
+        run: |
+          python3 scripts/core/build-minecraft-agent.py --android target/startup-dependencies target/startup-dependencies/agent.jar
+          bash scripts/android/check-startup.sh target/startup-dependencies
+      - if: matrix.suite == 'legacy-gl'
+        env:
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
+        run: bash scripts/android/test-legacy-gl.sh
+      - if: matrix.suite == 'legacy-java'
+        run: bash scripts/android/test-legacy-java.sh
+      - if: matrix.suite == 'minecraft-java'
+        run: bash scripts/core/test-java.sh
+      - if: matrix.suite == 'terrain-pixels'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a bash scripts/core/test-terrain-pixels.sh

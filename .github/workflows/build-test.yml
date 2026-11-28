@@ -1,0 +1,87 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Check theme
+        run: python3 scripts/ui/check_theme.py
+      - name: Build Minecraft agents
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if python3 scripts/core/build-minecraft-agent.py target/agent-dependencies target/minecraft-agent/bamboo-minecraft-agent.jar 2>&1 | tee "$RUNNER_TEMP/agent-build.log"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
+          done
+          if [ -f "$RUNNER_TEMP/agent-build.log" ]; then
+            tail -n 6 "$RUNNER_TEMP/agent-build.log" | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit 1
+      - name: Build desktop launcher
+        run: cargo build-platform desktop --release --locked -j 2
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Install build dependencies
+        run: |
+          set -o pipefail
+          if ! {
+            sudo apt-get update &&
+            sudo apt-get install -y clang mold cmake ninja-build ripgrep &&
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;30.0.16138531"
+          } 2>&1 | tee "$RUNNER_TEMP/android-dependencies.log"; then
+            tail -n 6 "$RUNNER_TEMP/android-dependencies.log" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
+      - name: Prepare Android validation directory
+        run: |
+          mkdir -p target/android-validation/apk
+          git clone https://github.com/longbridge/gpui-mobile.git target/android-validation/gpui-mobile
+          git -C target/android-validation/gpui-mobile checkout 7548ebc4b24f00494af9976af8852c7163ded9ce
+          keytool -genkeypair -keystore target/android-validation/apk/validation.jks -storepass android -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BambooLauncher CI"
+      - name: Build validation APK
+        run: cargo build-platform android target/android-validation
+      - name: Verify APK
+        run: |
+          apk=target/android-validation/apk/BambooLauncher-android-arm64-validation.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bamboo-android-arm64-validation
+          path: target/android-validation/apk/BambooLauncher-android-arm64-validation.apk
+          if-no-files-found: error

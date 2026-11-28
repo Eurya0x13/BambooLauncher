@@ -15,8 +15,11 @@ mkdir -p -- "$cache"
 fetch_asm() {
     local artifact=$1 digest=$2 jar="$cache/$1-9.6.jar"
     if ! printf '%s  %s\n' "$digest" "$jar" | sha256sum --check --status 2>/dev/null; then
-        curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 \
-            "https://repo.maven.apache.org/maven2/org/ow2/asm/$artifact/9.6/$artifact-9.6.jar" -o "$stage/$artifact.jar"
+        if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 \
+            "https://repo.maven.apache.org/maven2/org/ow2/asm/$artifact/9.6/$artifact-9.6.jar" -o "$stage/$artifact.jar"; then
+            curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 \
+                "https://maven.fabricmc.net/org/ow2/asm/$artifact/9.6/$artifact-9.6.jar" -o "$stage/$artifact.jar"
+        fi
         printf '%s  %s\n' "$digest" "$stage/$artifact.jar" | sha256sum --check --status
         install -m 644 "$stage/$artifact.jar" "$jar"
     fi
