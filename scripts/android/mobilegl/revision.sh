@@ -1,0 +1,3 @@
+# Shared pin for MobileGL checkouts and the source archive used by host tests.
+MOBILEGL_COMMIT=99afafd7cf5dc6c60985855684bba5a2ce27e626
+MOBILEGL_ARCHIVE_SHA256=af42d44a4915fe254784a9c4518cbc052daa3ace3938af9f59e9f76e64ac0b03

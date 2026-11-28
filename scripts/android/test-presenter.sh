@@ -7,11 +7,23 @@ tests="$root/test/android"
 c_tests="$tests/native/c"
 cpp_tests="$tests/native/cpp"
 mobilegl="$root/android/third_party/mobilegl"
-mobilegl_source="$(bash "$root/scripts/android/mobilegl/checkout-mobilegl.sh" \
-    "${BAMBOO_PACING_TEST_CACHE:-$root/target/pacing-checks}/mobilegl")"
-mobilegl_gles="$mobilegl_source/MobileGL/MG_Backend/DirectGLES"
+source "$root/scripts/android/mobilegl/revision.sh"
 scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
+cache="${BAMBOO_PACING_TEST_CACHE:-$root/target/pacing-checks}/mobilegl"
+mkdir -p "$cache"
+archive="$cache/source-$MOBILEGL_COMMIT.tar.gz"
+if ! printf '%s  %s\n' "$MOBILEGL_ARCHIVE_SHA256" "$archive" | sha256sum --check --status 2>/dev/null; then
+    curl -fsSL --retry 3 --retry-all-errors \
+        "https://codeload.github.com/Eurya0x13/MobileGL/tar.gz/$MOBILEGL_COMMIT" -o "$scratch/source.tar.gz"
+    printf '%s  %s\n' "$MOBILEGL_ARCHIVE_SHA256" "$scratch/source.tar.gz" | sha256sum --check --status
+    mv "$scratch/source.tar.gz" "$archive"
+fi
+tar -xzf "$archive" -C "$scratch" --strip-components=4 \
+    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Backend/DirectGLES/DrawTextureReads.h" \
+    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Backend/DirectGLES/PackedTextureUpload.h" \
+    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Backend/DirectGLES/TextureUploadBoxes.h"
+mobilegl_gles="$scratch"
 cc_flags=(-std=c11 -O2 -Wall -Wextra -Werror -I "$game")
 rates_source="$game/present/frame_rates.c"
 "${CC:-cc}" "${cc_flags[@]}" -D_POSIX_C_SOURCE=200809L -pthread \
