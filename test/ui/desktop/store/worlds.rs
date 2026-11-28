@@ -16,7 +16,7 @@ fn import_keeps_existing_world_and_finds_bundled_packs() -> Result<()> {
     fs::write(data.join("Bundled.zip"), b"pack")?;
     fs::write(staged.world().join("level.dat"), b"imported")?;
 
-    let (imported, packs) = install_world(instance, staged)?;
+    let (imported, packs) = install_world(instance, staged, |_| Ok(()))?;
     assert_eq!(imported.folder, "Map (2)");
     assert_eq!(packs.len(), 1);
     assert_eq!(packs[0].world.as_deref(), Some("Map (2)"));

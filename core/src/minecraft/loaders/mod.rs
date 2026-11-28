@@ -89,7 +89,7 @@ pub struct LoaderBuild {
     pub recommended: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct LoaderSelection {
     pub loader: Loader,
     pub build: String,

@@ -11,7 +11,7 @@ pub(super) struct Manifest {
     pub versions: Vec<Version>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Version {
     pub id: String,

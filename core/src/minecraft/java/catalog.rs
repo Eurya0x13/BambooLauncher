@@ -6,7 +6,7 @@ use url::Url;
 
 use crate::minecraft::{Control, files};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Distribution {
     Zulu,
     Temurin,
@@ -40,7 +40,7 @@ impl Distribution {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 pub(super) enum ArchiveType {
     TarGz,
     Zip,
@@ -55,7 +55,7 @@ impl ArchiveType {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(super) enum Checksum {
     Sha256(String),
     Sha1(String),
@@ -71,7 +71,7 @@ impl Checksum {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct Release {
     pub distribution: Distribution,
     pub major: u8,
@@ -97,7 +97,7 @@ impl Release {
         format!("{} {}", self.distribution.label(), self.version)
     }
 
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         let Ok(url) = Url::parse(&self.url) else {
             return false;
         };
@@ -131,13 +131,19 @@ impl Release {
             }
     }
 
-    pub(super) fn response(&self, control: &Control) -> Result<ureq::http::Response<ureq::Body>> {
+    pub(super) fn response(
+        &self,
+        control: &Control,
+        offset: u64,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
         ensure!(self.valid(), "JRE 包地址或校验值无效");
         let agent = files::agent();
         let mut url = Url::parse(&self.url)?;
         for _ in 0..=3 {
             control.checkpoint()?;
-            let response = agent.get(url.as_str()).call().context("请求 JRE 文件")?;
+            let response = crate::minecraft::resume::range(agent.get(url.as_str()), offset)
+                .call()
+                .context("请求 JRE 文件")?;
             if response.status().is_success() {
                 return Ok(response);
             }

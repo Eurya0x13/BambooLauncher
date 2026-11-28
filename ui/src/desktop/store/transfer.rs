@@ -98,10 +98,16 @@ fn copy_metadata(source: &Path, destination: &Path, name: &str) -> Result<()> {
 pub(in crate::desktop) fn finish_migration(
     instance: &Instance,
     staged: TempDir,
+    destination: &Path,
 ) -> Result<PathBuf> {
     #[cfg(target_os = "android")]
     minecraft::launch::seed_android_options(&staged.path().join("game"))?;
-    publish(staged, instance)
+    write(&staged.path().join(CONFIG_FILE), &Record::new(instance))?;
+    if destination.try_exists()? {
+        anyhow::bail!("{}", tr!("目标实例目录已存在"));
+    }
+    fs::rename(staged.path(), destination).context(tr!("保存实例目录"))?;
+    Ok(destination.to_owned())
 }
 
 fn publish(staged: TempDir, instance: &Instance) -> Result<PathBuf> {

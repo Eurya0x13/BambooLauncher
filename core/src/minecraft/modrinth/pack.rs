@@ -28,7 +28,7 @@ pub(in crate::minecraft) mod export;
 #[path = "pack_update.rs"]
 pub(in crate::minecraft) mod update;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct PackRequest {
     pub isolation: crate::minecraft::settings::Isolation,
     #[cfg(not(target_os = "android"))]

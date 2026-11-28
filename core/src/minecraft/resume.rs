@@ -12,9 +12,16 @@ use ureq::{
 
 use super::Control;
 
-pub(super) fn range(request: ureq::RequestBuilder<ureq::typestate::WithoutBody>, offset: u64)
-    -> ureq::RequestBuilder<ureq::typestate::WithoutBody>
-{
+pub(super) struct Downloaded {
+    pub file: File,
+    pub size: u64,
+    _lock: File,
+}
+
+pub(super) fn range(
+    request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    offset: u64,
+) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     let request = request.header("accept-encoding", "identity");
     if offset == 0 {
         request
@@ -31,7 +38,7 @@ pub(super) fn fetch(
     verify: impl Fn(&mut File, u64) -> Result<bool>,
     progress: impl Fn(u64, Option<u64>),
     control: &Control,
-) -> Result<(File, u64)> {
+) -> Result<Downloaded> {
     fs::create_dir_all(path.parent().context("下载缓存目录无效")?)?;
     let lock = OpenOptions::new()
         .create(true)
@@ -46,13 +53,21 @@ pub(super) fn fetch(
         .create(true)
         .truncate(false)
         .open(path)?;
+    ensure!(
+        size.is_none_or(|size| size <= limit),
+        "下载文件超过大小限制"
+    );
     let limit = size.unwrap_or(limit);
     let previous = file.metadata()?.len();
     if previous > 0 && previous <= limit && size.is_none_or(|size| previous == size) {
         if verify(&mut file, previous)? {
             progress(previous, Some(previous));
             file.rewind()?;
-            return Ok((file, previous));
+            return Ok(Downloaded {
+                file,
+                size: previous,
+                _lock: lock,
+            });
         }
     }
     let mut offset = previous;
@@ -63,13 +78,7 @@ pub(super) fn fetch(
     loop {
         control.checkpoint()?;
         progress(offset, size);
-        let Ok((mut response, total, append)) =
-            open_response(&request, offset, size, limit)
-        else {
-            // Retry transport errors through the caller. An invalid or unsupported range
-            // is handled by open_response without appending to the saved prefix.
-            return open_response(&request, offset, size, limit).map(|_| unreachable!());
-        };
+        let (mut response, total, append) = open_response(&request, offset, size, limit)?;
         let resumed = offset != 0 && append;
         if !resumed {
             offset = 0;
@@ -100,7 +109,11 @@ pub(super) fn fetch(
             control.check_cancelled()?;
             file.sync_all()?;
             file.rewind()?;
-            return Ok((file, bytes));
+            return Ok(Downloaded {
+                file,
+                size: bytes,
+                _lock: lock,
+            });
         }
         file.set_len(0)?;
         ensure!(resumed, "文件长度或哈希校验失败");
@@ -134,9 +147,17 @@ fn open_response(
         .is_none_or(|value| value.as_bytes().eq_ignore_ascii_case(b"identity"));
     if offset != 0 && response.status() == StatusCode::PARTIAL_CONTENT {
         let range = headers.get("content-range").and_then(|value| {
-            let (range, total) = value.to_str().ok()?.strip_prefix("bytes ")?.split_once('/')?;
+            let (range, total) = value
+                .to_str()
+                .ok()?
+                .strip_prefix("bytes ")?
+                .split_once('/')?;
             let (start, end) = range.split_once('-')?;
-            Some((start.parse::<u64>().ok()?, end.parse::<u64>().ok()?, total.parse::<u64>().ok()?))
+            Some((
+                start.parse::<u64>().ok()?,
+                end.parse::<u64>().ok()?,
+                total.parse::<u64>().ok()?,
+            ))
         });
         if let Some((start, end, total)) = range
             && identity
@@ -151,8 +172,17 @@ fn open_response(
         }
         return open_response(request, 0, size, limit);
     }
-    ensure!(response.status() == StatusCode::OK && identity, "无效的文件下载响应");
-    ensure!(length.is_none_or(|length| length <= limit && size.is_none_or(|size| size == length)),
-        "下载长度与文件目录不一致");
+    ensure!(
+        response.status() == StatusCode::OK && identity,
+        "无效的文件下载响应"
+    );
+    ensure!(
+        length.is_none_or(|length| length <= limit && size.is_none_or(|size| size == length)),
+        "下载长度与文件目录不一致"
+    );
     Ok((response, size.or(length), false))
 }
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/download_resume.rs"]
+mod tests;

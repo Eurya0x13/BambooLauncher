@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 
 use crate::minecraft::{self, Control, LoaderSelection, world::WorldSource};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 pub enum PackFormat {
     Modrinth,
     CurseForge,
@@ -22,7 +22,7 @@ impl PackFormat {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct PackPreview {
     pub name: String,
     pub version: String,
@@ -31,7 +31,7 @@ pub struct PackPreview {
     pub required_files: usize,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct LocalPack {
     pub format: PackFormat,
     pub preview: PackPreview,
@@ -40,6 +40,10 @@ pub struct LocalPack {
 }
 
 impl LocalPack {
+    pub fn source(&self) -> &WorldSource {
+        &self.source
+    }
+
     pub fn open(source: WorldSource) -> Result<Self> {
         let path = source.path();
         let mut archive = open_pack(path)?;

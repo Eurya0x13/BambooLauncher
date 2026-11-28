@@ -16,16 +16,17 @@ use super::{Control, Stage, files};
 const LEVEL_FILE: &str = "level.dat";
 const COPY_BUFFER_SIZE: usize = 64 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct WorldRequest {
     pub instance: PathBuf,
     pub source: WorldSource,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct WorldSource {
     path: PathBuf,
     #[cfg(target_os = "android")]
+    #[serde(skip)]
     _import: Option<std::sync::Arc<WorldImportCache>>,
 }
 
@@ -66,18 +67,44 @@ impl WorldSource {
         );
         Ok(Self {
             path,
-            _import: Some(std::sync::Arc::new(WorldImportCache(directory))),
+            _import: Some(std::sync::Arc::new(WorldImportCache {
+                directory,
+                keep: std::sync::atomic::AtomicBool::new(false),
+            })),
         })
+    }
+
+    pub fn retain_for_download(&self) {
+        #[cfg(target_os = "android")]
+        if let Some(cache) = &self._import {
+            cache.keep.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn release_after_download(&self) {
+        #[cfg(target_os = "android")]
+        if let Some(cache) = &self._import {
+            cache
+                .keep
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        } else if let Ok(cache) = Self::from_document_picker(self.path.clone()) {
+            drop(cache);
+        }
     }
 }
 
 #[cfg(target_os = "android")]
-struct WorldImportCache(PathBuf);
+struct WorldImportCache {
+    directory: PathBuf,
+    keep: std::sync::atomic::AtomicBool,
+}
 
 #[cfg(target_os = "android")]
 impl Drop for WorldImportCache {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if !self.keep.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
     }
 }
 

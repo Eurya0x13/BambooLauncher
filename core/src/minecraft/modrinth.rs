@@ -101,7 +101,7 @@ struct DependencyProject {
     client_side: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct Version {
     pub id: String,
     pub project_id: String,
@@ -116,7 +116,7 @@ pub struct Version {
     dependencies: Vec<Dependency>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct VersionFile {
     pub filename: String,
     pub size: u64,
@@ -126,13 +126,13 @@ pub struct VersionFile {
     hashes: Hashes,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Hashes {
     sha1: String,
     sha512: Option<String>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 struct Dependency {
     project_id: Option<String>,
     version_id: Option<String>,
@@ -639,13 +639,13 @@ impl ModRecord {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct InstalledMod {
     pub record: ModRecord,
     pub enabled: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct InstallRequest {
     pub directory: PathBuf,
     pub game: String,

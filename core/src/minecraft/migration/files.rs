@@ -141,7 +141,7 @@ fn copy_entry(
     Ok(())
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct LocalMods {
     pub directory: PathBuf,
     pub files: Vec<WorldSource>,

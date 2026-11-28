@@ -72,6 +72,7 @@ pub(in crate::desktop) fn installed_worlds(instance: &Path) -> Result<Vec<WorldR
 pub(in crate::desktop) fn install_world(
     instance: &Path,
     staged: StagedWorld,
+    save_destination: impl FnOnce(&str) -> Result<()>,
 ) -> Result<(WorldRecord, Vec<ContentRecord>)> {
     let _lock = super::lock(&instance.join("content.lock"))?;
     let saves = saves_directory(instance)?;
@@ -92,6 +93,7 @@ pub(in crate::desktop) fn install_world(
         }
     };
     let data = super::content::local_datapacks(&staged.world(), &folder)?;
+    save_destination(&folder)?;
     fs::rename(staged.world(), target).context(tr!("保存导入的存档"))?;
     Ok((
         WorldRecord {

@@ -16,7 +16,7 @@ use crate::minecraft::{
     world::{WorldRequest, stage_world},
 };
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ResourceRequest {
     pub client: Client,
     pub target: ResourceTarget,
@@ -27,7 +27,7 @@ pub struct ResourceRequest {
     pub release: Arc<Release>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub enum ResourceTarget {
     Mod {
         loader: Loader,

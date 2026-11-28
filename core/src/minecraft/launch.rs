@@ -569,15 +569,25 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         let modern_agent = !legacy_renderer;
         #[cfg(not(target_os = "android"))]
         let modern_agent = !legacy_renderer && runtime.major >= 16 && game_agent::available(false);
+        #[cfg(not(target_os = "android"))]
+        let mapped_legacy = !legacy_renderer
+            && runtime.major < 16
+            && renderer_loader == Some("vanilla")
+            && official.downloads.client_mappings.is_some();
+        #[cfg(not(target_os = "android"))]
+        let legacy_agent = (legacy_renderer || mapped_legacy) && game_agent::available(true);
         #[cfg(target_os = "android")]
         let include_agent = renderer_loader.is_some();
         #[cfg(not(target_os = "android"))]
-        let include_agent = renderer_loader.is_some()
-            && (modern_agent || (legacy_renderer && game_agent::available(true)));
+        let include_agent = renderer_loader.is_some() && (modern_agent || legacy_agent);
+        #[cfg(target_os = "android")]
+        let uses_mappings = modern_agent;
+        #[cfg(not(target_os = "android"))]
+        let uses_mappings = modern_agent || mapped_legacy;
         let client = include_agent.then(|| version_file(&cache, game_id, "jar"));
         let mut client_mappings = None;
         if client.is_some()
-            && modern_agent
+            && uses_mappings
             && let Some(artifact) = &official.downloads.client_mappings
         {
             let spec = loaders::client_mappings(game_id, artifact);
@@ -641,13 +651,15 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         };
         #[cfg(not(target_os = "android"))]
         let (run, mut warnings) = {
-            if let Some((client, loader)) = client.as_deref().zip(renderer_loader) {
+            if let Some((client, loader)) = client.as_deref().zip(renderer_loader)
+                && (!mapped_legacy || client_mappings.is_some())
+            {
                 match game_agent::jvm_arguments(
                     native_root,
                     client,
                     client_mappings.as_deref(),
                     loader,
-                    legacy_renderer.then_some(official.downloads.client.sha1.as_str()),
+                    legacy_agent.then_some(official.downloads.client.sha1.as_str()),
                 ) {
                     Ok(agent) => jvm.extend(agent),
                     Err(error) => writeln!(log, "Bamboo Minecraft: agent unavailable ({error:#})")?,

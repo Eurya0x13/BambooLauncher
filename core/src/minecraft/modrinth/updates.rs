@@ -22,7 +22,7 @@ pub use stage::{ModUpdateInput, ModUpdateRequest, StagedModUpdates, verify_repla
 
 const CHANNELS: &[&str] = &["release", "beta", "alpha"];
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ModFingerprint {
     modified: Option<SystemTime>,
     size: u64,
@@ -43,7 +43,7 @@ impl ModFingerprint {
 
 pub type ModFingerprints = HashMap<String, ModFingerprint>;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ModVersionCheck {
     pub current: Arc<Version>,
     pub available: Option<Arc<Version>>,

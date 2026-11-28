@@ -13,7 +13,7 @@ use crate::minecraft::{
     files::{self, FileSpec},
 };
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ModUpdateInput {
     pub installed: InstalledMod,
     pub checked: Option<ModVersionCheck>,
@@ -57,7 +57,7 @@ impl ModUpdateInput {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ModUpdateRequest {
     pub directory: PathBuf,
     pub game: String,

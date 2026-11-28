@@ -14,7 +14,7 @@ use tempfile::NamedTempFile;
 use ureq::http::HeaderValue;
 use url::Url;
 
-use super::{Control, local_mods::LocalModFiles, manifest::Artifact, mirror};
+use super::{Control, local_mods::LocalModFiles, manifest::Artifact, mirror, resume};
 
 const BUFFER_SIZE: usize = 64 * 1024;
 pub(super) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
@@ -117,8 +117,11 @@ fn configured_agent(preview: bool, connect_seconds: u64, response_seconds: u64) 
 }
 
 fn response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
-    let parsed = Url::parse(url)?;
-    ensure!(
+    artifact_response(agent, url, 0)
+}
+
+pub(super) fn official_url(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|parsed| {
         secure_url(&parsed)
             && matches!(
                 parsed.host_str(),
@@ -144,11 +147,17 @@ fn response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq:
                         | "api.modrinth.com"
                         | "cdn.modrinth.com"
                 )
-            ),
-        "下载目录包含未识别的地址 {url}"
-    );
-    let response = agent
-        .get(url)
+            )
+    })
+}
+
+fn artifact_response(
+    agent: &ureq::Agent,
+    url: &str,
+    offset: u64,
+) -> Result<ureq::http::Response<ureq::Body>> {
+    ensure!(official_url(url), "下载目录包含未识别的地址 {url}");
+    let response = resume::range(agent.get(url), offset)
         .call()
         .with_context(|| format!("请求 {url}"))?;
     ensure!(response.status().is_success(), "HTTP {}", response.status());
@@ -213,8 +222,9 @@ fn pack_response(
     agent: &ureq::Agent,
     url: &str,
     control: &Control,
+    offset: u64,
 ) -> Result<ureq::http::Response<ureq::Body>> {
-    redirected_response(agent, url, control, pack_host, None)
+    redirected_response(agent, url, control, pack_host, None, offset)
 }
 
 fn redirected_response(
@@ -223,6 +233,7 @@ fn redirected_response(
     control: &Control,
     trusted_host: impl Fn(&Url, bool) -> bool,
     key: Option<&HeaderValue>,
+    offset: u64,
 ) -> Result<ureq::http::Response<ureq::Body>> {
     let mut url = Url::parse(url)?;
     for redirects in 0..=3 {
@@ -231,7 +242,7 @@ fn redirected_response(
             trusted_host(&url, redirects != 0),
             "整合包使用了不受支持的下载地址"
         );
-        let mut request = agent.get(url.as_str());
+        let mut request = resume::range(agent.get(url.as_str()), offset);
         if let Some(key) = key {
             request = request.header("x-api-key", key.clone());
         }
@@ -500,13 +511,13 @@ impl FileSpec {
         }
 
         match &self.source {
-            DownloadSource::Official(url) => mirror::download(
+            DownloadSource::Official(url) => mirror::download_via(
                 url,
                 self.size,
                 control,
-                |response| {
+                |request| {
                     transfer.received(0, control);
-                    self.store_response(response, path, control, transfer)
+                    self.store_download(request, path, control, transfer)
                 },
                 |attempts| {
                     self.fetch_retries(
@@ -589,18 +600,80 @@ impl FileSpec {
         control: &Control,
         transfer: Transfer<'_>,
     ) -> Result<u64> {
-        let response = match &self.source {
-            DownloadSource::Official(_) => response(agent, url)?,
-            DownloadSource::Pack { .. } => pack_response(agent, url, control)?,
+        let request = |offset| match &self.source {
+            DownloadSource::Official(_) => artifact_response(agent, url, offset),
+            DownloadSource::Pack { .. } => pack_response(agent, url, control, offset),
             DownloadSource::CurseForge { access, .. } => redirected_response(
                 agent,
                 url,
                 control,
                 |url, _| access.allows_download(url),
                 access.key(),
-            )?,
+                offset,
+            ),
         };
-        self.store_response(response, path, control, transfer)
+        self.store_download(&request, path, control, transfer)
+    }
+
+    fn store_download(
+        &self,
+        request: &dyn Fn(u64) -> Result<ureq::http::Response<ureq::Body>>,
+        path: &Path,
+        control: &Control,
+        transfer: Transfer<'_>,
+    ) -> Result<u64> {
+        let Some(cache) = &control.download_cache else {
+            return self.store_response(request(0)?, path, control, transfer);
+        };
+        let key = format!(
+            "{}-{}-{}",
+            self.sha1.to_ascii_lowercase(),
+            self.sha512().unwrap_or_default().to_ascii_lowercase(),
+            self.size.map(|size| size.to_string()).unwrap_or_default(),
+        );
+        let partial = cache.join(key).with_extension("part");
+        let mut downloaded = resume::fetch(
+            &partial,
+            self.size,
+            ARTIFACT_LIMIT,
+            request,
+            |file, _| {
+                if let Transfer::Observed(report) = transfer {
+                    report(TransferEvent::Verifying);
+                }
+                let copied = copy_and_hash(
+                    file,
+                    &mut io::sink(),
+                    self.size.unwrap_or(ARTIFACT_LIMIT),
+                    control,
+                    Transfer::Silent,
+                    self.sha512().is_some(),
+                )?;
+                Ok(self.matches(&copied))
+            },
+            |bytes, _| transfer.received(bytes, control),
+            control,
+        )?;
+        let directory = path.parent().context("下载目录无效")?;
+        let mut staged = NamedTempFile::new_in(directory)?;
+        let size = downloaded.size;
+        ensure!(
+            io::copy(&mut downloaded.file, &mut staged)? == size,
+            "下载缓存长度已变化"
+        );
+        control.check_cancelled()?;
+        staged
+            .persist(path)
+            .with_context(|| format!("写入 {}", path.display()))?;
+        drop(downloaded.file);
+        if control
+            .runtime_cache
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+        {
+            let _ = fs::remove_file(partial);
+        }
+        Ok(size)
     }
 
     fn store_response(

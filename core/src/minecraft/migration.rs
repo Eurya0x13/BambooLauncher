@@ -25,13 +25,19 @@ use super::{
     manifest::safe_name, version_catalog, world::WorldSource,
 };
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct Profile {
     pub game: String,
     pub loader: Option<LoaderSelection>,
     pub name: String,
     source: WorldSource,
     directory: PathBuf,
+}
+
+impl Profile {
+    pub fn source(&self) -> &WorldSource {
+        &self.source
+    }
 }
 
 #[derive(Default)]

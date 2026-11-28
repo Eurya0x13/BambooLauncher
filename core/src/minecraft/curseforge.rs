@@ -31,6 +31,27 @@ pub struct Client {
     agent: ureq::Agent,
 }
 
+// The queue restores transport configuration from the current environment.
+impl serde::Serialize for Client {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_unit()
+    }
+}
+
+impl<'de> Deserialize<'de> for Client {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        <()>::deserialize(deserializer)?;
+        Self::from_env()
+            .and_then(|client| client.context("配置 CurseForge API Key 或启动本地预览后恢复下载"))
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 impl Client {
     pub fn from_env() -> Result<Option<Self>> {
         if let Some(preview) = env::var_os("BAMBOO_CURSEFORGE_PREVIEW") {
@@ -394,7 +415,7 @@ struct FileIndex {
     mod_loader: Option<u8>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Release {
     pub id: u32,
@@ -481,7 +502,7 @@ impl Release {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Dependency {
     mod_id: u32,
@@ -493,7 +514,7 @@ impl Dependency {
     const INCOMPATIBLE: u8 = 5;
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Hash {
     algo: u8,
     value: String,

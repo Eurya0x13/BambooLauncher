@@ -1,5 +1,7 @@
 # Chinese source messages are the keys. Keep interpolation arguments in both languages.
 [messages]
+"保存下载任务" = "Save download task"
+"无法锁定下载任务" = "Could not lock the download task"
 "此独立加载器尚未支持 Android" = "This standalone loader is currently available on desktop only."
 "此加载器无法写入 Modrinth 整合包依赖" = "The Modrinth pack format does not support this loader."
 "所选加载器版本与 Minecraft 版本不兼容" = "This loader build does not support the selected Minecraft version."
@@ -994,6 +996,8 @@
 "读取整合包模组目录" = "Read the modpack mods directory"
 
 [formats]
+"恢复下载任务失败 - {error:#}" = "Could not restore downloads - {error:#}"
+"有 {count} 个下载任务无法恢复" = "Could not restore {count} download tasks"
 "OptiFine 安装处理器失败：{log}" = "The OptiFine patcher failed: {log}"
 "{count} 个模组文件" = "{count} mod files"
 "去重模组文件 {}" = "Deduplicate mod file {}"

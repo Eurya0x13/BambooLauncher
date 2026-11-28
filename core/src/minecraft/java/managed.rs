@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     fs::{self, File, TryLockError},
-    io::{self, Read, Seek as _, Write as _},
+    io::{self, Read},
     path::{Path, PathBuf},
     thread,
     time::Duration,
@@ -18,7 +18,7 @@ use super::{
     registry::Registry,
     run_java, system_paths,
 };
-use crate::minecraft::{Control, Stage, data_dir, files, settings::JavaChoice};
+use crate::minecraft::{Control, Stage, data_dir, files, resume, settings::JavaChoice};
 
 const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
 
@@ -576,77 +576,65 @@ pub(in crate::minecraft) fn install_release(
 
 impl Release {
     fn download(&self, path: &Path, control: &Control) -> Result<File> {
+        ensure!(self.valid(), "JRE 包地址或校验值无效");
+        let digest = match &self.checksum {
+            Checksum::Sha256(value) | Checksum::Sha1(value) => value,
+        };
+        let partial = control
+            .download_cache
+            .as_ref()
+            .map(|cache| cache.join(format!("java-{digest}.part")));
         control.stage(Stage::JavaFiles, Some(self.filename.clone()));
-        let mut response = self.response(control)?;
-        let wire_size = response
-            .headers()
-            .get("content-length")
-            .map(|header| header.to_str()?.parse::<u64>().context("JRE 文件长度无效"))
-            .transpose()?;
-        ensure!(
-            self.size
-                .zip(wire_size)
-                .is_none_or(|(expected, actual)| expected == actual),
-            "JRE 下载长度与发行版目录不一致"
-        );
-        let size = self.size.or(wire_size);
-        ensure!(
-            size.is_none_or(|size| (1..=ARCHIVE_LIMIT).contains(&size)),
-            "JRE 下载长度无效"
-        );
         let previous = control.snapshot();
+        let announced = std::cell::Cell::new(None);
         control.totals(
             previous.files + 1,
-            size.map_or(0, |size| previous.bytes + size),
+            self.size.map_or(0, |size| previous.bytes + size),
         );
         control.begin(0, &self.filename);
-        let package = self.verify(response.body_mut().as_reader(), path, size, control);
-        control.end(0, package.as_ref().ok().map(|(_, bytes)| *bytes));
-        package.map(|(file, _)| file).context("下载并校验 JRE")
+        let package = resume::fetch(
+            partial.as_deref().unwrap_or(path),
+            self.size,
+            ARCHIVE_LIMIT,
+            |offset| self.response(control, offset),
+            |file, _| self.verify(file, control),
+            |bytes, size| {
+                if announced.replace(size) != size {
+                    control.totals(
+                        previous.files + 1,
+                        size.map_or(0, |size| previous.bytes + size),
+                    );
+                }
+                control.received(0, bytes);
+            },
+            control,
+        );
+        control.end(0, package.as_ref().ok().map(|package| package.size));
+        package
+            .map(|package| package.file)
+            .context("下载并校验 JRE")
     }
 
-    fn verify(
-        &self,
-        mut reader: impl Read,
-        path: &Path,
-        size: Option<u64>,
-        control: &Control,
-    ) -> Result<(File, u64)> {
-        let mut file = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path)?;
+    fn verify(&self, file: &mut File, control: &Control) -> Result<bool> {
         let mut sha256 = Sha256::new();
         let mut sha1 = Sha1::new();
-        let mut total = 0;
         let mut buffer = [0; 64 * 1024];
         loop {
-            control.checkpoint()?;
-            let read = reader.read(&mut buffer)?;
+            control.check_cancelled()?;
+            let read = file.read(&mut buffer)?;
             if read == 0 {
                 break;
             }
-            total += read as u64;
-            ensure!(
-                total <= size.unwrap_or(ARCHIVE_LIMIT),
-                "JRE 下载长度超出预期"
-            );
-            file.write_all(&buffer[..read])?;
             match &self.checksum {
                 Checksum::Sha256(_) => sha256.update(&buffer[..read]),
                 Checksum::Sha1(_) => sha1.update(&buffer[..read]),
             }
-            control.received(0, total);
         }
-        ensure!(size.is_none_or(|size| size == total), "JRE 下载不完整");
         let (actual, expected) = match &self.checksum {
             Checksum::Sha256(expected) => (format!("{:x}", sha256.finalize()), expected),
             Checksum::Sha1(expected) => (format!("{:x}", sha1.finalize()), expected),
         };
-        ensure!(actual.eq_ignore_ascii_case(expected), "JRE 文件校验失败");
-        file.rewind()?;
-        Ok((file, total))
+        Ok(actual.eq_ignore_ascii_case(expected))
     }
 }
 

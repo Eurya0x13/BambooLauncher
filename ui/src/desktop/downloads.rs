@@ -1,3 +1,5 @@
+mod persistence;
+
 use std::{
     collections::BTreeSet,
     path::PathBuf,
@@ -11,6 +13,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window,
     div,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     design_system::{
@@ -18,8 +21,8 @@ use crate::{
         palette, progress, scaled_icon, state_feedback, status, tokens::*,
     },
     minecraft::{
-        self, InstallResult, Job, LoaderSelection, Progress, Stage, Version, curseforge, migration,
-        modrinth, settings::GameDownloadSource, world,
+        self, DownloadOptions, InstallResult, Job, LoaderSelection, Progress, Stage, Version,
+        curseforge, migration, modrinth, settings::GameDownloadSource, world,
     },
 };
 
@@ -51,9 +54,35 @@ pub(super) struct Download {
     state: DownloadState,
     source: GameDownloadSource,
     pause_changed_at: Option<Instant>,
+    ticket: persistence::Ticket,
+    target: persistence::Target,
 }
 
 impl Download {
+    fn start(&mut self, paused: bool) {
+        self.state = self
+            .kind
+            .start(self.source, self.ticket.options(paused))
+            .unwrap_or_else(|error| DownloadState::Failed(format!("{error:#}")));
+        self.save_failure();
+    }
+
+    fn save_failure(&self) {
+        if let DownloadState::Failed(error) = &self.state
+            && let Err(error) = self.save(persistence::State::Failed(error.clone()))
+        {
+            log::warn!("Save failed download: {error:#}");
+        }
+    }
+
+    fn finish(self) {
+        if let Err(error) = self.ticket.finish() {
+            log::warn!("Clear download record: {error:#}");
+        } else {
+            self.kind.release_imports();
+        }
+    }
+
     pub(super) fn sidebar_summary(&self) -> (&str, String) {
         (&self.title, self.feedback())
     }
@@ -70,11 +99,14 @@ impl Download {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum DownloadKind {
     Migration(migration::Profile),
     LocalPack(migration::LocalPack),
     LocalMods {
         request: migration::LocalMods,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
     },
     Instance {
@@ -86,6 +118,7 @@ enum DownloadKind {
     LoaderChange {
         version: Version,
         loader: Option<LoaderSelection>,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
         #[cfg(not(target_os = "android"))]
         java: minecraft::settings::JavaChoice,
@@ -96,10 +129,12 @@ enum DownloadKind {
     Java(u8),
     Mod {
         request: modrinth::InstallRequest,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
     },
     ModUpdates {
         request: modrinth::ModUpdateRequest,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
     },
     Pack(modrinth::PackRequest),
@@ -107,6 +142,7 @@ enum DownloadKind {
         plan: Arc<modrinth::PackUpdatePlan>,
         choices: BTreeSet<usize>,
         directory: PathBuf,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
         #[cfg(not(target_os = "android"))]
         java: minecraft::settings::JavaChoice,
@@ -114,28 +150,65 @@ enum DownloadKind {
     CurseForgePack(curseforge::PackRequest),
     CurseForgeResource {
         request: curseforge::ResourceRequest,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
     },
     Content {
         request: modrinth::ContentRequest,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
     },
     World {
         request: world::WorldRequest,
+        #[serde(skip, default = "restored_origin")]
         origin: Route,
     },
 }
 
+fn restored_origin() -> Route {
+    Route::Instances
+}
+
 impl DownloadKind {
-    fn start(&self, source: GameDownloadSource) -> anyhow::Result<DownloadState> {
+    fn creates_instance(&self) -> bool {
+        matches!(
+            self,
+            Self::Instance { .. }
+                | Self::Migration(_)
+                | Self::LocalPack(_)
+                | Self::Pack(_)
+                | Self::CurseForgePack(_)
+        )
+    }
+
+    fn with_imports(&self, action: impl Fn(&world::WorldSource)) {
+        match self {
+            Self::LocalPack(request) => action(request.source()),
+            Self::Migration(profile) => action(profile.source()),
+            Self::LocalMods { request, .. } => request.files.iter().for_each(action),
+            Self::World { request, .. } => action(&request.source),
+            _ => {}
+        }
+    }
+
+    fn release_imports(&self) {
+        self.with_imports(world::WorldSource::release_after_download);
+    }
+
+    fn start(
+        &self,
+        source: GameDownloadSource,
+        options: DownloadOptions,
+    ) -> anyhow::Result<DownloadState> {
+        let paused = options.paused;
         let job = match self {
             Self::LocalPack(request) => {
-                Job::start_local_pack(request.clone(), minecraft::data_dir()?, source)?
+                Job::start_local_pack(options, request.clone(), minecraft::data_dir()?, source)?
             }
             Self::Migration(profile) => {
-                Job::start_migration(profile.clone(), minecraft::data_dir()?, source)?
+                Job::start_migration(options, profile.clone(), minecraft::data_dir()?, source)?
             }
-            Self::LocalMods { request, .. } => Job::start_local_mods(request.clone())?,
+            Self::LocalMods { request, .. } => Job::start_local_mods(options, request.clone())?,
             Self::Instance {
                 version,
                 loader,
@@ -149,6 +222,7 @@ impl DownloadKind {
                 java,
                 ..
             } => Job::start(
+                options,
                 version.clone(),
                 loader.clone(),
                 minecraft::data_dir()?,
@@ -157,13 +231,15 @@ impl DownloadKind {
                 java.clone(),
             )?,
             #[cfg(not(target_os = "android"))]
-            Self::Java(release) => Job::start_java(release.clone(), minecraft::data_dir()?)?,
+            Self::Java(release) => {
+                Job::start_java(options, release.clone(), minecraft::data_dir()?)?
+            }
             #[cfg(target_os = "android")]
-            Self::Java(major) => Job::start_java(*major)?,
-            Self::Mod { request, .. } => Job::start_mod(request.clone())?,
-            Self::ModUpdates { request, .. } => Job::start_mod_updates(request.clone())?,
+            Self::Java(major) => Job::start_java(options, *major)?,
+            Self::Mod { request, .. } => Job::start_mod(options, request.clone())?,
+            Self::ModUpdates { request, .. } => Job::start_mod_updates(options, request.clone())?,
             Self::Pack(request) => {
-                Job::start_pack(request.clone(), minecraft::data_dir()?, source)?
+                Job::start_pack(options, request.clone(), minecraft::data_dir()?, source)?
             }
             Self::PackUpdate {
                 plan,
@@ -176,6 +252,7 @@ impl DownloadKind {
                 let choices = choices.clone();
                 let directory = directory.clone();
                 Job::start_pack_update(
+                    options,
                     plan.clone(),
                     minecraft::data_dir()?,
                     source,
@@ -186,18 +263,21 @@ impl DownloadKind {
                     },
                 )?
             }
-            Self::CurseForgePack(request) => {
-                Job::start_curseforge_pack(request.clone(), minecraft::data_dir()?, source)?
-            }
+            Self::CurseForgePack(request) => Job::start_curseforge_pack(
+                options,
+                request.clone(),
+                minecraft::data_dir()?,
+                source,
+            )?,
             Self::CurseForgeResource { request, .. } => {
-                Job::start_curseforge_resource(request.clone())?
+                Job::start_curseforge_resource(options, request.clone())?
             }
-            Self::Content { request, .. } => Job::start_content(request.clone())?,
-            Self::World { request, .. } => Job::start_world(request.clone())?,
+            Self::Content { request, .. } => Job::start_content(options, request.clone())?,
+            Self::World { request, .. } => Job::start_world(options, request.clone())?,
         };
         Ok(DownloadState::Running {
             job,
-            paused: false,
+            paused,
             cancelling: false,
         })
     }
@@ -509,8 +589,13 @@ impl AppShell {
     }
 
     pub(super) fn forget_failed_download(&mut self, id: ItemId) {
-        self.downloads
-            .retain(|job| job.id != id || !matches!(job.state, DownloadState::Failed(_)));
+        if let Some(index) = self
+            .downloads
+            .iter()
+            .position(|job| job.id == id && matches!(job.state, DownloadState::Failed(_)))
+        {
+            self.downloads.remove(index).finish();
+        }
     }
 
     pub(super) fn instance_install_state(&self, id: ItemId) -> Option<(&'static str, StatusTone)> {
@@ -933,18 +1018,52 @@ impl AppShell {
     ) {
         self.forget_failed_download(id);
         let source = self.game_settings.saved.download_source;
-        let state = kind
-            .start(source)
-            .unwrap_or_else(|error| DownloadState::Failed(format!("{error:#}")));
-        self.downloads.push(Download {
-            id,
-            title,
-            progress: kind.initial_progress(),
-            kind,
-            state,
-            source,
-            pause_changed_at: None,
+        let draft = matches!(kind, DownloadKind::Instance { .. });
+        let prepared = persistence::Ticket::create().and_then(|ticket| {
+            let target = if draft {
+                persistence::Target::Draft(store::Record::new(
+                    self.library.instance(id).expect("instance draft"),
+                ))
+            } else if kind.needs_existing_instance() {
+                let directory = self
+                    .library
+                    .instance(id)
+                    .and_then(|instance| instance.directory.clone())
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例目录不存在")))?;
+                persistence::Target::Instance(directory)
+            } else {
+                persistence::Target::Independent
+            };
+            let mut download = Download {
+                id,
+                title,
+                progress: kind.initial_progress(),
+                kind,
+                state: DownloadState::Failed(String::new()),
+                source,
+                pause_changed_at: None,
+                ticket,
+                target,
+            };
+            download.save(persistence::State::Running)?;
+            download
+                .kind
+                .with_imports(world::WorldSource::retain_for_download);
+            download.start(false);
+            Ok(download)
         });
+        match prepared {
+            Ok(download) => self.downloads.push(download),
+            Err(error) => {
+                if draft {
+                    self.library.instances.retain(|instance| instance.id != id);
+                    self.instance_list
+                        .refresh(&self.library.instances, window, cx);
+                }
+                self.notify_message(format!("{error:#}"), cx);
+                return;
+            }
+        }
         self.open_download(id, window, cx);
         self.watch_download(id, window, cx);
     }
@@ -1013,6 +1132,7 @@ impl AppShell {
                 _ => tr!("安装失败，可在进度页重试"),
             };
             self.downloads[index].state = DownloadState::Failed(format!("{error:#}"));
+            self.downloads[index].save_failure();
             self.notify_message(message, cx);
             return false;
         }
@@ -1043,6 +1163,11 @@ impl AppShell {
             },
             _ => tr!("已安装"),
         };
+        if let Err(error) = download.ticket.finish() {
+            log::warn!("Clear finished download: {error:#}");
+        } else {
+            download.kind.release_imports();
+        }
         if self.route == Route::Download(id) {
             match download.kind {
                 DownloadKind::Java(_) => {
@@ -1145,6 +1270,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
+        let destination = self
+            .downloads
+            .iter()
+            .find(|download| download.id == id)
+            .expect("active download")
+            .ticket
+            .destination()?;
         match result {
             InstallResult::Migration(staged) => {
                 let download = self
@@ -1168,7 +1300,11 @@ impl AppShell {
                 instance.version_kind = Some(version_kind(&staged.version));
                 instance.java_requirement = staged.runtime.required_java;
                 instance.launch_version = Some(staged.runtime.launch_version);
-                instance.directory = Some(store::finish_migration(&instance, staged.directory)?);
+                instance.directory = Some(store::finish_migration(
+                    &instance,
+                    staged.directory,
+                    &destination,
+                )?);
                 self.library
                     .local_game_versions
                     .insert(instance.version.clone());
@@ -1209,7 +1345,12 @@ impl AppShell {
                     return Ok(());
                 }
                 let instance = self.library.instance_mut(id).expect("installation target");
-                instance.directory = Some(store::save_new_instance(instance, &version, None)?);
+                instance.directory = Some(store::save_new_instance(
+                    instance,
+                    &version,
+                    None,
+                    &destination,
+                )?);
                 instance.java_requirement = version.required_java;
                 instance.launch_version = Some(version.launch_version);
                 let installed_game = instance.version.clone();
@@ -1287,7 +1428,14 @@ impl AppShell {
                     .instance(id)
                     .and_then(Instance::content_directory)
                     .ok_or_else(|| anyhow::anyhow!(tr!("目标实例目录不存在")))?;
-                let (record, contents) = store::install_world(directory, staged)?;
+                let download = self
+                    .downloads
+                    .iter()
+                    .find(|download| download.id == id)
+                    .expect("world download");
+                let (record, contents) = store::install_world(directory, staged, |folder| {
+                    download.save(persistence::State::PublishingWorld(folder.to_owned()))
+                })?;
                 let world_id = self.library.allocate_id();
                 let assets: Vec<_> = contents
                     .into_iter()
@@ -1380,6 +1528,7 @@ impl AppShell {
                     &instance,
                     &staged.runtime,
                     Some((&game, &staged.mods)),
+                    &destination,
                 )?);
                 instance.mods = staged
                     .mods
@@ -1426,11 +1575,14 @@ impl AppShell {
         if matches!(download.state, DownloadState::Failed(_)) {
             download.progress = download.kind.initial_progress();
             download.pause_changed_at = None;
+            let previous = download.source;
             download.source = self.game_settings.saved.download_source;
-            download.state = download
-                .kind
-                .start(download.source)
-                .unwrap_or_else(|error| DownloadState::Failed(format!("{error:#}")));
+            if let Err(error) = download.save(persistence::State::Running) {
+                download.source = previous;
+                self.notify_message(format!("{error:#}"), cx);
+                return;
+            }
+            download.start(false);
             self.watch_download(id, window, cx);
             cx.notify();
         }
@@ -1438,14 +1590,30 @@ impl AppShell {
 
     fn toggle_download_pause(&mut self, id: ItemId, cx: &mut Context<Self>) {
         if let Some(download) = self.downloads.iter_mut().find(|job| job.id == id) {
+            let next = match &download.state {
+                DownloadState::Running {
+                    paused,
+                    cancelling: false,
+                    ..
+                } => !paused,
+                _ => return,
+            };
+            if let Err(error) = download.save(if next {
+                persistence::State::Paused
+            } else {
+                persistence::State::Running
+            }) {
+                self.notify_message(format!("{error:#}"), cx);
+                return;
+            }
             if let DownloadState::Running {
                 job,
                 paused,
                 cancelling: false,
             } = &mut download.state
             {
-                *paused = !*paused;
-                job.set_paused(*paused);
+                *paused = next;
+                job.set_paused(next);
                 download.pause_changed_at = Some(Instant::now());
                 cx.notify();
             }
@@ -1456,6 +1624,10 @@ impl AppShell {
         let Some(index) = self.downloads.iter().position(|job| job.id == id) else {
             return;
         };
+        if let Err(error) = self.downloads[index].save(persistence::State::Cancelled) {
+            self.notify_message(format!("{error:#}"), cx);
+            return;
+        }
         match &mut self.downloads[index].state {
             DownloadState::Running {
                 job, cancelling, ..
@@ -1490,6 +1662,7 @@ impl AppShell {
         } else {
             tr!("已取消下载")
         };
+        download.finish();
         self.notify_message(message, cx);
     }
 

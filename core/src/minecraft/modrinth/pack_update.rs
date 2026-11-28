@@ -22,6 +22,7 @@ use crate::minecraft::{
     settings::GameLocation,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct PackFile {
     hash: String,
     project: Option<String>,
@@ -58,7 +59,7 @@ pub fn pack_update_catalog(pack: &PackRecord) -> Result<PackUpdateCatalog> {
     Ok(PackUpdateCatalog { current, releases })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PackFileChange {
     pub path: PathBuf,
     pub before: Option<String>,
@@ -66,7 +67,7 @@ pub struct PackFileChange {
     pub incoming: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PackConflictKind {
     LocalEdit,
     LocalDeletion,
@@ -74,7 +75,7 @@ pub enum PackConflictKind {
     BlockedPath,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PackConflict {
     pub path: PathBuf,
     pub incoming: Option<PathBuf>,
@@ -88,19 +89,21 @@ impl PackConflict {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PackFileReview {
     pub automatic: Vec<PackFileChange>,
     pub conflicts: Vec<PackConflict>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PackUpdatePlan {
     pub current: PackRecord,
     pub target: Arc<Version>,
     pub game: String,
     pub loader: Option<LoaderSelection>,
     pub review: PackFileReview,
-    archive: TempDir,
+    #[serde(skip)]
+    archive: Option<TempDir>,
     old: Manifest,
     new: Manifest,
 }
@@ -138,7 +141,7 @@ impl PackUpdatePlan {
             game,
             loader,
             review,
-            archive,
+            archive: Some(archive),
             old,
             new,
         })
@@ -159,7 +162,14 @@ impl PackUpdatePlan {
         control: &Control,
     ) -> Result<StagedPack> {
         control.stage(Stage::Metadata, Some(INDEX_NAME.into()));
-        let mut archive = ZipArchive::new(File::open(self.archive.path().join("pack.mrpack"))?)?;
+        let _downloaded;
+        let mut archive = if let Some(archive) = &self.archive {
+            ZipArchive::new(File::open(archive.path().join("pack.mrpack"))?)?
+        } else {
+            let (directory, archive) = fetch_pack_archive(&self.target, root, control)?;
+            _downloaded = directory;
+            archive
+        };
         let index = Index::read(&mut archive)?;
         let target = PackTarget {
             record: PackRecord {

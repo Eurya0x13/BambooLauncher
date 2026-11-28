@@ -138,15 +138,17 @@ impl Mirror {
         }
     }
 
-    fn response(&self, url: &Url, control: &Control) -> Result<Response<Body>> {
+    fn response(&self, url: &Url, control: &Control, offset: u64) -> Result<Response<Body>> {
         let mut url = url.clone();
         for redirects in 0..=3 {
             control.checkpoint()?;
-            let response = self.agent.get(url.as_str()).call().inspect_err(|error| {
-                if redirects == 0 && mirror_unavailable(error) {
-                    self.unavailable.store(true, Ordering::Relaxed);
-                }
-            })?;
+            let response = super::resume::range(self.agent.get(url.as_str()), offset)
+                .call()
+                .inspect_err(|error| {
+                    if redirects == 0 && mirror_unavailable(error) {
+                        self.unavailable.store(true, Ordering::Relaxed);
+                    }
+                })?;
             if response.status().is_success() {
                 return Ok(response);
             }
@@ -171,6 +173,22 @@ pub(super) fn download<T>(
     size: Option<u64>,
     control: &Control,
     consume: impl Fn(Response<Body>) -> Result<T>,
+    official: impl Fn(u64) -> Result<T>,
+) -> Result<T> {
+    download_via(
+        raw_url,
+        size,
+        control,
+        |request| consume(request(0)?),
+        official,
+    )
+}
+
+pub(super) fn download_via<T>(
+    raw_url: &str,
+    size: Option<u64>,
+    control: &Control,
+    consume: impl Fn(&dyn Fn(u64) -> Result<Response<Body>>) -> Result<T>,
     official: impl Fn(u64) -> Result<T>,
 ) -> Result<T> {
     let Some(mirror) = control
@@ -200,7 +218,7 @@ pub(super) fn download<T>(
         let start = Instant::now();
         let result = match source {
             Source::Official => official(attempts),
-            Source::Bmclapi => mirror.response(&url, control).and_then(&consume),
+            Source::Bmclapi => consume(&|offset| mirror.response(&url, control, offset)),
         };
         if mirror.auto && control.check_cancelled().is_ok() {
             let now = Instant::now();

@@ -199,10 +199,20 @@ impl AppShell {
             notice_timer: None,
         };
         view.load_news(cx);
-        let errors: Vec<_> = [library_error, account_error, game_settings_error]
-            .into_iter()
-            .flatten()
-            .collect();
+        let download_error = match view.restore_downloads(window, cx) {
+            Ok(0) => None,
+            Ok(count) => Some(tr_format!("有 {count} 个下载任务无法恢复", count = count)),
+            Err(error) => Some(tr_format!("恢复下载任务失败 - {error:#}", error = error)),
+        };
+        let errors: Vec<_> = [
+            library_error,
+            account_error,
+            game_settings_error,
+            download_error,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         if !errors.is_empty() {
             view.notify_message(errors.join(" - "), cx);
         }

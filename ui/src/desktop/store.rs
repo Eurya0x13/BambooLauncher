@@ -89,8 +89,8 @@ pub(super) fn shared_directory() -> Result<PathBuf> {
     Ok(minecraft::data_dir()?.join("shared-game"))
 }
 
-#[derive(Deserialize, Serialize)]
-struct Record {
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Record {
     name: String,
     version: String,
     kind: Option<VersionKind>,
@@ -112,14 +112,14 @@ struct Record {
     pack: Option<SavedPack>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct SavedPack {
     #[serde(flatten)]
     record: PackRecord,
     icon: Option<Vec<u8>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SavedIcon {
     Auto,
@@ -153,7 +153,7 @@ impl From<SavedIcon> for InstanceIcon {
 }
 
 impl Record {
-    fn new(instance: &Instance) -> Self {
+    pub(super) fn new(instance: &Instance) -> Self {
         Self {
             name: instance.name.clone(),
             version: instance.version.clone(),
@@ -176,6 +176,28 @@ impl Record {
                 icon: pack.icon.as_ref().map(|image| image.bytes.clone()),
             }),
         }
+    }
+    pub(super) fn into_instance(self, id: super::model::ItemId) -> Result<Instance> {
+        let mut instance = Instance::new(id, self.name, self.version, self.loader, self.build);
+        instance.version_kind = self.kind;
+        instance.java_requirement = self.required_java;
+        instance.launch_version = self.launch_version;
+        instance.options = self.options.unwrap_or_else(|| InstanceOptions {
+            java: self.jvm.map(JavaChoice::Major),
+            jvm_args: (!self.args.trim().is_empty()).then_some(self.args),
+            ..InstanceOptions::default()
+        });
+        if self.game_location == GameLocation::Shared {
+            instance.shared_directory = Some(shared_directory()?);
+        }
+        instance.icon = self.icon.into();
+        instance.pack = self.pack.map(|pack| InstalledPack {
+            record: pack.record,
+            icon: pack
+                .icon
+                .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))),
+        });
+        Ok(instance)
     }
 }
 
@@ -241,28 +263,10 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
     saved.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     for (_, path, record) in saved {
         let id = library.allocate_id();
-        let mut instance =
-            Instance::new(id, record.name, record.version, record.loader, record.build);
-        instance.version_kind = record.kind;
-        instance.java_requirement = record.required_java;
-        instance.launch_version = record
-            .launch_version
-            .or_else(|| Some(instance.version.clone()));
-        instance.options = record.options.unwrap_or_else(|| InstanceOptions {
-            java: record.jvm.map(JavaChoice::Major),
-            jvm_args: (!record.args.trim().is_empty()).then_some(record.args),
-            ..InstanceOptions::default()
-        });
-        if record.game_location == GameLocation::Shared {
-            instance.shared_directory = Some(shared_directory()?);
+        let mut instance = record.into_instance(id)?;
+        if instance.launch_version.is_none() {
+            instance.launch_version = Some(instance.version.clone());
         }
-        instance.icon = record.icon.into();
-        instance.pack = record.pack.map(|pack| InstalledPack {
-            record: pack.record,
-            icon: pack
-                .icon
-                .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))),
-        });
         instance.directory = Some(path);
         if let Some(shared) = instance.shared_directory.as_ref().and_then(|directory| {
             library
@@ -374,11 +378,12 @@ pub(super) fn save_new_instance(
     instance: &Instance,
     version: &minecraft::InstalledVersion,
     contents: Option<(&Path, &[ModRecord])>,
+    destination: &Path,
 ) -> Result<PathBuf> {
     let root = minecraft::data_dir()?.join("instances");
     fs::create_dir_all(&root).with_context(|| tr_format!("创建 {}", root.display()))?;
     let directory = tempfile::Builder::new()
-        .prefix("instance-")
+        .prefix(".install-")
         .tempdir_in(&root)?;
     let mut record = Record::new(instance);
     record.required_java = version.required_java;
@@ -417,7 +422,9 @@ pub(super) fn save_new_instance(
         #[cfg(target_os = "android")]
         minecraft::launch::seed_android_options(&game)?;
     }
-    Ok(directory.keep())
+    ensure!(!destination.try_exists()?, "目标实例目录已存在");
+    fs::rename(directory.path(), destination).context(tr!("保存实例目录"))?;
+    Ok(destination.to_owned())
 }
 
 pub(super) fn save_settings(

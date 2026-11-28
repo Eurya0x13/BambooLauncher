@@ -14,6 +14,7 @@ mod mirror;
 pub mod modrinth;
 mod pack;
 pub mod pack_games;
+mod resume;
 pub mod settings;
 pub mod world;
 
@@ -147,7 +148,10 @@ fn with_version_cache(
                 && let Ok(file) = File::open(path)
             {
                 let mut bytes = Vec::new();
-                if file.take(files::METADATA_LIMIT + 1).read_to_end(&mut bytes).is_ok()
+                if file
+                    .take(files::METADATA_LIMIT + 1)
+                    .read_to_end(&mut bytes)
+                    .is_ok()
                     && let Ok(versions) = parse_version_catalog(&bytes)
                 {
                     return Ok(versions);
@@ -157,6 +161,10 @@ fn with_version_cache(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/version_catalog.rs"]
+mod version_catalog_tests;
 
 pub fn is_april_version(id: &str) -> bool {
     matches!(
@@ -298,6 +306,8 @@ struct ProgressState {
 #[derive(Default)]
 struct Control {
     mirror: Option<mirror::Mirror>,
+    download_cache: Option<PathBuf>,
+    runtime_cache: Option<PathBuf>,
     progress: Mutex<ProgressState>,
     cancelled: AtomicBool,
     paused: Mutex<bool>,
@@ -398,6 +408,12 @@ pub struct Job {
     result: Receiver<Result<InstallResult>>,
 }
 
+#[derive(Default)]
+pub struct DownloadOptions {
+    pub cache: Option<PathBuf>,
+    pub paused: bool,
+}
+
 pub enum InstallResult {
     Instance(InstalledVersion),
     Migration(migration::StagedMigration),
@@ -412,39 +428,45 @@ pub enum InstallResult {
 
 impl Job {
     pub fn start_migration(
+        options: DownloadOptions,
         profile: migration::Profile,
         root: PathBuf,
         source: GameDownloadSource,
     ) -> Result<Self> {
-        Self::spawn_with_source("minecraft-migration", source, move |control| {
+        Self::spawn_with_source(options, "minecraft-migration", source, move |control| {
             migration::stage(&profile, &root, control).map(InstallResult::Migration)
         })
     }
 
-    pub fn start_local_mods(request: migration::LocalMods) -> Result<Self> {
-        Self::spawn("local-mod-import", move |control| {
+    pub fn start_local_mods(
+        options: DownloadOptions,
+        request: migration::LocalMods,
+    ) -> Result<Self> {
+        Self::spawn(options, "local-mod-import", move |control| {
             migration::stage_local_mods(&request, control).map(InstallResult::Mods)
         })
     }
 
     pub fn start_local_pack(
+        options: DownloadOptions,
         request: migration::LocalPack,
         root: PathBuf,
         source: GameDownloadSource,
     ) -> Result<Self> {
-        Self::spawn_with_source("local-pack-import", source, move |control| {
+        Self::spawn_with_source(options, "local-pack-import", source, move |control| {
             migration::stage_local_pack(request, &root, control).map(InstallResult::Pack)
         })
     }
 
     pub fn start(
+        options: DownloadOptions,
         version: Version,
         loader: Option<LoaderSelection>,
         root: PathBuf,
         source: GameDownloadSource,
         #[cfg(not(target_os = "android"))] selected_java: settings::JavaChoice,
     ) -> Result<Self> {
-        Self::spawn_with_source("minecraft-download", source, move |control| {
+        Self::spawn_with_source(options, "minecraft-download", source, move |control| {
             let installed = install(
                 &version,
                 loader.as_ref(),
@@ -460,62 +482,77 @@ impl Job {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn start_java(release: java::Release, root: PathBuf) -> Result<Self> {
-        Self::spawn("java-install", move |control| {
+    pub fn start_java(
+        options: DownloadOptions,
+        release: java::Release,
+        root: PathBuf,
+    ) -> Result<Self> {
+        Self::spawn(options, "java-install", move |control| {
             java::install_release(&root.join("runtimes"), &release, control)?;
             Ok(InstallResult::Java)
         })
     }
 
     #[cfg(target_os = "android")]
-    pub fn start_java(major: u8) -> Result<Self> {
-        Self::spawn("java-extract", move |control| {
+    pub fn start_java(options: DownloadOptions, major: u8) -> Result<Self> {
+        Self::spawn(options, "java-extract", move |control| {
             java::bundled_runtime(&settings::JavaChoice::Major(major), major, control)?;
             Ok(InstallResult::Java)
         })
     }
 
-    pub fn start_mod(request: modrinth::InstallRequest) -> Result<Self> {
-        Self::spawn("modrinth-download", move |control| {
+    pub fn start_mod(options: DownloadOptions, request: modrinth::InstallRequest) -> Result<Self> {
+        Self::spawn(options, "modrinth-download", move |control| {
             modrinth::stage_install(request, control).map(InstallResult::Mods)
         })
     }
 
-    pub fn start_mod_updates(request: modrinth::ModUpdateRequest) -> Result<Self> {
-        Self::spawn("modrinth-update", move |control| {
+    pub fn start_mod_updates(
+        options: DownloadOptions,
+        request: modrinth::ModUpdateRequest,
+    ) -> Result<Self> {
+        Self::spawn(options, "modrinth-update", move |control| {
             modrinth::stage_mod_updates(request, control).map(InstallResult::ModUpdates)
         })
     }
 
-    pub fn start_content(request: modrinth::ContentRequest) -> Result<Self> {
-        Self::spawn("modrinth-content", move |control| {
+    pub fn start_content(
+        options: DownloadOptions,
+        request: modrinth::ContentRequest,
+    ) -> Result<Self> {
+        Self::spawn(options, "modrinth-content", move |control| {
             modrinth::stage_content(request, control).map(InstallResult::Content)
         })
     }
 
-    pub fn start_world(request: world::WorldRequest) -> Result<Self> {
-        Self::spawn("world-import", move |control| {
+    pub fn start_world(options: DownloadOptions, request: world::WorldRequest) -> Result<Self> {
+        Self::spawn(options, "world-import", move |control| {
             world::stage_world(request, control).map(InstallResult::World)
         })
     }
 
-    pub fn start_curseforge_resource(request: curseforge::ResourceRequest) -> Result<Self> {
-        Self::spawn("curseforge-resource", move |control| {
+    pub fn start_curseforge_resource(
+        options: DownloadOptions,
+        request: curseforge::ResourceRequest,
+    ) -> Result<Self> {
+        Self::spawn(options, "curseforge-resource", move |control| {
             curseforge::stage_resource(request, control)
         })
     }
 
     pub fn start_pack(
+        options: DownloadOptions,
         request: modrinth::PackRequest,
         root: PathBuf,
         source: GameDownloadSource,
     ) -> Result<Self> {
-        Self::spawn_with_source("modrinth-pack", source, move |control| {
+        Self::spawn_with_source(options, "modrinth-pack", source, move |control| {
             modrinth::stage_pack(request, &root, control).map(InstallResult::Pack)
         })
     }
 
     pub fn start_pack_update(
+        options: DownloadOptions,
         plan: Arc<modrinth::PackUpdatePlan>,
         root: PathBuf,
         source: GameDownloadSource,
@@ -524,7 +561,7 @@ impl Job {
         + Send
         + 'static,
     ) -> Result<Self> {
-        Self::spawn_with_source("modrinth-pack-update", source, move |control| {
+        Self::spawn_with_source(options, "modrinth-pack-update", source, move |control| {
             let staged = plan.stage(
                 &root,
                 #[cfg(not(target_os = "android"))]
@@ -538,34 +575,43 @@ impl Job {
     }
 
     pub fn start_curseforge_pack(
+        options: DownloadOptions,
         request: curseforge::PackRequest,
         root: PathBuf,
         source: GameDownloadSource,
     ) -> Result<Self> {
-        Self::spawn_with_source("curseforge-pack", source, move |control| {
+        Self::spawn_with_source(options, "curseforge-pack", source, move |control| {
             curseforge::stage_pack(request, &root, control).map(InstallResult::Pack)
         })
     }
 
     fn spawn(
+        options: DownloadOptions,
         name: &str,
         run: impl FnOnce(&Control) -> Result<InstallResult> + Send + 'static,
     ) -> Result<Self> {
-        Self::spawn_with_source(name, GameDownloadSource::Official, run)
+        Self::spawn_with_source(options, name, GameDownloadSource::Official, run)
     }
 
     fn spawn_with_source(
+        options: DownloadOptions,
         name: &str,
         source: GameDownloadSource,
         run: impl FnOnce(&Control) -> Result<InstallResult> + Send + 'static,
     ) -> Result<Self> {
-        let control = Arc::new(Control::with_source(source));
+        let mut control = Control::with_source(source);
+        if options.cache.is_some() {
+            control.runtime_cache = data_dir().ok().map(|path| path.join("minecraft"));
+        }
+        control.download_cache = options.cache;
+        control.set_paused(options.paused);
+        let control = Arc::new(control);
         let worker = control.clone();
         let (sender, result) = mpsc::channel();
         thread::Builder::new()
             .name(name.to_owned())
             .spawn(move || {
-                let _ = sender.send(run(&worker));
+                let _ = sender.send(worker.checkpoint().and_then(|()| run(&worker)));
             })
             .context(tr!("启动下载任务"))?;
         Ok(Self { control, result })

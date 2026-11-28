@@ -20,7 +20,7 @@ use crate::minecraft::{
     pack::{Overrides, PackRecord, PackTarget, StagedPack, stage_game, staging_dir},
 };
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct PackRequest {
     pub isolation: crate::minecraft::settings::Isolation,
     #[cfg(not(target_os = "android"))]

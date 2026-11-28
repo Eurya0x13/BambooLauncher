@@ -109,7 +109,7 @@ pub struct ContentRecord {
     pub release: Option<ContentRelease>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ContentRequest {
     pub directory: PathBuf,
     pub kind: ContentKind,
