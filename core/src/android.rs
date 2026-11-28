@@ -1,0 +1,66 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+
+use android_activity::AndroidApp;
+use anyhow::{Context as _, Result};
+
+type StartGame = fn(i64, &str, &str) -> Result<()>;
+type ProcessorExecutable = fn() -> Result<PathBuf>;
+type PublishPackExport = fn(&Path) -> Result<String>;
+
+struct Host {
+    app: AndroidApp,
+    start_game: StartGame,
+    processor_executable: ProcessorExecutable,
+    publish_pack_export: PublishPackExport,
+}
+
+static HOST: OnceLock<Host> = OnceLock::new();
+pub(crate) static PRIVATE_FILES: OnceLock<PathBuf> = OnceLock::new();
+pub(crate) static EXTERNAL_FILES: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init(
+    app: &AndroidApp,
+    start_game: StartGame,
+    processor_executable: ProcessorExecutable,
+    publish_pack_export: PublishPackExport,
+) {
+    if let Some(path) = app.internal_data_path().filter(|path| path.is_absolute()) {
+        PRIVATE_FILES.get_or_init(|| path);
+    }
+    if let Some(path) = app.external_data_path().filter(|path| path.is_absolute()) {
+        EXTERNAL_FILES.get_or_init(|| path);
+    }
+    HOST.get_or_init(|| Host {
+        app: app.clone(),
+        start_game,
+        processor_executable,
+        publish_pack_export,
+    });
+}
+
+fn host() -> Result<&'static Host> {
+    HOST.get().context(tr!("Android 游戏宿主不可用。"))
+}
+
+pub(crate) fn app() -> Result<&'static AndroidApp> {
+    Ok(&host()?.app)
+}
+
+pub(crate) fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
+    (host()?.start_game)(id, path, ready)
+}
+
+pub(crate) fn processor_executable() -> Result<PathBuf> {
+    (host()?.processor_executable)()
+}
+
+pub fn publish_pack_export(path: &Path) -> Result<String> {
+    (host()?.publish_pack_export)(path)
+}
+
+pub fn game_result(id: i64, code: i32) {
+    crate::minecraft::launch::android_game_result(id, code);
+}
