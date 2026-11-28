@@ -9,7 +9,7 @@ Core 在游戏 JVM 中按原版类结构安装渲染补丁。下表记录通过�
 | 实体立方体角点复用 | 1.7.10–26.3 | 每个立方体复用八个角点的缩放或姿态变换。旧版在编译模型显示列表时节省计算，现代路径在提交各面顶点前复用变换后的坐标。各面的 UV、法线和镜像顺序保持原版行为。 [模型补丁](../java/dev/bamboo/terrain/CubeCornerPatch.java) |
 | 粒子四边形生成 | 1.10–26.3 | 旧版复用相机系数或四元数旋转结果。顶点布局匹配的现代路径一次预留四个顶点，连续写入位置、UV、颜色和光照。 [粒子补丁](../java/dev/bamboo/terrain/ParticleQuadPatch.java) |
 | 地形朝向剔除 | 1.8–26.3 | 在编译网格时按朝向组织不透明四边形，提交时缩短确定背向的绘制范围。未知朝向和透明地形保留原来的提交语义。旧版只在 VBO 路径启用。 [地形补丁](../java/dev/bamboo/terrain/TerrainFacingPatch.java) |
-| 区段编译遍历 | 1.15–26.3 | 在现代 Agent 的原版入口，将固定的 `16 × 16 × 16` 区段迭代器替换为整数坐标遍历，复用可变坐标对象并保留原版访问顺序。 [区段补丁](../java/dev/bamboo/terrain/SectionTraversalPatch.java) |
+| 区段编译遍历 | 1.15–26.3 | 参考钠（Sodium）用整数坐标循环遍历固定区段的做法。在现代 Agent 的原版入口，用单个整数索引遍历 `16 × 16 × 16` 个位置，复用可变坐标对象并保留原版访问顺序。 [区段补丁](../java/dev/bamboo/terrain/SectionTraversalPatch.java) · [Sodium 的区段遍历](https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/common/src/main/java/net/caffeinemc/mods/sodium/client/render/chunk/compile/tasks/ChunkBuilderMeshingTask.java#L89-L122) |
 
 ## 图集接入
 

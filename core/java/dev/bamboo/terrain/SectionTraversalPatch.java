@@ -10,7 +10,11 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.*;
 
-/** Uses integer coordinates for the compiler's fixed section loop, in the game's original order. */
+/**
+ * Uses integer coordinates for the compiler's fixed section loop, in the game's original order.
+ *
+ * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/common/src/main/java/net/caffeinemc/mods/sodium/client/render/chunk/compile/tasks/ChunkBuilderMeshingTask.java#L89-L122">Sodium's fixed section traversal</a>
+ */
 final class SectionTraversalPatch {
     private static final String CHUNK = "net/minecraft/client/renderer/chunk/";
     private static final String POSITION = "net/minecraft/core/BlockPos";
