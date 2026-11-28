@@ -112,7 +112,7 @@ int bamboo_launch(ANativeActivity *activity) {
     fclose(request);
 
     enum { HOME, DIRECTORY, LOCK, LOG, EXIT_STATUS, CLASSPATH, MAIN,
-           LWJGL, LWJGL_NATIVES, JAVA_COUNT, FIRST_ARG };
+           LWJGL, LWJGL_NATIVES, JNA_DISPATCH, JAVA_COUNT, FIRST_ARG };
     const char *fields[FIRST_ARG + BAMBOO_MAX_JAVA_ARGS + BAMBOO_MAX_GAME_ARGS];
     size_t count = 0;
     size_t offset = 0;
@@ -216,7 +216,20 @@ int bamboo_launch(ANativeActivity *activity) {
     snprintf(opengl, sizeof(opengl), "-Dorg.lwjgl.opengl.libname=%s", renderer_library);
     snprintf(openal, sizeof(openal), "-Dorg.lwjgl.openal.libname=%s/libopenal.so", libraries);
     snprintf(natives, sizeof(natives), "-Dorg.lwjgl.librarypath=%s", fields[LWJGL_NATIVES]);
-    snprintf(jna, sizeof(jna), "-Djna.boot.library.path=%s", libraries);
+    const char *jna_directory = libraries;
+    if (fields[JNA_DISPATCH][0]) {
+        char installed[PATH_MAX], alias[PATH_MAX];
+        jna_directory = fields[LWJGL_NATIVES];
+        if (strchr(fields[JNA_DISPATCH], '/') ||
+            snprintf(installed, sizeof(installed), "%s/%s", libraries, fields[JNA_DISPATCH]) >= (int)sizeof(installed) ||
+            snprintf(alias, sizeof(alias), "%s/libjnidispatch.so", jna_directory) >= (int)sizeof(alias) ||
+            access(installed, R_OK) != 0 || symlink(installed, alias) != 0) {
+            __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to stage JNA dispatch %s", fields[JNA_DISPATCH]);
+            goto finish;
+        }
+        __android_log_print(ANDROID_LOG_INFO, TAG, "JNA dispatch: %s", fields[JNA_DISPATCH]);
+    }
+    snprintf(jna, sizeof(jna), "-Djna.boot.library.path=%s", jna_directory);
     // Point LWJGL at the APK's FreeType explicitly. The JRE may carry an older copy.
     snprintf(freetype, sizeof(freetype), "-Dorg.lwjgl.freetype.libname=%s/libfreetype.so",
              fields[LWJGL_NATIVES]);

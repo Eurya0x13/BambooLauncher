@@ -148,7 +148,9 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
         _, name = line.split("  ", 1)
         archive.write(runtimes / name, "assets/runtimes/" + name, ZIP_STORED)
     archive.write(catalog, "assets/runtimes/" + catalog.name)
-    archive.write(game_assets / "oshi-android.jar", "assets/game/oshi-android.jar")
+    for version in ("6.4.5", "6.6.5"):
+        name = f"oshi-android-{version}.jar"
+        archive.write(game_assets / name, f"assets/game/{name}")
     archive.write(staging / "bamboo-terrain.jar", "assets/game/bamboo-terrain.jar")
     archive.write(staging / "bamboo-neoforge-bootstrap.jar", "assets/game/bamboo-neoforge-bootstrap.jar")
     archive.write(staging / "bamboo-startup.jar", "assets/game/bamboo-startup.jar")
@@ -157,7 +159,7 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
     archive.write(legacy, "assets/game/lwjgl2/" + legacy.name)
     archive.write(staging / "lwjgl2/bamboo-lwjgl2-hardware.jar", "assets/game/lwjgl2/bamboo-lwjgl2-hardware.jar")
     archive.write(game_assets / "lwjgl2/LWJGL2-LICENSE.txt", "assets/licenses/lwjgl2/LWJGL2-LICENSE.txt")
-    for dependency in ("lwjgl3", "sdl3"):
+    for dependency in ("lwjgl3", "jna", "sdl3"):
         for notice in sorted((native / (dependency + "-notices")).iterdir()):
             archive.write(notice, f"assets/licenses/{dependency}/{notice.name}")
     if (native / "libMobileGL.so").is_file():

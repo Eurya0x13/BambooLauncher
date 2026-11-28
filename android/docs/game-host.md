@@ -26,7 +26,9 @@
   客户端经 Bamboo 的 GLFW 适配使用 MobileGL 和 [Zig OpenGL 兼容层](lwjgl2-compat.md)。
   创建和启动实例时按版本资料验证支持的 LWJGL 配置。
 
-硬件信息来自 Android 系统属性和 EGL 驱动查询。OSHI 适配仅应用于校验匹配的
+JNA 保留游戏依赖中的 Java JAR，按该版本声明的原生 ABI 加载 Android dispatch。
+已验证的 JNA Java 版本共用 5.1、6.1 或 7.0 组的原生库。硬件信息来自 Android 系统属性
+和 EGL 驱动查询。OSHI 适配应用于校验匹配的 `oshi-core-6.4.5.jar` 和
 `oshi-core-6.6.5.jar`。[硬件适配](../java/dev/bamboo/game/AndroidHardware.java)
 
 ## 原生 Vulkan

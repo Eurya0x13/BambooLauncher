@@ -36,26 +36,38 @@ fn hardware_compatibility(
     classpath: &str,
     directory: &Path,
 ) -> Result<Option<tempfile::NamedTempFile>> {
-    let Some(oshi) = classpath
-        .split(':')
-        .find(|entry| Path::new(entry).ends_with("oshi-core-6.6.5.jar"))
-    else {
+    let Some(oshi) = classpath.split(':').map(Path::new).find(|entry| {
+        entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("oshi-core-") && name.ends_with(".jar"))
+    }) else {
         return Ok(None);
+    };
+    let (size, fingerprint, asset) = match oshi.file_name().and_then(|name| name.to_str()) {
+        Some("oshi-core-6.4.5.jar") => (
+            970_546,
+            "7e634fb57b8763b7803d5f9caaed46d19c3bdbe81ddd8a93e61528c700cdc09e",
+            c"game/oshi-android-6.4.5.jar",
+        ),
+        Some("oshi-core-6.6.5.jar") => (
+            991_378,
+            "ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288",
+            c"game/oshi-android-6.6.5.jar",
+        ),
+        _ => return Ok(None),
     };
     // These class overrides are generated from the exact Mojang dependency at build time.
     let mut source = File::open(oshi)?;
-    if source.metadata()?.len() != 991_378 {
+    if source.metadata()?.len() != size {
         return Ok(None);
     }
     let mut digest = Sha256::new();
     io::copy(&mut source, &mut digest)?;
-    if format!("{:x}", digest.finalize())
-        != "ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288"
-    {
+    if format!("{:x}", digest.finalize()) != fingerprint {
         return Ok(None);
     }
-    let jar = unpack_jar(c"game/oshi-android.jar", directory)?
-        .context(tr!("APK 缺少 Android 硬件兼容组件。"))?;
+    let jar = unpack_jar(asset, directory)?.context(tr!("APK 缺少 Android 硬件兼容组件。"))?;
     Ok(Some(jar))
 }
 
@@ -65,6 +77,7 @@ pub(super) struct Game<'a> {
     pub lock: &'a Path,
     pub log: &'a Path,
     pub classpath: &'a str,
+    pub jna_dispatch: Option<&'static str>,
     pub lwjgl: Lwjgl,
     pub natives: &'a Path,
     pub main: &'a str,
@@ -250,6 +263,7 @@ impl Game<'_> {
             self.main.replace('.', "/"),
             self.lwjgl.version().into(),
             path_text(self.natives)?,
+            self.jna_dispatch.unwrap_or_default().into(),
             jvm.len().to_string(),
         ];
         for field in fields

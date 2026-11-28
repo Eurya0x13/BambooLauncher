@@ -8,6 +8,8 @@ mod graphics;
 #[cfg(not(target_os = "android"))]
 mod host;
 #[cfg(any(target_os = "android", test))]
+mod jna;
+#[cfg(any(target_os = "android", test))]
 mod jvm;
 #[cfg(any(target_os = "android", test))]
 mod lwjgl;
@@ -430,6 +432,8 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         let Classpath {
             value: classpath,
             #[cfg(target_os = "android")]
+            jna_dispatch,
+            #[cfg(target_os = "android")]
             lwjgl,
         } = classpath(
             &cache,
@@ -640,6 +644,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                     lock: &request.content.join(GAME_USE_LOCK),
                     log: log_path,
                     classpath: &variables["classpath"],
+                    jna_dispatch,
                     lwjgl,
                     natives: native_root,
                     main,
@@ -1236,6 +1241,8 @@ impl ArtifactChecker<'_> {
 struct Classpath {
     value: String,
     #[cfg(target_os = "android")]
+    jna_dispatch: Option<&'static str>,
+    #[cfg(target_os = "android")]
     lwjgl: lwjgl::Lwjgl,
 }
 
@@ -1347,6 +1354,11 @@ fn classpath(
     let loader = loader.map(|(layer, _)| layer);
     #[cfg(not(target_os = "android"))]
     let libraries = launch_libraries(&base.libraries, loader, platform, os_version)?;
+    #[cfg(target_os = "android")]
+    let jna_dispatch = jna::dispatch_library(libraries.iter().filter_map(|entry| {
+        (entry.regular.is_some() || !entry.library.has_downloads())
+            .then_some(entry.library.name.as_str())
+    }));
 
     let mut classpath = Vec::new();
     for LaunchLibrary {
@@ -1402,6 +1414,8 @@ fn classpath(
         .map_err(|_| anyhow::anyhow!("classpath 路径包含无效字符"))?;
     Ok(Classpath {
         value,
+        #[cfg(target_os = "android")]
+        jna_dispatch,
         #[cfg(target_os = "android")]
         lwjgl,
     })

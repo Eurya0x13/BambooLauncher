@@ -19,7 +19,13 @@ public final class AndroidHardware {
         if (known(manufacturer) && !soc.regionMatches(true, 0, manufacturer, 0, manufacturer.length())) {
             name = manufacturer + " " + soc;
         }
-        return new ProcessorIdentifier(identifier.getVendor(), name, identifier.getFamily(),
+        // Some OSHI builds return a null vendor for ARM implementer IDs, but
+        // ProcessorIdentifier's constructor requires a non-null vendor.
+        String vendor = identifier.getVendor();
+        if (vendor == null) {
+            vendor = known(manufacturer) ? manufacturer : "";
+        }
+        return new ProcessorIdentifier(vendor, name, identifier.getFamily(),
                 identifier.getModel(), identifier.getStepping(), identifier.getProcessorID(),
                 identifier.isCpu64bit(), identifier.getVendorFreq());
     }

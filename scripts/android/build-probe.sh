@@ -185,6 +185,19 @@ if [[ "$variant" == launcher ]]; then
     bash "$script_dir/lwjgl3/build-native.sh" "$lwjgl_343" "$ndk" "$lwjgl_343/native"
     bindings=(--built "$lwjgl_343/native")
     cp -r -- "$lwjgl_343/native/lwjgl3-notices" "$native/"
+    mkdir -p "$output/jna" "$native/jna-notices"
+    # Use the upstream Android binaries. One dispatch library serves each audited JNI ABI.
+    while read -r version packaged digest; do
+        aar="$output/jna/jna-$version.aar"
+        fetch "https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/$version/jna-$version.aar" "$aar" "$digest"
+        unzip -p "$aar" jni/arm64-v8a/libjnidispatch.so > "$native/$packaged"
+    done <<'JNA_NATIVE'
+4.4.0 libbamboo_jnidispatch_5_1.so 63d01d07a0c43fedbd2da7fede418c00bae613a85966c7ab30aa892db8664c4d
+5.13.0 libbamboo_jnidispatch_6_1.so 3a03daf5a7212201c3a9b44f734dfc9babb3addcb5cbfa639f9f535e887925c0
+5.17.0 libjnidispatch.so 4dbeffffa665d97ad5aa7eee297531d3c841a86716ab7f774fd6956422b3cf38
+JNA_NATIVE
+    unzip -p "$output/jna/jna-5.17.0.aar" classes.jar > "$staging/jna-notices.jar"
+    unzip -p "$staging/jna-notices.jar" META-INF/LICENSE > "$native/jna-notices/LICENSE"
 fi
 if [[ "$native_probe" == 0 ]]; then
     legacy_lwjgl_name=$(python3 "$script_dir/prepare-lwjgl-natives.py" "$variant" \
@@ -303,21 +316,28 @@ if [[ "$variant" == launcher ]]; then
     bash "$script_dir/lwjgl2/build-native.sh" "$lwjgl2/upstream.tar.gz" "$stock" "$glfw/include" \
         "$clang" "$native" "$legacy_lwjgl_name"
     install -m 644 "$native/LWJGL2-LICENSE.txt" "$lwjgl2/LWJGL2-LICENSE.txt"
-    oshi="$output/oshi-core-6.6.5.jar"
     asm="$output/asm-9.6.jar"
-    fetch https://libraries.minecraft.net/com/github/oshi/oshi-core/6.6.5/oshi-core-6.6.5.jar \
-        "$oshi" ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288
     fetch https://libraries.minecraft.net/org/ow2/asm/asm/9.6/asm-9.6.jar \
         "$asm" 3c6fac2424db3d4a853b669f4e3d1d9c3c552235e19a319673f887083c2303a1
-    mkdir -p "$staging/oshi/META-INF" "$staging/hardware-tools"
-    javac --release 8 -cp "$oshi" -d "$staging/oshi" "$java_dir/dev/bamboo/game/AndroidHardware.java"
+    mkdir -p "$staging/hardware-tools"
     javac --release 17 -cp "$asm" -d "$staging/hardware-tools" "$java_dir/tools/PatchOshi.java"
-    java -cp "$asm:$staging/hardware-tools" PatchOshi "$oshi" "$staging/oshi"
-    install -m 644 "$third_party/oshi/OSHI-LICENSE" "$staging/oshi/META-INF/OSHI-LICENSE"
-    jar --create --file "$staging/oshi-android.jar" -C "$staging/oshi" .
-    mv -- "$staging/oshi-android.jar" "$output/oshi-android.jar"
+    while read -r version digest; do
+        oshi="$output/oshi-core-$version.jar"
+        fetch "https://libraries.minecraft.net/com/github/oshi/oshi-core/$version/oshi-core-$version.jar" "$oshi" "$digest"
+        classes="$staging/oshi-$version"
+        mkdir -p "$classes/META-INF"
+        javac --release 8 -cp "$oshi" -d "$classes" "$java_dir/dev/bamboo/game/AndroidHardware.java"
+        java -cp "$asm:$staging/hardware-tools" PatchOshi "$oshi" "$classes"
+        install -m 644 "$third_party/oshi/OSHI-LICENSE" "$classes/META-INF/OSHI-LICENSE"
+        jar --create --file "$staging/oshi-android-$version.jar" -C "$classes" .
+        mv -- "$staging/oshi-android-$version.jar" "$output/"
+    done <<'OSHI_OVERLAYS'
+6.4.5 7e634fb57b8763b7803d5f9caaed46d19c3bdbe81ddd8a93e61528c700cdc09e
+6.6.5 ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288
+OSHI_OVERLAYS
     install -D -m 644 -t "${3:?pass the launcher native output directory}" "$native"/*.so
     install -D -m 644 -t "$3/lwjgl3-notices" "$native/lwjgl3-notices/"*
+    install -D -m 644 -t "$3/jna-notices" "$native/jna-notices/"*
     install -D -m 644 -t "$3/sdl3-notices" "$native/sdl3-notices/"*
     if [[ "$swappy" == 1 ]]; then
         install -D -m 644 -t "$3/swappy-notices" "$staging/swappy-notices"/*
