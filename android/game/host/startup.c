@@ -64,6 +64,12 @@ static void show_prompt(JNIEnv *env, jclass cls) {
     __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_STARTUP_HANDOFF mode=prompt");
 }
 
+static void clear_frame(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    draw = (BambooStartupDraw){0};
+}
+
 static jboolean begin_frame(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
@@ -77,7 +83,10 @@ static jboolean begin_frame(JNIEnv *env, jclass cls) {
 static void frame_drawn(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
-    draw.drawn = draw.begun;
+    if (draw.begun) {
+        draw.begun = false;
+        draw.drawn = true;
+    }
 }
 
 static jboolean progress(JNIEnv *env, jclass cls, jint stage, jint completed, jint total) {
@@ -95,6 +104,7 @@ bool bamboo_startup_register(JNIEnv *env) {
         const JNINativeMethod methods[] = {
             {"setLifecycle", "(Z)V", (void *)set_lifecycle},
             {"showPrompt", "()V", (void *)show_prompt},
+            {"clearFrame0", "()V", (void *)clear_frame},
             {"beginFrame0", "()Z", (void *)begin_frame},
             {"frameDrawn0", "()V", (void *)frame_drawn},
             {"progress", "(III)Z", (void *)progress},

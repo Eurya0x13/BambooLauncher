@@ -67,15 +67,39 @@ public final class StartupPatchTest {
             if (!draw) return;
             image = "game";
         }
+        public void render(boolean display) {
+            if (!draw || !display) return;
+            image = "game";
+        }
+    }
+
+    public static class ClientSplitRenderer {
+        public Client client = new Client();
+        public boolean draw;
+        public String image;
+        public void extract(boolean draw) {
+            this.draw = draw;
+            extractOverlay(draw, client.ready);
+        }
+        private void extractOverlay(boolean draw, boolean ready) {
+            if (client.getOverlay() != null) image = "loading";
+            else if (draw && ready) image = "game geometry";
+        }
+        public void render(boolean display) {
+            if (!draw || !display) return;
+            image = "game";
+        }
     }
 
     public static class Signals {
         public static boolean active = true;
         public static int began, drawn, fallbacks;
         public static float progress;
+        private static boolean candidate;
         public static boolean observingFrames() { return active; }
-        public static void beginFrame() { ++began; }
-        public static void frameDrawn() { ++drawn; }
+        public static void clearFrame() { candidate = false; }
+        public static void beginFrame() { ++began; candidate = true; }
+        public static void frameDrawn() { if (candidate) ++drawn; clearFrame(); }
         public static void resources(float value) { progress = value; }
         public static void useGameSplash() { ++fallbacks; active = false; }
     }
@@ -87,12 +111,13 @@ public final class StartupPatchTest {
     }
 
     private static Class<?> transformed(Class<?> source, StartupNames names, boolean neoForge,
-                                        StartupPatch.GuiFrames frames) throws Exception {
+                                        StartupPatch.SplitFrames frames) throws Exception {
         String owner = name(source);
         byte[] input;
         try (InputStream in = source.getResourceAsStream("/" + owner + ".class")) {
             input = in.readAllBytes();
         }
+        if (source == Renderer.class) input = discardRenderLocalsAtReturn(input);
         byte[] patched = StartupPatch.patch(names, owner, input, neoForge, frames);
         if (patched == null) throw new AssertionError(owner + " was not patched");
         ClassNode type = new ClassNode();
@@ -107,6 +132,24 @@ public final class StartupPatchTest {
         ClassWriter writer = new ClassWriter(0);
         type.accept(writer);
         return define(writer.toByteArray());
+    }
+
+    private static byte[] discardRenderLocalsAtReturn(byte[] bytes) {
+        ClassNode type = new ClassNode();
+        new ClassReader(bytes).accept(type, ClassReader.EXPAND_FRAMES);
+        MethodNode render = type.methods.stream().filter(method -> method.name.equals("render")).findFirst().orElseThrow();
+        AbstractInsnNode last = render.instructions.getLast();
+        while (last.getOpcode() < 0) last = last.getPrevious();
+        for (AbstractInsnNode before = last.getPrevious(); before != null && before.getOpcode() < 0;) {
+            AbstractInsnNode previous = before.getPrevious();
+            if (before instanceof FrameNode) render.instructions.remove(before);
+            before = previous;
+        }
+        // The original renderer can discard this and every argument at a void return.
+        render.instructions.insertBefore(last, new FrameNode(Opcodes.F_NEW, 0, null, 0, null));
+        ClassWriter writer = new ClassWriter(0);
+        type.accept(writer);
+        return writer.toByteArray();
     }
 
     private static Class<?> define(byte[] bytes) {
@@ -137,38 +180,44 @@ public final class StartupPatchTest {
         verifyDraws(n, false);
         verifyDraws(n, true);
         verifyResources(n);
-        verifySplitDraws();
+        var gui = new StartupPatch.GuiFrames(name(Gui.class), "gui", "overlay");
+        verifySplitDraws(SplitRenderer.class, new StartupPatch.SplitFrames("()V", gui));
+        verifySplitDraws(SplitRenderer.class, new StartupPatch.SplitFrames("(Z)V", gui));
+        verifySplitDraws(ClientSplitRenderer.class, new StartupPatch.SplitFrames("(Z)V", null));
         if (args.length != 0 && !StartupPatch.verifyJar(Path.of(args[0]),
                 StartupNames.mojang(args.length == 2 ? Path.of(args[1]) : null))) {
             throw new AssertionError("known client failed lifecycle preflight");
         }
     }
 
-    private static void verifySplitDraws() throws Exception {
+    private static void verifySplitDraws(Class<?> source, StartupPatch.SplitFrames frames) throws Exception {
         Signals.active = true;
         Signals.began = Signals.drawn = Signals.fallbacks = 0;
-        StartupNames n = new StartupNames(name(Client.class), name(SplitRenderer.class), name(Overlay.class),
+        StartupNames n = new StartupNames(name(Client.class), name(source), name(Overlay.class),
                 name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
                 "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V");
-        Class<?> renderer = transformed(SplitRenderer.class, n, false,
-                new StartupPatch.GuiFrames(name(Gui.class), "gui", "overlay"));
+        Class<?> renderer = transformed(source, n, false, frames);
         Object instance = renderer.getConstructor().newInstance();
         Client client = (Client)renderer.getField("client").get(instance);
         var extract = renderer.getMethod("extract", boolean.class);
-        var render = renderer.getMethod("render");
+        boolean takesDisplay = frames.renderDescriptor().equals("(Z)V");
+        var render = takesDisplay ? renderer.getMethod("render", boolean.class) : renderer.getMethod("render");
+        Object[] drawArgs = takesDisplay ? new Object[]{true} : new Object[]{};
         client.ready = true;
-        client.gui.overlay = new LoadingOverlay();
+        if (frames.gui() == null) client.overlay = new LoadingOverlay();
+        else client.gui.overlay = new LoadingOverlay();
         extract.invoke(instance, true);
+        client.overlay = null;
         client.gui.overlay = null;
-        render.invoke(instance);
+        render.invoke(instance, drawArgs);
         if (Signals.began != 0 || Signals.drawn != 0) throw new AssertionError("extracted loading frame was accepted");
 
         extract.invoke(instance, false);
-        render.invoke(instance);
+        render.invoke(instance, drawArgs);
         if (Signals.drawn != 0) throw new AssertionError("skipped draw was accepted");
         extract.invoke(instance, true);
         if (Signals.began != 2 || Signals.drawn != 0) throw new AssertionError("wrong extraction signal");
-        render.invoke(instance);
+        render.invoke(instance, drawArgs);
         if (Signals.drawn != 1) throw new AssertionError("missing split frame draw");
     }
 

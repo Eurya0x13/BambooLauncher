@@ -25,14 +25,14 @@ import org.objectweb.asm.tree.*;
 /** Trace game-owned loading and normal frames, and publish the game's own reload progress. */
 final class StartupPatch implements Opcodes {
     private static final String SIGNAL = "dev/bamboo/startup/StartupSignals";
-    private static final String FIELD = "bamboo$startupDraw";
     private static final String BEGIN = "bamboo$beginStartupDraw";
-    private static final String END = "bamboo$endStartupDraw";
     private static final String FUTURE = "java/util/concurrent/CompletableFuture";
     private static final String GUI = "net/minecraft/client/gui/Gui";
     private static final String GPU_SURFACE = "com/mojang/renderpearl/api/device/GpuSurface";
+    private static final String BLAZE3D = "com/mojang/blaze3d/";
 
     record GuiFrames(String owner, String field, String overlayGetter) {}
+    record SplitFrames(String renderDescriptor, GuiFrames gui) {}
 
     private StartupPatch() {}
 
@@ -41,9 +41,9 @@ final class StartupPatch implements Opcodes {
             String property = System.getProperty("bamboo.android.clientMappings");
             StartupNames source = StartupNames.mojang(property == null ? null : Path.of(property));
             if (source == null) return;
-            GuiFrames frames;
+            SplitFrames frames;
             try (ZipFile jar = new ZipFile(client.toFile())) {
-                frames = guiFrames(jar, source);
+                frames = splitFrames(jar, source);
                 if (!verifyJar(jar, source, frames)) return;
             }
             String mode = System.getProperty("bamboo.android.atlasLoader", "vanilla");
@@ -117,11 +117,11 @@ final class StartupPatch implements Opcodes {
 
     static boolean verifyJar(Path path, StartupNames n) throws IOException {
         try (ZipFile jar = new ZipFile(path.toFile())) {
-            return verifyJar(jar, n, guiFrames(jar, n));
+            return verifyJar(jar, n, splitFrames(jar, n));
         }
     }
 
-    private static boolean verifyJar(ZipFile jar, StartupNames n, GuiFrames frames) throws IOException {
+    private static boolean verifyJar(ZipFile jar, StartupNames n, SplitFrames frames) throws IOException {
         byte[] loading = classBytes(jar, n.loadingOverlay());
         if (loading == null || !n.overlay().equals(new ClassReader(loading).getSuperName())) return false;
         for (String owner : List.of(n.client(), n.renderer(), n.reload(), n.simple())) {
@@ -144,13 +144,19 @@ final class StartupPatch implements Opcodes {
         }
     }
 
-    private static GuiFrames guiFrames(ZipFile jar, StartupNames n) throws IOException {
+    private static SplitFrames splitFrames(ZipFile jar, StartupNames n) throws IOException {
         if (!n.equals(StartupNames.NAMED)) return null;
         byte[] clientBytes = classBytes(jar, n.client());
-        byte[] guiBytes = classBytes(jar, GUI);
-        if (clientBytes == null || guiBytes == null) return null;
+        if (clientBytes == null) return null;
         ClassNode client = read(clientBytes);
-        ClassNode gui = read(guiBytes);
+        String renderDescriptor = splitRenderDescriptor(client, n);
+        if (renderDescriptor == null) return null;
+        byte[] guiBytes = classBytes(jar, GUI);
+        GuiFrames gui = guiBytes == null ? null : guiFrames(client, read(guiBytes), n);
+        return new SplitFrames(renderDescriptor, gui);
+    }
+
+    private static GuiFrames guiFrames(ClassNode client, ClassNode gui, StartupNames n) {
         String guiDesc = "L" + GUI + ";";
         List<FieldNode> fields = client.fields.stream()
                 .filter(f -> (f.access & (ACC_PUBLIC | ACC_STATIC)) == ACC_PUBLIC && f.desc.equals(guiDesc)).toList();
@@ -173,8 +179,7 @@ final class StartupPatch implements Opcodes {
             if (insn instanceof FieldInsnNode read && read.getOpcode() == GETFIELD && read.owner.equals(GUI)
                     && read.name.equals(overlay.name) && read.desc.equals(overlay.desc)
                     && nextCode(read) instanceof JumpInsnNode branch && branch.getOpcode() == IFNULL) {
-                GuiFrames frames = new GuiFrames(GUI, fields.get(0).name, getter.name);
-                return clientGetters(client, n, frames) ? frames : null;
+                return new GuiFrames(GUI, fields.get(0).name, getter.name);
             }
         }
         return null;
@@ -197,25 +202,49 @@ final class StartupPatch implements Opcodes {
         return null;
     }
 
-    private static boolean clientGetters(ClassNode type, StartupNames n, GuiFrames frames) {
+    private static boolean clientGetters(ClassNode type, StartupNames n, SplitFrames frames) {
         if (!type.name.equals(n.client()) || method(type, n.gameLoaded(), "()Z") == null) return false;
-        if (frames == null) return method(type, n.getOverlay(), "()L" + n.overlay() + ";") != null;
-        if (type.fields.stream().noneMatch(f -> f.name.equals(frames.field()) && f.desc.equals("L" + frames.owner() + ";")
-                && (f.access & (ACC_PUBLIC | ACC_STATIC)) == ACC_PUBLIC)) return false;
+        GuiFrames gui = frames == null ? null : frames.gui();
+        if (gui == null) {
+            if (method(type, n.getOverlay(), "()L" + n.overlay() + ";") == null) return false;
+        } else if (type.fields.stream().noneMatch(f -> f.name.equals(gui.field()) && f.desc.equals("L" + gui.owner() + ";")
+                && (f.access & (ACC_PUBLIC | ACC_STATIC)) == ACC_PUBLIC)) {
+            return false;
+        }
+        return frames == null || frames.renderDescriptor().equals(splitRenderDescriptor(type, n));
+    }
+
+    private static String splitRenderDescriptor(ClassNode type, StartupNames n) {
         for (MethodNode method : type.methods) {
             // The render thread extracts the GUI, draws it, then presents that frame.
-            int phase = 0;
+            boolean extracted = false;
+            String descriptor = null;
             for (AbstractInsnNode insn : method.instructions) {
                 if (!(insn instanceof MethodInsnNode call)) continue;
-                if (call.owner.equals(n.renderer()) && call.name.equals("extract") && call.desc.equals(n.renderDesc())
-                        && phase == 0) phase = 1;
-                else if (call.owner.equals(n.renderer()) && call.name.equals(n.render()) && call.desc.equals("()V")
-                        && phase == 1) phase = 2;
-                else if (call.owner.equals(GPU_SURFACE) && call.name.equals("present") && call.desc.equals("()V")
-                        && phase == 2) return true;
+                if (call.owner.equals(n.renderer()) && call.getOpcode() == INVOKEVIRTUAL) {
+                    if (call.name.equals("extract") && call.desc.equals(n.renderDesc())) {
+                        extracted = true;
+                        descriptor = null;
+                    } else if (extracted && call.name.equals(n.render())
+                            && (call.desc.equals("()V") || call.desc.equals(n.renderDesc()))) {
+                        descriptor = call.desc;
+                    }
+                } else if (presentsFrame(call)) {
+                    if (descriptor != null) return descriptor;
+                    extracted = false;
+                }
             }
         }
-        return false;
+        return null;
+    }
+
+    private static boolean presentsFrame(MethodInsnNode call) {
+        if (call.getOpcode() == INVOKESTATIC && call.owner.equals(BLAZE3D + "systems/RenderSystem")) {
+            return call.name.equals("flipFrame") && call.desc.equals("(L" + BLAZE3D + "TracyFrameCapture;)V");
+        }
+        return (call.getOpcode() == INVOKEVIRTUAL || call.getOpcode() == INVOKEINTERFACE)
+                && call.name.equals("present") && call.desc.equals("()V")
+                && (call.owner.equals(GPU_SURFACE) || call.owner.equals(BLAZE3D + "systems/GpuSurface"));
     }
 
     static byte[] patch(StartupNames n, String owner, byte[] bytes) {
@@ -226,7 +255,7 @@ final class StartupPatch implements Opcodes {
         return patch(n, owner, bytes, neoForge, null);
     }
 
-    static byte[] patch(StartupNames n, String owner, byte[] bytes, boolean neoForge, GuiFrames frames) {
+    static byte[] patch(StartupNames n, String owner, byte[] bytes, boolean neoForge, SplitFrames frames) {
         ClassReader reader = new ClassReader(bytes);
         ClassNode type = new ClassNode();
         reader.accept(type, 0);
@@ -287,52 +316,73 @@ final class StartupPatch implements Opcodes {
         return new MethodInsnNode(INVOKESTATIC, SIGNAL, name, desc, false);
     }
 
-    private static boolean patchRenderer(ClassNode type, StartupNames n, boolean neoForge, GuiFrames frames) {
+    private static boolean gatesOverlay(ClassNode type, MethodNode sample, StartupNames n, SplitFrames frames) {
+        if (frames != null && frames.gui() != null) {
+            for (AbstractInsnNode insn : sample.instructions) {
+                if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKEVIRTUAL
+                        && call.owner.equals(frames.gui().owner()) && call.name.equals("extractRenderState")
+                        && call.desc.equals(guiExtractDescriptor(n))) return true;
+            }
+            return false;
+        }
+        if (gatesClientOverlay(sample, n)) return true;
+        if (frames == null) return false;
+
+        // The renderer can extract the client-owned overlay in its private GUI pass.
+        for (AbstractInsnNode insn : sample.instructions) {
+            if (!(insn instanceof MethodInsnNode call) || !call.owner.equals(type.name)
+                    || !call.desc.equals(guiExtractDescriptor(n))
+                    || (call.getOpcode() != INVOKEVIRTUAL && call.getOpcode() != INVOKESPECIAL)) continue;
+            for (MethodNode pass : type.methods) {
+                if ((pass.access & (ACC_PRIVATE | ACC_STATIC)) == ACC_PRIVATE && pass.name.equals(call.name)
+                        && pass.desc.equals(call.desc) && gatesClientOverlay(pass, n)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean gatesClientOverlay(MethodNode method, StartupNames n) {
+        for (AbstractInsnNode insn : method.instructions) {
+            if (insn instanceof MethodInsnNode getter && getter.getOpcode() == INVOKEVIRTUAL
+                    && getter.owner.equals(n.client()) && getter.name.equals(n.getOverlay())
+                    && getter.desc.equals("()L" + n.overlay() + ";")
+                    && nextCode(getter) instanceof JumpInsnNode branch && branch.getOpcode() == IFNULL) return true;
+        }
+        return false;
+    }
+
+    private static boolean patchRenderer(ClassNode type, StartupNames n, boolean neoForge, SplitFrames frames) {
         String clientDesc = "L" + n.client() + ";";
         List<FieldNode> fields = type.fields.stream()
                 .filter(f -> (f.access & ACC_STATIC) == 0 && f.desc.equals(clientDesc)).toList();
-        if (fields.size() != 1 || type.fields.stream().anyMatch(f -> f.name.equals(FIELD))
-                || type.methods.stream().anyMatch(m -> m.name.equals(BEGIN) || m.name.equals(END))) return false;
-        MethodNode render = method(type, n.render(), frames == null ? n.renderDesc() : "()V");
+        if (fields.size() != 1 || type.methods.stream().anyMatch(m -> m.name.equals(BEGIN))) return false;
+        MethodNode render = method(type, n.render(), frames == null ? n.renderDesc() : frames.renderDescriptor());
         MethodNode sample = frames == null ? render : method(type, "extract", n.renderDesc());
-        if (render == null || sample == null) return false;
-        boolean gatesOverlay = false;
-        for (AbstractInsnNode insn : sample.instructions) {
-            if (!(insn instanceof MethodInsnNode getter) || getter.getOpcode() != INVOKEVIRTUAL) continue;
-            if (frames == null
-                    && getter.owner.equals(n.client()) && getter.name.equals(n.getOverlay())
-                    && getter.desc.equals("()L" + n.overlay() + ";")
-                    && nextCode(getter) instanceof JumpInsnNode branch && branch.getOpcode() == IFNULL) gatesOverlay = true;
-            if (frames != null && getter.owner.equals(frames.owner()) && getter.name.equals("extractRenderState")
-                    && getter.desc.equals(guiExtractDescriptor(n))) gatesOverlay = true;
-        }
-        if (!gatesOverlay) return false;
+        if (render == null || sample == null || !gatesOverlay(type, sample, n, frames)) return false;
         AbstractInsnNode last = render.instructions.getLast();
         while (last != null && last.getOpcode() < 0) last = last.getPrevious();
         if (last == null || last.getOpcode() != RETURN) return false;
-        type.fields.add(new FieldNode(ACC_PRIVATE | ACC_SYNTHETIC, FIELD, "Z", null, null));
         InsnList enter = new InsnList();
         enter.add(new VarInsnNode(ALOAD, 0));
         enter.add(new MethodInsnNode(INVOKESPECIAL, type.name, BEGIN, "()V", false));
         sample.instructions.insert(enter);
-        InsnList leave = new InsnList();
-        leave.add(new VarInsnNode(ALOAD, 0));
-        leave.add(new MethodInsnNode(INVOKESPECIAL, type.name, END, "()V", false));
-        render.instructions.insertBefore(last, leave);
+        // Some obfuscated renderers discard local 0 in the stack map at this return.
+        render.instructions.insertBefore(last, call("frameDrawn", "()V"));
         String clientField = fields.get(0).name;
         MethodNode start = new MethodNode(ACC_PRIVATE | ACC_SYNTHETIC, BEGIN, "()V", null, null);
         LabelNode done = new LabelNode();
         InsnList code = start.instructions;
-        setCandidate(code, type.name, ICONST_0);
         code.add(call("observingFrames", "()Z"));
         code.add(new JumpInsnNode(IFEQ, done));
+        code.add(call("clearFrame", "()V"));
         getClient(code, type.name, clientField, clientDesc);
         String overlayDesc = "()L" + n.overlay() + ";";
-        if (frames == null) {
+        GuiFrames gui = frames == null ? null : frames.gui();
+        if (gui == null) {
             code.add(new MethodInsnNode(INVOKEVIRTUAL, n.client(), n.getOverlay(), overlayDesc, false));
         } else {
-            code.add(new FieldInsnNode(GETFIELD, n.client(), frames.field(), "L" + frames.owner() + ";"));
-            code.add(new MethodInsnNode(INVOKEVIRTUAL, frames.owner(), frames.overlayGetter(), overlayDesc, false));
+            code.add(new FieldInsnNode(GETFIELD, n.client(), gui.field(), "L" + gui.owner() + ";"));
+            code.add(new MethodInsnNode(INVOKEVIRTUAL, gui.owner(), gui.overlayGetter(), overlayDesc, false));
         }
         LabelNode withOverlay = new LabelNode();
         code.add(new InsnNode(DUP));
@@ -342,7 +392,6 @@ final class StartupPatch implements Opcodes {
         code.add(new MethodInsnNode(INVOKEVIRTUAL, n.client(), n.gameLoaded(), "()Z", false));
         code.add(new JumpInsnNode(IFEQ, done));
         code.add(call("beginFrame", "()V"));
-        setCandidate(code, type.name, ICONST_1);
         code.add(new InsnNode(RETURN));
 
         code.add(withOverlay);
@@ -369,23 +418,7 @@ final class StartupPatch implements Opcodes {
         endAt(code, done);
         type.methods.add(start);
 
-        MethodNode finish = new MethodNode(ACC_PRIVATE | ACC_SYNTHETIC, END, "()V", null, null);
-        code = finish.instructions;
-        done = new LabelNode();
-        code.add(new VarInsnNode(ALOAD, 0));
-        code.add(new FieldInsnNode(GETFIELD, type.name, FIELD, "Z"));
-        code.add(new JumpInsnNode(IFEQ, done));
-        setCandidate(code, type.name, ICONST_0);
-        code.add(call("frameDrawn", "()V"));
-        endAt(code, done);
-        type.methods.add(finish);
         return true;
-    }
-
-    private static void setCandidate(InsnList code, String renderer, int value) {
-        code.add(new VarInsnNode(ALOAD, 0));
-        code.add(new InsnNode(value));
-        code.add(new FieldInsnNode(PUTFIELD, renderer, FIELD, "Z"));
     }
 
     private static void getClient(InsnList code, String renderer, String field, String desc) {

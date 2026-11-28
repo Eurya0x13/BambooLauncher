@@ -14,6 +14,7 @@ public final class StartupSignals {
 
     private static native void setLifecycle(boolean required);
     private static native void showPrompt();
+    private static native void clearFrame0();
     private static native boolean beginFrame0();
     private static native void frameDrawn0();
     private static native boolean progress(int stage, int completed, int total);
@@ -47,6 +48,10 @@ public final class StartupSignals {
 
     public static boolean observingFrames() {
         return connected && observingFrames;
+    }
+
+    public static void clearFrame() {
+        if (observingFrames()) clearFrame0();
     }
 
     public static void beginFrame() {
