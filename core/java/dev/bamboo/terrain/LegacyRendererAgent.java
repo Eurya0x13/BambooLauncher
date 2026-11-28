@@ -56,6 +56,14 @@ public final class LegacyRendererAgent {
         if (bundled != null || mappingPath != null) {
             try {
                 AtlasMappings names = bundled == null ? new AtlasMappings(mappingPath) : bundled;
+                if (!atlasPrepared) {
+                    try (ZipFile jar = new ZipFile(client.toFile())) {
+                        replacements.putAll(LegacyNativeAtlasPatch.prepare(names, name -> readClass(jar, name)));
+                        atlasPrepared = !replacements.isEmpty();
+                    } catch (Exception | LinkageError failure) {
+                        System.err.println("Bamboo atlas: using original native-image uploads (" + failure + ")");
+                    }
+                }
                 Map<String, byte[]> geometry = prepare(client, names, replacements);
                 geometryPrepared = !geometry.isEmpty();
                 replacements.putAll(geometry);
@@ -108,20 +116,23 @@ public final class LegacyRendererAgent {
                 if (result.containsKey(name)) return null;
                 byte[] patched = atlas.get(name);
                 if (patched != null) return patched;
-                ZipEntry entry = jar.getEntry(name + ".class");
-                return entry == null ? null : AtlasAgent.read(jar.getInputStream(entry));
+                return readClass(jar, name);
             }));
         }
         return result;
     }
 
     private static ClassNode read(ZipFile jar, String name) throws IOException {
-        ZipEntry entry = jar.getEntry(name + ".class");
-        if (entry == null) return null;
-        byte[] contents = AtlasAgent.read(jar.getInputStream(entry));
+        byte[] contents = readClass(jar, name);
+        if (contents == null) return null;
         ClassNode node = new ClassNode();
         new ClassReader(contents).accept(node, ClassReader.EXPAND_FRAMES);
         return name.equals(node.name) ? node : null;
+    }
+
+    private static byte[] readClass(ZipFile jar, String name) throws IOException {
+        ZipEntry entry = jar.getEntry(name + ".class");
+        return entry == null ? null : AtlasAgent.read(jar.getInputStream(entry));
     }
 
     private static byte[] write(ClassNode type) {

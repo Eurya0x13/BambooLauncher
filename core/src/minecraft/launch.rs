@@ -572,11 +572,13 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         #[cfg(not(target_os = "android"))]
         let bundled_renderer =
             game_agent::has_bundled_renderer_mappings(&official.downloads.client.sha1);
+        // The Java 8 agent handles the pre-ticker renderer used by 1.13–1.16.5.
+        // Its matcher uses the client mappings and class layout.
         #[cfg(not(target_os = "android"))]
         let mapped_legacy = !legacy_renderer
+            && runtime.major < 16
             && renderer_loader == Some("vanilla")
-            && (bundled_renderer
-                || (runtime.major < 16 && official.downloads.client_mappings.is_some()));
+            && (bundled_renderer || official.downloads.client_mappings.is_some());
         #[cfg(not(target_os = "android"))]
         let legacy_agent = (legacy_renderer || mapped_legacy) && game_agent::available(true);
         #[cfg(target_os = "android")]
@@ -662,7 +664,8 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                     client,
                     client_mappings.as_deref(),
                     loader,
-                    legacy_agent.then_some(official.downloads.client.sha1.as_str()),
+                    legacy_agent,
+                    &official.downloads.client.sha1,
                 ) {
                     Ok(agent) => jvm.extend(agent),
                     Err(error) => writeln!(log, "Bamboo Minecraft: agent unavailable ({error:#})")?,

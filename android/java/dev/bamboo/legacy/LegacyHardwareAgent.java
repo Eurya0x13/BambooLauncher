@@ -79,7 +79,9 @@ public final class LegacyHardwareAgent {
             Instrumentation instrumentation, boolean legacyAtlas) {
         if (arguments == null) return;
         try {
-            LegacyRendererAgent.installVanilla(Paths.get(arguments), sha1, null, loader, instrumentation, legacyAtlas);
+            String mappings = System.getProperty("bamboo.android.clientMappings");
+            LegacyRendererAgent.installVanilla(Paths.get(arguments), sha1,
+                    mappings == null ? null : Paths.get(mappings), loader, instrumentation, legacyAtlas);
         } catch (Exception | LinkageError failure) {
             System.err.println("Bamboo terrain: using original legacy renderer (" + failure + ")");
         }

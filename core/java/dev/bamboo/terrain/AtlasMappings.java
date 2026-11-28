@@ -105,6 +105,7 @@ final class AtlasMappings {
                 || name.equals("com/mojang/blaze3d/platform/GLX")
                 || name.equals("net/minecraft/client/renderer/ChunkBufferBuilderPack")
                 || name.equals("net/minecraft/client/renderer/ChunkRenderList")
+                || name.equals("net/minecraft/client/renderer/RenderList")
                 || name.equals("net/minecraft/client/renderer/VboRenderList")
                 || name.equals("net/minecraft/world/level/BlockLayer")
                 || name.equals("net/minecraft/client/renderer/RenderType")

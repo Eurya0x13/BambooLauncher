@@ -150,12 +150,14 @@ impl Game<'_> {
         };
         let instrument = self.runtime.join(instrument);
         let lwjgl2 = matches!(self.lwjgl, Lwjgl::Legacy);
+        // LWJGL 3 games such as 1.13–1.16.5 can also run on Java 8.
+        // Use the Java 8 agent for their verified renderer layouts.
         let renderer_only = java8
             && !lwjgl2
             && self.loader == Loader::Vanilla
-            && self
-                .client
-                .is_some_and(|(_, sha1)| game_agent::has_bundled_renderer_mappings(sha1));
+            && self.client.is_some_and(|(_, sha1)| {
+                self.client_mappings.is_some() || game_agent::has_bundled_renderer_mappings(sha1)
+            });
         let launcher = if java8 && !(lwjgl2 || renderer_only) {
             None
         } else {

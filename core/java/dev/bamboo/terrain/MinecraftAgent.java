@@ -53,7 +53,17 @@ public final class MinecraftAgent {
         Map<String, AtlasPatch.Replacement> patches = new HashMap<>();
         if (optimize) {
             try {
-                patches.putAll(AtlasPatch.prepare(names, classes));
+                // 1.13–1.16.5 advances animation in the sprite and uploads NativeImage mipmaps.
+                // Later layouts expose a separate ticker or an atlas render batch.
+                Map<String, byte[]> nativeAtlas = LegacyNativeAtlasPatch.prepare(names, classes::read);
+                if (nativeAtlas.isEmpty()) {
+                    patches.putAll(AtlasPatch.prepare(names, classes));
+                } else {
+                    for (var replacement : nativeAtlas.entrySet()) {
+                        String owner = replacement.getKey();
+                        patches.put(owner, new AtlasPatch.Replacement(classes.read(owner), replacement.getValue()));
+                    }
+                }
                 System.err.println("Bamboo terrain: animated sprites active");
             } catch (IOException | RuntimeException error) {
                 System.err.println("Bamboo terrain: using original atlas uploads (" + error + ")");
@@ -110,17 +120,16 @@ public final class MinecraftAgent {
                 }
                 return contents;
             };
-            if (optimize && mappings == null && loader != null) {
+            AtlasMappings bundled = null;
+            if (optimize && mappings == null) {
+                // Mojang mapping downloads start at 1.14.4. The original client digest
+                // selects bundled symbols for the earlier obfuscated renderer.
                 String sha1 = System.getProperty("bamboo.android.clientSha1",
                         System.getProperty("bamboo.minecraft.clientSha1"));
-                AtlasMappings bundled = AtlasMappings.bundledLegacyRenderer(sha1);
-                if (bundled != null && AtlasAgent.matchesClientSha1(client, sha1)) {
-                    var patches = new HashMap<String, AtlasPatch.Replacement>();
-                    prepareRendererOptimizations(bundled, classes, patches);
-                    return patchedBytes(patches);
-                }
+                AtlasMappings candidate = AtlasMappings.bundledLegacyRenderer(sha1);
+                if (candidate != null && AtlasAgent.matchesClientSha1(client, sha1)) bundled = candidate;
             }
-            var names = new AtlasMappings(mappings);
+            var names = bundled == null ? new AtlasMappings(mappings) : bundled;
             var patches = prepareVisuals(names, classes, optimize);
             if (optimize && sectionTraversal) {
                 try {

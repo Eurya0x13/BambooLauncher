@@ -25,8 +25,13 @@ DEPENDENCIES = {
               "273033b1e92793e87f4800b02c6f3d8a89e14cbb71a8087a1f008837f24ab945"),
     "lwjgl": (MAVEN, "org/lwjgl/lwjgl/3.3.3", "lwjgl-3.3.3.jar",
               "dc9c7b2d48e8396d68895f8902ffa01e46253de44dfe927533ff09457ebfeec4"),
+    "lwjgl-natives-linux": ("https://libraries.minecraft.net", "org/lwjgl/lwjgl/3.3.3",
+                            "lwjgl-3.3.3-natives-linux.jar",
+                            "e663738c519a06f6d659882fa8e4e09af7f10e921929ee5cc54a7587f62ed4c9"),
     "opengl": (MAVEN, "org/lwjgl/lwjgl-opengl/3.3.3", "lwjgl-opengl-3.3.3.jar",
                "5062da750e5f7ec89e27e8b67b7d40fa8c4b16890159e35f828116ce6c8eca1e"),
+    "stb": ("https://libraries.minecraft.net", "org/lwjgl/lwjgl-stb/3.3.3", "lwjgl-stb-3.3.3.jar",
+            "0cff7aa46ea9d70fcc20857015293ea80fbf21adcac34600c84da9b81a44ca93"),
     "launchwrapper": ("https://libraries.minecraft.net", "net/minecraft/launchwrapper/1.12", "launchwrapper-1.12.jar",
                       "57f402b626d16cc2705bf2a37add7adbb074f0ca3b3102fa6e23aa303dae682f"),
 }
@@ -96,7 +101,10 @@ def build(cache, output, bootstrap, android):
     bamboo = JAVA / "dev/bamboo"
     atlas_sources = sorted((bamboo / "atlas").glob("*.java"))
     legacy_entry = bamboo / "terrain/LegacyRendererAgent.java"
-    sources = [*atlas_sources, *(source for source in (bamboo / "terrain").glob("*.java") if source != legacy_entry)]
+    sources = [
+        *atlas_sources, bamboo / "legacy/LegacyAtlas.java",
+        *(source for source in (bamboo / "terrain").glob("*.java") if source != legacy_entry),
+    ]
     compile_path = [asm, tree, fabric, quilt]
     with tempfile.TemporaryDirectory(prefix="bamboo-minecraft-agent-") as temporary:
         stage = Path(temporary)
@@ -134,6 +142,7 @@ def build(cache, output, bootstrap, android):
             *bridges.glob("CubeCornerScratch*.class"),
             *bridges.glob("ParticleQuadScratch*.class"),
             *bridges.glob("TerrainFaceCulling*.class"),
+            *(relocated / "dev/bamboo/legacy").glob("LegacyAtlas*.class"),
         ]
         if android:
             boot_classes.append(bridges / "NeoForgeCpu.class")

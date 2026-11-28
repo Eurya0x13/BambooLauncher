@@ -65,19 +65,23 @@ import runpy
 import sys
 
 module = runpy.run_path("scripts/core/build-minecraft-agent.py")
-for key in ("lwjgl", "opengl"):
+for key in ("lwjgl", "lwjgl-natives-linux", "opengl", "stb"):
     module["dependency"](Path(sys.argv[1]), key)
 PY
-classpath="$cache/asm-9.11.1.jar:$cache/asm-tree-9.11.1.jar:$cache/asm-analysis-9.11.1.jar:$cache/fabric-loader-0.16.14.jar:$cache/quilt-loader-0.30.2.jar:$cache/lwjgl-3.3.3.jar:$cache/lwjgl-opengl-3.3.3.jar:$cache/modern-libraries/*"
+classpath="$cache/asm-9.11.1.jar:$cache/asm-tree-9.11.1.jar:$cache/asm-analysis-9.11.1.jar:$cache/fabric-loader-0.16.14.jar:$cache/quilt-loader-0.30.2.jar:$cache/lwjgl-3.3.3.jar:$cache/lwjgl-opengl-3.3.3.jar:$cache/lwjgl-stb-3.3.3.jar:$cache/modern-libraries/*"
 javac --release 17 -cp "$classpath" -sourcepath core/java:android/java:test/core/java:test/android/java \
     -d "$stage/classes" test/core/java/SectionTraversalTest.java \
     test/core/java/CubeCornerLayoutTest.java test/core/java/LegacyCubeVerticesTest.java test/core/java/ParticleQuadLayoutTest.java \
-    test/core/java/TerrainFacingLayoutTest.java test/android/java/ModernAtlasTest.java \
+    test/core/java/TerrainFacingLayoutTest.java test/core/java/NativeAtlasVisibilityTest.java test/android/java/ModernAtlasTest.java \
     test/android/java/GpuHudTest.java
 for test in SectionTraversalTest ModernAtlasTest; do
     java -ea -Xverify:all -cp "$stage/classes:$classpath" "dev.bamboo.terrain.$test" \
         "$cache/1.21.4.jar" "$cache/1.21.4.txt"
 done
+java -ea -Xverify:all -cp "$stage/classes:$classpath:$cache/lwjgl-3.3.3-natives-linux.jar:$stage/agent.jar" \
+    dev.bamboo.terrain.NativeAtlasVisibilityTest \
+    "$cache/1.13.2.jar" bundled "$cache/1.14.jar" bundled "$cache/1.14.4.jar" "$cache/1.14.4.txt" \
+    "$cache/1.15.jar" "$cache/1.15.txt" "$cache/1.16.5.jar" "$cache/1.16.5.txt"
 for test in CubeCornerLayoutTest LegacyCubeVerticesTest; do
     java -ea -Xverify:all -cp "$stage/classes:$classpath:$stage/agent.jar" "dev.bamboo.terrain.$test" \
         "$cache/1.7.10.jar" bundled "$cache/1.8.jar" bundled "$cache/1.8.2.jar" bundled \

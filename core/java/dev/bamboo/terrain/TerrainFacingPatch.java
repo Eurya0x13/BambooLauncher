@@ -122,7 +122,10 @@ final class TerrainFacingPatch {
     static boolean apply(AtlasMappings names, AtlasPatch.Classes classes, Map<String, AtlasPatch.Replacement> patches)
             throws IOException {
         if (new TerrainFacingPatch(names, classes, patches).install()) return true;
-        var arrays = ArrayTerrainFacingPatch.prepare(names, name -> patches.containsKey(name) ? null : classes.read(name));
+        var arrays = ArrayTerrainFacingPatch.prepare(names, name -> {
+            AtlasPatch.Replacement previous = patches.get(name);
+            return previous == null ? classes.read(name) : previous.patched();
+        });
         var replacements = new HashMap<String, AtlasPatch.Replacement>();
         for (var entry : arrays.entrySet()) {
             byte[] original = classes.read(entry.getKey());

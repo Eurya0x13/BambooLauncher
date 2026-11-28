@@ -1,14 +1,19 @@
-# Renderer symbols resolved through SRG and Intermediary.
+# Renderer symbols resolved through SRG, Intermediary and Mojang client mappings.
 # https://github.com/MinecraftForge/MCPConfig
 # https://github.com/Legacy-Fabric/Legacy-Intermediary
 # https://github.com/FabricMC/intermediary
 # Sections are keyed by the official client SHA-1.
+# 1.13–1.14.4: NativeImage atlas instances get their block-atlas identity from texture manager registration.
+# 1.15–1.16.5: atlas instances store their own resource identity and sprites own an interpolation helper.
+# These layouts share the same sprite upload flow. Release hashes only resolve unmapped names.
+# Releases with Mojang client mappings can use those directly.
 
 # Minecraft 1.14
 [7a762a59345c13af7d87111207a93f5a8607f6c0]
 com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
     void translatef(float,float,float) -> translatef
     void drawArrays(int,int,int) -> drawArrays
+    void bindTexture(int) -> bindTexture
 com.mojang.blaze3d.vertex.BufferBuilder -> cuj:
     void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
     void end() -> e
@@ -38,11 +43,16 @@ net.minecraft.client.renderer.ChunkRenderList -> dkc:
     void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
     void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.VboRenderList -> dkv:
+    void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.chunk.CompiledChunk -> dnc:
 net.minecraft.client.renderer.chunk.RenderChunk -> dne:
     com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
     void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
     net.minecraft.core.BlockPos getOrigin() -> k
+    void compile(float,float,float,net.minecraft.client.renderer.chunk.ChunkCompileTask) -> b
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> h
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    void reset() -> i
 net.minecraft.core.BlockPos -> ev:
 net.minecraft.world.level.BlockLayer -> bgs:
     net.minecraft.world.level.BlockLayer SOLID -> a
@@ -64,12 +74,62 @@ net.minecraft.world.phys.Vec3 -> crv:
     double x -> b
     double y -> c
     double z -> d
+net.minecraft.resources.ResourceLocation -> qs:
+net.minecraft.server.packs.resources.ResourceManager -> xe:
+com.mojang.blaze3d.platform.NativeImage -> ctw:
+net.minecraft.client.renderer.texture.TextureAtlas -> duf:
+    net.minecraft.resources.ResourceLocation LOCATION_BLOCKS -> f
+    java.util.List animatedTextures -> k
+    java.lang.String path -> n
+    void cycleAnimationFrames() -> a
+    void clearTextureData() -> g
+    void reload(net.minecraft.client.renderer.texture.TextureAtlas$Preparations) -> a
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite(net.minecraft.resources.ResourceLocation) -> a
+net.minecraft.client.renderer.texture.TextureAtlas$Preparations -> duf$a:
+net.minecraft.client.renderer.texture.TextureAtlasSprite -> dug:
+    int frame -> i
+    int subFrame -> j
+    com.mojang.blaze3d.platform.NativeImage[] mainImage -> c
+    com.mojang.blaze3d.platform.NativeImage[] activeFrame -> f
+    void cycleFrames() -> n
+    void upload(int) -> d
+    void upload(int,int,com.mojang.blaze3d.platform.NativeImage[]) -> a
+    void uploadInterpolatedFrame() -> a
+    float getU0() -> i
+    float getU1() -> j
+    float getV0() -> k
+    float getV1() -> l
+    float getU(double) -> a
+    float getV(double) -> b
+    float getUOffset(float) -> a
+    float getVOffset(float) -> b
+net.minecraft.client.renderer.texture.AbstractTexture -> dtv:
+    int getId() -> c
+net.minecraft.client.renderer.texture.TextureObject -> dui:
+net.minecraft.client.renderer.texture.TickableTextureObject -> duk:
+net.minecraft.client.renderer.texture.TextureManager -> duh:
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TextureObject) -> a
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TickableTextureObject) -> a
+net.minecraft.client.renderer.block.model.BakedQuad -> dlf:
+    net.minecraft.client.renderer.texture.TextureAtlasSprite sprite -> d
+    int[] getVertices() -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite() -> a
+net.minecraft.client.renderer.chunk.ChunkCompileTask -> dmz:
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> d
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+net.minecraft.client.renderer.chunk.ChunkRenderDispatcher -> dna:
+    com.google.common.util.concurrent.ListenableFuture uploadChunkLayer(net.minecraft.world.level.BlockLayer,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.RenderChunk,net.minecraft.client.renderer.chunk.CompiledChunk,double) -> a
+    void uploadChunkLayer(com.mojang.blaze3d.vertex.BufferBuilder,com.mojang.blaze3d.vertex.VertexBuffer) -> a
+net.minecraft.client.renderer.LevelRenderer -> dkm:
+net.minecraft.client.renderer.ChunkBufferBuilderPack -> dkb:
+com.mojang.math.Matrix4f -> cur:
 
 # Minecraft 1.14.1
 [55ba86ddcbc3579397f41910463ffd4056e1e523]
 com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
     void translatef(float,float,float) -> translatef
     void drawArrays(int,int,int) -> drawArrays
+    void bindTexture(int) -> bindTexture
 com.mojang.blaze3d.vertex.BufferBuilder -> cul:
     void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
     void end() -> e
@@ -99,11 +159,16 @@ net.minecraft.client.renderer.ChunkRenderList -> dke:
     void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
     void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.VboRenderList -> dkx:
+    void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.chunk.CompiledChunk -> dne:
 net.minecraft.client.renderer.chunk.RenderChunk -> dng:
     com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
     void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
     net.minecraft.core.BlockPos getOrigin() -> k
+    void compile(float,float,float,net.minecraft.client.renderer.chunk.ChunkCompileTask) -> b
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> h
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    void reset() -> i
 net.minecraft.core.BlockPos -> ev:
 net.minecraft.world.level.BlockLayer -> bgt:
     net.minecraft.world.level.BlockLayer SOLID -> a
@@ -125,12 +190,62 @@ net.minecraft.world.phys.Vec3 -> crx:
     double x -> b
     double y -> c
     double z -> d
+net.minecraft.resources.ResourceLocation -> qs:
+net.minecraft.server.packs.resources.ResourceManager -> xe:
+com.mojang.blaze3d.platform.NativeImage -> cty:
+net.minecraft.client.renderer.texture.TextureAtlas -> dui:
+    net.minecraft.resources.ResourceLocation LOCATION_BLOCKS -> f
+    java.util.List animatedTextures -> k
+    java.lang.String path -> n
+    void cycleAnimationFrames() -> a
+    void clearTextureData() -> g
+    void reload(net.minecraft.client.renderer.texture.TextureAtlas$Preparations) -> a
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite(net.minecraft.resources.ResourceLocation) -> a
+net.minecraft.client.renderer.texture.TextureAtlas$Preparations -> dui$a:
+net.minecraft.client.renderer.texture.TextureAtlasSprite -> duj:
+    int frame -> i
+    int subFrame -> j
+    com.mojang.blaze3d.platform.NativeImage[] mainImage -> c
+    com.mojang.blaze3d.platform.NativeImage[] activeFrame -> f
+    void cycleFrames() -> n
+    void upload(int) -> d
+    void upload(int,int,com.mojang.blaze3d.platform.NativeImage[]) -> a
+    void uploadInterpolatedFrame() -> a
+    float getU0() -> i
+    float getU1() -> j
+    float getV0() -> k
+    float getV1() -> l
+    float getU(double) -> a
+    float getV(double) -> b
+    float getUOffset(float) -> a
+    float getVOffset(float) -> b
+net.minecraft.client.renderer.texture.AbstractTexture -> dty:
+    int getId() -> c
+net.minecraft.client.renderer.texture.TextureObject -> dul:
+net.minecraft.client.renderer.texture.TickableTextureObject -> dun:
+net.minecraft.client.renderer.texture.TextureManager -> duk:
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TextureObject) -> a
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TickableTextureObject) -> a
+net.minecraft.client.renderer.block.model.BakedQuad -> dlh:
+    net.minecraft.client.renderer.texture.TextureAtlasSprite sprite -> d
+    int[] getVertices() -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite() -> a
+net.minecraft.client.renderer.chunk.ChunkCompileTask -> dnb:
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> d
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+net.minecraft.client.renderer.chunk.ChunkRenderDispatcher -> dnc:
+    com.google.common.util.concurrent.ListenableFuture uploadChunkLayer(net.minecraft.world.level.BlockLayer,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.RenderChunk,net.minecraft.client.renderer.chunk.CompiledChunk,double) -> a
+    void uploadChunkLayer(com.mojang.blaze3d.vertex.BufferBuilder,com.mojang.blaze3d.vertex.VertexBuffer) -> a
+net.minecraft.client.renderer.LevelRenderer -> dko:
+net.minecraft.client.renderer.ChunkBufferBuilderPack -> dkd:
+com.mojang.math.Matrix4f -> cut:
 
 # Minecraft 1.14.2
 [ca6c5a139045967229975c0c0b7f93e78b4314c2]
 com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
     void translatef(float,float,float) -> translatef
     void drawArrays(int,int,int) -> drawArrays
+    void bindTexture(int) -> bindTexture
 com.mojang.blaze3d.vertex.BufferBuilder -> cul:
     void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
     void end() -> e
@@ -160,11 +275,16 @@ net.minecraft.client.renderer.ChunkRenderList -> dke:
     void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
     void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.VboRenderList -> dkx:
+    void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.chunk.CompiledChunk -> dne:
 net.minecraft.client.renderer.chunk.RenderChunk -> dng:
     com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
     void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
     net.minecraft.core.BlockPos getOrigin() -> k
+    void compile(float,float,float,net.minecraft.client.renderer.chunk.ChunkCompileTask) -> b
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> h
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    void reset() -> i
 net.minecraft.core.BlockPos -> ev:
 net.minecraft.world.level.BlockLayer -> bgt:
     net.minecraft.world.level.BlockLayer SOLID -> a
@@ -186,12 +306,62 @@ net.minecraft.world.phys.Vec3 -> crx:
     double x -> b
     double y -> c
     double z -> d
+net.minecraft.resources.ResourceLocation -> qs:
+net.minecraft.server.packs.resources.ResourceManager -> xe:
+com.mojang.blaze3d.platform.NativeImage -> cty:
+net.minecraft.client.renderer.texture.TextureAtlas -> dui:
+    net.minecraft.resources.ResourceLocation LOCATION_BLOCKS -> f
+    java.util.List animatedTextures -> k
+    java.lang.String path -> n
+    void cycleAnimationFrames() -> a
+    void clearTextureData() -> g
+    void reload(net.minecraft.client.renderer.texture.TextureAtlas$Preparations) -> a
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite(net.minecraft.resources.ResourceLocation) -> a
+net.minecraft.client.renderer.texture.TextureAtlas$Preparations -> dui$a:
+net.minecraft.client.renderer.texture.TextureAtlasSprite -> duj:
+    int frame -> i
+    int subFrame -> j
+    com.mojang.blaze3d.platform.NativeImage[] mainImage -> c
+    com.mojang.blaze3d.platform.NativeImage[] activeFrame -> f
+    void cycleFrames() -> n
+    void upload(int) -> d
+    void upload(int,int,com.mojang.blaze3d.platform.NativeImage[]) -> a
+    void uploadInterpolatedFrame() -> a
+    float getU0() -> i
+    float getU1() -> j
+    float getV0() -> k
+    float getV1() -> l
+    float getU(double) -> a
+    float getV(double) -> b
+    float getUOffset(float) -> a
+    float getVOffset(float) -> b
+net.minecraft.client.renderer.texture.AbstractTexture -> dty:
+    int getId() -> c
+net.minecraft.client.renderer.texture.TextureObject -> dul:
+net.minecraft.client.renderer.texture.TickableTextureObject -> dun:
+net.minecraft.client.renderer.texture.TextureManager -> duk:
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TextureObject) -> a
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TickableTextureObject) -> a
+net.minecraft.client.renderer.block.model.BakedQuad -> dlh:
+    net.minecraft.client.renderer.texture.TextureAtlasSprite sprite -> d
+    int[] getVertices() -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite() -> a
+net.minecraft.client.renderer.chunk.ChunkCompileTask -> dnb:
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> d
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+net.minecraft.client.renderer.chunk.ChunkRenderDispatcher -> dnc:
+    com.google.common.util.concurrent.ListenableFuture uploadChunkLayer(net.minecraft.world.level.BlockLayer,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.RenderChunk,net.minecraft.client.renderer.chunk.CompiledChunk,double) -> a
+    void uploadChunkLayer(com.mojang.blaze3d.vertex.BufferBuilder,com.mojang.blaze3d.vertex.VertexBuffer) -> a
+net.minecraft.client.renderer.LevelRenderer -> dko:
+net.minecraft.client.renderer.ChunkBufferBuilderPack -> dkd:
+com.mojang.math.Matrix4f -> cut:
 
 # Minecraft 1.14.3
 [af100b34ec7ef2b8b9cf7775b544d21d690dddec]
 com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
     void translatef(float,float,float) -> translatef
     void drawArrays(int,int,int) -> drawArrays
+    void bindTexture(int) -> bindTexture
 com.mojang.blaze3d.vertex.BufferBuilder -> cup:
     void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
     void end() -> e
@@ -221,11 +391,16 @@ net.minecraft.client.renderer.ChunkRenderList -> dki:
     void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
     void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.VboRenderList -> dlb:
+    void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.chunk.CompiledChunk -> dni:
 net.minecraft.client.renderer.chunk.RenderChunk -> dnk:
     com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
     void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
     net.minecraft.core.BlockPos getOrigin() -> k
+    void compile(float,float,float,net.minecraft.client.renderer.chunk.ChunkCompileTask) -> b
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> h
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    void reset() -> i
 net.minecraft.core.BlockPos -> ev:
 net.minecraft.world.level.BlockLayer -> bgx:
     net.minecraft.world.level.BlockLayer SOLID -> a
@@ -247,6 +422,55 @@ net.minecraft.world.phys.Vec3 -> csb:
     double x -> b
     double y -> c
     double z -> d
+net.minecraft.resources.ResourceLocation -> qt:
+net.minecraft.server.packs.resources.ResourceManager -> xg:
+com.mojang.blaze3d.platform.NativeImage -> cuc:
+net.minecraft.client.renderer.texture.TextureAtlas -> dum:
+    net.minecraft.resources.ResourceLocation LOCATION_BLOCKS -> f
+    java.util.List animatedTextures -> k
+    java.lang.String path -> n
+    void cycleAnimationFrames() -> a
+    void clearTextureData() -> g
+    void reload(net.minecraft.client.renderer.texture.TextureAtlas$Preparations) -> a
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite(net.minecraft.resources.ResourceLocation) -> a
+net.minecraft.client.renderer.texture.TextureAtlas$Preparations -> dum$a:
+net.minecraft.client.renderer.texture.TextureAtlasSprite -> dun:
+    int frame -> i
+    int subFrame -> j
+    com.mojang.blaze3d.platform.NativeImage[] mainImage -> c
+    com.mojang.blaze3d.platform.NativeImage[] activeFrame -> f
+    void cycleFrames() -> n
+    void upload(int) -> d
+    void upload(int,int,com.mojang.blaze3d.platform.NativeImage[]) -> a
+    void uploadInterpolatedFrame() -> a
+    float getU0() -> i
+    float getU1() -> j
+    float getV0() -> k
+    float getV1() -> l
+    float getU(double) -> a
+    float getV(double) -> b
+    float getUOffset(float) -> a
+    float getVOffset(float) -> b
+net.minecraft.client.renderer.texture.AbstractTexture -> duc:
+    int getId() -> c
+net.minecraft.client.renderer.texture.TextureObject -> dup:
+net.minecraft.client.renderer.texture.TickableTextureObject -> dur:
+net.minecraft.client.renderer.texture.TextureManager -> duo:
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TextureObject) -> a
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TickableTextureObject) -> a
+net.minecraft.client.renderer.block.model.BakedQuad -> dll:
+    net.minecraft.client.renderer.texture.TextureAtlasSprite sprite -> d
+    int[] getVertices() -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite() -> a
+net.minecraft.client.renderer.chunk.ChunkCompileTask -> dnf:
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> d
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+net.minecraft.client.renderer.chunk.ChunkRenderDispatcher -> dng:
+    com.google.common.util.concurrent.ListenableFuture uploadChunkLayer(net.minecraft.world.level.BlockLayer,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.RenderChunk,net.minecraft.client.renderer.chunk.CompiledChunk,double) -> a
+    void uploadChunkLayer(com.mojang.blaze3d.vertex.BufferBuilder,com.mojang.blaze3d.vertex.VertexBuffer) -> a
+net.minecraft.client.renderer.LevelRenderer -> dks:
+net.minecraft.client.renderer.ChunkBufferBuilderPack -> dkh:
+com.mojang.math.Matrix4f -> cux:
 
 # Minecraft 1.7.10
 [e80d9b3bf5085002218d4be59e668bac718abbc6]
@@ -1942,6 +2166,7 @@ com.mojang.blaze3d.platform.GLX -> dhh:
 com.mojang.blaze3d.platform.GlStateManager -> ctp:
     void translatef(float,float,float) -> c
     void drawArrays(int,int,int) -> g
+    void bindTexture(int) -> i
 com.mojang.blaze3d.vertex.BufferBuilder -> ctf:
     void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
     void end() -> e
@@ -1988,11 +2213,16 @@ net.minecraft.client.renderer.ChunkRenderList -> cti:
     void render(net.minecraft.world.level.BlockLayer) -> a
     void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
 net.minecraft.client.renderer.VboRenderList -> cuc:
+    void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.chunk.CompiledChunk -> cwg:
 net.minecraft.client.renderer.chunk.RenderChunk -> cwj:
     void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
     com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
     net.minecraft.core.BlockPos getOrigin() -> k
+    void compile(float,float,float,net.minecraft.client.renderer.chunk.ChunkCompileTask) -> b
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> h
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    void reset() -> i
 net.minecraft.core.BlockPos -> ej:
 net.minecraft.core.Vec3i -> ff:
     int getX() -> o
@@ -2004,6 +2234,54 @@ net.minecraft.world.phys.Vec3 -> cdt:
     double x -> b
     double y -> c
     double z -> d
+net.minecraft.resources.ResourceLocation -> pc:
+net.minecraft.server.packs.resources.ResourceManager -> ve:
+com.mojang.blaze3d.platform.NativeImage -> dcw:
+net.minecraft.client.renderer.texture.TextureAtlas -> ddb:
+    net.minecraft.resources.ResourceLocation LOCATION_BLOCKS -> f
+    java.util.List animatedTextures -> h
+    java.lang.String path -> k
+    void cycleAnimationFrames() -> a
+    void clearTextureData() -> g
+    void reload(net.minecraft.server.packs.resources.ResourceManager) -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite(net.minecraft.resources.ResourceLocation) -> a
+net.minecraft.client.renderer.texture.TextureAtlasSprite -> ddc:
+    int frame -> j
+    int subFrame -> k
+    com.mojang.blaze3d.platform.NativeImage[] mainImage -> c
+    com.mojang.blaze3d.platform.NativeImage[] activeFrame -> f
+    void cycleFrames() -> n
+    void upload(int) -> d
+    void upload(int,int,com.mojang.blaze3d.platform.NativeImage[]) -> a
+    void uploadInterpolatedFrame() -> a
+    float getU0() -> i
+    float getU1() -> j
+    float getV0() -> k
+    float getV1() -> l
+    float getU(double) -> a
+    float getV(double) -> b
+    float getUOffset(float) -> a
+    float getVOffset(float) -> b
+net.minecraft.client.renderer.texture.AbstractTexture -> dcq:
+    int getId() -> c
+net.minecraft.client.renderer.texture.TextureObject -> dde:
+net.minecraft.client.renderer.texture.TickableTextureObject -> ddh:
+net.minecraft.client.renderer.texture.TextureManager -> ddd:
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TextureObject) -> a
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TickableTextureObject) -> a
+net.minecraft.client.renderer.block.model.BakedQuad -> cum:
+    net.minecraft.client.renderer.texture.TextureAtlasSprite sprite -> d
+    int[] getVertices() -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite() -> a
+net.minecraft.client.renderer.chunk.ChunkCompileTask -> cwd:
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> c
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+net.minecraft.client.renderer.RenderList -> ctw:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+net.minecraft.client.renderer.chunk.ChunkRenderDispatcher -> cwe:
+    com.google.common.util.concurrent.ListenableFuture uploadChunkLayer(net.minecraft.world.level.BlockLayer,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.RenderChunk,net.minecraft.client.renderer.chunk.CompiledChunk,double) -> a
+    void uploadChunkLayer(com.mojang.blaze3d.vertex.BufferBuilder,com.mojang.blaze3d.vertex.VertexBuffer) -> a
+net.minecraft.client.renderer.LevelRenderer -> ctt:
 
 # Minecraft 1.13.1
 [8de235e5ec3a7fce168056ea395d21cbdec18d7c]
@@ -2012,6 +2290,7 @@ com.mojang.blaze3d.platform.GLX -> dhp:
 com.mojang.blaze3d.platform.GlStateManager -> ctz:
     void translatef(float,float,float) -> c
     void drawArrays(int,int,int) -> g
+    void bindTexture(int) -> i
 com.mojang.blaze3d.vertex.BufferBuilder -> ctp:
     void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
     void end() -> e
@@ -2058,11 +2337,16 @@ net.minecraft.client.renderer.ChunkRenderList -> cts:
     void render(net.minecraft.world.level.BlockLayer) -> a
     void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
 net.minecraft.client.renderer.VboRenderList -> cum:
+    void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.chunk.CompiledChunk -> cwq:
 net.minecraft.client.renderer.chunk.RenderChunk -> cws:
     void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
     com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
     net.minecraft.core.BlockPos getOrigin() -> k
+    void compile(float,float,float,net.minecraft.client.renderer.chunk.ChunkCompileTask) -> b
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> h
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    void reset() -> i
 net.minecraft.core.BlockPos -> el:
 net.minecraft.core.Vec3i -> ff:
     int getX() -> o
@@ -2074,6 +2358,54 @@ net.minecraft.world.phys.Vec3 -> ced:
     double x -> b
     double y -> c
     double z -> d
+net.minecraft.resources.ResourceLocation -> pc:
+net.minecraft.server.packs.resources.ResourceManager -> vf:
+com.mojang.blaze3d.platform.NativeImage -> ddf:
+net.minecraft.client.renderer.texture.TextureAtlas -> ddk:
+    net.minecraft.resources.ResourceLocation LOCATION_BLOCKS -> f
+    java.util.List animatedTextures -> h
+    java.lang.String path -> k
+    void cycleAnimationFrames() -> a
+    void clearTextureData() -> g
+    void reload(net.minecraft.server.packs.resources.ResourceManager) -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite(net.minecraft.resources.ResourceLocation) -> a
+net.minecraft.client.renderer.texture.TextureAtlasSprite -> ddl:
+    int frame -> j
+    int subFrame -> k
+    com.mojang.blaze3d.platform.NativeImage[] mainImage -> c
+    com.mojang.blaze3d.platform.NativeImage[] activeFrame -> f
+    void cycleFrames() -> n
+    void upload(int) -> d
+    void upload(int,int,com.mojang.blaze3d.platform.NativeImage[]) -> a
+    void uploadInterpolatedFrame() -> a
+    float getU0() -> i
+    float getU1() -> j
+    float getV0() -> k
+    float getV1() -> l
+    float getU(double) -> a
+    float getV(double) -> b
+    float getUOffset(float) -> a
+    float getVOffset(float) -> b
+net.minecraft.client.renderer.texture.AbstractTexture -> dcz:
+    int getId() -> c
+net.minecraft.client.renderer.texture.TextureObject -> ddn:
+net.minecraft.client.renderer.texture.TickableTextureObject -> ddq:
+net.minecraft.client.renderer.texture.TextureManager -> ddm:
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TextureObject) -> a
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TickableTextureObject) -> a
+net.minecraft.client.renderer.block.model.BakedQuad -> cuw:
+    net.minecraft.client.renderer.texture.TextureAtlasSprite sprite -> d
+    int[] getVertices() -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite() -> a
+net.minecraft.client.renderer.chunk.ChunkCompileTask -> cwn:
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> c
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+net.minecraft.client.renderer.RenderList -> cug:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+net.minecraft.client.renderer.chunk.ChunkRenderDispatcher -> cwo:
+    com.google.common.util.concurrent.ListenableFuture uploadChunkLayer(net.minecraft.world.level.BlockLayer,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.RenderChunk,net.minecraft.client.renderer.chunk.CompiledChunk,double) -> a
+    void uploadChunkLayer(com.mojang.blaze3d.vertex.BufferBuilder,com.mojang.blaze3d.vertex.VertexBuffer) -> a
+net.minecraft.client.renderer.LevelRenderer -> cud:
 
 # Minecraft 1.13.2
 [30bfe37a8db404db11c7edf02cb5165817afb4d9]
@@ -2082,6 +2414,7 @@ com.mojang.blaze3d.platform.GLX -> dhq:
 com.mojang.blaze3d.platform.GlStateManager -> cua:
     void translatef(float,float,float) -> c
     void drawArrays(int,int,int) -> g
+    void bindTexture(int) -> i
 com.mojang.blaze3d.vertex.BufferBuilder -> ctq:
     void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
     void end() -> e
@@ -2128,11 +2461,16 @@ net.minecraft.client.renderer.ChunkRenderList -> ctt:
     void render(net.minecraft.world.level.BlockLayer) -> a
     void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
 net.minecraft.client.renderer.VboRenderList -> cun:
+    void render(net.minecraft.world.level.BlockLayer) -> a
 net.minecraft.client.renderer.chunk.CompiledChunk -> cwr:
 net.minecraft.client.renderer.chunk.RenderChunk -> cwt:
     void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
     com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
     net.minecraft.core.BlockPos getOrigin() -> k
+    void compile(float,float,float,net.minecraft.client.renderer.chunk.ChunkCompileTask) -> b
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> h
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    void reset() -> i
 net.minecraft.core.BlockPos -> el:
 net.minecraft.core.Vec3i -> ff:
     int getX() -> o
@@ -2144,3 +2482,51 @@ net.minecraft.world.phys.Vec3 -> cee:
     double x -> b
     double y -> c
     double z -> d
+net.minecraft.resources.ResourceLocation -> pc:
+net.minecraft.server.packs.resources.ResourceManager -> vf:
+com.mojang.blaze3d.platform.NativeImage -> ddg:
+net.minecraft.client.renderer.texture.TextureAtlas -> ddl:
+    net.minecraft.resources.ResourceLocation LOCATION_BLOCKS -> f
+    java.util.List animatedTextures -> h
+    java.lang.String path -> k
+    void cycleAnimationFrames() -> a
+    void clearTextureData() -> g
+    void reload(net.minecraft.server.packs.resources.ResourceManager) -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite(net.minecraft.resources.ResourceLocation) -> a
+net.minecraft.client.renderer.texture.TextureAtlasSprite -> ddm:
+    int frame -> j
+    int subFrame -> k
+    com.mojang.blaze3d.platform.NativeImage[] mainImage -> c
+    com.mojang.blaze3d.platform.NativeImage[] activeFrame -> f
+    void cycleFrames() -> n
+    void upload(int) -> d
+    void upload(int,int,com.mojang.blaze3d.platform.NativeImage[]) -> a
+    void uploadInterpolatedFrame() -> a
+    float getU0() -> i
+    float getU1() -> j
+    float getV0() -> k
+    float getV1() -> l
+    float getU(double) -> a
+    float getV(double) -> b
+    float getUOffset(float) -> a
+    float getVOffset(float) -> b
+net.minecraft.client.renderer.texture.AbstractTexture -> dda:
+    int getId() -> c
+net.minecraft.client.renderer.texture.TextureObject -> ddo:
+net.minecraft.client.renderer.texture.TickableTextureObject -> ddr:
+net.minecraft.client.renderer.texture.TextureManager -> ddn:
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TextureObject) -> a
+    boolean register(net.minecraft.resources.ResourceLocation,net.minecraft.client.renderer.texture.TickableTextureObject) -> a
+net.minecraft.client.renderer.block.model.BakedQuad -> cux:
+    net.minecraft.client.renderer.texture.TextureAtlasSprite sprite -> d
+    int[] getVertices() -> b
+    net.minecraft.client.renderer.texture.TextureAtlasSprite getSprite() -> a
+net.minecraft.client.renderer.chunk.ChunkCompileTask -> cwo:
+    net.minecraft.client.renderer.chunk.CompiledChunk getCompiledChunk() -> c
+    void setCompiledChunk(net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+net.minecraft.client.renderer.RenderList -> cuh:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+net.minecraft.client.renderer.chunk.ChunkRenderDispatcher -> cwp:
+    com.google.common.util.concurrent.ListenableFuture uploadChunkLayer(net.minecraft.world.level.BlockLayer,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.RenderChunk,net.minecraft.client.renderer.chunk.CompiledChunk,double) -> a
+    void uploadChunkLayer(com.mojang.blaze3d.vertex.BufferBuilder,com.mojang.blaze3d.vertex.VertexBuffer) -> a
+net.minecraft.client.renderer.LevelRenderer -> cue:

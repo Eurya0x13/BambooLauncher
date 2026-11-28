@@ -62,11 +62,12 @@ mod desktop {
         client: &Path,
         mappings: Option<&Path>,
         loader: &str,
-        legacy_sha1: Option<&str>,
+        legacy: bool,
+        client_sha1: &str,
     ) -> Result<Vec<String>> {
         let assets = ASSETS.context("Minecraft agent was not bundled")?;
         let directory = directory.join("bamboo-minecraft");
-        let (file_name, payload) = if legacy_sha1.is_some() {
+        let (file_name, payload) = if legacy {
             (
                 "bamboo-legacy-renderer.jar",
                 assets
@@ -85,16 +86,14 @@ mod desktop {
         fs::create_dir(&directory)?;
         fs::write(&path, payload)?;
         let mut jvm = Vec::new();
-        if legacy_sha1.is_none() && matches!(loader, "forge" | "neoforge") {
+        if !legacy && matches!(loader, "forge" | "neoforge") {
             let bridge = directory.join("bamboo-neoforge-bootstrap.jar");
             fs::write(&bridge, assets.bridge)?;
             jvm.push(format!("-Xbootclasspath/a:{}", path_text(&bridge)?));
         }
         jvm.push(format!("-javaagent:{agent_path}={}", path_text(client)?));
         jvm.push(format!("-Dbamboo.minecraft.loader={loader}"));
-        if let Some(sha1) = legacy_sha1 {
-            jvm.push(format!("-Dbamboo.minecraft.clientSha1={sha1}"));
-        }
+        jvm.push(format!("-Dbamboo.minecraft.clientSha1={client_sha1}"));
         if let Some(path) = mappings {
             jvm.push(format!(
                 "-Dbamboo.minecraft.clientMappings={}",
