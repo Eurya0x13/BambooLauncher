@@ -43,4 +43,25 @@ public final class ParticleQuadScratch {
         }
         return positioned;
     }
+
+    @SuppressWarnings("strictfp")
+    public strictfp float[] billboard(float x, float y, float z, float rightX, float rightZ, float size) {
+        float px = x * size, nx = -x * size;
+        float py = y * size, ny = -y * size;
+        float pz = z * size, nz = -z * size;
+        float rx = rightX * size, rz = rightZ * size;
+        positioned[0] = nx - rx;
+        positioned[1] = ny;
+        positioned[2] = nz - rz;
+        positioned[3] = nx + rx;
+        positioned[4] = py;
+        positioned[5] = nz + rz;
+        positioned[6] = px + rx;
+        positioned[7] = py;
+        positioned[8] = pz + rz;
+        positioned[9] = px - rx;
+        positioned[10] = ny;
+        positioned[11] = pz - rz;
+        return positioned;
+    }
 }

@@ -57,7 +57,7 @@ final class LegacyParticleQuadPatch {
                 }
             }
         }
-        return false;
+        return BillboardParticlePatch.apply(names, particle);
     }
 
     private boolean install(MethodNode method, List<AbstractInsnNode> code, int start) {

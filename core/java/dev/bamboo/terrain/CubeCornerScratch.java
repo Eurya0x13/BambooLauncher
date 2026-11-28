@@ -9,6 +9,7 @@ public final class CubeCornerScratch {
     public int valid;
     public boolean packedCornersInitialized;
     private boolean inUse;
+    private double[] scaled;
 
     private CubeCornerScratch() {}
 
@@ -26,5 +27,10 @@ public final class CubeCornerScratch {
 
     public static void reset(CubeCornerScratch scratch) {
         if (scratch != null) scratch.valid = 0;
+    }
+
+    public double[] scaledPositions() {
+        if (scaled == null) scaled = new double[8 * 3];
+        return scaled;
     }
 }

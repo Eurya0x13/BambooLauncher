@@ -1,6 +1,7 @@
 package dev.bamboo.terrain;
 
 import static org.lwjgl.glfw.GLFW.*;
+import static org.lwjgl.opengl.GL11.GL_QUADS;
 import static org.lwjgl.opengl.GL33C.*;
 
 import java.nio.ByteBuffer;
@@ -38,7 +39,7 @@ public final class TerrainFacingPixelsTest {
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
         long window = glfwCreateWindow(WIDTH, WIDTH, "Terrain pixel fixture", 0, 0);
         if (window == 0) {
             glfwTerminate();
@@ -194,6 +195,7 @@ public final class TerrainFacingPixelsTest {
         int forward = glGetUniformLocation(program, "forward");
         int right = glGetUniformLocation(program, "right");
         int up = glGetUniformLocation(program, "up");
+        boolean reducedArrayDraw = false;
         for (float[] camera : new float[][] {
                 {-6, 22, -4}, {24, 23, -5}, {22, 23, 22}, {-6, 22, 25},
                 {7, -7, 22}, {8, 27, 9}, {8, 8, 8}, {-3, 10, -3},
@@ -206,30 +208,46 @@ public final class TerrainFacingPixelsTest {
             uniform(right, side);
             uniform(up, vertical);
             byte[] baseline = readback(original, List.of(new Draw(quads * 6, 1, 0, 0, 0)));
+            int hidden = TerrainFaceCulling.hiddenFaces(camera[0], camera[1], camera[2], 0, 0, 0);
             for (boolean indirect : new boolean[] {false, true}) {
                 var ranges = new ArrayList<Draw>();
-                int hidden = TerrainFaceCulling.hiddenFaces(camera[0], camera[1], camera[2], 0, 0, 0);
                 TerrainFaceCulling.append(ranges, quads * 6, 1, 0, 0, 0, bounds, hidden, indirect, DRAW);
                 if (!indirect && ranges.size() != 1) throw new AssertionError("Direct path split a draw");
                 if (!java.util.Arrays.equals(baseline, readback(grouped, ranges))) {
                     throw new AssertionError("Different pixels or depth at " + java.util.Arrays.toString(camera));
                 }
             }
+            long range = TerrainFaceCulling.visibleVertices(GL_QUADS, 0, quads * 4, bounds, hidden);
+            int first = (int) (range >>> 32);
+            int count = (int) range;
+            byte[] arrayBaseline = readback(original, () -> glDrawArrays(GL_QUADS, 0, quads * 4));
+            byte[] arrayCulled = readback(grouped, () -> glDrawArrays(GL_QUADS, first, count));
+            if (!java.util.Arrays.equals(arrayBaseline, arrayCulled)) {
+                throw new AssertionError("Array draw changed color or depth at " + java.util.Arrays.toString(camera));
+            }
+            reducedArrayDraw |= first > 0 && count < quads * 4;
         }
+        if (!reducedArrayDraw) throw new AssertionError("No array draw used a reduced range with a nonzero offset");
         glDeleteBuffers(vertexBuffer);
         glDeleteBuffers(indices);
         glDeleteVertexArrays(vao);
         glDeleteProgram(program);
-        System.out.println("Opaque face grouping preserved RGBA and depth for both draw paths");
+        System.out.println("Opaque face grouping preserved RGBA and depth for indexed and array draws");
     }
 
     private static byte[] readback(ByteBuffer vertices, List<Draw> draws) {
+        return readback(vertices, () -> {
+            for (Draw draw : draws) {
+                glDrawElementsBaseVertex(GL_TRIANGLES, draw.indices, GL_UNSIGNED_INT,
+                        Integer.BYTES * (long) draw.firstIndex, draw.baseVertex);
+            }
+        });
+    }
+
+    private static byte[] readback(ByteBuffer vertices, Runnable draws) {
         glBufferData(GL_ARRAY_BUFFER, vertices, GL_STATIC_DRAW);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        for (Draw draw : draws) {
-            glDrawElementsBaseVertex(GL_TRIANGLES, draw.indices, GL_UNSIGNED_INT,
-                    Integer.BYTES * (long) draw.firstIndex, draw.baseVertex);
-        }
+        draws.run();
         ByteBuffer bytes = MemoryUtil.memAlloc(WIDTH * WIDTH * 8);
         try {
             glReadPixels(0, 0, WIDTH, WIDTH, GL_RGBA, GL_UNSIGNED_BYTE, bytes);

@@ -142,6 +142,8 @@ def build(cache, output, bootstrap, android):
             legacy_renderer = [bamboo / "terrain" / f"{name}.java" for name in (
                 "LegacyRendererAgent", "AtlasMappings", "LegacyCubeCornerPatch", "CubeCornerHooks",
                 "CubeCornerScratch", "LegacyParticleQuadPatch", "ParticleQuadScratch",
+                "ArrayTerrainFacingPatch", "ChunkLayerFinish", "TerrainFaceCulling", "BillboardParticlePatch",
+                "DisplayListCubePatch",
             )]
             jdk("javac", "--release", 8, "-cp", legacy_path, "-d", legacy,
                 *atlas_sources, *sorted((bamboo / "legacy").glob("*.java")), *legacy_renderer)

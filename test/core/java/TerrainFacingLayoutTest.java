@@ -31,7 +31,7 @@ public final class TerrainFacingLayoutTest {
                 };
                 var names = new AtlasMappings(args[i + 1].equals("-") ? null : Path.of(args[i + 1]));
                 var patches = new HashMap<String, AtlasPatch.Replacement>();
-                if (expected) patches.putAll(AtlasPatch.prepare(names, classes));
+                if (expected && !usesArrayDraws(names, classes)) patches.putAll(AtlasPatch.prepare(names, classes));
                 var previous = new HashMap<>(patches);
                 if (TerrainFacingPatch.apply(names, classes, patches) != expected) {
                     throw new AssertionError("Unexpected terrain layout for " + client);
@@ -70,6 +70,14 @@ public final class TerrainFacingLayoutTest {
         }
     }
 
+    private static boolean usesArrayDraws(AtlasMappings names, AtlasPatch.Classes classes) throws Exception {
+        byte[] bytes = classes.read(names.type(ChunkLayerFinish.BUILDER + "$DrawState"));
+        if (bytes == null) return false;
+        var type = new ClassNode();
+        new ClassReader(bytes).accept(type, ClassReader.SKIP_CODE);
+        return ChunkLayerFinish.method(names, type, "mode", "()I") != null;
+    }
+
     private static void verifyQueuedRanges() {
         int vertexSize = 16;
         int quadSize = 4 * vertexSize;
@@ -98,6 +106,13 @@ public final class TerrainFacingLayoutTest {
         if (!Arrays.equals(secondRanges, new int[] {0, 0, 6, 6, 6, 6, 6}) || bytes.position() != 4 || bytes.limit() != end
                 || TerrainFaceCulling.groupQueued(bytes, second + 1, end + 1, vertexSize, 4, 6) != null) {
             throw new AssertionError("Queued mesh offsets or buffer state changed");
+        }
+        long range = TerrainFaceCulling.visibleVertices(7, 0, 8, ranges, 1);
+        if (range != (4L << 32 | 4)
+                || TerrainFaceCulling.visibleVertices(4, 0, 8, ranges, 1) != 8
+                || TerrainFaceCulling.visibleVertices(7, 4, 8, ranges, 1) != (4L << 32 | 8)
+                || TerrainFaceCulling.visibleVertices(7, 0, 7, ranges, 1) != 7) {
+            throw new AssertionError("The array draw must use vertex offsets and preserve other primitives");
         }
     }
 

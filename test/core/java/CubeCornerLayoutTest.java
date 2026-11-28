@@ -32,11 +32,19 @@ public final class CubeCornerLayoutTest {
         String vertex = names.type(MODEL + "$Vertex");
         Map<String, AtlasPatch.Replacement> patches = new HashMap<>();
         check(CubeCornerPatch.apply(names, classes, patches), path + " did not match");
-        ClassNode original = new ClassNode();
-        new ClassReader(classes.read(cube)).accept(original, 0);
-        boolean legacy = original.nestHostClass == null;
-        check(patches.size() == (legacy ? 3 : 2) && patches.containsKey(cube) && patches.containsKey(vertex)
-                && patches.containsKey(names.type(MODEL)) == legacy, "unexpected targets");
+        byte[] cubeBytes = classes.read(cube);
+        if (cubeBytes == null) {
+            cube = names.type(DisplayListCubePatch.CUBE);
+            vertex = names.type(DisplayListCubePatch.VERTEX);
+            check(patches.size() == 3 && patches.containsKey(cube) && patches.containsKey(vertex)
+                    && patches.containsKey(names.type(DisplayListCubePatch.FACE)), "unexpected display-list targets");
+        } else {
+            ClassNode original = new ClassNode();
+            new ClassReader(cubeBytes).accept(original, 0);
+            boolean legacy = original.nestHostClass == null;
+            check(patches.size() == (legacy ? 3 : 2) && patches.containsKey(cube) && patches.containsKey(vertex)
+                    && patches.containsKey(names.type(MODEL)) == legacy, "unexpected targets");
+        }
         check(!CubeCornerPatch.apply(names, classes, patches), "matching classes were patched twice");
         for (var patch : patches.values()) {
             var node = new ClassNode();
@@ -46,7 +54,8 @@ public final class CubeCornerLayoutTest {
             }
         }
         Map<String, AtlasPatch.Replacement> incomplete = new HashMap<>();
-        check(!CubeCornerPatch.apply(names, owner -> owner.equals(vertex) ? null : classes.read(owner), incomplete)
+        String missingVertex = vertex;
+        check(!CubeCornerPatch.apply(names, owner -> owner.equals(missingVertex) ? null : classes.read(owner), incomplete)
                 && incomplete.isEmpty(), "published half of the patch");
         System.out.println(path.getFileName() + ": verified " + cube + " and " + vertex);
     }

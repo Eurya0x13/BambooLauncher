@@ -14,6 +14,7 @@ public final class TerrainFaceCulling {
     private static final int SECTION_SIZE = 16;
     private static final int CAMERA_PADDING = 3;
     private static final int DIRECTIONS = 6;
+    private static final int GL_QUADS = 0x0007;
     private static final int MAX_RETAINED_BYTES = 512 * 1024;
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
@@ -42,6 +43,11 @@ public final class TerrainFaceCulling {
 
     public static int[] groupQueued(ByteBuffer input, int start, int end, int stride, int vertexCount, int indexCount) {
         return group(input, start, end, stride, 0, vertexCount, indexCount);
+    }
+
+    public static int[] groupQueuedQuads(ByteBuffer input, int start, int end, int stride, int vertexCount) {
+        if (vertexCount <= 0 || vertexCount / 4 > Integer.MAX_VALUE / 6) return null;
+        return groupQueued(input, start, end, stride, vertexCount, vertexCount / 4 * 6);
     }
 
     private static int[] group(ByteBuffer input, int start, int end, int stride, int positionOffset,
@@ -84,13 +90,15 @@ public final class TerrainFaceCulling {
         }
         if (!sorted) {
             byte[] storage = scratch.vertexStorage(size);
+            vertices.position(start);
             for (int quad = 0; quad < quads; quad++) {
                 int direction = directions[quad];
                 int offset = offsets[direction];
-                vertices.get(start + quad * quadSize, storage, offset, quadSize);
+                vertices.get(storage, offset, quadSize);
                 offsets[direction] += quadSize;
             }
-            vertices.put(start, storage, 0, size);
+            vertices.position(start);
+            vertices.put(storage, 0, size);
         }
         return boundaries;
     }
@@ -125,12 +133,15 @@ public final class TerrainFaceCulling {
     }
 
     private static int axis(int edge) {
-        return switch (edge) {
-            case 1, -1 -> 0;
-            case 32, -32 -> 1;
-            case 1024, -1024 -> 2;
-            default -> -1;
-        };
+        switch (edge) {
+            case 1:
+            case -1: return 0;
+            case 32:
+            case -32: return 1;
+            case 1024:
+            case -1024: return 2;
+            default: return -1;
+        }
     }
 
     public static int hiddenFaces(double x, double y, double z, int sectionX, int sectionY, int sectionZ) {
@@ -161,6 +172,15 @@ public final class TerrainFaceCulling {
         }
         if (start >= end) return packRange(firstIndex, keepCommand ? 6 : 0);
         return packRange(start, end - start);
+    }
+
+    public static long visibleVertices(int mode, int first, int count, int[] boundaries, int hidden) {
+        if (mode != GL_QUADS || first != 0 || boundaries == null || hidden == 0
+                || count < 0 || count % 4 != 0 || count / 4 > Integer.MAX_VALUE / 6) {
+            return packRange(first, count);
+        }
+        long range = visibleRange(boundaries, 0, count / 4 * 6, hidden, false);
+        return packRange((int) (range >>> 32) / 6 * 4, (int) range / 6 * 4);
     }
 
     private static long packRange(int firstIndex, int count) {

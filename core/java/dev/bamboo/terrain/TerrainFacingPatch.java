@@ -68,7 +68,6 @@ final class TerrainFacingPatch {
     private static final String FACTORY = "L" + RUNTIME + "$DrawFactory;";
     private static final String BOUNDS = "bamboo$faceBoundaries";
     private static final String BUILD = "bamboo$groupOpaqueFaces";
-    private static final String FINISH_LAYER = "bamboo$finishTerrainLayer";
     private static final String APPEND = "bamboo$appendOpaqueRanges";
     private static final String MASK = "bamboo$hiddenTerrainFaces";
     private static final String RANGE = "bamboo$opaqueRange";
@@ -77,9 +76,6 @@ final class TerrainFacingPatch {
     private static final String INDEXED_CTOR = "(IIIII)V";
     private static final String BYTE_BUFFER = "Ljava/nio/ByteBuffer;";
     private static final String PAIR = "com/mojang/datafixers/util/Pair";
-    private static final String STREAM = "Ljava/util/stream/Stream;";
-    private static final String CONSUMER = "Ljava/util/function/Consumer;";
-    private static final String FUNCTION = "Ljava/util/function/Function;";
     private static final String COLLECT = "(ZLjava/util/List;Ljava/util/Map;)I";
     private static final Handle LAMBDA = new Handle(H_INVOKESTATIC, "java/lang/invoke/LambdaMetafactory", "metafactory",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;"
@@ -125,7 +121,16 @@ final class TerrainFacingPatch {
 
     static boolean apply(AtlasMappings names, AtlasPatch.Classes classes, Map<String, AtlasPatch.Replacement> patches)
             throws IOException {
-        return new TerrainFacingPatch(names, classes, patches).install();
+        if (new TerrainFacingPatch(names, classes, patches).install()) return true;
+        var arrays = ArrayTerrainFacingPatch.prepare(names, name -> patches.containsKey(name) ? null : classes.read(name));
+        var replacements = new HashMap<String, AtlasPatch.Replacement>();
+        for (var entry : arrays.entrySet()) {
+            byte[] original = classes.read(entry.getKey());
+            if (original == null) return false;
+            replacements.put(entry.getKey(), new AtlasPatch.Replacement(original, entry.getValue()));
+        }
+        patches.putAll(replacements);
+        return !replacements.isEmpty();
     }
 
     private boolean install() throws IOException {
@@ -612,56 +617,15 @@ final class TerrainFacingPatch {
     }
 
     private boolean patchQueuedBuild() throws IOException {
-        ClassNode compiler = input(sectionBuild.compiler).node;
-        MethodNode compile = method(compiler, "compile",
-                "(FFF" + ref(sectionBuild.results) + ref(BUILDER_PACK) + ")Ljava/util/Set;", false);
         ClassNode builder = input(BUILDER).node;
-        MethodNode end = method(builder, "end", "()V", false);
+        MethodNode end = method(builder, sectionBuild.finish, "()V", false);
         MethodNode pop = method(builder, "popNextBuffer", "()L" + PAIR + ";", false);
-        if (compile == null || end == null || pop == null || !queuesDrawState(end, pop)) return false;
-
-        String builderAccessor = "(" + ref(RENDER_TYPE) + ")" + ref(BUILDER);
-        InvokeDynamicInsnNode lookup = null;
-        for (AbstractInsnNode node : compile.instructions) {
-            if (!methodReference(node, "apply", "(" + ref(BUILDER_PACK) + ")" + FUNCTION,
-                    BUILDER_PACK, "builder", builderAccessor)) continue;
-            if (!callsLibrary(next(node), "java/util/stream/Stream", "map", "(" + FUNCTION + ")" + STREAM)
-                    || !methodReference(next(next(node)), "accept", "()" + CONSUMER, BUILDER, "end", "()V")
-                    || !callsLibrary(next(next(next(node))), "java/util/stream/Stream", "forEach", "(" + CONSUMER + ")V")
-                    || lookup != null) return false;
-            lookup = (InvokeDynamicInsnNode) node;
-        }
-        if (lookup == null || !addBounds(sectionBuild.state)
-                || builder.methods.stream().anyMatch(m -> m.name.equals(BUILD))) return false;
-
-        // Keep the layer identity until its FIFO entry has been written. Other callers keep the original end().
-        var finish = generated(sectionBuild.compiler, FINISH_LAYER, "(" + ref(BUILDER_PACK) + ref(RENDER_TYPE) + ")V");
-        var group = queuedBuildMethod(end);
-        finish.visitVarInsn(ALOAD, 0);
-        finish.visitVarInsn(ALOAD, 1);
-        call(finish, BUILDER_PACK, "builder", builderAccessor);
-        finish.visitVarInsn(ALOAD, 1);
-        finish.visitMethodInsn(INVOKEVIRTUAL, builder.name, BUILD, group.desc, false);
-        finish.visitInsn(RETURN);
-        compiler.methods.add(finish);
-        builder.methods.add(group);
-
-        AbstractInsnNode map = next(lookup);
-        compile.instructions.remove(next(map));
-        compile.instructions.remove(map);
-        compile.instructions.set(lookup, new InvokeDynamicInsnNode("accept", "(" + ref(BUILDER_PACK) + ")" + CONSUMER,
-                LAMBDA, Type.getMethodType("(Ljava/lang/Object;)V"),
-                new Handle(H_INVOKESTATIC, compiler.name, FINISH_LAYER, finish.desc, false),
-                Type.getMethodType("(" + ref(RENDER_TYPE) + ")V")));
+        if (end == null || pop == null || !queuesDrawState(end, pop)
+                || builder.methods.stream().anyMatch(m -> m.name.equals(BUILD))
+                || !ChunkLayerFinish.install(names, input(sectionBuild.compiler).node, sectionBuild.results, sectionBuild.finish)
+                || !addBounds(sectionBuild.state)) return false;
+        builder.methods.add(queuedBuildMethod(end));
         return true;
-    }
-
-    private boolean methodReference(AbstractInsnNode node, String name, String desc, String owner, String method,
-            String methodDesc) {
-        return node instanceof InvokeDynamicInsnNode dynamic && dynamic.name.equals(name) && dynamic.desc.equals(desc)
-                && LAMBDA.equals(dynamic.bsm) && dynamic.bsmArgs.length == 3 && dynamic.bsmArgs[1] instanceof Handle handle
-                && handle.getTag() == H_INVOKEVIRTUAL && handle.getOwner().equals(names.type(owner))
-                && handle.getDesc().equals(methodDesc) && method.equals(names.member(handle.getOwner(), handle.getName(), methodDesc));
     }
 
     private boolean queuesDrawState(MethodNode end, MethodNode pop) {

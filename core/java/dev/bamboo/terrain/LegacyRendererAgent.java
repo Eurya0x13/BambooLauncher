@@ -53,11 +53,23 @@ public final class LegacyRendererAgent {
             ClassNode vertex = read(jar, names.type(modelName + "$Vertex"));
             if (model != null && cube != null && vertex != null && LegacyCubeCornerPatch.apply(names, model, cube, vertex)) {
                 for (ClassNode type : new ClassNode[] {model, cube, vertex}) result.put(type.name, write(type));
+            } else if (cube == null && vertex == null) {
+                ClassNode displayCube = read(jar, names.type(DisplayListCubePatch.CUBE));
+                ClassNode face = read(jar, names.type(DisplayListCubePatch.FACE));
+                ClassNode corner = read(jar, names.type(DisplayListCubePatch.VERTEX));
+                if (displayCube != null && face != null && corner != null
+                        && DisplayListCubePatch.apply(names, displayCube, face, corner)) {
+                    for (ClassNode type : new ClassNode[] {displayCube, face, corner}) result.put(type.name, write(type));
+                }
             }
             ClassNode particle = read(jar, names.type(LegacyParticleQuadPatch.PARTICLE));
             if (particle != null && LegacyParticleQuadPatch.apply(names, particle)) {
                 result.put(particle.name, write(particle));
             }
+            result.putAll(ArrayTerrainFacingPatch.prepare(names, name -> {
+                ZipEntry entry = jar.getEntry(name + ".class");
+                return entry == null || result.containsKey(name) ? null : AtlasAgent.read(jar.getInputStream(entry));
+            }));
         }
         return result;
     }

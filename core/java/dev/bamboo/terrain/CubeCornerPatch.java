@@ -42,6 +42,7 @@ final class CubeCornerPatch {
         String host = names.type(MODEL);
         byte[] cubeBytes = input.read(cube);
         byte[] vertexBytes = input.read(vertex);
+        if (cubeBytes == null && vertexBytes == null) return displayList(names, input, patches);
         if (cubeBytes == null || vertexBytes == null || patches.containsKey(cube) || patches.containsKey(vertex)) return false;
         var cubeClass = new ClassNode();
         var vertexClass = new ClassNode();
@@ -109,6 +110,30 @@ final class CubeCornerPatch {
         byte[] tagged = write(vertexClass);
         patches.put(cube, new AtlasPatch.Replacement(cubeBytes, compiled));
         patches.put(vertex, new AtlasPatch.Replacement(vertexBytes, tagged));
+        return true;
+    }
+
+    private static boolean displayList(AtlasMappings names, AtlasPatch.Classes input, Map<String, AtlasPatch.Replacement> patches)
+            throws IOException {
+        var originals = new ArrayList<byte[]>();
+        var types = new ArrayList<ClassNode>();
+        for (String symbol : List.of(DisplayListCubePatch.CUBE, DisplayListCubePatch.FACE, DisplayListCubePatch.VERTEX)) {
+            String owner = names.type(symbol);
+            byte[] original = input.read(owner);
+            if (original == null || patches.containsKey(owner)) return false;
+            var node = new ClassNode();
+            new ClassReader(original).accept(node, 0);
+            if (!owner.equals(node.name)) return false;
+            originals.add(original);
+            types.add(node);
+        }
+        if (!DisplayListCubePatch.apply(names, types.get(0), types.get(1), types.get(2))) return false;
+        Map<String, AtlasPatch.Replacement> replacements = new java.util.HashMap<>();
+        for (int i = 0; i < types.size(); i++) {
+            ClassNode type = types.get(i);
+            replacements.put(type.name, new AtlasPatch.Replacement(originals.get(i), write(type)));
+        }
+        patches.putAll(replacements);
         return true;
     }
 

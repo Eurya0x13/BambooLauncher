@@ -25,7 +25,7 @@ import urllib.request
 cache = Path(sys.argv[1])
 with urllib.request.urlopen("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", timeout=30) as response:
     manifest = json.load(response)
-for version_id in ("1.21.4", "1.17", "1.18.2", "1.12.2"):
+for version_id in ("1.21.4", "1.17", "1.18.2", "1.16.5", "1.15", "1.14.4", "1.12.2"):
     version = next(item for item in manifest["versions"] if item["id"] == version_id)
     with urllib.request.urlopen(version["url"], timeout=30) as response:
         metadata = response.read()
@@ -71,12 +71,18 @@ javac --release 17 -cp "$classpath" -sourcepath core/java:android/java:test/core
     test/core/java/CubeCornerLayoutTest.java test/core/java/ParticleQuadLayoutTest.java \
     test/core/java/TerrainFacingLayoutTest.java test/android/java/ModernAtlasTest.java \
     test/android/java/GpuHudTest.java
-for test in SectionTraversalTest CubeCornerLayoutTest ParticleQuadLayoutTest ModernAtlasTest; do
+for test in SectionTraversalTest ModernAtlasTest; do
     java -ea -Xverify:all -cp "$stage/classes:$classpath" "dev.bamboo.terrain.$test" \
         "$cache/1.21.4.jar" "$cache/1.21.4.txt"
 done
+for test in CubeCornerLayoutTest ParticleQuadLayoutTest; do
+    java -ea -Xverify:all -cp "$stage/classes:$classpath" "dev.bamboo.terrain.$test" \
+        "$cache/1.14.4.jar" "$cache/1.14.4.txt" "$cache/1.16.5.jar" "$cache/1.16.5.txt" \
+        "$cache/1.21.4.jar" "$cache/1.21.4.txt"
+done
 java -ea -Xverify:all -cp "$stage/classes:$classpath" dev.bamboo.terrain.TerrainFacingLayoutTest \
-    "!$cache/1.12.2.jar" - "$cache/1.17.jar" "$cache/1.17.txt" \
+    "!$cache/1.12.2.jar" - "!$cache/1.14.4.jar" "$cache/1.14.4.txt" \
+    "$cache/1.15.jar" "$cache/1.15.txt" "$cache/1.16.5.jar" "$cache/1.16.5.txt" "$cache/1.17.jar" "$cache/1.17.txt" \
     "$cache/1.18.2.jar" "$cache/1.18.2.txt" "$cache/1.21.4.jar" "$cache/1.21.4.txt"
 java -ea -Xverify:all -cp "$stage/classes:$classpath" dev.bamboo.terrain.GpuHudTest \
     "$cache/1.21.4.jar" "$(sha1sum "$cache/1.21.4.jar" | cut -d' ' -f1)"
