@@ -23,7 +23,7 @@ Linux 默认数据根为 `~/.local/share/BambooLauncher`。共用游戏文件位
 
 ## 渲染优化与致谢
 
-我们希望原版实例也能用上成熟的渲染优化。Bamboo 参考 Sodium（钠）的实现，在原版渲染路径中适配了动画图集的可见性判断、地形朝向剔除、实体角点复用和粒子顶点批量写入，减少不必要的纹理上传、几何提交和顶点计算。实例加载 Sodium 或高清修复（OptiFine）时，Bamboo 会让出这些优化，由模组决定启用哪些功能。 [Sodium 源码](https://github.com/CaffeineMC/sodium)
+我们希望原版实例也能用上成熟的渲染优化。Bamboo 参考 Sodium（钠）的实现，在原版渲染路径中适配了动画图集的可见性判断、地形朝向剔除、实体角点复用，以及适用于不同渲染结构的粒子角点复用和批量顶点写入。实例加载 Sodium 或高清修复（OptiFine）时，Bamboo 会让出这些优化，由模组决定启用哪些功能。 [Sodium 源码](https://github.com/CaffeineMC/sodium)
 
 Sodium 原始实现的版权归其相应权利人所有。Sodium 许可禁止转授许可，分发须符合上游许可的适用范围和声明要求。Bamboo 独立编写的适配代码适用本仓库的 GPLv3。 [Sodium 的 PolyForm Shield 1.0.0](https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/LICENSE.md) · [Bamboo 的 GPLv3](LICENSE)
 
