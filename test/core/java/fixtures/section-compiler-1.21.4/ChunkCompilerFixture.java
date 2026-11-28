@@ -114,7 +114,13 @@ public final class ChunkCompilerFixture {
                 for (var layer : gmj.Q()) {
                     ffu mesh = result.c.get(layer);
                     if (mesh != null) {
-                        hash.update(mesh.a().duplicate());
+                        ByteBuffer vertices = mesh.a().duplicate();
+                        check(vertices.remaining() % 32 == 0, "unexpected block vertex format");
+                        while (vertices.hasRemaining()) {
+                            // The block format ends with an unused, uninitialized padding byte.
+                            for (int i = 0; i < 31; i++) hash.update(vertices.get());
+                            vertices.get();
+                        }
                         ByteBuffer indices = mesh.b();
                         if (indices != null) hash.update(indices.duplicate());
                     }
