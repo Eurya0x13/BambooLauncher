@@ -1,0 +1,50 @@
+sdk_revision = "cb32effd7feb975f566786963ff863dbb41764be"
+abi = "arm64-v8a"
+
+[[profiles]]
+profile = "angelaura-8-arm64"
+family = 1
+archive = "jre8-android-arm64.tar.xz"
+archive_sha256 = "9a59124d9791957d55c68be664ab76831f336cf2e1e1cd4414220c6fdbf0e06d"
+java_version = "1.8.0_482"
+java_specification_version = "1.8"
+java_source = ".:git:cea3cd4c1d7a+"
+lib_dir = "lib/aarch64"
+libjava_sha256 = "bfc35d8fc9fe94792419e568f2409ef048c7a714b3fc23ec9217907f765eaa48"
+libjvm_sha256 = "f54272d9888c94a37afcf756c7c074152b8f5d50d870a1682237bd68e40f728b"
+
+[[profiles]]
+profile = "angelaura-17-arm64"
+family = 5
+archive = "jre17-android-arm64.tar.xz"
+archive_sha256 = "e162c860fe05ee4a4e4af7606437419879f6c748386a7b09fa77d10db6a64091"
+java_version = "17.0.19"
+java_specification_version = "17"
+java_runtime_version = "17.0.19-internal+0-adhoc.runner.openjdk-17"
+java_source = ".:git:bce66e310857+"
+libjava_sha256 = "86a8c6cd4c5b8058a8495e394373565ea6c4eaf4d6a99446fa4aa9c753148f0c"
+libjvm_sha256 = "8108f612d66066964ce3c8cd55c4a75df2f58e10a8dd4006ea7e80a48193a4a8"
+
+[[profiles]]
+profile = "angelaura-21-arm64"
+family = 6
+archive = "jre21-android-arm64.tar.xz"
+archive_sha256 = "8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe"
+java_version = "21.0.1"
+java_specification_version = "21"
+java_runtime_version = "21.0.1-internal-adhoc.runner.openjdk-21"
+java_source = ".:git:060c4f7589e7+"
+libjava_sha256 = "d3a81966293689f61a896f3b39637d8070e1b39f4e3580628e39539a76087217"
+libjvm_sha256 = "df8665c98bc26493cc529896e2f493ed0a78500fe527667cd35f804b3abb749c"
+
+[[profiles]]
+profile = "angelaura-25-arm64"
+family = 6
+archive = "jre25-android-arm64.tar.xz"
+archive_sha256 = "d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37"
+java_version = "25.0.5"
+java_specification_version = "25"
+java_runtime_version = "25.0.5-internal-adhoc.runner.openjdk"
+java_source = ".:git:29d0b2b336e0+"
+libjava_sha256 = "5619356d4fbb9893a7f38ac8679d5d7419ee17672f307f4bf5a699c504af5785"
+libjvm_sha256 = "5e1edd62f3162e12191f31730bf48cd8f256493ad4d4caef4b4dc398e8510818"

@@ -1,0 +1,95 @@
+--- a/src/events/SDL_events.c
++++ b/src/events/SDL_events.c
+@@ -41,7 +41,8 @@
+ #endif
+ #include "../video/SDL_sysvideo.h"
+ 
+-#ifdef SDL_PLATFORM_ANDROID
++// Bamboo receives lifecycle and input events through its NativeActivity video driver.
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+ #include "../core/android/SDL_android.h"
+ #include "../video/android/SDL_androidevents.h"
+ #endif
+@@ -1128,7 +1129,7 @@
+ 
+ static void SDL_SendWakeupEvent(void)
+ {
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+     Android_SendLifecycleEvent(SDL_ANDROID_LIFECYCLE_WAKE);
+ #else
+     SDL_VideoDevice *_this = SDL_GetVideoDevice();
+@@ -1513,7 +1514,7 @@
+     SDL_DBus_PumpEvents();
+ #endif
+ 
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+     // Android event processing is independent of the video subsystem
+     Android_PumpEvents(0);
+ #else
+@@ -1552,7 +1553,7 @@
+     return SDL_WaitEventTimeoutNS(event, 0);
+ }
+ 
+-#ifndef SDL_PLATFORM_ANDROID
++#if !defined(SDL_PLATFORM_ANDROID) || defined(BAMBOO_ANDROID_SDL3)
+ 
+ static Sint64 SDL_events_get_polling_interval(void)
+ {
+@@ -1731,7 +1732,7 @@
+     // We should have completely handled timeoutNS == 0 above
+     SDL_assert(timeoutNS != 0);
+ 
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+     for (;;) {
+         SDL_PumpEventsInternal(true);
+ 
+@@ -2016,7 +2017,7 @@
+ 
+ bool SDL_InitEvents(void)
+ {
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+     Android_InitEvents();
+ #endif
+ #ifndef SDL_JOYSTICK_DISABLED
+@@ -2051,7 +2052,7 @@
+ #ifndef SDL_SENSOR_DISABLED
+     SDL_RemoveHintCallback(SDL_HINT_AUTO_UPDATE_SENSORS, SDL_AutoUpdateSensorsChanged, NULL);
+ #endif
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+     Android_QuitEvents();
+ #endif
+ }
+--- a/src/stdlib/SDL_getenv.c
++++ b/src/stdlib/SDL_getenv.c
+@@ -26,7 +26,7 @@
+ #include "../core/windows/SDL_windows.h"
+ #endif
+ 
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+ #include "../core/android/SDL_android.h"
+ #endif
+ 
+@@ -124,7 +124,7 @@
+             FreeEnvironmentStringsW(strings);
+         }
+ #else
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+         // Make sure variables from the application manifest are available
+         Android_JNI_GetManifestEnvironmentVariables();
+ #endif
+@@ -543,7 +543,7 @@
+ #ifdef HAVE_LIBC_ENVIRONMENT
+ const char *SDL_getenv_unsafe(const char *name)
+ {
+-#ifdef SDL_PLATFORM_ANDROID
++#if defined(SDL_PLATFORM_ANDROID) && !defined(BAMBOO_ANDROID_SDL3)
+     // Make sure variables from the application manifest are available
+     Android_JNI_GetManifestEnvironmentVariables();
+ #endif
