@@ -1,0 +1,372 @@
+#include "controller.h"
+#include "frame_rates.h"
+#include "frame_timeline.h"
+#include <stddef.h>
+#include <android/trace.h>
+#if BAMBOO_ANDROID_DEADLINE_PACING
+#include "display_timeline.h"
+#include <android/log.h>
+#include <android/native_window.h>
+#include <dlfcn.h>
+#include <string.h>
+#endif
+
+#if BAMBOO_ANDROID_SWAPPY
+void bamboo_swappy_init(struct ANativeActivity *activity);
+void bamboo_swappy_shutdown(void);
+#endif
+
+#ifndef BAMBOO_ANDROID_FRAME_BASELINE
+#define BAMBOO_ANDROID_FRAME_BASELINE ""
+#endif
+
+// The Android game host exposes one on-screen binding at a time. The interval
+// belongs to the GLFW window and survives a Surface replacement.
+static BambooPacingWindow *active;
+static _Thread_local BambooPacingWindow *offer;
+static _Thread_local unsigned ceiling;
+static _Thread_local bool handoff_offered;
+static BambooDisplayTiming display;
+static _Thread_local bool tracing_swap;
+#if BAMBOO_ANDROID_DRAW_PACING
+enum { DRAW_FPS = 90, DRAW_DISPLAY_MILLIHZ = 120000, DRAW_DISPLAY_TOLERANCE = 200 };
+static struct {
+    BambooPacingWindow *window;
+    BambooDrawPacing pacing;
+    BambooDrawPlan plan;
+    int64_t started_ns, panel_ns;
+    unsigned revision, epoch;
+} draw;
+
+static void reset_draw_pacing(void) {
+    draw.window = NULL;
+    draw.pacing = (BambooDrawPacing){0};
+    draw.plan = (BambooDrawPlan){0};
+    draw.started_ns = 0;
+    ++draw.epoch;
+    bamboo_frame_rates_invalidate_draw();
+}
+
+static bool draw_display_supported(BambooDisplayTiming mode) {
+    return mode.physical_millihz >= DRAW_DISPLAY_MILLIHZ - DRAW_DISPLAY_TOLERANCE &&
+           mode.physical_millihz <= DRAW_DISPLAY_MILLIHZ + DRAW_DISPLAY_TOLERANCE &&
+           mode.effective_millihz >= DRAW_DISPLAY_MILLIHZ - DRAW_DISPLAY_TOLERANCE &&
+           mode.effective_millihz <= DRAW_DISPLAY_MILLIHZ + DRAW_DISPLAY_TOLERANCE;
+}
+#endif
+#if BAMBOO_ANDROID_DEADLINE_PACING
+static BambooFrameSchedule schedule;
+static struct {
+    void *library;
+    int32_t (*set_rate)(struct ANativeWindow *, float, int8_t);
+    unsigned generation, requested, applied;
+    int64_t retry_after_ns;
+    bool resolved;
+} display_vote;
+
+static bool send_display_vote(const BambooPacingWindow *window, unsigned rate) {
+    if (!display_vote.resolved) {
+        // The host also runs on API 29, before this seamless frame-rate hint.
+        display_vote.set_rate = dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+        if (!display_vote.set_rate) {
+            display_vote.library = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
+            if (display_vote.library) {
+                display_vote.set_rate = dlsym(display_vote.library, "ANativeWindow_setFrameRate");
+            }
+        }
+        display_vote.resolved = true;
+    }
+    if (!display_vote.set_rate) return false;
+    const int32_t result = display_vote.set_rate(window->surface, rate / 1000.0f,
+        ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+    __android_log_print(result == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, "BambooGame",
+        "BAMBOO_FRAME_RATE_VOTE generation=%u requested_millihz=%u result=%d",
+        window->generation, rate, result);
+    return result == 0;
+}
+
+static void update_display_vote(const BambooPacingWindow *window, unsigned rate) {
+    if (display_vote.requested != rate) {
+        display_vote.requested = rate;
+        display_vote.retry_after_ns = 0;
+    }
+    if (display_vote.applied == rate || (display_vote.resolved && !display_vote.set_rate)) return;
+    if (display_vote.retry_after_ns && bamboo_monotonic_ns() < display_vote.retry_after_ns) return;
+
+    if (send_display_vote(window, rate)) {
+        display_vote.applied = rate;
+        display_vote.retry_after_ns = 0;
+    } else {
+        display_vote.retry_after_ns = bamboo_monotonic_ns() + INT64_C(1000000000);
+        // Retire the previous preference if Android rejects its replacement.
+        if (rate && display_vote.applied && send_display_vote(window, 0)) display_vote.applied = 0;
+    }
+}
+#endif
+
+void bamboo_pacing_start(struct ANativeActivity *activity, const char *renderer) {
+    const bool hooked = bamboo_present_start_native_hook(renderer, false);
+#if BAMBOO_ANDROID_SWAPPY
+    if (hooked) bamboo_swappy_init(activity);
+#else
+    (void)activity;
+    (void)hooked;
+#endif
+#if BAMBOO_ANDROID_FRAME_TIMELINE
+    bamboo_present_start_frame_observers(renderer);
+#endif
+}
+
+void bamboo_pacing_context_changed(void) {
+    offer = NULL;
+#if BAMBOO_ANDROID_DRAW_PACING
+    reset_draw_pacing();
+#endif
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    schedule = (BambooFrameSchedule){0};
+#endif
+}
+
+void bamboo_pacing_unbind(BambooPacingWindow *window) {
+    if (!window || active != window) return;
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    bamboo_request_display_timeline(false);
+    display_vote.retry_after_ns = 0;
+    update_display_vote(window, 0);
+#endif
+    bamboo_present_detach();
+    window->surface = NULL;
+    window->binding_confirmed = false;
+    active = NULL;
+    bamboo_pacing_context_changed();
+}
+
+void bamboo_pacing_stop(void) {
+    bamboo_pacing_unbind(active);
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    if (display_vote.library) dlclose(display_vote.library);
+    memset(&display_vote, 0, sizeof(display_vote));
+#endif
+#if BAMBOO_ANDROID_FRAME_TIMELINE
+    bamboo_present_stop_frame_observers();
+#endif
+    bamboo_present_stop_native_hook();
+#if BAMBOO_ANDROID_SWAPPY
+    bamboo_swappy_shutdown();
+#endif
+    bamboo_frame_rates_stop();
+}
+
+void bamboo_pacing_bind(BambooPacingWindow *window, struct ANativeWindow *surface, unsigned generation) {
+    bamboo_pacing_unbind(active);
+    active = window;
+    window->surface = surface;
+    window->generation = generation;
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    if (display_vote.generation != generation) {
+        display_vote.generation = generation;
+        display_vote.requested = display_vote.applied = 0;
+        display_vote.retry_after_ns = 0;
+    }
+#endif
+    if (!window->requested) window->interval = 1;
+    window->binding_confirmed = false;
+    bamboo_present_set_restore_interval(window->interval);
+    display = bamboo_display_timing();
+    bamboo_present_attach(surface, generation);
+}
+
+void bamboo_pacing_reapplied(BambooPacingWindow *window, bool accepted) {
+    window->binding_confirmed = accepted;
+}
+
+void bamboo_pacing_interval(BambooPacingWindow *window, int interval, bool accepted) {
+#if BAMBOO_ANDROID_DRAW_PACING
+    if (draw.window == window && (!accepted || interval != 1)) reset_draw_pacing();
+#endif
+    if (accepted) {
+        window->interval = interval;
+        window->binding_confirmed = true;
+        if (active == window) bamboo_present_set_restore_interval(interval);
+    } else if (!window->requested) {
+        window->interval = 1;
+    }
+    window->requested = true;
+    window->accepted = accepted;
+}
+
+void bamboo_pacing_offer(BambooPacingWindow *window, unsigned target_millihz, bool handoff) {
+    offer = active == window ? window : NULL;
+    ceiling = target_millihz;
+    handoff_offered = handoff;
+}
+
+BambooDisplayTiming bamboo_pacing_display_timing(void) {
+    if (bamboo_display_revision() != display.revision) display = bamboo_display_timing();
+    return display;
+}
+
+#if BAMBOO_ANDROID_DRAW_PACING
+bool bamboo_pacing_prepare_draw(BambooPacingWindow *window, int fps) {
+    if (!window || window != active || fps != DRAW_FPS || window->interval != 1 ||
+        !window->accepted || !window->binding_confirmed) {
+        if (draw.window) reset_draw_pacing();
+        return false;
+    }
+    const BambooDisplayTiming mode = bamboo_pacing_display_timing();
+    if (!draw_display_supported(mode)) {
+        if (draw.window) reset_draw_pacing();
+        return false;
+    }
+    if (draw.window != window || draw.revision != mode.revision) {
+        reset_draw_pacing();
+        draw.window = window;
+        draw.revision = mode.revision;
+    }
+    draw.plan = (BambooDrawPlan){0};
+    draw.started_ns = 0;
+    draw.panel_ns = INT64_C(1000000000000) / mode.physical_millihz;
+    const BambooDrawFeedback feedback = bamboo_frame_rates_draw_feedback();
+    bool waited = false;
+    bool planned = false;
+    if (feedback.budget_ns > 0) {
+        BambooDrawPacing pacing = draw.pacing;
+        BambooDrawPlan plan;
+        const unsigned epoch = draw.epoch;
+        bamboo_draw_note_present(&pacing, feedback, draw.panel_ns);
+        const bool tracing = ATrace_isEnabled();
+        if (tracing) ATrace_beginSection("BFP pre-draw wait");
+        planned = bamboo_draw_wait(&pacing, INT64_C(1000000000) / DRAW_FPS, draw.panel_ns,
+                                  mode.revision, feedback.budget_ns + BAMBOO_DRAW_GUARD_NS, &plan, &waited);
+        if (tracing) ATrace_endSection();
+        if (draw.epoch != epoch || bamboo_display_revision() != mode.revision) return waited;
+        if (planned) {
+            draw.pacing = pacing;
+            draw.plan = plan;
+        } else {
+            draw.pacing = (BambooDrawPacing){0};
+        }
+        if ((planned || waited) && tracing) {
+            ATrace_beginSection("BFP pre-draw owned");
+            ATrace_endSection();
+        }
+    } else {
+        draw.pacing = (BambooDrawPacing){0};
+    }
+    draw.started_ns = bamboo_monotonic_ns();
+    return planned || waited;
+}
+#endif
+
+void bamboo_pacing_begin(BambooPacingWindow *window) {
+    const bool offered = active == window && offer == window;
+    const bool exclusive = offered && handoff_offered;
+    offer = NULL;
+    const char *reason = NULL;
+    const bool confirmed = window->accepted && window->binding_confirmed;
+    if (!confirmed) reason = "interval_unconfirmed";
+    else if (window->interval == 0) reason = "vsync_disabled";
+    else if (window->interval != 1) reason = "interval_unsupported";
+    else if (!exclusive) reason = "game_owns_limiter";
+    bamboo_pacing_display_timing();
+#if BAMBOO_ANDROID_DRAW_PACING
+    const bool prepared_draw = offered && ceiling == DRAW_FPS * 1000 && draw.window == window && draw.started_ns > 0 &&
+                               draw.revision == display.revision && confirmed && window->interval == 1;
+#endif
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    if (active == window) {
+        const unsigned rate = offered && confirmed && window->interval == 1 &&
+                              ceiling != BAMBOO_FRAME_RATE_UNKNOWN ? ceiling : 0;
+        update_display_vote(window, rate);
+    }
+#endif
+    BambooPresentTiming target = {0};
+    BambooPresentMode mode = BAMBOO_PRESENT_EGL;
+    if (!reason) {
+#if BAMBOO_ANDROID_DEADLINE_PACING
+        target = bamboo_deadline_timing(display, ceiling);
+        if (display.physical_millihz <= 0) reason = "display_timing_unavailable";
+        else if (!target.period_ns) reason = "cadence_not_representable";
+#else
+        target = bamboo_present_timing(display, window->interval, ceiling);
+        if (!target.period_ns) reason = "display_timing_unavailable";
+        else if (!bamboo_present_matches_rate(display, target, ceiling)) reason = "cadence_not_representable";
+#endif
+#if BAMBOO_ANDROID_DEADLINE_PACING || BAMBOO_ANDROID_SWAPPY
+        if (!reason && target.vblanks == 1 && !BAMBOO_ANDROID_FRAME_BASELINE[0]) {
+            // The explicit 120 FPS offer and the rate match above identify
+            // the validated 120 Hz single-refresh cadence.
+#if BAMBOO_ANDROID_SWAPPY
+            if (ceiling == 120000 && display.physical_millihz > 0) mode = BAMBOO_PRESENT_SWAPPY;
+#endif
+            if (mode == BAMBOO_PRESENT_EGL) reason = "display_cadence";
+        } else if (!reason) {
+#if BAMBOO_ANDROID_DEADLINE_PACING
+            mode = BAMBOO_PRESENT_DEADLINE;
+#else
+            mode = BAMBOO_PRESENT_SWAPPY;
+#endif
+        }
+#endif
+    }
+    tracing_swap = ATrace_isEnabled();
+    if (tracing_swap) ATrace_beginSection("BFP GLFW swap");
+#if BAMBOO_ANDROID_FRAME_TIMELINE
+    bamboo_host_pick_frame(window->generation, confirmed ? window->interval : -1);
+#endif
+#if BAMBOO_ANDROID_DRAW_PACING
+    if (prepared_draw) {
+        mode = BAMBOO_PRESENT_DRAW;
+        target = bamboo_deadline_timing(display, DRAW_FPS * 1000);
+        reason = NULL;
+    }
+#endif
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    bamboo_request_display_timeline(mode == BAMBOO_PRESENT_DEADLINE || mode == BAMBOO_PRESENT_DRAW);
+#endif
+    bamboo_present_begin_frame(window->interval, display, target, mode, reason);
+#if BAMBOO_ANDROID_DRAW_PACING
+    if (prepared_draw) bamboo_present_stage_draw(draw.started_ns, draw.plan, draw.panel_ns);
+    draw.started_ns = 0;
+#endif
+}
+
+BambooSwapResult bamboo_pacing_end(bool ok, int error) {
+    const BambooSwapResult result = bamboo_present_end_frame(ok, error);
+    if (tracing_swap) ATrace_endSection();
+    tracing_swap = false;
+    if (active) active->paced = result.paced;
+    return result;
+}
+
+#if BAMBOO_ANDROID_DEADLINE_PACING
+bool bamboo_pacing_select_slot(unsigned binding, const BambooDisplaySlot *slots, size_t count) {
+    if (!active || !count) return false;
+    const BambooFrameSurface surface = {active->generation, binding};
+    // Reserve room for the timestamp and queue calls after the hook returns.
+    const int64_t guard_ns = INT64_C(1000000);
+    return bamboo_frame_schedule_choose(&schedule, surface, display, active->interval, ceiling,
+        bamboo_monotonic_ns(), guard_ns, NULL, slots, count) == BAMBOO_PLAN_SELECTED;
+}
+
+bool bamboo_pacing_confirm_slot(unsigned binding, int64_t *timestamp) {
+    const BambooFrameSurface surface = {active->generation, binding};
+    const BambooFramePlanResult result = bamboo_frame_schedule_verify(&schedule, surface,
+        bamboo_display_revision(), bamboo_monotonic_ns(), NULL);
+    if (result != BAMBOO_PLAN_VERIFIED) return false;
+    if (schedule.automatic_timestamp) {
+        *timestamp = 0;
+        return true;
+    }
+    // SurfaceFlinger defers explicit timestamps at or after its expected present.
+    // For fractional cadence, place the threshold inside the selected interval
+    // so small differences between the Choreographer and SF predictions stay on it.
+    const int64_t present = schedule.slot.present_ns;
+    *timestamp = schedule.vblanks ? present : present - schedule.panel_ns / 2;
+    return true;
+}
+
+void bamboo_pacing_complete_slot(bool submitted) {
+    bamboo_frame_schedule_finish(&schedule, submitted);
+}
+#endif

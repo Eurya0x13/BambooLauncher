@@ -1,0 +1,200 @@
+#include "frame_schedule.h"
+
+#include <stdlib.h>
+
+static bool same_surface(BambooFrameSurface a, BambooFrameSurface b) {
+    return a.generation == b.generation && a.binding == b.binding;
+}
+
+static int64_t tolerance(int64_t panel_ns) {
+    return panel_ns < INT64_C(8000000) ? panel_ns / 8 : INT64_C(1000000);
+}
+
+static bool compatible(BambooCompositionForecast forecast, unsigned revision, int64_t panel_ns) {
+    return forecast.revision == revision && forecast.period_ns > 0 &&
+           llabs(forecast.period_ns - panel_ns) <= tolerance(panel_ns);
+}
+
+// Align the Choreographer candidate with the grid from a real EGL binding.
+// A forecast cannot establish a deadline or token for an actual buffer.
+static int64_t cutoff_for(BambooDisplaySlot slot, BambooCompositionForecast forecast, int64_t slack) {
+    if (forecast.deadline_ns <= 0 || forecast.latency_ns <= 0 ||
+        forecast.deadline_ns > INT64_MAX - forecast.latency_ns ||
+        slot.deadline_ns <= 0 || slot.present_ns <= slot.deadline_ns) {
+        return 0;
+    }
+    const int64_t delta = slot.present_ns - forecast.deadline_ns - forecast.latency_ns;
+    if (delta < -slack) {
+        return 0;
+    }
+    const int64_t period = forecast.period_ns;
+    int64_t error = delta % period;
+    if (error > period / 2) {
+        error -= period;
+    }
+    if (llabs(error) > slack) {
+        return 0;
+    }
+    // error is the difference between candidate time and projected EGL time.
+    const int64_t from_latency = slot.present_ns - forecast.latency_ns;
+    if (error < 0 && from_latency > INT64_MAX + error) {
+        return 0;
+    }
+    const int64_t deadline = from_latency - error;
+    if (deadline <= 0 || llabs(slot.deadline_ns - deadline) > slack) {
+        return 0;
+    }
+    return deadline < slot.deadline_ns ? deadline : slot.deadline_ns;
+}
+
+BambooFramePlanResult bamboo_frame_schedule_choose(
+    BambooFrameSchedule *state, BambooFrameSurface surface, BambooDisplayTiming mode,
+    int vsync, unsigned ceiling_millihz, int64_t now, int64_t guard_ns, const BambooCompositionForecast *forecast,
+    const BambooDisplaySlot *slots, size_t count) {
+    state->pending = BAMBOO_PLAN_NONE;
+    if (vsync != 1) {
+        *state = (BambooFrameSchedule){0};
+        return BAMBOO_PLAN_VSYNC;
+    }
+    if (!same_surface(state->surface, surface) || state->revision != mode.revision ||
+        state->target_millihz != ceiling_millihz) {
+        *state = (BambooFrameSchedule){
+            .surface = surface, .revision = mode.revision, .target_millihz = ceiling_millihz,
+        };
+    }
+    if (ceiling_millihz == BAMBOO_FRAME_RATE_UNKNOWN || now <= 0 || guard_ns < 0 || mode.physical_millihz <= 0) {
+        return BAMBOO_PLAN_NO_CONTEXT;
+    }
+    const BambooPresentTiming cadence = bamboo_deadline_timing(mode, ceiling_millihz);
+    if (!cadence.period_ns) return BAMBOO_PLAN_CADENCE_UNSUPPORTED;
+    state->vblanks = cadence.vblanks;
+    const int64_t panel = INT64_C(1000000000000) / mode.physical_millihz;
+    // A prior swap can supply the EGL grid for one frame plus one refresh.
+    // The chosen slot still needs a recent callback and fresh EGL verification.
+    const uint64_t max_forecast_age = cadence.period_ns + (uint64_t)panel;
+    if (forecast && (forecast->observed_ns <= 0 || forecast->observed_ns > now ||
+                     (uint64_t)(now - forecast->observed_ns) > max_forecast_age)) {
+        return BAMBOO_PLAN_NO_FORECAST;
+    }
+    if (forecast && !compatible(*forecast, mode.revision, panel)) {
+        return BAMBOO_PLAN_MODE_CHANGED;
+    }
+    const int64_t slack = tolerance(panel);
+    const bool fractional = cadence.vblanks == 0;
+    const int64_t refresh = forecast ? forecast->period_ns : panel;
+    const int64_t target_period = fractional ? (int64_t)cadence.period_ns : refresh * cadence.vblanks;
+    const int64_t min_gap = fractional ? (target_period / panel) * panel : target_period;
+    const int64_t desired_gap = target_period + state->cadence_error_ns;
+    int64_t best_distance = INT64_MAX;
+    int64_t first_ready = INT64_MAX;
+    for (size_t i = 0; i < count; ++i) {
+        const BambooDisplaySlot slot = slots[i];
+        if (slot.revision != mode.revision || slot.token < 0 || slot.observed_ns <= 0 ||
+            slot.observed_ns > now || now - slot.observed_ns > 2 * panel ||
+            slot.deadline_ns <= 0 || slot.present_ns <= slot.deadline_ns) {
+            continue;
+        }
+        // In the live path the game owns its clock. A present hint must stay
+        // near the ready frame; extending the queue on every miss loses frames.
+        if (!forecast && slot.present_ns - now > 2 * panel) {
+            continue;
+        }
+        const int64_t cutoff = forecast ? cutoff_for(slot, *forecast, slack) : slot.deadline_ns;
+        if (cutoff < now || cutoff - now < guard_ns) {
+            continue;
+        }
+        if (slot.present_ns < first_ready) first_ready = slot.present_ns;
+        int64_t error = 0;
+        if (state->last_present_ns > 0) {
+            const int64_t gap = slot.present_ns - state->last_present_ns;
+            if (gap <= slack || gap < min_gap - slack) {
+                continue;
+            }
+            if (fractional) error = desired_gap - gap;
+        }
+        const int64_t distance = llabs(error);
+        // If the intended refresh was missed, let EGL submit immediately.
+        // Moving the target farther out here would add BufferQueue latency.
+        if (fractional && distance > panel / 2 + slack) continue;
+        const bool fresher = slot.observed_ns > state->slot.observed_ns ||
+            (slot.observed_ns == state->slot.observed_ns && slot.token < state->slot.token);
+        const bool earlier = slot.present_ns < state->slot.present_ns ||
+            (slot.present_ns == state->slot.present_ns && fresher);
+        if (state->pending != BAMBOO_PLAN_SELECTED || distance < best_distance ||
+            (distance == best_distance && earlier)) {
+            state->pending = BAMBOO_PLAN_SELECTED;
+            state->slot = slot;
+            state->cutoff_ns = cutoff;
+            state->panel_ns = panel;
+            state->guard_ns = guard_ns;
+            state->selected_error_ns = error;
+            best_distance = distance;
+        }
+    }
+    if (state->pending != BAMBOO_PLAN_SELECTED) return BAMBOO_PLAN_NO_SLOT;
+    // For the first reachable refresh, keep normal compositor queue behavior.
+    state->automatic_timestamp = fractional && state->slot.present_ns - first_ready < panel / 2;
+    return state->pending;
+}
+
+BambooFramePlanResult bamboo_frame_schedule_verify(
+    BambooFrameSchedule *state, BambooFrameSurface surface, unsigned revision,
+    int64_t now, const BambooCompositionForecast *forecast) {
+    if (state->pending != BAMBOO_PLAN_SELECTED) {
+        return BAMBOO_PLAN_NONE;
+    }
+    state->pending = BAMBOO_PLAN_NONE;
+    if (!same_surface(state->surface, surface)) {
+        return BAMBOO_PLAN_SURFACE_CHANGED;
+    }
+    if (revision != state->revision) {
+        return BAMBOO_PLAN_MODE_CHANGED;
+    }
+    if (now <= 0 || (forecast && (forecast->observed_ns > now || forecast->observed_ns < state->slot.observed_ns))) {
+        return BAMBOO_PLAN_NO_FORECAST;
+    }
+    if (forecast && !compatible(*forecast, revision, state->panel_ns)) {
+        return BAMBOO_PLAN_MODE_CHANGED;
+    }
+    const int64_t cutoff = forecast ? cutoff_for(state->slot, *forecast, tolerance(state->panel_ns)) : state->cutoff_ns;
+    if (!cutoff) {
+        return BAMBOO_PLAN_FORECAST_CHANGED;
+    }
+    const int64_t earlier = cutoff < state->cutoff_ns ? cutoff : state->cutoff_ns;
+    if (earlier < now || earlier - now < state->guard_ns) {
+        return BAMBOO_PLAN_TOO_LATE;
+    }
+    state->cutoff_ns = earlier;
+    state->pending = BAMBOO_PLAN_VERIFIED;
+    return state->pending;
+}
+
+void bamboo_frame_schedule_finish(BambooFrameSchedule *state, bool submitted) {
+    if (submitted && state->pending == BAMBOO_PLAN_VERIFIED) {
+        state->last_present_ns = state->slot.present_ns;
+        state->cadence_error_ns = state->selected_error_ns;
+    } else {
+        // There is no verified slot from which to carry the phase forward.
+        state->last_present_ns = 0;
+        state->cadence_error_ns = 0;
+    }
+    state->pending = BAMBOO_PLAN_NONE;
+}
+
+const char *bamboo_frame_plan_name(BambooFramePlanResult stage) {
+    static const char *const names[] = {
+        [BAMBOO_PLAN_NONE] = "none",
+        [BAMBOO_PLAN_NO_CONTEXT] = "no_context",
+        [BAMBOO_PLAN_VSYNC] = "vsync",
+        [BAMBOO_PLAN_NO_FORECAST] = "no_forecast",
+        [BAMBOO_PLAN_MODE_CHANGED] = "mode_changed",
+        [BAMBOO_PLAN_NO_SLOT] = "no_slot",
+        [BAMBOO_PLAN_SELECTED] = "selected",
+        [BAMBOO_PLAN_SURFACE_CHANGED] = "surface_changed",
+        [BAMBOO_PLAN_FORECAST_CHANGED] = "forecast_changed",
+        [BAMBOO_PLAN_TOO_LATE] = "too_late",
+        [BAMBOO_PLAN_VERIFIED] = "verified",
+        [BAMBOO_PLAN_CADENCE_UNSUPPORTED] = "cadence_unsupported",
+    };
+    return names[stage];
+}
