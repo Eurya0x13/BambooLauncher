@@ -1,0 +1,117 @@
+use super::*;
+
+#[test]
+fn summarizes_known_releases_without_bridging_missing_versions() {
+    let names = [
+        "1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4", "1.21", "26.1",
+    ];
+    let catalog = GameVersions {
+        names: names.map(String::from).to_vec(),
+        releases: names.map(String::from).to_vec(),
+        special: HashMap::new(),
+    };
+    let supported = ["1.20.4", "1.20", "1.20.1", "1.20.3", "24w10a", "1.20.4"].map(String::from);
+    assert_eq!(
+        catalog.supported_labels(&supported).releases,
+        ["1.20–1.20.1", "1.20.3–1.20.4"]
+    );
+    assert_eq!(
+        GameVersions::default()
+            .supported_labels(&supported)
+            .releases,
+        &supported[..4]
+    );
+}
+
+#[test]
+fn classifies_special_versions_even_before_loading_the_catalog() {
+    let supported = [
+        "1.20.3-pre1",
+        "26.4-pre-release-1",
+        "1.20.5-rc1",
+        "26.3-release-candidate-2",
+        "23w31a",
+        "26.4-snapshot-10",
+        "24w14potato",
+        "1.RV-Pre1",
+        "b1.7.3",
+    ]
+    .map(String::from);
+    let summary = GameVersions::default().supported_labels(&supported);
+    assert!(summary.releases.is_empty());
+    for (kind, entries) in [
+        (SpecialVersionKind::Preview, &supported[..2]),
+        (SpecialVersionKind::Candidate, &supported[2..4]),
+        (SpecialVersionKind::Snapshot, &supported[4..6]),
+        (SpecialVersionKind::April, &supported[6..8]),
+        (SpecialVersionKind::Legacy, &supported[8..]),
+    ] {
+        assert_eq!(summary.special[&kind], entries);
+    }
+}
+
+#[test]
+fn checks_the_exact_minecraft_and_loader_pair_and_selects_an_installable_jar() -> Result<()> {
+    let version: Version = serde_json::from_value(serde_json::json!({
+        "id": "Version1",
+        "project_id": "TestMod1",
+        "version_number": "1.0",
+        "version_type": "release",
+        "date_published": "2026-01-01T00:00:00Z",
+        "loaders": ["fabric", "quilt"],
+        "game_versions": ["1.20.1"],
+        "files": [
+            {"filename": "../test.jar", "primary": true, "size": 5,
+              "url": "https://cdn.modrinth.com/data/test.jar", "hashes": {"sha1": "a".repeat(40)}},
+            {"filename": "test-sources.jar", "primary": false, "size": 5,
+              "url": "https://cdn.modrinth.com/data/test-sources.jar", "hashes": {"sha1": "a".repeat(40)}},
+            {"filename": "test.jar", "primary": false, "size": 5,
+              "url": "https://cdn.modrinth.com/data/test.jar", "hashes": {"sha1": "a".repeat(40)}}
+        ]
+    }))?;
+    assert!(version.compatible("1.20.1", Loader::Fabric));
+    assert!(version.compatible("1.20.1", Loader::Quilt));
+    assert!(!version.compatible("1.20.1", Loader::Forge));
+    assert!(!version.compatible("1.20.1", Loader::Vanilla));
+    assert!(!version.compatible("1.20.2", Loader::Fabric));
+    assert_eq!(version.main_file().unwrap().filename, "test.jar");
+    Ok(())
+}
+
+#[test]
+fn checks_content_game_versions_and_selects_the_primary_pack_zip() -> Result<()> {
+    let version: Version = serde_json::from_value(serde_json::json!({
+        "id": "ContentV1",
+        "project_id": "Content1",
+        "version_number": "1.0",
+        "version_type": "release",
+        "date_published": "2026-01-01T00:00:00Z",
+        "loaders": ["minecraft"],
+        "game_versions": ["1.20.1", "1.20.2"],
+        "files": [
+            {"filename": "fallback.zip", "primary": false, "size": 128,
+              "url": "https://cdn.modrinth.com/data/fallback.zip", "hashes": {"sha1": "a".repeat(40)}},
+            {"filename": "材质.ZIP", "primary": true, "size": 128, "file_type": "required-resource-pack",
+              "url": "https://cdn.modrinth.com/data/texture.zip", "hashes": {"sha1": "a".repeat(40)}}
+        ]
+    }))?;
+    assert!(version.supports_game("1.20.1"));
+    assert!(version.supports_game("1.20.2"));
+    assert!(!version.supports_game("1.20"));
+    let file = version
+        .download_file(ProjectType::Content(ContentKind::ResourcePack))
+        .unwrap();
+    assert_eq!(file.filename, "材质.ZIP");
+    assert_eq!(
+        version
+            .download_file(ProjectType::Content(ContentKind::Shader))
+            .unwrap()
+            .filename,
+        "fallback.zip"
+    );
+    assert!(!valid_zip_name("CON.zip"));
+    assert!(!valid_zip_name("folder/pack.zip"));
+    assert!(!valid_zip_name("材质.zip "));
+    assert!(!valid_zip_name("xyz"));
+    Ok(())
+}
