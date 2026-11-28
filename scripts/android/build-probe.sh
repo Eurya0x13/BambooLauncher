@@ -186,7 +186,11 @@ if [[ "$variant" == launcher ]]; then
     bindings=(--built "$lwjgl_343/native")
     cp -r -- "$lwjgl_343/native/lwjgl3-notices" "$native/"
     mkdir -p "$output/jna" "$native/jna-notices"
-    # Use the upstream Android binaries. One dispatch library serves each audited JNI ABI.
+    fetch https://codeload.github.com/java-native-access/jna/tar.gz/refs/tags/3.4.0 \
+        "$output/jna/jna-3.4.0.tar.gz" 6dce5268fb8f2b5814bec9d27239161d892c68e2c812e094a785f27f9bd9c25f
+    bash "$script_dir/jna/build-legacy-dispatch.sh" "$output/jna/jna-3.4.0.tar.gz" \
+        "$ndk" "$lwjgl_343/libffi-build" "$native"
+    # Use the upstream Android binaries for the newer ABIs.
     while read -r version packaged digest; do
         aar="$output/jna/jna-$version.aar"
         fetch "https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/$version/jna-$version.aar" "$aar" "$digest"

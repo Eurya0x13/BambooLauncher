@@ -1,0 +1,37 @@
+--- a/native/dispatch.c
++++ b/native/dispatch.c
+@@ -84,12 +84,6 @@
+ #endif
+
+ #include "dispatch.h"
+-#include "com_sun_jna_Pointer.h"
+-#include "com_sun_jna_Memory.h"
+-#include "com_sun_jna_Function.h"
+-#include "com_sun_jna_Native.h"
+-#include "com_sun_jna_NativeLibrary.h"
+-#include "com_sun_jna_CallbackReference.h"
+
+ #ifdef HAVE_PROTECTION
+ static int _protect;
+--- a/src/com/sun/jna/Function.java
++++ b/src/com/sun/jna/Function.java
+@@ -52,14 +52,14 @@
+     /** Maximum number of arguments supported by a JNA function call. */
+-    public static final int MAX_NARGS = 256;
++    @java.lang.annotation.Native public static final int MAX_NARGS = 256;
+
+     /** Standard C calling convention. */
+-    public static final int C_CONVENTION = 0;
++    @java.lang.annotation.Native public static final int C_CONVENTION = 0;
+     /** First alternate convention (currently used only for w32 stdcall). */
+-    public static final int ALT_CONVENTION = 1;
++    @java.lang.annotation.Native public static final int ALT_CONVENTION = 1;
+
+-    private static final int MASK_CC = 0x3;
++    @java.lang.annotation.Native private static final int MASK_CC = 0x3;
+     /** Whether to throw an exception if last error is non-zero after call. */
+-    public static final int THROW_LAST_ERROR = (1<<2);
++    @java.lang.annotation.Native public static final int THROW_LAST_ERROR = (1<<2);
+
+     static final Integer INTEGER_TRUE = new Integer(-1);
+     static final Integer INTEGER_FALSE = new Integer(0);
