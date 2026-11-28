@@ -1,0 +1,52 @@
+# 共享核心库
+
+`bamboo-core` 提供 Minecraft 实例准备、版本与加载器查询、下载安装、内容校验、
+Java 运行时选择及游戏启动。业务接口可在桌面主机上独立执行和测试。
+
+## API 边界
+
+- `minecraft` 提供工作请求与结果。下载和安装通过 `Job` 与 `Progress` 读写状态。
+  游戏启动使用 `launch::Request` 与 `launch::Event`。
+- `i18n` 提供共享文案和语言偏好。持久化语言值为 `auto`、`zh-CN` 和 `en-US`。
+  自动模式使用首个受支持的系统语言，回退语言为英语。
+- Android 入口在启动前通过 `android::init()` 注册应用目录、APK 资源句柄与启动回调。
+
+编译时从 [语言目录](../assets/locales/en-US.toml) 生成静态译文。
+`tr!` 返回借用字符串。英语路径匹配译文，中文路径使用源文案。
+`tr_format!` 支持带参数的文案并生成字符串。
+
+## 安装与运行时
+
+实例安装以版本清单为准，先验证客户端、依赖库和游戏资源，成功后保存实例。
+重试可以复用已校验的文件。整合包所需文件全部就绪后才创建实例。
+模组更新先校验新文件，再替换旧文件并更新登记，保留原有启停状态。
+
+桌面端按版本资料选择 Java 主版本。运行时发现会检查 `JAVA_HOME`、`PATH`
+和常见安装目录，并运行 Java 校验版本与架构。受管理的运行时完成归档校验
+和运行检查后才进入安装目录。Android 运行时由平台宿主提供。
+[Android 游戏宿主](../../android/docs/game-host.md)
+
+## CurseForge 开发预览
+
+从仓库根目录构建桌面版后运行本地样例目录。预览使用临时实例目录。
+安装样例时，实际游戏文件仍可从 Mojang 和加载器渠道获取。
+
+```sh
+cargo build-platform desktop --release
+python3 scripts/ui/curseforge_preview.py
+```
+
+在应用的下载源中选择「CurseForge（预览）」。真实接口读取进程环境中的
+`CURSEFORGE_API_KEY`。[预览脚本](../../scripts/ui/curseforge_preview.py)
+
+## 主机回归
+
+在仓库根目录执行以下命令。
+
+```sh
+bash scripts/core/test.sh --locked
+```
+
+用例位于 [test/core/](../../test/core/)。涉及模块私有实现的用例由对应源码
+的 `#[cfg(test)]` 引入。命令以退出码 `0` 报告通过，工作区回归见
+[构建与回归](../../docs/README.md#构建与回归)。

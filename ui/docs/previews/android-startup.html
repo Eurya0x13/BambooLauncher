@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bamboo Launcher - Android 启动屏</title>
+  <style>
+    @font-face {
+      font-family: "Bamboo Google Sans";
+      src: url("../../assets/fonts/google-sans/GoogleSans-SemiBold.ttf") format("truetype");
+      font-weight: 600;
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: light;
+      --canvas: #f6f4ec;
+      --text: #1d2821;
+      --muted: #505e53;
+      --accent: #29624d;
+      --track: #e5e6da;
+      --border: #6d796f;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --canvas: #111714;
+      --text: #edf1eb;
+      --muted: #a6b1a8;
+      --accent: #8bcbad;
+      --track: #303d35;
+      --border: #84938a;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--text);
+      font: 14px / 1.4 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    }
+
+    .splash {
+      --center-gap: clamp(16px, 5svh, 28px);
+      display: grid;
+      grid-template-rows: repeat(2, minmax(min-content, 1fr));
+      block-size: max(100svh, 240px);
+      padding-inline: max(16px, calc(env(safe-area-inset-left) + 12px))
+        max(16px, calc(env(safe-area-inset-right) + 12px));
+      padding-block: env(safe-area-inset-top) max(16px, calc(env(safe-area-inset-bottom) + 12px));
+    }
+
+    .branding {
+      align-self: end;
+      margin: 0 0 var(--center-gap);
+      text-align: center;
+    }
+
+    h1 {
+      margin: 0;
+      font: 600 clamp(36px, min(7.4vw, 17vh), 88px) / 1.05
+        "Bamboo Google Sans", system-ui, sans-serif;
+      letter-spacing: -.045em;
+      text-wrap: balance;
+    }
+
+    .startup-status {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      padding-block-start: var(--center-gap);
+    }
+
+    .splash-footer {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .notice {
+      min-inline-size: 0;
+      max-inline-size: 36rem;
+    }
+
+    .attribution {
+      margin: 0;
+      font-size: clamp(13px, 3.5svh, 16px);
+      font-weight: 600;
+      text-wrap: pretty;
+    }
+
+    .affiliation {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: clamp(12px, 3.2svh, 14px);
+      text-wrap: pretty;
+    }
+
+    .bamboo-mark {
+      flex: none;
+      inline-size: clamp(36px, min(8vw, 16svh), 80px);
+      aspect-ratio: 1;
+      color: var(--accent);
+      opacity: .88;
+      pointer-events: none;
+      transform-origin: 32% 88%;
+      animation: bamboo-sway 4.2s ease-in-out infinite;
+    }
+
+    @keyframes bamboo-sway {
+      0%, 100% { transform: rotate(0deg); }
+      32% { transform: rotate(6deg); }
+      68% { transform: rotate(-4deg); }
+    }
+
+    .progress-stack {
+      align-self: center;
+      inline-size: min(640px, 64vw, 100%);
+      display: grid;
+      gap: 16px;
+    }
+
+    .progress-row { display: grid; gap: 6px; }
+
+    .caption {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+    }
+
+    .overall .caption { color: var(--text); }
+    .overall .caption > :first-child { font-weight: 600; }
+
+    .value {
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .track {
+      position: relative;
+      overflow: hidden;
+      block-size: 8px;
+      border: 1px solid var(--border);
+      background: var(--track);
+    }
+
+    .fill {
+      block-size: 100%;
+      inline-size: var(--value, 0%);
+      background: var(--accent);
+      transition: inline-size 180ms cubic-bezier(.2,.7,.35,1);
+    }
+
+    .track.resetting .fill { transition: none; }
+
+    .track.indeterminate .fill {
+      inline-size: 22%;
+      animation: sweep 1.8s ease-in-out infinite;
+    }
+
+    @keyframes sweep {
+      from { transform: translateX(-100%); }
+      to { transform: translateX(460%); }
+    }
+
+    @media (max-width: 640px) { .progress-stack { inline-size: min(82vw, 100%); } }
+
+    @media (max-height: 300px) {
+      .splash { --center-gap: 12px; }
+      .progress-stack { gap: 12px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .fill { transition: none; }
+      .bamboo-mark,
+      .track.indeterminate .fill { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="splash" aria-labelledby="wordmark">
+    <header class="branding">
+      <h1 id="wordmark">Bamboo Launcher</h1>
+    </header>
+    <div class="startup-status">
+      <div class="progress-stack">
+        <section class="progress-row overall">
+          <div class="caption"><span id="overall-label">总进度</span><span class="value" id="overall-count">3 / 5 阶段</span></div>
+          <div class="track" id="overall-progress" role="progressbar" aria-labelledby="overall-label" aria-valuemin="0" aria-valuemax="5" aria-valuenow="3" aria-valuetext="已完成 3 个阶段，共 5 个阶段">
+            <div class="fill" style="--value: 60%"></div>
+          </div>
+        </section>
+        <section class="progress-row">
+          <div class="caption"><span id="stage-label">正在应用资源</span><span class="value" id="stage-count">64%</span></div>
+          <div class="track" id="stage-progress" role="progressbar" aria-labelledby="stage-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="64">
+            <div class="fill" style="--value: 64%"></div>
+          </div>
+        </section>
+      </div>
+      <footer class="splash-footer">
+        <div class="notice">
+          <p class="attribution">Minecraft 版权归 Mojang Studios 和 Microsoft 所有。</p>
+          <p class="affiliation">非官方 Minecraft 启动器。未经 Mojang 或 Microsoft 认可，与两者无关联。</p>
+        </div>
+        <!-- Ink brush interpretation of the launcher's bamboo mark. -->
+        <svg class="bamboo-mark" viewBox="0 0 108 108" aria-hidden="true" focusable="false" fill="currentColor">
+          <g opacity=".35">
+            <path d="M37 54C25 52 15 45 8 31c12 1 23 8 29 23Z"/>
+            <path d="M49 40c3-12 13-22 31-27-9 13-18 22-31 27Z"/>
+            <path d="M46 64c13-9 28-8 43-5-14 6-29 9-43 5Z"/>
+          </g>
+          <g opacity=".72">
+            <path d="M41 48C30 45 20 36 15 19c12 6 24 18 26 29Z"/>
+            <path d="M44 58c11-12 31-23 54-23-18 10-36 21-54 23Z"/>
+            <path d="M39 71c12-7 23-7 39 0-15 4-27 5-39 0Z"/>
+          </g>
+          <path d="M47 38c2-10 6-21 11-28 1 4-3 16-5 28-2 1-4 1-6 0Z
+                   M45 42c2 1 4 1 7 0-3 10-5 18-7 26-2 1-4 1-7 0 2-9 5-18 7-26Z
+                   M37 73c2 1 5 0 7-1-3 10-5 19-8 28-2 2-7 3-11 3 4-9 9-22 12-30Z"/>
+          <path opacity=".7" d="M42 52c-6-5-12-8-19-10 8 4 12 8 18 13Z
+                                 M44 59c10-4 18-7 29-8-11 3-19 7-30 11Z
+                                 M40 71c8-2 16-1 23 0-9 0-15 0-24 3Z"/>
+          <path fill="var(--canvas)" opacity=".48" d="M38 78c-2 7-4 12-7 18l4-6 4-12Z
+                                                     M49 46c-1 5-3 10-4 14l3-6 2-9Z
+                                                     M60 51c7-5 15-8 24-12-8 3-16 5-24 12Z"/>
+        </svg>
+      </footer>
+    </div>
+  </main>
+
+  <script>
+    // Preview states only. The app obtains progress from its launch events.
+    const params = new URLSearchParams(location.search);
+    if (params.get("theme") === "dark") document.documentElement.dataset.theme = "dark";
+
+    const overallCount = document.getElementById("overall-count");
+    const overall = document.getElementById("overall-progress");
+    const totalStages = Number(overall.getAttribute("aria-valuemax"));
+    const stageLabel = document.getElementById("stage-label");
+    const stageCount = document.getElementById("stage-count");
+    const stage = document.getElementById("stage-progress");
+
+    function render(completed, label, count, total, valueLabel) {
+      overallCount.textContent = `${completed} / ${totalStages} 阶段`;
+      overall.setAttribute("aria-valuenow", completed);
+      overall.setAttribute("aria-valuetext", `已完成 ${completed} 个阶段，共 ${totalStages} 个阶段`);
+      overall.firstElementChild.style.setProperty("--value", `${completed / totalStages * 100}%`);
+
+      stage.classList.toggle("resetting", stageLabel.textContent !== label);
+      stageLabel.textContent = label;
+      stageCount.textContent = valueLabel;
+      stage.classList.toggle("indeterminate", total === null);
+      if (total === null) {
+        stage.removeAttribute("aria-valuemax");
+        stage.removeAttribute("aria-valuenow");
+        stage.removeAttribute("aria-valuetext");
+      } else {
+        stage.setAttribute("aria-valuemax", total);
+        stage.setAttribute("aria-valuenow", count);
+        stage.setAttribute("aria-valuetext", valueLabel);
+        stage.firstElementChild.style.setProperty("--value", `${count / total * 100}%`);
+      }
+    }
+
+    if (params.get("play") === "1") {
+      render(0, "正在准备游戏窗口", 0, null, "");
+      const start = performance.now();
+      const timer = setInterval(() => {
+        const elapsed = performance.now() - start;
+        if (elapsed < 1500) return;
+        if (elapsed < 3000) {
+          render(1, "正在启动 Java", 0, null, "");
+        } else if (elapsed < 6000) {
+          const count = Math.floor((elapsed - 3000) / 125);
+          render(2, "正在构建模组", count, 24, `${count} / 24`);
+        } else if (elapsed < 11000) {
+          const percent = Math.floor((elapsed - 6000) / 50);
+          render(3, "正在应用资源", percent, 100, `${percent}%`);
+        } else if (elapsed < 12000) {
+          render(4, "正在等待游戏画面", 0, null, "");
+        } else {
+          render(totalStages, "游戏画面已就绪", 100, 100, "100%");
+          clearInterval(timer);
+        }
+      }, 120);
+    }
+  </script>
+</body>
+</html>

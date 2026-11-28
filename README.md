@@ -1,21 +1,37 @@
 # BambooLauncher
 
-基于 [gpui-kit](https://gpui-kit.com)（Longbridge 打包的 GPUI 全家桶：GPUI + Base + Component + 默认资源）的启动器，当前为 Hello World 骨架。
+Minecraft Java 版启动器。核心库负责实例、下载安装和运行时选择，桌面与 Android 共用 GPUI 界面。
 
-## 构建与运行
+## 桌面构建
 
-```sh
-cargo run
-```
-
-链接器使用 [mold](https://github.com/rui314/mold)（通过仓库内 `.cargo/config.toml` 配置：clang + `-fuse-ld=mold`，替代 rustc 默认的 lld）。Void Linux 安装：`sudo xbps-install -S mold`。
-
-## Linux 依赖
-
-链接需要系统库的开发包（以 Void Linux 为例）：
+安装 Python 3 与 JDK 17 或更高版本，然后从仓库根目录运行。
 
 ```sh
-sudo xbps-install -S libxkbcommon-devel
+cargo build-platform desktop --release
+cargo run --release
 ```
 
-其他发行版对应安装 `libxkbcommon` 的 devel/开发包即可；freetype、xcb 的开发包通常已随桌面环境存在。运行时需要 GPU 驱动（gpui 0.3 通过 wgpu 渲染），支持 Wayland 与 X11。
+Linux 构建需要 Clang 和 mold（仓库为 x86-64 Linux 配置了这组链接工具），以及 libxkbcommon 和 Fontconfig 的开发包。Void Linux 对应的包为 `clang`、`mold`、`libxkbcommon-devel` 和 `fontconfig-devel`。
+
+## 使用
+
+从「实例」创建原版或加载器实例，也可安装整合包。桌面端从「设置 → Java 运行时」配置本地 Java 或下载受管理的 JRE。游戏资源、模组和存档按目标实例管理。游戏启动使用离线账户。
+
+Linux 默认数据根为 `~/.local/share/BambooLauncher`。共用游戏文件位于 `minecraft/`，实例配置与游戏目录位于 `instances/`。
+
+界面使用随应用分发的 Google Sans，JVM 参数使用 Google Sans Code。[Google Sans 许可](ui/assets/fonts/google-sans/OFL.txt) - [Google Sans Code 许可](ui/assets/fonts/google-sans-code/OFL.txt)
+
+## 渲染优化与致谢
+
+我们希望原版实例也能用上成熟的渲染优化。Bamboo 参考 Sodium（钠）的实现，在原版渲染路径中适配了动画图集的可见性判断、地形朝向剔除、实体角点复用和粒子顶点批量写入，减少不必要的纹理上传、几何提交和顶点计算。实例加载 Sodium 或高清修复（OptiFine）时，Bamboo 会让出这些优化，由模组决定启用哪些功能。 [Sodium 源码](https://github.com/CaffeineMC/sodium)
+
+Sodium 原始实现的版权归其相应权利人所有。Sodium 许可禁止转授许可，分发须符合上游许可的适用范围和声明要求。Bamboo 独立编写的适配代码适用本仓库的 GPLv3。 [Sodium 的 PolyForm Shield 1.0.0](https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/LICENSE.md) · [Bamboo 的 GPLv3](LICENSE)
+
+感谢 Sodium 作者 JellySquid 和 CaffeineMC 的所有贡献者长期打磨这个优秀的优化模组，并把积累的经验分享给 Minecraft 社区。如果你喜欢 Sodium，或受益于这些优化，欢迎给作者买杯咖啡，支持 Sodium 持续开发。 [赞助 JellySquid](https://caffeinemc.net/donate)
+
+## 开发文档
+
+- [仓库结构、构建和回归](docs/README.md)
+- [核心库、数据与开发预览](core/docs/README.md)
+- [UI 设计系统](ui/docs/DESIGN_SYSTEM.md)
+- [Android 验证 APK、游戏宿主和帧同步](android/docs/README.md)
