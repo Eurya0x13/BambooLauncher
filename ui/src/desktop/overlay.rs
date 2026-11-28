@@ -1,0 +1,249 @@
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
+    Styled as _, Window, div,
+};
+
+use crate::design_system::{
+    Button, ButtonVariant, InputState, form_dialog, palette, text_field, tokens::*,
+};
+
+use super::{
+    app_shell::AppShell,
+    widgets::{column, focus_text_on_desktop, muted, row},
+};
+
+type ConfirmAction = Box<dyn FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>)>;
+type PromptAction = Box<dyn FnOnce(&mut AppShell, String, &mut Window, &mut Context<AppShell>)>;
+type ValidateName = Box<dyn Fn(&AppShell, &str) -> Option<&'static str>>;
+type PromptFields = Box<dyn Fn(&Context<AppShell>) -> AnyElement>;
+
+enum DialogBody {
+    Confirm {
+        description: String,
+        lines: Vec<String>,
+        action: ConfirmAction,
+    },
+    Prompt {
+        label: &'static str,
+        input: Entity<InputState>,
+        validate: ValidateName,
+        fields: Option<PromptFields>,
+        action: PromptAction,
+        error: Option<&'static str>,
+    },
+}
+
+pub(super) struct Overlay {
+    title: &'static str,
+    button: &'static str,
+    variant: ButtonVariant,
+    focus: FocusHandle,
+    cancel_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
+    body: DialogBody,
+}
+
+impl AppShell {
+    pub(super) fn confirm(
+        &mut self,
+        title: &'static str,
+        description: String,
+        lines: Vec<String>,
+        button: &'static str,
+        variant: ButtonVariant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let return_focus = window.focused(cx);
+        let cancel_focus = cx.focus_handle();
+        cancel_focus.focus(window, cx);
+        self.overlay = Some(Overlay {
+            title,
+            button,
+            variant,
+            return_focus,
+            cancel_focus,
+            focus: cx.focus_handle().tab_stop(false),
+            body: DialogBody::Confirm {
+                description,
+                lines,
+                action: Box::new(action),
+            },
+        });
+        cx.notify();
+    }
+
+    pub(super) fn prompt(
+        &mut self,
+        title: &'static str,
+        label: &'static str,
+        value: String,
+        button: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        validate: impl Fn(&Self, &str) -> Option<&'static str> + 'static,
+        action: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.prompt_with_fields(
+            title, label, value, button, window, cx, validate, None, action,
+        );
+    }
+
+    pub(super) fn prompt_with_fields(
+        &mut self,
+        title: &'static str,
+        label: &'static str,
+        value: String,
+        button: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        validate: impl Fn(&Self, &str) -> Option<&'static str> + 'static,
+        fields: Option<PromptFields>,
+        action: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let input = cx.new(|cx| {
+            let state = InputState::new(window, cx).default_value(value);
+            #[cfg(target_os = "android")]
+            let state = state.placeholder(label);
+            state
+        });
+        let return_focus = window.focused(cx);
+        let focus = cx.focus_handle().tab_stop(false);
+        focus_text_on_desktop(&input, &focus, window, cx);
+        self.overlay = Some(Overlay {
+            title,
+            button,
+            variant: ButtonVariant::Primary,
+            focus,
+            cancel_focus: cx.focus_handle(),
+            return_focus,
+            body: DialogBody::Prompt {
+                label,
+                input,
+                error: None,
+                fields,
+                validate: Box::new(validate),
+                action: Box::new(action),
+            },
+        });
+        cx.notify();
+    }
+
+    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.overlay.take() {
+            if let Some(focus) = dialog.return_focus {
+                focus.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn submit_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut dialog) = self.overlay.take() else {
+            return;
+        };
+        let value = match &mut dialog.body {
+            DialogBody::Prompt {
+                input,
+                validate,
+                error,
+                ..
+            } => {
+                let value = input.read(cx).value().trim().to_owned();
+                *error = if value.is_empty() {
+                    Some(tr!("请输入名称。"))
+                } else {
+                    validate(self, &value)
+                };
+                if error.is_some() {
+                    focus_text_on_desktop(input, &dialog.focus, window, cx);
+                    self.overlay = Some(dialog);
+                    cx.notify();
+                    return;
+                }
+                value
+            }
+            DialogBody::Confirm { .. } => String::new(),
+        };
+        if let Some(focus) = dialog.return_focus {
+            focus.focus(window, cx);
+        }
+        match dialog.body {
+            DialogBody::Confirm { action, .. } => action(self, window, cx),
+            DialogBody::Prompt { action, .. } => action(self, value, window, cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn overlay_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let dialog = self.overlay.as_ref()?;
+        let colors = palette(cx);
+        let content = match &dialog.body {
+            DialogBody::Confirm {
+                description, lines, ..
+            } => column()
+                .child(muted(description.clone(), cx))
+                .children((!lines.is_empty()).then(|| {
+                    column().gap(SPACE_S1).children(lines.iter().map(|line| {
+                        div()
+                            .py(SPACE_S2)
+                            .border_b(STROKE_DIVIDER)
+                            .border_color(colors.border)
+                            .child(line.clone())
+                    }))
+                }))
+                .into_any_element(),
+            DialogBody::Prompt {
+                label,
+                input,
+                error,
+                fields,
+                ..
+            } => column()
+                .gap(SPACE_S3)
+                .child(text_field("prompt-input", label, input, *error, cx))
+                .children(fields.as_ref().map(|fields| fields(cx)))
+                .into_any_element(),
+        };
+        let body = column().gap(SPACE_S6).child(content).child(
+            row()
+                .justify_end()
+                .child(
+                    Button::new("cancel-dialog", tr!("取消"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .track_focus(&dialog.cancel_focus)
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.close_overlay(window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("submit-dialog", dialog.button)
+                        .tile()
+                        .variant(dialog.variant)
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.submit_overlay(window, cx)),
+                        ),
+                ),
+        );
+        let owner = cx.weak_entity();
+        Some(
+            form_dialog(
+                dialog.title,
+                &dialog.focus,
+                body,
+                move |window, cx| {
+                    let _ = owner.update(cx, |view, cx| view.close_overlay(window, cx));
+                },
+                window,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+}

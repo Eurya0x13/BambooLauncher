@@ -1,0 +1,549 @@
+mod accounts;
+mod content;
+mod mods;
+mod pack_update;
+mod shared_game;
+mod transfer;
+mod worlds;
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, BufReader, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use anyhow::{Context as _, Result, ensure};
+use gpui_kit::{Image, ImageFormat};
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+use crate::minecraft::{
+    self, InstalledVersion, LoaderSelection,
+    modrinth::{ModRecord, PackRecord},
+    settings::{GameLocation, GlobalSettings, InstanceOptions, JavaChoice},
+};
+
+use super::{
+    catalog::{Loader, VersionKind},
+    model::{
+        InstalledAsset, InstalledMod, InstalledPack, Instance, InstanceIcon, Library, WorldSave,
+    },
+};
+
+pub(super) use accounts::{OfflineAccounts, load_accounts, update_accounts};
+pub(super) use content::{install_content, installed_content, remove_content};
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) use mods::deduplicate;
+pub(super) use mods::{commit_mod_updates, install_mods, remove_mod, set_mod_enabled};
+pub(super) use pack_update::{commit_pack_update, pack_update_pending};
+pub(super) use transfer::{CopyOptions, copy_instance, finish_migration};
+pub(super) use worlds::{install_world, installed_worlds, rename_world};
+
+const CONFIG_FILE: &str = "instance.json";
+const GLOBAL_SETTINGS_FILE: &str = "game-settings.json";
+const HOME_INSTANCE_FILE: &str = "home-instance.json";
+
+pub(super) fn save_home_instance(instance: &Instance) -> Result<()> {
+    let directory = instance
+        .directory
+        .as_deref()
+        .context(tr!("实例还未安装完成"))?;
+    let private = minecraft::private_data_dir()?;
+    fs::create_dir_all(&private)?;
+    write(&private.join(HOME_INSTANCE_FILE), &directory)
+}
+
+fn home_instance(library: &Library, preference: &Path) -> Option<super::model::ItemId> {
+    let directory = File::open(preference)
+        .ok()
+        .and_then(|file| serde_json::from_reader::<_, PathBuf>(BufReader::new(file)).ok());
+    directory
+        .and_then(|directory| {
+            library
+                .instances
+                .iter()
+                .find(|instance| instance.directory.as_ref() == Some(&directory))
+        })
+        .or_else(|| library.instances.first())
+        .map(|instance| instance.id)
+}
+
+pub(super) fn load_global_settings() -> Result<GlobalSettings> {
+    let path = minecraft::private_data_dir()?.join(GLOBAL_SETTINGS_FILE);
+    match File::open(path) {
+        Ok(file) => serde_json::from_reader(BufReader::new(file)).context(tr!("解析全局游戏设置")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(GlobalSettings::default()),
+        Err(error) => Err(error).context(tr!("读取全局游戏设置")),
+    }
+}
+
+pub(super) fn save_global_settings(settings: &GlobalSettings) -> Result<()> {
+    minecraft::settings::jvm_arguments(&settings.game.jvm_args)?;
+    let directory = minecraft::private_data_dir()?;
+    fs::create_dir_all(&directory)?;
+    write(&directory.join(GLOBAL_SETTINGS_FILE), settings).context(tr!("保存全局游戏设置"))
+}
+
+pub(super) fn shared_directory() -> Result<PathBuf> {
+    Ok(minecraft::data_dir()?.join("shared-game"))
+}
+
+#[derive(Deserialize, Serialize)]
+struct Record {
+    name: String,
+    version: String,
+    kind: Option<VersionKind>,
+    required_java: Option<u8>,
+    #[serde(default)]
+    loader: Loader,
+    build: Option<String>,
+    launch_version: Option<String>,
+    #[serde(default, skip_serializing)]
+    jvm: Option<u8>,
+    #[serde(default, skip_serializing)]
+    args: String,
+    #[serde(default)]
+    options: Option<InstanceOptions>,
+    #[serde(default)]
+    game_location: GameLocation,
+    icon: SavedIcon,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pack: Option<SavedPack>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedPack {
+    #[serde(flatten)]
+    record: PackRecord,
+    icon: Option<Vec<u8>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SavedIcon {
+    Auto,
+    Bamboo,
+    Block(VersionKind),
+    Png(Vec<u8>),
+}
+
+impl From<&InstanceIcon> for SavedIcon {
+    fn from(icon: &InstanceIcon) -> Self {
+        match icon {
+            InstanceIcon::Auto => Self::Auto,
+            InstanceIcon::Bamboo => Self::Bamboo,
+            InstanceIcon::Block(kind) => Self::Block(*kind),
+            InstanceIcon::Custom(image) => Self::Png(image.bytes.clone()),
+        }
+    }
+}
+
+impl From<SavedIcon> for InstanceIcon {
+    fn from(icon: SavedIcon) -> Self {
+        match icon {
+            SavedIcon::Auto => Self::Auto,
+            SavedIcon::Bamboo => Self::Bamboo,
+            SavedIcon::Block(kind) => Self::Block(kind),
+            SavedIcon::Png(bytes) => {
+                Self::Custom(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+            }
+        }
+    }
+}
+
+impl Record {
+    fn new(instance: &Instance) -> Self {
+        Self {
+            name: instance.name.clone(),
+            version: instance.version.clone(),
+            kind: instance.kind(),
+            required_java: instance.required_java(),
+            loader: instance.loader,
+            build: instance.build.clone(),
+            launch_version: instance.launch_version.clone(),
+            jvm: None,
+            args: String::new(),
+            options: Some(instance.options.clone()),
+            game_location: if instance.shared_directory.is_some() {
+                GameLocation::Shared
+            } else {
+                GameLocation::Isolated
+            },
+            icon: SavedIcon::from(&instance.icon),
+            pack: instance.pack.as_ref().map(|pack| SavedPack {
+                record: pack.record.clone(),
+                icon: pack.icon.as_ref().map(|image| image.bytes.clone()),
+            }),
+        }
+    }
+}
+
+pub(super) fn load_library() -> Result<(Library, usize)> {
+    let mut library = Library::default();
+    let private = minecraft::private_data_dir()?;
+    let home = private.join(HOME_INSTANCE_FILE);
+    #[cfg(target_os = "android")]
+    let roots = std::iter::once(private).chain(minecraft::data_dir());
+    #[cfg(not(target_os = "android"))]
+    let roots = std::iter::once(private);
+    let mut failed = 0;
+    let mut saved = Vec::new();
+    for root in roots {
+        let path = root.join("instances");
+        let entries = match fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            #[cfg(target_os = "android")]
+            Err(error) => {
+                log::warn!("读取 {}: {error}", path.display());
+                failed += 1;
+                continue;
+            }
+            #[cfg(not(target_os = "android"))]
+            Err(error) => return Err(error).with_context(|| tr_format!("读取 {}", path.display())),
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                failed += 1;
+                continue;
+            };
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                || !entry.file_name().to_string_lossy().starts_with("instance-")
+            {
+                continue;
+            }
+            if let Err(error) = pack_update::recover_pack_update(&entry.path()) {
+                log::warn!(
+                    "Pack update recovery for {}: {error:#}",
+                    entry.path().display()
+                );
+                failed += 1;
+            }
+            let file = match File::open(entry.path().join(CONFIG_FILE)) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    failed += 1;
+                    continue;
+                }
+            };
+            let time = file
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok();
+            match serde_json::from_reader::<_, Record>(BufReader::new(file)) {
+                Ok(record) => saved.push((time, entry.path(), record)),
+                Err(_) => failed += 1,
+            }
+        }
+    }
+    saved.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (_, path, record) in saved {
+        let id = library.allocate_id();
+        let mut instance =
+            Instance::new(id, record.name, record.version, record.loader, record.build);
+        instance.version_kind = record.kind;
+        instance.java_requirement = record.required_java;
+        instance.launch_version = record
+            .launch_version
+            .or_else(|| Some(instance.version.clone()));
+        instance.options = record.options.unwrap_or_else(|| InstanceOptions {
+            java: record.jvm.map(JavaChoice::Major),
+            jvm_args: (!record.args.trim().is_empty()).then_some(record.args),
+            ..InstanceOptions::default()
+        });
+        if record.game_location == GameLocation::Shared {
+            instance.shared_directory = Some(shared_directory()?);
+        }
+        instance.icon = record.icon.into();
+        instance.pack = record.pack.map(|pack| InstalledPack {
+            record: pack.record,
+            icon: pack
+                .icon
+                .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))),
+        });
+        instance.directory = Some(path);
+        if let Some(shared) = instance.shared_directory.as_ref().and_then(|directory| {
+            library
+                .instances
+                .iter()
+                .find(|other| other.shared_directory.as_ref() == Some(directory))
+        }) {
+            instance.mods = shared.mods.clone();
+            instance.assets = shared.assets.clone();
+            instance.worlds = shared.worlds.clone();
+        } else {
+            failed += load_instance_contents(&mut instance, &mut library);
+        }
+        library.instances.push(instance);
+    }
+    if let Ok(root) = minecraft::data_dir() {
+        library.local_game_versions = library
+            .instances
+            .iter()
+            .map(|item| item.version.clone())
+            .collect();
+        library
+            .local_game_versions
+            .retain(|version| minecraft::launch::has_local_game_version(&root, version));
+    }
+    library.home = home_instance(&library, &home);
+    Ok((library, failed))
+}
+
+pub(super) fn load_instance_contents(instance: &mut Instance, library: &mut Library) -> usize {
+    let Some(directory) = instance.content_directory().map(Path::to_owned) else {
+        return 0;
+    };
+    let mut failed = 0;
+    match mods::installed(&directory) {
+        Ok(items) => {
+            instance.mods = items
+                .into_iter()
+                .map(|item| InstalledMod {
+                    id: instance
+                        .mods
+                        .iter()
+                        .find(|existing| existing.record.filename == item.record.filename)
+                        .map_or_else(|| library.allocate_id(), |existing| existing.id),
+                    record: item.record,
+                    enabled: item.enabled,
+                })
+                .collect();
+        }
+        Err(_) => failed += 1,
+    }
+    let worlds = match installed_worlds(&directory) {
+        Ok(worlds) => worlds,
+        Err(_) => {
+            failed += 1;
+            return failed;
+        }
+    };
+    match installed_content(&directory, &worlds) {
+        Ok(items) => {
+            instance.assets = items
+                .into_iter()
+                .map(|record| InstalledAsset {
+                    id: instance
+                        .assets
+                        .iter()
+                        .find(|existing| {
+                            existing.record.folder == record.folder
+                                && existing.record.filename == record.filename
+                                && existing.record.world == record.world
+                        })
+                        .map_or_else(|| library.allocate_id(), |existing| existing.id),
+                    record,
+                })
+                .collect();
+        }
+        Err(_) => failed += 1,
+    }
+    instance.worlds = worlds
+        .into_iter()
+        .map(|record| WorldSave {
+            id: instance
+                .worlds
+                .iter()
+                .find(|existing| existing.record.folder == record.folder)
+                .map_or_else(|| library.allocate_id(), |existing| existing.id),
+            record,
+        })
+        .collect();
+    failed
+}
+
+pub(super) fn reload_instance_contents(library: &mut Library, id: super::model::ItemId) -> usize {
+    let Some(index) = library
+        .instances
+        .iter()
+        .position(|instance| instance.id == id)
+    else {
+        return 0;
+    };
+    let mut instance = library.instances.remove(index);
+    let failed = load_instance_contents(&mut instance, library);
+    instance.mod_updates.invalidate();
+    library.instances.insert(index, instance);
+    failed
+}
+
+pub(super) fn save_new_instance(
+    instance: &Instance,
+    version: &minecraft::InstalledVersion,
+    contents: Option<(&Path, &[ModRecord])>,
+) -> Result<PathBuf> {
+    let root = minecraft::data_dir()?.join("instances");
+    fs::create_dir_all(&root).with_context(|| tr_format!("创建 {}", root.display()))?;
+    let directory = tempfile::Builder::new()
+        .prefix("instance-")
+        .tempdir_in(&root)?;
+    let mut record = Record::new(instance);
+    record.required_java = version.required_java;
+    record.launch_version = Some(version.launch_version.clone());
+    write(&directory.path().join(CONFIG_FILE), &record)?;
+    if let Some(shared) = &instance.shared_directory {
+        let game = shared.join("game");
+        #[cfg(not(target_os = "android"))]
+        fs::create_dir_all(&game).context(tr!("创建共用游戏目录"))?;
+        #[cfg(target_os = "android")]
+        let created = {
+            fs::create_dir_all(shared)?;
+            match fs::create_dir(&game) {
+                Ok(()) => true,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && game.is_dir() => {
+                    false
+                }
+                Err(error) => return Err(error).context(tr!("创建共用游戏目录")),
+            }
+        };
+        if let Some((source, records)) = contents {
+            shared_game::install_pack(shared, source, records)?;
+        }
+        #[cfg(target_os = "android")]
+        if created {
+            minecraft::launch::seed_android_options(&game)?;
+        }
+    } else {
+        let game = directory.path().join("game");
+        if let Some((source, records)) = contents {
+            fs::rename(source, &game).context(tr!("提交整合包的游戏目录"))?;
+            mods::write_manifest(directory.path(), records)?;
+        } else {
+            fs::create_dir(&game)?;
+        }
+        #[cfg(target_os = "android")]
+        minecraft::launch::seed_android_options(&game)?;
+    }
+    Ok(directory.keep())
+}
+
+pub(super) fn save_settings(
+    instance: &Instance,
+    name: &str,
+    options: &InstanceOptions,
+    icon: &InstanceIcon,
+) -> Result<()> {
+    let directory = instance
+        .directory
+        .as_deref()
+        .context(tr!("实例还未安装完成"))?;
+    let _lock = minecraft::game_directory::lock(directory)?;
+    let file = directory.join(CONFIG_FILE);
+    let mut config = load_matching_config(&file, instance)?;
+    config["name"] = serde_json::Value::String(name.to_owned());
+    config["options"] = serde_json::to_value(options)?;
+    config["icon"] = serde_json::to_value(SavedIcon::from(icon))?;
+    write(&file, &config)
+}
+
+pub(super) fn save_loader_change(
+    instance: &Instance,
+    loader: Option<&LoaderSelection>,
+    installed: &InstalledVersion,
+) -> Result<()> {
+    let directory = instance
+        .directory
+        .as_deref()
+        .context(tr!("实例还未安装完成"))?;
+    let content = instance
+        .content_directory()
+        .context(tr!("实例还未安装完成"))?;
+    let _instance_lock = minecraft::game_directory::lock(directory)?;
+    let _content_lock = (content != directory)
+        .then(|| minecraft::game_directory::lock(content))
+        .transpose()?;
+    let _active_game = minecraft::game_directory::lock_if_present(content)?;
+    #[cfg(not(target_os = "android"))]
+    minecraft::game_directory::check_game_processes(content)?;
+    let file = directory.join(CONFIG_FILE);
+    let mut config = load_matching_config(&file, instance)?;
+    config["loader"] =
+        serde_json::to_value(loader.map_or(Loader::Vanilla, |loader| loader.loader))?;
+    config["build"] = serde_json::to_value(loader.map(|loader| loader.build.as_str()))?;
+    config["launch_version"] = serde_json::to_value(&installed.launch_version)?;
+    config["required_java"] = serde_json::to_value(installed.required_java)?;
+    write(&file, &config)
+}
+
+fn load_matching_config(file: &Path, instance: &Instance) -> Result<serde_json::Value> {
+    let config: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(file)?))?;
+    let saved = Record::deserialize(&config)?;
+    ensure!(
+        config.is_object()
+            && saved.version == instance.version
+            && saved.loader == instance.loader
+            && saved.build == instance.build
+            && saved.launch_version.as_deref().unwrap_or(&saved.version)
+                == instance
+                    .launch_version
+                    .as_deref()
+                    .unwrap_or(&instance.version)
+            && (saved.game_location == GameLocation::Shared) == instance.shared_directory.is_some(),
+        tr!("实例运行配置已更改，请重新打开启动器。")
+    );
+    Ok(config)
+}
+
+pub(super) fn remove(instance: &Instance) -> Result<()> {
+    let directory = instance
+        .directory
+        .as_deref()
+        .context(tr!("实例还未安装完成"))?;
+    let content = instance
+        .content_directory()
+        .context(tr!("实例还未安装完成"))?;
+    let _instance_lock = minecraft::game_directory::lock(directory)?;
+    let _content_lock = (content != directory)
+        .then(|| minecraft::game_directory::lock(content))
+        .transpose()?;
+    let _active_game = minecraft::game_directory::lock_if_present(content)?;
+    #[cfg(not(target_os = "android"))]
+    minecraft::game_directory::check_game_processes(content)?;
+    #[cfg(windows)]
+    drop(_active_game);
+    match fs::remove_dir_all(directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result.with_context(|| tr_format!("删除 {}", directory.display())),
+    }
+}
+
+pub(super) fn write(path: &Path, record: &impl Serialize) -> Result<()> {
+    let mut staged = NamedTempFile::new_in(path.parent().context(tr!("保存目录无效"))?)?;
+    serde_json::to_writer(&mut staged, record)?;
+    staged.flush()?;
+    staged.as_file().sync_all()?;
+    staged.persist(path)?;
+    Ok(())
+}
+
+fn lock(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .context(tr!("打开数据文件锁"))?;
+    file.try_lock().context(tr!("另一个进程正在修改相关数据"))?;
+    Ok(file)
+}
+
+fn real_directory(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            anyhow::ensure!(
+                metadata.is_dir(),
+                tr_format!("{} 不是实例内的普通目录", path.display())
+            );
+            Ok(true)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| tr_format!("检查 {}", path.display())),
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../test/ui/desktop/store.rs"]
+mod tests;

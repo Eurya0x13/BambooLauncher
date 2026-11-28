@@ -1,0 +1,570 @@
+[
+  {
+    "id": "iris",
+    "name": "Iris",
+    "kind": "mod",
+    "summary": "为 Minecraft 添加光影支持。",
+    "versions": [
+      {
+        "id": "bAo1Qhte",
+        "version": "1.8.14-beta.1+1.21.1-fabric",
+        "game": "1.21.1",
+        "loader": "Fabric",
+        "file": "iris-fabric-1.8.14-beta.1+mc1.21.1.jar",
+        "needs": [
+          "SMxNOGZ6"
+        ],
+        "published": "2026-06-13"
+      },
+      {
+        "id": "A99vfwJc",
+        "version": "1.8.7+1.21.1-fabric",
+        "game": "1.21.1",
+        "loader": "Fabric",
+        "file": "iris-fabric-1.8.7+mc1.21.1.jar",
+        "needs": [
+          "26nVNc41"
+        ],
+        "published": "2025-02-20"
+      }
+    ],
+    "category": "渲染工具",
+    "downloads": 196204139,
+    "tags": [
+      "光影支持"
+    ]
+  },
+  {
+    "id": "sodium",
+    "name": "Sodium",
+    "kind": "mod",
+    "summary": "优化渲染性能与画面流畅度。",
+    "versions": [
+      {
+        "id": "SMxNOGZ6",
+        "version": "mc1.21.1-0.8.13-fabric",
+        "game": "1.21.1",
+        "loader": "Fabric",
+        "file": "sodium-fabric-0.8.13+mc1.21.1.jar",
+        "needs": [],
+        "published": "2026-08-28"
+      },
+      {
+        "id": "26nVNc41",
+        "version": "mc1.21.1-0.6.9-fabric",
+        "game": "1.21.1",
+        "loader": "Fabric",
+        "file": "sodium-fabric-0.6.9+mc1.21.1.jar",
+        "needs": [],
+        "published": "2025-02-19"
+      }
+    ],
+    "category": "性能优化",
+    "downloads": 254323884,
+    "tags": [
+      "渲染"
+    ]
+  },
+  {
+    "id": "lithium",
+    "name": "Lithium",
+    "kind": "mod",
+    "summary": "优化游戏逻辑与性能。",
+    "versions": [
+      {
+        "id": "N08Z8wog",
+        "version": "mc1.21.1-0.15.4-fabric",
+        "game": "1.21.1",
+        "loader": "Fabric",
+        "file": "lithium-fabric-0.15.4+mc1.21.1.jar",
+        "needs": [],
+        "published": "2026-06-27"
+      }
+    ],
+    "category": "性能优化",
+    "downloads": 144826961,
+    "tags": [
+      "游戏逻辑"
+    ]
+  },
+  {
+    "id": "jei",
+    "name": "Just Enough Items",
+    "kind": "mod",
+    "summary": "在物品栏中查看合成方式和用途。",
+    "versions": [
+      {
+        "id": "IrfJO7PN",
+        "version": "15.59.0.212",
+        "game": "1.20.1",
+        "loader": "Forge",
+        "file": "jei-1.20.1-forge-15.59.0.212.jar",
+        "needs": [],
+        "published": "2026-09-16"
+      }
+    ],
+    "category": "界面工具",
+    "downloads": 86298422,
+    "tags": [
+      "合成查询"
+    ]
+  },
+  {
+    "id": "fabulously-optimized",
+    "name": "Fabulously Optimized",
+    "kind": "pack",
+    "summary": "带光影支持与原版体验优化的 Fabric 整合包。",
+    "versions": [
+      {
+        "id": "N276l2ON",
+        "version": "6.5.0",
+        "game": "1.21.1",
+        "loader": "Fabric",
+        "loaderVersion": "0.19.3",
+        "file": "Fabulously.Optimized-v6.5.0.mrpack",
+        "fileCount": 50,
+        "needs": [],
+        "mods": [
+          {
+            "name": "animatica-0.6.1+1.21",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "BetterGrassify-1.8.6+fabric.1.21.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "bettermounthud-1.2.4",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "capes-1.5.4+1.21-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "citresewn-1.2.2+1.21",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "cloth-config-15.0.140-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "continuity-3.0.0+1.21",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "controlify-3.0.0+lts+1.21.1-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "CrashAssistant-fabric-1.20.2-1.21.4-1.11.9",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "cwb-fabric-3.0.0+mc1.21",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "Debugify-1.21.1+1.0",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "dynamic-fps-3.11.4+minecraft-1.21.0-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "e4mc-fabric-6.1.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "enhancedblockentities-0.10.2+1.21",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "entity_model_features-3.2.4-1.21-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "entity_texture_features_1.21-fabric-7.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "entityculling-fabric-1.10.2-mc1.21.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "Fabric API",
+            "version": "0.116.12+1.21.1",
+            "enabled": true
+          },
+          {
+            "name": "fabric-language-kotlin-1.13.12+kotlin.2.4.0",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "fabricskyboxes-0.7.4+mc1.21",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "fabrishot-1.14.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "fastquit-3.0.0+1.20.6",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "ferritecore-7.0.3-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "fsb-interop-1.4.0+mc1.21-build.54",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "ImmediatelyFast-Fabric-1.6.10+1.21.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "Iris",
+            "version": "fabric-1.8.8+mc1.21.1",
+            "enabled": true,
+            "projectId": "iris"
+          },
+          {
+            "name": "lambdynamiclights-4.8.8+1.21.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "language-reload-1.7.6+1.21.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "Lithium",
+            "version": "fabric-0.15.3+mc1.21.1",
+            "enabled": true,
+            "projectId": "lithium"
+          },
+          {
+            "name": "main-menu-credits-1.2.0",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "mixintrace-1.1.1+1.17",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "Mod Menu",
+            "version": "11.0.4",
+            "enabled": true
+          },
+          {
+            "name": "modelfix-1.21-1.6-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "modernfix-fabric-5.25.1+mc1.21.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "morechathistory-1.3.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "moreculling-fabric-1.21.1-1.0.7",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "NoChatReports-FABRIC-1.21.1-v2.9.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "optigui-2.3.0-beta.9+1.21",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "paginatedadvancements-2.5.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "polytone-fabric-1.21-3.7.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "puzzle-fabric-2.3.0+1.21.1",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "reeses-sodium-options-fabric-1.8.3+mc1.21.4",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "rrls-5.0.10+mc1.21.1-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "Sodium",
+            "version": "fabric-0.6.13+mc1.21.1",
+            "enabled": true,
+            "projectId": "sodium"
+          },
+          {
+            "name": "Sodium Extra",
+            "version": "fabric-0.6.0+mc1.21.1",
+            "enabled": true
+          },
+          {
+            "name": "yet_another_config_lib_v3-3.8.2+1.21.1-fabric",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "yosbr-0.1.2",
+            "version": "",
+            "enabled": true
+          },
+          {
+            "name": "zoomify-2.15.2+1.21.1",
+            "version": "",
+            "enabled": true
+          }
+        ],
+        "published": "2026-06-08"
+      }
+    ],
+    "category": "性能优化",
+    "downloads": 19449265,
+    "tags": [
+      "光影支持",
+      "原版风格"
+    ]
+  },
+  {
+    "id": "w0TnApzs",
+    "name": "Faithful 32x",
+    "kind": "texture",
+    "summary": "保留原版外观的 32×32 高清材质。",
+    "versions": [
+      {
+        "id": "ruZOIEZE",
+        "version": "1.21.1-june-2026",
+        "games": [
+          "1.21",
+          "1.21.1"
+        ],
+        "file": "Faithful 32x - 1.21.1.zip",
+        "published": "2026-06-19"
+      },
+      {
+        "id": "oHo9IUvX",
+        "version": "1.21.4-june-2026",
+        "games": [
+          "1.21.4"
+        ],
+        "file": "Faithful 32x - 1.21.4.zip",
+        "published": "2026-06-19"
+      },
+      {
+        "id": "VgTWEXF2",
+        "version": "1.20.1-june-2026",
+        "games": [
+          "1.20",
+          "1.20.1"
+        ],
+        "file": "Faithful 32x - 1.20.1.zip",
+        "published": "2026-06-19"
+      }
+    ],
+    "category": "原版风格",
+    "downloads": 5374935,
+    "tags": [
+      "32×32"
+    ]
+  },
+  {
+    "id": "HVnmMxH1",
+    "name": "Complementary Reimagined",
+    "kind": "shader",
+    "summary": "原版风格的光照、反射和云层。",
+    "versions": [
+      {
+        "id": "71Hn3myZ",
+        "version": "r5.3",
+        "games": [
+          "1.10",
+          "1.10.1",
+          "1.10.2",
+          "1.11",
+          "1.11.1",
+          "1.11.2",
+          "1.12",
+          "1.12.1",
+          "1.12.2",
+          "1.13",
+          "1.13.1",
+          "1.13.2",
+          "1.14",
+          "1.14.1",
+          "1.14.2",
+          "1.14.3",
+          "1.14.4",
+          "1.15",
+          "1.15.1",
+          "1.15.2",
+          "1.16",
+          "1.16.1",
+          "1.16.2",
+          "1.16.3",
+          "1.16.4",
+          "1.16.5",
+          "1.17",
+          "1.17.1",
+          "1.18",
+          "1.18.1",
+          "1.18.2",
+          "1.19",
+          "1.19.1",
+          "1.19.2",
+          "1.19.3",
+          "1.19.4",
+          "1.20",
+          "1.20.1",
+          "1.20.2",
+          "1.20.3",
+          "1.20.4",
+          "1.20.5",
+          "1.20.6",
+          "1.21",
+          "1.21.1",
+          "1.21.2",
+          "1.21.3",
+          "1.8.9",
+          "1.9",
+          "1.9.1",
+          "1.9.2",
+          "1.9.3",
+          "1.9.4"
+        ],
+        "file": "ComplementaryReimagined_r5.3.zip",
+        "renderers": [
+          "Iris",
+          "OptiFine"
+        ],
+        "published": "2024-09-23"
+      }
+    ],
+    "category": "原版风格",
+    "downloads": 73389846,
+    "tags": [
+      "光照"
+    ]
+  },
+  {
+    "id": "aSby5nDx",
+    "name": "Showcase Maker",
+    "kind": "data",
+    "summary": "借助盔甲架布置可回放的导览点。",
+    "versions": [
+      {
+        "id": "vZSwxIPZ",
+        "version": "1.0.0+1.21-1.21.1",
+        "games": [
+          "1.21",
+          "1.21.1"
+        ],
+        "file": "ShowcaseMaker.zip",
+        "published": "2026-07-21"
+      }
+    ],
+    "category": "建造工具",
+    "downloads": 37
+  },
+  {
+    "id": "cf-322506",
+    "kind": "shader",
+    "name": "BSL Shaders",
+    "source": "CurseForge",
+    "category": "奇幻",
+    "downloads": 91218254,
+    "summary": "色彩明亮的电影感光影。",
+    "versions": [
+      {
+        "id": "cf-5637321",
+        "version": "v8.3",
+        "games": [
+          "1.21.1",
+          "1.21",
+          "1.20.4",
+          "1.20.1"
+        ],
+        "file": "BSLOriginal_v8.3.zip",
+        "renderers": [
+          "Iris",
+          "OptiFine"
+        ],
+        "published": "2024-08-17"
+      }
+    ]
+  },
+  {
+    "id": "cf-1606883",
+    "kind": "world",
+    "name": "OneBlock World",
+    "source": "CurseForge",
+    "category": "生存挑战",
+    "downloads": 321421,
+    "summary": "从一块会不断刷新的方块开始生存。",
+    "versions": [
+      {
+        "id": "cf-9095494",
+        "version": "1.2.4",
+        "games": [
+          "1.21.1",
+          "1.21"
+        ],
+        "file": "One Block v1.2.4.zip",
+        "published": "2026-10-08"
+      }
+    ]
+  }
+]

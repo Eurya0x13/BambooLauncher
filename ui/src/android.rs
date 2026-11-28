@@ -1,0 +1,67 @@
+use std::rc::Rc;
+
+use gpui_kit::component::{WindowExt as _, input::AnyInputState};
+use gpui_kit::{
+    App, AppContext as _, Application, FocusId, Global, SharedString, WindowOptions, init,
+    open_window,
+};
+
+use crate::{
+    design_system::{Appearance, register_fonts},
+    desktop::{AppShell, LauncherAssets},
+};
+
+pub use crate::android_insets::update_cutout;
+
+pub struct StartupAppearance {
+    pub colors: [i32; 8],
+    pub page_padding_dp: f32,
+    pub track_height_dp: f32,
+}
+
+struct NativeAppearance(fn([i32; 4], StartupAppearance));
+
+impl Global for NativeAppearance {}
+
+type NativeEditorHintProvider = Rc<dyn Fn(FocusId) -> Option<SharedString>>;
+
+pub fn run(
+    application: Application,
+    native_appearance: fn([i32; 4], StartupAppearance),
+    set_native_editor_hint_provider: fn(NativeEditorHintProvider),
+) {
+    application.with_assets(LauncherAssets).run(move |cx| {
+        cx.set_global(NativeAppearance(native_appearance));
+        init(cx);
+        register_fonts(cx);
+        Appearance::Dark.apply(cx);
+        open_window(WindowOptions::default(), cx, |window, cx| {
+            let window_context = window.to_async(cx);
+            set_native_editor_hint_provider(Rc::new(move |focus| {
+                window_context
+                    .clone()
+                    .update(|window, cx| {
+                        if !focus.is_focused(window) {
+                            return None;
+                        }
+                        let presentation = match window.focused_input(cx)? {
+                            AnyInputState::Input(state) => state.read(cx).presentation(),
+                            AnyInputState::Textarea(state) => state.read(cx).presentation(),
+                            AnyInputState::Editor(state) => state.read(cx).presentation(),
+                            AnyInputState::Otp(_) => return None,
+                        };
+                        Some(presentation.placeholder().clone())
+                    })
+                    .ok()
+                    .flatten()
+            }));
+            cx.new(|cx| AppShell::new(window, cx))
+        })
+        .expect("open Android launcher window");
+        log::info!("Launcher window opened");
+    });
+}
+
+pub(crate) fn set_native_appearance(cx: &App, editor: [i32; 4], startup: StartupAppearance) {
+    (cx.global::<NativeAppearance>().0)(editor, startup);
+}
