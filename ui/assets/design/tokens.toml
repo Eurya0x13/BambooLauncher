@@ -1,0 +1,485 @@
+schema_version = 2
+spec_version = "1.6"
+defaults_status = "proposed"
+upstream_reference = "longbridge/gpui-kit@v0.10.0"
+principles = ["design_system_first", "component_driven", "agent_friendly", "consistency_over_creativity"]
+visual_style = "chinese_flat_bamboo"
+layout_influence = "swiss_international_typographic_style"
+
+[theme]
+default = "dark"
+preferences = ["dark", "light", "system"]
+opaque_format = "sRGB #RRGGBB"
+translucent_format = "sRGB #RRGGBBAA"
+
+[theme.dark]
+canvas = "#111714"
+surface = "#18201C"
+surface_raised = "#212B25"
+surface_hover = "#27342D"
+surface_pressed = "#303D35"
+surface_selected = "#253C32"
+surface_disabled = "#252E29"
+border = "#35413A"
+border_control = "#84938A"
+text = "#EDF1EB"
+text_muted = "#A6B1A8"
+text_disabled = "#78867B"
+accent = "#8BCBAD"
+accent_hover = "#A5D9BE"
+accent_pressed = "#79BD9A"
+on_accent = "#13251C"
+memory_used = "#456756"
+memory_allocated = "#8BCBAD"
+focus_ring = "#A5DABC"
+success = "#43C58A"
+warning = "#E8B45A"
+warning_fill = "#F0BB59"
+warning_fill_hover = "#FFCF75"
+warning_fill_pressed = "#DFA645"
+on_warning = "#241806"
+danger = "#F08B94"
+danger_hover = "#F69BA2"
+danger_pressed = "#DA6D76"
+on_danger = "#251518"
+info = "#7BBBF3"
+scrim = "#00000099"
+shadow = "#00000055"
+
+[theme.light]
+canvas = "#F6F4EC"
+surface = "#FFFCF4"
+surface_raised = "#FFFCF5"
+surface_hover = "#EEEDE3"
+surface_pressed = "#E5E6DA"
+surface_selected = "#E0EBDF"
+surface_disabled = "#EFEDE3"
+border = "#DEDDD0"
+border_control = "#6D796F"
+text = "#1D2821"
+text_muted = "#505E53"
+text_disabled = "#6A756B"
+accent = "#29624D"
+accent_hover = "#204F3D"
+accent_pressed = "#163F2F"
+on_accent = "#FFFFFF"
+memory_used = "#29624D"
+memory_allocated = "#609372"
+focus_ring = "#235E47"
+success = "#166544"
+warning = "#7A4B00"
+warning_fill = "#F5C34F"
+warning_fill_hover = "#FFD36E"
+warning_fill_pressed = "#E5AC3D"
+on_warning = "#241806"
+danger = "#A82A3D"
+danger_hover = "#922137"
+danger_pressed = "#7B172D"
+on_danger = "#FFFFFF"
+info = "#115C9B"
+scrim = "#111B1570"
+shadow = "#15211926"
+
+[contrast]
+text_min = 4.5
+large_text_min = 3.0
+non_text_min = 3.0
+active_surfaces = ["canvas", "surface", "surface_raised", "surface_hover", "surface_pressed", "surface_selected"]
+text_on_active_surfaces = ["text", "text_muted", "accent", "success", "warning", "danger", "info"]
+non_text_on_active_surfaces = ["border_control", "focus_ring", "accent", "accent_hover", "accent_pressed", "danger", "danger_hover", "danger_pressed"]
+text_pairs = [
+  { fg = "on_accent", bg = ["accent", "accent_hover", "accent_pressed"] },
+  { fg = "on_warning", bg = ["warning_fill", "warning_fill_hover", "warning_fill_pressed"] },
+  { fg = "on_danger", bg = ["danger", "danger_hover", "danger_pressed"] },
+]
+
+# 几何单位为桌面逻辑像素及 Android dp。文字另见 typography。
+[space]
+s0 = 0
+s1 = 4
+s2 = 8
+s3 = 12
+s4 = 16
+s5 = 20
+s6 = 24
+s8 = 32
+s12 = 48
+
+[radius]
+none = 0
+sm = 6
+md = 8
+lg = 12
+full = 999
+
+[stroke]
+divider = 1
+control = 1
+focus = 2
+focus_offset = 2
+selection = 3
+
+[icon]
+small = 16
+medium = 20
+large = 24
+inline = 18
+launch = 18
+
+# 数组依次为字号和行高。Android 用基准 sp。weight 为字重。
+[typography]
+display = { desktop_px = [28, 36], android_sp = [28, 36], weight = 600, family = "ui" }
+h1 = { desktop_px = [24, 32], android_sp = [24, 32], weight = 600, family = "ui" }
+h2 = { desktop_px = [20, 28], android_sp = [20, 28], weight = 600, family = "ui" }
+h3 = { desktop_px = [16, 24], android_sp = [16, 24], weight = 600, family = "ui" }
+detail = { desktop_px = [14, 20], android_sp = [16, 24], weight = 400, family = "ui" }
+body = { desktop_px = [14, 20], android_sp = [16, 24], weight = 400, family = "ui" }
+label = { desktop_px = [13, 20], android_sp = [14, 20], weight = 500, family = "ui" }
+caption = { desktop_px = [12, 16], android_sp = [12, 16], weight = 400, family = "ui" }
+mono = { desktop_px = [13, 20], android_sp = [14, 20], weight = 400, family = "mono" }
+
+# 单行图文组合的标签上移量，按实际字号缩放。
+[typography.inline_center]
+latin_em = 0.0
+cjk_em = 0.13
+
+# 阴影数组依次为 x 偏移、y 偏移、模糊半径、扩张量。颜色取主题的 shadow。
+[elevation]
+flat = [0, 0, 0, 0]
+popover = [0, 4, 12, 0]
+modal = [0, 12, 32, 0]
+
+[motion]
+fast_ms = 100
+normal_ms = 160
+page_ms = 220
+reduced_ms = 0
+
+[controls]
+desktop_min_target = 32
+desktop_height = { small = 32, medium = 36, large = 44, list_row = 44 }
+action_padding = 10
+android_min_target_dp = 48
+
+[components.button]
+variants = ["primary", "secondary", "outline", "danger_outline", "ghost", "danger"]
+sizes = ["small", "medium", "large"]
+data_states = ["ready", "loading", "disabled"]
+default_variant = "secondary"
+default_size = "medium"
+default_state = "ready"
+visual_priority = ["disabled", "loading", "pressed", "hover", "default"]
+focus_visible_is_independent = true
+emphasized_variants = ["primary", "danger"]
+
+[components.footer_action]
+min_width = 104
+desktop_height = "medium"
+
+[components.icon_button]
+radius = "none"
+default_size = "medium"
+icon_size = "medium"
+accessible_name_required = true
+desktop_tooltip_on = ["hover", "keyboard_focus"]
+
+[components.field]
+radius = "none"
+surface = "surface"
+border = "border_control"
+focus = "focus_ring"
+label_style = "label"
+single_line_style = "body"
+desktop_single_line_height = "medium"
+technical_style = "mono"
+desktop_technical_min_height = "large"
+
+[components.status_badge]
+tones = ["neutral", "info", "success", "warning", "danger"]
+
+[components.switch]
+track_width = 32
+track_height = 18
+thumb_size = 10
+radius = "none"
+
+[components.radio_group]
+two_choice_presentation = "outlined_buttons"
+desktop_height = "small"
+minimum_button_width = 84
+gap = "s2"
+selected_surface = "surface_selected"
+selected_border = "accent"
+
+[components.linear_track]
+height = 10
+radius = "none"
+border = "border_control"
+
+[components.slider]
+track = "components.linear_track"
+thumb_size = 16
+desktop_hit_height = "medium"
+android_min_hit_height = "controls.android_min_target_dp"
+thumb_above_track = true
+thumb_focus_ring = "focus_ring"
+show_focus_on_pointer_press = true
+
+[layout]
+desktop_flows_status = "approved"
+main_routes = ["home", "instances", "resources"]
+resource_categories = ["modpack", "mod", "resource_pack", "shader", "data_pack", "world"]
+show_download_tile_with = ["running", "failed"]
+retain_completed_downloads = false
+secondary_route = "settings"
+account_route = "accounts"
+media_aspect = [16, 9]
+media_card_preferred_min = 248
+form_max = 720
+dialog_width = 448
+
+[layout.home]
+recent_tile_limit = 3
+recent_tile_min_height = 128
+selected_marker = "stroke.selection"
+news_limit = 8
+
+[layout.filter_reset]
+routes = ["instances", "resources"]
+position = "before_theme_toggle"
+visibility = "active_filters_only"
+icon = "funnel-x"
+
+[layout.settings]
+menu_width = 160
+tabs = ["game", "java", "appearance"]
+default_tab = "game"
+fixed_header = true
+scroll_body = true
+section_order = ["basic", "global_game", "game_directories"]
+basic_rows = ["language", "sync_game_language", "version_isolation", "check_game_integrity", "game_window_size"]
+global_rows = ["java_selection", "memory_allocation", "process_priority", "graphics_settings", "advanced_launch"]
+default_collapsed = ["java_selection", "graphics_settings", "advanced_launch", "game_directories"]
+language = { control = "menu_item", options = ["auto", "zh-CN", "en-US"], default = "auto", fallback = "en-US", when = "on_save" }
+sync_game_language = { control = "switch", default = false, platforms = ["desktop", "android"], when = "before_launch" }
+version_isolation = { control = "menu_item", options = ["all", "modded", "none"], default = "modded", scope = "new_instances" }
+check_game_integrity = { control = "switch", default = true, when = "before_launch" }
+game_window_size = { desktop_control = "menu_item", desktop_options = ["game", "borderless", "exclusive"], desktop_default = "game", android_control = "read_only", android_value = "fullscreen" }
+java_selection = { default = "auto", choices = ["auto", "available_runtimes"], management_tab = "java" }
+
+[layout.settings.memory]
+modes = ["auto", "manual"]
+default_mode = "auto"
+control = "components.radio_group"
+surfaces = ["global_settings", "instance_settings", "instance_create"]
+show_effective_mode_when_inherited = true
+show_usage_in = "manual"
+manual_order = ["allocation_slider", "usage_meter"]
+slider_legend = [
+  { value = "allocation", label = "分配占用内存", marker = "filled_square", align = "left" },
+  { value = "maximum", label = "可分配最大内存", marker = "outline_square", align = "right" },
+]
+usage_track = "components.linear_track"
+usage_segment_colors = ["memory_used", "memory_allocated", "surface_hover"]
+preserve_manual_value = true
+allocation_overflow = "clamp_segment_show_excess"
+slider_step_mib = 512
+
+[layout.resource_header]
+title_alignment = "left"
+category_buttons_alignment = "right"
+category_buttons_single_row = true
+category_button_height = "small"
+category_button_gap = "s2"
+context_return_position = "beside_title"
+
+[layout.resource_toolbar]
+filter_fields = ["source", "game_version", "category", "sort"]
+column_width = 176
+min_column_width = 150
+field_label_position = "above"
+control_height = "medium"
+column_gap = "s4"
+group_gap = "s2"
+wrap = "shared_grid_4_2_1"
+reset_preserves = ["source", "resource_type", "target_instance", "filters_expanded"]
+
+[layout.resource_toolbar.primary_fields_by_type]
+pack = ["search", "target_loader"]
+mod = ["search", "target_loader", "target_instance"]
+texture = ["search", "target_instance"]
+shader = ["search", "target_instance"]
+data = ["search", "target_instance"]
+world = ["search", "target_instance", "world_import_actions"]
+
+[layout.resource_results]
+thumbnail_size = 42
+selected_marker = "stroke.selection"
+
+[layout.instance_icon]
+auto_icon_priority = ["modpack_icon", "loader_logo", "minecraft_version_icon", "placeholder"]
+auto_cover_priority = ["modpack_icon", "instance_cover", "loader_logo", "minecraft_version_icon", "placeholder"]
+picker_entries = ["create_confirmation", "instance_settings"]
+choices = ["auto", "bamboo", "release", "legacy", "snapshot", "april", "custom"]
+custom_mime_types = ["image/png", "image/jpeg", "image/webp"]
+custom_crop = "center_square"
+settings_apply_on = "save_settings"
+settings_sync_targets = ["home", "instances", "instance_detail"]
+
+[layout.instance_config_rows]
+surfaces = ["instance_overview", "create_summary"]
+card_title = "运行配置"
+card_radius = "none"
+card_padding = "s4"
+card_surface = "surface"
+card_border = "border"
+title_style = "h3"
+title_gap = 6
+text_style = "detail"
+desktop_min_height = "medium"
+block_padding = "s1"
+
+[layout.instance_list]
+width = "available"
+primary_action = "create_instance"
+secondary_action_before_primary = "browse_modpacks"
+filters = ["name", "game_version", "mod_loader"]
+columns = ["icon", "name", "game_version", "mod_loader", "status", "open"]
+tags_position = "below_name"
+
+[layout.instance_create]
+presentation = "page"
+steps = ["game_version", "mod_loader", "confirm"]
+width = "available"
+version_filters = ["all", "release", "snapshot", "april", "legacy"]
+default_version_filter = "release"
+version_columns = ["version", "type", "published"]
+loader_options = ["vanilla", "fabric", "forge", "neoforge", "quilt"]
+loader_version_picker = "search_dialog"
+input_fields = ["name", "game_settings"]
+review_sections = ["instance_icon", "configuration_summary"]
+summary_fields = ["game_version", "mod_loader", "loader_version", "required_java", "jvm", "jvm_args"]
+
+[layout.instance_game_settings]
+entries = ["instance_create", "instance_settings"]
+expanded_by_default = true
+default = "inherit"
+override_scope = "field"
+reset_position = "before_custom_status"
+reset_updates = "draft"
+
+[layout.install]
+desktop_max_width = 1000
+task_row_height = 34
+meter_track = "components.linear_track"
+tile_meter_height = 3
+tile_accent_width = 2
+new_instance_result = "instance_detail"
+auto_open_result_only_while_viewing_task = true
+
+[layout.instance_detail]
+tabs = ["overview", "mods", "content", "settings", "logs"]
+tabs_single_row = true
+tabs_alignment = "left"
+width = "available"
+settings_form_width = "available"
+launch_action = "bottom_right"
+delete_action = "bottom_left"
+
+[layout.instance_mods]
+width = "available"
+row_min_height = 48
+name_min_width = 150
+state_column_width = 96
+columns = ["selection", "name", "current_version", "available_update", "state"]
+filters = ["all", "enabled", "disabled", "updates"]
+select_all_scope = "visible_results"
+batch_actions = ["enable", "disable", "update", "remove"]
+confirm_actions = ["update", "remove"]
+update_preserves_enabled_state = true
+
+[layout.instance_content]
+categories = ["texture_pack", "shader", "data_pack", "world"]
+category_control = "outlined_buttons"
+category_button_height = "small"
+category_button_gap = "s2"
+show_overview_counts = true
+data_pack_scopes = ["instance", "world"]
+data_pack_default_scope = "instance"
+browse_preserves_target_instance = true
+world_actions = ["import", "rename", "view_data_packs"]
+
+[layout.accounts]
+width = "available"
+selection = "tile"
+add_flow = "dialog"
+login_methods = ["microsoft", "offline", "external"]
+desktop_dialog_width = 520
+
+[desktop]
+target_os = ["windows", "macos", "linux"]
+minimum_client_area = [1280, 480]
+navigation = "sidebar"
+nav_sidebar_width = 232
+topbar_min_height = 56
+control_radius = "none"
+main_padding = "s8"
+page_padding_top = "s6"
+page_padding_bottom = "s8"
+section_padding = "s4"
+detail_header_gap = "s3"
+instance_details = "page"
+inspector_width = 304
+inspector_padding = "s6"
+inspector_main_min_width = 640
+
+[android]
+status = "evaluation"
+release_status = "release_ready"
+preferred_orientation = "landscape"
+validation_viewport_dp = [800, 360]
+portrait_fallback = "compact_single_pane"
+portrait_fallback_status = "pending_validation"
+fallback_below_width_dp = 600
+layout_uses_safe_viewport = true
+compact_sidebar_width_dp = 208
+compact_sidebar_scale = 0.9
+compact_workspace_scale = 0.8
+field_stroke_dp = 1.5
+topbar_min_height_dp = 38
+topbar_button_dp = 28
+topbar_icon_target_width_dp = 40
+compact_header_below_width_dp = 840
+compact_header_below_height_dp = 420
+padding = { compact = "s3", regular = "s4", wide = "s6" }
+clear_filters_position = "before_theme_toggle"
+clear_filters_visibility = "active_filters_only"
+clear_filters_icon = "funnel-x"
+compact_resources_height_dp = 420
+compact_resources_layout = "split"
+compact_resources_filter_fields = ["source", "game_version", "category", "sort"]
+compact_resources_filters_default = "collapsed"
+compact_resources_filter_icon = "funnel"
+compact_resources_result_text_lines = 2
+compact_resources_inspector_max_fraction = 0.52
+release_checks = [
+  "locked_host_and_gpu_surface_recovery",
+  "landscape_resize_split_screen_and_narrow_fallback",
+  "insets_touch_scroll_and_system_back",
+  "ime_cjk_selection_and_large_text",
+  "talkback_semantics_activation_and_focus",
+  "on_device_instance_edit_and_download_status",
+]
+
+[android.scrollbar]
+thumb_width_dp = 6
+drag_width_dp = 24
+inset_dp = 2
+
+[rules]
+max_emphasized_actions_per_task_group = 1
+allowed_raw_style_paths = ["ui/assets/design/tokens.toml", "ui/src/design_system/tokens.rs", "ui/src/design_system/theme.rs"]
+launcher_ui_forbidden_style_imports = ["gpui_kit::base", "gpui_kit::component"]
+raw_style_kinds = ["color", "spacing", "typography", "radius", "stroke", "shadow", "motion_duration"]
+required_for_new_component = ["semantic_tokens", "stable_id", "theme_coverage", "applicable_input_states", "gallery_story"]
+forbidden_decorative_effects = ["glow", "glass_blur", "gradient_button", "decorative_badge"]

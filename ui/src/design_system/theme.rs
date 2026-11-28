@@ -1,0 +1,154 @@
+use std::borrow::Cow;
+
+use gpui_kit::component::scroll::ScrollbarMode;
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{App, Global};
+
+#[cfg(target_os = "android")]
+use super::tokens::{
+    ANDROID_SCROLLBAR_DRAG_WIDTH, ANDROID_SCROLLBAR_INSET, ANDROID_SCROLLBAR_THUMB_WIDTH,
+    DESKTOP_MAIN_PADDING, LINEAR_TRACK_HEIGHT,
+};
+use super::tokens::{Palette, RADIUS_NONE, TEXT_BODY};
+
+const UI_FONT: &str = "Google Sans";
+const MONO_FONT: &str = "Google Sans Code";
+
+pub(crate) fn register_fonts(cx: &App) {
+    cx.text_system()
+        .add_fonts(vec![
+            Cow::Borrowed(include_bytes!(
+                "../../assets/fonts/google-sans/GoogleSans-Regular.ttf"
+            )),
+            Cow::Borrowed(include_bytes!(
+                "../../assets/fonts/google-sans/GoogleSans-Medium.ttf"
+            )),
+            Cow::Borrowed(include_bytes!(
+                "../../assets/fonts/google-sans/GoogleSans-SemiBold.ttf"
+            )),
+            Cow::Borrowed(include_bytes!(
+                "../../assets/fonts/google-sans-code/GoogleSansCode[wght].ttf"
+            )),
+        ])
+        .expect("register bundled Google Sans fonts");
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Appearance {
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    pub(crate) fn current(cx: &App) -> Self {
+        match Theme::global(cx).mode {
+            ThemeMode::Dark => Self::Dark,
+            ThemeMode::Light => Self::Light,
+        }
+    }
+
+    pub(crate) fn apply(self, cx: &mut App) {
+        let (mode, colors) = match self {
+            Self::Dark => (ThemeMode::Dark, Palette::dark()),
+            Self::Light => (ThemeMode::Light, Palette::light()),
+        };
+
+        cx.set_global(colors);
+        #[cfg(target_os = "android")]
+        crate::android::set_native_appearance(
+            cx,
+            [
+                colors.surface_raised,
+                colors.text,
+                colors.text_muted,
+                colors.accent,
+            ]
+            .map(android_argb),
+            crate::android::StartupAppearance {
+                colors: [
+                    colors.canvas,
+                    colors.surface,
+                    colors.border,
+                    colors.border_control,
+                    colors.text,
+                    colors.text_muted,
+                    colors.accent,
+                    colors.surface_pressed,
+                ]
+                .map(android_argb),
+                page_padding_dp: DESKTOP_MAIN_PADDING.into(),
+                track_height_dp: LINEAR_TRACK_HEIGHT.into(),
+            },
+        );
+        Theme::change(mode, None, cx);
+        Theme::update(cx, |theme| {
+            theme.font_family = UI_FONT.into();
+            theme.mono_font_family = MONO_FONT.into();
+            theme.font_size = TEXT_BODY.size;
+            theme.radius = RADIUS_NONE;
+            theme.radius_lg = RADIUS_NONE;
+            theme.shadow = false;
+            theme.scrollbar_mode = ScrollbarMode::Always;
+
+            let kit = &mut theme.colors;
+            kit.background = colors.canvas;
+            kit.foreground = colors.text;
+            kit.muted_foreground = colors.text_muted;
+            kit.border = colors.border;
+            kit.input = colors.border_control;
+            kit.caret = colors.text;
+            kit.selection = colors.surface_selected;
+            kit.accent = colors.surface_selected;
+            kit.accent_foreground = colors.accent;
+            kit.ring = colors.focus_ring;
+            kit.popover = colors.surface_raised;
+            kit.popover_foreground = colors.text;
+            kit.list = colors.surface_raised;
+            kit.list_hover = colors.surface_hover;
+            kit.list_active = colors.surface_selected;
+            kit.list_active_border = colors.accent;
+            kit.list_highlight_foreground = colors.accent;
+            kit.primary = colors.accent;
+            kit.primary_foreground = colors.on_accent;
+            kit.tab_active = colors.surface_selected;
+            kit.tab_active_foreground = colors.accent;
+            kit.tab_bar = colors.canvas;
+            kit.tab_foreground = colors.text_muted;
+            kit.switch = colors.border_control;
+            kit.switch_thumb = colors.canvas;
+        });
+        #[cfg(target_os = "android")]
+        {
+            use gpui_kit::base::{ScrollbarThumbStyle, Theme as BaseTheme};
+
+            // GPUI Kit's Select lists use the Base scrollbar theme.
+            let theme = BaseTheme::global_mut(cx);
+            let thumb = |style: ScrollbarThumbStyle| {
+                style
+                    .width(ANDROID_SCROLLBAR_THUMB_WIDTH)
+                    .inset(ANDROID_SCROLLBAR_INSET)
+                    .radius(RADIUS_NONE)
+            };
+            let styles = theme
+                .scrollbar
+                .styles()
+                .clone()
+                .track(|style| style.width(ANDROID_SCROLLBAR_DRAG_WIDTH))
+                .thumb(thumb)
+                .thumb_hover(thumb)
+                .thumb_active(thumb);
+            theme.scrollbar = theme.scrollbar.clone().with_styles(styles);
+        }
+    }
+}
+
+impl Global for Palette {}
+
+#[cfg(target_os = "android")]
+fn android_argb(color: gpui_kit::Hsla) -> i32 {
+    u32::from(gpui_kit::Rgba::from(color)).rotate_right(8) as i32
+}
+
+pub(crate) fn palette(cx: &App) -> Palette {
+    *cx.global::<Palette>()
+}

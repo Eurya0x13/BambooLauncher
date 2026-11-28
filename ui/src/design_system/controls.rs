@@ -1,0 +1,513 @@
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::{ElementExt as _, Switch, Tab, Tabs};
+use gpui_kit::component::{
+    Disableable as _, Icon, Sizable as _, checkbox::Checkbox, scroll::Scrollbar, spinner::Spinner,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, Bounds, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, UniformList, UniformListScrollHandle, Window,
+    canvas, div, fill, point, relative, size, transparent_black,
+};
+
+use super::{palette, tokens::*};
+
+pub(crate) fn tabs(
+    id: &'static str,
+    labels: &[&'static str],
+    selected: usize,
+    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let colors = palette(cx);
+    let on_select = Rc::new(on_select);
+    let measured = Rc::new(Cell::new(None));
+    let tabs =
+        Tabs::new(id)
+            .flex()
+            .flex_row()
+            .gap(SPACE_S1)
+            .children(labels.iter().enumerate().map(|(index, &label)| {
+                let on_select = Rc::clone(&on_select);
+                let is_selected = index == selected;
+                let measured = Rc::clone(&measured);
+                TEXT_LABEL.apply(
+                    Tab::new(index)
+                        .accessibility_label(label)
+                        .set_position(index + 1, labels.len())
+                        .selected(is_selected)
+                        .min_h(BUTTON_MEDIUM)
+                        .px(SPACE_S4)
+                        .border_b(STROKE_FOCUS)
+                        .border_color(transparent_black())
+                        .text_color(colors.text_muted)
+                        .when(!is_selected, |tab| {
+                            tab.hover(move |style| style.bg(colors.surface_hover))
+                        })
+                        .focus_visible(move |style| {
+                            style.shadow(vec![BoxShadow {
+                                color: colors.focus_ring,
+                                offset: point(Pixels::ZERO, Pixels::ZERO),
+                                blur_radius: Pixels::ZERO,
+                                spread_radius: STROKE_FOCUS,
+                                inset: true,
+                            }])
+                        })
+                        .styles(|styles| {
+                            styles.selected(|style| {
+                                style.bg(colors.surface_selected).text_color(colors.accent)
+                            })
+                        })
+                        .when(is_selected, |tab| {
+                            tab.relative()
+                                .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
+                        })
+                        .on_click(move |_, window, cx| on_select(&index, window, cx))
+                        .child(label),
+                )
+            }));
+    UnderlinedTabs {
+        id,
+        tabs,
+        selected,
+        measured,
+        color: colors.accent,
+    }
+}
+
+#[derive(IntoElement)]
+struct UnderlinedTabs {
+    id: &'static str,
+    tabs: Tabs,
+    selected: usize,
+    measured: Rc<Cell<Option<Bounds<Pixels>>>>,
+    color: Hsla,
+}
+
+#[derive(Clone, Copy)]
+struct TabUnderline {
+    selected: usize,
+    from: (Pixels, Pixels),
+    to: (Pixels, Pixels),
+    started: Instant,
+}
+
+impl TabUnderline {
+    fn position(self, now: Instant) -> (Pixels, Pixels) {
+        let elapsed = now.duration_since(self.started).as_secs_f32();
+        let remaining = (1. - (elapsed / MOTION_FAST.as_secs_f32()).min(1.)).powi(3);
+        (
+            self.to.0 + (self.from.0 - self.to.0) * remaining,
+            self.to.1 + (self.from.1 - self.to.1) * remaining,
+        )
+    }
+}
+
+impl RenderOnce for UnderlinedTabs {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let position = window.with_element_namespace(self.id, |window| {
+            window.use_keyed_state("underline", cx, |_, _| {
+                Cell::<Option<TabUnderline>>::new(None)
+            })
+        });
+        let Self {
+            tabs,
+            selected,
+            measured,
+            color,
+            ..
+        } = self;
+        div().relative().child(tabs).child(
+            canvas(
+                move |bounds, window, cx| {
+                    let tab = measured.get()?;
+                    let to = (tab.left() - bounds.left(), tab.size.width);
+                    let now = Instant::now();
+                    let state = position.read(cx);
+                    let underline = match state.get() {
+                        Some(previous) if !cx.reduce_motion() && previous.selected != selected => {
+                            TabUnderline {
+                                selected,
+                                from: previous.position(now),
+                                to,
+                                started: now,
+                            }
+                        }
+                        Some(previous) if !cx.reduce_motion() && previous.to == to => previous,
+                        _ => TabUnderline {
+                            selected,
+                            from: to,
+                            to,
+                            started: now,
+                        },
+                    };
+                    state.set(Some(underline));
+                    if underline.from != underline.to
+                        && now.duration_since(underline.started) < MOTION_FAST
+                    {
+                        window.request_animation_frame();
+                    }
+                    let (left, width) = underline.position(now);
+                    Some(Bounds::new(
+                        point(bounds.left() + left, bounds.bottom() - STROKE_FOCUS),
+                        size(width, STROKE_FOCUS),
+                    ))
+                },
+                move |_, underline, window, _| {
+                    if let Some(underline) = underline {
+                        window.paint_quad(fill(underline, color));
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+    }
+}
+
+pub(crate) fn checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    mixed: bool,
+    disabled: bool,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Checkbox {
+    Checkbox::new(id)
+        .accessibility_label(label)
+        .checked(checked)
+        .indeterminate(mixed)
+        .disabled(disabled)
+        .min_h(CONTROL_DESKTOP_MIN_TARGET)
+        .min_w(CONTROL_DESKTOP_MIN_TARGET)
+        .items_center()
+        .justify_center()
+        .on_change(on_change)
+}
+
+pub(crate) fn labeled_checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label = label.into();
+    checkbox(id, label.clone(), checked, false, disabled, on_change)
+        .min_h(BUTTON_MEDIUM)
+        .justify_start()
+        .gap(SPACE_S1)
+        .child(TEXT_LABEL.centered_label(div(), label, 1.0))
+}
+
+pub(crate) fn choice_mark(selected: bool, cx: &App) -> Div {
+    let colors = palette(cx);
+    div()
+        .size(ICON_SMALL)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(selected, |mark| {
+            mark.bg(colors.accent)
+                .text_color(colors.on_accent)
+                .child(Icon::new(IconName::Check).with_size(SPACE_S3))
+        })
+}
+
+pub(crate) fn toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    Toggle {
+        id: id.into(),
+        label: label.into(),
+        checked,
+        disabled,
+        on_change: Box::new(on_change),
+    }
+}
+
+type ToggleHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+struct Toggle {
+    id: ElementId,
+    label: SharedString,
+    checked: bool,
+    disabled: bool,
+    on_change: ToggleHandler,
+}
+
+impl RenderOnce for Toggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = palette(cx);
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let show_focus = focus.is_focused(window)
+            && (window.last_input_was_keyboard() || window.is_a11y_active());
+        let (surface, border, thumb) = match (self.disabled, self.checked) {
+            (true, _) => (
+                colors.surface_disabled,
+                colors.border_control,
+                colors.text_disabled,
+            ),
+            (false, true) => (colors.accent, colors.accent, colors.on_accent),
+            (false, false) => (colors.surface, colors.border_control, colors.border_control),
+        };
+        let track = div()
+            .flex()
+            .items_center()
+            .when(self.checked, |track| track.justify_end())
+            .w(SWITCH_TRACK_WIDTH)
+            .h(SWITCH_TRACK_HEIGHT)
+            .px((SWITCH_TRACK_HEIGHT - SWITCH_THUMB_SIZE) / 2. - STROKE_CONTROL)
+            .border(STROKE_CONTROL)
+            .border_color(border)
+            .bg(surface)
+            .child(div().size(SWITCH_THUMB_SIZE).bg(thumb));
+        let track = div().relative().child(track).when(show_focus, |track| {
+            track.child(focus_outline(colors.focus_ring))
+        });
+
+        Switch::new(self.id)
+            .accessibility_label(self.label)
+            .checked(self.checked)
+            .disabled(self.disabled)
+            .track_focus(&focus)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(CONTROL_DESKTOP_MIN_TARGET)
+            .flex_shrink_0()
+            .when(!self.disabled, |switch| switch.cursor_pointer())
+            .child(track)
+            .on_change(move |next, _, window, cx| (self.on_change)(&next, window, cx))
+    }
+}
+
+pub(super) fn focus_outline(color: Hsla) -> Div {
+    div()
+        .absolute()
+        .inset(-(STROKE_FOCUS + STROKE_FOCUS_OFFSET))
+        .rounded(RADIUS_NONE)
+        .border(STROKE_FOCUS)
+        .border_color(color)
+}
+
+pub(crate) fn progress(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    fraction: f32,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = palette(cx);
+    let id = id.into();
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0., 1.)
+    } else {
+        0.
+    };
+    div()
+        .id(id.clone())
+        .role(Role::ProgressIndicator)
+        .aria_label(label)
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
+        .aria_numeric_value(f64::from(fraction) * 100.)
+        .h(LINEAR_TRACK_HEIGHT)
+        .w_full()
+        .bg(colors.surface_pressed)
+        .border(STROKE_CONTROL)
+        .border_color(colors.border_control)
+        .child(ProgressFill {
+            id,
+            fraction,
+            color: colors.accent,
+        })
+}
+
+const PROGRESS_TRANSITION: Duration = Duration::from_millis(180);
+
+#[derive(Clone, Copy)]
+struct ProgressTransition {
+    from: f32,
+    to: f32,
+    started: Instant,
+}
+
+impl ProgressTransition {
+    fn value_at(self, now: Instant) -> f32 {
+        let t = (now.duration_since(self.started).as_secs_f32()
+            / PROGRESS_TRANSITION.as_secs_f32())
+        .min(1.);
+        self.from + (self.to - self.from) * (1. - (1. - t).powi(3))
+    }
+}
+
+#[derive(IntoElement)]
+struct ProgressFill {
+    id: ElementId,
+    fraction: f32,
+    color: Hsla,
+}
+
+impl RenderOnce for ProgressFill {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let now = Instant::now();
+        let state = window.use_keyed_state(self.id, cx, |_, _| {
+            Cell::new(ProgressTransition {
+                from: 0.,
+                to: self.fraction,
+                started: now,
+            })
+        });
+        let state = state.read(cx);
+        let mut transition = state.get();
+        if cx.reduce_motion() || self.fraction < transition.to {
+            transition = ProgressTransition {
+                from: self.fraction,
+                to: self.fraction,
+                started: now,
+            };
+        } else if self.fraction > transition.to {
+            transition = ProgressTransition {
+                from: transition.value_at(now),
+                to: self.fraction,
+                started: now,
+            };
+        }
+        state.set(transition);
+        if transition.from != transition.to
+            && now.duration_since(transition.started) < PROGRESS_TRANSITION
+        {
+            window.request_animation_frame();
+        }
+        div()
+            .h_full()
+            .w(relative(transition.value_at(now)))
+            .bg(self.color)
+    }
+}
+
+pub(crate) fn loading_spinner(size: Pixels, cx: &App) -> impl IntoElement {
+    Spinner::new()
+        .icon(Icon::new(IconName::LoaderCircle))
+        .with_size(size)
+        .color(palette(cx).accent)
+}
+
+pub(crate) fn loading_indicator(
+    id: &'static str,
+    message: &'static str,
+    cx: &App,
+) -> impl IntoElement {
+    let colors = palette(cx);
+    TEXT_LABEL.apply(
+        div()
+            .id(id)
+            .role(Role::Status)
+            .flex()
+            .items_center()
+            .gap(SPACE_S3)
+            .py(SPACE_S4)
+            .text_color(colors.text_muted)
+            .child(loading_spinner(ICON_LARGE, cx))
+            .child(TEXT_LABEL.centered_label(div(), message, 1.0)),
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum StatusTone {
+    Neutral,
+    Active,
+    Success,
+    Warning,
+    Danger,
+}
+
+pub(crate) fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
+    let label = label.into();
+    let colors = palette(cx);
+    let color = match tone {
+        StatusTone::Neutral => colors.text_muted,
+        StatusTone::Active => colors.accent,
+        StatusTone::Success => colors.success,
+        StatusTone::Warning => colors.warning,
+        StatusTone::Danger => colors.danger,
+    };
+    TEXT_LABEL
+        .apply(div().text_color(color).child(label))
+        .when(matches!(tone, StatusTone::Active), |text| {
+            text.font_weight(FontWeight::SEMIBOLD)
+        })
+}
+
+pub(crate) fn tag(
+    label: impl Into<SharedString>,
+    glyph: Option<impl IntoElement>,
+    cx: &App,
+) -> Div {
+    let colors = palette(cx);
+    TEXT_CAPTION.apply(
+        div()
+            .flex()
+            .items_center()
+            .gap(SPACE_S1)
+            .px(SPACE_S1)
+            .bg(colors.surface_selected)
+            .text_color(colors.accent)
+            .children(glyph)
+            .child(label.into()),
+    )
+}
+
+pub(crate) fn scrollable(
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+    content: impl IntoElement,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .min_h_0()
+        .child(
+            div()
+                .id("scroll-viewport")
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(content),
+        )
+        // GPUI measures every viewport child, including absolute elements.
+        .child(Scrollbar::vertical(scroll).id("viewport-scrollbar"))
+}
+
+pub(crate) fn list_scrollbar(element: UniformList, scroll: &UniformListScrollHandle) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(element.track_scroll(scroll))
+        .child(Scrollbar::vertical(scroll).id("list-scrollbar"))
+}

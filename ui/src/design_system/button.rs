@@ -1,0 +1,641 @@
+use std::{cell::Cell, rc::Rc};
+
+use gpui_kit::base::Button as BaseButton;
+use gpui_kit::base::{ElementExt as _, is_mobile};
+use gpui_kit::component::{Icon, Sizable as _, tooltip::Tooltip};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, AnyTooltip, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit::Toggled, canvas, div, point,
+    transparent_black,
+};
+
+use super::motion::selection_amount;
+use super::theme::palette;
+use super::tokens::{
+    BUTTON_LARGE, BUTTON_MEDIUM, BUTTON_SMALL, CONTROL_DESKTOP_MIN_TARGET, FOOTER_ACTION_MIN_WIDTH,
+    ICON_INLINE, ICON_LAUNCH, ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_MD,
+    RADIUS_NONE, SHELL_SCALE, SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT,
+    SHELL_TOPBAR_ICON_TARGET_WIDTH, SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER,
+    STROKE_FOCUS, STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_LABEL,
+};
+use gpui_kit::assets::IconName;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum ButtonVariant {
+    Primary,
+    #[default]
+    Secondary,
+    Outline,
+    DangerOutline,
+    Ghost,
+    AccentGhost,
+    Warning,
+    Danger,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum ControlSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl ControlSize {
+    pub(super) fn min_height(self) -> Pixels {
+        match self {
+            Self::Small => BUTTON_SMALL,
+            Self::Medium => BUTTON_MEDIUM,
+            Self::Large => BUTTON_LARGE,
+        }
+    }
+}
+
+impl ButtonState {
+    pub(crate) fn disabled_if(disabled: bool) -> Self {
+        if disabled {
+            Self::Disabled
+        } else {
+            Self::Ready
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ButtonState {
+    #[default]
+    Ready,
+    Loading,
+    Disabled,
+}
+
+struct ButtonColors {
+    background: Hsla,
+    foreground: Hsla,
+    border: Hsla,
+    hover: Hsla,
+    pressed: Hsla,
+}
+
+impl ButtonColors {
+    fn resolve(variant: ButtonVariant, colors: Palette) -> Self {
+        let transparent = transparent_black();
+        match variant {
+            ButtonVariant::Primary => Self {
+                background: colors.accent,
+                foreground: colors.on_accent,
+                border: transparent,
+                hover: colors.accent_hover,
+                pressed: colors.accent_pressed,
+            },
+            ButtonVariant::Warning => Self {
+                background: colors.warning_fill,
+                foreground: colors.on_warning,
+                border: colors.warning,
+                hover: colors.warning_fill_hover,
+                pressed: colors.warning_fill_pressed,
+            },
+            ButtonVariant::Danger => Self {
+                background: colors.danger,
+                foreground: colors.on_danger,
+                border: transparent,
+                hover: colors.danger_hover,
+                pressed: colors.danger_pressed,
+            },
+            ButtonVariant::DangerOutline => Self {
+                foreground: colors.danger,
+                ..Self::resolve(ButtonVariant::Outline, colors)
+            },
+            ButtonVariant::AccentGhost => Self {
+                foreground: colors.accent,
+                ..Self::resolve(ButtonVariant::Ghost, colors)
+            },
+            ButtonVariant::Secondary | ButtonVariant::Outline | ButtonVariant::Ghost => Self {
+                background: match variant {
+                    ButtonVariant::Secondary => colors.surface,
+                    _ => transparent,
+                },
+                foreground: colors.text,
+                border: match variant {
+                    ButtonVariant::Ghost => transparent,
+                    _ => colors.border_control,
+                },
+                hover: colors.surface_hover,
+                pressed: colors.surface_pressed,
+            },
+        }
+    }
+}
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+enum ButtonContent {
+    Text,
+    Icon(IconName),
+    Labeled {
+        glyph: AnyElement,
+        glyph_width: Pixels,
+    },
+    Custom(AnyElement),
+}
+
+#[derive(Clone, Copy)]
+enum SelectionStyle {
+    Outline,
+    Row,
+}
+
+pub(crate) fn icon(name: IconName) -> impl IntoElement {
+    scaled_icon(name, 1.0)
+}
+
+pub(crate) fn scaled_icon(name: IconName, scale: f32) -> impl IntoElement {
+    Icon::new(name).with_size(ICON_MEDIUM * scale)
+}
+
+pub(crate) fn inline_icon(name: IconName) -> impl IntoElement {
+    Icon::new(name).with_size(ICON_INLINE)
+}
+
+pub(crate) fn play_icon() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |bounds, (), window, _| {
+            // Use the filled triangle from the browser preview's 18 px icon.
+            let at = |x: f32, y: f32| {
+                bounds.origin
+                    + point(
+                        bounds.size.width * (x / 18.),
+                        bounds.size.height * (y / 18.),
+                    )
+            };
+            let mut triangle = PathBuilder::fill();
+            triangle.move_to(at(6., 3.4));
+            triangle.line_to(at(14.5, 9.));
+            triangle.line_to(at(6., 14.6));
+            triangle.close();
+            if let Ok(path) = triangle.build() {
+                window.paint_path(path, window.text_style().color);
+            }
+        },
+    )
+    .size(ICON_LAUNCH)
+    .flex_shrink_0()
+}
+
+#[derive(IntoElement)]
+pub(crate) struct Button {
+    id: ElementId,
+    label: SharedString,
+    content: ButtonContent,
+    focus: Option<FocusHandle>,
+    selection: Option<(bool, SelectionStyle)>,
+    full_width: bool,
+    minimum_width: Pixels,
+    row_padding: (Pixels, Pixels),
+    layout_scale: f32,
+    fill_height: Option<Pixels>,
+    compact_topbar: bool,
+    tile: bool,
+    variant: ButtonVariant,
+    size: ControlSize,
+    state: ButtonState,
+    on_click: Option<ClickHandler>,
+}
+
+impl Button {
+    pub(crate) fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            content: ButtonContent::Text,
+            focus: None,
+            selection: None,
+            full_width: false,
+            minimum_width: CONTROL_DESKTOP_MIN_TARGET,
+            row_padding: (LIST_ACTION_PADDING, LIST_ACTION_PADDING),
+            layout_scale: 1.0,
+            fill_height: None,
+            compact_topbar: false,
+            tile: false,
+            variant: ButtonVariant::default(),
+            size: ControlSize::default(),
+            state: ButtonState::default(),
+            on_click: None,
+        }
+    }
+
+    pub(crate) fn icon_only(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        icon: IconName,
+    ) -> Self {
+        let mut button = Self::new(id, label);
+        button.content = ButtonContent::Icon(icon);
+        button
+    }
+
+    pub(crate) fn topbar_icon(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        icon: IconName,
+    ) -> Self {
+        Self::icon_only(id, label, icon).topbar()
+    }
+
+    pub(crate) fn topbar(mut self) -> Self {
+        self.compact_topbar = cfg!(target_os = "android");
+        self.layout_scale(SHELL_SCALE)
+            .variant(ButtonVariant::Outline)
+    }
+
+    pub(crate) fn with_content(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        content: impl IntoElement,
+    ) -> Self {
+        let mut button = Self::new(id, label);
+        button.content = ButtonContent::Custom(content.into_any_element());
+        button
+    }
+
+    pub(crate) fn labeled_icon(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        glyph: IconName,
+    ) -> Self {
+        Self::labeled_icon_scaled(id, label, glyph, 1.0)
+    }
+
+    pub(crate) fn labeled_icon_scaled(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        glyph: IconName,
+        scale: f32,
+    ) -> Self {
+        let width = ICON_INLINE * scale;
+        Self::labeled_glyph(id, label, Icon::new(glyph).with_size(width), width).layout_scale(scale)
+    }
+
+    pub(crate) fn labeled_glyph(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        glyph: impl IntoElement,
+        glyph_width: Pixels,
+    ) -> Self {
+        let mut button = Self::new(id, label);
+        button.content = ButtonContent::Labeled {
+            glyph: glyph.into_any_element(),
+            glyph_width,
+        };
+        button
+    }
+
+    pub(crate) fn layout_scale(mut self, scale: f32) -> Self {
+        self.layout_scale = scale;
+        self
+    }
+
+    pub(crate) fn forward_link(id: &'static str, label: &'static str) -> Self {
+        let content = div()
+            .flex()
+            .items_center()
+            .gap(SPACE_S2)
+            .child(TEXT_LABEL.centered_label(div(), label, 1.0))
+            .child(inline_icon(IconName::ArrowRight));
+        Self::with_content(id, label, content)
+            .tile()
+            .size(ControlSize::Small)
+            .variant(ButtonVariant::AccentGhost)
+    }
+
+    pub(crate) fn back(id: &'static str, label: &'static str) -> Self {
+        Self::labeled_icon(id, label, IconName::ArrowLeft)
+            .tile()
+            .variant(ButtonVariant::Outline)
+    }
+
+    pub(crate) fn footer_action(self) -> Self {
+        self.tile()
+            .size(ControlSize::Medium)
+            .min_width(FOOTER_ACTION_MIN_WIDTH)
+    }
+
+    pub(crate) fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub(crate) fn selected(mut self, selected: bool) -> Self {
+        self.selection = Some((selected, SelectionStyle::Outline));
+        self
+    }
+
+    pub(crate) fn selected_row(mut self, selected: bool) -> Self {
+        self.selection = Some((selected, SelectionStyle::Row));
+        self
+    }
+
+    pub(crate) fn row_padding(mut self, horizontal: Pixels, vertical: Pixels) -> Self {
+        self.row_padding = (horizontal, vertical);
+        self
+    }
+
+    pub(crate) fn full_width(mut self) -> Self {
+        self.full_width = true;
+        self
+    }
+
+    pub(crate) fn min_width(mut self, width: Pixels) -> Self {
+        self.minimum_width = width.max(CONTROL_DESKTOP_MIN_TARGET);
+        self
+    }
+
+    pub(crate) fn fill_height(mut self, minimum: Pixels) -> Self {
+        self.fill_height = Some(minimum);
+        self
+    }
+
+    pub(crate) fn tile(mut self) -> Self {
+        self.tile = true;
+        self
+    }
+
+    pub(crate) fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    pub(crate) fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub(crate) fn state(mut self, state: ButtonState) -> Self {
+        self.state = state;
+        self
+    }
+
+    pub(crate) fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = palette(cx);
+        let style = ButtonColors::resolve(self.variant, colors);
+        let focus = self.focus.unwrap_or_else(|| {
+            window
+                .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
+        let show_focus = focus.is_focused(window)
+            && (window.last_input_was_keyboard() || window.is_a11y_active());
+        let ready = self.state == ButtonState::Ready;
+        let loading = self.state == ButtonState::Loading;
+        let ring_outset = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
+        let row = matches!(self.selection, Some((_, SelectionStyle::Row)));
+        let selected_row = matches!(self.selection, Some((true, SelectionStyle::Row)));
+        let selected = self.selection.is_some_and(|(selected, _)| selected);
+        let selection = self.selection.map_or(0., |(selected, _)| {
+            selection_amount(self.id.clone(), selected, window, cx)
+        });
+        let selected_background = style
+            .background
+            .blend(colors.surface_selected.opacity(selection));
+        let icon_only = matches!(self.content, ButtonContent::Icon(_));
+        let compact_topbar = self.compact_topbar;
+        let scale = self.layout_scale;
+        let min_height = if compact_topbar {
+            SHELL_TOPBAR_HEIGHT - STROKE_DIVIDER
+        } else {
+            self.size.min_height() * scale
+        };
+        let target = min_height.max(CONTROL_DESKTOP_MIN_TARGET * scale);
+        let radius = if icon_only || self.tile {
+            RADIUS_NONE
+        } else {
+            RADIUS_MD
+        };
+        let content = match self.content {
+            ButtonContent::Text => TEXT_LABEL
+                .centered_label(div().min_w_0().text_center(), self.label.clone(), scale)
+                .into_any_element(),
+            ButtonContent::Icon(name) if compact_topbar => Icon::new(name)
+                .with_size(ICON_SMALL * scale)
+                .into_any_element(),
+            ButtonContent::Icon(name) => scaled_icon(name, scale).into_any_element(),
+            ButtonContent::Labeled { glyph, glyph_width } => div()
+                .flex()
+                .items_center()
+                .gap(SPACE_S2 * scale)
+                .child(
+                    div()
+                        .w(glyph_width)
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(glyph),
+                )
+                .child(TEXT_LABEL.centered_label(
+                    div().min_w_0().text_center(),
+                    self.label.clone(),
+                    scale,
+                ))
+                .when(!self.full_width, |content| {
+                    content.child(div().w(SPACE_S2 * scale).flex_shrink_0())
+                })
+                .into_any_element(),
+            ButtonContent::Custom(content) => content,
+        };
+        let content = if compact_topbar {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .h(SHELL_TOPBAR_BUTTON)
+                .when(icon_only, |face| face.w(SHELL_TOPBAR_BUTTON))
+                .when(!icon_only, |face| face.px(SPACE_S2 * scale))
+                .border(STROKE_CONTROL)
+                .border_color(if selected {
+                    colors.accent
+                } else {
+                    style.border
+                })
+                .bg(transparent_black().blend(colors.surface_selected.opacity(selection)))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
+
+        let button = BaseButton::new(self.id.clone())
+            .track_focus(&focus)
+            .accessibility_label(self.label.clone())
+            .disabled(!ready)
+            .relative()
+            .min_w(self.minimum_width * scale)
+            .min_h(min_height)
+            .when_some(self.fill_height, |button, minimum| {
+                button
+                    .flex_grow(1.)
+                    .min_h((minimum * scale).max(min_height))
+            })
+            .when(icon_only && !compact_topbar, |button| button.size(target))
+            .when(icon_only && compact_topbar, |button| {
+                button.w(SHELL_TOPBAR_ICON_TARGET_WIDTH)
+            })
+            .when(row, |button| {
+                button
+                    .px(self.row_padding.0 * scale)
+                    .py(self.row_padding.1 * scale)
+            })
+            .when(!icon_only && !row && !compact_topbar, |button| {
+                button.px(SPACE_S3 * scale).py(SPACE_S1 * scale)
+            })
+            .rounded(radius)
+            .when(!row && !compact_topbar, |button| {
+                button.border(STROKE_CONTROL)
+            })
+            .bg(if compact_topbar {
+                style.background
+            } else {
+                selected_background
+            })
+            .border_color(style.border)
+            .text_color(style.foreground)
+            .when(self.full_width && !icon_only, |button| {
+                button.w_full().justify_start()
+            })
+            .when_some(self.selection, |button, (selected, _)| {
+                button.selected(selected).aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+            })
+            .styles(|styles| {
+                styles
+                    .selected(|selected| {
+                        selected
+                            .when(!compact_topbar, |style| style.bg(selected_background))
+                            .when(!row, |style| {
+                                style.text_color(colors.accent).border_color(colors.accent)
+                            })
+                    })
+                    .disabled(|disabled| {
+                        disabled.when(!loading, |disabled| {
+                            disabled
+                                .bg(colors.surface_disabled)
+                                .text_color(colors.text_disabled)
+                                .border_color(transparent_black())
+                        })
+                    })
+            })
+            .when(ready, |button| button.cursor_pointer())
+            .when(ready && !selected_row, |button| {
+                button
+                    .hover(|style_refinement| style_refinement.bg(style.hover))
+                    .active(|style_refinement| style_refinement.bg(style.pressed))
+            })
+            .when(loading, |button| button.aria_description(tr!("正在处理")))
+            .when_some(self.on_click, |button, handler| button.on_click(handler))
+            .child(content)
+            .when(selected_row, |button| {
+                button.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(STROKE_SELECTION)
+                        .bg(colors.accent),
+                )
+            })
+            .when(show_focus, |button| {
+                button.child(
+                    div()
+                        .absolute()
+                        .inset(if compact_topbar {
+                            SPACE_S1
+                        } else {
+                            -ring_outset
+                        })
+                        .rounded(if radius == RADIUS_NONE {
+                            radius
+                        } else {
+                            radius + ring_outset
+                        })
+                        .border(STROKE_FOCUS)
+                        .border_color(colors.focus_ring),
+                )
+            });
+
+        let button = if icon_only && ready && !is_mobile() {
+            icon_tooltip(button, self.id, self.label, focus, window, cx)
+        } else {
+            button
+        };
+        TEXT_LABEL.apply_scaled(button, scale)
+    }
+}
+
+fn icon_tooltip(
+    button: BaseButton,
+    id: ElementId,
+    label: SharedString,
+    focus: FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> BaseButton {
+    let dismissed = window
+        .with_element_namespace(id, |window| {
+            window.use_keyed_state("icon-tooltip-dismissed", cx, |_, _| {
+                Rc::new(Cell::new(false))
+            })
+        })
+        .read(cx)
+        .clone();
+
+    let hover_label = label.clone();
+    let button = button
+        .hoverable_tooltip(move |window, cx| Tooltip::new(hover_label.clone()).build(window, cx));
+    if !focus.is_focused(window) || !window.last_input_was_keyboard() {
+        dismissed.set(false);
+        return button;
+    }
+    if dismissed.get() {
+        return button;
+    }
+
+    button
+        .on_prepaint(move |bounds, window, cx| {
+            if window.is_window_active() && window.content_mask().bounds.contains(&bounds.center())
+            {
+                let view = Tooltip::new(label).build(window, cx);
+                window.set_tooltip(AnyTooltip {
+                    view,
+                    mouse_position: point(bounds.left(), bounds.bottom() + SPACE_S1),
+                    check_visible_and_update: Rc::new(move |_, window, _| {
+                        focus.is_focused(window) && window.last_input_was_keyboard()
+                    }),
+                });
+            }
+        })
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" {
+                dismissed.set(true);
+                window.refresh();
+                cx.stop_propagation();
+            }
+        })
+}
