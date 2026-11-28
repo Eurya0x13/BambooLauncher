@@ -1,0 +1,316 @@
+use std::{
+    ffi::CStr,
+    fs::{File, OpenOptions},
+    io::{self, Read, Write},
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicI64, Ordering},
+        mpsc,
+    },
+};
+
+use anyhow::{Context as _, Result, bail, ensure};
+use sha2::{Digest as _, Sha256};
+
+use super::{Event, jvm::invocation_arguments, lwjgl::Lwjgl, path_text};
+use crate::minecraft::{Loader, private_data_dir};
+
+static NEXT_GAME: AtomicI64 = AtomicI64::new(1);
+static GAME: Mutex<Option<(i64, mpsc::Sender<i32>)>> = Mutex::new(None);
+
+fn unpack_jar(asset: &CStr, directory: &Path) -> Result<Option<tempfile::NamedTempFile>> {
+    let assets = crate::android::app()?.asset_manager();
+    let Some(mut jar) = assets.open(asset) else {
+        return Ok(None);
+    };
+    let mut output = tempfile::Builder::new()
+        .suffix(".jar")
+        .tempfile_in(directory)?;
+    io::copy(&mut jar, &mut output)?;
+    output.flush()?;
+    Ok(Some(output))
+}
+
+fn hardware_compatibility(
+    classpath: &str,
+    directory: &Path,
+) -> Result<Option<tempfile::NamedTempFile>> {
+    let Some(oshi) = classpath
+        .split(':')
+        .find(|entry| Path::new(entry).ends_with("oshi-core-6.6.5.jar"))
+    else {
+        return Ok(None);
+    };
+    // These class overrides are generated from the exact Mojang dependency at build time.
+    let mut source = File::open(oshi)?;
+    if source.metadata()?.len() != 991_378 {
+        return Ok(None);
+    }
+    let mut digest = Sha256::new();
+    io::copy(&mut source, &mut digest)?;
+    if format!("{:x}", digest.finalize())
+        != "ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288"
+    {
+        return Ok(None);
+    }
+    let jar = unpack_jar(c"game/oshi-android.jar", directory)?
+        .context(tr!("APK 缺少 Android 硬件兼容组件。"))?;
+    Ok(Some(jar))
+}
+
+pub(super) struct Game<'a> {
+    pub runtime: &'a Path,
+    pub directory: &'a Path,
+    pub lock: &'a Path,
+    pub log: &'a Path,
+    pub classpath: &'a str,
+    pub lwjgl: Lwjgl,
+    pub natives: &'a Path,
+    pub main: &'a str,
+    pub client: Option<(&'a Path, &'a str)>,
+    pub client_mappings: Option<&'a Path>,
+    pub loader: Loader,
+    pub java: &'a [String],
+    pub args: &'a [String],
+}
+
+impl Game<'_> {
+    fn launcher_agent(
+        &self,
+        private: &Path,
+        instrument: &Path,
+        jli: &Path,
+    ) -> Result<Option<tempfile::NamedTempFile>> {
+        if self.client.is_none()
+            || self.java.iter().any(|argument| {
+                ["-javaagent:", "-agentlib:", "-agentpath:", "-Xrun"]
+                    .iter()
+                    .any(|prefix| argument.starts_with(prefix))
+            })
+            || !instrument.is_file()
+            || !jli.is_file()
+        {
+            return Ok(None);
+        }
+        let asset = if matches!(self.lwjgl, Lwjgl::Legacy) {
+            c"game/lwjgl2/bamboo-lwjgl2-hardware.jar"
+        } else {
+            c"game/bamboo-terrain.jar"
+        };
+        unpack_jar(asset, private)
+    }
+
+    pub(super) fn run(&self, report: &impl Fn(Event)) -> Result<()> {
+        let private = private_data_dir()?;
+        let modular = self.loader == Loader::NeoForge
+            && self.main == "cpw.mods.bootstraplauncher.BootstrapLauncher";
+        let compatibility = if modular {
+            // BootstrapLauncher turns class-path JARs into modules. A class-path
+            // overlay would export the same packages as the real library.
+            None
+        } else {
+            hardware_compatibility(self.classpath, &private)?
+        };
+        let legacy = if matches!(self.lwjgl, Lwjgl::Legacy) {
+            Some(
+                unpack_jar(c"game/lwjgl2/bamboo-lwjgl2.jar", &private)?
+                    .context(tr!("APK 缺少 Bamboo 的 LWJGL 2 兼容组件。"))?,
+            )
+        } else {
+            None
+        };
+        let mut classpath = Vec::new();
+        for jar in [&compatibility, &legacy].into_iter().flatten() {
+            classpath.push(path_text(jar.path())?);
+        }
+        // NeoForge supplies its patched Minecraft module from the installer outputs.
+        // Including the original client creates a second module with the same packages.
+        classpath.extend(
+            self.classpath
+                .split(':')
+                .filter(|path| {
+                    !modular
+                        || self
+                            .client
+                            .is_none_or(|(client, _)| Path::new(path) != client)
+                })
+                .map(str::to_owned),
+        );
+        let mut file = tempfile::NamedTempFile::new_in(&private)?;
+        let mut exit_status = tempfile::NamedTempFile::new_in(&private)?;
+        let ready = tempfile::NamedTempFile::new_in(&private)?;
+        let mut jvm = invocation_arguments(self.java)?;
+        let java8 = self.runtime.join("lib/aarch64").is_dir();
+        let (instrument, jli) = if java8 {
+            ("lib/aarch64/libinstrument.so", "lib/aarch64/jli/libjli.so")
+        } else {
+            ("lib/libinstrument.so", "lib/libjli.so")
+        };
+        let instrument = self.runtime.join(instrument);
+        let launcher = if java8 && !matches!(self.lwjgl, Lwjgl::Legacy) {
+            None
+        } else {
+            self.launcher_agent(&private, &instrument, &self.runtime.join(jli))
+                .unwrap_or_else(|error| {
+                    if let Ok(mut log) = OpenOptions::new().append(true).open(self.log) {
+                        let _ = writeln!(log, "Bamboo launcher agent: {error}");
+                    }
+                    None
+                })
+        };
+        let launcher_arg = launcher
+            .as_ref()
+            .zip(self.client)
+            .map(|(agent, (client, _))| {
+                Ok::<_, anyhow::Error>(format!(
+                    "-agentpath:{}={}={}",
+                    path_text(&instrument)?,
+                    path_text(agent.path())?,
+                    path_text(client)?,
+                ))
+            })
+            .transpose()?;
+        // Some Android HotSpot builds cannot append a JAR from an agent after VM creation.
+        let bootstrap = if launcher_arg.is_some()
+            && !matches!(self.lwjgl, Lwjgl::Legacy)
+            && matches!(self.loader, Loader::Forge | Loader::NeoForge)
+        {
+            unpack_jar(c"game/bamboo-neoforge-bootstrap.jar", &private)?
+        } else {
+            None
+        };
+        let startup = if launcher_arg.is_some() {
+            unpack_jar(c"game/bamboo-startup.jar", &private)?
+        } else {
+            None
+        };
+        let boot_path = [&bootstrap, &startup]
+            .into_iter()
+            .flatten()
+            .map(|jar| path_text(jar.path()))
+            .collect::<Result<Vec<_>>>()?;
+        if !boot_path.is_empty() {
+            jvm.push(format!("-Xbootclasspath/a:{}", boot_path.join(":")).into());
+        }
+        if let Some(agent) = &launcher_arg {
+            if !java8 {
+                jvm.push("--add-modules=java.instrument".into());
+            }
+            jvm.push(agent.as_str().into());
+        }
+        let client_digest = if launcher_arg.is_some() {
+            self.client
+                .map(|(_, sha1)| format!("-Dbamboo.android.clientSha1={sha1}"))
+        } else {
+            None
+        };
+        if let Some(digest) = &client_digest {
+            jvm.push(digest.as_str().into());
+            jvm.push(
+                match self.loader {
+                    Loader::Fabric => "-Dbamboo.android.atlasLoader=fabric",
+                    Loader::Quilt => "-Dbamboo.android.atlasLoader=quilt",
+                    Loader::Forge => "-Dbamboo.android.atlasLoader=forge",
+                    Loader::NeoForge => "-Dbamboo.android.atlasLoader=neoforge",
+                    _ => "-Dbamboo.android.atlasLoader=vanilla",
+                }
+                .into(),
+            );
+            if let Some(path) = self.client_mappings {
+                jvm.push(format!("-Dbamboo.android.clientMappings={}", path_text(path)?).into());
+            }
+        }
+
+        let fields = [
+            path_text(self.runtime)?,
+            path_text(self.directory)?,
+            path_text(self.lock)?,
+            path_text(self.log)?,
+            path_text(exit_status.path())?,
+            classpath.join(":"),
+            self.main.replace('.', "/"),
+            self.lwjgl.version().into(),
+            path_text(self.natives)?,
+            jvm.len().to_string(),
+        ];
+        for field in fields
+            .iter()
+            .map(String::as_str)
+            .chain(jvm.iter().map(|argument| argument.as_ref()))
+            .chain(self.args.iter().map(String::as_str))
+        {
+            ensure!(!field.contains('\0'), tr!("JVM 参数包含无效字符"));
+            file.write_all(field.as_bytes())?;
+            file.write_all(&[0])?;
+        }
+        file.flush()?;
+
+        let id = NEXT_GAME.fetch_add(1, Ordering::Relaxed);
+        let (send, receive) = mpsc::channel();
+        {
+            let mut active = GAME.lock().unwrap();
+            ensure!(active.is_none(), tr!("请先关闭正在运行的 Android 游戏。"));
+            *active = Some((id, send));
+        }
+        let _session = Session;
+        let path = path_text(file.path())?;
+        crate::android::start_game(id, &path, &path_text(ready.path())?)
+            .context(tr!("无法打开 Android 游戏窗口。"))?;
+        report(Event::ProcessSpawned);
+        let (result, started) = loop {
+            match receive.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(result) => break (result, ready.as_file().metadata()?.len() != 0),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if ready.as_file().metadata()?.len() != 0 {
+                        report(Event::Started);
+                        break (receive.recv()?, true);
+                    }
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+        if result == -1 {
+            ensure!(started, tr!("Minecraft 在提交首帧前退出。"));
+            return Ok(()); // Activity.RESULT_OK
+        }
+        if result == 2 {
+            bail!(tr!("无法打开 Android 游戏窗口。"));
+        }
+        if result == 0 {
+            // Activity.RESULT_CANCELED also arrives when the game process dies.
+            let mut bytes = [0; size_of::<i32>()];
+            if exit_status.as_file_mut().read_exact(&mut bytes).is_ok() {
+                let code = i32::from_ne_bytes(bytes);
+                if code == 0 {
+                    ensure!(started, tr!("Minecraft 在提交首帧前退出。"));
+                    return Ok(());
+                }
+                bail!(tr_format!(
+                    "Android 游戏异常退出（状态码 {code}）。请查看启动日志。",
+                    code = code
+                ));
+            }
+        }
+        bail!(tr!("Android 游戏异常退出。请查看启动日志。"));
+    }
+}
+
+struct Session;
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        *GAME.lock().unwrap() = None;
+    }
+}
+
+pub(crate) fn game_result(id: i64, code: i32) {
+    if let Some((_, sender)) = GAME
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(active, _)| *active == id)
+    {
+        let _ = sender.send(code);
+    }
+}

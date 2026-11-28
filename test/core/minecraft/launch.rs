@@ -1,0 +1,329 @@
+use super::*;
+
+#[test]
+fn local_game_version_requires_both_the_profile_and_client() -> Result<()> {
+    let data = tempfile::tempdir()?;
+    let root = data.path();
+    let cache = root.join("minecraft");
+    let version = "1.12.2";
+    let profile = version_file(&cache, version, "json");
+    let client = version_file(&cache, version, "jar");
+    fs::create_dir_all(profile.parent().unwrap())?;
+    fs::write(profile, "{}")?;
+    assert!(!has_local_game_version(root, version));
+    fs::write(&client, [])?;
+    assert!(!has_local_game_version(root, version));
+    fs::write(&client, b"client")?;
+    assert!(has_local_game_version(root, version));
+    assert!(!has_local_game_version(root, ""));
+    Ok(())
+}
+
+#[test]
+fn normalizes_java_module_options_for_the_invocation_api() -> Result<()> {
+    let arguments = [
+        "-cp",
+        "/game/client.jar",
+        "-p",
+        "/game/modules with a space",
+        "--add-modules",
+        "ALL-MODULE-PATH",
+        "--add-opens",
+        "java.base/java.util.jar=example",
+        "--add-exports=java.base/sun.security.util=example",
+        "-Dother=untouched",
+        "-Djava.library.path=/wrong",
+        "-Xmx2g",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        jvm::invocation_arguments(&arguments)?,
+        [
+            "--module-path=/game/modules with a space",
+            "--add-modules=ALL-MODULE-PATH",
+            "--add-opens=java.base/java.util.jar=example",
+            "--add-exports=java.base/sun.security.util=example",
+            "-Dother=untouched",
+            "-Xmx2g",
+        ]
+    );
+    assert!(jvm::invocation_arguments(&["-p".into(), "-Xmx2g".into()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn cancellation_and_process_handoff_are_mutually_exclusive() -> Result<()> {
+    let cancelled = LaunchControl::default();
+    assert!(cancelled.cancel());
+    assert!(cancelled.begin_launch().is_err());
+
+    let starting = LaunchControl::default();
+    starting.begin_launch()?;
+    assert!(!starting.cancel());
+    starting.0.control.check_cancelled()?;
+    Ok(())
+}
+
+#[test]
+fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result<()> {
+    use serde_json::json;
+    use sha1::{Digest as _, Sha1};
+
+    let directory = tempfile::tempdir()?;
+    let cache = directory.path();
+    let profile_path = version_file(cache, "fixture-loader", "json");
+    fs::create_dir_all(profile_path.parent().unwrap())?;
+    let profile =
+        br#"{"id":"fixture-loader","inheritsFrom":"fixture-game","mainClass":"test.Loader"}"#;
+    fs::write(&profile_path, profile)?;
+    let path = Path::new("libraries/fixture/patch.jar");
+    fs::create_dir_all(cache.join(path).parent().unwrap())?;
+    let output = b"verified";
+    let digest =
+        |data: &[u8]| json!({"size": data.len(), "sha1": format!("{:x}", Sha1::digest(data))});
+    fs::write(
+        profile_path.with_file_name("fixture-loader.bamboo-integrity.json"),
+        serde_json::to_vec(&json!({
+            "profile": digest(profile), "outputs": {(path.to_str().unwrap()): digest(output)},
+        }))?,
+    )?;
+    let control = Control::default();
+    let agent = files::agent();
+    let platform = Platform::current()?;
+    let mut checker = ArtifactChecker {
+        cache,
+        agent: &agent,
+        control: &control,
+        report: &|_| {},
+        integrity: true,
+        checked: 0,
+        total: None,
+        last_update: None,
+        verified_outputs: HashMap::new(),
+    };
+    fs::write(cache.join(path), b"damaged!")?;
+    let load = |checker: &mut ArtifactChecker<'_>| {
+        checker.loader_layer("fixture-game", "fixture-loader", &platform, "")
+    };
+    assert!(load(&mut checker).is_err());
+    checker.integrity = false;
+    load(&mut checker)?;
+    checker.integrity = true;
+    fs::write(cache.join(path), output)?;
+    load(&mut checker)?;
+    assert!(checker.verified_outputs.contains_key(&cache.join(path)));
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+#[test]
+fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use serde_json::json;
+    use sha1::{Digest as _, Sha1};
+
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let cache = root.join("minecraft");
+    let instance = root.join("instance");
+    let runtimes = root.join("runtimes");
+    fs::create_dir(&runtimes)?;
+    let java = root.join("java-fixture");
+    fs::write(
+        &java,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = -XshowSettings:properties ]; then\nprintf '%s\\n' 'java.version = 21.0.1' 'os.arch = {}' >&2\nelse\nprintf '%s\\n' 'fixture launched'\nif [ -f crash ]; then exit 1; fi\nprintf '%s\\n' 'Created: 1024x512 textures-atlas'\nsleep 0.4\nfi\n",
+            std::env::consts::ARCH,
+        ),
+    )?;
+    fs::set_permissions(&java, fs::Permissions::from_mode(0o700))?;
+    let java = java.canonicalize()?;
+    fs::write(
+        runtimes.join("registry.json"),
+        serde_json::to_vec(&json!({"custom": [&java]}))?,
+    )?;
+
+    let version = "test-launch";
+    let sha1 = |data: &[u8]| format!("{:x}", Sha1::digest(data));
+    let asset = b"test.language=present";
+    let hash = sha1(asset);
+    let name = "minecraft/lang/zh_CN.lang";
+    let index = serde_json::to_vec(&json!({
+        "virtual": true,
+        "objects": {name: {"hash": hash, "size": asset.len()}},
+    }))?;
+    let object = cache.join("assets/objects").join(&hash[..2]).join(&hash);
+    let virtual_asset = cache.join("assets/virtual/fixture").join(name);
+    fs::create_dir_all(object.parent().unwrap())?;
+    fs::create_dir_all(virtual_asset.parent().unwrap())?;
+    fs::write(&object, asset)?;
+    fs::write(&virtual_asset, vec![0; asset.len()])?;
+    let client = b"healthy!";
+    let index_path = cache.join("assets/indexes/fixture.json");
+    let client_path = version_file(&cache, version, "jar");
+    fs::create_dir_all(index_path.parent().unwrap())?;
+    fs::create_dir_all(client_path.parent().unwrap())?;
+    fs::write(index_path, &index)?;
+    fs::write(
+        version_file(&cache, version, "json"),
+        serde_json::to_vec(&json!({
+            "id": version,
+            "mainClass": "test.Fixture",
+            "javaVersion": {"majorVersion": 21},
+            "libraries": [],
+            "assetIndex": {"id": "fixture", "url": "", "sha1": sha1(&index), "size": index.len()},
+            "downloads": {"client": {"url": "", "sha1": sha1(client), "size": client.len()}},
+        }))?,
+    )?;
+
+    let options = instance.join("game/options.txt");
+    fs::create_dir_all(options.parent().unwrap())?;
+    for (bytes, valid, language, crash) in [
+        (b"damaged!", false, None, false),
+        (client, true, Some(Locale::Chinese), false),
+        (client, true, None, false),
+        (client, true, None, true),
+    ] {
+        fs::write(&client_path, bytes)?;
+        if crash {
+            fs::write(options.with_file_name("crash"), [])?;
+        }
+        fs::write(&options, "lang:en_us\nvolume:0.5\n")?;
+        let (_, events) = start(Request {
+            root: root.to_owned(),
+            instance: instance.clone(),
+            content: instance.clone(),
+            version: version.into(),
+            launch_version: version.into(),
+            loader: Loader::Vanilla,
+            loader_build: None,
+            game: GameOptions {
+                java: crate::minecraft::settings::JavaChoice::Runtime(java.clone()),
+                ..Default::default()
+            },
+            window_mode: WindowMode::FollowGame,
+            check_integrity: true,
+            download_source: Default::default(),
+            language,
+            player: "Fixture".into(),
+            uuid: uuid::Uuid::nil(),
+        })?;
+        let mut phases = Vec::new();
+        let mut started = false;
+        let mut spawned = false;
+        let mut checked_assets = false;
+        let mut skipped_language = false;
+        loop {
+            match events.recv_timeout(Duration::from_secs(10))? {
+                Event::PhaseStarted(phase) => phases.push(phase),
+                Event::FilesChecked {
+                    count: 3,
+                    total: Some(3),
+                    file: None,
+                } => checked_assets = true,
+                Event::PhaseSkipped(Phase::Language, _) => skipped_language = true,
+                Event::ProcessSpawned => spawned = true,
+                Event::Started => {
+                    assert!(spawned);
+                    started = true;
+                }
+                Event::Finished(result) => {
+                    assert_eq!(result.is_ok(), valid && !crash, "{result:?}");
+                    if let Err(error) = result {
+                        assert!(format!("{error:#}").contains(if crash {
+                            "在完成启动前退出"
+                        } else {
+                            "没有下载地址"
+                        }));
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(spawned, valid);
+        assert_eq!(started, valid && !crash);
+        assert_eq!(checked_assets, valid);
+        assert_eq!(skipped_language, valid && language.is_none());
+        let mut expected = vec![Phase::Java, Phase::Files];
+        if valid {
+            expected.extend([Phase::Assets, Phase::Graphics]);
+            if language.is_some() {
+                expected.push(Phase::Language);
+            }
+            expected.push(Phase::Start);
+            assert_eq!(fs::read(&virtual_asset)?, asset);
+            assert_eq!(fs::read(&object)?, asset);
+        }
+        assert_eq!(phases, expected);
+        let settings = fs::read_to_string(&options)?;
+        assert!(settings.contains("volume:0.5"));
+        assert!(settings.contains(if language.is_some() {
+            "lang:zh_CN"
+        } else {
+            "lang:en_us"
+        }));
+        assert_eq!(
+            fs::read_to_string(log_path(&instance))?.contains("fixture launched"),
+            valid
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn uses_language_codes_available_in_the_installed_game() -> Result<()> {
+    let assets = tempfile::tempdir()?;
+    let client = assets.path().join("client.jar");
+    let mut archive = zip::ZipWriter::new(File::create(&client)?);
+    archive.start_file(
+        "assets/minecraft/lang/en_us.json",
+        zip::write::SimpleFileOptions::default(),
+    )?;
+    archive.write_all(b"{}")?;
+    archive.finish()?;
+    let hash = "c38a952929c01365a291a0d764012dd7bf061799";
+    let mut index = AssetIndex {
+        objects: Default::default(),
+        virtual_assets: false,
+        map_to_resources: false,
+    };
+    index.objects.insert(
+        "minecraft/lang/zh_CN.lang".into(),
+        super::super::manifest::Asset {
+            hash: hash.into(),
+            size: 12,
+        },
+    );
+    assert_eq!(
+        installed_language(Locale::English, &index, assets.path(), &client),
+        Some("en_us")
+    );
+    assert_eq!(
+        installed_language(Locale::Chinese, &index, assets.path(), &client),
+        None
+    );
+    let objects = assets.path().join("objects").join(&hash[..2]);
+    fs::create_dir_all(&objects)?;
+    fs::write(objects.join(hash), "legacy=value")?;
+    assert_eq!(
+        installed_language(Locale::Chinese, &index, assets.path(), &client),
+        Some("zh_CN")
+    );
+    Ok(())
+}
+
+#[test]
+fn substitutes_arguments_without_splitting_user_paths() -> Result<()> {
+    let variables = HashMap::from([
+        ("game_directory", "/data/My World".into()),
+        ("auth_uuid", "123".into()),
+    ]);
+    assert_eq!(
+        expand("-Ddir=${game_directory}/${auth_uuid}", &variables)?,
+        "-Ddir=/data/My World/123"
+    );
+    assert!(expand("${unknown}", &variables).is_err());
+    Ok(())
+}
