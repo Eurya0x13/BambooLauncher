@@ -1,0 +1,1014 @@
+mod curseforge_browser;
+mod install;
+mod modrinth_browser;
+mod worlds;
+
+use gpui_kit::component::scroll::Scrollbar;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _,
+    Pixels, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, list, px,
+};
+
+use crate::design_system::{
+    Button, ButtonVariant, Choice, ControlSize, IconName, InputEvent, InputState, SelectEvent,
+    SelectFieldState, icon, new_select, palette, search_field, select_field, tokens::*,
+};
+use crate::minecraft::{
+    Loader, curseforge,
+    modrinth::{ContentKind, ProjectType},
+};
+
+use super::{
+    app_shell::{AppShell, Route},
+    assets::{project_icon, resource_mark},
+    catalog::ResourceKind,
+    instances::DetailTab,
+    model::{Instance, ItemId, Library, WorldSave},
+    page_scaffold::PageScaffold,
+    widgets::{column, labels, muted, row},
+};
+
+struct ResourceRow<'a> {
+    id: &'a str,
+    title: &'a str,
+    summary: &'a str,
+    source: &'a str,
+    icon: Option<&'static str>,
+    remote_icon: Option<&'a str>,
+    labels: Vec<&'a str>,
+    selected: bool,
+}
+
+fn resource_source_details<'a>(
+    source: &str,
+    authors: impl IntoIterator<Item = &'a str>,
+    downloads: Option<u64>,
+    cx: &App,
+) -> Div {
+    let authors = authors
+        .into_iter()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join(tr!("、"));
+    column()
+        .gap(SPACE_S1)
+        .child(TEXT_CAPTION.apply(muted(source.to_owned(), cx)))
+        .children((!authors.is_empty() || downloads.is_some()).then(|| {
+            row()
+                .items_baseline()
+                .flex_wrap()
+                .gap_x(SPACE_S3)
+                .gap_y(SPACE_S1)
+                .children((!authors.is_empty()).then(|| {
+                    TEXT_CAPTION.apply(
+                        muted(tr_format!("作者 {authors}", authors = authors), cx)
+                            .min_w_0()
+                            .max_w_full(),
+                    )
+                }))
+                .children(downloads.map(|count| {
+                    TEXT_CAPTION.apply(
+                        muted(tr_format!("下载 {} 次", group_digits(count)), cx)
+                            .whitespace_nowrap(),
+                    )
+                }))
+        }))
+}
+
+fn group_digits(count: u64) -> String {
+    let mut formatted = count.to_string();
+    let mut position = formatted.len();
+    while position > 3 {
+        position -= 3;
+        formatted.insert(position, ',');
+    }
+    formatted
+}
+
+impl ResourceKind {
+    fn modrinth(self) -> Option<ProjectType> {
+        match self {
+            Self::Pack => Some(ProjectType::Pack),
+            Self::Mod => Some(ProjectType::Mod),
+            _ => self.downloadable_content().map(ProjectType::Content),
+        }
+    }
+
+    fn curseforge(self) -> curseforge::ProjectType {
+        use curseforge::ProjectType as Kind;
+        match self {
+            Self::Pack => Kind::Pack,
+            Self::Mod => Kind::Mod,
+            Self::Texture => Kind::Content(ContentKind::ResourcePack),
+            Self::Shader => Kind::Content(ContentKind::Shader),
+            Self::Data => Kind::Content(ContentKind::DataPack),
+            Self::World => Kind::World,
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+enum GameFilter {
+    #[default]
+    Follow,
+    All,
+    Exact(String),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum LoaderFilter {
+    #[default]
+    Follow,
+    All,
+    Exact(Loader),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ResourceSource {
+    #[default]
+    Modrinth,
+    CurseForge,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Sort {
+    #[default]
+    Relevance,
+    Downloads,
+    Newest,
+    Updated,
+}
+
+impl Sort {
+    const MODRINTH: [(Self, &'static str); 4] = [
+        (Self::Relevance, "相关度"),
+        (Self::Downloads, "下载量"),
+        (Self::Newest, "最新发布"),
+        (Self::Updated, "最近更新"),
+    ];
+
+    fn choices(values: &[(Self, &'static str)]) -> Vec<Choice<Self>> {
+        values
+            .iter()
+            .map(|&(value, label)| Choice::localized(value, label))
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ResourceOrigin {
+    instance: ItemId,
+    return_route: Route,
+    tab: DetailTab,
+}
+
+pub(super) struct ResourceBrowser {
+    kind: ResourceKind,
+    pub(super) filters_expanded: bool,
+    origin: Option<ResourceOrigin>,
+    query: Entity<InputState>,
+    target: Entity<SelectFieldState<Option<ItemId>>>,
+    source: Entity<SelectFieldState<ResourceSource>>,
+    preferred_source: ResourceSource,
+    game: Entity<SelectFieldState<GameFilter>>,
+    loader: Entity<SelectFieldState<LoaderFilter>>,
+    category: Entity<SelectFieldState<Option<&'static str>>>,
+    sort: Entity<SelectFieldState<Sort>>,
+    release: Entity<SelectFieldState<Option<String>>>,
+    world: Entity<SelectFieldState<Option<ItemId>>>,
+    remote: modrinth_browser::ModrinthBrowser,
+    curseforge: curseforge_browser::CurseForgeBrowser,
+    results_scroll: ListState,
+    inspector_scroll: ScrollHandle,
+}
+
+impl ResourceBrowser {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
+        let query = cx.new(|cx| {
+            let placeholder =
+                crate::design_system::localized_placeholder("搜索名称或关键词", window, cx);
+            InputState::new(window, cx).placeholder(placeholder)
+        });
+        cx.subscribe_in(&query, window, |view, _, event, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                view.refresh_resource_results(window, cx);
+            }
+        })
+        .detach();
+        let target = new_select(Vec::new(), None, window, cx);
+        cx.subscribe_in(&target, window, |view, _, event, window, cx| {
+            if matches!(event, SelectEvent::Confirm(_)) {
+                view.resources.refresh_options(&view.library, window, cx);
+                view.resources
+                    .refresh_worlds(&view.library, None, window, cx);
+                view.refresh_resource_results(window, cx);
+            }
+        })
+        .detach();
+        let source = new_select(
+            vec![Choice::new(ResourceSource::Modrinth, "Modrinth")],
+            ResourceSource::Modrinth,
+            window,
+            cx,
+        );
+        cx.subscribe_in(&source, window, |view, source, event, window, cx| {
+            if matches!(event, SelectEvent::Confirm(_))
+                && view.resources.kind != ResourceKind::World
+            {
+                view.resources.preferred_source = source
+                    .read(cx)
+                    .selected_value()
+                    .copied()
+                    .unwrap_or_default();
+                view.resources.clear_searches(cx);
+                view.resources.refresh_options(&view.library, window, cx);
+                view.refresh_resource_results(window, cx);
+            }
+        })
+        .detach();
+        let game = resource_filter(GameFilter::Follow, window, cx);
+        let loader = new_select(Vec::new(), LoaderFilter::Follow, window, cx);
+        cx.subscribe_in(&loader, window, |view, _, event, window, cx| {
+            if matches!(event, SelectEvent::Confirm(_)) {
+                view.resources.refresh_options(&view.library, window, cx);
+                view.refresh_resource_results(window, cx);
+            }
+        })
+        .detach();
+        let category = resource_filter(None, window, cx);
+        let sort = new_select(Sort::choices(&Sort::MODRINTH), Sort::Relevance, window, cx);
+        watch_results(&sort, window, cx);
+        let release = new_select(Vec::new(), None, window, cx);
+        cx.subscribe(&release, |_, _, _: &SelectEvent<_>, cx| cx.notify())
+            .detach();
+        let world = new_select(Vec::new(), None, window, cx);
+        cx.subscribe(&world, |_, _, _: &SelectEvent<_>, cx| cx.notify())
+            .detach();
+        Self {
+            kind: ResourceKind::Pack,
+            filters_expanded: false,
+            origin: None,
+            query,
+            target,
+            source,
+            preferred_source: ResourceSource::Modrinth,
+            game,
+            loader,
+            category,
+            sort,
+            release,
+            world,
+            remote: modrinth_browser::ModrinthBrowser::default(),
+            curseforge: curseforge_browser::CurseForgeBrowser::new(window, cx),
+            results_scroll: ListState::new(0, ListAlignment::Top, SPACE_S12).measure_all(),
+            inspector_scroll: ScrollHandle::new(),
+        }
+    }
+
+    fn target_id(&self, cx: &App) -> Option<ItemId> {
+        self.target.read(cx).selected_value().copied().flatten()
+    }
+
+    fn target<'a>(&self, library: &'a Library, cx: &App) -> Option<&'a Instance> {
+        library.instance(self.target_id(cx)?)
+    }
+
+    fn world_id(&self, cx: &App) -> Option<ItemId> {
+        self.world.read(cx).selected_value().copied().flatten()
+    }
+
+    fn selected_world<'a>(&self, instance: &'a Instance, cx: &App) -> Option<&'a WorldSave> {
+        let id = self.world_id(cx)?;
+        instance.worlds.iter().find(|world| world.id == id)
+    }
+
+    fn game_filter(&self, cx: &App) -> GameFilter {
+        self.game
+            .read(cx)
+            .selected_value()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn loader_filter(&self, cx: &App) -> LoaderFilter {
+        self.loader
+            .read(cx)
+            .selected_value()
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn source(&self) -> ResourceSource {
+        if self.kind == ResourceKind::World {
+            return ResourceSource::CurseForge;
+        }
+        self.preferred_source
+    }
+
+    pub(super) fn clear_searches(&mut self, cx: &mut App) {
+        self.remote.clear(cx);
+        self.curseforge.clear_search();
+        self.reset_result_rows(0);
+    }
+
+    fn reset_result_rows(&self, count: usize) {
+        self.results_scroll.reset(count);
+    }
+
+    fn search_loader(&self, library: &Library, cx: &App) -> Option<Loader> {
+        match self.kind {
+            ResourceKind::Pack | ResourceKind::Mod => match self.loader_filter(cx) {
+                LoaderFilter::Follow => self
+                    .target(library, cx)
+                    .filter(|instance| {
+                        self.kind == ResourceKind::Mod && instance.loader != Loader::Vanilla
+                    })
+                    .map(|instance| instance.loader),
+                LoaderFilter::Exact(loader) => Some(loader),
+                LoaderFilter::All => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn search_game(&self, library: &Library, cx: &App) -> Option<String> {
+        match self.game_filter(cx) {
+            GameFilter::Follow if self.kind != ResourceKind::Pack => self
+                .target(library, cx)
+                .map(|instance| instance.version.clone()),
+            GameFilter::Exact(game) => Some(game),
+            _ => None,
+        }
+    }
+
+    fn set_filters_default(&self, window: &mut Window, cx: &mut App) {
+        self.query
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.game.update(cx, |field, cx| {
+            field.set_selected_value(&GameFilter::Follow, window, cx)
+        });
+        self.loader.update(cx, |field, cx| {
+            field.set_selected_value(&LoaderFilter::Follow, window, cx)
+        });
+        self.category
+            .update(cx, |field, cx| field.set_selected_value(&None, window, cx));
+        self.curseforge.reset_category(window, cx);
+        self.sort.update(cx, |field, cx| {
+            field.set_selected_value(&Sort::Relevance, window, cx)
+        });
+    }
+
+    pub(super) fn filters_active(&self, cx: &App) -> bool {
+        let category_active = match self.source() {
+            ResourceSource::Modrinth => self
+                .category
+                .read(cx)
+                .selected_value()
+                .is_some_and(Option::is_some),
+            ResourceSource::CurseForge => self.curseforge.category_id(cx).is_some(),
+        };
+        !self.query.read(cx).value().is_empty()
+            || category_active
+            || self.game_filter(cx) != GameFilter::Follow
+            || self.loader_filter(cx) != LoaderFilter::Follow
+            || self
+                .sort
+                .read(cx)
+                .selected_value()
+                .is_some_and(|sort| *sort != Sort::Relevance)
+    }
+
+    fn refresh_targets(
+        &self,
+        library: &Library,
+        requested: Option<ItemId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let target = requested
+            .or_else(|| self.target_id(cx))
+            .filter(|&id| library.instance(id).is_some())
+            .or(library.home)
+            .or_else(|| library.instances.first().map(|instance| instance.id));
+        self.target.update(cx, |field, cx| {
+            field.set_items(
+                library
+                    .instances
+                    .iter()
+                    .map(|instance| {
+                        Choice::new(
+                            Some(instance.id),
+                            format!(
+                                "{} - {} - {}",
+                                instance.name,
+                                instance.version,
+                                instance.loader.label()
+                            ),
+                        )
+                    })
+                    .collect(),
+                window,
+                cx,
+            );
+            field.set_selected_value(&target, window, cx);
+        });
+    }
+
+    fn refresh_worlds(
+        &self,
+        library: &Library,
+        preferred: Option<ItemId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let worlds = self
+            .target(library, cx)
+            .map(|target| target.worlds.as_slice())
+            .unwrap_or_default();
+        let world = preferred.filter(|id| worlds.iter().any(|world| world.id == *id));
+        self.world.update(cx, |field, cx| {
+            field.set_items(
+                std::iter::once(Choice::localized(None, "无（保存到实例）"))
+                    .chain(
+                        worlds
+                            .iter()
+                            .map(|world| Choice::new(Some(world.id), world.record.name.clone())),
+                    )
+                    .collect(),
+                window,
+                cx,
+            );
+            field.set_selected_value(&world, window, cx);
+        });
+    }
+
+    pub(super) fn refresh_options(&self, library: &Library, window: &mut Window, cx: &mut App) {
+        let mut sources = Vec::new();
+        if self.kind.modrinth().is_some() {
+            sources.push(Choice::new(ResourceSource::Modrinth, "Modrinth"));
+        }
+        sources.push(Choice::new(
+            ResourceSource::CurseForge,
+            self.curseforge.label(),
+        ));
+        let source = self.source();
+        self.source.update(cx, |field, cx| {
+            field.set_items(sources, window, cx);
+            field.set_selected_value(&source, window, cx);
+        });
+        if let Some(kind) = self.kind.modrinth() {
+            self.category.update(cx, |field, cx| {
+                let items = std::iter::once(Choice::localized(None, "全部分类"))
+                    .chain(
+                        modrinth_browser::categories(kind)
+                            .iter()
+                            .map(|&(code, label)| Choice::localized(Some(code), label)),
+                    )
+                    .collect();
+                field.set_items(items, window, cx);
+                if field.selected_value().is_none() {
+                    field.set_selected_value(&None, window, cx);
+                }
+            });
+        }
+        if source == ResourceSource::CurseForge {
+            self.curseforge
+                .refresh_categories(self.kind.curseforge(), window, cx);
+        }
+        let target = self
+            .target(library, cx)
+            .filter(|_| self.kind != ResourceKind::Pack);
+        let target_loader = target.filter(|instance| {
+            self.kind == ResourceKind::Mod && instance.loader != Loader::Vanilla
+        });
+        if matches!(self.kind, ResourceKind::Pack | ResourceKind::Mod) {
+            let mut loaders = vec![Choice::new(
+                LoaderFilter::Follow,
+                target_loader.map_or_else(
+                    || tr!("全部加载器").to_owned(),
+                    |instance| tr_format!("跟随实例（{}）", instance.loader.label()),
+                ),
+            )];
+            if target_loader.is_some() {
+                loaders.push(Choice::localized(LoaderFilter::All, "全部加载器"));
+            }
+            loaders.extend(
+                Loader::installable()
+                    .filter(|loader| match loader {
+                        Loader::Vanilla | Loader::OptiFine => false,
+                        Loader::LiteLoader => {
+                            self.kind == ResourceKind::Mod && source == ResourceSource::Modrinth
+                        }
+                        _ => true,
+                    })
+                    .map(|loader| Choice::new(LoaderFilter::Exact(loader), loader.label())),
+            );
+            self.loader.update(cx, |field, cx| {
+                field.set_items(loaders, window, cx);
+                if field.selected_value().is_none() {
+                    field.set_selected_value(&LoaderFilter::Follow, window, cx);
+                }
+            });
+        }
+        let mut game_choices = vec![Choice::new(
+            GameFilter::Follow,
+            target.map_or_else(
+                || tr!("全部版本").to_owned(),
+                |target| tr_format!("跟随实例（{}）", target.version),
+            ),
+        )];
+        if target.is_some() {
+            game_choices.push(Choice::localized(GameFilter::All, "全部版本"));
+        }
+        let mut games: Vec<_> = if source == ResourceSource::CurseForge {
+            self.curseforge
+                .games(self.kind.curseforge(), self.search_loader(library, cx))
+                .collect()
+        } else if self.kind == ResourceKind::Pack {
+            self.remote
+                .pack_game_options(self.search_loader(library, cx))
+                .to_vec()
+        } else {
+            library
+                .instances
+                .iter()
+                .map(|instance| instance.version.clone())
+                .chain(self.remote.game_versions.names.iter().cloned())
+                .collect()
+        };
+        games.sort_unstable_by(|a, b| {
+            version_order(b.as_str())
+                .cmp(&version_order(a.as_str()))
+                .then_with(|| b.cmp(a))
+        });
+        games.dedup();
+        game_choices.extend(
+            games
+                .into_iter()
+                .map(|game| Choice::new(GameFilter::Exact(game.clone()), game)),
+        );
+        self.game.update(cx, |field, cx| {
+            field.set_items(game_choices, window, cx);
+            if field.selected_value().is_none() {
+                field.set_selected_value(&GameFilter::Follow, window, cx);
+            }
+        });
+    }
+}
+
+fn resource_filter<T: Clone + PartialEq + 'static>(
+    initial: T,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) -> Entity<SelectFieldState<T>> {
+    let field = new_select(Vec::new(), initial, window, cx);
+    watch_results(&field, window, cx);
+    field
+}
+
+fn watch_results<T: Clone + PartialEq + 'static>(
+    field: &Entity<SelectFieldState<T>>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) {
+    cx.subscribe_in(field, window, |view, _, event, window, cx| {
+        if matches!(event, SelectEvent::Confirm(_)) {
+            view.refresh_resource_results(window, cx);
+        }
+    })
+    .detach();
+}
+
+fn version_order(version: &str) -> [u32; 3] {
+    let mut result = [0; 3];
+    for (index, segment) in version.split('.').take(3).enumerate() {
+        result[index] = segment.parse().unwrap_or_default();
+    }
+    result
+}
+
+impl AppShell {
+    pub(super) fn open_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resources.origin = None;
+        self.navigate(Route::Resources, window, cx);
+        self.sync_resources(window, cx);
+    }
+
+    pub(super) fn browse_resources(
+        &mut self,
+        kind: ResourceKind,
+        target: Option<ItemId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.resources.origin = match (self.route, target) {
+            (Route::Detail(instance), Some(_)) => Some(ResourceOrigin {
+                instance,
+                return_route: self.detail.origin,
+                tab: if kind == ResourceKind::Mod {
+                    DetailTab::Mods
+                } else {
+                    DetailTab::Content
+                },
+            }),
+            _ => None,
+        };
+        let world = if kind == ResourceKind::Data {
+            self.selected_content_world(cx)
+        } else {
+            None
+        };
+        self.resources
+            .refresh_targets(&self.library, target, window, cx);
+        if self.resources.kind != kind {
+            self.resources.clear_searches(cx);
+        }
+        self.resources.kind = kind;
+        self.resources
+            .refresh_worlds(&self.library, world, window, cx);
+        self.resources.set_filters_default(window, cx);
+        self.resources.refresh_options(&self.library, window, cx);
+        self.navigate(Route::Resources, window, cx);
+        self.refresh_resource_results(window, cx);
+    }
+
+    pub(super) fn sync_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let world = self.resources.world_id(cx);
+        self.resources
+            .refresh_targets(&self.library, None, window, cx);
+        self.resources.refresh_options(&self.library, window, cx);
+        self.resources
+            .refresh_worlds(&self.library, world, window, cx);
+        self.refresh_resource_selection(window, cx);
+    }
+
+    fn refresh_resource_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resources.remote.offset = 0;
+        self.resources.curseforge.offset = 0;
+        self.resources
+            .results_scroll
+            .scroll_to(ListOffset::default());
+        self.refresh_resource_selection(window, cx);
+    }
+
+    fn refresh_resource_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.resources.source() == ResourceSource::CurseForge {
+            self.refresh_curseforge_search(false, window, cx);
+        } else {
+            self.refresh_modrinth_search(false, window, cx);
+        }
+    }
+
+    fn sync_pack_game_options(
+        &mut self,
+        source: ResourceSource,
+        loader: Option<Loader>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.route == Route::Resources
+            && self.resources.kind == ResourceKind::Pack
+            && self.resources.source() == source
+            && self.resources.search_loader(&self.library, cx) == loader
+        {
+            let previous = self.resources.game_filter(cx);
+            self.resources.refresh_options(&self.library, window, cx);
+            if self.resources.game_filter(cx) != previous {
+                self.refresh_resource_results(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn change_resource_kind(
+        &mut self,
+        kind: ResourceKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.resources.kind == kind {
+            return;
+        }
+        self.resources.clear_searches(cx);
+        self.resources.kind = kind;
+        self.resources.set_filters_default(window, cx);
+        self.resources.refresh_options(&self.library, window, cx);
+        self.refresh_resource_results(window, cx);
+    }
+
+    pub(super) fn clear_resource_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resources.set_filters_default(window, cx);
+        self.resources.refresh_options(&self.library, window, cx);
+        self.refresh_resource_results(window, cx);
+    }
+
+    pub(super) fn resources_page(
+        &self,
+        workspace_width: Pixels,
+        compact: bool,
+        compact_header: bool,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
+        let state = &self.resources;
+        let curseforge = state.source() == ResourceSource::CurseForge;
+        let filter_width = RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4. + SPACE_S4 * 3.;
+        let max_filter_width = RESOURCE_FILTER_COLUMN_WIDTH * 4. + SPACE_S4 * 3.;
+        let available_width = workspace_width - DESKTOP_MAIN_PADDING * 2.;
+        let columns = if available_width >= filter_width {
+            4
+        } else if available_width >= RESOURCE_FILTER_MIN_COLUMN_WIDTH * 2. + SPACE_S4 {
+            2
+        } else {
+            1
+        };
+        let grid = || {
+            div()
+                .grid()
+                .grid_cols(columns)
+                .w_full()
+                .max_w(max_filter_width)
+                .gap(SPACE_S4)
+                .items_end()
+        };
+        let show_filters = !compact || state.filters_expanded;
+        let filters = show_filters.then(|| {
+            grid()
+                .child(div().min_w_0().child(select_field(
+                    "resource-source",
+                    tr!("下载源"),
+                    tr!("全部来源"),
+                    &state.source,
+                    cx,
+                )))
+                .child(div().min_w_0().child(select_field(
+                    "resource-game",
+                    tr!("游戏版本"),
+                    tr!("全部版本"),
+                    &state.game,
+                    cx,
+                )))
+                .child(div().min_w_0().child(if curseforge {
+                    state.curseforge.category_field(cx).into_any_element()
+                } else {
+                    select_field(
+                        "resource-category",
+                        tr!("分类"),
+                        tr!("全部分类"),
+                        &state.category,
+                        cx,
+                    )
+                    .into_any_element()
+                }))
+                .child(div().min_w_0().child(select_field(
+                    "resource-sort",
+                    tr!("排序"),
+                    tr!("相关度"),
+                    &state.sort,
+                    cx,
+                )))
+        });
+        let categories = row()
+            .id("resource-categories")
+            .role(Role::Group)
+            .aria_label(tr!("资源类型"))
+            .flex_shrink_0()
+            .gap(SPACE_S2)
+            .children(ResourceKind::ALL.map(|kind| {
+                div().flex_shrink_0().child(
+                    Button::new(("resource-kind", kind as u32), kind.label())
+                        .tile()
+                        .size(ControlSize::Small)
+                        .variant(ButtonVariant::Outline)
+                        .selected(state.kind == kind)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.change_resource_kind(kind, window, cx)
+                        })),
+                )
+            }));
+        let back = state.origin.map(|origin| {
+            Button::labeled_icon(
+                "resource-back",
+                if origin.tab == DetailTab::Mods {
+                    tr!("返回模组管理")
+                } else {
+                    tr!("返回内容管理")
+                },
+                IconName::ArrowLeft,
+            )
+            .tile()
+            .size(ControlSize::Small)
+            .variant(ButtonVariant::Outline)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.restore_detail(origin.instance, origin.return_route, origin.tab, window, cx)
+            }))
+        });
+        let mut page = PageScaffold::new("resources-page", tr!("资源"), DESKTOP_MAIN_PADDING);
+        if let Some(back) = back.and_then(|back| page.place_back(back, compact_header)) {
+            page = page.leading(row().child(back));
+        }
+        let category_width = (workspace_width - 2. * DESKTOP_MAIN_PADDING - px(80.)).max(px(48.));
+        let category_strip = div()
+            .id("resource-category-strip")
+            .flex_shrink_0()
+            .when(compact, |strip| {
+                strip.max_w(category_width).overflow_x_scroll()
+            })
+            .child(categories);
+        let page = page.actions(category_strip);
+        let half_span = columns.div_ceil(2);
+        let mod_search = state.kind == ResourceKind::Mod;
+        let search_span = if mod_search && columns == 2 {
+            columns
+        } else {
+            half_span
+        };
+        let target_span = if mod_search { 1 } else { half_span };
+        let toolbar = column()
+            .gap(SPACE_S2)
+            .pb(SPACE_S4)
+            .child(
+                grid()
+                    .child(div().min_w_0().col_span(search_span).child(search_field(
+                        "resource-query",
+                        tr!("搜索"),
+                        true,
+                        &state.query,
+                        cx,
+                    )))
+                    .children(
+                        matches!(state.kind, ResourceKind::Pack | ResourceKind::Mod).then(|| {
+                            div().min_w_0().col_span(target_span).child(select_field(
+                                "resource-loader",
+                                tr!("目标模组加载器"),
+                                tr!("全部加载器"),
+                                &state.loader,
+                                cx,
+                            ))
+                        }),
+                    )
+                    .children((state.kind != ResourceKind::Pack).then(|| {
+                        div().min_w_0().col_span(target_span).child(select_field(
+                            "resource-target",
+                            tr!("目标实例"),
+                            tr!("无可选实例"),
+                            &state.target,
+                            cx,
+                        ))
+                    })),
+            )
+            .children((state.kind == ResourceKind::World).then(|| self.world_import_actions(cx)))
+            .children(filters)
+            .children(if curseforge || !show_filters {
+                None
+            } else {
+                self.pack_game_feedback(cx)
+            });
+        let (header, body) = if curseforge {
+            self.curseforge_results(compact, cx)
+        } else {
+            self.modrinth_results(compact, cx)
+        };
+        let inspector_width = if compact {
+            DESKTOP_INSPECTOR_WIDTH.min(workspace_width * COMPACT_RESOURCES_INSPECTOR_FRACTION)
+        } else {
+            DESKTOP_INSPECTOR_WIDTH
+        };
+        page.toolbar(toolbar)
+            .separated()
+            .body_header(header)
+            .when(state.results_scroll.item_count() > 0, |page| {
+                page.fixed_body()
+            })
+            .body(body)
+            .inspector(self.resource_inspector(inspector_width, cx))
+    }
+
+    fn resource_results_list(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        render_row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Div {
+        let scroll = &self.resources.results_scroll;
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            // Leave the shared page gutter between the rows and the scrollbar.
+            .mr(-DESKTOP_MAIN_PADDING)
+            .child(
+                div()
+                    .id(id)
+                    .role(Role::List)
+                    .aria_label(label)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list(scroll.clone(), render_row)
+                            .flex_1()
+                            .min_h_0()
+                            .pr(DESKTOP_MAIN_PADDING)
+                            .pb(DESKTOP_MAIN_PADDING),
+                    ),
+            )
+            .child(Scrollbar::vertical(scroll).id("resource-results-scrollbar"))
+    }
+
+    fn resource_row(
+        item: ResourceRow<'_>,
+        compact: bool,
+        cx: &App,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> gpui_kit::Stateful<Div> {
+        let colors = palette(cx);
+        let content = row()
+            .w_full()
+            .child(resource_mark(
+                item.remote_icon,
+                item.icon,
+                RESOURCE_RESULT_THUMBNAIL_SIZE,
+                cx,
+            ))
+            .child(
+                column()
+                    .flex_1()
+                    .gap(SPACE_S1)
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap(SPACE_S2)
+                            .child(
+                                TEXT_BODY
+                                    .apply(div().child(item.title.to_owned()))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .when(compact, |title| {
+                                        title
+                                            .max_w_full()
+                                            .line_clamp(COMPACT_RESOURCES_LINES)
+                                            .text_ellipsis()
+                                    }),
+                            )
+                            .child(labels(item.labels, cx)),
+                    )
+                    .child(
+                        TEXT_CAPTION
+                            .apply(muted(item.summary.to_owned(), cx))
+                            .when(compact, |summary| {
+                                summary.line_clamp(COMPACT_RESOURCES_LINES).text_ellipsis()
+                            }),
+                    ),
+            )
+            .child(TEXT_CAPTION.apply(muted(item.source.to_owned(), cx).flex_shrink_0()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(colors.text_muted)
+                    .child(icon(IconName::ChevronRight)),
+            );
+        div()
+            .id(item.id.to_owned())
+            .role(Role::ListItem)
+            .border_b(STROKE_DIVIDER)
+            .border_color(colors.border)
+            .child(
+                Button::with_content(
+                    format!("open-resource-{}", item.id),
+                    item.title.to_owned(),
+                    content,
+                )
+                .tile()
+                .full_width()
+                .variant(ButtonVariant::Ghost)
+                .selected_row(item.selected)
+                .on_click(on_click),
+            )
+    }
+
+    fn resource_inspector(&self, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
+        let colors = palette(cx);
+        let inspector = div()
+            .id("resource-inspector")
+            .role(Role::Complementary)
+            .aria_label(tr!("资源详情"))
+            .flex()
+            .flex_col()
+            .h_full()
+            .w(width)
+            .flex_shrink_0()
+            .bg(colors.surface)
+            .border_l(STROKE_DIVIDER)
+            .border_color(colors.border);
+        match self.resources.source() {
+            ResourceSource::Modrinth => self.modrinth_inspector(inspector, cx),
+            ResourceSource::CurseForge => self.curseforge_inspector(inspector, cx),
+        }
+    }
+}
