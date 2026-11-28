@@ -1,0 +1,442 @@
+use gpui_kit::{
+    App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+};
+
+use crate::design_system::{
+    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState,
+    SelectFieldState, palette, search_field, select_field, tokens::*,
+};
+
+use crate::desktop::{
+    app_shell::AppShell,
+    catalog::ResourceKind,
+    model::{Instance, ItemId},
+    store,
+    widgets::{column, empty, input, mark, muted, reset_scroll, row, select},
+};
+
+pub(super) struct ContentPage {
+    pub(super) browse_focus: FocusHandle,
+    query: Entity<InputState>,
+    kind: ResourceKind,
+    world: Entity<SelectFieldState<Option<ItemId>>>,
+}
+
+impl ContentPage {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
+        let query = input("按名称搜索", window, cx, |view, _| {
+            reset_scroll(&view.detail.scroll)
+        });
+        let world = select(Vec::new(), None, window, cx, |view, _, _| {
+            reset_scroll(&view.detail.scroll)
+        });
+        Self {
+            browse_focus: cx.focus_handle(),
+            query,
+            world,
+            kind: ResourceKind::Texture,
+        }
+    }
+
+    pub(super) fn reset(&mut self, instance: &Instance, window: &mut Window, cx: &mut App) {
+        self.query
+            .update(cx, |query, cx| query.set_value("", window, cx));
+        self.kind = ResourceKind::Texture;
+        self.refresh_worlds(instance, None, window, cx);
+    }
+
+    pub(super) fn refresh_worlds(
+        &self,
+        instance: &Instance,
+        selected: Option<ItemId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let choices = std::iter::once(Choice::localized(None, "无（实例已下载）"))
+            .chain(
+                instance
+                    .worlds
+                    .iter()
+                    .map(|world| Choice::new(Some(world.id), world.record.name.clone())),
+            )
+            .collect();
+        let selected = selected.filter(|id| instance.worlds.iter().any(|world| world.id == *id));
+        self.world.update(cx, |state, cx| {
+            state.set_items(choices, window, cx);
+            state.set_selected_value(&selected, window, cx);
+        });
+    }
+}
+
+impl AppShell {
+    pub(in crate::desktop) fn sync_content_worlds(
+        &self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(instance) = self.library.instance(id) {
+            let selection = self.selected_content_world(cx);
+            self.detail
+                .content
+                .refresh_worlds(instance, selection, window, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn selected_content_world(&self, cx: &App) -> Option<ItemId> {
+        self.detail
+            .content
+            .world
+            .read(cx)
+            .selected_value()
+            .copied()
+            .flatten()
+    }
+
+    pub(in crate::desktop) fn set_content_kind(
+        &mut self,
+        kind: ResourceKind,
+        world: Option<ItemId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.detail.content.kind = kind;
+        if world.is_some() {
+            self.detail
+                .content
+                .query
+                .update(cx, |query, cx| query.set_value("", window, cx));
+            self.detail
+                .content
+                .world
+                .update(cx, |state, cx| state.set_selected_value(&world, window, cx));
+        }
+        reset_scroll(&self.detail.scroll);
+        cx.notify();
+    }
+
+    pub(super) fn content_page(&self, instance: &Instance, cx: &Context<Self>) -> impl IntoElement {
+        let state = &self.detail.content;
+        let id = instance.id;
+        let kind = state.kind;
+        let search = state.query.read(cx).value().trim().to_lowercase();
+        let world = state.world.read(cx).selected_value().copied().flatten();
+        let world_folder = world
+            .and_then(|id| instance.worlds.iter().find(|world| world.id == id))
+            .map(|world| world.record.folder.as_str());
+        let busy = self.instance_busy(id);
+        let colors = palette(cx);
+        let action = match kind {
+            ResourceKind::Texture => tr!("添加材质包"),
+            ResourceKind::Shader => tr!("添加光影"),
+            ResourceKind::Data => tr!("添加数据包"),
+            ResourceKind::World => tr!("导入世界存档"),
+            _ => unreachable!("only installed content is shown"),
+        };
+
+        let rows: Vec<_> = if kind == ResourceKind::World {
+            instance
+                .worlds
+                .iter()
+                .filter(|item| item.record.name.to_lowercase().contains(&search))
+                .map(|item| {
+                    let world = item.id;
+                    row()
+                        .min_h(BUTTON_LIST_ROW)
+                        .py(SPACE_S2)
+                        .border_b(STROKE_DIVIDER)
+                        .border_color(colors.border)
+                        .child(mark(None, IconName::Globe, BUTTON_SMALL, cx))
+                        .child(div().min_w_0().flex_1().child(item.record.name.clone()))
+                        .child(
+                            Button::new(("rename-world", world), tr!("重命名"))
+                                .tile()
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Small)
+                                .state(ButtonState::disabled_if(busy))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.rename_world(id, world, window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new(("view-world-packs", world), tr!("查看数据包"))
+                                .tile()
+                                .variant(ButtonVariant::Outline)
+                                .size(ControlSize::Small)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.set_content_kind(
+                                        ResourceKind::Data,
+                                        Some(world),
+                                        window,
+                                        cx,
+                                    )
+                                })),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            instance
+                .assets
+                .iter()
+                .filter(|item| {
+                    ResourceKind::from(item.record.kind) == kind
+                        && (kind != ResourceKind::Data
+                            || item.record.world.as_deref() == world_folder)
+                        && item.record.name.to_lowercase().contains(&search)
+                })
+                .map(|item| {
+                    let item_id = item.id;
+                    let version = item
+                        .record
+                        .release
+                        .as_ref()
+                        .map_or(tr!("本地文件"), |release| release.version.as_str());
+                    let file = instance
+                        .content_directory()
+                        .filter(|_| kind == ResourceKind::Data && world.is_none())
+                        .map(|directory| {
+                            directory
+                                .join("game")
+                                .join(item.record.folder.name())
+                                .join(&item.record.filename)
+                        });
+                    row()
+                        .min_h(BUTTON_LIST_ROW)
+                        .py(SPACE_S2)
+                        .border_b(STROKE_DIVIDER)
+                        .border_color(colors.border)
+                        .child(mark(None, IconName::Package, BUTTON_SMALL, cx))
+                        .child(
+                            column()
+                                .flex_1()
+                                .gap(SPACE_S1)
+                                .child(item.record.name.clone())
+                                .child(TEXT_CAPTION.apply(muted(version.to_owned(), cx))),
+                        )
+                        .children(file.map(|file| {
+                            Button::new(("locate-data-pack", item_id), tr!("定位文件"))
+                                .tile()
+                                .variant(ButtonVariant::Outline)
+                                .size(ControlSize::Small)
+                                .on_click(move |_, _, cx| cx.reveal_path(&file))
+                        }))
+                        .child(
+                            Button::new(("remove-content", item_id), tr!("移除"))
+                                .tile()
+                                .variant(ButtonVariant::Ghost)
+                                .size(ControlSize::Small)
+                                .state(ButtonState::disabled_if(busy))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.remove_content(id, item_id, window, cx)
+                                })),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        };
+        let categories = row()
+            .id("installed-content-kinds")
+            .role(Role::Group)
+            .aria_label(tr!("已安装内容类型"))
+            .gap(SPACE_S2)
+            .children(ResourceKind::CONTENT.into_iter().map(|category| {
+                Button::new(
+                    ("installed-content-kind", category as usize),
+                    category.label(),
+                )
+                .tile()
+                .size(ControlSize::Small)
+                .variant(ButtonVariant::Secondary)
+                .selected(category == kind)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.detail.content.kind != category {
+                        view.set_content_kind(category, None, window, cx);
+                    }
+                }))
+            }));
+
+        column()
+            .child(
+                row()
+                    .items_end()
+                    .child(div().flex_1().child(search_field(
+                        "installed-content-query",
+                        tr!("搜索内容"),
+                        true,
+                        &state.query,
+                        cx,
+                    )))
+                    .child(
+                        Button::labeled_icon("browse-instance-content", action, IconName::Plus)
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .track_focus(&state.browse_focus)
+                            .state(ButtonState::disabled_if(busy))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.browse_resources(kind, Some(id), window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .child(categories)
+                    .child(TEXT_CAPTION.apply(muted(tr_format!("共 {} 项", rows.len()), cx))),
+            )
+            .children((kind == ResourceKind::Data).then(|| {
+                div().w(DESKTOP_INSPECTOR_WIDTH).child(select_field(
+                    "content-world",
+                    tr!("目标存档"),
+                    tr!("无（实例已下载）"),
+                    &state.world,
+                    cx,
+                ))
+            }))
+            .child(muted(
+                if kind == ResourceKind::Data && world.is_none() {
+                    tr!("这里显示保存在实例中的数据包，可通过「定位文件」在游戏中手动导入。")
+                } else {
+                    kind.content_hint()
+                },
+                cx,
+            ))
+            .children(rows.is_empty().then(|| {
+                empty(
+                    if search.is_empty() {
+                        tr!("此分类暂无已安装内容。")
+                    } else {
+                        tr!("没有匹配的内容。")
+                    },
+                    cx,
+                )
+            }))
+            .child(div().children(rows))
+    }
+
+    fn rename_world(
+        &mut self,
+        id: ItemId,
+        world: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(save) = self
+            .library
+            .instance(id)
+            .and_then(|instance| instance.worlds.iter().find(|item| item.id == world))
+        else {
+            return;
+        };
+        let name = save.record.name.clone();
+        self.prompt(
+            tr!("重命名存档"),
+            tr!("启动器显示名称"),
+            name,
+            tr!("保存"),
+            window,
+            cx,
+            move |view, name| {
+                view.library
+                    .instance(id)
+                    .is_some_and(|instance| {
+                        instance
+                            .worlds
+                            .iter()
+                            .any(|item| item.id != world && item.record.name == name)
+                    })
+                    .then_some(tr!("已有同名存档。"))
+            },
+            move |view, name, window, cx| {
+                if view.instance_busy(id) {
+                    return;
+                }
+                let Some(instance) = view.library.instance_mut(id) else {
+                    return;
+                };
+                let (Some(directory), Some(item)) = (
+                    instance.content_directory().map(std::path::Path::to_owned),
+                    instance.worlds.iter_mut().find(|item| item.id == world),
+                ) else {
+                    return;
+                };
+                if let Err(error) = store::rename_world(&directory, &item.record.folder, &name) {
+                    view.notify_message(format!("{error:#}"), cx);
+                    return;
+                }
+                item.record.name = name;
+                view.library.sync_shared_content(id);
+                view.sync_content_worlds(id, window, cx);
+                view.notify_message(tr!("已保存存档显示名称"), cx);
+            },
+        );
+    }
+
+    fn remove_content(
+        &mut self,
+        id: ItemId,
+        item_id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(instance) = self.library.instance(id) else {
+            return;
+        };
+        let Some(item) = instance.assets.iter().find(|item| item.id == item_id) else {
+            return;
+        };
+        let target = item
+            .record
+            .world
+            .as_deref()
+            .and_then(|folder| {
+                instance
+                    .worlds
+                    .iter()
+                    .find(|world| world.record.folder == folder)
+            })
+            .map_or_else(
+                || tr_format!("实例「{}」", instance.name),
+                |world| tr_format!("存档「{}」", world.record.name),
+            );
+        self.confirm(
+            tr!("移除内容"),
+            tr_format!("从{target}移除「{}」？", item.record.name, target = target),
+            Vec::new(),
+            tr!("移除内容"),
+            ButtonVariant::Danger,
+            window,
+            cx,
+            move |view, _, cx| {
+                if view.instance_busy(id) {
+                    return;
+                }
+                let Some(instance) = view.library.instance_mut(id) else {
+                    return;
+                };
+                let (Some(directory), Some(item)) = (
+                    instance.content_directory(),
+                    instance.assets.iter().find(|item| item.id == item_id),
+                ) else {
+                    return;
+                };
+                match store::remove_content(directory, &item.record) {
+                    Ok(pending) => {
+                        if let Some(pending) = pending {
+                            cx.background_executor()
+                                .spawn(async move {
+                                    drop(pending);
+                                })
+                                .detach();
+                        }
+                        instance.assets.retain(|item| item.id != item_id);
+                        view.library.sync_shared_content(id);
+                        view.notify_message(tr!("已移除内容"), cx);
+                    }
+                    Err(error) => view.notify_message(format!("{error:#}"), cx),
+                }
+            },
+        );
+    }
+}

@@ -1,0 +1,813 @@
+use std::collections::HashSet;
+
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+};
+
+use crate::{
+    design_system::{
+        Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, StatusTone,
+        checkbox, loading_spinner, palette, search_field, status, toggle, tokens::*,
+    },
+    minecraft::modrinth,
+};
+
+use crate::desktop::{
+    app_shell::{AppShell, Route},
+    catalog::ResourceKind,
+    model::{InstalledMod, Instance, ItemId, ModCheckResult, ModCheckState, ModUpdates},
+    store,
+    widgets::{column, empty, input, muted, reset_scroll, row},
+};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ModFilter {
+    #[default]
+    All,
+    Enabled,
+    Disabled,
+    Updates,
+}
+
+impl ModFilter {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::All, "全部"),
+        (Self::Enabled, "已启用"),
+        (Self::Disabled, "已停用"),
+        (Self::Updates, "有更新"),
+    ];
+
+    fn includes(self, item: &InstalledMod, has_update: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Enabled => item.enabled,
+            Self::Disabled => !item.enabled,
+            Self::Updates => has_update,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ModAction {
+    Enable,
+    Disable,
+    Update,
+    Remove,
+}
+
+impl ModAction {
+    const ALL: [(Self, &'static str, &'static str, &'static str); 4] = [
+        (Self::Enable, "enable-mods", "启用", "批量启用"),
+        (Self::Disable, "disable-mods", "停用", "批量停用"),
+        (Self::Update, "update-mods", "更新", "批量更新"),
+        (Self::Remove, "remove-mods", "移除", "批量移除"),
+    ];
+
+    fn applies(self, item: &InstalledMod, updates: &ModUpdates) -> bool {
+        match self {
+            Self::Enable => !item.enabled,
+            Self::Disable => item.enabled,
+            Self::Update => updates.available(item).is_some(),
+            Self::Remove => true,
+        }
+    }
+}
+
+pub(super) struct ModPage {
+    pub(super) browse_focus: FocusHandle,
+    query: Entity<InputState>,
+    filter: ModFilter,
+    selected: HashSet<ItemId>,
+}
+
+impl ModPage {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
+        let query = input("按模组名称搜索", window, cx, |view, cx| {
+            view.prune_mod_selection(cx);
+            reset_scroll(&view.detail.scroll);
+        });
+        Self {
+            browse_focus: cx.focus_handle(),
+            query,
+            filter: ModFilter::All,
+            selected: HashSet::new(),
+        }
+    }
+
+    pub(super) fn reset(&mut self, window: &mut Window, cx: &mut App) {
+        self.query
+            .update(cx, |query, cx| query.set_value("", window, cx));
+        self.filter = ModFilter::All;
+        self.selected.clear();
+    }
+
+    fn visible<'a>(&self, instance: &'a Instance, cx: &App) -> Vec<&'a InstalledMod> {
+        let query = self.query.read(cx).value().trim().to_lowercase();
+        instance
+            .mods
+            .iter()
+            .filter(|item| {
+                self.filter
+                    .includes(item, instance.mod_updates.available(item).is_some())
+                    && item.record.name.to_lowercase().contains(&query)
+            })
+            .collect()
+    }
+}
+
+fn mod_columns(
+    row: Div,
+    name: impl IntoElement,
+    current: impl IntoElement,
+    update: impl IntoElement,
+    state: impl IntoElement,
+) -> Div {
+    row.child(
+        div()
+            .min_w(MODS_NAME_MIN_WIDTH)
+            .flex_1()
+            .flex_grow(1.3)
+            .child(name),
+    )
+    .child(div().min_w_0().flex_1().child(current))
+    .child(div().min_w_0().flex_1().flex_grow(1.2).child(update))
+    .child(
+        div()
+            .w(MODS_STATE_COLUMN_WIDTH)
+            .flex_shrink_0()
+            .child(state),
+    )
+}
+
+impl AppShell {
+    pub(in crate::desktop) fn check_mod_updates(
+        &mut self,
+        id: ItemId,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.instance_busy(id) {
+            return;
+        }
+        let Some(instance) = self.library.instance_mut(id) else {
+            return;
+        };
+        let Some(directory) = instance.content_directory().map(std::path::Path::to_owned) else {
+            return;
+        };
+        let updates = &mut instance.mod_updates;
+        if instance.mods.is_empty()
+            || matches!(updates.state, ModCheckState::Checking(_))
+            || (!force && !matches!(updates.state, ModCheckState::Idle))
+        {
+            return;
+        }
+        let Some(mut checker) =
+            modrinth::ModUpdateChecker::new(&directory, instance.version.clone(), instance.loader)
+        else {
+            return;
+        };
+        let revision = updates.revision;
+        let files: Vec<_> = instance
+            .mods
+            .iter()
+            .map(|item| {
+                let filename = &item.record.filename;
+                (
+                    filename.clone(),
+                    updates.fingerprints.get(filename).cloned(),
+                )
+            })
+            .collect();
+        updates.results.clear();
+        updates.state = ModCheckState::Checking(files[0].0.clone());
+        self.prune_mod_selection(cx);
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let mut queue = files.into_iter().peekable();
+            while let Some((filename, mut fingerprint)) = queue.next() {
+                let (returned_checker, filename, checked, fingerprint) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let result = checker.check(&filename, &mut fingerprint);
+                        (checker, filename, result, fingerprint)
+                    })
+                    .await;
+                checker = returned_checker;
+                let active = view.update(cx, |view, cx| {
+                    let Some(instance) = view.library.instance_mut(id) else {
+                        return false;
+                    };
+                    let updates = &mut instance.mod_updates;
+                    if updates.revision != revision {
+                        return false;
+                    }
+                    if let Some(fingerprint) = fingerprint {
+                        updates.fingerprints.insert(filename.clone(), fingerprint);
+                    } else {
+                        updates.fingerprints.remove(&filename);
+                    }
+                    updates.results.insert(
+                        filename,
+                        match checked {
+                            Ok(Some(result)) => ModCheckResult::Identified(result),
+                            Ok(None) => ModCheckResult::Unidentified,
+                            Err(error) => ModCheckResult::Failed(format!("{error:#}")),
+                        },
+                    );
+                    updates.state = match queue.peek() {
+                        Some((next, _)) => ModCheckState::Checking(next.clone()),
+                        None => {
+                            updates
+                                .fingerprints
+                                .retain(|filename, _| updates.results.contains_key(filename));
+                            ModCheckState::Complete
+                        }
+                    };
+                    cx.notify();
+                    true
+                });
+                if !matches!(active, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn prune_mod_selection(&mut self, cx: &App) {
+        let Route::Detail(id) = self.route else {
+            return;
+        };
+        if let Some(instance) = self.library.instance(id) {
+            let visible: HashSet<_> = self
+                .detail
+                .mods
+                .visible(instance, cx)
+                .into_iter()
+                .map(|item| item.id)
+                .collect();
+            self.detail.mods.selected.retain(|id| visible.contains(id));
+        }
+    }
+
+    pub(super) fn mods_page(&self, instance: &Instance, cx: &Context<Self>) -> impl IntoElement {
+        let state = &self.detail.mods;
+        let colors = palette(cx);
+        let id = instance.id;
+        let install = self.instance_install_state(id);
+        let busy = self.instance_busy(id);
+        let updates = &instance.mod_updates;
+        let checking = matches!(updates.state, ModCheckState::Checking(_));
+        let checked = matches!(updates.state, ModCheckState::Complete);
+        let failed = updates
+            .results
+            .values()
+            .filter(|result| matches!(result, ModCheckResult::Failed(_)))
+            .count();
+        let can_check = !busy
+            && !checking
+            && !instance.mods.is_empty()
+            && instance.directory.is_some()
+            && modrinth::loader_code(instance.loader).is_some();
+        let visible = state.visible(instance, cx);
+        let mark_ids: Vec<_> = visible.iter().map(|item| item.id).collect();
+        let chosen: Vec<_> = visible
+            .iter()
+            .copied()
+            .filter(|item| state.selected.contains(&item.id))
+            .collect();
+        let all_selected = !chosen.is_empty() && chosen.len() == visible.len();
+
+        column()
+            .w_full()
+            .child(
+                row()
+                    .items_end()
+                    .child(div().flex_1().child(search_field(
+                        "mod-search",
+                        tr!("搜索模组"),
+                        true,
+                        &state.query,
+                        cx,
+                    )))
+                    .child(
+                        Button::new("check-mod-updates", tr!("检查更新"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .state(ButtonState::disabled_if(!can_check))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.check_mod_updates(id, true, cx)
+                            })),
+                    )
+                    .child(
+                        Button::labeled_icon("add-mod", tr!("添加模组"), IconName::Plus)
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .track_focus(&state.browse_focus)
+                            .state(ButtonState::disabled_if(busy))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.browse_resources(ResourceKind::Mod, Some(id), window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("import-local-mod", tr!("导入本地模组"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .state(ButtonState::disabled_if(
+                                busy || instance.directory.is_none(),
+                            ))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.pick_local_mods(id, window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .child(row().gap(SPACE_S2).children(ModFilter::ALL.into_iter().map(
+                        |(filter, label)| {
+                            Button::new(("mod-filter", filter as u32), tr!(label))
+                                .tile()
+                                .size(ControlSize::Small)
+                                .variant(ButtonVariant::Outline)
+                                .selected(state.filter == filter)
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.detail.mods.filter = filter;
+                                    if filter == ModFilter::Updates {
+                                        view.check_mod_updates(id, false, cx);
+                                    }
+                                    view.prune_mod_selection(cx);
+                                    reset_scroll(&view.detail.scroll);
+                                    cx.notify();
+                                }))
+                        },
+                    )))
+                    .child(
+                        TEXT_CAPTION.apply(muted(tr_format!("共 {} 个模组", visible.len()), cx)),
+                    ),
+            )
+            .children(install.map(|(stage, tone)| status(stage, tone, cx)))
+            .children(checking.then(|| {
+                row()
+                    .id("mod-check-loading")
+                    .role(Role::Status)
+                    .gap(SPACE_S2)
+                    .child(loading_spinner(ICON_SMALL, cx))
+                    .child(status(
+                        tr_format!(
+                            "正在检查模组更新 - {}/{}",
+                            updates.results.len(),
+                            instance.mods.len()
+                        ),
+                        StatusTone::Active,
+                        cx,
+                    ))
+            }))
+            .children(checked.then(|| {
+                let available = instance.available_mod_updates();
+                let missing = updates
+                    .results
+                    .values()
+                    .filter(|result| matches!(result, ModCheckResult::Unidentified))
+                    .count();
+                let identified = updates.results.len() - missing - failed;
+                let unidentified = if missing == 0 {
+                    String::new()
+                } else {
+                    tr_format!(" - {missing} 个未识别", missing = missing)
+                };
+                status(
+                    tr_format!(
+                        "已识别 {identified} 个 - {available} 个可更新{unidentified}",
+                        identified = identified,
+                        available = available,
+                        unidentified = unidentified
+                    ),
+                    if available == 0 {
+                        StatusTone::Neutral
+                    } else {
+                        StatusTone::Active
+                    },
+                    cx,
+                )
+            }))
+            .children((failed != 0).then(|| {
+                status(
+                    tr_format!("{} 个模组检查失败", failed),
+                    StatusTone::Warning,
+                    cx,
+                )
+            }))
+            .children(
+                (visible.is_empty() && !(checking && state.filter == ModFilter::Updates)).then(
+                    || {
+                        empty(
+                            if instance.mods.is_empty() {
+                                tr!("此实例尚未安装模组。")
+                            } else if state.filter == ModFilter::Updates
+                                && checked
+                                && state.query.read(cx).value().trim().is_empty()
+                            {
+                                if failed == 0 {
+                                    tr!("已识别的模组暂无可用更新。")
+                                } else {
+                                    tr!("已检查成功的模组暂无更新。")
+                                }
+                            } else {
+                                tr!("没有符合筛选条件的模组。")
+                            },
+                            cx,
+                        )
+                    },
+                ),
+            )
+            .children((!visible.is_empty()).then(|| {
+                let header = row()
+                    .min_h(MODS_ROW_MIN_HEIGHT)
+                    .bg(if chosen.is_empty() {
+                        colors.surface
+                    } else {
+                        colors.surface_selected
+                    })
+                    .px(SPACE_S3)
+                    .border_y(STROKE_DIVIDER)
+                    .border_color(colors.border)
+                    .child(checkbox(
+                        "select-visible-mods",
+                        tr!("全选当前结果"),
+                        all_selected,
+                        !chosen.is_empty() && !all_selected,
+                        busy,
+                        cx.listener(move |view, select: &bool, _, cx| {
+                            if *select {
+                                view.detail.mods.selected.extend(&mark_ids);
+                            } else {
+                                view.detail.mods.selected.clear();
+                            }
+                            cx.notify();
+                        }),
+                    ));
+                let header = if chosen.is_empty() {
+                    TEXT_LABEL.apply(
+                        mod_columns(
+                            header,
+                            tr!("模组名称"),
+                            tr!("当前版本"),
+                            tr!("可用更新"),
+                            div().text_right().child(tr!("状态")),
+                        )
+                        .text_color(colors.text_muted),
+                    )
+                } else {
+                    header.child(
+                        row()
+                            .flex_1()
+                            .justify_between()
+                            .child(
+                                TEXT_LABEL
+                                    .apply(div().child(tr_format!("已选 {} 项", chosen.len()))),
+                            )
+                            .child(row().gap(SPACE_S2).children(ModAction::ALL.into_iter().map(
+                                |(action, key, single, multiple)| {
+                                    let label = if chosen.len() == 1 {
+                                        tr!(single)
+                                    } else {
+                                        tr!(multiple)
+                                    };
+                                    Button::new(key, label)
+                                        .tile()
+                                        .size(ControlSize::Small)
+                                        .variant(ButtonVariant::Ghost)
+                                        .state(ButtonState::disabled_if(
+                                            busy || !chosen
+                                                .iter()
+                                                .any(|item| action.applies(item, updates)),
+                                        ))
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.apply_mod_action(id, action, window, cx)
+                                        }))
+                                },
+                            ))),
+                    )
+                };
+                let list = div()
+                    .id("installed-mods")
+                    .role(Role::List)
+                    .aria_label(tr!("已安装模组"))
+                    .children(visible.into_iter().map(|item| {
+                        let mod_id = item.id;
+                        let result = updates.results.get(&item.record.filename);
+                        let identified = updates.identified(item);
+                        let available = updates.available(item);
+                        let active = matches!(&updates.state, ModCheckState::Checking(filename)
+                            if *filename == item.record.filename);
+                        let availability = match result {
+                            Some(ModCheckResult::Identified(_)) => {
+                                available.unwrap_or(tr!("暂无更新"))
+                            }
+                            Some(ModCheckResult::Unidentified) => tr!("未识别"),
+                            Some(ModCheckResult::Failed(_)) => tr!("检查更新失败"),
+                            None if active => tr!("正在检查更新…"),
+                            None if checking => tr!("等待检查"),
+                            None => "—",
+                        };
+                        let failure = match result {
+                            Some(ModCheckResult::Failed(error)) => Some(error.clone()),
+                            _ => None,
+                        };
+                        let selected = state.selected.contains(&mod_id);
+                        let entry = row()
+                            .min_h(MODS_ROW_MIN_HEIGHT)
+                            .px(SPACE_S3)
+                            .py(SPACE_S1)
+                            .when(selected, |row| row.bg(colors.surface_selected))
+                            .border_b(STROKE_DIVIDER)
+                            .border_color(colors.border)
+                            .child(checkbox(
+                                ("select-mod", mod_id),
+                                tr_format!("选择 {}", item.record.name),
+                                selected,
+                                false,
+                                busy,
+                                cx.listener(move |view, select: &bool, _, cx| {
+                                    if *select {
+                                        view.detail.mods.selected.insert(mod_id);
+                                    } else {
+                                        view.detail.mods.selected.remove(&mod_id);
+                                    }
+                                    cx.notify();
+                                }),
+                            ));
+                        let enabled = row()
+                            .gap(SPACE_S2)
+                            .justify_end()
+                            .child(toggle(
+                                ("toggle-mod", mod_id),
+                                tr_format!("启用 {}", item.record.name),
+                                item.enabled,
+                                busy,
+                                cx.listener(move |view, enabled: &bool, _, cx| {
+                                    view.set_mods_enabled(id, &[mod_id], *enabled, cx);
+                                }),
+                            ))
+                            .child(TEXT_LABEL.apply(muted(
+                                if item.enabled {
+                                    tr!("已启用")
+                                } else {
+                                    tr!("已停用")
+                                },
+                                cx,
+                            )));
+                        mod_columns(
+                            entry,
+                            TEXT_BODY
+                                .apply(div().child(item.record.name.clone()))
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .font_weight(FontWeight::SEMIBOLD),
+                            TEXT_CAPTION.apply(
+                                muted(
+                                    identified.map_or_else(
+                                        || match item.record.version.as_str() {
+                                            "" => tr!("本地文件").into(),
+                                            "整合包随附" => tr!("整合包随附").into(),
+                                            version => version.into(),
+                                        },
+                                        |result| result.current.version_number.clone(),
+                                    ),
+                                    cx,
+                                )
+                                .text_ellipsis()
+                                .whitespace_nowrap(),
+                            ),
+                            TEXT_CAPTION.apply(
+                                div()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .when(available.is_some(), |value| {
+                                        value
+                                            .text_color(colors.accent)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                    })
+                                    .when(available.is_none(), |value| {
+                                        value.text_color(colors.text_muted)
+                                    })
+                                    .child(availability.to_owned()),
+                            ),
+                            enabled,
+                        )
+                        .id(("installed-mod", mod_id))
+                        .role(Role::ListItem)
+                        .when_some(failure, |line, error| {
+                            line.aria_description(error.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(error.clone()).build(window, cx)
+                                })
+                        })
+                    }));
+                div().child(header).child(list)
+            }))
+    }
+
+    fn set_mods_enabled(
+        &mut self,
+        id: ItemId,
+        ids: &[ItemId],
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.instance_busy(id) {
+            return;
+        }
+        let Some(instance) = self.library.instance_mut(id) else {
+            return;
+        };
+        let Some(directory) = instance.content_directory().map(std::path::Path::to_owned) else {
+            return;
+        };
+        let mut error = None;
+        for item in instance
+            .mods
+            .iter_mut()
+            .filter(|item| ids.contains(&item.id))
+        {
+            match store::set_mod_enabled(&directory, &item.record, enabled) {
+                Ok(()) => item.enabled = enabled,
+                Err(issue) => {
+                    error.get_or_insert(issue);
+                }
+            }
+        }
+        self.library.sync_shared_content(id);
+        self.prune_mod_selection(cx);
+        if let Some(error) = error {
+            self.notify_message(tr_format!("更改模组状态失败：{error:#}", error = error), cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn apply_mod_action(
+        &mut self,
+        id: ItemId,
+        kind: ModAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.instance_busy(id) {
+            return;
+        }
+        let Some(instance) = self.library.instance(id) else {
+            return;
+        };
+        let items: Vec<_> = self
+            .detail
+            .mods
+            .visible(instance, cx)
+            .into_iter()
+            .filter(|item| {
+                self.detail.mods.selected.contains(&item.id)
+                    && kind.applies(item, &instance.mod_updates)
+            })
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+
+        match kind {
+            ModAction::Enable | ModAction::Disable => {
+                let ids: Vec<_> = items.iter().map(|item| item.id).collect();
+                self.set_mods_enabled(id, &ids, matches!(kind, ModAction::Enable), cx);
+            }
+            ModAction::Remove => {
+                let lines = items.iter().map(|item| item.record.name.clone()).collect();
+                let ids: HashSet<_> = items.iter().map(|item| item.id).collect();
+                self.confirm(
+                    tr!("移除模组"),
+                    tr_format!("从「{}」移除所选模组？", instance.name),
+                    lines,
+                    tr!("移除模组"),
+                    ButtonVariant::Danger,
+                    window,
+                    cx,
+                    move |view, _, cx| {
+                        if view.instance_busy(id) {
+                            return;
+                        }
+                        let Some(instance) = view.library.instance_mut(id) else {
+                            return;
+                        };
+                        let Some(directory) =
+                            instance.content_directory().map(std::path::Path::to_owned)
+                        else {
+                            return;
+                        };
+                        let mut error = None;
+                        let before = instance.mods.len();
+                        instance.mods.retain(|item| {
+                            if !ids.contains(&item.id) {
+                                return true;
+                            }
+                            match store::remove_mod(&directory, &item.record) {
+                                Ok(()) => false,
+                                Err(issue) => {
+                                    error.get_or_insert(issue);
+                                    true
+                                }
+                            }
+                        });
+                        if instance.mods.len() != before {
+                            instance.mod_updates.invalidate();
+                            view.check_mod_updates(id, false, cx);
+                        }
+                        view.library.sync_shared_content(id);
+                        view.prune_mod_selection(cx);
+                        if let Some(error) = error {
+                            view.notify_message(
+                                tr_format!("移除模组失败：{error:#}", error = error),
+                                cx,
+                            );
+                        } else {
+                            view.notify_message(tr!("已移除所选模组"), cx);
+                        }
+                    },
+                );
+            }
+            ModAction::Update => {
+                let Some(directory) = instance.content_directory().map(std::path::Path::to_owned)
+                else {
+                    return;
+                };
+                let ids: HashSet<_> = items.iter().map(|item| item.id).collect();
+                let lines = items
+                    .iter()
+                    .filter_map(|item| {
+                        let checked = instance.mod_updates.identified(item)?;
+                        let target = checked.available.as_ref()?;
+                        let state = if item.enabled {
+                            tr!("已启用")
+                        } else {
+                            tr!("已停用")
+                        };
+                        Some(format!(
+                            "{} - {} → {} - {state}",
+                            item.record.name, checked.current.version_number, target.version_number
+                        ))
+                    })
+                    .collect();
+                let request = modrinth::ModUpdateRequest {
+                    directory,
+                    game: instance.version.clone(),
+                    loader: instance.loader,
+                    inputs: instance
+                        .mods
+                        .iter()
+                        .map(|item| modrinth::ModUpdateInput {
+                            installed: modrinth::InstalledMod {
+                                record: item.record.clone(),
+                                enabled: item.enabled,
+                            },
+                            checked: instance.mod_updates.identified(item).cloned(),
+                            selected: ids.contains(&item.id),
+                        })
+                        .collect(),
+                };
+                let origin = self.detail.origin;
+                let (title, description, action, variant) = if instance.pack.is_some() {
+                    (
+                        tr!("更新整合包模组"),
+                        tr!("单独更新模组可能破坏整合包的兼容性，造成依赖冲突、崩溃或存档加载异常。请核对以下版本。")
+                            .to_owned(),
+                        tr!("仍要更新"),
+                        ButtonVariant::Warning,
+                    )
+                } else {
+                    (
+                        if ids.len() == 1 {
+                            tr!("更新模组")
+                        } else {
+                            tr!("批量更新模组")
+                        },
+                        tr_format!("更新「{}」中的 {} 个模组？", instance.name, ids.len()),
+                        tr!("开始更新"),
+                        ButtonVariant::Primary,
+                    )
+                };
+                self.confirm(
+                    title,
+                    description,
+                    lines,
+                    action,
+                    variant,
+                    window,
+                    cx,
+                    move |view, window, cx| view.update_mods(id, request, origin, window, cx),
+                );
+            }
+        }
+    }
+}
