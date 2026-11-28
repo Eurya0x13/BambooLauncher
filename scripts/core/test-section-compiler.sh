@@ -48,3 +48,16 @@ if ! grep -q 'section traversal prepared' "$stage/on.log"; then
 fi
 diff -u "$stage/off.output" "$stage/on.output"
 cat "$stage/on.output"
+
+# Compare actual legacy particle vertices as well as the section mesh.
+javac -cp "$classpath:$stage/agent.jar" -d "$stage/classes" \
+    test/core/java/fixtures/particle-quads/LegacyParticleVertices.java
+for mode in off on; do
+    patched=false
+    [[ "$mode" == on ]] && patched=true
+    java -ea -Xverify:all -Dbamboo.terrain="$mode" -Dbamboo.minecraft.clientMappings="$mappings" \
+        -javaagent:"$stage/agent.jar=$client" -cp "$classpath:$stage/agent.jar" \
+        dev.bamboo.qa.LegacyParticleVertices "$patched" "$stage/particle-$mode.bin"
+done
+cmp "$stage/particle-off.bin" "$stage/particle-on.bin"
+echo 'Legacy particle vertices match'
