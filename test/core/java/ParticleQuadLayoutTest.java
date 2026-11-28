@@ -24,7 +24,9 @@ public final class ParticleQuadLayoutTest {
                     }
                 };
                 var replacements = new HashMap<String, AtlasPatch.Replacement>();
-                if (ParticleQuadPatch.apply(mappings, classes, replacements) != expected || replacements.size() != (expected ? 2 : 0)) {
+                boolean packed = classes.read(mappings.type("com/mojang/blaze3d/vertex/ByteBufferBuilder")) != null;
+                int targets = expected ? (packed ? 2 : 1) : 0;
+                if (ParticleQuadPatch.apply(mappings, classes, replacements) != expected || replacements.size() != targets) {
                     throw new AssertionError("Unexpected particle shape in " + client);
                 }
                 for (var item : replacements.values()) {

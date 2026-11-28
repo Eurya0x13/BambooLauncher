@@ -91,7 +91,9 @@ final class LegacyParticleQuadPatch {
         if (code.get(at) instanceof FieldInsnNode) {
             FieldInsnNode field = (FieldInsnNode) code.get(at++);
             if (local(code.get(rotationStart), ALOAD) != 0 || field.getOpcode() != GETFIELD
-                    || !particle.name.equals(field.owner) || !field.desc.equals("L" + quaternion + ";")) return false;
+                    || !particle.name.equals(field.owner) || !field.desc.equals("L" + quaternion + ";")
+                    || particle.fields.stream().noneMatch(f -> field.name.equals(f.name)
+                            && field.desc.equals(f.desc) && (f.access & ACC_FINAL) != 0)) return false;
         }
         List<AbstractInsnNode> rotation = code.subList(rotationStart, at);
         String result = joml ? "L" + vector + ";" : "V";
@@ -113,6 +115,9 @@ final class LegacyParticleQuadPatch {
         MethodInsnNode[] readAxis = new MethodInsnNode[3];
         for (int i = at; i < code.size(); i++) {
             AbstractInsnNode instruction = code.get(i);
+            if (instruction instanceof JumpInsnNode || instruction instanceof LookupSwitchInsnNode
+                    || instruction instanceof TableSwitchInsnNode || instruction.getOpcode() == ATHROW
+                    || (instruction.getOpcode() == RETURN && i != code.size() - 1)) return false;
             if (local(instruction, ALOAD) != vertices) continue;
             int position = positions.size();
             if (position >= 12 || i + 3 >= code.size() || code.get(i + 1).getOpcode() != ICONST_0 + position / 3
@@ -122,7 +127,7 @@ final class LegacyParticleQuadPatch {
             readAxis[position % 3] = (MethodInsnNode) code.get(i + 3);
             positions.add(instruction);
         }
-        if (positions.size() != 12) return false;
+        if (positions.size() != 12 || code.get(code.size() - 1).getOpcode() != RETURN) return false;
 
         String descriptor = "(L" + quaternion + ";FFFF)[F";
         MethodNode prepare = prepare(descriptor, rotate, readAxis);
@@ -130,13 +135,16 @@ final class LegacyParticleQuadPatch {
         int saved = method.maxLocals;
         method.maxLocals += 13;
         LabelNode vanilla = new LabelNode();
-        LabelNode emit = new LabelNode();
         InsnList fast = new InsnList();
         cloneAll(fast, rotation);
+        fast.add(new VarInsnNode(ASTORE, saved));
+        fast.add(new VarInsnNode(ALOAD, saved));
+        fast.add(new JumpInsnNode(IFNULL, vanilla));
+        fast.add(new VarInsnNode(ALOAD, saved));
         fast.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/Object", "getClass", "()Ljava/lang/Class;", false));
         fast.add(new LdcInsnNode(Type.getObjectType(quaternion)));
         fast.add(new JumpInsnNode(IF_ACMPNE, vanilla));
-        cloneAll(fast, rotation);
+        fast.add(new VarInsnNode(ALOAD, saved));
         for (int slot = 5; slot <= 7; slot++) fast.add(new VarInsnNode(FLOAD, slot));
         cloneAll(fast, code.subList(sizeCall, sizeCall + 3));
         fast.add(new MethodInsnNode(INVOKESTATIC, particle.name, PREPARE, descriptor, false));
@@ -147,26 +155,18 @@ final class LegacyParticleQuadPatch {
             fast.add(new InsnNode(FALOAD));
             fast.add(new VarInsnNode(FSTORE, saved + 1 + i));
         }
-        fast.add(new JumpInsnNode(GOTO, emit));
+        // Copy the same vertex calls and arguments. Snapshot positions before any consumer or sprite callback.
+        int position = 0;
+        for (int i = at; i < code.size(); i++) {
+            if (position < positions.size() && code.get(i) == positions.get(position)) {
+                fast.add(new VarInsnNode(FLOAD, saved + 1 + position++));
+                i += 3;
+            } else {
+                fast.add(copy(code.get(i)));
+            }
+        }
         fast.add(vanilla);
         method.instructions.insertBefore(code.get(start), fast);
-
-        InsnList original = new InsnList();
-        for (int i = 0; i < 12; i++) {
-            AbstractInsnNode read = positions.get(i);
-            original.add(new VarInsnNode(ALOAD, vertices));
-            original.add(new InsnNode(ICONST_0 + i / 3));
-            original.add(new InsnNode(AALOAD));
-            original.add(copy(readAxis[i % 3]));
-            original.add(new VarInsnNode(FSTORE, saved + 1 + i));
-            for (int n = 0; n < 3; n++) {
-                AbstractInsnNode remove = next(read);
-                method.instructions.remove(remove);
-            }
-            method.instructions.set(read, new VarInsnNode(FLOAD, saved + 1 + i));
-        }
-        original.add(emit);
-        method.instructions.insertBefore(code.get(at), original);
         particle.methods.add(prepare);
         return true;
     }

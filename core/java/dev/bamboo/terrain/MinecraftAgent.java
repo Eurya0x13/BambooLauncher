@@ -66,7 +66,7 @@ public final class MinecraftAgent {
             }
             try {
                 if (ParticleQuadPatch.apply(names, classes, patches)) {
-                    System.err.println("Bamboo terrain: packed particle quads prepared");
+                    System.err.println("Bamboo terrain: particle quad optimization prepared");
                 }
             } catch (IOException | RuntimeException error) {
                 System.err.println("Bamboo terrain: using original particle vertices (" + error + ")");

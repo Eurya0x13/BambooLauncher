@@ -33,7 +33,11 @@ public final class TerrainFacingLayoutTest {
                     throw new AssertionError("Unexpected terrain layout for " + client);
                 }
                 if (expected) {
-                    String compiler = names.type("net/minecraft/client/renderer/chunk/SectionCompiler");
+                    String compiler = patches.keySet().stream().filter(owner -> {
+                        var type = new ClassNode();
+                        new ClassReader(patches.get(owner).patched()).accept(type, ClassReader.SKIP_FRAMES);
+                        return type.methods.stream().anyMatch(method -> method.name.equals("bamboo$groupOpaqueFaces"));
+                    }).findFirst().orElseThrow();
                     verifyIncomplete(names, name -> name.equals(compiler) ? null : classes.read(name));
                     int modified = 0;
                     for (var entry : patches.entrySet()) {

@@ -34,6 +34,7 @@ public final class ParticleQuadScratch {
         return false;
     }
 
+    @SuppressWarnings("strictfp") // Java 8 also has to round the product before translation.
     public strictfp float[] position(float x, float y, float z, float size) {
         for (int i = 0; i < rotated.length; i += 3) {
             positioned[i] = rotated[i] * size + x;

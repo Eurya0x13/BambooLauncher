@@ -93,7 +93,8 @@ def build(cache, output, bootstrap, android):
     )
     bamboo = JAVA / "dev/bamboo"
     atlas_sources = sorted((bamboo / "atlas").glob("*.java"))
-    sources = [*atlas_sources, *(bamboo / "terrain").glob("*.java")]
+    legacy_entry = bamboo / "terrain/LegacyRendererAgent.java"
+    sources = [*atlas_sources, *(source for source in (bamboo / "terrain").glob("*.java") if source != legacy_entry)]
     compile_path = [asm, tree, fabric, quilt]
     with tempfile.TemporaryDirectory(prefix="bamboo-minecraft-agent-") as temporary:
         stage = Path(temporary)
@@ -128,6 +129,7 @@ def build(cache, output, bootstrap, android):
             *bridges.glob("NeoForgeBridge*.class"),
             *bridges.glob("AnimatedSprites*.class"),
             *bridges.glob("CubeCornerScratch*.class"),
+            *bridges.glob("ParticleQuadScratch*.class"),
             *bridges.glob("TerrainFaceCulling*.class"),
         ]
         if android:
@@ -137,13 +139,17 @@ def build(cache, output, bootstrap, android):
             legacy = stage / "legacy"
             legacy.mkdir()
             legacy_path = os.pathsep.join(map(str, [asm, tree, dependency(cache, "launchwrapper")]))
+            legacy_renderer = [bamboo / "terrain" / f"{name}.java" for name in (
+                "LegacyRendererAgent", "AtlasMappings", "LegacyCubeCornerPatch", "CubeCornerHooks",
+                "CubeCornerScratch", "LegacyParticleQuadPatch", "ParticleQuadScratch",
+            )]
             jdk("javac", "--release", 8, "-cp", legacy_path, "-d", legacy,
-                *atlas_sources, *sorted((bamboo / "legacy").glob("*.java")))
+                *atlas_sources, *sorted((bamboo / "legacy").glob("*.java")), *legacy_renderer)
             embed_asm(legacy, (asm, tree))
             legacy_relocated = stage / "legacy-relocated"
             jdk("java", "-cp", relocator, "RelocateAsm", legacy, legacy_relocated, "dev/bamboo/legacy/asm/")
             pack(output.with_name("bamboo-legacy-renderer.jar"), legacy_relocated,
-                 legacy_relocated.rglob("*.class"), "dev.bamboo.legacy.LegacyAtlasAgent", license_file)
+                 legacy_relocated.rglob("*.class"), "dev.bamboo.terrain.LegacyRendererAgent", license_file)
 
 
 if __name__ == "__main__":

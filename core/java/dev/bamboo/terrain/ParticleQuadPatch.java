@@ -76,6 +76,12 @@ final class ParticleQuadPatch {
         if (!batched) particles = read(OLD_OWNER);
         if (particles == null || patches.containsKey(particles.node.name)) return false;
         Quad quad = find(particles.node, batched);
+        if (quad == null && !batched && LegacyParticleQuadPatch.apply(names, particles.node)) {
+            var writer = new ClassWriter(particles.reader, ClassWriter.COMPUTE_FRAMES);
+            particles.node.accept(writer);
+            patches.put(particles.node.name, new AtlasPatch.Replacement(particles.bytes, writer.toByteArray()));
+            return true;
+        }
         if (quad == null || !prepareBuffer(buffer.node)) return false;
         patch(buffer.node.name, quad, batched);
         var replacements = Map.of(buffer.node.name, buffer.replacement(), particles.node.name, particles.replacement());

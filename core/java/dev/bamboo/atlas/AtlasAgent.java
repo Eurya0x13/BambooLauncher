@@ -67,7 +67,7 @@ public final class AtlasAgent {
         return replacements;
     }
 
-    private static byte[] read(InputStream source) throws IOException {
+    public static byte[] read(InputStream source) throws IOException {
         if (source == null) throw new IOException("missing Minecraft class");
         try (InputStream stream = source; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
             byte[] block = new byte[4096];

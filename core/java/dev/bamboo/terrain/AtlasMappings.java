@@ -60,6 +60,7 @@ final class AtlasMappings {
                 || name.equals("com/mojang/blaze3d/vertex/ByteBufferBuilder")
                 || name.equals("com/mojang/blaze3d/vertex/DefaultVertexFormat")
                 || name.equals("com/mojang/blaze3d/vertex/VertexConsumer")
+                || name.equals("com/mojang/blaze3d/vertex/PoseStack$Pose")
                 || name.equals("com/mojang/blaze3d/systems/RenderSystem")
                 || name.equals("com/mojang/blaze3d/platform/GlStateManager")
                 || name.equals("net/minecraft/client/renderer/RenderType")
@@ -120,6 +121,21 @@ final class AtlasMappings {
         if (named) return runtime;
         Map<String, String> symbols = members.get(owner);
         return symbols == null ? null : symbols.get(runtime + " " + desc);
+    }
+
+    String runtimeMember(String owner, String symbol, String desc) {
+        if (named) return symbol;
+        Map<String, String> symbols = members.get(owner);
+        if (symbols == null) return null;
+        String match = null;
+        String suffix = " " + desc;
+        for (Map.Entry<String, String> entry : symbols.entrySet()) {
+            String key = entry.getKey();
+            if (!entry.getValue().equals(symbol) || !key.endsWith(suffix)) continue;
+            if (match != null) return null;
+            match = key.substring(0, key.length() - suffix.length());
+        }
+        return match;
     }
 
     private String descriptor(String name) {

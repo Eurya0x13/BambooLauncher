@@ -32,7 +32,11 @@ public final class CubeCornerLayoutTest {
         String vertex = names.type(MODEL + "$Vertex");
         Map<String, AtlasPatch.Replacement> patches = new HashMap<>();
         check(CubeCornerPatch.apply(names, classes, patches), path + " did not match");
-        check(patches.size() == 2 && patches.containsKey(cube) && patches.containsKey(vertex), "unexpected targets");
+        ClassNode original = new ClassNode();
+        new ClassReader(classes.read(cube)).accept(original, 0);
+        boolean legacy = original.nestHostClass == null;
+        check(patches.size() == (legacy ? 3 : 2) && patches.containsKey(cube) && patches.containsKey(vertex)
+                && patches.containsKey(names.type(MODEL)) == legacy, "unexpected targets");
         check(!CubeCornerPatch.apply(names, classes, patches), "matching classes were patched twice");
         for (var patch : patches.values()) {
             var node = new ClassNode();

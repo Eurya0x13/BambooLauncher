@@ -1,10 +1,10 @@
 package dev.bamboo.terrain;
 
+import static dev.bamboo.terrain.CubeCornerHooks.*;
 import static org.objectweb.asm.Opcodes.*;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.objectweb.asm.ClassReader;
@@ -18,13 +18,8 @@ import org.objectweb.asm.tree.*;
  * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/common/src/main/java/net/caffeinemc/mods/sodium/client/render/immediate/model/EntityRenderer.java">Sodium's cuboid vertex preparation</a>
  */
 final class CubeCornerPatch {
-    private static final String MODEL = "net/minecraft/client/model/geom/ModelPart";
-    private static final String SCRATCH = "dev/bamboo/terrain/CubeCornerScratch";
-    private static final String OWNER = "bamboo$cornerOwner";
-    private static final String CORNER = "bamboo$cornerIndex";
     private static final String CORNERS = "bamboo$cubeCorners";
     private static final String PREPARE = "bamboo$prepareCubeCorners";
-    private static final String OBJECT = "Ljava/lang/Object;";
     private static final String VECTOR3 = "org/joml/Vector3f";
     private static final String MATRIX4 = "org/joml/Matrix4f";
     private static final int[] CORNER_AXES = { 0, 1, 3, 2, 4, 5, 7, 6 };
@@ -52,9 +47,19 @@ final class CubeCornerPatch {
         var vertexClass = new ClassNode();
         new ClassReader(cubeBytes).accept(cubeClass, 0);
         new ClassReader(vertexBytes).accept(vertexClass, 0);
-        if (!cube.equals(cubeClass.name) || !vertex.equals(vertexClass.name) || !host.equals(cubeClass.nestHostClass)
-                || !host.equals(vertexClass.nestHostClass)
-                || vertexClass.fields.stream().anyMatch(field -> OWNER.equals(field.name) || CORNER.equals(field.name))) return false;
+        if (!cube.equals(cubeClass.name) || !vertex.equals(vertexClass.name)) return false;
+        if (cubeClass.nestHostClass == null && vertexClass.nestHostClass == null) {
+            byte[] original = input.read(host);
+            if (original == null || patches.containsKey(host)) return false;
+            var model = new ClassNode();
+            new ClassReader(original).accept(model, 0);
+            if (!host.equals(model.name) || !LegacyCubeCornerPatch.apply(names, model, cubeClass, vertexClass)) return false;
+            patches.putAll(Map.of(host, new AtlasPatch.Replacement(original, write(model)),
+                    cube, new AtlasPatch.Replacement(cubeBytes, write(cubeClass)),
+                    vertex, new AtlasPatch.Replacement(vertexBytes, write(vertexClass))));
+            return true;
+        }
+        if (!host.equals(cubeClass.nestHostClass) || !host.equals(vertexClass.nestHostClass)) return false;
 
         var constructors = new ArrayList<MethodNode>();
         var cornerStores = new ArrayList<List<VarInsnNode>>();
@@ -74,9 +79,7 @@ final class CubeCornerPatch {
                 }
             }
         }
-        MethodNode remap = vertexClass.methods.stream().filter(method -> method.desc.equals("(FF)L" + vertex + ";")
-                && "remap".equals(names.member(vertex, method.name, method.desc))
-                && copiesPosition(method, vertexClass)).findFirst().orElse(null);
+        MethodNode remap = remap(names, vertexClass);
         if (site == null || remap == null || constructors.isEmpty()) return false;
 
         CornerTable table = cornerTable(site);
@@ -93,11 +96,12 @@ final class CubeCornerPatch {
             cubeClass.fields.add(new FieldNode(ACC_PRIVATE | ACC_SYNTHETIC, CORNERS, "[F", null, null));
             cubeClass.methods.add(prepare(cube, table));
         }
-        vertexClass.fields.add(new FieldNode(ACC_PRIVATE | ACC_SYNTHETIC, OWNER, OBJECT, null, null));
-        vertexClass.fields.add(new FieldNode(ACC_PRIVATE | ACC_SYNTHETIC, CORNER, "I", null, null));
-        propagateTag(remap, vertex);
-        for (int ctor = 0; ctor < constructors.size(); ctor++) {
-            assignCorners(constructors.get(ctor), cornerStores.get(ctor), cube, vertex, table);
+        tagVertex(vertexClass, remap, ACC_PRIVATE);
+        for (int i = 0; i < constructors.size(); i++) {
+            var constructor = constructors.get(i);
+            var stores = cornerStores.get(i);
+            tagCorners(constructor, stores, vertex);
+            if (table != null) packCoordinates(constructor, stores, cube, table);
         }
         reuse(site, cube, vertex, names.type(BUFFER_BUILDER), table);
 
@@ -105,65 +109,6 @@ final class CubeCornerPatch {
         byte[] tagged = write(vertexClass);
         patches.put(cube, new AtlasPatch.Replacement(cubeBytes, compiled));
         patches.put(vertex, new AtlasPatch.Replacement(vertexBytes, tagged));
-        return true;
-    }
-
-    private static List<VarInsnNode> corners(MethodNode constructor, String vertex) {
-        List<AbstractInsnNode> code = code(constructor);
-        var stores = new ArrayList<VarInsnNode>();
-        for (int i = 7; i + 1 < code.size(); i++) {
-            if (!(code.get(i) instanceof MethodInsnNode call) || call.getOpcode() != INVOKESPECIAL
-                    || !vertex.equals(call.owner) || !"<init>".equals(call.name)) continue;
-            if (!"(FFFFF)V".equals(call.desc) || !(code.get(i - 7) instanceof TypeInsnNode allocation)
-                    || allocation.getOpcode() != NEW || !allocation.desc.equals(vertex) || code.get(i - 6).getOpcode() != DUP
-                    || !(code.get(i + 1) instanceof VarInsnNode store) || store.getOpcode() != ASTORE) return List.of();
-            if (code.subList(i - 5, i).stream().anyMatch(op -> op.getOpcode() != FLOAD && op.getOpcode() != FCONST_0
-                    && op.getOpcode() != FCONST_1 && op.getOpcode() != FCONST_2
-                    && !(op instanceof LdcInsnNode constant && constant.cst instanceof Float))) return List.of();
-            stores.add(store);
-        }
-        return stores;
-    }
-
-    private static boolean copiesPosition(MethodNode method, ClassNode vertex) {
-        List<AbstractInsnNode> code = code(method);
-        if (code.size() != 8 && code.size() != 12) return false;
-        if (!(code.get(0) instanceof TypeInsnNode create) || create.getOpcode() != NEW || !vertex.name.equals(create.desc)
-                || code.get(1).getOpcode() != DUP || !method.tryCatchBlocks.isEmpty()) return false;
-        int end = code.size() - 4;
-        StringBuilder descriptor = new StringBuilder("(");
-        var position = new ArrayList<FieldInsnNode>();
-        for (int i = 2; i < end; i += 2) {
-            if (!load(code.get(i), 0, ALOAD) || !(code.get(i + 1) instanceof FieldInsnNode field)
-                    || field.getOpcode() != GETFIELD || !field.owner.equals(vertex.name)) return false;
-            if (field.desc.equals("F") != (code.size() == 12)) return false;
-            position.add(field);
-            descriptor.append(field.desc);
-        }
-        return load(code.get(end), 1, FLOAD) && load(code.get(end + 1), 2, FLOAD)
-                && code.get(end + 2) instanceof MethodInsnNode init && init.getOpcode() == INVOKESPECIAL
-                && init.owner.equals(vertex.name) && "<init>".equals(init.name)
-                && init.desc.equals(descriptor.append("FF)V").toString()) && code.get(end + 3).getOpcode() == ARETURN
-                && vertex.methods.stream().anyMatch(ctor -> ctor.name.equals(init.name) && ctor.desc.equals(init.desc)
-                        && assignsPosition(ctor, vertex, position));
-    }
-
-    private static boolean assignsPosition(MethodNode ctor, ClassNode vertex, List<FieldInsnNode> fields) {
-        List<AbstractInsnNode> instructions = code(ctor);
-        if (instructions.size() != 3 * (fields.size() + 2) + 3 || !ctor.tryCatchBlocks.isEmpty()
-                || !load(instructions.get(0), 0, ALOAD)
-                || !(instructions.get(1) instanceof MethodInsnNode init) || init.getOpcode() != INVOKESPECIAL
-                || !init.owner.equals(vertex.superName) || !"<init>".equals(init.name) || !"()V".equals(init.desc)
-                || instructions.get(instructions.size() - 1).getOpcode() != RETURN) return false;
-        Type[] args = Type.getArgumentTypes(ctor.desc);
-        for (int i = 0; i < args.length; i++) {
-            int at = 2 + i * 3;
-            if (!load(instructions.get(at), 0, ALOAD) || !load(instructions.get(at + 1), 1 + i, args[i].getOpcode(ILOAD))
-                    || !(instructions.get(at + 2) instanceof FieldInsnNode store) || store.getOpcode() != PUTFIELD
-                    || !store.owner.equals(vertex.name) || !store.desc.equals(args[i].getDescriptor())) return false;
-            if (i < fields.size() && !store.name.equals(fields.get(i).name)) return false;
-            if (i >= fields.size() && fields.stream().anyMatch(field -> field.name.equals(store.name))) return false;
-        }
         return true;
     }
 
@@ -307,48 +252,27 @@ final class CubeCornerPatch {
         return true;
     }
 
-    private static void assignCorners(MethodNode constructor, List<VarInsnNode> stores, String cube, String vertex, CornerTable table) {
+    private static void packCoordinates(MethodNode constructor, List<VarInsnNode> stores, String cube, CornerTable table) {
         for (int corner = 0; corner < stores.size(); corner++) {
             var store = stores.get(corner);
-            var tag = new InsnList();
-            tag.add(new VarInsnNode(ALOAD, store.var));
-            tag.add(new VarInsnNode(ALOAD, 0));
-            tag.add(new FieldInsnNode(PUTFIELD, vertex, OWNER, OBJECT));
-            tag.add(new VarInsnNode(ALOAD, store.var));
-            tag.add(new IntInsnNode(BIPUSH, corner));
-            tag.add(new FieldInsnNode(PUTFIELD, vertex, CORNER, "I"));
-            if (table != null) {
-                if (corner == 0) {
-                    tag.add(new VarInsnNode(ALOAD, 0));
-                    tag.add(new IntInsnNode(BIPUSH, 6));
-                    tag.add(new IntInsnNode(NEWARRAY, T_FLOAT));
-                    tag.add(new FieldInsnNode(PUTFIELD, cube, CORNERS, "[F"));
-                }
-                for (int axis = 0; axis < 3; axis++) {
-                    if (corner != 0 && corner != AXIS_ENDPOINT[axis]) continue;
-                    tag.add(new VarInsnNode(ALOAD, 0));
-                    tag.add(new FieldInsnNode(GETFIELD, cube, CORNERS, "[F"));
-                    tag.add(new IntInsnNode(BIPUSH, 2 * axis + (corner == 0 ? 0 : 1)));
-                    tag.add(new VarInsnNode(ALOAD, store.var));
-                    tag.add(table.coordinates.get(axis).get(0).clone(Map.of()));
-                    tag.add(new InsnNode(FASTORE));
-                }
+            var save = new InsnList();
+            if (corner == 0) {
+                save.add(new VarInsnNode(ALOAD, 0));
+                save.add(new IntInsnNode(BIPUSH, 6));
+                save.add(new IntInsnNode(NEWARRAY, T_FLOAT));
+                save.add(new FieldInsnNode(PUTFIELD, cube, CORNERS, "[F"));
             }
-            constructor.instructions.insert(store, tag);
+            for (int axis = 0; axis < 3; axis++) {
+                if (corner != 0 && corner != AXIS_ENDPOINT[axis]) continue;
+                save.add(new VarInsnNode(ALOAD, 0));
+                save.add(new FieldInsnNode(GETFIELD, cube, CORNERS, "[F"));
+                save.add(new IntInsnNode(BIPUSH, 2 * axis + (corner == 0 ? 0 : 1)));
+                save.add(new VarInsnNode(ALOAD, store.var));
+                save.add(table.coordinates.get(axis).get(0).clone(Map.of()));
+                save.add(new InsnNode(FASTORE));
+            }
+            constructor.instructions.insert(store, save);
         }
-    }
-
-    private static void propagateTag(MethodNode remap, String vertex) {
-        var tag = new InsnList();
-        for (String field : List.of(OWNER, CORNER)) {
-            String desc = field.equals(OWNER) ? OBJECT : "I";
-            tag.add(new InsnNode(DUP));
-            tag.add(new VarInsnNode(ALOAD, 0));
-            tag.add(new FieldInsnNode(GETFIELD, vertex, field, desc));
-            tag.add(new FieldInsnNode(PUTFIELD, vertex, field, desc));
-        }
-        List<AbstractInsnNode> instructions = code(remap);
-        remap.instructions.insertBefore(instructions.get(instructions.size() - 1), tag);
     }
 
     private static String prepareDescriptor() {
@@ -460,17 +384,7 @@ final class CubeCornerPatch {
 
     private static void reuse(Site site, String cube, String vertex, String builder, CornerTable table) {
         MethodNode method = site.compile;
-        int scratch = method.maxLocals++;
-        int index = method.maxLocals++;
-        int failure = method.maxLocals++;
-        var start = new LabelNode();
-        var end = new LabelNode();
-        var handler = new LabelNode();
-        var setup = new InsnList();
-        setup.add(new MethodInsnNode(INVOKESTATIC, SCRATCH, "acquire", "()L" + SCRATCH + ";", false));
-        setup.add(new VarInsnNode(ASTORE, scratch));
-        setup.add(start);
-        method.instructions.insert(setup);
+        Scope scope = new Scope(method);
         if (table != null) {
             var precompute = new InsnList();
             var fallback = new LabelNode();
@@ -483,68 +397,15 @@ final class CubeCornerPatch {
             precompute.add(new JumpInsnNode(IF_ACMPNE, fallback));
             precompute.add(new VarInsnNode(ALOAD, 0));
             precompute.add(new VarInsnNode(ALOAD, table.matrix.var));
-            precompute.add(new VarInsnNode(ALOAD, scratch));
+            precompute.add(new VarInsnNode(ALOAD, scope.scratch));
             precompute.add(new MethodInsnNode(INVOKEVIRTUAL, cube, PREPARE, prepareDescriptor(), false));
             precompute.add(fallback);
             method.instructions.insert(table.matrix, precompute);
         }
 
-        var compute = new LabelNode();
-        var emit = new LabelNode();
-        var choose = new InsnList();
-        choose.add(new InsnNode(ICONST_M1));
-        choose.add(new VarInsnNode(ISTORE, index));
-        choose.add(new VarInsnNode(ALOAD, scratch));
-        choose.add(new JumpInsnNode(IFNULL, compute));
-        choose.add(new VarInsnNode(ALOAD, site.vertex));
-        choose.add(new FieldInsnNode(GETFIELD, vertex, OWNER, OBJECT));
-        choose.add(new VarInsnNode(ALOAD, 0));
-        choose.add(new JumpInsnNode(IF_ACMPNE, compute));
-        choose.add(new VarInsnNode(ALOAD, site.vertex));
-        choose.add(new FieldInsnNode(GETFIELD, vertex, CORNER, "I"));
-        choose.add(new VarInsnNode(ISTORE, index));
-        choose.add(new VarInsnNode(ALOAD, scratch));
-        choose.add(new FieldInsnNode(GETFIELD, SCRATCH, "valid", "I"));
-        bit(choose, index);
-        choose.add(new InsnNode(IAND));
-        choose.add(new JumpInsnNode(IFEQ, compute));
-        arrayIndex(choose, scratch, index);
-        choose.add(new InsnNode(AALOAD));
-        choose.add(new TypeInsnNode(CHECKCAST, site.vector));
-        choose.add(new VarInsnNode(ASTORE, site.result));
-        choose.add(new JumpInsnNode(GOTO, emit));
-        choose.add(compute);
-        method.instructions.insertBefore(site.start, choose);
-        if (site.destination != null) reuseDestination(site, scratch, index);
-
-        var store = new InsnList();
-        store.add(new VarInsnNode(ILOAD, index));
-        store.add(new JumpInsnNode(IFLT, emit));
-        arrayIndex(store, scratch, index);
-        store.add(new VarInsnNode(ALOAD, site.result));
-        store.add(new InsnNode(AASTORE));
-        store.add(new VarInsnNode(ALOAD, scratch));
-        store.add(new InsnNode(DUP));
-        store.add(new FieldInsnNode(GETFIELD, SCRATCH, "valid", "I"));
-        bit(store, index);
-        store.add(new InsnNode(IOR));
-        store.add(new FieldInsnNode(PUTFIELD, SCRATCH, "valid", "I"));
-        store.add(emit);
-        method.instructions.insertBefore(site.emit, store);
-
-        var finish = new InsnList();
-        finish.add(end);
-        release(finish, scratch);
-        List<AbstractInsnNode> instructions = code(method);
-        method.instructions.insertBefore(instructions.get(instructions.size() - 1), finish);
-        var exceptional = new InsnList();
-        exceptional.add(handler);
-        exceptional.add(new VarInsnNode(ASTORE, failure));
-        release(exceptional, scratch);
-        exceptional.add(new VarInsnNode(ALOAD, failure));
-        exceptional.add(new InsnNode(ATHROW));
-        method.instructions.add(exceptional);
-        method.tryCatchBlocks.add(new TryCatchBlockNode(start, end, handler, null));
+        scope.reuse(0, site.vertex, site.result, vertex, site.vector, site.start, site.emit);
+        if (site.destination != null) reuseDestination(site, scope.scratch, scope.index);
+        scope.close();
     }
 
     private static void reuseDestination(Site site, int scratch, int index) {
@@ -570,34 +431,10 @@ final class CubeCornerPatch {
         site.compile.instructions.remove(site.destination);
     }
 
-    private static void arrayIndex(InsnList code, int scratch, int index) {
-        code.add(new VarInsnNode(ALOAD, scratch));
-        code.add(new FieldInsnNode(GETFIELD, SCRATCH, "positions", "[Ljava/lang/Object;"));
-        code.add(new VarInsnNode(ILOAD, index));
-    }
-
-    private static void bit(InsnList code, int index) {
-        code.add(new InsnNode(ICONST_1));
-        code.add(new VarInsnNode(ILOAD, index));
-        code.add(new InsnNode(ISHL));
-    }
-
-    private static void release(InsnList code, int scratch) {
-        code.add(new VarInsnNode(ALOAD, scratch));
-        code.add(new MethodInsnNode(INVOKESTATIC, SCRATCH, "release", "(L" + SCRATCH + ";)V", false));
-    }
-
     private static byte[] write(ClassNode node) {
         var writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         node.accept(writer);
         return writer.toByteArray();
     }
 
-    private static boolean load(AbstractInsnNode op, int slot, int opcode) {
-        return op instanceof VarInsnNode variable && variable.var == slot && variable.getOpcode() == opcode;
-    }
-
-    private static List<AbstractInsnNode> code(MethodNode method) {
-        return Arrays.stream(method.instructions.toArray()).filter(op -> op.getOpcode() >= 0).toList();
-    }
 }

@@ -23,4 +23,8 @@ public final class CubeCornerScratch {
     public static void release(CubeCornerScratch scratch) {
         if (scratch != null) scratch.inUse = false;
     }
+
+    public static void reset(CubeCornerScratch scratch) {
+        if (scratch != null) scratch.valid = 0;
+    }
 }
