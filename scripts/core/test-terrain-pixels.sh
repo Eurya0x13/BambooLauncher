@@ -12,7 +12,7 @@ while read -r artifact digest; do
     file="$cache/$artifact"
     if ! printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status 2>/dev/null; then
         curl -fsSL --retry 3 --retry-all-errors \
-            "https://repo.maven.apache.org/maven2/org/lwjgl/$module/3.3.3/$artifact" -o "$stage/download"
+            "https://libraries.minecraft.net/org/lwjgl/$module/3.3.3/$artifact" -o "$stage/download"
         printf '%s  %s\n' "$digest" "$stage/download" | sha256sum --check --status
         mv "$stage/download" "$file"
     fi
