@@ -1,7 +1,15 @@
-[package]
-name = "bamboo-launcher"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+members = ["core", "ui", "scripts/build-platform"]
+default-members = ["core", "ui"]
+resolver = "3"
 
-[dependencies]
-gpui-kit = "0.10"
+[patch.crates-io]
+# Keep the Linux font catalog and per-face weight cache on GPUI's normal startup path.
+cosmic-text = { path = "vendor/cosmic-text" }
+
+# Keep layout and text shaping responsive in desktop debug builds.
+[profile.dev.package.gpui-pre]
+opt-level = 1
+
+[profile.dev.package.cosmic-text]
+opt-level = 2
