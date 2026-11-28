@@ -1,0 +1,62 @@
+#ifndef BAMBOO_GAME_HOST_H
+#define BAMBOO_GAME_HOST_H
+
+#include <android/input.h>
+#include <android/native_activity.h>
+#include <android/native_window.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#define BAMBOO_MOBILEGL_LIBRARY "libMobileGL.so"
+
+void bamboo_set_window(ANativeWindow *window);
+void bamboo_resize_window(ANativeWindow *window);
+void bamboo_retire_window(void);
+void bamboo_set_resumed(bool resumed);
+void bamboo_set_focus(bool focused);
+void bamboo_set_touch_density(int density);
+void bamboo_wake_window_events(void);
+void bamboo_stop_window(void);
+bool bamboo_finish_window(void);
+bool bamboo_surface_size(int *width, int *height);
+
+struct GLFWwindow;
+bool bamboo_sdl_prepare(void);
+void *bamboo_sdl_create_pbuffer(struct GLFWwindow *window, int width, int height);
+void bamboo_sdl_destroy_pbuffer(void *surface);
+bool bamboo_sdl_bind_pbuffer(struct GLFWwindow *window, void *surface);
+bool bamboo_sdl_bind_window(struct GLFWwindow *window);
+bool bamboo_sdl_swap_pbuffer(void *surface);
+bool bamboo_sdl_set_swap_interval(struct GLFWwindow *window, int interval);
+bool bamboo_sdl_get_swap_interval(struct GLFWwindow *window, int *interval);
+bool bamboo_sdl_swap_window(struct GLFWwindow *window);
+
+typedef struct {
+    int id;
+    int width, height;
+    int refresh_millihz;
+} BambooDisplayMode;
+
+// Copy one coherent snapshot and return the total number of modes available.
+// Dimensions are in the Activity display's current coordinate orientation.
+size_t bamboo_display_modes(BambooDisplayMode *modes, size_t capacity, BambooDisplayMode *active);
+
+bool bamboo_configure_mobilegl(const char *files);
+void bamboo_legacy_renderer(const char *library);
+#if BAMBOO_ANDROID_SWAPPY
+void bamboo_swappy_init(ANativeActivity *activity);
+void bamboo_swappy_shutdown(void);
+#endif
+int bamboo_on_input(AInputEvent *event);
+int bamboo_launch(ANativeActivity *activity);
+
+#define BAMBOO_MAX_JAVA_ARGS 256
+#define BAMBOO_MAX_GAME_ARGS 512
+
+int bamboo_run_java(const char *home, const char *library_dir, const char *classpath,
+                    const char *game_dir, const char *log_path,
+                    const char *main_class, const char *const *java_args, size_t java_count,
+                    const char *const *game_args, size_t game_count,
+                    bool (*before_main)(JNIEnv *), bool destroy_vm, int exit_status_fd);
+
+#endif
