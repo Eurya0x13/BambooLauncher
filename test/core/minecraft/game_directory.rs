@@ -19,3 +19,20 @@ fn game_child_keeps_the_directory_locked_after_the_launcher_releases_it() -> Res
     assert!(lock(&directory).is_ok());
     Ok(())
 }
+
+#[test]
+fn short_lived_inherited_lock_is_released_before_retry_deadline() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let directory = root.path().join("instance");
+    let held = lock(&directory)?;
+    let mut command = Command::new("sh");
+    command.args(["-c", "sleep 0.08"]).stdin(Stdio::null());
+    inherit(&mut command, &held);
+    let mut child = command.spawn()?;
+    drop(held);
+
+    let acquired = lock(&directory);
+    child.wait()?;
+    assert!(acquired.is_ok(), "short-lived inherited lock did not clear");
+    Ok(())
+}

@@ -1,7 +1,8 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::ErrorKind,
     path::Path,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result};
@@ -20,7 +21,7 @@ pub fn lock(directory: &Path) -> Result<File> {
         .create(true)
         .truncate(false)
         .open(locks.join(name))?;
-    file.try_lock()
+    try_lock_transient(&file)
         .context(tr!("游戏目录正在使用，请关闭对应游戏或等待整合包安装完成"))?;
     Ok(file)
 }
@@ -36,9 +37,23 @@ pub fn lock_if_present(directory: &Path) -> Result<Option<File>> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    file.try_lock()
+    try_lock_transient(&file)
         .context(tr!("游戏目录正在使用，请关闭对应游戏或等待整合包安装完成"))?;
     Ok(Some(file))
+}
+
+fn try_lock_transient(file: &File) -> Result<(), TryLockError> {
+    // A concurrent fork can keep an otherwise released lock alive until exec
+    // closes the inherited descriptor. Preserve exclusion while it clears.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

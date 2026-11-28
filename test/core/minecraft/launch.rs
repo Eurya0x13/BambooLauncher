@@ -231,11 +231,15 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
                 Event::Finished(result) => {
                     assert_eq!(result.is_ok(), valid && !crash, "{result:?}");
                     if let Err(error) = result {
-                        assert!(format!("{error:#}").contains(if crash {
-                            "在完成启动前退出"
-                        } else {
-                            "没有下载地址"
-                        }));
+                        let message = format!("{error:#}");
+                        assert!(
+                            message.contains(if crash {
+                                "在完成启动前退出"
+                            } else {
+                                "没有下载地址"
+                            }),
+                            "unexpected error for valid={valid}, crash={crash}: {message}"
+                        );
                     }
                     break;
                 }
