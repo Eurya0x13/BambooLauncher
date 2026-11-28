@@ -45,7 +45,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - if: matrix.suite == 'legacy-gl'
+      - if: matrix.suite == 'legacy-gl' || matrix.suite == 'legacy-java'
         uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
@@ -64,6 +64,8 @@ jobs:
           __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
         run: bash scripts/android/test-legacy-gl.sh
       - if: matrix.suite == 'legacy-java'
+        env:
+          __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json
         run: bash scripts/android/test-legacy-java.sh
       - if: matrix.suite == 'minecraft-java'
         run: bash scripts/core/test-java.sh

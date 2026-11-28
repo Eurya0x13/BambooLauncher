@@ -69,3 +69,20 @@ for test in LegacyAtlasTest LegacyDebugTextTest; do
         "$cache/1.8.9.jar" 3870888a6c3d349d3771a3e9d16c9bf5e076b908 \
         "$cache/1.12.2.jar" 0f275bc1547d01fa5f56ba34bdc87d981ee12daf
 done
+
+zig build-obj android/game/lwjgl2/compat/compat.zig -lc -O ReleaseFast -fPIC \
+    "-femit-bin=$stage/compat.o"
+jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
+cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -shared -fPIC \
+    -I "$jdk/include" -I "$jdk/include/linux" -I android/game/lwjgl2/compat \
+    test/android/native/legacy_gl_capabilities_jni.c "$stage/compat.o" \
+    -lEGL -lGL -lm -o "$stage/liblwjgl.so"
+utility="$cache/libraries/lwjgl_util-2.9.4-nightly-20150209.jar"
+javac --release 17 -cp "$classpath" -d "$stage/classes" test/android/java/LegacyLwjglBindingTest.java
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 java -ea -Xverify:all \
+    "-javaagent:$stage/agent.jar=$cache/1.12.2.jar" \
+    -Dbamboo.android.legacyMobileGL=true \
+    -Dbamboo.android.clientSha1=0f275bc1547d01fa5f56ba34bdc87d981ee12daf \
+    "-Dorg.lwjgl.librarypath=$stage" -cp "$utility:$classpath:$cache/1.12.2.jar" \
+    dev.bamboo.legacy.LegacyLwjglBindingTest "$cache/1.12.2.jar" \
+    0f275bc1547d01fa5f56ba34bdc87d981ee12daf "$stage/lwjgl/bamboo-lwjgl2.jar" "$utility"
