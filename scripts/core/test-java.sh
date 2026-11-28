@@ -25,7 +25,10 @@ import urllib.request
 cache = Path(sys.argv[1])
 with urllib.request.urlopen("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", timeout=30) as response:
     manifest = json.load(response)
-for version_id in ("1.21.4", "1.17", "1.18.2", "1.16.5", "1.15", "1.14.4", "1.12.2"):
+for version_id in (
+    "1.21.4", "1.17", "1.18.2", "1.16.5", "1.15", "1.14.4", "1.14.3", "1.14",
+    "1.13.2", "1.12.2", "1.10", "1.8.2", "1.8", "1.7.10",
+):
     version = next(item for item in manifest["versions"] if item["id"] == version_id)
     with urllib.request.urlopen(version["url"], timeout=30) as response:
         metadata = response.read()
@@ -68,20 +71,29 @@ PY
 classpath="$cache/asm-9.11.1.jar:$cache/asm-tree-9.11.1.jar:$cache/asm-analysis-9.11.1.jar:$cache/fabric-loader-0.16.14.jar:$cache/quilt-loader-0.30.2.jar:$cache/lwjgl-3.3.3.jar:$cache/lwjgl-opengl-3.3.3.jar:$cache/modern-libraries/*"
 javac --release 17 -cp "$classpath" -sourcepath core/java:android/java:test/core/java:test/android/java \
     -d "$stage/classes" test/core/java/SectionTraversalTest.java \
-    test/core/java/CubeCornerLayoutTest.java test/core/java/ParticleQuadLayoutTest.java \
+    test/core/java/CubeCornerLayoutTest.java test/core/java/LegacyCubeVerticesTest.java test/core/java/ParticleQuadLayoutTest.java \
     test/core/java/TerrainFacingLayoutTest.java test/android/java/ModernAtlasTest.java \
     test/android/java/GpuHudTest.java
 for test in SectionTraversalTest ModernAtlasTest; do
     java -ea -Xverify:all -cp "$stage/classes:$classpath" "dev.bamboo.terrain.$test" \
         "$cache/1.21.4.jar" "$cache/1.21.4.txt"
 done
-for test in CubeCornerLayoutTest ParticleQuadLayoutTest; do
-    java -ea -Xverify:all -cp "$stage/classes:$classpath" "dev.bamboo.terrain.$test" \
-        "$cache/1.14.4.jar" "$cache/1.14.4.txt" "$cache/1.16.5.jar" "$cache/1.16.5.txt" \
-        "$cache/1.21.4.jar" "$cache/1.21.4.txt"
+for test in CubeCornerLayoutTest LegacyCubeVerticesTest; do
+    java -ea -Xverify:all -cp "$stage/classes:$classpath:$stage/agent.jar" "dev.bamboo.terrain.$test" \
+        "$cache/1.7.10.jar" bundled "$cache/1.8.jar" bundled "$cache/1.8.2.jar" bundled \
+        "$cache/1.12.2.jar" bundled "$cache/1.13.2.jar" bundled "$cache/1.14.jar" bundled
 done
-java -ea -Xverify:all -cp "$stage/classes:$classpath" dev.bamboo.terrain.TerrainFacingLayoutTest \
-    "!$cache/1.12.2.jar" - "!$cache/1.14.4.jar" "$cache/1.14.4.txt" \
+java -ea -Xverify:all -cp "$stage/classes:$classpath:$stage/agent.jar" dev.bamboo.terrain.CubeCornerLayoutTest \
+    "$cache/1.14.4.jar" "$cache/1.14.4.txt" "$cache/1.16.5.jar" "$cache/1.16.5.txt" \
+    "$cache/1.21.4.jar" "$cache/1.21.4.txt"
+java -ea -Xverify:all -cp "$stage/classes:$classpath:$stage/agent.jar" dev.bamboo.terrain.ParticleQuadLayoutTest \
+    "!$cache/1.8.2.jar" bundled "$cache/1.10.jar" bundled "$cache/1.12.2.jar" bundled "$cache/1.13.2.jar" bundled \
+    "$cache/1.14.jar" bundled "$cache/1.14.4.jar" "$cache/1.14.4.txt" "$cache/1.16.5.jar" "$cache/1.16.5.txt" \
+    "$cache/1.21.4.jar" "$cache/1.21.4.txt"
+java -ea -Xverify:all -cp "$stage/classes:$classpath:$stage/agent.jar" dev.bamboo.terrain.TerrainFacingLayoutTest \
+    "!$cache/1.7.10.jar" bundled "$cache/1.8.jar" bundled "$cache/1.8.2.jar" bundled \
+    "$cache/1.12.2.jar" bundled "$cache/1.13.2.jar" bundled "$cache/1.14.jar" bundled "$cache/1.14.3.jar" bundled \
+    "$cache/1.14.4.jar" "$cache/1.14.4.txt" \
     "$cache/1.15.jar" "$cache/1.15.txt" "$cache/1.16.5.jar" "$cache/1.16.5.txt" "$cache/1.17.jar" "$cache/1.17.txt" \
     "$cache/1.18.2.jar" "$cache/1.18.2.txt" "$cache/1.21.4.jar" "$cache/1.21.4.txt"
 java -ea -Xverify:all -cp "$stage/classes:$classpath" dev.bamboo.terrain.GpuHudTest \

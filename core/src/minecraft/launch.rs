@@ -570,10 +570,13 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         #[cfg(not(target_os = "android"))]
         let modern_agent = !legacy_renderer && runtime.major >= 16 && game_agent::available(false);
         #[cfg(not(target_os = "android"))]
+        let bundled_renderer =
+            game_agent::has_bundled_renderer_mappings(&official.downloads.client.sha1);
+        #[cfg(not(target_os = "android"))]
         let mapped_legacy = !legacy_renderer
-            && runtime.major < 16
             && renderer_loader == Some("vanilla")
-            && official.downloads.client_mappings.is_some();
+            && (bundled_renderer
+                || (runtime.major < 16 && official.downloads.client_mappings.is_some()));
         #[cfg(not(target_os = "android"))]
         let legacy_agent = (legacy_renderer || mapped_legacy) && game_agent::available(true);
         #[cfg(target_os = "android")]
@@ -652,7 +655,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         #[cfg(not(target_os = "android"))]
         let (run, mut warnings) = {
             if let Some((client, loader)) = client.as_deref().zip(renderer_loader)
-                && (!mapped_legacy || client_mappings.is_some())
+                && (!mapped_legacy || bundled_renderer || client_mappings.is_some())
             {
                 match game_agent::jvm_arguments(
                     native_root,

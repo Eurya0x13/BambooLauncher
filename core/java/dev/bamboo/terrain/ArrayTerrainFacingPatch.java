@@ -57,7 +57,9 @@ final class ArrayTerrainFacingPatch {
 
     private Map<String, byte[]> prepare() throws IOException {
         ClassNode state = read(STATE);
-        if (state == null || method(state, "mode", "()I") == null) return java.util.Collections.emptyMap();
+        if (state == null || method(state, "mode", "()I") == null) {
+            return RawTerrainFacingPatch.prepare(names, classes);
+        }
         ClassNode compiler = read(COMPILER);
         ClassNode builder = read(BUILDER);
         ClassNode buffer = read(VBO);

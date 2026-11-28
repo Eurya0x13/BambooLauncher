@@ -11,6 +11,7 @@ import org.objectweb.asm.tree.*;
 /**
  * Adapts the same corner cache to the renderer that compiles a list of cubes in ModelPart.
  *
+ * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc1.16.5-0.2.0/src/main/java/me/jellysquid/mods/sodium/mixin/features/entity/fast_render/MixinModelPart.java">Sodium's legacy ModelPart vertex writer</a>
  * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/common/src/main/java/net/caffeinemc/mods/sodium/client/render/immediate/model/EntityRenderer.java">Sodium's cuboid vertex preparation</a>
  */
 final class LegacyCubeCornerPatch {

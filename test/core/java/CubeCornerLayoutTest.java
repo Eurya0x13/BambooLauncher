@@ -20,7 +20,7 @@ public final class CubeCornerLayoutTest {
         }
         for (int i = 0; i < args.length; i += 2) {
             Path path = Path.of(args[i]);
-            AtlasMappings names = new AtlasMappings(args[i + 1].equals("-") ? null : Path.of(args[i + 1]));
+            AtlasMappings names = TerrainFacingLayoutTest.mappings(path, args[i + 1]);
             try (ZipFile client = new ZipFile(path.toFile())) {
                 verify(path, names, owner -> read(client, owner));
             }

@@ -2,6 +2,7 @@ package dev.bamboo.legacy;
 
 import dev.bamboo.atlas.AtlasAgent;
 import dev.bamboo.startup.StartupSignals;
+import dev.bamboo.terrain.LegacyRendererAgent;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.math.BigInteger;
@@ -33,7 +34,12 @@ public final class LegacyHardwareAgent {
     public static void premain(String arguments, Instrumentation instrumentation) {
         final ClassLoader game = ClassLoader.getSystemClassLoader();
         String sha1 = System.getProperty("bamboo.android.clientSha1");
-        boolean forge = "forge".equals(System.getProperty("bamboo.android.atlasLoader"));
+        String loader = System.getProperty("bamboo.android.atlasLoader", "vanilla");
+        if (Boolean.getBoolean("bamboo.android.legacyRendererOnly")) {
+            if ("vanilla".equals(loader)) installRenderer(arguments, sha1, game, instrumentation, false);
+            return;
+        }
+        boolean forge = "forge".equals(loader);
         if (forge) {
             if (arguments != null && Boolean.getBoolean("bamboo.android.legacyMobileGL")) {
                 ForgeAtlas.install(Paths.get(arguments), sha1, game, instrumentation);
@@ -41,16 +47,18 @@ public final class LegacyHardwareAgent {
             installStartup(arguments, game, instrumentation, true);
             return;
         }
-        if (arguments != null && Boolean.getBoolean("bamboo.android.legacyMobileGL")) {
+        boolean legacyAtlas = Boolean.getBoolean("bamboo.android.legacyMobileGL");
+        if (arguments != null && legacyAtlas) {
             try {
                 Path client = Paths.get(arguments);
                 if (AtlasAgent.matchesClientSha1(client, sha1)) {
-                    installRendererHooks(client, new LegacyClientClasses(client), game, instrumentation);
+                    installDebugText(client, new LegacyClientClasses(client), game, instrumentation);
                 }
             } catch (Exception | LinkageError error) {
                 System.err.println("Bamboo LWJGL 2: unable to verify the vanilla renderer (" + error + ")");
             }
         }
+        if ("vanilla".equals(loader)) installRenderer(arguments, sha1, game, instrumentation, legacyAtlas);
         instrumentation.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> redefining,
@@ -67,6 +75,16 @@ public final class LegacyHardwareAgent {
         installStartup(arguments, game, instrumentation, false);
     }
 
+    private static void installRenderer(String arguments, String sha1, ClassLoader loader,
+            Instrumentation instrumentation, boolean legacyAtlas) {
+        if (arguments == null) return;
+        try {
+            LegacyRendererAgent.installVanilla(Paths.get(arguments), sha1, null, loader, instrumentation, legacyAtlas);
+        } catch (Exception | LinkageError failure) {
+            System.err.println("Bamboo terrain: using original legacy renderer (" + failure + ")");
+        }
+    }
+
     private static void installStartup(String arguments, ClassLoader game,
             Instrumentation instrumentation, boolean forge) {
         try {
@@ -79,13 +97,8 @@ public final class LegacyHardwareAgent {
         }
     }
 
-    private static void installRendererHooks(Path client, LegacyClientClasses classes, ClassLoader game,
+    private static void installDebugText(Path client, LegacyClientClasses classes, ClassLoader game,
             Instrumentation instrumentation) {
-        try {
-            LegacyAtlasAgent.installVanilla(client, classes, game, instrumentation);
-        } catch (Exception | LinkageError error) {
-            System.err.println("Bamboo atlas: using original legacy uploads (" + error + ")");
-        }
         try {
             if (AtlasAgent.install(game, instrumentation, DebugTextPatch.prepare(client, classes, game))) {
                 System.err.println("Bamboo F3: installed legacy text batching");

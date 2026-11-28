@@ -57,7 +57,7 @@ def jdk(tool, *args):
     subprocess.run([command, *map(str, args)], check=True)
 
 
-def pack(path, root, classes, premain=None, license_file=None):
+def pack(path, root, classes, premain=None, license_file=None, resources=()):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
         staging = Path(pending.name)
@@ -68,6 +68,8 @@ def pack(path, root, classes, premain=None, license_file=None):
                 jar.writestr(ZipInfo("META-INF/MANIFEST.MF"), manifest, ZIP_DEFLATED)
             for entry in sorted(classes):
                 jar.writestr(ZipInfo(entry.relative_to(root).as_posix()), entry.read_bytes(), ZIP_DEFLATED)
+            for entry in resources:
+                jar.writestr(ZipInfo(entry.relative_to(JAVA).as_posix()), entry.read_bytes(), ZIP_DEFLATED)
             if license_file:
                 jar.writestr(ZipInfo(license_file.name), license_file.read_bytes(), ZIP_DEFLATED)
         if not path.is_file() or staging.read_bytes() != path.read_bytes():
@@ -123,7 +125,8 @@ def build(cache, output, bootstrap, android):
         relocated = stage / "relocated"
         jdk("java", "-cp", relocator, "RelocateAsm", classes, relocated)
         license_file = JAVA / "third_party/asm/ASM-LICENSE"
-        pack(output, relocated, relocated.rglob("*.class"), f"dev.bamboo.terrain.{entry}", license_file)
+        mappings = (bamboo / "terrain/legacy-renderer-mappings.txt",)
+        pack(output, relocated, relocated.rglob("*.class"), f"dev.bamboo.terrain.{entry}", license_file, mappings)
         bridges = relocated / "dev/bamboo/terrain"
         boot_classes = [
             *bridges.glob("NeoForgeBridge*.class"),
@@ -139,19 +142,15 @@ def build(cache, output, bootstrap, android):
             legacy = stage / "legacy"
             legacy.mkdir()
             legacy_path = os.pathsep.join(map(str, [asm, tree, dependency(cache, "launchwrapper")]))
-            legacy_renderer = [bamboo / "terrain" / f"{name}.java" for name in (
-                "LegacyRendererAgent", "AtlasMappings", "LegacyCubeCornerPatch", "CubeCornerHooks",
-                "CubeCornerScratch", "LegacyParticleQuadPatch", "ParticleQuadScratch",
-                "ArrayTerrainFacingPatch", "ChunkLayerFinish", "TerrainFaceCulling", "BillboardParticlePatch",
-                "DisplayListCubePatch",
-            )]
-            jdk("javac", "--release", 8, "-cp", legacy_path, "-d", legacy,
-                *atlas_sources, *sorted((bamboo / "legacy").glob("*.java")), *legacy_renderer)
+            jdk("javac", "--release", 8, "-sourcepath", JAVA, "-cp", legacy_path, "-d", legacy,
+                legacy_entry, *(bamboo / "terrain" / f"{name}.java" for name in
+                                ("CubeCornerScratch", "ParticleQuadScratch", "TerrainFaceCulling")),
+                *atlas_sources, *sorted((bamboo / "legacy").glob("*.java")))
             embed_asm(legacy, (asm, tree))
             legacy_relocated = stage / "legacy-relocated"
             jdk("java", "-cp", relocator, "RelocateAsm", legacy, legacy_relocated, "dev/bamboo/legacy/asm/")
             pack(output.with_name("bamboo-legacy-renderer.jar"), legacy_relocated,
-                 legacy_relocated.rglob("*.class"), "dev.bamboo.terrain.LegacyRendererAgent", license_file)
+                 legacy_relocated.rglob("*.class"), "dev.bamboo.terrain.LegacyRendererAgent", license_file, mappings)
 
 
 if __name__ == "__main__":

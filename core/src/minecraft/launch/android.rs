@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest as _, Sha256};
 
-use super::{Event, jvm::invocation_arguments, lwjgl::Lwjgl, path_text};
+use super::{Event, game_agent, jvm::invocation_arguments, lwjgl::Lwjgl, path_text};
 use crate::minecraft::{Loader, private_data_dir};
 
 static NEXT_GAME: AtomicI64 = AtomicI64::new(1);
@@ -81,6 +81,7 @@ impl Game<'_> {
         private: &Path,
         instrument: &Path,
         jli: &Path,
+        legacy_agent: bool,
     ) -> Result<Option<tempfile::NamedTempFile>> {
         if self.client.is_none()
             || self.java.iter().any(|argument| {
@@ -93,7 +94,7 @@ impl Game<'_> {
         {
             return Ok(None);
         }
-        let asset = if matches!(self.lwjgl, Lwjgl::Legacy) {
+        let asset = if legacy_agent {
             c"game/lwjgl2/bamboo-lwjgl2-hardware.jar"
         } else {
             c"game/bamboo-terrain.jar"
@@ -148,16 +149,28 @@ impl Game<'_> {
             ("lib/libinstrument.so", "lib/libjli.so")
         };
         let instrument = self.runtime.join(instrument);
-        let launcher = if java8 && !matches!(self.lwjgl, Lwjgl::Legacy) {
+        let lwjgl2 = matches!(self.lwjgl, Lwjgl::Legacy);
+        let renderer_only = java8
+            && !lwjgl2
+            && self.loader == Loader::Vanilla
+            && self
+                .client
+                .is_some_and(|(_, sha1)| game_agent::has_bundled_renderer_mappings(sha1));
+        let launcher = if java8 && !(lwjgl2 || renderer_only) {
             None
         } else {
-            self.launcher_agent(&private, &instrument, &self.runtime.join(jli))
-                .unwrap_or_else(|error| {
-                    if let Ok(mut log) = OpenOptions::new().append(true).open(self.log) {
-                        let _ = writeln!(log, "Bamboo launcher agent: {error}");
-                    }
-                    None
-                })
+            self.launcher_agent(
+                &private,
+                &instrument,
+                &self.runtime.join(jli),
+                lwjgl2 || renderer_only,
+            )
+            .unwrap_or_else(|error| {
+                if let Ok(mut log) = OpenOptions::new().append(true).open(self.log) {
+                    let _ = writeln!(log, "Bamboo launcher agent: {error}");
+                }
+                None
+            })
         };
         let launcher_arg = launcher
             .as_ref()
@@ -207,6 +220,9 @@ impl Game<'_> {
         };
         if let Some(digest) = &client_digest {
             jvm.push(digest.as_str().into());
+            if renderer_only {
+                jvm.push("-Dbamboo.android.legacyRendererOnly=true".into());
+            }
             jvm.push(
                 match self.loader {
                     Loader::Fabric => "-Dbamboo.android.atlasLoader=fabric",

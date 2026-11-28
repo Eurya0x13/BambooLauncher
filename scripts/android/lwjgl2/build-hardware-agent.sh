@@ -38,9 +38,11 @@ fi
 
 mkdir -p "$stage/classes" "$stage/tools" "$stage/shaded" "$stage/startup"
 javac --release 8 -d "$stage/startup" "$root/android/java/dev/bamboo/startup/StartupSignals.java"
-javac --release 8 -Xlint:all -Werror -cp "$asm:$tree:$launchwrapper:$stage/startup" -d "$stage/classes" \
+javac --release 8 -Xlint:all -Werror -sourcepath "$root/core/java" \
+    -cp "$asm:$tree:$launchwrapper:$stage/startup" -d "$stage/classes" \
     "$root/core/java/dev/bamboo/atlas/"*.java \
     "$root/core/java/dev/bamboo/legacy/"*.java \
+    "$root/core/java/dev/bamboo/terrain/"{CubeCornerScratch,ParticleQuadScratch,TerrainFaceCulling}.java \
     "$root/android/java/dev/bamboo/legacy/"*.java
 unzip -oq "$asm" 'org/objectweb/asm/*.class' -d "$stage/classes"
 unzip -oq "$tree" 'org/objectweb/asm/tree/*.class' -d "$stage/classes"
@@ -48,4 +50,5 @@ javac --release 17 -cp "$relocator" -d "$stage/tools" "$root/core/java/tools/Rel
 java -cp "$relocator:$stage/tools" RelocateAsm "$stage/classes" "$stage/shaded" dev/bamboo/legacy/asm/
 printf 'Premain-Class: dev.bamboo.legacy.LegacyHardwareAgent\n' > "$stage/manifest.mf"
 jar --create --file "$output" --manifest "$stage/manifest.mf" -C "$stage/shaded" . \
+    -C "$root/core/java" dev/bamboo/terrain/legacy-renderer-mappings.txt \
     -C "$root/core/java/third_party/asm" ASM-LICENSE

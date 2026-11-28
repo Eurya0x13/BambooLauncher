@@ -83,6 +83,13 @@ final class ChunkLayerFinish {
                 && member.equals(names.member(type.name, m.name, desc))).findFirst().orElse(null);
     }
 
+    static MethodNode override(AtlasMappings names, ClassNode type, String parent, String member, String desc) {
+        MethodNode direct = method(names, type, member, desc);
+        if (direct != null || !names.type(parent).equals(type.superName)) return direct;
+        String inherited = names.runtimeMember(type.superName, member, desc);
+        return type.methods.stream().filter(m -> m.desc.equals(desc) && m.name.equals(inherited)).findFirst().orElse(null);
+    }
+
     static boolean calls(AbstractInsnNode op, String owner, String name, String desc) {
         if (!(op instanceof MethodInsnNode)) return false;
         MethodInsnNode call = (MethodInsnNode) op;

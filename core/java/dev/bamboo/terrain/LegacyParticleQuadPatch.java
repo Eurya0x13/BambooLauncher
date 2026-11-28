@@ -11,6 +11,7 @@ import org.objectweb.asm.tree.*;
 /**
  * Reuses camera-rotated corners while preserving the chained particle vertex writer.
  *
+ * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc1.16.5-0.2.0/src/main/java/me/jellysquid/mods/sodium/mixin/features/particle/fast_render/MixinBillboardParticle.java">Sodium's legacy billboard renderer</a>
  * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc1.21.4-0.6.13/common/src/main/java/net/caffeinemc/mods/sodium/mixin/features/render/particle/SingleQuadParticleMixin.java">Sodium's particle corner preparation</a>
  */
 final class LegacyParticleQuadPatch {

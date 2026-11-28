@@ -1,0 +1,2146 @@
+# Renderer symbols resolved through SRG and Intermediary.
+# https://github.com/MinecraftForge/MCPConfig
+# https://github.com/Legacy-Fabric/Legacy-Intermediary
+# https://github.com/FabricMC/intermediary
+# Sections are keyed by the official client SHA-1.
+
+# Minecraft 1.14
+[7a762a59345c13af7d87111207a93f5a8607f6c0]
+com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
+    void translatef(float,float,float) -> translatef
+    void drawArrays(int,int,int) -> drawArrays
+com.mojang.blaze3d.vertex.BufferBuilder -> cuj:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> cuk:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cul:
+    com.mojang.blaze3d.vertex.VertexFormatElement ELEMENT_POSITION -> a
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> g
+com.mojang.blaze3d.vertex.VertexBuffer -> cun:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> cuo:
+com.mojang.blaze3d.vertex.VertexFormat -> cup:
+    int getVertexSize() -> g
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+com.mojang.blaze3d.vertex.VertexFormatElement -> cuq:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> cuq$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+net.minecraft.client.renderer.ChunkRenderList -> dkc:
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+    void render(net.minecraft.world.level.BlockLayer) -> a
+net.minecraft.client.renderer.VboRenderList -> dkv:
+net.minecraft.client.renderer.chunk.CompiledChunk -> dnc:
+net.minecraft.client.renderer.chunk.RenderChunk -> dne:
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> ev:
+net.minecraft.world.level.BlockLayer -> bgs:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.client.Camera -> cux:
+net.minecraft.client.model.Polygon -> dfn:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> dgn:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> dgz:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> dit:
+    float roll -> x
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.particle.SingleQuadParticle -> djb:
+    float getQuadSize(float) -> b
+net.minecraft.world.phys.Vec3 -> crv:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.14.1
+[55ba86ddcbc3579397f41910463ffd4056e1e523]
+com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
+    void translatef(float,float,float) -> translatef
+    void drawArrays(int,int,int) -> drawArrays
+com.mojang.blaze3d.vertex.BufferBuilder -> cul:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> cum:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cun:
+    com.mojang.blaze3d.vertex.VertexFormatElement ELEMENT_POSITION -> a
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> g
+com.mojang.blaze3d.vertex.VertexBuffer -> cup:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> cuq:
+com.mojang.blaze3d.vertex.VertexFormat -> cur:
+    int getVertexSize() -> g
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+com.mojang.blaze3d.vertex.VertexFormatElement -> cus:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> cus$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+net.minecraft.client.renderer.ChunkRenderList -> dke:
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+    void render(net.minecraft.world.level.BlockLayer) -> a
+net.minecraft.client.renderer.VboRenderList -> dkx:
+net.minecraft.client.renderer.chunk.CompiledChunk -> dne:
+net.minecraft.client.renderer.chunk.RenderChunk -> dng:
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> ev:
+net.minecraft.world.level.BlockLayer -> bgt:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.client.Camera -> cuz:
+net.minecraft.client.model.Polygon -> dfp:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> dgp:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> dhb:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> div:
+    float roll -> x
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.particle.SingleQuadParticle -> djd:
+    float getQuadSize(float) -> b
+net.minecraft.world.phys.Vec3 -> crx:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.14.2
+[ca6c5a139045967229975c0c0b7f93e78b4314c2]
+com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
+    void translatef(float,float,float) -> translatef
+    void drawArrays(int,int,int) -> drawArrays
+com.mojang.blaze3d.vertex.BufferBuilder -> cul:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> cum:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cun:
+    com.mojang.blaze3d.vertex.VertexFormatElement ELEMENT_POSITION -> a
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> g
+com.mojang.blaze3d.vertex.VertexBuffer -> cup:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> cuq:
+com.mojang.blaze3d.vertex.VertexFormat -> cur:
+    int getVertexSize() -> g
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+com.mojang.blaze3d.vertex.VertexFormatElement -> cus:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> cus$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+net.minecraft.client.renderer.ChunkRenderList -> dke:
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+    void render(net.minecraft.world.level.BlockLayer) -> a
+net.minecraft.client.renderer.VboRenderList -> dkx:
+net.minecraft.client.renderer.chunk.CompiledChunk -> dne:
+net.minecraft.client.renderer.chunk.RenderChunk -> dng:
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> ev:
+net.minecraft.world.level.BlockLayer -> bgt:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.client.Camera -> cuz:
+net.minecraft.client.model.Polygon -> dfp:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> dgp:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> dhb:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> div:
+    float roll -> x
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.particle.SingleQuadParticle -> djd:
+    float getQuadSize(float) -> b
+net.minecraft.world.phys.Vec3 -> crx:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.14.3
+[af100b34ec7ef2b8b9cf7775b544d21d690dddec]
+com.mojang.blaze3d.platform.GlStateManager -> com.mojang.blaze3d.platform.GlStateManager:
+    void translatef(float,float,float) -> translatef
+    void drawArrays(int,int,int) -> drawArrays
+com.mojang.blaze3d.vertex.BufferBuilder -> cup:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> cuq:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cur:
+    com.mojang.blaze3d.vertex.VertexFormatElement ELEMENT_POSITION -> a
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> g
+com.mojang.blaze3d.vertex.VertexBuffer -> cut:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> cuu:
+com.mojang.blaze3d.vertex.VertexFormat -> cuv:
+    int getVertexSize() -> g
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+com.mojang.blaze3d.vertex.VertexFormatElement -> cuw:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> cuw$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+net.minecraft.client.renderer.ChunkRenderList -> dki:
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+    void render(net.minecraft.world.level.BlockLayer) -> a
+net.minecraft.client.renderer.VboRenderList -> dlb:
+net.minecraft.client.renderer.chunk.CompiledChunk -> dni:
+net.minecraft.client.renderer.chunk.RenderChunk -> dnk:
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> ev:
+net.minecraft.world.level.BlockLayer -> bgx:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.client.Camera -> cvd:
+net.minecraft.client.model.Polygon -> dft:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> dgt:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> dhf:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> diz:
+    float roll -> x
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.particle.SingleQuadParticle -> djh:
+    float getQuadSize(float) -> b
+net.minecraft.world.phys.Vec3 -> csb:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.7.10
+[e80d9b3bf5085002218d4be59e668bac718abbc6]
+com.mojang.blaze3d.platform.GLX -> buu:
+com.mojang.blaze3d.vertex.BufferBuilder -> blo:
+com.mojang.blaze3d.vertex.Tesselator -> bmh:
+    void vertex(double,double,double,double,double) -> a
+net.minecraft.client.Camera -> sa:
+net.minecraft.client.model.Polygon -> bhv:
+    void render(com.mojang.blaze3d.vertex.Tesselator,float) -> a
+net.minecraft.client.model.Vertex -> bii:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bis:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.Tesselator,float) -> a
+net.minecraft.client.particle.Particle -> bkm:
+net.minecraft.world.phys.Vec3 -> azw:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8
+[d722504db9de2b47f46cc592b8528446272ae648]
+com.mojang.blaze3d.platform.GLX -> dax:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> cjm:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> civ:
+    void begin(int) -> a
+    int end() -> d
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    int getDrawnBytes() -> e
+    void setVertexFormat(com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void vertex(double,double,double,double,double) -> a
+com.mojang.blaze3d.vertex.BufferUploader -> ciy:
+    int end(com.mojang.blaze3d.vertex.BufferBuilder,int) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cuq:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> ckx:
+com.mojang.blaze3d.vertex.VertexBuffer -> cur:
+    void upload(java.nio.ByteBuffer,int) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> ckz:
+com.mojang.blaze3d.vertex.VertexFormat -> cus:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> f
+    int getElementCount() -> h
+com.mojang.blaze3d.vertex.VertexFormatElement -> cuu:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> b
+    int getByteSize() -> f
+    boolean isPosition() -> g
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> c
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> cuv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> cuw:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> wv:
+net.minecraft.client.model.Polygon -> ccu:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> cdi:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> cdt:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> cgw:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> cjc:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> cky:
+net.minecraft.client.renderer.chunk.CompiledChunk -> cok:
+net.minecraft.client.renderer.chunk.RenderChunk -> cop:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> dt:
+net.minecraft.core.Vec3i -> fd:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> aql:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> brw:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.1
+[6edd2a3e3d76a7602c52f319f87cf11f7720b43b]
+com.mojang.blaze3d.platform.GLX -> daz:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> cjm:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> ciu:
+    void begin(int) -> a
+    int end() -> d
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    int getDrawnBytes() -> e
+    void setVertexFormat(com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void vertex(double,double,double,double,double) -> a
+com.mojang.blaze3d.vertex.BufferUploader -> cix:
+    int end(com.mojang.blaze3d.vertex.BufferBuilder,int) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cuq:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> ckx:
+com.mojang.blaze3d.vertex.VertexBuffer -> cur:
+    void upload(java.nio.ByteBuffer,int) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> ckz:
+com.mojang.blaze3d.vertex.VertexFormat -> cus:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> f
+    int getElementCount() -> h
+com.mojang.blaze3d.vertex.VertexFormatElement -> cuu:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> b
+    int getByteSize() -> f
+    boolean isPosition() -> g
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> c
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> cuv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> cuw:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> wx:
+net.minecraft.client.model.Polygon -> cct:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> cdh:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> cds:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> cgv:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> cjb:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> cky:
+net.minecraft.client.renderer.chunk.CompiledChunk -> cok:
+net.minecraft.client.renderer.chunk.RenderChunk -> cop:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> dt:
+net.minecraft.core.Vec3i -> fd:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> aqi:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> bru:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.2
+[a8e71f6c81acfa834d249579a242f5b0852075c1]
+com.mojang.blaze3d.platform.GLX -> bqt:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfm:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfe:
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    int getDrawnBytes() -> j
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bff:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bmt:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfy:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmu:
+    void draw(int) -> a
+    void upload(java.nio.ByteBuffer) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bga:
+com.mojang.blaze3d.vertex.VertexFormat -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmw:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmw$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmw$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> pl:
+net.minecraft.client.model.Polygon -> bbt:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bch:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcs:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bec:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfi:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfz:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhr:
+net.minecraft.client.renderer.chunk.RenderChunk -> bhu:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> ck:
+net.minecraft.core.Vec3i -> dg:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adg:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> auj:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.3
+[69d14463ddc22e581bc66c66ef5eb72a8b452c46]
+com.mojang.blaze3d.platform.GLX -> bqt:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfm:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfe:
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    int getDrawnBytes() -> j
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bff:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bmt:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfy:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmu:
+    void draw(int) -> a
+    void upload(java.nio.ByteBuffer) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bga:
+com.mojang.blaze3d.vertex.VertexFormat -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmw:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmw$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmw$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> pl:
+net.minecraft.client.model.Polygon -> bbt:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bch:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcs:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bec:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfi:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfz:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhr:
+net.minecraft.client.renderer.chunk.RenderChunk -> bhu:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> ck:
+net.minecraft.core.Vec3i -> dg:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adg:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> auj:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.4
+[459204fabee3fd9976a6c942b24cbd8382d02d6e]
+com.mojang.blaze3d.platform.GLX -> bqs:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfl:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfd:
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    int getDrawnBytes() -> j
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bfe:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bms:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfx:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmt:
+    void draw(int) -> a
+    void upload(java.nio.ByteBuffer) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bfz:
+com.mojang.blaze3d.vertex.VertexFormat -> bmu:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmv$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmv$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> pk:
+net.minecraft.client.model.Polygon -> bbs:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bcg:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcr:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> beb:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfh:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfy:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhq:
+net.minecraft.client.renderer.chunk.RenderChunk -> bht:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adf:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> aui:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.5
+[5d39957c61d19042f8bd669a6faa99989cf37083]
+com.mojang.blaze3d.platform.GLX -> bqs:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfl:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfd:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+    int getDrawnBytes() -> j
+com.mojang.blaze3d.vertex.BufferUploader -> bfe:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bms:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfx:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmt:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bfz:
+com.mojang.blaze3d.vertex.VertexFormat -> bmu:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmv$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmv$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> pk:
+net.minecraft.client.model.Polygon -> bbs:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bcg:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcr:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> beb:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfh:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfy:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhq:
+net.minecraft.client.renderer.chunk.RenderChunk -> bht:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adf:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> aui:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.6
+[faa55e34ded35089d34fe921ea83d317fc152e93]
+com.mojang.blaze3d.platform.GLX -> bqs:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfl:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfd:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+    int getDrawnBytes() -> j
+com.mojang.blaze3d.vertex.BufferUploader -> bfe:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bms:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfx:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmt:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bfz:
+com.mojang.blaze3d.vertex.VertexFormat -> bmu:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmv$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmv$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> pk:
+net.minecraft.client.model.Polygon -> bbs:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bcg:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcr:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> beb:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfh:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfy:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhq:
+net.minecraft.client.renderer.chunk.RenderChunk -> bht:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adf:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> aui:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.7
+[d546a6a092060c85f1eb1d9213ff823c558b1255]
+com.mojang.blaze3d.platform.GLX -> bqs:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfl:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfd:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+    int getDrawnBytes() -> j
+com.mojang.blaze3d.vertex.BufferUploader -> bfe:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bms:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfx:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmt:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bfz:
+com.mojang.blaze3d.vertex.VertexFormat -> bmu:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmv$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmv$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> pk:
+net.minecraft.client.model.Polygon -> bbs:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bcg:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcr:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> beb:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfh:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfy:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhq:
+net.minecraft.client.renderer.chunk.RenderChunk -> bht:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adf:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> aui:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.8
+[0983f08be6a4e624f5d85689d1aca869ed99c738]
+com.mojang.blaze3d.platform.GLX -> bqs:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfl:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfd:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+    int getDrawnBytes() -> j
+com.mojang.blaze3d.vertex.BufferUploader -> bfe:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bms:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfx:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmt:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bfz:
+com.mojang.blaze3d.vertex.VertexFormat -> bmu:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmv$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> FLOAT
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmv$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> POSITION
+net.minecraft.client.Camera -> pk:
+net.minecraft.client.model.Polygon -> bbs:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bcg:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcr:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> beb:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfh:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfy:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhq:
+net.minecraft.client.renderer.chunk.RenderChunk -> bht:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adf:
+    net.minecraft.world.level.BlockLayer SOLID -> SOLID
+net.minecraft.world.phys.Vec3 -> aui:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.8.9
+[3870888a6c3d349d3771a3e9d16c9bf5e076b908]
+com.mojang.blaze3d.platform.GLX -> bqs:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bfl:
+    void translatef(float,float,float) -> b
+com.mojang.blaze3d.vertex.BufferBuilder -> bfd:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bfe:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bms:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bfx:
+com.mojang.blaze3d.vertex.VertexBuffer -> bmt:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bfz:
+com.mojang.blaze3d.vertex.VertexFormat -> bmu:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bmv:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bmv$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bmv$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> pk:
+net.minecraft.client.model.Polygon -> bbs:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bcg:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bcr:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> beb:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bfh:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bfy:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bhq:
+net.minecraft.client.renderer.chunk.RenderChunk -> bht:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> j
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> n
+    int getY() -> o
+    int getZ() -> p
+net.minecraft.world.level.BlockLayer -> adf:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> aui:
+    double x -> a
+    double y -> b
+    double z -> c
+
+# Minecraft 1.9
+[2f67dfe8953299440d1902f9124f0f2c3a2c940f]
+com.mojang.blaze3d.platform.GLX -> bzg:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bni:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bmz:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bna:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bvp:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bnu:
+com.mojang.blaze3d.vertex.VertexBuffer -> bvq:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bnw:
+com.mojang.blaze3d.vertex.VertexFormat -> bvr:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bvs:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bvs$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bvs$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rr:
+net.minecraft.client.model.Polygon -> bjg:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bjy:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bkk:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> blx:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bnd:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bnv:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bqc:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqf:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahm:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bbj:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.9.1
+[9bc7f02323d90b9385c1a5dbd47fb144a3fb8835]
+com.mojang.blaze3d.platform.GLX -> bze:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bnf:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bmw:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bmx:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bvm:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bnr:
+com.mojang.blaze3d.vertex.VertexBuffer -> bvn:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bnt:
+com.mojang.blaze3d.vertex.VertexFormat -> bvo:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bvp:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bvp$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bvp$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rr:
+net.minecraft.client.model.Polygon -> bjd:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bjv:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bkh:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> blu:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bna:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bns:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bpz:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqc:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahm:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bbg:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.9.2
+[19106fd5e222dca0f2dde9f66db8384c9a7db957]
+com.mojang.blaze3d.platform.GLX -> bze:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bnf:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bmw:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bmx:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bvm:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bnr:
+com.mojang.blaze3d.vertex.VertexBuffer -> bvn:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bnt:
+com.mojang.blaze3d.vertex.VertexFormat -> bvo:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bvp:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bvp$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bvp$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rr:
+net.minecraft.client.model.Polygon -> bjd:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bjv:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bkh:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> blu:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bna:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bns:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bpz:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqc:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cj:
+net.minecraft.core.Vec3i -> df:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahm:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bbg:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.9.3
+[b6985b0d3a0520dfb6f17eeb1e8ba58ce9577061]
+com.mojang.blaze3d.platform.GLX -> bze:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bnf:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bmx:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bmy:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bvm:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bnr:
+com.mojang.blaze3d.vertex.VertexBuffer -> bvn:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bnt:
+com.mojang.blaze3d.vertex.VertexFormat -> bvo:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bvp:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bvp$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bvp$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rr:
+net.minecraft.client.model.Polygon -> bje:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bjw:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bki:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> blv:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bna:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bns:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bpz:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqc:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cl:
+net.minecraft.core.Vec3i -> dh:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahm:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bbh:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.9.4
+[4a61c873be90bb1196d68dac7b29870408c56969]
+com.mojang.blaze3d.platform.GLX -> bze:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bnf:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bmx:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bmy:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bvm:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bnr:
+com.mojang.blaze3d.vertex.VertexBuffer -> bvn:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bnt:
+com.mojang.blaze3d.vertex.VertexFormat -> bvo:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bvp:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bvp$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bvp$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rr:
+net.minecraft.client.model.Polygon -> bje:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bjw:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bki:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> blv:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bna:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bns:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bpz:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqc:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cl:
+net.minecraft.core.Vec3i -> dh:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahm:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bbh:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.10
+[ba038efbc6d9e4a046927a7658413d0276895739]
+com.mojang.blaze3d.platform.GLX -> caf:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bob:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bnt:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bnu:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bwm:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bon:
+com.mojang.blaze3d.vertex.VertexBuffer -> bwn:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bop:
+com.mojang.blaze3d.vertex.VertexFormat -> bwo:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bwp:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bwp$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bwp$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rw:
+net.minecraft.client.model.Polygon -> bjz:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bkr:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bld:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bmr:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bnw:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> boo:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bqv:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqy:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cm:
+net.minecraft.core.Vec3i -> di:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahv:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bcb:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.10.1
+[44b389fff90324c4ca18796d4428a7b8ec6c2eb0]
+com.mojang.blaze3d.platform.GLX -> caf:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bob:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bnt:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bnu:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bwm:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bon:
+com.mojang.blaze3d.vertex.VertexBuffer -> bwn:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bop:
+com.mojang.blaze3d.vertex.VertexFormat -> bwo:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bwp:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bwp$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bwp$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rw:
+net.minecraft.client.model.Polygon -> bjz:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bkr:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bld:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bmr:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bnw:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> boo:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bqv:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqy:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cm:
+net.minecraft.core.Vec3i -> di:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahv:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bcb:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.10.2
+[dc8e75ac7274ff6af462b0dcec43c307de668e40]
+com.mojang.blaze3d.platform.GLX -> caf:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bob:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bnt:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bnu:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bwm:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bon:
+com.mojang.blaze3d.vertex.VertexBuffer -> bwn:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bop:
+com.mojang.blaze3d.vertex.VertexFormat -> bwo:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bwp:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bwp$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bwp$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> rw:
+net.minecraft.client.model.Polygon -> bjz:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bkr:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bld:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bmr:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bnw:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> boo:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bqv:
+net.minecraft.client.renderer.chunk.RenderChunk -> bqy:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> cm:
+net.minecraft.core.Vec3i -> di:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ahv:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bcb:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.11
+[780e46b3a96091a7f42c028c615af45974629072]
+com.mojang.blaze3d.platform.GLX -> ccy:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bqe:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bpw:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bpx:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bze:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bqq:
+com.mojang.blaze3d.vertex.VertexBuffer -> bzf:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bqs:
+com.mojang.blaze3d.vertex.VertexFormat -> bzg:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bzh:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bzh$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bzh$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> sm:
+net.minecraft.client.model.Polygon -> bly:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bmq:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bne:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bos:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bpz:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bqr:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bsz:
+net.minecraft.client.renderer.chunk.RenderChunk -> btc:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> co:
+net.minecraft.core.Vec3i -> dl:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> aji:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bdu:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.11.1
+[0935745a11806d6b4cf00221938e7560c23f9291]
+com.mojang.blaze3d.platform.GLX -> cdb:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bqg:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bpy:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bpz:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bzh:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bqs:
+com.mojang.blaze3d.vertex.VertexBuffer -> bzi:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bqu:
+com.mojang.blaze3d.vertex.VertexFormat -> bzj:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bzk:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bzk$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bzk$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> sn:
+net.minecraft.client.model.Polygon -> bma:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bms:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bng:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bou:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bqb:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bqt:
+net.minecraft.client.renderer.chunk.CompiledChunk -> btb:
+net.minecraft.client.renderer.chunk.RenderChunk -> bte:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> co:
+net.minecraft.core.Vec3i -> dl:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ajk:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bdw:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.11.2
+[db5aa600f0b0bf508aaf579509b345c4e34087be]
+com.mojang.blaze3d.platform.GLX -> cdb:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bqg:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bpy:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bpz:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> bzh:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bqs:
+com.mojang.blaze3d.vertex.VertexBuffer -> bzi:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bqu:
+com.mojang.blaze3d.vertex.VertexFormat -> bzj:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> bzk:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> bzk$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> bzk$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> sn:
+net.minecraft.client.model.Polygon -> bma:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> bms:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bng:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> bou:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bqb:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bqt:
+net.minecraft.client.renderer.chunk.CompiledChunk -> btb:
+net.minecraft.client.renderer.chunk.RenderChunk -> bte:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> co:
+net.minecraft.core.Vec3i -> dl:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> ajk:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bdw:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.12
+[909823f9c467f9934687f136bc95a667a0d19d7f]
+com.mojang.blaze3d.platform.GLX -> cig:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> buq:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> bui:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> buj:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cdw:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bvc:
+com.mojang.blaze3d.vertex.VertexBuffer -> cdx:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bve:
+com.mojang.blaze3d.vertex.VertexFormat -> cdy:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> cdz:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> cdz$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> cdz$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> ve:
+net.minecraft.client.model.Polygon -> bqj:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> brb:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> bro:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> btd:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bul:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bvd:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bxm:
+net.minecraft.client.renderer.chunk.RenderChunk -> bxp:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> et:
+net.minecraft.core.Vec3i -> fq:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> amk:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bhc:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.12.1
+[83385d346cf7f97d1e447b888750fb88e9928b93]
+com.mojang.blaze3d.platform.GLX -> cii:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bus:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> buk:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bul:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cdy:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bve:
+com.mojang.blaze3d.vertex.VertexBuffer -> cdz:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bvg:
+com.mojang.blaze3d.vertex.VertexFormat -> cea:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> ceb:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> ceb$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> ceb$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> vg:
+net.minecraft.client.model.Polygon -> bql:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> brd:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> brq:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> btf:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bun:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bvf:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bxo:
+net.minecraft.client.renderer.chunk.RenderChunk -> bxr:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> et:
+net.minecraft.core.Vec3i -> fq:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> amm:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bhe:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.12.2
+[0f275bc1547d01fa5f56ba34bdc87d981ee12daf]
+com.mojang.blaze3d.platform.GLX -> cii:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> bus:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> f
+com.mojang.blaze3d.vertex.BufferBuilder -> buk:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> bul:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> cdy:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> a
+com.mojang.blaze3d.vertex.Tesselator -> bve:
+com.mojang.blaze3d.vertex.VertexBuffer -> cdz:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> bvg:
+com.mojang.blaze3d.vertex.VertexFormat -> cea:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> ceb:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> ceb$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> ceb$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> vg:
+net.minecraft.client.model.Polygon -> bql:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> brd:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> brq:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> btf:
+    float roll -> F
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> bun:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> bvf:
+net.minecraft.client.renderer.chunk.CompiledChunk -> bxo:
+net.minecraft.client.renderer.chunk.RenderChunk -> bxr:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> et:
+net.minecraft.core.Vec3i -> fq:
+    int getX() -> p
+    int getY() -> q
+    int getZ() -> r
+net.minecraft.world.level.BlockLayer -> amm:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> bhe:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.13
+[c0b970952cdd279912da384cdbfc0c26e6c6090b]
+com.mojang.blaze3d.platform.GLX -> dhh:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> ctp:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> g
+com.mojang.blaze3d.vertex.BufferBuilder -> ctf:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> ctg:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> ddk:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> g
+com.mojang.blaze3d.vertex.Tesselator -> cub:
+com.mojang.blaze3d.vertex.VertexBuffer -> ddl:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> cud:
+com.mojang.blaze3d.vertex.VertexFormat -> ddm:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> ddn:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> ddn$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> ddn$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> aeo:
+net.minecraft.client.model.Polygon -> coy:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> cpx:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> cqj:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> csb:
+    float roll -> D
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> cti:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> cuc:
+net.minecraft.client.renderer.chunk.CompiledChunk -> cwg:
+net.minecraft.client.renderer.chunk.RenderChunk -> cwj:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> ej:
+net.minecraft.core.Vec3i -> ff:
+    int getX() -> o
+    int getY() -> p
+    int getZ() -> q
+net.minecraft.world.level.BlockLayer -> axh:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> cdt:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.13.1
+[8de235e5ec3a7fce168056ea395d21cbdec18d7c]
+com.mojang.blaze3d.platform.GLX -> dhp:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> ctz:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> g
+com.mojang.blaze3d.vertex.BufferBuilder -> ctp:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> ctq:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> ddt:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> g
+com.mojang.blaze3d.vertex.Tesselator -> cul:
+com.mojang.blaze3d.vertex.VertexBuffer -> ddu:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> cun:
+com.mojang.blaze3d.vertex.VertexFormat -> ddv:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> ddw:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> ddw$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> ddw$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> aer:
+net.minecraft.client.model.Polygon -> cpi:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> cqh:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> cqt:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> csl:
+    float roll -> D
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> cts:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> cum:
+net.minecraft.client.renderer.chunk.CompiledChunk -> cwq:
+net.minecraft.client.renderer.chunk.RenderChunk -> cws:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> el:
+net.minecraft.core.Vec3i -> ff:
+    int getX() -> o
+    int getY() -> p
+    int getZ() -> q
+net.minecraft.world.level.BlockLayer -> axk:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> ced:
+    double x -> b
+    double y -> c
+    double z -> d
+
+# Minecraft 1.13.2
+[30bfe37a8db404db11c7edf02cb5165817afb4d9]
+com.mojang.blaze3d.platform.GLX -> dhq:
+    boolean useVbo() -> f
+com.mojang.blaze3d.platform.GlStateManager -> cua:
+    void translatef(float,float,float) -> c
+    void drawArrays(int,int,int) -> g
+com.mojang.blaze3d.vertex.BufferBuilder -> ctq:
+    void begin(int,com.mojang.blaze3d.vertex.VertexFormat) -> a
+    void end() -> e
+    java.nio.ByteBuffer getBuffer() -> f
+    com.mojang.blaze3d.vertex.VertexFormat getVertexFormat() -> g
+    int getVertexCount() -> h
+    int getDrawMode() -> i
+    com.mojang.blaze3d.vertex.BufferBuilder vertex(double,double,double) -> b
+com.mojang.blaze3d.vertex.BufferUploader -> ctr:
+    void end(com.mojang.blaze3d.vertex.BufferBuilder) -> a
+com.mojang.blaze3d.vertex.DefaultVertexFormat -> ddu:
+    com.mojang.blaze3d.vertex.VertexFormat BLOCK -> g
+com.mojang.blaze3d.vertex.Tesselator -> cum:
+com.mojang.blaze3d.vertex.VertexBuffer -> ddv:
+    void upload(java.nio.ByteBuffer) -> a
+    void draw(int) -> a
+com.mojang.blaze3d.vertex.VertexBufferUploader -> cuo:
+com.mojang.blaze3d.vertex.VertexFormat -> ddw:
+    com.mojang.blaze3d.vertex.VertexFormatElement getElement(int) -> c
+    int getVertexSize() -> g
+    int getElementCount() -> i
+com.mojang.blaze3d.vertex.VertexFormatElement -> ddx:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type getType() -> a
+    int getByteSize() -> e
+    boolean isPosition() -> f
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage getUsage() -> b
+com.mojang.blaze3d.vertex.VertexFormatElement$Type -> ddx$a:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Type FLOAT -> a
+com.mojang.blaze3d.vertex.VertexFormatElement$Usage -> ddx$b:
+    com.mojang.blaze3d.vertex.VertexFormatElement$Usage POSITION -> a
+net.minecraft.client.Camera -> aer:
+net.minecraft.client.model.Polygon -> cpj:
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.model.Vertex -> cqi:
+    net.minecraft.world.phys.Vec3 pos -> a
+    net.minecraft.client.model.Vertex remap(float,float) -> a
+net.minecraft.client.model.geom.Cube -> cqu:
+    net.minecraft.client.model.Vertex[] vertices -> h
+    void compile(com.mojang.blaze3d.vertex.BufferBuilder,float) -> a
+net.minecraft.client.particle.Particle -> csm:
+    float roll -> D
+    void render(com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.Camera,float,float,float,float,float,float) -> a
+net.minecraft.client.renderer.ChunkRenderList -> ctt:
+    void render(net.minecraft.world.level.BlockLayer) -> a
+    void translateToRelativeChunkPosition(net.minecraft.client.renderer.chunk.RenderChunk) -> a
+net.minecraft.client.renderer.VboRenderList -> cun:
+net.minecraft.client.renderer.chunk.CompiledChunk -> cwr:
+net.minecraft.client.renderer.chunk.RenderChunk -> cwt:
+    void preEndLayer(net.minecraft.world.level.BlockLayer,float,float,float,com.mojang.blaze3d.vertex.BufferBuilder,net.minecraft.client.renderer.chunk.CompiledChunk) -> a
+    com.mojang.blaze3d.vertex.VertexBuffer getBuffer(int) -> b
+    net.minecraft.core.BlockPos getOrigin() -> k
+net.minecraft.core.BlockPos -> el:
+net.minecraft.core.Vec3i -> ff:
+    int getX() -> o
+    int getY() -> p
+    int getZ() -> q
+net.minecraft.world.level.BlockLayer -> axl:
+    net.minecraft.world.level.BlockLayer SOLID -> a
+net.minecraft.world.phys.Vec3 -> cee:
+    double x -> b
+    double y -> c
+    double z -> d

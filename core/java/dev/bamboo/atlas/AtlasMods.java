@@ -12,6 +12,17 @@ public final class AtlasMods {
 
     private AtlasMods() {}
 
+    public static boolean shouldSkipOnClasspath(ClassLoader loader) {
+        return shouldSkip("classpath", id -> {
+            if (OPTIFINE.equals(id)) {
+                return loader.getResource("optifine/OptiFineClassTransformer.class") != null
+                        || loader.getResource("net/optifine/Config.class") != null;
+            }
+            return loader.getResource("net/caffeinemc/mods/sodium/client/SodiumClientMod.class") != null
+                    || loader.getResource("me/jellysquid/mods/sodium/client/SodiumClientMod.class") != null;
+        });
+    }
+
     public static <E extends Exception> boolean shouldSkip(String loader, Lookup<E> mods) throws E {
         for (String id : MODS) {
             if (mods.contains(id)) {

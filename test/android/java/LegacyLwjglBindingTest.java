@@ -38,15 +38,26 @@ public final class LegacyLwjglBindingTest {
         main.getMethod("main", String[].class);
         Map<String, byte[]> planned = LegacyAtlasPatch.prepare(client, args[1], null);
         int atlases = 0;
+        int groupedBuffers = 0;
         for (String name : planned.keySet()) {
             Class<?> type = Class.forName(name, false, loader);
             requireSource(type, client);
             if (LegacyAtlas.Atlas.class.isAssignableFrom(type)) {
                 atlases++;
             }
+            if (LegacyAtlas.Mesh.class.isAssignableFrom(type)) {
+                for (var field : type.getDeclaredFields()) {
+                    if (field.getName().equals("bamboo$faceBoundaries") && field.getType() == int[].class) {
+                        groupedBuffers++;
+                    }
+                }
+            }
         }
         if (atlases != 1) {
             throw new AssertionError("Expected one transformed vanilla atlas and found " + atlases);
+        }
+        if (groupedBuffers != 1) {
+            throw new AssertionError("Expected one VBO with both atlas usage and face ranges and found " + groupedBuffers);
         }
         System.out.println(client.getFileName() + " loaded LWJGL " + Sys.getVersion()
                 + " JNI, original lwjgl_util and the deferred atlas adapter on Java "

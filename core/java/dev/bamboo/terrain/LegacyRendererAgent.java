@@ -1,6 +1,7 @@
 package dev.bamboo.terrain;
 
 import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.atlas.AtlasMods;
 import dev.bamboo.legacy.LegacyAtlasAgent;
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
@@ -14,37 +15,69 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.ClassNode;
 
-/** Loads the Java 8 versions of the renderer hooks using the stock client and Mojang mappings. */
+/** Loads the shared renderer hooks on a Java 8-compatible game JVM. */
 public final class LegacyRendererAgent {
     private LegacyRendererAgent() {}
 
     public static void premain(String clientPath, Instrumentation agent) {
         String mappingPath = System.getProperty("bamboo.minecraft.clientMappings");
-        if (mappingPath == null) {
-            LegacyAtlasAgent.premain(clientPath, agent);
-            return;
-        }
-        String mode = System.getProperty("bamboo.terrain", "atlas");
-        if (clientPath == null || !("atlas".equals(mode) || "on".equals(mode))
-                || !"vanilla".equals(System.getProperty("bamboo.minecraft.loader", "vanilla"))) return;
+        boolean vanilla = "vanilla".equals(System.getProperty("bamboo.minecraft.loader", "vanilla"));
+        ClassLoader loader = ClassLoader.getSystemClassLoader();
         try {
-            Path client = Paths.get(clientPath);
-            String sha1 = System.getProperty("bamboo.minecraft.clientSha1");
-            if (!AtlasAgent.matchesClientSha1(client, sha1)) return;
-            AtlasMappings mappings = new AtlasMappings(Paths.get(mappingPath));
-            ClassLoader loader = ClassLoader.getSystemClassLoader();
-            Map<String, byte[]> replacements = prepare(client, mappings);
-            Map<String, byte[]> verified = AtlasAgent.patchClasses(client, loader, replacements.keySet(),
-                    (name, bytes) -> replacements.get(name));
-            if (AtlasAgent.install(loader, agent, verified)) {
-                System.err.println("Bamboo terrain: installed legacy renderer hooks");
+            if (clientPath == null || !enabled()) return;
+            if (!vanilla) {
+                LegacyAtlasAgent.premain(clientPath, agent);
+                return;
             }
+            installVanilla(Paths.get(clientPath), System.getProperty("bamboo.minecraft.clientSha1"),
+                    mappingPath == null ? null : Paths.get(mappingPath), loader, agent,
+                    loader.getResource("org/lwjgl/opengl/Display.class") != null);
         } catch (Exception | LinkageError failure) {
             System.err.println("Bamboo terrain: using original legacy renderer (" + failure + ")");
         }
     }
 
-    private static Map<String, byte[]> prepare(Path client, AtlasMappings names) throws IOException {
+    public static void installVanilla(Path client, String sha1, Path mappingPath,
+            ClassLoader loader, Instrumentation agent, boolean legacyAtlas) throws Exception {
+        if (!enabled() || AtlasMods.shouldSkipOnClasspath(loader)) return;
+        AtlasMappings bundled = mappingPath == null ? AtlasMappings.bundledLegacyRenderer(sha1) : null;
+        if ((!legacyAtlas && mappingPath == null && bundled == null)
+                || !AtlasAgent.matchesClientSha1(client, sha1)) return;
+        Map<String, byte[]> replacements = new HashMap<>();
+        if (legacyAtlas) {
+            try {
+                replacements.putAll(LegacyAtlasAgent.prepareVanilla(client, null));
+            } catch (Exception | LinkageError failure) {
+                System.err.println("Bamboo atlas: using original legacy uploads (" + failure + ")");
+            }
+        }
+        boolean atlasPrepared = !replacements.isEmpty();
+        boolean geometryPrepared = false;
+        if (bundled != null || mappingPath != null) {
+            try {
+                AtlasMappings names = bundled == null ? new AtlasMappings(mappingPath) : bundled;
+                Map<String, byte[]> geometry = prepare(client, names, replacements);
+                geometryPrepared = !geometry.isEmpty();
+                replacements.putAll(geometry);
+            } catch (Exception | LinkageError failure) {
+                System.err.println("Bamboo terrain: using original legacy geometry (" + failure + ")");
+            }
+        }
+        Map<String, byte[]> verified = AtlasAgent.patchClasses(client, loader, replacements.keySet(),
+                (name, bytes) -> replacements.get(name));
+        if (AtlasAgent.install(loader, agent, verified)) {
+            if (atlasPrepared) System.err.println("Bamboo atlas: installed vanilla legacy atlas adapter");
+            if (geometryPrepared) System.err.println("Bamboo terrain: installed legacy renderer hooks");
+        }
+    }
+
+    private static boolean enabled() {
+        String mode = System.getProperty("bamboo.terrain", "atlas");
+        return "atlas".equals(mode) || "on".equals(mode);
+    }
+
+    private static Map<String, byte[]> prepare(Path client, AtlasMappings names, Map<String, byte[]> atlas)
+            throws IOException {
         Map<String, byte[]> result = new HashMap<>();
         try (ZipFile jar = new ZipFile(client.toFile())) {
             String modelName = CubeCornerHooks.MODEL;
@@ -65,10 +98,18 @@ public final class LegacyRendererAgent {
             ClassNode particle = read(jar, names.type(LegacyParticleQuadPatch.PARTICLE));
             if (particle != null && LegacyParticleQuadPatch.apply(names, particle)) {
                 result.put(particle.name, write(particle));
+            } else if (particle == null) {
+                ClassNode billboard = read(jar, names.type(BillboardParticlePatch.PARTICLE));
+                if (billboard != null && BillboardParticlePatch.apply(names, billboard)) {
+                    result.put(billboard.name, write(billboard));
+                }
             }
             result.putAll(ArrayTerrainFacingPatch.prepare(names, name -> {
+                if (result.containsKey(name)) return null;
+                byte[] patched = atlas.get(name);
+                if (patched != null) return patched;
                 ZipEntry entry = jar.getEntry(name + ".class");
-                return entry == null || result.containsKey(name) ? null : AtlasAgent.read(jar.getInputStream(entry));
+                return entry == null ? null : AtlasAgent.read(jar.getInputStream(entry));
             }));
         }
         return result;

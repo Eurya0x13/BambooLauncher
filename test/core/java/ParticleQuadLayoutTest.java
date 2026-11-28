@@ -14,7 +14,7 @@ public final class ParticleQuadLayoutTest {
         for (int i = 0; i < args.length; i += 2) {
             boolean expected = !args[i].startsWith("!");
             Path client = Path.of(expected ? args[i] : args[i].substring(1));
-            var mappings = new AtlasMappings(args[i + 1].equals("-") ? null : Path.of(args[i + 1]));
+            var mappings = TerrainFacingLayoutTest.mappings(client, args[i + 1]);
             try (var jar = new ZipFile(client.toFile())) {
                 AtlasPatch.Classes classes = owner -> {
                     var entry = jar.getEntry(owner + ".class");

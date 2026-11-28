@@ -29,6 +29,14 @@ pub(super) fn loader(
 #[cfg(not(target_os = "android"))]
 pub(super) use desktop::{available, jvm_arguments};
 
+pub(super) fn has_bundled_renderer_mappings(client_sha1: &str) -> bool {
+    include_str!("../../../java/dev/bamboo/terrain/legacy-renderer-mappings.txt")
+        .lines()
+        .any(|line| {
+            line.strip_prefix('[').and_then(|key| key.strip_suffix(']')) == Some(client_sha1)
+        })
+}
+
 #[cfg(not(target_os = "android"))]
 mod desktop {
     use std::{fs, path::Path};

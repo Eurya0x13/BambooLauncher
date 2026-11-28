@@ -10,7 +10,7 @@ import org.objectweb.asm.tree.*;
 /** Reuses the five camera billboard coefficients in the pre-quaternion particle writer. */
 final class BillboardParticlePatch {
     private static final String VEC = "net/minecraft/world/phys/Vec3";
-    private static final String PARTICLE = "net/minecraft/client/particle/Particle";
+    static final String PARTICLE = "net/minecraft/client/particle/Particle";
     private static final String CAMERA = "net/minecraft/client/Camera";
     private static final String SCRATCH = "dev/bamboo/terrain/ParticleQuadScratch";
     private static final String[] AXES = {"x", "y", "z"};
@@ -20,27 +20,30 @@ final class BillboardParticlePatch {
     static boolean apply(AtlasMappings names, ClassNode particle) {
         String render = "(" + ChunkLayerFinish.ref(names, ChunkLayerFinish.BUILDER)
                 + ChunkLayerFinish.ref(names, CAMERA) + "FFFFFF)V";
-        MethodNode method = ChunkLayerFinish.method(names, particle, "render", render);
+        MethodNode method = ChunkLayerFinish.override(names, particle, PARTICLE, "render", render);
         if (method == null || (method.access & ACC_STATIC) != 0 || !method.tryCatchBlocks.isEmpty()) return false;
         String vector = names.type(VEC);
         List<AbstractInsnNode> instructions = code(method);
-        if (instructions.size() < 160 || !load(instructions.get(0), 0, ALOAD)
-                || !load(instructions.get(1), 3, FLOAD)
-                || !ChunkLayerFinish.calls(instructions.get(2), particle.name,
-                        names.runtimeMember(particle.name, "getQuadSize", "(F)F"), "(F)F")
-                || !(instructions.get(3) instanceof VarInsnNode) || instructions.get(3).getOpcode() != FSTORE) return false;
+        if (instructions.stream().anyMatch(op -> ChunkLayerFinish.calls(op, SCRATCH, "billboard", "(FFFFFF)[F"))) {
+            return false;
+        }
 
         for (int i = 0; i + 132 < instructions.size(); i++) {
             AbstractInsnNode array = instructions.get(i + 1);
             if (instructions.get(i).getOpcode() != ICONST_4 || !(array instanceof TypeInsnNode)
                     || array.getOpcode() != ANEWARRAY || !((TypeInsnNode) array).desc.equals(vector)) continue;
-            return install(names, particle, method, instructions, i, ((VarInsnNode) instructions.get(3)).var, vector);
+            return install(names, particle, method, instructions, i, vector);
         }
         return false;
     }
 
     private static boolean install(AtlasMappings names, ClassNode particle, MethodNode method,
-            List<AbstractInsnNode> code, int start, int size, String vector) {
+            List<AbstractInsnNode> code, int start, String vector) {
+        // Both particle writers use the same scale local for every corner.
+        // Read it from the first product (-cameraX * size), which is checked below.
+        AbstractInsnNode scale = code.get(start + 8);
+        if (scale.getOpcode() != FLOAD) return false;
+        int size = ((VarInsnNode) scale).var;
         int at = start + 2;
         for (int corner = 0; corner < 4; corner++) {
             if (code.get(at++).getOpcode() != DUP || code.get(at++).getOpcode() != ICONST_0 + corner

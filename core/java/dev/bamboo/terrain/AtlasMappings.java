@@ -2,6 +2,10 @@ package dev.bamboo.terrain;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -16,10 +20,19 @@ final class AtlasMappings {
     private final boolean named;
 
     AtlasMappings(Path path) throws IOException {
-        named = path == null;
+        this(path == null ? null : () -> Files.newBufferedReader(path));
+    }
+
+    @FunctionalInterface
+    private interface ReaderSource {
+        BufferedReader open() throws IOException;
+    }
+
+    private AtlasMappings(ReaderSource source) throws IOException {
+        named = source == null;
         if (named) return;
         // Descriptors can reference classes later in the file.
-        try (BufferedReader input = Files.newBufferedReader(path)) {
+        try (BufferedReader input = source.open()) {
             for (String line; (line = input.readLine()) != null;) {
                 if (line.isEmpty() || Character.isWhitespace(line.charAt(0)) || line.startsWith("#")) continue;
                 int to = line.lastIndexOf(SEPARATOR);
@@ -28,7 +41,7 @@ final class AtlasMappings {
                 }
             }
         }
-        try (BufferedReader input = Files.newBufferedReader(path)) {
+        try (BufferedReader input = source.open()) {
             Map<String, String> symbols = null;
             for (String line; (line = input.readLine()) != null;) {
                 if (line.isEmpty() || line.startsWith("#")) continue;
@@ -45,6 +58,28 @@ final class AtlasMappings {
         }
     }
 
+    static AtlasMappings bundledLegacyRenderer(String clientSha1) throws IOException {
+        if (clientSha1 == null || clientSha1.length() != 40) return null;
+        InputStream stream = AtlasMappings.class.getResourceAsStream("legacy-renderer-mappings.txt");
+        if (stream == null) return null;
+        String key = "[" + clientSha1 + "]";
+        StringBuilder section = new StringBuilder();
+        boolean found = false;
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            for (String line; (line = input.readLine()) != null;) {
+                if (line.startsWith("[")) {
+                    if (found) break;
+                    found = line.equals(key);
+                } else if (found) {
+                    section.append(line).append('\n');
+                }
+            }
+        }
+        if (!found) return null;
+        String mappings = section.toString();
+        return new AtlasMappings(() -> new BufferedReader(new StringReader(mappings)));
+    }
+
     private static boolean relevant(String name) {
         return name.startsWith("net/minecraft/client/renderer/texture/")
                 || name.startsWith("net/minecraft/client/renderer/chunk/")
@@ -57,6 +92,9 @@ final class AtlasMappings {
                 || name.startsWith("com/mojang/blaze3d/vertex/VertexFormat")
                 || name.equals("com/mojang/blaze3d/pipeline/RenderPipeline")
                 || name.equals("com/mojang/blaze3d/vertex/VertexBuffer")
+                || name.equals("com/mojang/blaze3d/vertex/BufferUploader")
+                || name.equals("com/mojang/blaze3d/vertex/VertexBufferUploader")
+                || name.equals("com/mojang/blaze3d/vertex/Tesselator")
                 || name.startsWith("com/mojang/blaze3d/vertex/BufferBuilder")
                 || name.equals("com/mojang/blaze3d/vertex/ByteBufferBuilder")
                 || name.equals("com/mojang/blaze3d/vertex/DefaultVertexFormat")
@@ -64,7 +102,11 @@ final class AtlasMappings {
                 || name.equals("com/mojang/blaze3d/vertex/PoseStack$Pose")
                 || name.equals("com/mojang/blaze3d/systems/RenderSystem")
                 || name.equals("com/mojang/blaze3d/platform/GlStateManager")
+                || name.equals("com/mojang/blaze3d/platform/GLX")
                 || name.equals("net/minecraft/client/renderer/ChunkBufferBuilderPack")
+                || name.equals("net/minecraft/client/renderer/ChunkRenderList")
+                || name.equals("net/minecraft/client/renderer/VboRenderList")
+                || name.equals("net/minecraft/world/level/BlockLayer")
                 || name.equals("net/minecraft/client/renderer/RenderType")
                 || name.equals("net/minecraft/client/renderer/DynamicGpuData$IndexedDraw")
                 || name.equals("net/minecraft/world/phys/Vec3")

@@ -6,8 +6,9 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Groups intact opaque block faces and selects ranges from the shared quad index buffer.
+ * Groups intact opaque quads and selects draw ranges.
  *
+ * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc1.16.5-0.2.0/src/main/java/me/jellysquid/mods/sodium/client/render/chunk/ChunkRenderManager.java">Sodium's legacy face selection</a>
  * @see <a href="https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/common/src/main/java/net/caffeinemc/mods/sodium/client/render/chunk/DefaultChunkRenderer.java">Sodium's terrain facing and draw ranges</a>
  */
 public final class TerrainFaceCulling {
@@ -48,6 +49,11 @@ public final class TerrainFaceCulling {
     public static int[] groupQueuedQuads(ByteBuffer input, int start, int end, int stride, int vertexCount) {
         if (vertexCount <= 0 || vertexCount / 4 > Integer.MAX_VALUE / 6) return null;
         return groupQueued(input, start, end, stride, vertexCount, vertexCount / 4 * 6);
+    }
+
+    public static int[] groupRawQuads(ByteBuffer input, int stride, int vertexCount) {
+        if (input.position() != 0) return null;
+        return groupQueuedQuads(input, 0, input.limit(), stride, vertexCount);
     }
 
     private static int[] group(ByteBuffer input, int start, int end, int stride, int positionOffset,

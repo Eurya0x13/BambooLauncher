@@ -44,8 +44,8 @@ final class ParticleQuadPatch {
     private static final List<String> FORMATS = List.of("RGB32_FLOAT", "RG32_FLOAT", "RGBA8_UNORM", "RG16_SINT");
 
     private record Input(byte[] bytes, ClassReader reader, ClassNode node) {
-        AtlasPatch.Replacement replacement() {
-            var writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+        AtlasPatch.Replacement replacement(int flags) {
+            var writer = new ClassWriter(reader, flags);
             node.accept(writer);
             return new AtlasPatch.Replacement(bytes, writer.toByteArray());
         }
@@ -74,17 +74,22 @@ final class ParticleQuadPatch {
         if (particles == null) particles = read(BATCHED_RENDER_STATE);
         boolean batched = particles != null;
         if (!batched) particles = read(OLD_OWNER);
+        boolean billboard = particles == null;
+        if (billboard) particles = read(BillboardParticlePatch.PARTICLE);
         if (particles == null || patches.containsKey(particles.node.name)) return false;
-        Quad quad = find(particles.node, batched);
-        if (quad == null && !batched && LegacyParticleQuadPatch.apply(names, particles.node)) {
-            var writer = new ClassWriter(particles.reader, ClassWriter.COMPUTE_FRAMES);
-            particles.node.accept(writer);
-            patches.put(particles.node.name, new AtlasPatch.Replacement(particles.bytes, writer.toByteArray()));
+        Quad quad = billboard ? null : find(particles.node, batched);
+        if (quad == null) {
+            if (batched) return false;
+            boolean patched = billboard ? BillboardParticlePatch.apply(names, particles.node)
+                    : LegacyParticleQuadPatch.apply(names, particles.node);
+            if (!patched) return false;
+            patches.put(particles.node.name, particles.replacement(ClassWriter.COMPUTE_FRAMES));
             return true;
         }
-        if (quad == null || !prepareBuffer(buffer.node)) return false;
+        if (!prepareBuffer(buffer.node)) return false;
         patch(buffer.node.name, quad, batched);
-        var replacements = Map.of(buffer.node.name, buffer.replacement(), particles.node.name, particles.replacement());
+        var replacements = Map.of(buffer.node.name, buffer.replacement(ClassWriter.COMPUTE_MAXS),
+                particles.node.name, particles.replacement(ClassWriter.COMPUTE_MAXS));
         patches.putAll(replacements);
         return true;
     }

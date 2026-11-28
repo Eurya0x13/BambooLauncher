@@ -1,6 +1,7 @@
 package dev.bamboo.terrain;
 
 import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.atlas.AtlasMods;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
@@ -57,36 +58,41 @@ public final class MinecraftAgent {
             } catch (IOException | RuntimeException error) {
                 System.err.println("Bamboo terrain: using original atlas uploads (" + error + ")");
             }
-            try {
-                if (CubeCornerPatch.apply(names, classes, patches)) {
-                    System.err.println("Bamboo terrain: entity cube corners prepared");
-                }
-            } catch (IOException | RuntimeException error) {
-                System.err.println("Bamboo terrain: using original entity vertices (" + error + ")");
-            }
-            try {
-                if (ParticleQuadPatch.apply(names, classes, patches)) {
-                    System.err.println("Bamboo terrain: particle quad optimization prepared");
-                }
-            } catch (IOException | RuntimeException error) {
-                System.err.println("Bamboo terrain: using original particle vertices (" + error + ")");
-            }
-            try {
-                if (TerrainFacingPatch.apply(names, classes, patches)) {
-                    System.err.println("Bamboo terrain: opaque face culling prepared");
-                }
-            } catch (IOException | RuntimeException error) {
-                System.err.println("Bamboo terrain: using original opaque mesh draws (" + error + ")");
-            }
+            prepareRendererOptimizations(names, classes, patches);
         }
         return patches;
     }
 
+    private static void prepareRendererOptimizations(AtlasMappings names, AtlasPatch.Classes classes,
+            Map<String, AtlasPatch.Replacement> patches) {
+        try {
+            if (CubeCornerPatch.apply(names, classes, patches)) {
+                System.err.println("Bamboo terrain: entity cube corners prepared");
+            }
+        } catch (IOException | RuntimeException error) {
+            System.err.println("Bamboo terrain: using original entity vertices (" + error + ")");
+        }
+        try {
+            if (ParticleQuadPatch.apply(names, classes, patches)) {
+                System.err.println("Bamboo terrain: particle quad optimization prepared");
+            }
+        } catch (IOException | RuntimeException error) {
+            System.err.println("Bamboo terrain: using original particle vertices (" + error + ")");
+        }
+        try {
+            if (TerrainFacingPatch.apply(names, classes, patches)) {
+                System.err.println("Bamboo terrain: opaque face culling prepared");
+            }
+        } catch (IOException | RuntimeException error) {
+            System.err.println("Bamboo terrain: using original opaque mesh draws (" + error + ")");
+        }
+    }
+
     // Mod loader entry points retain the original iterator anchors used by renderer mixins.
     static Map<String, byte[]> prepare(Path client, Path mappings, ClassLoader loader, boolean optimize,
-            boolean sectionTraversal) throws IOException {
+            boolean sectionTraversal) throws Exception {
+        if (optimize && loader != null && AtlasMods.shouldSkipOnClasspath(loader)) return new HashMap<>();
         try (ZipFile jar = new ZipFile(client.toFile())) {
-            var names = new AtlasMappings(mappings);
             AtlasPatch.Classes classes = name -> {
                 String resource = name + ".class";
                 ZipEntry entry = jar.getEntry(resource);
@@ -104,6 +110,17 @@ public final class MinecraftAgent {
                 }
                 return contents;
             };
+            if (optimize && mappings == null && loader != null) {
+                String sha1 = System.getProperty("bamboo.android.clientSha1",
+                        System.getProperty("bamboo.minecraft.clientSha1"));
+                AtlasMappings bundled = AtlasMappings.bundledLegacyRenderer(sha1);
+                if (bundled != null && AtlasAgent.matchesClientSha1(client, sha1)) {
+                    var patches = new HashMap<String, AtlasPatch.Replacement>();
+                    prepareRendererOptimizations(bundled, classes, patches);
+                    return patchedBytes(patches);
+                }
+            }
+            var names = new AtlasMappings(mappings);
             var patches = prepareVisuals(names, classes, optimize);
             if (optimize && sectionTraversal) {
                 try {
@@ -114,9 +131,13 @@ public final class MinecraftAgent {
                     System.err.println("Bamboo terrain: using original section traversal (" + error + ")");
                 }
             }
-            Map<String, byte[]> replacements = new HashMap<>();
-            patches.forEach((name, patch) -> replacements.put(name, patch.patched()));
-            return replacements;
+            return patchedBytes(patches);
         }
+    }
+
+    private static Map<String, byte[]> patchedBytes(Map<String, AtlasPatch.Replacement> patches) {
+        Map<String, byte[]> replacements = new HashMap<>();
+        patches.forEach((name, patch) -> replacements.put(name, patch.patched()));
+        return replacements;
     }
 }
