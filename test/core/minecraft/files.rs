@@ -1,0 +1,188 @@
+use super::*;
+
+#[test]
+fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("client.jar");
+    let spec = FileSpec::new(
+        "client.jar".into(),
+        "client.jar".into(),
+        String::new(),
+        format!("{:x}", Sha1::digest(b"verified")),
+        Some(8),
+    );
+    let control = Control::default();
+    fs::write(&path, b"tampered")?;
+    assert_eq!(spec.cached(&path, &control)?, None);
+    assert!(spec.fetch(&agent(), root.path(), &control, None).is_err());
+    assert_eq!(fs::read(&path)?, b"tampered");
+
+    fs::write(&path, b"verified")?;
+    spec.fetch(&agent(), root.path(), &control, None)?;
+    Ok(())
+}
+
+#[test]
+fn modpack_reuse_preserves_the_manifest_checksums() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let source = root.path().join("instances/instance-source");
+    fs::create_dir_all(source.join("game/mods"))?;
+    fs::write(source.join("instance.json"), b"{}")?;
+    let candidate = source.join("game/mods/source.jar");
+    let bytes = b"verified";
+    fs::write(&candidate, bytes)?;
+    let control = Control::default();
+    let staged = tempfile::tempdir()?;
+    let target = staged.path().join("mods/target.jar");
+    let mut spec = FileSpec::pack(
+        "mods/target.jar".into(),
+        "target.jar".into(),
+        vec!["https://cdn.modrinth.com/data/file".into()],
+        format!("{:x}", Sha1::digest(bytes)),
+        "0".repeat(128),
+        bytes.len() as u64,
+    )?;
+    // Keep this fixture offline even if a regression attempts to use a download.
+    let DownloadSource::Pack { urls, .. } = &mut spec.source else {
+        unreachable!()
+    };
+    urls.clear();
+    LocalModFiles::attach(root.path(), None, [&mut spec], &control)?;
+    assert!(spec.fetch(&agent(), staged.path(), &control, None).is_err());
+    assert!(!target.exists());
+
+    let DownloadSource::Pack { sha512, .. } = &mut spec.source else {
+        unreachable!()
+    };
+    *sha512 = format!("{:x}", Sha512::digest(bytes));
+    spec.fetch(&agent(), staged.path(), &control, None)?;
+    assert_eq!(fs::read(target)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
+    use std::cell::Cell;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let root = tempfile::tempdir()?;
+    let target = root.path().join("client.jar");
+    let other = root.path().join("untouched.jar");
+    fs::write(&other, b"healthy")?;
+    for (payload, verified) in [(b"verified", true), (b"bad hash", false)] {
+        fs::write(&target, b"tampered")?;
+        let server = TcpListener::bind(("127.0.0.1", 0))?;
+        let origin = Url::parse(&format!("http://{}/", server.local_addr()?))?;
+        let spec = FileSpec::curseforge(
+            "client.jar".into(),
+            "client.jar".into(),
+            origin.join("file")?.to_string(),
+            format!("{:x}", Sha1::digest(b"verified")),
+            8,
+            CurseForgeAccess::Preview(origin),
+        )?;
+        server.set_nonblocking(true)?;
+        let worker = std::thread::spawn(move || -> std::io::Result<()> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match server.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+                        let mut request = BufReader::new(&mut stream);
+                        let mut line = String::new();
+                        loop {
+                            line.clear();
+                            if request.read_line(&mut line)? == 0 || line == "\r\n" {
+                                break;
+                            }
+                        }
+                        stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n",
+                        )?;
+                        return stream.write_all(payload);
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        });
+        let before_replace = Cell::new(false);
+        let result = spec.repair(
+            &preview_agent(),
+            root.path(),
+            &Control::default(),
+            &|event| {
+                if matches!(event, TransferEvent::Verifying) {
+                    before_replace.set(fs::read(&target).is_ok_and(|bytes| bytes == b"tampered"));
+                }
+            },
+        );
+        worker.join().expect("local download fixture panicked")?;
+        assert!(before_replace.get());
+        assert_eq!(result.is_ok(), verified, "{result:?}");
+        assert_eq!(
+            fs::read(&target)?,
+            if verified { b"verified" } else { b"tampered" }
+        );
+        assert_eq!(fs::read(&other)?, b"healthy");
+    }
+    Ok(())
+}
+
+#[test]
+fn modpack_checks_both_hashes_and_limits_redirect_hosts() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("file");
+    let bytes = b"verified";
+    fs::write(&path, bytes)?;
+    let mut spec = FileSpec::pack(
+        "file".into(),
+        "file".into(),
+        vec!["https://cdn.modrinth.com/data/file".into()],
+        format!("{:x}", Sha1::digest(bytes)),
+        format!("{:x}", Sha512::digest(bytes)),
+        bytes.len() as u64,
+    )?;
+    let control = Control::default();
+    assert_eq!(spec.cached(&path, &control)?, Some(bytes.len() as u64));
+    if let DownloadSource::Pack { sha512, .. } = &mut spec.source {
+        *sha512 = "0".repeat(128);
+    }
+    assert_eq!(spec.cached(&path, &control)?, None);
+
+    let release_asset = Url::parse("https://release-assets.githubusercontent.com/test")?;
+    assert!(!pack_host(&release_asset, false));
+    assert!(pack_host(&release_asset, true));
+    assert!(!pack_host(
+        &Url::parse("https://cdn.modrinth.com@example.com/test")?,
+        true
+    ));
+    assert!(!pack_host(
+        &Url::parse("https://cdn.modrinth.com:8080/test")?,
+        true
+    ));
+    Ok(())
+}
+
+#[test]
+fn curseforge_authorizes_only_expected_download_origins() -> Result<()> {
+    let official = CurseForgeAccess::Official(HeaderValue::from_static("test"));
+    let preview = CurseForgeAccess::Preview(Url::parse("http://127.0.0.1:8913/v1/")?);
+    let cdn = Url::parse("https://edge.forgecdn.net/files/1/2/test.zip")?;
+    let local = Url::parse("http://127.0.0.1:8913/blobs/1")?;
+    assert!(official.allows_download(&cdn));
+    assert!(official.key().is_some());
+    assert!(!official.allows_download(&local));
+    assert!(!official.allows_download(&Url::parse("https://edge.forgecdn.net.example.com/")?));
+    assert!(preview.allows_download(&local));
+    assert!(preview.key().is_none());
+    assert!(!preview.allows_download(&cdn));
+    assert!(!preview.allows_download(&Url::parse("http://127.0.0.1:8914/blobs/1")?));
+    Ok(())
+}
