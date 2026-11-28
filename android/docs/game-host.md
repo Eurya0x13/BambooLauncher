@@ -13,11 +13,12 @@
 
 ## 原生库装载
 
-- LWJGL 按游戏所选版本匹配 ARM64 原生库。APK 内的库名包含版本，例如
-  `libbamboo_lwjgl_3_3_3_core.so`。宿主在每次启动的私有目录中将该版本的库
-  映射为 JVM 所需的原始名称。Minecraft 26.3 随默认构建使用 LWJGL 3.4.3 和
-  Bamboo 的 SDL3 视频后端。SDL3 与 GLFW 共用 Bamboo 的 Android 窗口、触控和
-  EGL 宿主。[原生库清单](../../scripts/android/prepare-lwjgl-natives.py)
+- Android 上，使用 LWJGL 3.1.6、3.2.x 或 3.3.1–3.3.2 的 GLFW 客户端共用
+  3.3.3 的 Java 绑定和 ARM64 原生库。启动器安装时下载并校验对应的 Java JAR，
+  宿主在启动目录中把 APK 的原生库映射为 JVM 需要的名称。
+  3.4.1 和 3.4.3 各有自己的核心库，两者共用 FreeType。Minecraft 26.3 使用
+  3.4.3 和 Bamboo 的 SDL3 视频后端。SDL3 与 GLFW 共用 Android 窗口、触控和 EGL 宿主。
+  [原生库清单](../../scripts/android/prepare-lwjgl-natives.py)
 - MobileGL 在 DirectGLES 后端通过 EGL 向 `ANativeWindow` 提交画面。
   来源、校验值和补丁由[第三方构建输入](../third_party/README.md)与
   [宿主构建脚本](../../scripts/android/build-probe.sh)维护。

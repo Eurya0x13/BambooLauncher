@@ -19,25 +19,30 @@ PROFILES = {
         "lwjgl_opengl": "vendored",
         "lwjgl_stb": "vendored",
         "lwjgl_tinyfd": "shared",
-        "freetype": "shared",
+        "freetype": "built-shared",
+        "jemalloc": "built-shared",
     },
     "3.4.1": {
         "lwjgl": "amethyst",
         "lwjgl_opengl": "amethyst",
-        "freetype": "shared",
+        "freetype": "built-shared",
         "lwjgl_stb": "shared",
         "lwjgl_tinyfd": "shared",
         "lwjgl_spng": "amethyst",
+        "jemalloc": "built-shared",
+        "shaderc": "built-shared",
+        "spirv-cross": "built-shared",
+        "lwjgl_vma": "amethyst",
     },
     "3.4.3": {
         "lwjgl": "built",
         "lwjgl_opengl": "built",
         "lwjgl_stb": "shared",
         "lwjgl_tinyfd": "shared",
-        "freetype": "built",
-        "jemalloc": "built",
-        "shaderc": "built",
-        "spirv-cross": "built",
+        "freetype": "built-shared",
+        "jemalloc": "built-shared",
+        "shaderc": "built-shared",
+        "spirv-cross": "built-shared",
         "lwjgl_vma": "built",
     },
 }
@@ -51,7 +56,7 @@ def identifier(release):
 
 def packaged_name(release, module, source):
     component = "core" if module == "lwjgl" else module.removeprefix("lwjgl_").replace("-", "_")
-    prefix = "libbamboo_lwjgl" if source == "shared" else f"libbamboo_lwjgl_{identifier(release)}"
+    prefix = "libbamboo_lwjgl" if source in ("shared", "built-shared") else f"libbamboo_lwjgl_{identifier(release)}"
     return f"{prefix}_{component}.so"
 
 
@@ -59,7 +64,9 @@ def stage(args):
     if args.variant == "launcher":
         profiles = dict(PROFILES)
     elif args.variant == "vanilla":
-        profiles = {"3.3.3": PROFILES["3.3.3"]}
+        # The standalone probe only builds with the prepackaged libraries.
+        modules = {name: source for name, source in PROFILES["3.3.3"].items() if source != "built-shared"}
+        profiles = {"3.3.3": {**modules, "freetype": "shared"}}
     else:
         profiles = {"3.4.1": {"lwjgl": PROFILES["3.4.1"]["lwjgl"]}}
 
@@ -79,8 +86,8 @@ def stage(args):
                     continue
                 if source == "vendored":
                     shutil.copyfile(args.vendored / original, target)
-                elif source == "built":
-                    shutil.copyfile(args.lwjgl_343 / original, target)
+                elif source in ("built", "built-shared"):
+                    shutil.copyfile(args.built / original, target)
                 else:
                     native_release = SHARED_MODULES[module] if source == "shared" else release
                     extract(f"assets/components/lwjgl-{native_release}-natives/{ABI}/{original}", target)
@@ -117,10 +124,10 @@ def main():
     parser.add_argument("vendored", type=Path)
     parser.add_argument("native", type=Path)
     parser.add_argument("header", type=Path)
-    parser.add_argument("--lwjgl-343", type=Path)
+    parser.add_argument("--built", type=Path)
     args = parser.parse_args()
-    if args.variant == "launcher" and args.lwjgl_343 is None:
-        parser.error("the launcher requires --lwjgl-343")
+    if args.variant == "launcher" and args.built is None:
+        parser.error("the launcher requires --built")
     try:
         stage(args)
     except (OSError, ValueError, zipfile.BadZipFile) as error:

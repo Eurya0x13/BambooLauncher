@@ -1302,18 +1302,33 @@ fn android_dependencies<'a>(
 }
 
 #[cfg(target_os = "android")]
-pub(super) fn check_android_profile(base: &Profile, loader: Option<(&[u8], Loader)>) -> Result<()> {
+pub(super) fn check_android_profile(
+    base: &Profile,
+    loader: Option<(&[u8], Loader)>,
+) -> Result<Vec<files::FileSpec>> {
     let loader = loader
         .map(|(bytes, loader)| serde_json::from_slice::<Layer>(bytes).map(|layer| (layer, loader)))
         .transpose()?;
-    android_dependencies(
+    let (libraries, _) = android_dependencies(
         &base.id,
         &base.libraries,
         loader.as_ref().map(|(layer, loader)| (layer, *loader)),
         &Platform::current()?,
         &os_version(),
     )?;
-    Ok(())
+    libraries
+        .iter()
+        .filter_map(|entry| lwjgl::compatibility_jar(&entry.library.name))
+        .map(|artifact| {
+            let path = library_path(artifact.path.as_deref().context("依赖库缺少文件路径")?)?;
+            let name = path.file_name().context("依赖库缺少文件名")?;
+            Ok(files::FileSpec::artifact(
+                Path::new("libraries").join(&path),
+                name.to_string_lossy().into_owned(),
+                artifact.clone(),
+            ))
+        })
+        .collect()
 }
 
 fn classpath(

@@ -209,7 +209,7 @@ int bamboo_launch(ANativeActivity *activity) {
     }
 
     char window_library[PATH_MAX + 40], opengl[PATH_MAX + 55], openal[PATH_MAX + 50];
-    char natives[PATH_MAX + 35], jna[PATH_MAX + 35];
+    char natives[PATH_MAX + 35], jna[PATH_MAX + 35], freetype[PATH_MAX + 50];
     // Both LWJGL window bindings resolve the C API in this host library.
     snprintf(window_library, sizeof(window_library), "-Dorg.lwjgl.%s.libname=%s",
              lwjgl->sdl ? "sdl" : "glfw", info.dli_fname);
@@ -217,6 +217,9 @@ int bamboo_launch(ANativeActivity *activity) {
     snprintf(openal, sizeof(openal), "-Dorg.lwjgl.openal.libname=%s/libopenal.so", libraries);
     snprintf(natives, sizeof(natives), "-Dorg.lwjgl.librarypath=%s", fields[LWJGL_NATIVES]);
     snprintf(jna, sizeof(jna), "-Djna.boot.library.path=%s", libraries);
+    // Point LWJGL at the APK's FreeType explicitly. The JRE may carry an older copy.
+    snprintf(freetype, sizeof(freetype), "-Dorg.lwjgl.freetype.libname=%s/libfreetype.so",
+             fields[LWJGL_NATIVES]);
     if (lwjgl->sdl && !bamboo_sdl_prepare()) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to initialize the Bamboo SDL video driver");
         goto finish;
@@ -254,14 +257,16 @@ int bamboo_launch(ANativeActivity *activity) {
         window_library, opengl, openal, natives, jna, cpu_option, manufacturer_option,
         renderer_option, vendor_option, version_option, logical_cpus_option,
         legacy ? "-Dbamboo.android.legacyMobileGL=true" : "-Dbamboo.android.legacyMobileGL=false",
+        freetype, "-Dorg.lwjgl.vulkan.libname=libvulkan.so",
     };
+    size_t host_count = legacy ? ARRAY_LENGTH(host) - 2 : ARRAY_LENGTH(host);
     const char *options[BAMBOO_MAX_JAVA_ARGS];
-    if (java_count > ARRAY_LENGTH(options) - ARRAY_LENGTH(host)) {
+    if (java_count > ARRAY_LENGTH(options) - host_count) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Too many JVM arguments");
         goto finish;
     }
     memcpy(options, fields + FIRST_ARG, java_count * sizeof(options[0]));
-    memcpy(options + java_count, host, sizeof(host));
+    memcpy(options + java_count, host, host_count * sizeof(host[0]));
     const char *const *game_args = fields + FIRST_ARG + java_count;
     size_t game_count = count - FIRST_ARG - java_count;
     const char *legacy_args[BAMBOO_MAX_GAME_ARGS];
@@ -301,7 +306,7 @@ int bamboo_launch(ANativeActivity *activity) {
 #endif
     bamboo_startup_enter_jvm();
     result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY], fields[LOG],
-                             fields[MAIN], options, java_count + ARRAY_LENGTH(host),
+                             fields[MAIN], options, java_count + host_count,
                              game_args, game_count, bamboo_startup_register, true, exit_status_fd);
 
 finish:

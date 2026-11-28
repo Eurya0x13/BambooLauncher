@@ -703,7 +703,7 @@ fn install(
         })
         .transpose()?;
     #[cfg(target_os = "android")]
-    launch::check_android_profile(
+    let compatibility_libraries = launch::check_android_profile(
         &profile,
         loader_plan
             .as_ref()
@@ -731,6 +731,11 @@ fn install(
         profile.downloads.client,
     );
     let libraries = libraries(profile.libraries, profile.logging, &platform)?;
+    #[cfg(target_os = "android")]
+    let libraries: Vec<_> = libraries
+        .into_iter()
+        .chain(compatibility_libraries)
+        .collect();
     let assets = asset_files(assets)?;
     let mappings = loader_plan
         .as_ref()

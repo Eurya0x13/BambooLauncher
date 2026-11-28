@@ -31,6 +31,120 @@ fn layer(version: &str, libraries: Vec<Value>) -> Layer {
 }
 
 #[test]
+fn older_glfw_bindings_share_the_packaged_333_java_and_native_suite() -> Result<()> {
+    let platform = Platform::android_arm64();
+    for (game, revision) in [
+        ("1.13", "3.1.6"),
+        ("1.14", "3.2.0"),
+        ("1.14.4", "3.2.1"),
+        ("1.18.2", "3.2.2"),
+        ("1.18.2", "3.2.3"),
+        ("1.20.1", "3.3.1"),
+        ("1.20.4", "3.3.2"),
+    ] {
+        let modules = [
+            "lwjgl",
+            "lwjgl-glfw",
+            "lwjgl-opengl",
+            "lwjgl-stb",
+            "lwjgl-openal",
+        ];
+        let mut mac = library("org.lwjgl", "lwjgl", "3.2.1");
+        mac["rules"] = json!([{"action": "allow", "os": {"name": "osx"}}]);
+        let mut dependencies = vec![mac];
+        dependencies.extend(modules.map(|name| library("org.lwjgl", name, revision)));
+        dependencies.push(library("com.example", "other", "1.0"));
+        let mut profile = layer(game, dependencies);
+        let (libraries, bindings) =
+            android_dependencies(&profile.id, &profile.libraries, None, &platform, "15")?;
+        assert_eq!(bindings.version(), "3.3.3");
+        assert_eq!(libraries.len(), 6);
+        for (entry, name) in libraries.iter().zip(modules) {
+            let pinned = compatibility_jar(&entry.library.name).unwrap();
+            assert!(std::ptr::eq(entry.regular.unwrap(), pinned));
+            assert_eq!(
+                pinned.path.as_deref(),
+                Some(format!("org/lwjgl/{name}/3.3.3/{name}-3.3.3.jar").as_str())
+            );
+            assert!(entry.native.is_none());
+        }
+        assert_eq!(
+            libraries[5].regular.unwrap().path.as_deref(),
+            Some("com/example/other/1.0/other-1.0.jar")
+        );
+
+        profile.libraries[2].name = format!("org.lwjgl:lwjgl-sdl:{revision}");
+        assert!(
+            android_dependencies(&profile.id, &profile.libraries, None, &platform, "15").is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn glfw_profile_preserves_mojang_freetype_and_the_unsafe_core_binding() -> Result<()> {
+    let platform = Platform::android_arm64();
+    for (version, unsafe_core) in [
+        ("26.1", false),
+        ("26.1.1", false),
+        ("26.1.2", false),
+        ("26.2", true),
+    ] {
+        let mut modules = [
+            "lwjgl",
+            "lwjgl-glfw",
+            "lwjgl-opengl",
+            "lwjgl-openal",
+            "lwjgl-jemalloc",
+            "lwjgl-stb",
+            "lwjgl-tinyfd",
+        ]
+        .map(|name| library("org.lwjgl", name, "3.4.1"))
+        .to_vec();
+        modules.push(library(
+            "org.lwjgl",
+            "lwjgl-freetype",
+            "3.4.1-mojang-2.15.0.3",
+        ));
+        if unsafe_core {
+            modules[0]["name"] = json!("org.lwjgl:lwjgl:3.4.1:unsafe");
+            modules[0]["downloads"]["artifact"]["path"] =
+                json!("org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1-unsafe.jar");
+            modules.extend(
+                ["lwjgl-shaderc", "lwjgl-spvc", "lwjgl-vma", "lwjgl-vulkan"]
+                    .map(|name| library("org.lwjgl", name, "3.4.1")),
+            );
+        }
+        let mut game = layer(version, modules);
+        let (libraries, bindings) =
+            android_dependencies(&game.id, &game.libraries, None, &platform, "15")?;
+        assert_eq!(bindings, Lwjgl::V341);
+        assert_eq!(libraries.len(), game.libraries.len());
+        assert!(libraries.iter().any(|entry| {
+            entry.regular.is_some_and(|artifact| {
+                artifact
+                    .path
+                    .as_deref()
+                    .is_some_and(|path| path.ends_with("lwjgl-freetype-3.4.1-mojang-2.15.0.3.jar"))
+            })
+        }));
+        if unsafe_core {
+            assert!(libraries.iter().any(|entry| {
+                entry.regular.is_some_and(|artifact| {
+                    artifact
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| path.ends_with("lwjgl-3.4.1-unsafe.jar"))
+                })
+            }));
+        }
+        game.libraries[7].name = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0".into();
+        assert!(android_dependencies(&game.id, &game.libraries, None, &platform, "15").is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn sdl_profile_accepts_the_mojang_freetype_binding() -> Result<()> {
     let mut modules = [
         "lwjgl",
@@ -94,8 +208,19 @@ fn legacy_layer(version: &str, lwjgl: &str) -> Layer {
 #[test]
 fn old_clients_use_the_packaged_binding_and_keep_their_original_utility_jar() -> Result<()> {
     let platform = Platform::android_arm64();
-    for version in ["1.7.10", "1.8", "1.8.1"] {
-        let game = legacy_layer(version, LEGACY_291);
+    for (version, revision) in [
+        ("1.6.1", "2.9.0"),
+        ("1.6.2", "2.9.0"),
+        ("1.6.4", "2.9.0"),
+        ("1.7.2", "2.9.0"),
+        ("1.7.4", "2.9.1-nightly-20131120"),
+        ("1.7.5", "2.9.1"),
+        ("1.7.9", "2.9.1"),
+        ("1.7.10", "2.9.1"),
+        ("1.8", "2.9.1"),
+        ("1.8.1", "2.9.1"),
+    ] {
+        let game = legacy_layer(version, revision);
         let (libraries, bindings) =
             android_dependencies(&game.id, &game.libraries, None, &platform, "13")?;
         assert_eq!((bindings, bindings.version()), (Lwjgl::Legacy, "legacy"));
@@ -103,18 +228,24 @@ fn old_clients_use_the_packaged_binding_and_keep_their_original_utility_jar() ->
             libraries
                 .into_iter()
                 .map(|entry| (
-                    entry.library.name.as_str(),
-                    entry.regular.and_then(|file| file.path.as_deref()),
+                    entry.library.name.clone(),
+                    entry.regular.and_then(|file| file.path.clone()),
                     entry.native.is_some()
                 ))
                 .collect::<Vec<_>>(),
             [
                 (
-                    "org.lwjgl.lwjgl:lwjgl_util:2.9.1",
-                    Some("org/lwjgl/lwjgl/lwjgl_util/2.9.1/lwjgl_util-2.9.1.jar"),
+                    format!("org.lwjgl.lwjgl:lwjgl_util:{revision}"),
+                    Some(format!(
+                        "org/lwjgl/lwjgl/lwjgl_util/{revision}/lwjgl_util-{revision}.jar"
+                    )),
                     false,
                 ),
-                ("org.lwjgl.lwjgl:lwjgl-platform:2.9.1", None, false),
+                (
+                    format!("org.lwjgl.lwjgl:lwjgl-platform:{revision}"),
+                    None,
+                    false
+                ),
             ]
         );
     }

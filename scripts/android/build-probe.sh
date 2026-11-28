@@ -183,7 +183,7 @@ bindings=()
 if [[ "$variant" == launcher ]]; then
     lwjgl_343="$output/lwjgl3-343"
     bash "$script_dir/lwjgl3/build-native.sh" "$lwjgl_343" "$ndk" "$lwjgl_343/native"
-    bindings=(--lwjgl-343 "$lwjgl_343/native")
+    bindings=(--built "$lwjgl_343/native")
     cp -r -- "$lwjgl_343/native/lwjgl3-notices" "$native/"
 fi
 if [[ "$native_probe" == 0 ]]; then
