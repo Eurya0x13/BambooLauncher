@@ -1,0 +1,305 @@
+use std::path::PathBuf;
+
+use anyhow::{Context as _, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use super::Loader;
+
+pub const GAME_USE_LOCK: &str = ".game-use.lock";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameDownloadSource {
+    #[default]
+    Official,
+    Bmclapi,
+    Auto,
+}
+
+impl GameDownloadSource {
+    pub const OPTIONS: [(Self, &'static str); 3] = [
+        (Self::Auto, "自动选择"),
+        (Self::Official, "官方源"),
+        (Self::Bmclapi, "BMCLAPI 镜像"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Isolation {
+    All,
+    #[default]
+    Modded,
+    None,
+}
+
+impl Isolation {
+    pub const OPTIONS: [(Self, &'static str); 3] = [
+        (Self::All, "隔离所有实例"),
+        (Self::Modded, "隔离所有模组实例"),
+        (Self::None, "不隔离实例"),
+    ];
+
+    pub fn location(self, loader: Loader) -> GameLocation {
+        match self {
+            Self::All => GameLocation::Isolated,
+            Self::Modded if loader != Loader::Vanilla => GameLocation::Isolated,
+            Self::Modded | Self::None => GameLocation::Shared,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameLocation {
+    #[default]
+    Isolated,
+    Shared,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMode {
+    #[default]
+    FollowGame,
+    Borderless,
+    Exclusive,
+}
+
+impl WindowMode {
+    pub const OPTIONS: [(Self, &'static str); 3] = [
+        (Self::FollowGame, "跟随游戏"),
+        (Self::Borderless, "全屏窗口"),
+        (Self::Exclusive, "全屏独占"),
+    ];
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JavaChoice {
+    #[default]
+    Auto,
+    Major(u8),
+    Runtime(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryMode {
+    #[default]
+    Auto,
+    Manual,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MemorySetting {
+    pub mode: MemoryMode,
+    pub limit_mib: u32,
+}
+
+impl Default for MemorySetting {
+    fn default() -> Self {
+        Self {
+            mode: MemoryMode::Auto,
+            limit_mib: 4096,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    BelowNormal,
+    #[default]
+    Normal,
+    AboveNormal,
+}
+
+impl Priority {
+    pub const OPTIONS: [(Self, &'static str); 3] = [
+        (Self::BelowNormal, "低于正常"),
+        (Self::Normal, "正常"),
+        (Self::AboveNormal, "高于正常"),
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphicsApi {
+    #[default]
+    OpenGl,
+    #[serde(rename = "native_vulkan")]
+    Vulkan,
+    #[serde(rename = "vulkan")]
+    LegacyZink,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenGlRenderer {
+    #[default]
+    System,
+    LlvmPipe,
+    Zink,
+    MobileGl,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VulkanDriver {
+    #[default]
+    System,
+    Manifest(PathBuf),
+    AndroidSystem,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct GameOptions {
+    pub java: JavaChoice,
+    pub memory: MemorySetting,
+    pub priority: Priority,
+    pub api: GraphicsApi,
+    pub opengl: OpenGlRenderer,
+    pub vulkan: VulkanDriver,
+    pub jvm_args: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct InstanceOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java: Option<JavaChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemorySetting>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<GraphicsApi>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opengl: Option<OpenGlRenderer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vulkan: Option<VulkanDriver>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jvm_args: Option<String>,
+}
+
+impl InstanceOptions {
+    pub fn resolve(&self, global: &GameOptions) -> GameOptions {
+        GameOptions {
+            java: self.java.clone().unwrap_or_else(|| global.java.clone()),
+            memory: self.memory.unwrap_or(global.memory),
+            priority: self.priority.unwrap_or(global.priority),
+            api: self.api.unwrap_or(global.api),
+            opengl: self.opengl.unwrap_or(global.opengl),
+            vulkan: self.vulkan.clone().unwrap_or_else(|| global.vulkan.clone()),
+            jvm_args: self
+                .jvm_args
+                .clone()
+                .unwrap_or_else(|| global.jvm_args.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct GlobalSettings {
+    pub language: crate::i18n::LanguagePreference,
+    pub sync_game_language: bool,
+    pub isolation: Isolation,
+    pub check_integrity: bool,
+    pub download_source: GameDownloadSource,
+    pub window_mode: WindowMode,
+    pub game: GameOptions,
+}
+
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        Self {
+            language: crate::i18n::LanguagePreference::Auto,
+            sync_game_language: true,
+            isolation: Isolation::Modded,
+            check_integrity: true,
+            download_source: GameDownloadSource::Official,
+            window_mode: WindowMode::FollowGame,
+            game: GameOptions::default(),
+        }
+    }
+}
+
+pub fn jvm_arguments(raw: &str) -> Result<Vec<String>> {
+    let args = shlex::split(raw).context(tr!("JVM 参数中的引号未闭合"))?;
+    ensure!(
+        args.iter().all(|arg| !arg.contains('\0')),
+        tr!("JVM 参数包含无效字符")
+    );
+    Ok(args)
+}
+
+#[derive(Clone, Copy)]
+pub struct MemoryInfo {
+    pub total_mib: u32,
+    pub available_mib: u32,
+}
+
+impl MemoryInfo {
+    #[cfg(not(target_os = "android"))]
+    pub fn read() -> Option<Self> {
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
+        let mib = |value: u64| (value / (1024 * 1024)).min(u64::from(u32::MAX)) as u32;
+        let total_mib = mib(system.total_memory());
+        (total_mib != 0).then(|| Self {
+            total_mib,
+            available_mib: mib(system.available_memory()).min(total_mib),
+        })
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn read() -> Option<Self> {
+        let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let get = |field: &str| -> Option<u32> {
+            Some(
+                info.lines()
+                    .find_map(|line| line.strip_prefix(field))?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u32>()
+                    .ok()?
+                    / 1024,
+            )
+        };
+        let total_mib = get("MemTotal:")?;
+        (total_mib != 0).then(|| Self {
+            total_mib,
+            available_mib: get("MemAvailable:").unwrap_or(total_mib).min(total_mib),
+        })
+    }
+
+    pub fn minimum(self) -> u32 {
+        self.total_mib.min(1024)
+    }
+
+    pub(crate) fn allocation(info: Option<Self>, setting: MemorySetting, modded: bool) -> u32 {
+        if setting.mode == MemoryMode::Manual {
+            return info.map_or(setting.limit_mib.max(1), |info| {
+                setting.limit_mib.clamp(info.minimum(), info.total_mib)
+            });
+        }
+        let Some(info) = info else {
+            return if modded { 4096 } else { 2048 };
+        };
+        let planned = if modded {
+            (info.total_mib / 3).clamp(3072, 8192)
+        } else {
+            (info.total_mib / 4).clamp(1536, 4096)
+        };
+        planned
+            .min(info.available_mib.saturating_sub(512))
+            .clamp(info.minimum(), info.total_mib)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/settings.rs"]
+mod tests;

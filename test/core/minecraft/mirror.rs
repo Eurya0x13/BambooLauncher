@@ -1,0 +1,153 @@
+use super::*;
+use crate::minecraft::settings::{GameDownloadSource, GlobalSettings};
+
+#[test]
+fn maps_supported_game_and_loader_origins() {
+    for (official, path) in [
+        (
+            "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+            "/mc/game/version_manifest_v2.json",
+        ),
+        (
+            "https://piston-data.mojang.com/v1/objects/abc/client.jar",
+            "/v1/objects/abc/client.jar",
+        ),
+        (
+            "https://launcher.mojang.com/v1/objects/abc/client.jar",
+            "/v1/objects/abc/client.jar",
+        ),
+        (
+            "https://launchermeta.mojang.com/v1/packages/abc/1.12.2.json",
+            "/v1/packages/abc/1.12.2.json",
+        ),
+        (
+            "https://resources.download.minecraft.net/ab/abc",
+            "/assets/ab/abc",
+        ),
+        (
+            "https://libraries.minecraft.net/org/example/lib.jar",
+            "/maven/org/example/lib.jar",
+        ),
+        (
+            "https://meta.fabricmc.net/v2/versions/loader/1.21.4",
+            "/fabric-meta/v2/versions/loader/1.21.4",
+        ),
+        (
+            "https://maven.fabricmc.net/net/fabricmc/lib.jar",
+            "/maven/net/fabricmc/lib.jar",
+        ),
+        (
+            "https://maven.minecraftforge.net/net/minecraftforge/lib.jar",
+            "/maven/net/minecraftforge/lib.jar",
+        ),
+        (
+            "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
+            "/maven/net/neoforged/neoforge/maven-metadata.xml",
+        ),
+    ] {
+        let (mirrored, _) = mirror_url(official).unwrap();
+        assert_eq!(mirrored.as_str(), format!("{BMCLAPI}{path}"));
+    }
+}
+
+#[test]
+fn leaves_other_providers_and_untrusted_urls_outside_the_mirror() {
+    for url in [
+        "https://cdn.modrinth.com/data/download.jar",
+        "https://edge.forgecdn.net/files/download.jar",
+        "https://meta.quiltmc.org/v3/versions/loader/1.21.4",
+        "https://maven.neoforged.net/releases/other/group/artifact.jar",
+        "https://piston-meta.mojang.com.example.com/version.json",
+        "https://someone@piston-meta.mojang.com/version.json",
+        "http://piston-meta.mojang.com/version.json",
+    ] {
+        assert!(mirror_url(url).is_none(), "{url}");
+    }
+    for url in [
+        "http://mirror.example.org/file",
+        "https://someone@mirror.example.org/file",
+        "https://127.0.0.1/file",
+        "https://mirror.localhost/file",
+        "https://mirror.local/file",
+    ] {
+        assert!(!secure_node(&Url::parse(url).unwrap()), "{url}");
+    }
+    assert!(secure_node(
+        &Url::parse("https://node.example.org:443/file").unwrap()
+    ));
+}
+
+#[test]
+fn invalid_mirror_payload_falls_back_and_keeps_both_failures() -> Result<()> {
+    assert_eq!(
+        fallback(Ok(42), Source::Bmclapi, || panic!(
+            "official source was called"
+        ))?,
+        42
+    );
+    assert_eq!(
+        fallback(
+            Err(anyhow::anyhow!("invalid checksum")),
+            Source::Bmclapi,
+            || Ok(73)
+        )?,
+        73
+    );
+    let error = fallback::<()>(
+        Err(anyhow::anyhow!("invalid checksum")),
+        Source::Bmclapi,
+        || anyhow::bail!("official timed out"),
+    )
+    .unwrap_err();
+    let report = format!("{error:#}");
+    assert!(report.contains("invalid checksum"));
+    assert!(report.contains("official timed out"));
+    Ok(())
+}
+
+#[test]
+fn automatic_selection_uses_recent_transfers_and_resamples_the_slower_source() {
+    let now = Instant::now();
+    let mut route = RouteTimings::default();
+    assert_eq!(route.preferred(now), Source::Official);
+    assert_eq!(route.preferred(now), Source::Bmclapi);
+    route.record(Source::Official, now, Some(0.8));
+    route.record(Source::Bmclapi, now, Some(0.2));
+    for _ in 2..RESAMPLE_EVERY - 1 {
+        assert_eq!(route.preferred(now), Source::Bmclapi);
+    }
+    assert_eq!(route.preferred(now), Source::Official);
+    assert_eq!(route.preferred(now), Source::Bmclapi);
+    assert_eq!(route.preferred(now + SAMPLE_LIFETIME), Source::Bmclapi);
+    assert_eq!(route.preferred(now + SAMPLE_LIFETIME), Source::Official);
+}
+
+#[test]
+fn automatic_selection_fails_over_and_reconsiders_a_recovered_source() {
+    let now = Instant::now();
+    let mut route = RouteTimings::default();
+    route.record(Source::Official, now, Some(0.1));
+    route.record(Source::Bmclapi, now, Some(0.5));
+    route.record(Source::Official, now, None);
+    assert_eq!(route.preferred(now), Source::Bmclapi);
+    assert_eq!(route.preferred(now + FAILURE_COOLDOWN), Source::Official);
+    let result = fallback(
+        Err(anyhow::anyhow!("official timed out")),
+        Source::Official,
+        || Ok(73),
+    );
+    assert_eq!(result.unwrap(), 73);
+}
+
+#[test]
+fn download_source_is_persisted_and_defaults_for_existing_settings() -> Result<()> {
+    let old: GlobalSettings = serde_json::from_str("{}")?;
+    assert_eq!(old.download_source, GameDownloadSource::Official);
+    let selected = GlobalSettings {
+        download_source: GameDownloadSource::Auto,
+        ..old
+    };
+    let round_trip: GlobalSettings = serde_json::from_slice(&serde_json::to_vec(&selected)?)?;
+    assert_eq!(round_trip, selected);
+    Ok(())
+}
