@@ -12,6 +12,8 @@
 
 #include "../host/host.h"
 
+typedef SDL_FunctionPointer (EGLAPIENTRYP BambooEglGetProcAddress)(const char *name);
+
 struct SDL_WindowData {
     EGLSurface pbuffer;
     double mouse_x, mouse_y;
@@ -22,7 +24,7 @@ struct SDL_VideoData {
     GLFWwindow *context;
     SDL_Window *presented;
     SDL_Window *current;
-    PFNEGLGETPROCADDRESSPROC get_proc;
+    BambooEglGetProcAddress get_proc;
 };
 
 bool bamboo_sdl_prepare(void) {
@@ -177,7 +179,7 @@ static bool load_gl(SDL_VideoDevice *device, const char *path) {
         return SDL_SetError("Bamboo SDL requires %s", BAMBOO_MOBILEGL_LIBRARY);
     SDL_SharedObject *handle = SDL_LoadObject(library);
     if (!handle) return false;
-    device->internal->get_proc = (PFNEGLGETPROCADDRESSPROC)SDL_LoadFunction(handle, "eglGetProcAddress");
+    device->internal->get_proc = (BambooEglGetProcAddress)SDL_LoadFunction(handle, "eglGetProcAddress");
     if (!device->internal->get_proc) {
         SDL_UnloadObject(handle);
         return false;
