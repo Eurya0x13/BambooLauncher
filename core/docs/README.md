@@ -26,6 +26,10 @@ Java 运行时选择及游戏启动。业务接口可在桌面主机上独立执
 和运行检查后才进入安装目录。Android 运行时由平台宿主提供。
 [Android 游戏宿主](../../android/docs/game-host.md)
 
+## 游戏渲染
+
+[Minecraft 共享渲染优化](rendering-optimizations.md)列出各项优化、适用的原版版本和回归入口。
+
 ## CurseForge 开发预览
 
 从仓库根目录构建桌面版后运行本地样例目录。预览使用临时实例目录。
