@@ -10,7 +10,7 @@ trap 'rm -rf -- "$stage"' EXIT
 
 python3 scripts/core/build-minecraft-agent.py "$cache" "$stage/agent.jar"
 curl -fsSL --retry 3 --retry-all-errors \
-    https://repo.maven.apache.org/maven2/org/ow2/asm/asm-analysis/9.11.1/asm-analysis-9.11.1.jar \
+    https://maven.fabricmc.net/org/ow2/asm/asm-analysis/9.11.1/asm-analysis-9.11.1.jar \
     -o "$cache/asm-analysis-9.11.1.jar"
 printf '%s  %s\n' 3a91769287d0a186333d6e384e5d4eec37e4b8f705dcf920ff4aea4cc452fac2 \
     "$cache/asm-analysis-9.11.1.jar" | sha256sum --check --status

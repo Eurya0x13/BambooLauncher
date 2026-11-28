@@ -54,7 +54,7 @@ for artifact in asm asm-tree asm-commons; do
         asm-tree) digest=c43ecf17b539c777e15da7b5b86553b377e2d39a683de6285567d5283888e7ef ;;
         asm-commons) digest=7aefd0d5c0901701c69f7513feda765fb6be33af2ce7aa17c5781fc87657c511 ;;
     esac
-    fetch "https://repo.maven.apache.org/maven2/org/ow2/asm/$artifact/9.6/$artifact-9.6.jar" "$cache/$artifact-9.6.jar" "$digest"
+    fetch "https://maven.fabricmc.net/org/ow2/asm/$artifact/9.6/$artifact-9.6.jar" "$cache/$artifact-9.6.jar" "$digest"
 done
 fetch https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar \
     "$cache/lwjgl.jar" 833e721817f70d1445eec13d8ce5a86e12af70efac5014356302e2bbc68b3fe2

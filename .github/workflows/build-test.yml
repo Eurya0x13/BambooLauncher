@@ -28,6 +28,7 @@ jobs:
       - name: Build Minecraft agents
         run: |
           set -o pipefail
+          bash scripts/core/prepare-agent-deps.sh target/agent-dependencies
           for attempt in 1 2 3; do
             if python3 scripts/core/build-minecraft-agent.py target/agent-dependencies target/minecraft-agent/bamboo-minecraft-agent.jar 2>&1 | tee "$RUNNER_TEMP/agent-build.log"; then
               exit 0
@@ -74,7 +75,9 @@ jobs:
           git -C target/android-validation/gpui-mobile checkout 7548ebc4b24f00494af9976af8852c7163ded9ce
           keytool -genkeypair -keystore target/android-validation/apk/validation.jks -storepass android -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BambooLauncher CI"
       - name: Build validation APK
-        run: cargo build-platform android target/android-validation
+        run: |
+          bash scripts/core/prepare-agent-deps.sh target/android-validation/game-assets
+          cargo build-platform android target/android-validation
       - name: Verify APK
         run: |
           apk=target/android-validation/apk/BambooLauncher-android-arm64-validation.apk

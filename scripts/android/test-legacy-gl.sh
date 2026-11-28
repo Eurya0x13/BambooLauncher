@@ -33,7 +33,7 @@ fetch() {
 }
 fetch https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar \
     "$cache/lwjgl.jar" 833e721817f70d1445eec13d8ce5a86e12af70efac5014356302e2bbc68b3fe2
-fetch https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.6/asm-9.6.jar \
+fetch https://maven.fabricmc.net/org/ow2/asm/asm/9.6/asm-9.6.jar \
     "$cache/asm.jar" 3c6fac2424db3d4a853b669f4e3d1d9c3c552235e19a319673f887083c2303a1
 bash scripts/android/lwjgl2/prepare.sh "$cache/lwjgl.jar" "$stage/lwjgl" "$cache/asm.jar"
 jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
