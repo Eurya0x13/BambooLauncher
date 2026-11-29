@@ -36,6 +36,9 @@ frame_timeline="${BAMBOO_ANDROID_FRAME_TIMELINE:-0}"
 launcher_filament=0
 performance_tuner="${BAMBOO_ANDROID_PERFORMANCE_TUNER:-0}"
 native_probe=0
+sdl_vulkan=OFF
+vulkan_qa=OFF
+vulkan_driver_dir="${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-}"
 case "$variant" in
     pacing)
         native_probe=1
@@ -78,16 +81,37 @@ case "$variant" in
         render_libraries=(-lEGL -lGLESv2)
         manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.sdlprobe)
         ;;
+    sdl3-vulkan)
+        native_probe=1
+        vanilla=0; apk_name=bamboo-sdl3-vulkan-probe.apk
+        sdl_vulkan=ON
+        launch_source="$project_dir/test/android/native/c/sdl3_vulkan_probe.c"
+        manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.vulkanprobe)
+        if [[ -n "$vulkan_driver_dir" ]]; then
+            probe_flags+=(-DBAMBOO_VULKAN_PROBE_CUSTOM_DRIVER=1)
+            apk_name=bamboo-sdl3-vulkan-driver-probe.apk
+        fi
+        if [[ "${BAMBOO_VULKAN_PROBE_TEST_FEATURES:-0}" == 1 ]]; then
+            probe_flags+=(-DBAMBOO_VULKAN_PROBE_TEST_FEATURES=1)
+            apk_name="${apk_name%.apk}-features.apk"
+            manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.vulkanfeatureprobe)
+        fi
+        ;;
     vanilla) vanilla=1; apk_name=bamboo-vanilla-1.21.4-qa.apk ;;
     launcher)
         vanilla=1; launch_source="$host_dir/launch.c"
         render_libraries=(-lEGL -lGLESv2)
         launcher_filament="${BAMBOO_ANDROID_FILAMENT_PACING:-0}"
+        if [[ -n "$vulkan_driver_dir" ]]; then
+            sdl_vulkan=ON
+            vulkan_qa=ON
+            probe_flags+=(-DBAMBOO_ANDROID_VULKAN_QA=1)
+        fi
         if [[ "${BAMBOO_ANDROID_SWAPPY:-}" == 1 ]]; then
             swappy=1
         fi
         ;;
-    *) printf 'Usage: %s [output-directory] [surface|sdl3|pacing|frame-replay|ball-game|vanilla|launcher] [native-output]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [output-directory] [surface|sdl3|sdl3-vulkan|pacing|frame-replay|ball-game|vanilla|launcher] [native-output]\n' "$0" >&2; exit 2 ;;
 esac
 if [[ "$frame_timeline" != 0 && "$frame_timeline" != 1 ]]; then
     printf 'BAMBOO_ANDROID_FRAME_TIMELINE must be 0 or 1\n' >&2
@@ -179,6 +203,13 @@ staging="$(mktemp -d "$output/build.XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
 mkdir -p "$staging/lib/arm64-v8a"
 native="$staging/lib/arm64-v8a"
+if [[ "$variant" == sdl3-vulkan && "${BAMBOO_VULKAN_PROBE_TEST_FEATURES:-0}" == 1 ]]; then
+    for stage in vert frag; do
+        "$ndk/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.2 -O -mfmt=c \
+            "$project_dir/test/android/native/shaders/sdl3_vulkan_probe.$stage" \
+            -o "$staging/vulkan_probe_$stage.inc"
+    done
+fi
 bindings=()
 if [[ "$variant" == launcher ]]; then
     lwjgl_343="$output/lwjgl3-343"
@@ -218,10 +249,10 @@ glfw_sources=(context init input monitor platform vulkan window egl_context osme
 glfw_sources=("${glfw_sources[@]/#/$glfw/src/}")
 glfw_sources=("${glfw_sources[@]/%/.c}")
 
-if [[ "$variant" == launcher || "$variant" == sdl3 ]]; then
+if [[ "$variant" == launcher || "$variant" == sdl3 || "$variant" == sdl3-vulkan ]]; then
     probe_flags+=(-DBAMBOO_ANDROID_SDL3=1)
     sdl="$output/sdl3"
-    bash "$script_dir/sdl3/build.sh" "$sdl" "$ndk" "$glfw/include"
+    bash "$script_dir/sdl3/build.sh" "$sdl" "$ndk" "$glfw/include" "$sdl_vulkan" "$vulkan_qa"
     # Export SDL's C API for lwjgl-sdl without running SDLActivity's Java bootstrap.
     render_libraries+=(-I "$sdl/include" "-Wl,--version-script=$script_dir/sdl3/exports.map"
         -Wl,--whole-archive "$sdl/libSDL3.a" -Wl,--no-whole-archive)
@@ -285,7 +316,9 @@ fi
 mg="$output/mobilegl-qa"
 mkdir -p "$mg"
 mg="$(cd -- "$mg" && pwd -P)"
-if [[ "$hooked_mobilegl" == 1 ]]; then
+if [[ "$variant" == sdl3-vulkan ]]; then
+    mkdir -p "$mg/notices"
+elif [[ "$hooked_mobilegl" == 1 ]]; then
     bash "$script_dir/mobilegl/build-mobilegl.sh" "$mg" "$ndk" "$native"
 else
     release=v26.11-alpha.1
@@ -307,6 +340,16 @@ else
         https://github.com/MobileGL-Dev/MobileGL/commit/9df3600f878b2059012b4057bcb560daba816f06 \
         https://github.com/MobileGL-Dev/MobileGL/actions/runs/44864389283/artifacts/14693160770 \
         "https://github.com/MobileGL-Dev/MobileGL/releases/tag/$release" > "$mg/notices/SOURCE.txt"
+fi
+if [[ "$sdl_vulkan" == ON && -n "$vulkan_driver_dir" ]]; then
+    for library in libbamboo_vulkan_probe_loader.so libadrenotools.so libmain_hook.so \
+                   libhook_impl.so libvulkan_panfrost.so; do
+        install -m 644 "$vulkan_driver_dir/$library" "$native/$library"
+    done
+    mkdir -p "$native/vulkan-probe-notices"
+    for notice in ADRENOTOOLS-LICENSE LINKERNSBYPASS-LICENSE PANVK-NOTICE; do
+        install -m 644 "$vulkan_driver_dir/$notice" "$native/vulkan-probe-notices/$notice"
+    done
 fi
 
 if [[ "$variant" == launcher ]]; then
@@ -343,6 +386,9 @@ OSHI_OVERLAYS
     install -D -m 644 -t "$3/lwjgl3-notices" "$native/lwjgl3-notices/"*
     install -D -m 644 -t "$3/jna-notices" "$native/jna-notices/"*
     install -D -m 644 -t "$3/sdl3-notices" "$native/sdl3-notices/"*
+    if [[ "$vulkan_qa" == ON ]]; then
+        install -D -m 644 -t "$3/vulkan-probe-notices" "$native/vulkan-probe-notices/"*
+    fi
     if [[ "$swappy" == 1 ]]; then
         install -D -m 644 -t "$3/swappy-notices" "$staging/swappy-notices"/*
     fi
@@ -395,6 +441,8 @@ with ZipFile(staging / "unsigned.apk", "a", ZIP_STORED) as apk:
     for notice in sorted(notices.iterdir()):
         if notice.is_file():
             apk.write(notice, "assets/licenses/mobilegl/" + notice.name)
+    for notice in sorted((staging / "lib/arm64-v8a/vulkan-probe-notices").glob("*")):
+        apk.write(notice, "assets/licenses/vulkan-probe/" + notice.name)
     for notice in filament_notices:
         apk.write(notice, "assets/licenses/filament/" + notice.name.removeprefix("FILAMENT-"))
 PY

@@ -6,6 +6,8 @@ root="$(cd -- "$script_dir/../../.." && pwd)"
 cache="$(mkdir -p -- "$1" && cd -- "$1" && pwd)"
 ndk="$2"
 glfw="$3"
+vulkan="${4:-OFF}"
+vulkan_qa="${5:-OFF}"
 version=3.4.14
 archive="$cache/SDL-$version.tar.gz"
 source="$cache/SDL-release-$version"
@@ -33,10 +35,10 @@ cmake -S "$script_dir" -B "$cache/build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
     -DSDL_SOURCE="$source" -DGLFW_INCLUDE="$glfw" \
-    -DBAMBOO_SDL_DRIVER="$root/android/game/sdl3/video.c" \
+    -DBAMBOO_SDL_DRIVER="$root/android/game/sdl3/video.c" -DBAMBOO_VULKAN_QA="$vulkan_qa" \
     -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF \
     -DSDL_AUDIO=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF \
-    -DSDL_CAMERA=OFF -DSDL_HIDAPI=OFF -DSDL_VULKAN=OFF -DSDL_GPU=OFF -DSDL_RENDER=OFF \
+    -DSDL_CAMERA=OFF -DSDL_HIDAPI=OFF -DSDL_VULKAN="$vulkan" -DSDL_GPU=OFF -DSDL_RENDER=OFF \
     -DSDL_INSTALL=OFF
 cmake --build "$cache/build" --target SDL3-static --parallel "${BAMBOO_ANDROID_BUILD_JOBS:-4}"
 mkdir -p "$cache/include"

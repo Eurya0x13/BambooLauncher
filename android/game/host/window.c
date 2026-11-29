@@ -65,11 +65,9 @@ static struct {
     .density_scale = 1.0,
 };
 
-// The JVM's render thread owns the active GLFW and EGL objects.
+// The render thread owns the active GLFW window and EGL binding.
 static _GLFWwindow *game_window;
-static ANativeWindow *native_window;
-static unsigned generation;
-static unsigned attached_revision;
+static BambooWindowBinding egl_binding;
 static bool first_swap;
 static bool discard_pending_swap;
 static bool retried_surface;
@@ -88,9 +86,12 @@ unsigned bamboo_startup_surface_revision(void) {
 }
 
 bool bamboo_startup_draw_revision(unsigned *revision) {
-    if (!_glfw.initialized || !native_window || !game_window ||
+#if BAMBOO_ANDROID_VULKAN_QA
+    if (!egl_binding.handle) return bamboo_sdl_vulkan_revision(revision);
+#endif
+    if (!_glfw.initialized || !egl_binding.handle || !game_window ||
         game_window != _glfwPlatformGetTls(&_glfw.contextSlot) || discard_pending_swap) return false;
-    *revision = attached_revision;
+    *revision = egl_binding.revision;
     return bamboo_surface_current(&host.surface, *revision);
 }
 
@@ -504,34 +505,71 @@ int bamboo_on_input(AInputEvent *event) {
     return handled;
 }
 
-// Called with host.lock held before any use of this generation on the render thread.
-static void claim_native_window(void) {
-    assert(host.pending && !host.claimed_generation && !native_window);
-    if (generation != host.generation) {
-        retried_surface = false;
-    }
-    generation = host.generation;
-    attached_revision = bamboo_surface_revision(&host.surface);
-    host.claimed_generation = generation;
-    native_window = host.pending;
-    ANativeWindow_acquire(native_window);
+// Called with host.lock held. Both API backends may claim the one producer window.
+static void claim_window_locked(BambooWindowBinding *binding) {
+    assert(host.pending && !host.claimed_generation && !binding->handle);
+    *binding = (BambooWindowBinding){
+        .handle = host.pending,
+        .generation = host.generation,
+        .revision = bamboo_surface_revision(&host.surface),
+    };
+    host.claimed_generation = binding->generation;
+    ANativeWindow_acquire(binding->handle);
 }
 
-static void release_native_window(void) {
-    if (native_window) {
-        ANativeWindow_release(native_window);
-        native_window = NULL;
-        pthread_mutex_lock(&host.lock);
-        assert(host.claimed_generation == generation);
-        host.claimed_generation = 0;
-        pthread_cond_broadcast(&host.changed);
-        pthread_mutex_unlock(&host.lock);
-    }
+static bool wait_window_locked(void) {
+    while (!host.stopped && !host.claimed_generation && (!host.pending || !host.surface.resumed))
+        pthread_cond_wait(&host.changed, &host.lock);
+    return !host.stopped && !host.claimed_generation;
+}
+
+#if BAMBOO_ANDROID_VULKAN_QA
+bool bamboo_window_await(void) {
+    pthread_mutex_lock(&host.lock);
+    const bool ready = wait_window_locked();
+    pthread_mutex_unlock(&host.lock);
+    return ready;
+}
+#endif
+
+bool bamboo_window_acquire(BambooWindowBinding *binding) {
+    pthread_mutex_lock(&host.lock);
+    const bool ready = !binding->handle && wait_window_locked();
+    if (ready) claim_window_locked(binding);
+    pthread_mutex_unlock(&host.lock);
+    return ready;
+}
+
+void bamboo_window_release(BambooWindowBinding *binding) {
+    if (!binding->handle) return;
+    ANativeWindow_release(binding->handle);
+    binding->handle = NULL;
+    pthread_mutex_lock(&host.lock);
+    assert(host.claimed_generation == binding->generation);
+    host.claimed_generation = 0;
+    pthread_cond_broadcast(&host.changed);
+    pthread_mutex_unlock(&host.lock);
+}
+
+bool bamboo_window_current(const BambooWindowBinding *binding) {
+    return binding->handle && bamboo_surface_current(&host.surface, binding->revision);
+}
+
+bool bamboo_window_stopped(void) {
+    pthread_mutex_lock(&host.lock);
+    const bool stopped = host.stopped;
+    pthread_mutex_unlock(&host.lock);
+    return stopped;
+}
+
+static void claim_egl_window_locked(void) {
+    if (egl_binding.generation != host.generation) retried_surface = false;
+    claim_window_locked(&egl_binding);
 }
 
 static EGLNativeWindowType egl_native_window(_GLFWwindow *window) {
     (void)window;
-    return (EGLNativeWindowType)native_window;
+    return (EGLNativeWindowType)egl_binding.handle;
 }
 
 static void detach_surface(_GLFWwindow *window) {
@@ -552,9 +590,9 @@ static void detach_surface(_GLFWwindow *window) {
             __android_log_print(ANDROID_LOG_ERROR, TAG, "EGL surface destroy failed: 0x%x", eglGetError());
         }
         window->context.egl.surface = EGL_NO_SURFACE;
-        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DETACHED generation=%u", generation);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DETACHED generation=%u", egl_binding.generation);
     }
-    release_native_window();
+    bamboo_window_release(&egl_binding);
 }
 
 static void report_focus(_GLFWwindow *window, bool focused) {
@@ -581,7 +619,7 @@ static bool apply_swap_interval(int swap_interval, bool report, const char *reas
         __android_log_print(*confirmed ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, TAG,
                             "BAMBOO_SWAP_INTERVAL generation=%u requested=%d accepted=%d error=0x%x reason=%s "
                             "native_confirmed=%d",
-                            generation, swap_interval, accepted, error, reason, *confirmed);
+                            egl_binding.generation, swap_interval, accepted, error, reason, *confirmed);
     }
     return accepted != 0;
 }
@@ -604,7 +642,7 @@ void bamboo_glfw_context_changed(_GLFWwindow *window) {
             bambooLegacyGlBind(NULL, NULL);
         } else if (window == game_window &&
                    !bambooLegacyGlBind(window->context.egl.handle, legacy_zig_backend_proc)) {
-            fail_surface(generation, EGL_BAD_CONTEXT, "legacy_gl_bind");
+            fail_surface(egl_binding.generation, EGL_BAD_CONTEXT, "legacy_gl_bind");
             return;
         }
     }
@@ -649,7 +687,7 @@ static void fail_surface(unsigned failed_generation, EGLint error, const char *o
 
 static EGLint reattach_surface(_GLFWwindow *window) {
     EGLSurface surface = eglCreateWindowSurface(_glfw.egl.display, window->context.egl.config,
-                                                (EGLNativeWindowType)native_window, NULL);
+                                                (EGLNativeWindowType)egl_binding.handle, NULL);
     if (surface == EGL_NO_SURFACE) {
         return eglGetError();
     }
@@ -670,10 +708,10 @@ static EGLint reattach_surface(_GLFWwindow *window) {
 #endif
     }
     window->context.egl.surface = surface;
-    bamboo_pacing_bind(&window->null.pacing, native_window, generation);
+    bamboo_pacing_bind(&window->null.pacing, egl_binding.handle, egl_binding.generation);
     if (current) reapply_swap_interval(window, "reattach");
     first_swap = true;
-    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=reattach", generation);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=reattach", egl_binding.generation);
     return EGL_SUCCESS;
 }
 
@@ -682,7 +720,7 @@ static EGLint reattach_surface(_GLFWwindow *window) {
 static bool prepare_surface_inner(_GLFWwindow *window) {
     for (;;) {
         pthread_mutex_lock(&host.lock);
-        switch (bamboo_surface_action(&host.surface, native_window != NULL, attached_revision,
+        switch (bamboo_surface_action(&host.surface, egl_binding.handle != NULL, egl_binding.revision,
                                       host.pending != NULL, host.stopped)) {
             case BAMBOO_SURFACE_DETACH:
                 pthread_mutex_unlock(&host.lock);
@@ -700,16 +738,16 @@ static bool prepare_surface_inner(_GLFWwindow *window) {
                 pthread_mutex_unlock(&host.lock);
                 continue;
             case BAMBOO_SURFACE_ATTACH:
-                claim_native_window();
+                claim_egl_window_locked();
                 pthread_mutex_unlock(&host.lock);
                 break;
         }
         const EGLint error = reattach_surface(window);
         if (error != EGL_SUCCESS) {
-            release_native_window();
-            const bool replaced = !bamboo_surface_current(&host.surface, attached_revision);
+            bamboo_window_release(&egl_binding);
+            const bool replaced = !bamboo_surface_current(&host.surface, egl_binding.revision);
             if (!replaced || error == EGL_CONTEXT_LOST) {
-                fail_surface(generation, error, "attach");
+                fail_surface(egl_binding.generation, error, "attach");
             }
         }
     }
@@ -723,7 +761,7 @@ static bool prepare_surface(_GLFWwindow *window) {
 }
 
 static const char *swap_buffers_inner(_GLFWwindow *window) {
-    const unsigned drawn_revision = attached_revision;
+    const unsigned drawn_revision = egl_binding.revision;
     const bool discard = discard_pending_swap;
     discard_pending_swap = false;
     if (!window_focused(window)) {
@@ -743,10 +781,10 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
         bamboo_pacing_context_changed();
         return "no_surface";
     }
-    if (discard || attached_revision != drawn_revision) {
+    if (discard || egl_binding.revision != drawn_revision) {
         bamboo_startup_swap(drawn_revision, false);
         // The old buffer was drawn before the rebind. The next frame draws on the new surface.
-        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DISCARDED_SWAP generation=%u", generation);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DISCARDED_SWAP generation=%u", egl_binding.generation);
 #if BAMBOO_ANDROID_FILAMENT_PACING
         cancel_game_filament();
 #endif
@@ -759,7 +797,7 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     bamboo_pacing_begin(&window->null.pacing);
     // MobileGL exposes virtual EGL handles. Its native swap is observed inside the renderer.
     const bool tracing_egl = bamboo_frame_scope_begin("BAMBOO_FHOST_EGL bridge=mobilegl");
-    const bool admitted = bamboo_surface_current(&host.surface, attached_revision);
+    const bool admitted = bamboo_surface_current(&host.surface, egl_binding.revision);
     const bool accepted = admitted && eglSwapBuffers(_glfw.egl.display, window->context.egl.surface) != 0;
     const EGLint outer_error = admitted && !accepted ? eglGetError() : EGL_SUCCESS;
     bamboo_frame_scope_end(tracing_egl);
@@ -774,20 +812,20 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     if (result.status == BAMBOO_SWAP_OK) {
         if (first_swap) {
             first_swap = false;
-            __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_FIRST_SWAP generation=%u", generation);
+            __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_FIRST_SWAP generation=%u", egl_binding.generation);
         }
         retried_surface = false;
     } else if (result.status == BAMBOO_SWAP_ERROR) {
         const EGLint error = result.error;
-        const bool retired = !bamboo_surface_current(&host.surface, attached_revision);
+        const bool retired = !bamboo_surface_current(&host.surface, egl_binding.revision);
         if (retired && (error == EGL_BAD_SURFACE || error == EGL_BAD_NATIVE_WINDOW)) {
             detach_surface(window);
         } else if (!retried_surface && error == EGL_BAD_SURFACE) {
             retried_surface = true;
-            __android_log_print(ANDROID_LOG_WARN, TAG, "Rebinding invalid EGL surface %u", generation);
+            __android_log_print(ANDROID_LOG_WARN, TAG, "Rebinding invalid EGL surface %u", egl_binding.generation);
             detach_surface(window);
         } else {
-            fail_surface(generation, error, "swap");
+            fail_surface(egl_binding.generation, error, "swap");
         }
     }
     // Complete a retirement that arrived while the driver was swapping before Java draws again.
@@ -837,7 +875,7 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_supportsDraw(JNI
 JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareDraw(
     JNIEnv *env, jclass cls, jint fps) {
     _GLFWwindow *window = _glfwPlatformGetTls(&_glfw.contextSlot);
-    const bool ready = window && window == game_window && native_window && !discard_pending_swap &&
+    const bool ready = window && window == game_window && egl_binding.handle && !discard_pending_swap &&
                        !window->shouldClose && window_focused(window);
     return bamboo_pacing_prepare_draw(ready ? &window->null.pacing : NULL, fps) ? JNI_TRUE : JNI_FALSE;
 }
@@ -846,7 +884,7 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareDraw(
 #if BAMBOO_ANDROID_FILAMENT_PACING
 static bool filament_window_ready(_GLFWwindow *window) {
     return window && window == game_window && window == _glfwPlatformGetTls(&_glfw.contextSlot) &&
-           native_window && !discard_pending_swap && !window->shouldClose && window_focused(window) &&
+           egl_binding.handle && !discard_pending_swap && !window->shouldClose && window_focused(window) &&
            window->null.pacing.requested && window->null.pacing.accepted &&
            window->null.pacing.binding_confirmed && window->null.pacing.interval == 1;
 }
@@ -873,9 +911,9 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareFilament(
         return JNI_FALSE;
     }
     const int64_t panel_ns = (int64_t)(cadence.period_ns / cadence.vblanks);
-    if (game_filament.generation != generation || game_filament.revision != display.revision) {
+    if (game_filament.generation != egl_binding.generation || game_filament.revision != display.revision) {
         cancel_game_filament();
-        game_filament.generation = generation;
+        game_filament.generation = egl_binding.generation;
         game_filament.revision = display.revision;
     }
     game_filament.panel_ns = panel_ns;
@@ -892,7 +930,7 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareFilament(
     BambooFilamentFrame frame;
     const bool staged = bamboo_filament_prepare_frame(&game_filament.pacing, NS_PER_SECOND / fps, panel_ns,
                                                         display.revision, game_filament.budget_ns, tracing, &frame);
-    const bool valid = staged && filament_window_ready(window) && generation == game_filament.generation &&
+    const bool valid = staged && filament_window_ready(window) && egl_binding.generation == game_filament.generation &&
                        bamboo_display_revision() == display.revision && bamboo_present_request_filament() &&
                        bamboo_filament_has_panel_timelines(panel_ns, display.revision);
     if (!valid) {
@@ -915,7 +953,7 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareFilament(
 static void update_filament_budget(void) {
     const int64_t start = game_filament.work_started_ns;
     game_filament.work_started_ns = 0;
-    if (start <= 0 || game_filament.generation != generation ||
+    if (start <= 0 || game_filament.generation != egl_binding.generation ||
         game_filament.revision != bamboo_display_revision()) return;
     const int64_t now = bamboo_monotonic_ns();
     if (now < start) return;
@@ -929,7 +967,7 @@ static void update_filament_budget(void) {
 
 static const char *present_window(_GLFWwindow *window) {
     if (window != _glfwPlatformGetTls(&_glfw.contextSlot)) {
-        bamboo_startup_swap(attached_revision, false);
+        bamboo_startup_swap(egl_binding.revision, false);
 #if BAMBOO_ANDROID_FILAMENT_PACING
         cancel_game_filament();
         game_filament.owned = false;
@@ -943,9 +981,9 @@ static const char *present_window(_GLFWwindow *window) {
     if (filament_trace) ATrace_beginSection("BFP Minecraft filament swap");
 #endif
     window->null.pacing.paced = false;
-    const bool tracing = bamboo_host_swap_begin(generation, window->null.pacing.interval);
+    const bool tracing = bamboo_host_swap_begin(egl_binding.generation, window->null.pacing.interval);
     const char *result = swap_buffers_inner(window);
-    bamboo_host_swap_end(tracing, generation, result);
+    bamboo_host_swap_end(tracing, egl_binding.generation, result);
 #if BAMBOO_ANDROID_FILAMENT_PACING
     if (game_filament.owned) {
         BambooFilamentFrame frame;
@@ -1033,22 +1071,15 @@ bool bamboo_sdl_swap_window(GLFWwindow *window) {
 static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *requested,
                               const _GLFWctxconfig *context, const _GLFWfbconfig *format) {
     pthread_mutex_lock(&host.lock);
-    if (game_window || context->client == GLFW_NO_API) {
+    if (game_window || !wait_window_locked()) {
         pthread_mutex_unlock(&host.lock);
         _glfwInputError(GLFW_PLATFORM_ERROR, "The Android window is unavailable");
         return GLFW_FALSE;
     }
-    while (!host.stopped && (!host.pending || !host.surface.resumed)) {
-        pthread_cond_wait(&host.changed, &host.lock);
-    }
-    if (host.stopped) {
-        pthread_mutex_unlock(&host.lock);
-        _glfwInputError(GLFW_PLATFORM_ERROR, "The Android window is unavailable");
-        return GLFW_FALSE;
-    }
-    claim_native_window();
+    const bool use_egl = context->client != GLFW_NO_API;
+    if (use_egl) claim_egl_window_locked();
     _GLFWwndconfig size = *requested;
-    if (!host.width) read_window_size(native_window);
+    if (!host.width) read_window_size(host.pending);
     if (host.width) {
         size.width = host.width;
         size.height = host.height;
@@ -1059,7 +1090,7 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
 
     _GLFWctxconfig egl = *context;
     egl.source = GLFW_EGL_CONTEXT_API;
-    if (legacy_zig_gl) {
+    if (use_egl && legacy_zig_gl) {
         egl.client = GLFW_OPENGL_API;
         // The compatibility layer separates vertex attribute formats and VBO bindings.
         egl.major = 4;
@@ -1067,36 +1098,41 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
         egl.profile = GLFW_OPENGL_CORE_PROFILE;
         egl.forward = GLFW_FALSE;
     }
-    if (egl.client != GLFW_NO_API) {
+    if (use_egl) {
         if (!_glfwInitEGL()) {
-            release_native_window();
+            bamboo_window_release(&egl_binding);
             return GLFW_FALSE;
         }
         // Resolve core functions in the renderer providing this EGL context.
         _glfw.egl.KHR_get_all_proc_addresses = GLFW_TRUE;
     }
     if (!_glfwCreateWindowNull(window, &size, &egl, format)) {
-        detach_surface(window);
+        if (use_egl) detach_surface(window);
         return GLFW_FALSE;
     }
     window->null.width = size.width;
     window->null.height = size.height;
     reported_window_size = false;
     game_window = window;
+    reported_focus = window_focused(window);
+    if (!use_egl) return GLFW_TRUE;
 #if BAMBOO_ANDROID_LEGACY_GL
     if (legacy_zig_gl) window->context.getProcAddress = bambooLegacyGlGetProcAddress;
 #endif
-    reported_focus = window_focused(window);
     first_swap = true;
     discard_pending_swap = false;
-    bamboo_pacing_bind(&window->null.pacing, native_window, generation);
-    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=initial", generation);
+    bamboo_pacing_bind(&window->null.pacing, egl_binding.handle, egl_binding.generation);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=initial", egl_binding.generation);
     window->context.swapBuffers = swap_buffers;
     window->context.swapInterval = set_swap_interval;
     return prepare_surface(window) ? GLFW_TRUE : GLFW_FALSE;
 }
 
 bool bamboo_finish_window(void) {
+#if BAMBOO_ANDROID_VULKAN_QA
+    // The renderer has exited. Unblock NativeActivity even if the guest failed during surface creation.
+    bamboo_sdl_release_vulkan_window();
+#endif
     if (game_window) {
         glfwDestroyWindow((GLFWwindow *)game_window);
     }
@@ -1107,7 +1143,7 @@ bool bamboo_finish_window(void) {
 }
 
 static void destroy_window(_GLFWwindow *window) {
-    if (window == game_window) {
+    if (window == game_window && window->context.client != GLFW_NO_API) {
 #if BAMBOO_ANDROID_LEGACY_GL
         if (legacy_zig_gl) bambooLegacyGlDestroy(window->context.egl.handle);
 #endif
@@ -1125,7 +1161,7 @@ static void destroy_window(_GLFWwindow *window) {
         touch = (TouchGesture){0};
         free(render_events.events);
         render_events = (TouchQueue){0};
-        release_native_window();
+        bamboo_window_release(&egl_binding);
     }
 }
 
@@ -1245,7 +1281,7 @@ static void poll_events_inner(void) {
     const int width = host.width;
     const int height = host.height;
     bool stopped = host.stopped;
-    const bool surface_changed = host.claimed_generation && !bamboo_surface_current(&host.surface, attached_revision);
+    const bool surface_changed = egl_binding.handle && !bamboo_window_current(&egl_binding);
     pthread_mutex_lock(&input_queue.lock);
     TouchQueue events = input_queue.pending;
     input_queue.pending = render_events;
@@ -1272,7 +1308,10 @@ static void poll_events_inner(void) {
     if (stopped) {
         apply_touch(window, bamboo_touch_cancel(&touch));
         release_movement_keys(window);
-        prepare_surface(window);
+        if (window->context.client != GLFW_NO_API)
+            prepare_surface(window);
+        else if (!window->shouldClose)
+            _glfwInputWindowCloseRequest(window);
         return;
     }
     report_focus(window, focused);
@@ -1334,8 +1373,8 @@ static void poll_events_inner(void) {
         }
     }
     if (surface_changed) {
-        const unsigned previous = attached_revision;
-        if (prepare_surface(window) && attached_revision != previous) {
+        const unsigned previous = egl_binding.revision;
+        if (prepare_surface(window) && egl_binding.revision != previous) {
             // Minecraft also polls inside flipFrame, after drawing and before requesting a swap.
             discard_pending_swap = true;
         }

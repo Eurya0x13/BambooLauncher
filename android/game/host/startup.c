@@ -1,5 +1,9 @@
 #include "startup.h"
 #include "startup_state.h"
+#if BAMBOO_ANDROID_VULKAN_QA
+#include "host.h"
+#include <vulkan/vulkan_core.h>
+#endif
 
 #include <android/log.h>
 #include <pthread.h>
@@ -96,6 +100,28 @@ static jboolean progress(JNIEnv *env, jclass cls, jint stage, jint completed, ji
     return update(stage, completed, total) ? JNI_TRUE : JNI_FALSE;
 }
 
+#if BAMBOO_ANDROID_VULKAN_QA
+static jboolean vulkan_surface_stale(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    return bamboo_sdl_vulkan_surface_stale() ? JNI_TRUE : JNI_FALSE;
+}
+
+static jboolean await_vulkan_window(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    return bamboo_window_await() ? JNI_TRUE : JNI_FALSE;
+}
+
+static void vulkan_presented(JNIEnv *env, jclass cls, jint result) {
+    (void)env;
+    (void)cls;
+    unsigned revision;
+    if (!atomic_load_explicit(&active, memory_order_acquire) || !bamboo_sdl_vulkan_revision(&revision)) return;
+    bamboo_startup_swap(revision, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
+}
+#endif
+
 bool bamboo_startup_register(JNIEnv *env) {
     update(BAMBOO_STARTUP_GAME, 0, 0);
     // This JNIEnv belongs to HotSpot. The resulting state is read by ART through its own JNI.
@@ -108,6 +134,11 @@ bool bamboo_startup_register(JNIEnv *env) {
             {"beginFrame0", "()Z", (void *)begin_frame},
             {"frameDrawn0", "()V", (void *)frame_drawn},
             {"progress", "(III)Z", (void *)progress},
+#if BAMBOO_ANDROID_VULKAN_QA
+            {"vulkanSurfaceStale", "()Z", (void *)vulkan_surface_stale},
+            {"awaitVulkanWindow", "()Z", (void *)await_vulkan_window},
+            {"vulkanPresented", "(I)V", (void *)vulkan_presented},
+#endif
         };
         jmethodID connected = (*env)->GetStaticMethodID(env, signals, "connected", "()V");
         if (connected && (*env)->RegisterNatives(env, signals, methods,

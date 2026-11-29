@@ -20,7 +20,26 @@ void bamboo_stop_window(void);
 bool bamboo_finish_window(void);
 bool bamboo_surface_size(int *width, int *height);
 
+typedef struct {
+    ANativeWindow *handle;
+    unsigned generation;
+    unsigned revision;
+} BambooWindowBinding;
+
+// One render thread owns the binding. Destroy the API surface before releasing it.
+bool bamboo_window_acquire(BambooWindowBinding *binding);
+void bamboo_window_release(BambooWindowBinding *binding);
+bool bamboo_window_current(const BambooWindowBinding *binding);
+bool bamboo_window_stopped(void);
+#if BAMBOO_ANDROID_VULKAN_QA
+bool bamboo_window_await(void);
+bool bamboo_sdl_vulkan_surface_stale(void);
+bool bamboo_sdl_vulkan_revision(unsigned *revision);
+void bamboo_sdl_release_vulkan_window(void);
+#endif
+
 struct GLFWwindow;
+struct SDL_Window;
 bool bamboo_sdl_prepare(void);
 void *bamboo_sdl_create_pbuffer(struct GLFWwindow *window, int width, int height);
 void bamboo_sdl_destroy_pbuffer(void *surface);
@@ -30,6 +49,7 @@ bool bamboo_sdl_swap_pbuffer(void *surface);
 bool bamboo_sdl_set_swap_interval(struct GLFWwindow *window, int interval);
 bool bamboo_sdl_get_swap_interval(struct GLFWwindow *window, int *interval);
 bool bamboo_sdl_swap_window(struct GLFWwindow *window);
+bool bamboo_sdl_vulkan_surface_current(struct SDL_Window *window, unsigned *generation);
 
 typedef struct {
     int id;

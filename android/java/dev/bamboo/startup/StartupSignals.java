@@ -18,6 +18,9 @@ public final class StartupSignals {
     private static native boolean beginFrame0();
     private static native void frameDrawn0();
     private static native boolean progress(int stage, int completed, int total);
+    public static native boolean vulkanSurfaceStale();
+    public static native boolean awaitVulkanWindow();
+    public static native void vulkanPresented(int result);
 
     // HotSpot calls premain before JNI_CreateJavaVM returns to the host. The agent can
     // select a policy before native methods are available.

@@ -162,6 +162,8 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
     for dependency in ("lwjgl3", "jna", "sdl3"):
         for notice in sorted((native / (dependency + "-notices")).iterdir()):
             archive.write(notice, f"assets/licenses/{dependency}/{notice.name}")
+    for notice in sorted((native / "vulkan-probe-notices").glob("*")):
+        archive.write(notice, f"assets/licenses/vulkan-probe/{notice.name}")
     if (native / "libMobileGL.so").is_file():
         notices = game_assets / "mobilegl-qa/notices"
         for notice in sorted(notices.rglob("*")):

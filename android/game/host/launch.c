@@ -25,6 +25,28 @@
 #define REQUEST_LIMIT (1024 * 1024)
 #define ARRAY_LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
+#if BAMBOO_ANDROID_VULKAN_QA
+static bool wants_vulkan(const char *const *arguments, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(arguments[i], "--graphicsBackend=vulkan") == 0 ||
+            (strcmp(arguments[i], "--graphicsBackend") == 0 && i + 1 < count &&
+             strcmp(arguments[i + 1], "vulkan") == 0)) return true;
+    }
+    return false;
+}
+
+static bool register_vulkan_qa(JNIEnv *env) {
+    jclass type = (*env)->FindClass(env, "java/lang/Boolean");
+    jmethodID get = type ? (*env)->GetStaticMethodID(env, type, "getBoolean", "(Ljava/lang/String;)Z") : NULL;
+    jstring key = get ? (*env)->NewStringUTF(env, "bamboo.android.vulkanPatched") : NULL;
+    if (!key || !(*env)->CallStaticBooleanMethod(env, type, get, key)) {
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "The Vulkan window lifecycle patch did not install");
+        return false;
+    }
+    return bamboo_startup_register(env);
+}
+#endif
+
 typedef struct {
     char renderer[256];
     char vendor[128];
@@ -143,6 +165,13 @@ int bamboo_launch(ANativeActivity *activity) {
 
     const BambooLwjglProfile *lwjgl = bamboo_lwjgl_profile(fields[LWJGL]);
     const bool legacy = lwjgl && lwjgl->legacy;
+    bool vulkan_qa = false;
+    bool (*before_main)(JNIEnv *) = bamboo_startup_register;
+#if BAMBOO_ANDROID_VULKAN_QA
+    vulkan_qa = lwjgl && lwjgl->sdl &&
+        wants_vulkan(fields + FIRST_ARG + java_count, count - FIRST_ARG - java_count);
+    if (vulkan_qa) before_main = register_vulkan_qa;
+#endif
     const char loader_key[] = "-Dbamboo.android.atlasLoader=";
     bool mod_meter = false;
     for (size_t i = 0; i < java_count; i++) {
@@ -210,10 +239,18 @@ int bamboo_launch(ANativeActivity *activity) {
 
     char window_library[PATH_MAX + 40], opengl[PATH_MAX + 55], openal[PATH_MAX + 50];
     char natives[PATH_MAX + 35], jna[PATH_MAX + 35], freetype[PATH_MAX + 50];
+    char vulkan_library[PATH_MAX + 75];
     // Both LWJGL window bindings resolve the C API in this host library.
     snprintf(window_library, sizeof(window_library), "-Dorg.lwjgl.%s.libname=%s",
              lwjgl->sdl ? "sdl" : "glfw", info.dli_fname);
     snprintf(opengl, sizeof(opengl), "-Dorg.lwjgl.opengl.libname=%s", renderer_library);
+    if (vulkan_qa) {
+        // RenderPearl passes LWJGL's resolved loader path to SDL and compares the two dispatch pointers.
+        snprintf(vulkan_library, sizeof(vulkan_library), "-Dorg.lwjgl.vulkan.libname=%s/libbamboo_vulkan_probe_loader.so",
+                 libraries);
+    } else {
+        strlcpy(vulkan_library, "-Dorg.lwjgl.vulkan.libname=libvulkan.so", sizeof(vulkan_library));
+    }
     snprintf(openal, sizeof(openal), "-Dorg.lwjgl.openal.libname=%s/libopenal.so", libraries);
     snprintf(natives, sizeof(natives), "-Dorg.lwjgl.librarypath=%s", fields[LWJGL_NATIVES]);
     const char *jna_directory = libraries;
@@ -270,16 +307,20 @@ int bamboo_launch(ANativeActivity *activity) {
         window_library, opengl, openal, natives, jna, cpu_option, manufacturer_option,
         renderer_option, vendor_option, version_option, logical_cpus_option,
         legacy ? "-Dbamboo.android.legacyMobileGL=true" : "-Dbamboo.android.legacyMobileGL=false",
-        freetype, "-Dorg.lwjgl.vulkan.libname=libvulkan.so",
+        freetype, vulkan_library,
     };
     size_t host_count = legacy ? ARRAY_LENGTH(host) - 2 : ARRAY_LENGTH(host);
     const char *options[BAMBOO_MAX_JAVA_ARGS];
-    if (java_count > ARRAY_LENGTH(options) - host_count) {
+    if (java_count > ARRAY_LENGTH(options) - host_count - (size_t)vulkan_qa) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Too many JVM arguments");
         goto finish;
     }
     memcpy(options, fields + FIRST_ARG, java_count * sizeof(options[0]));
     memcpy(options + java_count, host, host_count * sizeof(host[0]));
+    if (vulkan_qa) {
+        options[java_count + host_count++] = "-Dbamboo.android.vulkanQa=true";
+        __android_log_print(ANDROID_LOG_INFO, TAG, "Requested PanVK renderer for the SDL3 Vulkan validation");
+    }
     const char *const *game_args = fields + FIRST_ARG + java_count;
     size_t game_count = count - FIRST_ARG - java_count;
     const char *legacy_args[BAMBOO_MAX_GAME_ARGS];
@@ -320,7 +361,7 @@ int bamboo_launch(ANativeActivity *activity) {
     bamboo_startup_enter_jvm();
     result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY], fields[LOG],
                              fields[MAIN], options, java_count + host_count,
-                             game_args, game_count, bamboo_startup_register, true, exit_status_fd);
+                             game_args, game_count, before_main, true, exit_status_fd);
 
 finish:
     bamboo_pacing_stop();
