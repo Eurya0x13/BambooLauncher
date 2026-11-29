@@ -32,4 +32,10 @@ void bamboo_frame_rates_show(bool visible);
 BambooFrameMetrics bamboo_frame_rates_snapshot(void);
 bool bamboo_frame_rates_uses_timestamps(void *display, void *surface);
 
+// Vulkan supplies timings from its current swapchain on the render thread.
+// An epoch of zero means the HUD is hidden.
+uint64_t bamboo_frame_rates_hud_epoch(void);
+void bamboo_frame_rates_record_vulkan(uint64_t epoch, const int64_t *present_ns, unsigned count, bool incomplete);
+void bamboo_frame_rates_reset_hud(void);
+
 #endif

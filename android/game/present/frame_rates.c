@@ -25,7 +25,11 @@ typedef struct {
     bool missing_present;
 } SubmittedFrame;
 
-static atomic_bool visible;
+static atomic_uint_fast64_t visible_epoch;
+
+uint64_t bamboo_frame_rates_hud_epoch(void) {
+    return atomic_load_explicit(&visible_epoch, memory_order_relaxed);
+}
 
 // Owned by the render thread through the outer swap.
 static struct {
@@ -55,7 +59,7 @@ static struct {
     EGLnsecsANDROID last_present, interval_anchor;
     uint64_t observed_intervals, observed_ns, last_rate_ns;
     uint16_t last_rate;
-    bool missing_data;
+    bool missing_data, vulkan;
 } rates = {
     .lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER,
     .hud_epoch = 1, .draw_epoch = 1,
@@ -67,7 +71,7 @@ static uint64_t monotonic_ns(void) {
     return (uint64_t)time.tv_sec * NS_PER_SECOND + (uint64_t)time.tv_nsec;
 }
 
-static void clear_hud_samples(void) {
+static void clear_hud_samples(bool visible) {
     rates.hud_epoch++;
     rates.submitted = rates.presented = rates.sampled_submitted = rates.sampled_presented = 0;
     rates.sample_ns = monotonic_ns();
@@ -75,6 +79,9 @@ static void clear_hud_samples(void) {
     rates.interval_anchor = 0;
     rates.observed_intervals = rates.observed_ns = rates.last_rate_ns = 0;
     rates.missing_data = false;
+    rates.vulkan = false;
+    atomic_store_explicit(&visible_epoch, visible ? rates.hud_epoch : 0, memory_order_relaxed);
+    if (rates.count && !rates.querying) pthread_cond_signal(&rates.changed);
 }
 
 static void mark_missing_present(void) {
@@ -89,17 +96,16 @@ static unsigned pending_fields(const SubmittedFrame *frame) {
     return fields;
 }
 
-static void account_hud_sample(const SubmittedFrame *frame) {
-    if (frame->hud_epoch != rates.hud_epoch) return;
-    if (frame->present > rates.last_present) {
+static void account_present_time(int64_t present, bool missing) {
+    if (present > rates.last_present) {
         if (rates.interval_anchor) {
-            rates.observed_ns += (uint64_t)(frame->present - rates.interval_anchor);
+            rates.observed_ns += (uint64_t)(present - rates.interval_anchor);
             rates.observed_intervals++;
         }
-        rates.last_present = frame->present;
-        rates.interval_anchor = frame->present;
+        rates.last_present = present;
+        rates.interval_anchor = present;
         rates.presented++;
-    } else if (frame->missing_present) {
+    } else if (missing) {
         mark_missing_present();
     }
 }
@@ -132,7 +138,8 @@ static void *read_frame_times(void *unused) {
         // Keep HUD accounting in submission order. GPU feedback can bypass a
         // frame whose present fence is still pending.
         while (rates.count && !pending_fields(&rates.queue[rates.head])) {
-            account_hud_sample(&rates.queue[rates.head]);
+            const SubmittedFrame *frame = &rates.queue[rates.head];
+            if (frame->hud_epoch == rates.hud_epoch) account_present_time(frame->present, frame->missing_present);
             rates.head = (rates.head + 1) % QUEUE_CAPACITY;
             rates.count--;
         }
@@ -246,7 +253,7 @@ bool bamboo_frame_rates_uses_timestamps(void *display, void *surface) {
 }
 
 bool bamboo_frame_rates_before_swap(void *display, void *surface, bool measure_draw) {
-    const bool hud = atomic_load_explicit(&visible, memory_order_relaxed);
+    const bool hud = bamboo_frame_rates_hud_epoch() != 0;
     if (swap.display != display || swap.surface != surface) {
         if (swap.surface) bamboo_frame_rates_detach();
         if (hud || measure_draw) bind_egl(display, surface);
@@ -266,7 +273,7 @@ bool bamboo_frame_rates_before_swap(void *display, void *surface, bool measure_d
         if (ATrace_isEnabled()) return false;
 #endif
         pthread_mutex_lock(&rates.lock);
-        const bool idle = !rates.querying && !atomic_load_explicit(&visible, memory_order_relaxed);
+        const bool idle = !rates.querying && !bamboo_frame_rates_hud_epoch();
         pthread_mutex_unlock(&rates.lock);
         if (idle) {
             if (eglSurfaceAttrib(display, surface, EGL_TIMESTAMPS_ANDROID, EGL_FALSE)) {
@@ -327,9 +334,9 @@ void bamboo_frame_rates_after_swap(bool submitted) {
     swap.valid = false;
     swap.frame = (SubmittedFrame){0};
     const bool draw = swap.draw_active && frame.started_ns > 0;
-    if (!submitted || (!draw && !atomic_load_explicit(&visible, memory_order_relaxed))) return;
+    if (!submitted || (!draw && !bamboo_frame_rates_hud_epoch())) return;
     pthread_mutex_lock(&rates.lock);
-    const bool hud = atomic_load_explicit(&visible, memory_order_relaxed);
+    const bool hud = bamboo_frame_rates_hud_epoch() != 0;
     if (hud || draw) {
         if (hud) rates.submitted++;
         frame.sequence = ++rates.sequence;
@@ -349,6 +356,23 @@ void bamboo_frame_rates_after_swap(bool submitted) {
     pthread_mutex_unlock(&rates.lock);
 }
 
+void bamboo_frame_rates_record_vulkan(uint64_t epoch, const int64_t *present_ns, unsigned count, bool incomplete) {
+    pthread_mutex_lock(&rates.lock);
+    if (epoch && epoch == bamboo_frame_rates_hud_epoch()) {
+        rates.submitted++;
+        rates.vulkan = true;
+        if (incomplete) mark_missing_present();
+        for (unsigned i = 0; i < count; ++i) account_present_time(present_ns[i], false);
+    }
+    pthread_mutex_unlock(&rates.lock);
+}
+
+void bamboo_frame_rates_reset_hud(void) {
+    pthread_mutex_lock(&rates.lock);
+    clear_hud_samples(bamboo_frame_rates_hud_epoch() != 0);
+    pthread_mutex_unlock(&rates.lock);
+}
+
 void bamboo_frame_rates_detach(void) {
     pthread_mutex_lock(&rates.lock);
     // Retire the queue and wait for the single in-flight EGL call before destruction.
@@ -357,7 +381,7 @@ void bamboo_frame_rates_detach(void) {
     rates.head = rates.count = 0;
     rates.feedback = (BambooDrawFeedback){0};
     rates.gpu_sequence = 0;
-    clear_hud_samples();
+    clear_hud_samples(bamboo_frame_rates_hud_epoch() != 0);
     while (rates.querying) pthread_cond_wait(&rates.changed, &rates.lock);
     rates.read = NULL;
     pthread_mutex_unlock(&rates.lock);
@@ -385,10 +409,7 @@ void bamboo_frame_rates_stop(void) {
 
 void bamboo_frame_rates_show(bool show) {
     pthread_mutex_lock(&rates.lock);
-    if (show != atomic_exchange_explicit(&visible, show, memory_order_relaxed)) {
-        clear_hud_samples();
-        if (rates.count && !rates.querying) pthread_cond_signal(&rates.changed);
-    }
+    if (show != (bamboo_frame_rates_hud_epoch() != 0)) clear_hud_samples(show);
     pthread_mutex_unlock(&rates.lock);
 }
 
@@ -407,16 +428,16 @@ BambooFrameMetrics bamboo_frame_rates_snapshot(void) {
     pthread_mutex_lock(&rates.lock);
     const uint64_t now = monotonic_ns();
     const uint64_t elapsed = now - rates.sample_ns;
-    if (atomic_load_explicit(&visible, memory_order_relaxed) && elapsed >= NS_PER_SECOND * 9 / 10) {
+    if (bamboo_frame_rates_hud_epoch() && elapsed >= NS_PER_SECOND * 9 / 10) {
         metrics.submit_fps = frame_metric((rates.submitted - rates.sampled_submitted) * NS_PER_SECOND, elapsed, false);
         const uint64_t confirmed = rates.presented - rates.sampled_presented;
         const bool has_estimate = rates.observed_ns >= NS_PER_SECOND / 5 && rates.observed_intervals >= 3;
         bool fresh = true;
-        if (rates.last_present && !rates.missing_data) {
+        if (rates.last_present && !rates.missing_data && (!rates.vulkan || confirmed)) {
             metrics.present_fps = frame_metric(confirmed * NS_PER_SECOND, elapsed, false);
         } else if (has_estimate) {
             // Estimate from contiguous intervals bounded by real present fences.
-            // Never span an EGL history gap or substitute the panel refresh rate.
+            // Never span a timestamp history gap or substitute the panel refresh rate.
             metrics.present_fps = frame_metric(rates.observed_intervals * NS_PER_SECOND, rates.observed_ns, true);
         } else {
             fresh = false;

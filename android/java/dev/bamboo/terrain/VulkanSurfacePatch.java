@@ -1,10 +1,12 @@
 package dev.bamboo.terrain;
 
 import dev.bamboo.atlas.AtlasAgent;
+import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.*;
@@ -14,12 +16,14 @@ import static org.objectweb.asm.Opcodes.*;
 final class VulkanSurfacePatch {
     private static final String CLIENT = "net/minecraft/client/Minecraft";
     private static final String VULKAN = "com/mojang/renderpearl/backend/vulkan/VulkanGpuSurface";
+    private static final String FEATURE_SETS = "com/mojang/renderpearl/backend/vulkan/VulkanFeatureSets";
+    private static final String FEATURE_SET = "com/mojang/renderpearl/backend/vulkan/init/FeatureSet";
     private static final String DEVICE = "com/mojang/renderpearl/api/device/GpuDevice";
     private static final String SURFACE = "Lcom/mojang/renderpearl/api/device/GpuSurface;";
     private static final String WINDOW = "Lcom/mojang/blaze3d/platform/Window;";
     private static final String SIGNALS = "dev/bamboo/startup/StartupSignals";
     private static final String CAPS = "org/lwjgl/vulkan/VkSurfaceCapabilitiesKHR";
-    private static final String TRANSFORM = "bamboo$windowTransform";
+    private static final String PRESENTATION = "dev/bamboo/terrain/VulkanPresentation";
     private static final String PREPARE = "bamboo$prepareVulkanSurface";
     private static final String CLOSE = "bamboo$closeWindowSurface";
 
@@ -27,7 +31,12 @@ final class VulkanSurfacePatch {
 
     static boolean install(Path client, ClassLoader loader, Instrumentation instrumentation) throws Exception {
         Map<String, byte[]> classes = AtlasAgent.patchClasses(client, loader, List.of(CLIENT, VULKAN),
-                (name, bytes) -> patch(name, bytes));
+                VulkanSurfacePatch::patch);
+        try {
+            classes.putAll(AtlasAgent.patchClasses(client, loader, List.of(FEATURE_SETS), VulkanSurfacePatch::patch));
+        } catch (IOException | NoSuchElementException | IllegalArgumentException error) {
+            System.err.println("Bamboo Vulkan HUD: optional display timing unavailable (" + error + ")");
+        }
         return AtlasAgent.install(loader, instrumentation, classes);
     }
 
@@ -36,6 +45,7 @@ final class VulkanSurfacePatch {
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
         if (name.equals(CLIENT)) patchClient(node);
+        else if (name.equals(FEATURE_SETS)) patchTimingFeatures(node);
         else patchBackend(node);
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
@@ -58,35 +68,43 @@ final class VulkanSurfacePatch {
                 || !preTransform.owner.equals("org/lwjgl/vulkan/VkSwapchainCreateInfoKHR")
                 || !preTransform.name.equals("preTransform"))
             throw new IllegalArgumentException("Unexpected Vulkan swapchain transform selection");
-        configure.instructions.set(transform, new MethodInsnNode(INVOKESTATIC, VULKAN, TRANSFORM, "(L" + CAPS + ";)I"));
-        node.methods.add(transformMethod());
+        configure.instructions.set(transform, new MethodInsnNode(INVOKESTATIC, PRESENTATION, "preTransform", "(L" + CAPS + ";)I"));
 
         MethodNode present = method(node, "present", "()V");
         MethodInsnNode queue = call(present, "org/lwjgl/vulkan/KHRSwapchain", "vkQueuePresentKHR");
-        InsnList report = new InsnList();
-        report.add(new InsnNode(DUP));
-        report.add(new MethodInsnNode(INVOKESTATIC, SIGNALS, "vulkanPresented", "(I)V"));
-        present.instructions.insert(queue, report);
+        if (!queue.desc.equals("(Lorg/lwjgl/vulkan/VkQueue;Lorg/lwjgl/vulkan/VkPresentInfoKHR;)I"))
+            throw new IllegalArgumentException("Unexpected Vulkan present signature");
+        queue.owner = PRESENTATION;
+        queue.name = "present";
+
+        MethodNode retire = method(node, "destroySwapchain", "()V");
+        MethodInsnNode destroySwapchain = call(retire, "org/lwjgl/vulkan/KHRSwapchain", "vkDestroySwapchainKHR");
+        retire.instructions.insert(destroySwapchain,
+                new MethodInsnNode(INVOKESTATIC, SIGNALS, "vulkanSwapchainDestroyed", "()V"));
     }
 
-    private static MethodNode transformMethod() {
-        MethodNode method = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, TRANSFORM,
-                "(L" + CAPS + ";)I", null, null);
-        LabelNode current = new LabelNode();
-        InsnList code = method.instructions;
-        code.add(new VarInsnNode(ALOAD, 0));
-        code.add(new MethodInsnNode(INVOKEVIRTUAL, CAPS, "supportedTransforms", "()I"));
-        code.add(new InsnNode(ICONST_1)); // VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
-        code.add(new InsnNode(IAND));
-        code.add(new JumpInsnNode(IFEQ, current));
-        code.add(new InsnNode(ICONST_1));
-        code.add(new InsnNode(IRETURN));
-        code.add(current);
-        code.add(sameFrame());
-        code.add(new VarInsnNode(ALOAD, 0));
-        code.add(new MethodInsnNode(INVOKEVIRTUAL, CAPS, "currentTransform", "()I"));
-        code.add(new InsnNode(IRETURN));
-        return method;
+    private static void patchTimingFeatures(ClassNode node) {
+        MethodNode optional = method(node, "optionalFeatureSets", "()Ljava/util/Set;");
+        for (AbstractInsnNode insn : optional.instructions.toArray()) {
+            if (insn.getOpcode() != ARETURN) continue;
+            InsnList code = new InsnList();
+            // Keep the game's selection and let its feature checks enable the extension only when advertised.
+            code.add(new TypeInsnNode(NEW, "java/util/LinkedHashSet"));
+            code.add(new InsnNode(DUP_X1));
+            code.add(new InsnNode(SWAP));
+            code.add(new MethodInsnNode(INVOKESPECIAL, "java/util/LinkedHashSet", "<init>", "(Ljava/util/Collection;)V"));
+            code.add(new InsnNode(DUP));
+            code.add(new TypeInsnNode(NEW, FEATURE_SET));
+            code.add(new InsnNode(DUP));
+            code.add(new LdcInsnNode("Bamboo display timing"));
+            code.add(new LdcInsnNode("VK_GOOGLE_display_timing"));
+            code.add(new MethodInsnNode(INVOKESTATIC, "java/util/Set", "of", "(Ljava/lang/Object;)Ljava/util/Set;", true));
+            code.add(new MethodInsnNode(INVOKESTATIC, "java/util/Set", "of", "()Ljava/util/Set;", true));
+            code.add(new MethodInsnNode(INVOKESPECIAL, FEATURE_SET, "<init>", "(Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)V"));
+            code.add(new MethodInsnNode(INVOKEINTERFACE, "java/util/Set", "add", "(Ljava/lang/Object;)Z"));
+            code.add(new InsnNode(POP));
+            optional.instructions.insertBefore(insn, code);
+        }
     }
 
     private static void patchClient(ClassNode node) {

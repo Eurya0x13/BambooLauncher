@@ -26,6 +26,7 @@ lwjgl_sources=()
 swappy_sources=()
 frame_schedule_sources=()
 performance_tuner_sources=()
+vulkan_sources=()
 swappy=0
 swappy_implementation=bamboo
 hooked_mobilegl=0
@@ -113,6 +114,9 @@ case "$variant" in
         ;;
     *) printf 'Usage: %s [output-directory] [surface|sdl3|sdl3-vulkan|pacing|frame-replay|ball-game|vanilla|launcher] [native-output]\n' "$0" >&2; exit 2 ;;
 esac
+if [[ "$vulkan_qa" == ON ]]; then
+    vulkan_sources=("$present_dir/vulkan_rates.c")
+fi
 if [[ "$frame_timeline" != 0 && "$frame_timeline" != 1 ]]; then
     printf 'BAMBOO_ANDROID_FRAME_TIMELINE must be 0 or 1\n' >&2
     exit 2
@@ -300,7 +304,7 @@ fi
     "$present_dir/controller.c" "$present_dir/presenter.c" "$present_dir/present_timing.c" "$present_dir/frame_rates.c" "${frame_schedule_sources[@]}" \
     "$frame_context_dir/frame_timeline.c" "$host_dir/touch.c" "$host_dir/event_wait.c" \
     "$glue/android_native_app_glue.c" \
-    "${swappy_sources[@]}" "${performance_tuner_sources[@]}" \
+    "${swappy_sources[@]}" "${performance_tuner_sources[@]}" "${vulkan_sources[@]}" \
     "${glfw_sources[@]}" -Wl,--no-undefined,-soname,libbamboo_game.so -landroid -llog -ldl -lm -lEGL \
     "${legacy_objects[@]}" "${render_libraries[@]}" -o "$native/libbamboo_game.so"
 if [[ "$variant" == surface ]]; then

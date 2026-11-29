@@ -14,6 +14,7 @@
 
 #ifdef SDL_VIDEO_VULKAN
 #include "video/android/SDL_androidvulkan.h"
+#include "../present/frame_rates.h"
 #include <android/log.h>
 #endif
 
@@ -38,6 +39,14 @@ struct SDL_VideoData {
     BambooWindowBinding vulkan_binding;
 #endif
 };
+
+#ifdef SDL_VIDEO_VULKAN
+static void release_vulkan_binding(struct SDL_VideoData *video) {
+    if (!video->vulkan_binding.handle) return;
+    bamboo_frame_rates_reset_hud();
+    bamboo_window_release(&video->vulkan_binding);
+}
+#endif
 
 bool bamboo_sdl_prepare(void) {
     SDL_SetMainReady();
@@ -159,7 +168,7 @@ static void video_quit(SDL_VideoDevice *device) {
     SDL_GetMouse()->SetRelativeMouseMode = NULL;
     glfwTerminate();
 #ifdef SDL_VIDEO_VULKAN
-    bamboo_window_release(&device->internal->vulkan_binding);
+    release_vulkan_binding(device->internal);
 #endif
 }
 
@@ -227,7 +236,7 @@ static void destroy_vulkan_surface(SDL_VideoDevice *device, VkInstance instance,
     video->vulkan_surface = VK_NULL_HANDLE;
     __android_log_print(ANDROID_LOG_INFO, "BambooGame", "BAMBOO_VK_SURFACE_DETACHED generation=%u revision=%u",
                         video->vulkan_binding.generation, video->vulkan_binding.revision);
-    bamboo_window_release(&video->vulkan_binding);
+    release_vulkan_binding(video);
 }
 
 bool bamboo_sdl_vulkan_surface_current(SDL_Window *window, unsigned *generation) {
@@ -256,7 +265,7 @@ bool bamboo_sdl_vulkan_revision(unsigned *revision) {
 
 void bamboo_sdl_release_vulkan_window(void) {
     SDL_VideoDevice *device = SDL_GetVideoDevice();
-    if (device) bamboo_window_release(&device->internal->vulkan_binding);
+    if (device) release_vulkan_binding(device->internal);
 }
 #endif
 #endif

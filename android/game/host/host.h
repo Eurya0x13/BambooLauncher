@@ -33,6 +33,7 @@ bool bamboo_window_current(const BambooWindowBinding *binding);
 bool bamboo_window_stopped(void);
 #if BAMBOO_ANDROID_VULKAN_QA
 bool bamboo_window_await(void);
+unsigned bamboo_window_size_revision(void);
 bool bamboo_sdl_vulkan_surface_stale(void);
 bool bamboo_sdl_vulkan_revision(unsigned *revision);
 void bamboo_sdl_release_vulkan_window(void);

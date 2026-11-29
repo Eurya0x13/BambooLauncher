@@ -213,6 +213,38 @@ static void test_shared_draw_samples(void) {
     bamboo_frame_rates_show(true);
 }
 
+static void test_vulkan_samples(void) {
+    const uint16_t unavailable = BAMBOO_FRAME_METRIC_UNAVAILABLE;
+    bamboo_frame_rates_reset_hud();
+    uint64_t epoch = bamboo_frame_rates_hud_epoch();
+    assert(epoch);
+    bamboo_frame_rates_record_vulkan(epoch, NULL, 0, false);
+    seconds++;
+    assert_metrics(1, unavailable, unavailable);
+
+    const int64_t timestamps[] = {10000000, 20000000, 20000000, 30000000};
+    bamboo_frame_rates_record_vulkan(epoch, NULL, 0, false);
+    bamboo_frame_rates_record_vulkan(epoch, timestamps, 4, false);
+    seconds++;
+    assert_metrics(2, 3, 100);
+    bamboo_frame_rates_record_vulkan(epoch, NULL, 0, false);
+    seconds++;
+    assert_metrics(1, unavailable, unavailable);
+
+    bamboo_frame_rates_reset_hud();
+    assert(bamboo_frame_rates_hud_epoch() != epoch);
+    bamboo_frame_rates_record_vulkan(epoch, timestamps, 4, false);
+    epoch = bamboo_frame_rates_hud_epoch();
+    bamboo_frame_rates_record_vulkan(epoch, NULL, 0, false);
+    seconds++;
+    assert_metrics(1, unavailable, unavailable);
+
+    bamboo_frame_rates_show(false);
+    assert(!bamboo_frame_rates_hud_epoch());
+    bamboo_frame_rates_record_vulkan(epoch, timestamps, 4, false);
+    assert_metrics(unavailable, unavailable, unavailable);
+}
+
 int main(void) {
     const uint16_t unavailable = BAMBOO_FRAME_METRIC_UNAVAILABLE;
     const uint16_t estimated = BAMBOO_FRAME_METRIC_ESTIMATED;
@@ -283,7 +315,6 @@ int main(void) {
     submit_frame(&surface_token, true);
     seconds++;
     assert_metrics(1, unavailable, unavailable);
-    bamboo_frame_rates_show(false);
-    assert_metrics(unavailable, unavailable, unavailable);
+    test_vulkan_samples();
     bamboo_frame_rates_stop();
 }

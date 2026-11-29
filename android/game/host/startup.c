@@ -2,7 +2,9 @@
 #include "startup_state.h"
 #if BAMBOO_ANDROID_VULKAN_QA
 #include "host.h"
-#include <vulkan/vulkan_core.h>
+#include "vulkan_rates.h"
+#include "frame_rates.h"
+#include "present_timing.h"
 #endif
 
 #include <android/log.h>
@@ -101,6 +103,12 @@ static jboolean progress(JNIEnv *env, jclass cls, jint stage, jint completed, ji
 }
 
 #if BAMBOO_ANDROID_VULKAN_QA
+// The renderer configures and presents on the same thread.
+static _Thread_local struct {
+    unsigned surface_revision, size_revision, display_revision;
+    bool compositor_rotation;
+} vulkan_rotation;
+
 static jboolean vulkan_surface_stale(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
@@ -113,12 +121,49 @@ static jboolean await_vulkan_window(JNIEnv *env, jclass cls) {
     return bamboo_window_await() ? JNI_TRUE : JNI_FALSE;
 }
 
-static void vulkan_presented(JNIEnv *env, jclass cls, jint result) {
+static jint vulkan_pre_transform(JNIEnv *env, jclass cls, jint current, jint supported) {
     (void)env;
     (void)cls;
+    const jint identity = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    const jint selected = supported & identity ? identity : current;
+    vulkan_rotation.compositor_rotation = selected != current &&
+        bamboo_sdl_vulkan_revision(&vulkan_rotation.surface_revision);
+    if (vulkan_rotation.compositor_rotation) {
+        vulkan_rotation.size_revision = bamboo_window_size_revision();
+        vulkan_rotation.display_revision = bamboo_display_revision();
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_VK_COMPOSITOR_ROTATION current=0x%x preTransform=0x%x revision=%u",
+            (unsigned)current, (unsigned)selected, vulkan_rotation.surface_revision);
+    }
+    return selected;
+}
+
+static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, jlong info,
+        jlong present_proc, jlong timing_proc) {
+    (void)env;
+    (void)cls;
+    const uint64_t epoch = bamboo_frame_rates_hud_epoch();
+    const bool startup_active = atomic_load_explicit(&active, memory_order_acquire);
     unsigned revision;
-    if (!atomic_load_explicit(&active, memory_order_acquire) || !bamboo_sdl_vulkan_revision(&revision)) return;
-    bamboo_startup_swap(revision, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
+    const bool current = (epoch || startup_active || vulkan_rotation.compositor_rotation) &&
+        bamboo_sdl_vulkan_revision(&revision);
+    const VkResult result = bamboo_vulkan_queue_present(current ? epoch : 0,
+        (VkDevice)(uintptr_t)device, (VkQueue)(uintptr_t)queue, (const VkPresentInfoKHR *)(uintptr_t)info,
+        (PFN_vkQueuePresentKHR)(uintptr_t)present_proc, (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
+    if (startup_active && current) bamboo_startup_swap(revision, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
+    // Android can repeat this advisory whenever the compositor rotates an
+    // identity swapchain. Keep usable images until the window configuration changes.
+    if (result == VK_SUBOPTIMAL_KHR && vulkan_rotation.compositor_rotation && current &&
+        revision == vulkan_rotation.surface_revision &&
+        bamboo_window_size_revision() == vulkan_rotation.size_revision &&
+        bamboo_display_revision() == vulkan_rotation.display_revision) return VK_SUCCESS;
+    return result;
+}
+
+static void vulkan_swapchain_destroyed(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    vulkan_rotation.compositor_rotation = false;
+    bamboo_vulkan_forget_swapchain();
 }
 #endif
 
@@ -137,7 +182,9 @@ bool bamboo_startup_register(JNIEnv *env) {
 #if BAMBOO_ANDROID_VULKAN_QA
             {"vulkanSurfaceStale", "()Z", (void *)vulkan_surface_stale},
             {"awaitVulkanWindow", "()Z", (void *)await_vulkan_window},
-            {"vulkanPresented", "(I)V", (void *)vulkan_presented},
+            {"vulkanPreTransform", "(II)I", (void *)vulkan_pre_transform},
+            {"vulkanPresent", "(JJJJJ)I", (void *)vulkan_present},
+            {"vulkanSwapchainDestroyed", "()V", (void *)vulkan_swapchain_destroyed},
 #endif
         };
         jmethodID connected = (*env)->GetStaticMethodID(env, signals, "connected", "()V");

@@ -30,6 +30,8 @@ DEPENDENCIES = {
                             "e663738c519a06f6d659882fa8e4e09af7f10e921929ee5cc54a7587f62ed4c9"),
     "opengl": (MAVEN, "org/lwjgl/lwjgl-opengl/3.3.3", "lwjgl-opengl-3.3.3.jar",
                "5062da750e5f7ec89e27e8b67b7d40fa8c4b16890159e35f828116ce6c8eca1e"),
+    "vulkan": (MAVEN, "org/lwjgl/lwjgl-vulkan/3.3.3", "lwjgl-vulkan-3.3.3.jar",
+               "d7715b77abb79c02c2b1928c0b3686762deccfbfd36a4c676c170c1eb138de78"),
     "stb": ("https://libraries.minecraft.net", "org/lwjgl/lwjgl-stb/3.3.3", "lwjgl-stb-3.3.3.jar",
             "0cff7aa46ea9d70fcc20857015293ea80fbf21adcac34600c84da9b81a44ca93"),
     "launchwrapper": ("https://libraries.minecraft.net", "net/minecraft/launchwrapper/1.12", "launchwrapper-1.12.jar",
@@ -119,7 +121,8 @@ def build(cache, output, bootstrap, android):
             jdk("javac", "--release", 8, "-d", startup, platform / "startup/StartupSignals.java",
                 platform / "terrain/GpuHudSampler.java")
             pack(output.with_name("bamboo-startup.jar"), startup, startup.rglob("*.class"))
-            compile_path.extend([dependency(cache, "lwjgl"), dependency(cache, "opengl"), startup])
+            compile_path.extend([dependency(cache, key) for key in ("lwjgl", "opengl", "vulkan")])
+            compile_path.append(startup)
             entry = "LauncherAgent"
         jdk("javac", "--release", 17 if android else 16, "-cp", os.pathsep.join(map(str, compile_path)),
             "-d", classes, *sorted(sources))

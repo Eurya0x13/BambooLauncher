@@ -27,6 +27,7 @@
 #include <jni.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@ static struct {
     pthread_cond_t changed;
     ANativeWindow *pending;
     int width, height;
+    atomic_uint size_revision;
     BambooSurfaceLifecycle surface;
     bool focused;
     bool stopped;
@@ -308,9 +310,14 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEn
 
 // The size belongs to host.pending and is published with it under host.lock.
 static void read_window_size(ANativeWindow *window) {
-    host.width = ANativeWindow_getWidth(window);
-    host.height = ANativeWindow_getHeight(window);
-    if (host.width <= 0 || host.height <= 0) host.width = host.height = 0;
+    int width = ANativeWindow_getWidth(window);
+    int height = ANativeWindow_getHeight(window);
+    if (width <= 0 || height <= 0) width = height = 0;
+    if (host.width != width || host.height != height) {
+        host.width = width;
+        host.height = height;
+        atomic_fetch_add_explicit(&host.size_revision, 1, memory_order_release);
+    }
 }
 
 void bamboo_set_window(ANativeWindow *window) {
@@ -524,6 +531,10 @@ static bool wait_window_locked(void) {
 }
 
 #if BAMBOO_ANDROID_VULKAN_QA
+unsigned bamboo_window_size_revision(void) {
+    return atomic_load_explicit(&host.size_revision, memory_order_acquire);
+}
+
 bool bamboo_window_await(void) {
     pthread_mutex_lock(&host.lock);
     const bool ready = wait_window_locked();
