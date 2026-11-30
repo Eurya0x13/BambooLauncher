@@ -1,30 +1,33 @@
 //! Shared file-transfer runtime. Installation jobs retain their own publication and recovery state.
 mod http;
+mod segments;
 
-pub(super) use http::{Endpoint, Policy, Sample, retryable};
+pub(super) use http::{Endpoint, JobHosts, Policy, Sample, retryable};
 
 use anyhow::{Result, ensure};
 use reqwest::{StatusCode, header};
 use sha1::{Digest as _, Sha1};
-use sha2::{Sha256, Sha512};
+#[cfg(not(target_os = "android"))]
+use sha2::Sha256;
+use sha2::Sha512;
 use std::{
     collections::HashMap,
     fs,
-    io::{self, Read},
+    io::{self, Read, Seek as _},
     path::Path,
     sync::{Arc, LazyLock, Mutex, Weak},
     time::Duration,
 };
-use tokio::{
-    fs::File,
-    io::{AsyncSeekExt as _, AsyncWriteExt as _},
-    sync::Semaphore,
-};
+use tokio::{fs::File, io::AsyncWriteExt as _, sync::Semaphore};
 
 use super::Control;
 
 const BUFFER: usize = 128 * 1024;
-static DISK: Semaphore = Semaphore::const_new(4);
+pub(super) const CACHE_CHECK_LIMIT: usize = 8;
+// Cached-file hashing and transfer writes can make progress together. Both
+// budgets are shared across installations.
+static CACHE_CHECKS: Semaphore = Semaphore::const_new(CACHE_CHECK_LIMIT);
+static DISK: Semaphore = Semaphore::const_new(8);
 static RUNTIME: LazyLock<io::Result<tokio::runtime::Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -59,6 +62,7 @@ pub(super) enum Expected<'a> {
 #[derive(Clone)]
 enum Hash {
     Sha1(Sha1, Option<Box<Sha512>>),
+    #[cfg(not(target_os = "android"))]
     Sha256(Sha256),
 }
 impl Expected<'_> {
@@ -83,6 +87,7 @@ impl Expected<'_> {
             (Self::Sha256(expected), Hash::Sha256(hash)) => {
                 expected.eq_ignore_ascii_case(&format!("{:x}", hash.finalize()))
             }
+            #[cfg(not(target_os = "android"))]
             _ => false,
         }
     }
@@ -96,6 +101,7 @@ impl Hash {
                     second.update(bytes);
                 }
             }
+            #[cfg(not(target_os = "android"))]
             Self::Sha256(state) => state.update(bytes),
         }
     }
@@ -104,12 +110,44 @@ impl Hash {
 pub(super) async fn disk<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let permit = DISK.acquire().await?;
+    blocking(&DISK, f).await
+}
+
+pub(super) async fn check_cache<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    blocking(&CACHE_CHECKS, f).await
+}
+
+async fn blocking<T: Send + 'static>(
+    budget: &'static Semaphore,
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let permit = budget.acquire().await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         f()
     })
     .await?
+}
+
+async fn open_output(path: &Path, offset: u64) -> Result<File> {
+    let path = path.to_owned();
+    disk(move || {
+        let mut file = fs::File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(path)?;
+        if offset > 0 {
+            file.seek(io::SeekFrom::Start(offset))?;
+        } else if file.metadata()?.len() > 0 {
+            // Truncating even an empty tempfile can trigger writeback on close on ext4.
+            file.set_len(0)?;
+        }
+        Ok(File::from_std(file))
+    })
+    .await
 }
 
 // Entries live only while at least one installer is acquiring this verified content.
@@ -144,6 +182,9 @@ pub(super) struct Object<'a> {
     pub size: Option<u64>,
     pub limit: u64,
     pub digest: Expected<'a>,
+    /// Ticket and managed-runtime files must reach disk before reporting completion.
+    /// One-shot downloads can publish the flushed, verified temporary file directly.
+    pub sync_on_complete: bool,
 }
 
 impl Object<'_> {
@@ -160,7 +201,8 @@ impl Object<'_> {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, hash)),
                 Err(e) => return Err(e.into()),
             };
-            if file.metadata()?.len() > limit {
+            let length = file.metadata()?.len();
+            if length == 0 || length > limit {
                 return Ok((0, hash));
             }
             let mut size = 0;
@@ -205,11 +247,47 @@ impl Object<'_> {
                 hash = self.digest.start();
             }
         }
+        let mut full_response = None;
+        let probe_unknown = {
+            #[cfg(not(target_os = "android"))]
+            {
+                self.size.is_none() && matches!(endpoint.policy, Policy::Java)
+            }
+            #[cfg(target_os = "android")]
+            {
+                false
+            }
+        };
+        if (self.size.is_some_and(|size| size >= segments::THRESHOLD) || probe_unknown)
+            && endpoint.probe_ranges()
+            && offset < self.size.unwrap_or(self.limit)
+        {
+            match self
+                .segmented(endpoint, path, (offset, hash), control, progress, verifying)
+                .await?
+            {
+                segments::Outcome::Complete(size) => return Ok(size),
+                segments::Outcome::Single(body) => {
+                    full_response = body;
+                    offset = 0;
+                    hash = self.digest.start();
+                }
+                segments::Outcome::Tail(start, state) => {
+                    offset = start;
+                    hash = state;
+                }
+            }
+        }
         loop {
             progress(offset, self.size);
-            let mut body = endpoint
-                .get((offset > 0).then_some((offset, None)), control)
-                .await?;
+            let mut body = match full_response.take() {
+                Some(body) => body,
+                None => {
+                    endpoint
+                        .get((offset > 0).then_some((offset, None)), None, control)
+                        .await?
+                }
+            };
             let status = body.response.status();
             let resumed = offset > 0 && status == StatusCode::PARTIAL_CONTENT;
             let total = if resumed {
@@ -245,24 +323,27 @@ impl Object<'_> {
                 hash = self.digest.start();
                 self.size.or(length)
             };
-            let mut file = File::options()
-                .create(true)
-                .write(true)
-                .truncate(!resumed)
-                .open(path)
-                .await?;
-            file.seek(io::SeekFrom::Start(offset)).await?;
+            let mut file = open_output(path, offset).await?;
+            let mut output = tokio::io::BufWriter::with_capacity(BUFFER, &mut file);
             let mut bytes = offset;
             progress(bytes, total);
-            while let Some(chunk) = body.chunk(&endpoint.sample, control).await? {
+            loop {
+                let chunk = match body.chunk(&endpoint.sample, control).await {
+                    Ok(Some(chunk)) => chunk,
+                    tail => {
+                        output.flush().await?;
+                        tail?;
+                        break;
+                    }
+                };
                 bytes += chunk.len() as u64;
                 ensure!(bytes <= total.unwrap_or(self.limit), "响应超出下载文件大小");
                 let _slot = DISK.acquire().await?;
-                file.write_all(&chunk).await?;
-                file.flush().await?;
+                output.write_all(&chunk).await?;
                 hash.update(&chunk);
                 progress(bytes, total);
             }
+            drop(output);
             drop(body);
             if total.is_some_and(|n| bytes != n) {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "下载文件不完整").into());
@@ -270,7 +351,9 @@ impl Object<'_> {
             verifying();
             if self.digest.matches(hash) {
                 control.check_cancelled()?;
-                file.sync_all().await?;
+                if self.sync_on_complete {
+                    file.sync_all().await?;
+                }
                 return Ok(bytes);
             }
             file.set_len(0).await?;

@@ -404,18 +404,18 @@ impl FileSpec {
             root,
             control,
             worker.map_or(Transfer::Silent, Transfer::Worker),
+            true,
         ))
     }
 
-    pub(super) async fn fetch_slot(
+    pub(super) async fn fetch_checked_slot(
         &self,
         root: &Path,
         control: &Control,
         worker: usize,
-    ) -> Result<usize> {
-        self.fetch_with(root, control, Transfer::Worker(worker))
-            .await?;
-        Ok(worker)
+    ) -> Result<()> {
+        self.fetch_with(root, control, Transfer::Worker(worker), false)
+            .await
     }
 
     pub(super) fn repair(
@@ -425,7 +425,7 @@ impl FileSpec {
         control: &Control,
         report: &dyn Fn(TransferEvent),
     ) -> Result<()> {
-        transfer::run(self.fetch_with(root, control, Transfer::Observed(report)))
+        transfer::run(self.fetch_with(root, control, Transfer::Observed(report), true))
     }
 
     async fn fetch_with(
@@ -433,6 +433,7 @@ impl FileSpec {
         root: &Path,
         control: &Control,
         transfer: Transfer<'_>,
+        check_target: bool,
     ) -> Result<()> {
         ensure!(
             valid_hash(&self.sha1),
@@ -444,9 +445,24 @@ impl FileSpec {
             control.begin(worker, &self.label);
         }
         let mut temporary = None;
+        let mut check_target = check_target;
         let result = loop {
             if let Err(error) = control.ready().await {
                 break Err(error);
+            }
+            if check_target {
+                check_target = false;
+                let spec = self.clone();
+                let target = path.clone();
+                let local = Control {
+                    cancelled: control.cancelled.clone(),
+                    ..Control::default()
+                };
+                match transfer::check_cache(move || spec.cached(&target, &local)).await {
+                    Ok(Some(size)) => break Ok(size),
+                    Ok(None) => {}
+                    Err(e) => break Err(e),
+                }
             }
             match self
                 .fetch_or_reuse(&path, control, transfer, &mut temporary)
@@ -469,17 +485,8 @@ impl FileSpec {
         path: &Path,
         control: &Control,
         transfer: Transfer<'_>,
-        temporary: &mut Option<tempfile::TempDir>,
+        temporary: &mut Option<tempfile::TempPath>,
     ) -> Result<u64> {
-        let spec = self.clone();
-        let target = path.to_owned();
-        let local = Control {
-            cancelled: control.cancelled.clone(),
-            ..Control::default()
-        };
-        if let Some(n) = transfer::disk(move || spec.cached(&target, &local)).await? {
-            return Ok(n);
-        }
         let parent = path.parent().context("下载目录无效")?;
         tokio::fs::create_dir_all(parent).await?;
         let key = format!(
@@ -531,9 +538,9 @@ impl FileSpec {
             cache.join(key).with_extension("part")
         } else {
             if temporary.is_none() {
-                *temporary = Some(tempfile::tempdir_in(parent)?);
+                *temporary = Some(NamedTempFile::new_in(parent)?.into_temp_path());
             }
-            temporary.as_ref().unwrap().path().join("download.part")
+            temporary.as_ref().unwrap().to_path_buf()
         };
         let _lock = if control.download_cache.is_some() {
             Some(transfer::lock(&partial, control).await?)
@@ -545,6 +552,7 @@ impl FileSpec {
             size: self.size,
             limit: ARTIFACT_LIMIT,
             digest,
+            sync_on_complete: control.download_cache.is_some(),
         };
         let progress = |n, _| transfer.received(n, control);
         let verifying = || {

@@ -16,10 +16,13 @@ use crate::minecraft::{
     mirror,
 };
 
-const NETWORK_LIMIT: usize = 12;
-const HOST_LIMIT: usize = 6;
+const NETWORK_LIMIT: usize = 32;
+const HOST_LIMIT: usize = 8;
 static NETWORK: Semaphore = Semaphore::const_new(NETWORK_LIMIT);
-static HOSTS: LazyLock<Mutex<HashMap<String, Weak<Semaphore>>>> = LazyLock::new(Mutex::default);
+// Independent installations share the process budget but may each use eight
+// requests to an origin. A single installation cannot consume the whole budget.
+#[derive(Default)]
+pub(in crate::minecraft) struct JobHosts(Mutex<HashMap<String, Weak<Semaphore>>>);
 
 fn client(local: bool) -> Result<Client> {
     let mut builder = Client::builder()
@@ -98,9 +101,17 @@ pub(in crate::minecraft) struct Endpoint<'a> {
 }
 
 impl Endpoint<'_> {
+    pub(super) fn probe_ranges(&self) -> bool {
+        // The direct Mojang binary CDN commonly has an expensive first response.
+        // A cold file can use a single GET and an interrupted file an open-ended Range.
+        !(matches!(self.policy, Policy::Official)
+            && self.url.starts_with("https://piston-data.mojang.com/"))
+    }
+
     pub(super) async fn get(
         &self,
         range: Option<(u64, Option<u64>)>,
+        validator: Option<&header::HeaderValue>,
         control: &Control,
     ) -> Result<Body> {
         let mut url = Url::parse(self.url)?;
@@ -111,7 +122,7 @@ impl Endpoint<'_> {
             );
             let host = url.host_str().context("下载地址缺少主机")?;
             let pool = {
-                let mut hosts = HOSTS.lock().unwrap();
+                let mut hosts = control.http_hosts.0.lock().unwrap();
                 if let Some(pool) = hosts.get(host).and_then(Weak::upgrade) {
                     pool
                 } else {
@@ -139,6 +150,9 @@ impl Endpoint<'_> {
                     None => format!("bytes={start}-"),
                 };
                 request = request.header(header::RANGE, value);
+                if let Some(tag) = validator {
+                    request = request.header(header::IF_RANGE, tag.clone());
+                }
             }
             if let Policy::CurseForge(access) = self.policy
                 && let Some(key) = access.key()

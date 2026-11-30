@@ -237,8 +237,8 @@ fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Re
     let b = Control::default();
     transfer::run(async {
         futures_util::try_join!(
-            spec.fetch_slot(&first, &a, 0),
-            spec.fetch_slot(&second, &b, 0)
+            spec.fetch_checked_slot(&first, &a, 0),
+            spec.fetch_checked_slot(&second, &b, 0)
         )?;
         Ok(())
     })?;
@@ -246,5 +246,79 @@ fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Re
     assert_eq!((a.snapshot().files, b.snapshot().files), (1, 1));
     fs::write(first.join("mod.jar"), b"changed")?;
     assert_eq!(fs::read(second.join("mod.jar"))?, b"shared-value");
+    Ok(())
+}
+
+#[test]
+fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result<()> {
+    use std::{io::BufRead, net::TcpListener, thread};
+    let root = tempfile::tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let origin = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
+    let mut specs = Vec::new();
+    for i in 0..70 {
+        let name = format!("{i}.jar");
+        let data = format!("file-{i:02}");
+        specs.push(FileSpec::curseforge(
+            name.clone().into(),
+            name.clone(),
+            origin.join(&name)?.into(),
+            format!("{:x}", Sha1::digest(data.as_bytes())),
+            data.len() as u64,
+            CurseForgeAccess::Preview(origin.clone()),
+        )?);
+        if i != 45 {
+            fs::write(
+                root.path().join(name),
+                if i == 9 { "corrupt" } else { data.as_str() },
+            )?;
+        }
+    }
+    let server = thread::spawn(move || -> Result<Vec<String>> {
+        let mut paths = Vec::new();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while paths.len() < 2 {
+            let mut socket = match listener.accept() {
+                Ok((s, _)) => s,
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < until =>
+                {
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let reader = io::BufReader::new(&socket);
+            let mut lines = reader.lines();
+            let line = lines.next().unwrap()?;
+            let path = line.split_whitespace().nth(1).unwrap();
+            for line in lines {
+                if line?.is_empty() {
+                    break;
+                }
+            }
+            let i = path
+                .trim_start_matches('/')
+                .trim_end_matches(".jar")
+                .parse::<usize>()?;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nfile-{i:02}"
+            )?;
+            paths.push(path.to_owned());
+        }
+        paths.sort();
+        Ok(paths)
+    });
+    let control = Control::default();
+    super::super::fetch_batch(&preview_agent(), root.path(), &control, &specs)?;
+    assert_eq!(server.join().unwrap()?, ["/45.jar", "/9.jar"]);
+    assert_eq!(
+        (control.snapshot().files, control.snapshot().bytes),
+        (70, 490)
+    );
+    assert_eq!(fs::read(root.path().join("9.jar"))?, b"file-09");
     Ok(())
 }

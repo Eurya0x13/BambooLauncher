@@ -42,7 +42,7 @@ pub use loaders::{Loader, LoaderBuild, LoaderCatalog, LoaderSelection};
 pub use manifest::Version;
 
 const VERSION_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-const WORKERS: usize = 8;
+const WORKERS: usize = 12;
 
 #[cfg(target_os = "android")]
 pub fn data_dir() -> Result<PathBuf> {
@@ -307,6 +307,7 @@ struct ProgressState {
 
 #[derive(Default)]
 struct Control {
+    http_hosts: transfer::JobHosts,
     mirror: Option<mirror::Mirror>,
     download_cache: Option<PathBuf>,
     runtime_cache: Option<PathBuf>,
@@ -933,36 +934,106 @@ fn asset_files(index: AssetIndex) -> Result<Vec<FileSpec>> {
     Ok(files)
 }
 
+// Adjacent music files in an asset index can exceed 100 MiB per 32 entries.
+// Bound both hashing work and dispatch overhead so one scanner cannot hold the tail.
+fn cache_batches(files: &[FileSpec]) -> impl Iterator<Item = (usize, &[FileSpec])> {
+    const MAX_FILES: usize = 64;
+    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+    let mut offset = 0;
+    std::iter::from_fn(move || {
+        let start = offset;
+        let mut bytes = 0;
+        for spec in files[start..].iter().take(MAX_FILES) {
+            let cost = spec.size.unwrap_or(MAX_BYTES).min(MAX_BYTES);
+            if offset > start && bytes + cost > MAX_BYTES {
+                break;
+            }
+            bytes += cost;
+            offset += 1;
+        }
+        (offset > start).then(|| (start, &files[start..offset]))
+    })
+}
+
 fn fetch_batch(
     _agent: &ureq::Agent,
     root: &Path,
     control: &Control,
     files: &[FileSpec],
 ) -> Result<()> {
-    use futures_util::{TryStreamExt as _, stream};
-    // Each lane owns a stable progress slot. Completing a file admits the next one.
-    let mut pending = files.iter();
+    use futures_util::{StreamExt as _, stream};
+    use std::cell::RefCell;
+
+    let error = RefCell::new(None);
+    let fail = |cause| {
+        let mut error = error.borrow_mut();
+        if error.is_none() {
+            *error = Some(cause);
+            control.cancel();
+        }
+    };
     transfer::run(async {
-        let mut active = stream::FuturesUnordered::new();
-        for slot in 0..WORKERS {
-            if let Some(file) = pending.next() {
-                active.push(file.fetch_slot(root, control, slot));
-            }
-        }
-        loop {
-            let slot = match active.try_next().await {
-                Ok(Some(slot)) => slot,
-                Ok(None) => break,
-                Err(e) => {
-                    control.cancel();
-                    while futures_util::StreamExt::next(&mut active).await.is_some() {}
-                    return Err(e);
+        // Verify a group per blocking-pool dispatch. Start transfers as soon as any
+        // group yields misses, while other groups are still checking the local cache.
+        let groups = stream::iter(cache_batches(files))
+            .take_while(|_| std::future::ready(error.borrow().is_none()))
+            .map(|(start, batch)| async move {
+                control.ready().await?;
+                let root = root.to_owned();
+                let specs = batch.to_vec();
+                let local = Control {
+                    cancelled: control.cancelled.clone(),
+                    ..Control::default()
+                };
+                let (hits, bytes, misses) = transfer::check_cache(move || {
+                    let mut misses = Vec::new();
+                    let mut bytes = 0;
+                    for (i, spec) in specs.iter().enumerate() {
+                        local.check_cancelled()?;
+                        if let Some(n) = spec
+                            .cached(&root.join(&spec.path), &local)
+                            .with_context(|| format!("检查 {}", spec.label))?
+                        {
+                            bytes += n;
+                        } else {
+                            misses.push(start + i);
+                        }
+                    }
+                    Ok((specs.len() - misses.len(), bytes, misses))
+                })
+                .await?;
+                if hits > 0 {
+                    let mut state = control.progress.lock().unwrap();
+                    state.completed.files += hits;
+                    state.completed.bytes += bytes;
                 }
-            };
-            if let Some(file) = pending.next() {
-                active.push(file.fetch_slot(root, control, slot));
-            }
+                Ok::<_, anyhow::Error>(misses)
+            })
+            .buffer_unordered(transfer::CACHE_CHECK_LIMIT);
+        let slots = RefCell::new((0..WORKERS).rev().collect::<Vec<_>>());
+        groups
+            .flat_map(|result| {
+                stream::iter(result.unwrap_or_else(|e| {
+                    fail(e);
+                    Vec::new()
+                }))
+            })
+            .for_each_concurrent(WORKERS, |index| {
+                let slots = &slots;
+                let fail = &fail;
+                async move {
+                    let slot = slots.borrow_mut().pop().unwrap();
+                    if let Err(e) = files[index].fetch_checked_slot(root, control, slot).await {
+                        fail(e);
+                    }
+                    slots.borrow_mut().push(slot);
+                }
+            })
+            .await;
+        if let Some(e) = error.take() {
+            Err(e)
+        } else {
+            control.check_cancelled()
         }
-        control.check_cancelled()
     })
 }

@@ -598,6 +598,7 @@ impl Release {
             size: self.size,
             limit: ARCHIVE_LIMIT,
             digest,
+            sync_on_complete: true,
         };
         let path = partial.as_deref().unwrap_or(path);
         let progress = |bytes, size: Option<u64>| {

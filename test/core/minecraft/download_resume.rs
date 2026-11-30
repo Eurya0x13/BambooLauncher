@@ -52,12 +52,17 @@ fn server(
 }
 
 fn download(url: &str, path: &Path) -> Result<u64> {
+    download_content(url, path, b"abcdefgh")
+}
+
+fn download_content(url: &str, path: &Path, expected: &[u8]) -> Result<u64> {
     let control = Control::default();
-    let sum = format!("{:x}", Sha1::digest(b"abcdefgh"));
+    let sum = format!("{:x}", Sha1::digest(expected));
     let object = Object {
-        size: Some(8),
+        size: Some(expected.len() as u64),
         limit: 1024,
         digest: Expected::Sha1(&sum, None),
+        sync_on_complete: true,
     };
     let endpoint = Endpoint {
         url,
@@ -98,6 +103,23 @@ fn ignores_saved_bytes_when_server_sends_full_response() {
     assert_eq!(download(&url, &path).unwrap(), 8);
     server.join().unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"abcdefgh");
+}
+
+#[test]
+fn replacing_oversized_partial_drops_its_tail_even_for_an_empty_object() {
+    let cache = tempfile::tempdir().unwrap();
+    let path = cache.path().join("artifact.part");
+    let empty = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    for (response, expected) in [(FULL, b"abcdefgh".as_slice()), (empty, b"".as_slice())] {
+        fs::write(&path, b"invalid leftover bytes").unwrap();
+        let (url, server) = server(vec![(None, response)]);
+        assert_eq!(
+            download_content(&url, &path, expected).unwrap(),
+            expected.len() as u64
+        );
+        server.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), expected);
+    }
 }
 
 #[test]
