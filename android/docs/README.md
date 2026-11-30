@@ -30,6 +30,17 @@ cargo build-platform android PATH_TO_VALIDATION
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
 界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。
 
+### 随包 PanVK
+
+脚本下载并校验固定的 JMVK 发行包，将预编译的 ARM64 驱动和加载器打包。
+游戏通过 SDL3 启动且显式请求 `--graphicsBackend vulkan` 时使用随包驱动。
+
+```sh
+bash scripts/android/sdl3/build-vulkan-probe-driver.sh target/android-panvk
+BAMBOO_VULKAN_PROBE_DRIVER_DIR="$PWD/target/android-panvk/package" \
+    cargo build-platform android PATH_TO_VALIDATION
+```
+
 ## 回归
 
 主机需要 JDK 17、C/C++ 编译器、EGL 开发头文件及 Mesa EGL。
