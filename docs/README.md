@@ -6,6 +6,7 @@
 
 - [核心库](../core/docs/README.md)维护实例、版本、下载、Java 运行时和启动请求。
 - [Lua 原生模块](../core/docs/lua-modules.md)介绍脚本入口、Core 接口和任务绑定。
+- [Lua 基础 Widget](../ui/docs/lua-widgets.md)介绍桌面脚本窗口、控件及样式。
 - [界面库](../ui/docs/DESIGN_SYSTEM.md)维护 GPUI 组件、资源、页面流程和平台验收。
 - [Android 宿主](../android/docs/README.md)维护 APK 装配、Java 入口和 C/C++ 游戏宿主。
 - [功能待办](TODO.md)记录目前缺少的启动器能力。

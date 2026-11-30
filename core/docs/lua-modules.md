@@ -19,6 +19,9 @@ cargo run --locked -p bamboo-launcher -- --run-lua core/examples/lua/main.lua
 数学与 UTF-8。此入口的 `require` 通过宿主预加载查找模块。自建 Lua 宿主可另行配置
 自己的模块加载方式。
 
+桌面脚本可通过单独的图形入口加载 `bamboo.ui`，组合原生 widget 并绑定 Core 任务。
+[Lua 基础 Widget](../../ui/docs/lua-widgets.md)
+
 ## 模块清单
 
 表中的查询、下载与安装任务可以使用[通用任务接口](#任务与数据绑定)。后台函数即时返回

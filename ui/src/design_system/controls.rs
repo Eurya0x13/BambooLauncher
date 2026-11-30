@@ -334,11 +334,15 @@ pub(crate) fn progress(
         .bg(colors.surface_pressed)
         .border(STROKE_CONTROL)
         .border_color(colors.border_control)
-        .child(ProgressFill {
-            id,
-            fraction,
-            color: colors.accent,
-        })
+        .child(progress_fill(id, fraction, colors.accent))
+}
+
+pub(crate) fn progress_fill(id: ElementId, fraction: f32, color: Hsla) -> impl IntoElement {
+    ProgressFill {
+        id,
+        fraction,
+        color,
+    }
 }
 
 const PROGRESS_TRANSITION: Duration = Duration::from_millis(180);

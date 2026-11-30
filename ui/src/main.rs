@@ -6,6 +6,21 @@ use bamboo_core::scripting::LuaRuntime;
 fn main() {
     let mut arguments = std::env::args_os().skip(1);
     let command = arguments.next();
+    #[cfg(not(target_os = "android"))]
+    if command.as_deref() == Some(OsStr::new("--run-lua-ui")) {
+        let result = match (arguments.next(), arguments.next()) {
+            (Some(path), None) => bamboo_ui::run_lua_ui(Path::new(&path)),
+            _ => Err(anyhow::anyhow!(
+                "Usage: bamboo-launcher --run-lua-ui <script.lua>"
+            )),
+        };
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     if command.as_deref() == Some(OsStr::new("--run-lua")) {
         let result = match (arguments.next(), arguments.next()) {
             (Some(path), None) => run_lua(Path::new(&path)),

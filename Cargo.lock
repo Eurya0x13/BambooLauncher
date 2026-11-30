@@ -607,6 +607,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "log",
+ "mlua",
  "serde",
  "serde_json",
  "sha1",

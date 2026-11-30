@@ -8,6 +8,11 @@ mod android_insets;
 mod design_system;
 mod desktop;
 mod i18n;
+#[cfg(not(target_os = "android"))]
+mod lua_ui;
+
+#[cfg(not(target_os = "android"))]
+pub use lua_ui::run as run_lua_ui;
 
 pub(crate) use bamboo_core::{images, minecraft};
 

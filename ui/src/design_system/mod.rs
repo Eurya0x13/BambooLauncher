@@ -12,6 +12,8 @@ pub(crate) use brand::{bamboo_mark, scaled_bamboo_mark};
 pub(crate) use button::{
     Button, ButtonState, ButtonVariant, ControlSize, icon, inline_icon, play_icon, scaled_icon,
 };
+#[cfg(not(target_os = "android"))]
+pub(crate) use controls::progress_fill;
 pub(crate) use controls::{
     StatusTone, checkbox, choice_mark, labeled_checkbox, list_scrollbar, loading_indicator,
     loading_spinner, progress, scrollable, status, tabs, tag, toggle,

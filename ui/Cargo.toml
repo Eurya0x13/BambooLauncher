@@ -23,6 +23,9 @@ uuid = { version = "1", features = ["serde"] }
 [target.'cfg(target_os = "android")'.dependencies]
 async-channel = "2"
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 sha1 = "0.10"

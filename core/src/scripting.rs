@@ -48,7 +48,18 @@ impl LuaRuntime {
     }
 
     pub fn with_core_modules(root: PathBuf) -> mlua::Result<Self> {
-        Self::with_package(|lua| register_core_modules(lua, root))
+        Self::with_host_modules(root, |_| Ok(()))
+    }
+
+    /// Registers additional native modules in the same environment as Core.
+    pub fn with_host_modules(
+        root: PathBuf,
+        register: impl FnOnce(&Lua) -> mlua::Result<()>,
+    ) -> mlua::Result<Self> {
+        Self::with_package(|lua| {
+            register_core_modules(lua, root)?;
+            register(lua)
+        })
     }
 
     fn with_native_downloader(downloader: Downloader) -> mlua::Result<Self> {
