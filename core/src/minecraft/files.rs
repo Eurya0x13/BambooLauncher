@@ -1,9 +1,8 @@
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek as _, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
     time::Duration,
 };
 
@@ -14,7 +13,7 @@ use tempfile::NamedTempFile;
 use ureq::http::HeaderValue;
 use url::Url;
 
-use super::{Control, local_mods::LocalModFiles, manifest::Artifact, mirror, resume};
+use super::{Control, local_mods::LocalModFiles, manifest::Artifact, mirror, transfer};
 
 const BUFFER_SIZE: usize = 64 * 1024;
 pub(super) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
@@ -117,7 +116,13 @@ fn configured_agent(preview: bool, connect_seconds: u64, response_seconds: u64) 
 }
 
 fn response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
-    artifact_response(agent, url, 0)
+    ensure!(official_url(url), "下载目录包含未识别的地址 {url}");
+    let response = agent
+        .get(url)
+        .header("accept-encoding", "identity")
+        .call()?;
+    ensure!(response.status().is_success(), "HTTP {}", response.status());
+    Ok(response)
 }
 
 pub(super) fn official_url(url: &str) -> bool {
@@ -151,27 +156,6 @@ pub(super) fn official_url(url: &str) -> bool {
     })
 }
 
-fn artifact_response(
-    agent: &ureq::Agent,
-    url: &str,
-    offset: u64,
-) -> Result<ureq::http::Response<ureq::Body>> {
-    ensure!(official_url(url), "下载目录包含未识别的地址 {url}");
-    file_response(agent, url, offset)
-}
-
-fn file_response(
-    agent: &ureq::Agent,
-    url: &str,
-    offset: u64,
-) -> Result<ureq::http::Response<ureq::Body>> {
-    let response = resume::range(agent.get(url), offset)
-        .call()
-        .with_context(|| format!("请求 {url}"))?;
-    ensure!(response.status().is_success(), "HTTP {}", response.status());
-    Ok(response)
-}
-
 pub(super) fn secure_url(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
@@ -187,7 +171,7 @@ pub(super) enum CurseForgeAccess {
 }
 
 impl CurseForgeAccess {
-    fn allows_download(&self, url: &Url) -> bool {
+    pub(super) fn allows_download(&self, url: &Url) -> bool {
         match self {
             Self::Official(_) => {
                 secure_url(url)
@@ -219,59 +203,11 @@ pub(super) fn modrinth_cdn(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| secure_url(&url) && url.host_str() == Some("cdn.modrinth.com"))
 }
 
-fn pack_host(url: &Url, redirect: bool) -> bool {
+pub(super) fn pack_host(url: &Url, redirect: bool) -> bool {
     secure_url(url)
         && url.host_str().is_some_and(|host| {
             PACK_HOSTS.contains(&host) || (redirect && PACK_REDIRECT_HOSTS.contains(&host))
         })
-}
-
-fn pack_response(
-    agent: &ureq::Agent,
-    url: &str,
-    control: &Control,
-    offset: u64,
-) -> Result<ureq::http::Response<ureq::Body>> {
-    redirected_response(agent, url, control, pack_host, None, offset)
-}
-
-fn redirected_response(
-    agent: &ureq::Agent,
-    url: &str,
-    control: &Control,
-    trusted_host: impl Fn(&Url, bool) -> bool,
-    key: Option<&HeaderValue>,
-    offset: u64,
-) -> Result<ureq::http::Response<ureq::Body>> {
-    let mut url = Url::parse(url)?;
-    for redirects in 0..=3 {
-        control.checkpoint()?;
-        ensure!(
-            trusted_host(&url, redirects != 0),
-            "整合包使用了不受支持的下载地址"
-        );
-        let mut request = resume::range(agent.get(url.as_str()), offset);
-        if let Some(key) = key {
-            request = request.header("x-api-key", key.clone());
-        }
-        let response = request
-            .call()
-            .with_context(|| format!("请求整合包文件（{}）", url.host_str().unwrap_or_default()))?;
-        if response.status().is_success() {
-            return Ok(response);
-        }
-        ensure!(
-            response.status().is_redirection(),
-            "HTTP {}",
-            response.status()
-        );
-        let location = response
-            .headers()
-            .get("location")
-            .context("缺少下载重定向地址")?;
-        url = url.join(location.to_str()?)?;
-    }
-    anyhow::bail!("整合包文件的下载重定向次数过多")
 }
 
 pub(super) fn fetch_metadata(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
@@ -312,6 +248,7 @@ pub(super) fn limited_bytes(
     Ok(bytes)
 }
 
+#[derive(Clone)]
 enum DownloadSource {
     Official(String),
     VerifiedUrl(String),
@@ -325,6 +262,7 @@ enum DownloadSource {
     },
 }
 
+#[derive(Clone)]
 pub(super) struct FileSpec {
     pub path: PathBuf,
     pub label: String,
@@ -457,32 +395,41 @@ impl FileSpec {
 
     pub fn fetch(
         &self,
-        agent: &ureq::Agent,
+        _agent: &ureq::Agent,
         root: &Path,
         control: &Control,
         worker: Option<usize>,
     ) -> Result<()> {
-        self.fetch_with(
-            agent,
+        transfer::run(self.fetch_with(
             root,
             control,
             worker.map_or(Transfer::Silent, Transfer::Worker),
-        )
+        ))
+    }
+
+    pub(super) async fn fetch_slot(
+        &self,
+        root: &Path,
+        control: &Control,
+        worker: usize,
+    ) -> Result<usize> {
+        self.fetch_with(root, control, Transfer::Worker(worker))
+            .await?;
+        Ok(worker)
     }
 
     pub(super) fn repair(
         &self,
-        agent: &ureq::Agent,
+        _agent: &ureq::Agent,
         root: &Path,
         control: &Control,
         report: &dyn Fn(TransferEvent),
     ) -> Result<()> {
-        self.fetch_with(agent, root, control, Transfer::Observed(report))
+        transfer::run(self.fetch_with(root, control, Transfer::Observed(report)))
     }
 
-    fn fetch_with(
+    async fn fetch_with(
         &self,
-        agent: &ureq::Agent,
         root: &Path,
         control: &Control,
         transfer: Transfer<'_>,
@@ -493,11 +440,22 @@ impl FileSpec {
             self.label
         );
         let path = root.join(&self.path);
-        control.checkpoint()?;
         if let Transfer::Worker(worker) = transfer {
             control.begin(worker, &self.label);
         }
-        let result = self.fetch_or_reuse(agent, &path, control, transfer);
+        let mut temporary = None;
+        let result = loop {
+            if let Err(error) = control.ready().await {
+                break Err(error);
+            }
+            match self
+                .fetch_or_reuse(&path, control, transfer, &mut temporary)
+                .await
+            {
+                Err(e) if e.is::<transfer::Paused>() => continue,
+                other => break other,
+            }
+        };
         if let Transfer::Worker(worker) = transfer {
             control.end(worker, result.as_ref().ok().copied());
         }
@@ -506,86 +464,157 @@ impl FileSpec {
             .with_context(|| format!("处理 {}", self.label))
     }
 
-    fn fetch_or_reuse(
+    async fn fetch_or_reuse(
         &self,
-        agent: &ureq::Agent,
         path: &Path,
         control: &Control,
         transfer: Transfer<'_>,
+        temporary: &mut Option<tempfile::TempDir>,
     ) -> Result<u64> {
-        if let Some(size) = self.cached(path, control)? {
-            return Ok(size);
+        let spec = self.clone();
+        let target = path.to_owned();
+        let local = Control {
+            cancelled: control.cancelled.clone(),
+            ..Control::default()
+        };
+        if let Some(n) = transfer::disk(move || spec.cached(&target, &local)).await? {
+            return Ok(n);
         }
         let parent = path.parent().context("下载目录无效")?;
-        fs::create_dir_all(parent).with_context(|| format!("创建 {}", parent.display()))?;
-
-        if let Some(sources) = &self.local_mod_files {
-            for source in sources.candidates(self.size) {
-                control.checkpoint()?;
-                transfer.received(0, control);
-                if let Ok(Some(size)) = self.copy_local(source, path, control, transfer) {
-                    return Ok(size);
+        tokio::fs::create_dir_all(parent).await?;
+        let key = format!(
+            "{}-{}-{}",
+            self.sha1.to_ascii_lowercase(),
+            self.sha512().unwrap_or_default().to_ascii_lowercase(),
+            self.size.map(|n| n.to_string()).unwrap_or_default()
+        );
+        let flight = transfer::Flight::new(key.clone());
+        let mut published = control.until_interrupted(flight.published.lock()).await?;
+        let prior = published.as_ref().map(File::try_clone).transpose()?;
+        let sources = self.local_mod_files.as_ref();
+        if prior.is_some() || sources.is_some_and(|s| !s.candidates(self.size).is_empty()) {
+            let spec = self.clone();
+            let target = path.to_owned();
+            let local = Control {
+                cancelled: control.cancelled.clone(),
+                ..Control::default()
+            };
+            let reused = transfer::disk(move || {
+                if let Some(mut file) = prior {
+                    file.rewind()?;
+                    if let Ok(n) = spec.store_reader(&mut file, &target, &local, Transfer::Silent) {
+                        return Ok(Some(n));
+                    }
+                }
+                if let Some(sources) = &spec.local_mod_files {
+                    for source in sources.candidates(spec.size) {
+                        local.check_cancelled()?;
+                        if let Ok(Some(n)) =
+                            spec.copy_local(source, &target, &local, Transfer::Silent)
+                        {
+                            return Ok(Some(n));
+                        }
+                    }
+                }
+                Ok(None)
+            })
+            .await?;
+            if let Some(n) = reused {
+                *published = Some(File::open(path)?);
+                return Ok(n);
+            }
+        }
+        control.check_cancelled()?;
+        // Ticket caches survive a restart. Downloads without a ticket stage beside their destination.
+        let partial = if let Some(cache) = &control.download_cache {
+            tokio::fs::create_dir_all(cache).await?;
+            cache.join(key).with_extension("part")
+        } else {
+            if temporary.is_none() {
+                *temporary = Some(tempfile::tempdir_in(parent)?);
+            }
+            temporary.as_ref().unwrap().path().join("download.part")
+        };
+        let _lock = if control.download_cache.is_some() {
+            Some(transfer::lock(&partial, control).await?)
+        } else {
+            None
+        };
+        let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
+        let object = transfer::Object {
+            size: self.size,
+            limit: ARTIFACT_LIMIT,
+            digest,
+        };
+        let progress = |n, _| transfer.received(n, control);
+        let verifying = || {
+            if let Transfer::Observed(f) = transfer {
+                f(TransferEvent::Verifying);
+            }
+        };
+        let mut last = None;
+        for (url, policy, attempts, route) in self.endpoints(control) {
+            let endpoint = transfer::Endpoint {
+                url: &url,
+                policy,
+                sample: Default::default(),
+            };
+            for attempt in 0..attempts {
+                control.until_interrupted(std::future::ready(())).await?;
+                match object
+                    .fetch(&endpoint, &partial, control, &progress, &verifying)
+                    .await
+                {
+                    Ok(size) => {
+                        if let Some(route) = route {
+                            route.record(&endpoint.sample, true);
+                        }
+                        control.check_cancelled()?;
+                        let file = File::open(&partial)?;
+                        let consume = control.download_cache.is_none()
+                            || control
+                                .runtime_cache
+                                .as_ref()
+                                .is_some_and(|root| path.starts_with(root));
+                        publish_download(&partial, path, size, consume, control).await?;
+                        *published = Some(file);
+                        return Ok(size);
+                    }
+                    Err(e) if e.is::<transfer::Paused>() => return Err(e),
+                    Err(e) => {
+                        control.check_cancelled()?;
+                        let retry = transfer::retryable(&e);
+                        last = Some(e);
+                        if !retry || attempt + 1 == attempts {
+                            break;
+                        }
+                        transfer::retry_delay(control, attempt).await?;
+                    }
                 }
             }
-            control.checkpoint()?;
-        }
-
-        match &self.source {
-            DownloadSource::Official(url) => mirror::download_via(
-                url,
-                self.size,
-                control,
-                |request| {
-                    transfer.received(0, control);
-                    self.store_download(request, path, control, transfer)
-                },
-                |attempts| {
-                    self.fetch_retries(
-                        agent,
-                        path,
-                        control,
-                        transfer,
-                        std::slice::from_ref(url),
-                        attempts,
-                    )
-                },
-            ),
-            DownloadSource::VerifiedUrl(url) | DownloadSource::CurseForge { url, .. } => {
-                self.fetch_retries(agent, path, control, transfer, std::slice::from_ref(url), 3)
-            }
-            DownloadSource::Pack { urls, .. } => {
-                self.fetch_retries(agent, path, control, transfer, urls, 3)
+            if let Some(route) = route {
+                route.record(&endpoint.sample, false);
             }
         }
+        Err(last.context("没有可用的文件下载地址")?)
     }
 
-    fn fetch_retries(
+    fn endpoints(
         &self,
-        agent: &ureq::Agent,
-        path: &Path,
         control: &Control,
-        transfer: Transfer<'_>,
-        urls: &[String],
-        attempts: u64,
-    ) -> Result<u64> {
-        let mut last_error = None;
-        for url in urls {
-            for attempt in 0..attempts {
-                control.checkpoint()?;
-                transfer.received(0, control);
-                match self.fetch_once(agent, url, path, control, transfer) {
-                    Ok(bytes) => return Ok(bytes),
-                    Err(error) if attempt + 1 < attempts && retryable(&error) => {
-                        thread::sleep(Duration::from_millis(250 * (attempt + 1)));
-                    }
-                    Err(error) => {
-                        last_error = Some(error);
-                        break;
-                    }
-                }
+    ) -> Vec<(String, transfer::Policy<'_>, usize, Option<mirror::Choice>)> {
+        use transfer::Policy;
+        match &self.source {
+            DownloadSource::Official(url) => mirror::choices(url, self.size, control),
+            DownloadSource::VerifiedUrl(url) => vec![(url.clone(), Policy::Verified, 3, None)],
+            DownloadSource::CurseForge { url, access } => {
+                vec![(url.clone(), Policy::CurseForge(access), 3, None)]
             }
+            DownloadSource::Pack { urls, .. } => urls
+                .iter()
+                .map(|url| (url.clone(), Policy::Pack, 3, None))
+                .collect(),
         }
-        Err(last_error.context("没有可用的文件下载地址")?)
     }
 
     pub(super) fn cached(&self, path: &Path, control: &Control) -> Result<Option<u64>> {
@@ -610,106 +639,6 @@ impl FileSpec {
             self.sha512().is_some(),
         )?;
         Ok(self.matches(&copied).then_some(copied.size))
-    }
-
-    fn fetch_once(
-        &self,
-        agent: &ureq::Agent,
-        url: &str,
-        path: &Path,
-        control: &Control,
-        transfer: Transfer<'_>,
-    ) -> Result<u64> {
-        let request = |offset| match &self.source {
-            DownloadSource::Official(_) => artifact_response(agent, url, offset),
-            DownloadSource::VerifiedUrl(_) => file_response(agent, url, offset),
-            DownloadSource::Pack { .. } => pack_response(agent, url, control, offset),
-            DownloadSource::CurseForge { access, .. } => redirected_response(
-                agent,
-                url,
-                control,
-                |url, _| access.allows_download(url),
-                access.key(),
-                offset,
-            ),
-        };
-        self.store_download(&request, path, control, transfer)
-    }
-
-    fn store_download(
-        &self,
-        request: &dyn Fn(u64) -> Result<ureq::http::Response<ureq::Body>>,
-        path: &Path,
-        control: &Control,
-        transfer: Transfer<'_>,
-    ) -> Result<u64> {
-        let Some(cache) = &control.download_cache else {
-            return self.store_response(request(0)?, path, control, transfer);
-        };
-        let key = format!(
-            "{}-{}-{}",
-            self.sha1.to_ascii_lowercase(),
-            self.sha512().unwrap_or_default().to_ascii_lowercase(),
-            self.size.map(|size| size.to_string()).unwrap_or_default(),
-        );
-        let partial = cache.join(key).with_extension("part");
-        let mut downloaded = resume::fetch(
-            &partial,
-            self.size,
-            ARTIFACT_LIMIT,
-            request,
-            |file, _| {
-                if let Transfer::Observed(report) = transfer {
-                    report(TransferEvent::Verifying);
-                }
-                let copied = copy_and_hash(
-                    file,
-                    &mut io::sink(),
-                    self.size.unwrap_or(ARTIFACT_LIMIT),
-                    control,
-                    Transfer::Silent,
-                    self.sha512().is_some(),
-                )?;
-                Ok(self.matches(&copied))
-            },
-            |bytes, _| transfer.received(bytes, control),
-            control,
-        )?;
-        let directory = path.parent().context("下载目录无效")?;
-        let mut staged = NamedTempFile::new_in(directory)?;
-        let size = downloaded.size;
-        ensure!(
-            io::copy(&mut downloaded.file, &mut staged)? == size,
-            "下载缓存长度已变化"
-        );
-        control.check_cancelled()?;
-        staged
-            .persist(path)
-            .with_context(|| format!("写入 {}", path.display()))?;
-        drop(downloaded.file);
-        if control
-            .runtime_cache
-            .as_ref()
-            .is_some_and(|root| path.starts_with(root))
-        {
-            let _ = fs::remove_file(partial);
-        }
-        Ok(size)
-    }
-
-    fn store_response(
-        &self,
-        mut response: ureq::http::Response<ureq::Body>,
-        path: &Path,
-        control: &Control,
-        transfer: Transfer<'_>,
-    ) -> Result<u64> {
-        self.store_reader(
-            &mut response.body_mut().as_reader(),
-            path,
-            control,
-            transfer,
-        )
     }
 
     fn copy_local(
@@ -921,20 +850,37 @@ fn copy_and_hash(
     })
 }
 
-fn retryable(error: &anyhow::Error) -> bool {
-    match error.downcast_ref::<ureq::Error>() {
-        Some(ureq::Error::StatusCode(code)) => *code == 429 || *code >= 500,
-        Some(_) => true,
-        None => error.downcast_ref::<io::Error>().is_some_and(|io| {
-            matches!(
-                io.kind(),
-                io::ErrorKind::TimedOut
-                    | io::ErrorKind::ConnectionReset
-                    | io::ErrorKind::ConnectionAborted
-                    | io::ErrorKind::UnexpectedEof
-            )
-        }),
+async fn publish_download(
+    part: &Path,
+    path: &Path,
+    size: u64,
+    consume: bool,
+    control: &Control,
+) -> Result<()> {
+    if consume {
+        match tokio::fs::rename(part, path).await {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {}
+            Err(e) => return Err(e.into()),
+        }
     }
+    let source = part.to_owned();
+    let target = path.to_owned();
+    let staged = transfer::disk(move || {
+        let mut staged = NamedTempFile::new_in(target.parent().context("下载目录无效")?)?;
+        ensure!(
+            io::copy(&mut File::open(source)?, &mut staged)? == size,
+            "下载缓存长度已变化"
+        );
+        Ok(staged)
+    })
+    .await?;
+    control.check_cancelled()?;
+    staged.persist(path)?;
+    if consume {
+        tokio::fs::remove_file(part).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

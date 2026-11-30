@@ -1,15 +1,13 @@
 use std::{
     collections::HashSet,
     fs::{self, File, TryLockError},
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     thread,
     time::Duration,
 };
 
 use anyhow::{Context as _, Result, ensure};
-use sha1::Sha1;
-use sha2::{Digest as _, Sha256};
 
 use super::{
     archive,
@@ -18,7 +16,7 @@ use super::{
     registry::Registry,
     run_java, system_paths,
 };
-use crate::minecraft::{Control, Stage, data_dir, files, resume, settings::JavaChoice};
+use crate::minecraft::{Control, Stage, data_dir, files, settings::JavaChoice, transfer};
 
 const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
 
@@ -592,49 +590,50 @@ impl Release {
             self.size.map_or(0, |size| previous.bytes + size),
         );
         control.begin(0, &self.filename);
-        let package = resume::fetch(
-            partial.as_deref().unwrap_or(path),
-            self.size,
-            ARCHIVE_LIMIT,
-            |offset| self.response(control, offset),
-            |file, _| self.verify(file, control),
-            |bytes, size| {
-                if announced.replace(size) != size {
-                    control.totals(
-                        previous.files + 1,
-                        size.map_or(0, |size| previous.bytes + size),
-                    );
-                }
-                control.received(0, bytes);
-            },
-            control,
-        );
-        control.end(0, package.as_ref().ok().map(|package| package.size));
-        package
-            .map(|package| package.file)
-            .context("下载并校验 JRE")
-    }
-
-    fn verify(&self, file: &mut File, control: &Control) -> Result<bool> {
-        let mut sha256 = Sha256::new();
-        let mut sha1 = Sha1::new();
-        let mut buffer = [0; 64 * 1024];
-        loop {
-            control.check_cancelled()?;
-            let read = file.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            match &self.checksum {
-                Checksum::Sha256(_) => sha256.update(&buffer[..read]),
-                Checksum::Sha1(_) => sha1.update(&buffer[..read]),
-            }
-        }
-        let (actual, expected) = match &self.checksum {
-            Checksum::Sha256(expected) => (format!("{:x}", sha256.finalize()), expected),
-            Checksum::Sha1(expected) => (format!("{:x}", sha1.finalize()), expected),
+        let digest = match &self.checksum {
+            Checksum::Sha256(s) => transfer::Expected::Sha256(s),
+            Checksum::Sha1(s) => transfer::Expected::Sha1(s, None),
         };
-        Ok(actual.eq_ignore_ascii_case(expected))
+        let object = transfer::Object {
+            size: self.size,
+            limit: ARCHIVE_LIMIT,
+            digest,
+        };
+        let path = partial.as_deref().unwrap_or(path);
+        let progress = |bytes, size: Option<u64>| {
+            if announced.replace(size) != size {
+                control.totals(
+                    previous.files + 1,
+                    size.map_or(0, |size| previous.bytes + size),
+                );
+            }
+            control.received(0, bytes);
+        };
+        let package = transfer::run(async {
+            tokio::fs::create_dir_all(path.parent().context("下载目录无效")?).await?;
+            let endpoint = transfer::Endpoint {
+                url: &self.url,
+                policy: transfer::Policy::Java,
+                sample: Default::default(),
+            };
+            loop {
+                control.ready().await?;
+                let attempt = async {
+                    let _lock = transfer::lock(path, control).await?;
+                    object
+                        .fetch(&endpoint, path, control, &progress, &|| {})
+                        .await
+                }
+                .await;
+                match attempt {
+                    Err(e) if e.is::<transfer::Paused>() => continue,
+                    result => return result,
+                }
+            }
+        });
+        control.end(0, package.as_ref().ok().copied());
+        package.context("下载并校验 JRE")?;
+        Ok(File::open(path)?)
     }
 }
 

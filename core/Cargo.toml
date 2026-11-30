@@ -11,6 +11,10 @@ flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 md-5 = "0.10"
 mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
+bytes = "1"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "system-proxy"] }
+tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }
 regex = "1"
 roxmltree = "0.21"
 semver = "1"

@@ -138,11 +138,23 @@ impl Mirror {
         }
     }
 
-    fn response(&self, url: &Url, control: &Control, offset: u64) -> Result<Response<Body>> {
+    pub(super) fn record_request_failure(&self, error: &reqwest::Error) {
+        if error
+            .status()
+            .is_none_or(|status| matches!(status.as_u16(), 403 | 429 | 500..=599))
+        {
+            self.unavailable.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn response(&self, url: &Url, control: &Control) -> Result<Response<Body>> {
         let mut url = url.clone();
         for redirects in 0..=3 {
             control.checkpoint()?;
-            let response = super::resume::range(self.agent.get(url.as_str()), offset)
+            let response = self
+                .agent
+                .get(url.as_str())
+                .header("accept-encoding", "identity")
                 .call()
                 .inspect_err(|error| {
                     if redirects == 0 && mirror_unavailable(error) {
@@ -175,31 +187,93 @@ pub(super) fn download<T>(
     consume: impl Fn(Response<Body>) -> Result<T>,
     official: impl Fn(u64) -> Result<T>,
 ) -> Result<T> {
-    download_via(
-        raw_url,
-        size,
-        control,
-        |request| consume(request(0)?),
-        official,
-    )
+    let choices = choices(raw_url, size, control);
+    let fetch = |url: &str, choice: Option<Choice>, attempts: usize| {
+        control.checkpoint()?;
+        let start = Instant::now();
+        let result = if choice.is_some_and(|c| matches!(c.source, Source::Bmclapi)) {
+            control
+                .mirror
+                .as_ref()
+                .unwrap()
+                .response(&Url::parse(url)?, control)
+                .and_then(&consume)
+        } else {
+            official(attempts as u64)
+        };
+        if let Some(c) = choice
+            && c.auto
+            && control.check_cancelled().is_ok()
+        {
+            TIMINGS.lock().unwrap().entry(c.key).or_default().record(
+                c.source,
+                Instant::now(),
+                result.as_ref().ok().map(|_| {
+                    start.elapsed().as_secs_f64()
+                        / size.filter(|n| *n >= LARGE_FILE_BYTES).unwrap_or(1) as f64
+                }),
+            );
+        }
+        result
+    };
+    let (url, _, attempts, choice) = &choices[0];
+    let first = fetch(url, *choice, *attempts);
+    if let Some((url, _, attempts, other)) = choices.get(1) {
+        fallback(first, choice.unwrap().source, || {
+            fetch(url, *other, *attempts)
+        })
+    } else {
+        first
+    }
 }
 
-pub(super) fn download_via<T>(
+#[derive(Clone, Copy)]
+pub(super) struct Choice {
+    source: Source,
+    key: (Route, bool),
+    auto: bool,
+}
+impl Choice {
+    pub fn record(self, sample: &super::transfer::Sample, ok: bool) {
+        if !self.auto || sample.elapsed.get().is_zero() {
+            return;
+        }
+        let score = ok.then(|| {
+            sample.elapsed.get().as_secs_f64()
+                / if self.key.1 {
+                    sample.bytes.get().max(1) as f64
+                } else {
+                    1.0
+                }
+        });
+        TIMINGS.lock().unwrap().entry(self.key).or_default().record(
+            self.source,
+            Instant::now(),
+            score,
+        );
+    }
+}
+
+pub(super) fn choices(
     raw_url: &str,
     size: Option<u64>,
     control: &Control,
-    consume: impl Fn(&dyn Fn(u64) -> Result<Response<Body>>) -> Result<T>,
-    official: impl Fn(u64) -> Result<T>,
-) -> Result<T> {
+) -> Vec<(
+    String,
+    super::transfer::Policy<'static>,
+    usize,
+    Option<Choice>,
+)> {
+    use super::transfer::Policy;
     let Some(mirror) = control
         .mirror
         .as_ref()
         .filter(|mirror| !mirror.unavailable.load(Ordering::Relaxed))
     else {
-        return official(3);
+        return vec![(raw_url.to_owned(), Policy::Official, 3, None)];
     };
     let Some((url, route)) = mirror_url(raw_url) else {
-        return official(3);
+        return vec![(raw_url.to_owned(), Policy::Official, 3, None)];
     };
     let large = size.filter(|&bytes| bytes >= LARGE_FILE_BYTES);
     let key = (route, large.is_some());
@@ -213,30 +287,30 @@ pub(super) fn download_via<T>(
     } else {
         Source::Bmclapi
     };
-    let fetch = |source, attempts| {
-        control.checkpoint()?;
-        let start = Instant::now();
-        let result = match source {
-            Source::Official => official(attempts),
-            Source::Bmclapi => consume(&|offset| mirror.response(&url, control, offset)),
-        };
-        if mirror.auto && control.check_cancelled().is_ok() {
-            let now = Instant::now();
-            let sample = result
-                .is_ok()
-                .then(|| now.duration_since(start).as_secs_f64() / large.unwrap_or(1) as f64);
-            TIMINGS
-                .lock()
-                .unwrap()
-                .entry(key)
-                .or_default()
-                .record(source, now, sample);
-        }
-        result
-    };
-    fallback(fetch(preferred, 1), preferred, || {
-        fetch(preferred.other(), 3)
-    })
+    [preferred, preferred.other()]
+        .into_iter()
+        .enumerate()
+        .map(|(i, source)| {
+            let (url, policy, attempts) = match source {
+                Source::Official => (
+                    raw_url.to_owned(),
+                    Policy::Official,
+                    if i == 0 { 1 } else { 3 },
+                ),
+                Source::Bmclapi => (url.to_string(), Policy::Mirror, 1),
+            };
+            (
+                url,
+                policy,
+                attempts,
+                Some(Choice {
+                    source,
+                    key,
+                    auto: mirror.auto,
+                }),
+            )
+        })
+        .collect()
 }
 
 fn fallback<T>(first: Result<T>, source: Source, second: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -253,7 +327,7 @@ fn mirror_unavailable(error: &ureq::Error) -> bool {
     }
 }
 
-fn secure_node(url: &Url) -> bool {
+pub(super) fn secure_node(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()

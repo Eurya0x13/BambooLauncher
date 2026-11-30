@@ -15,8 +15,8 @@ mod mirror;
 pub mod modrinth;
 mod pack;
 pub mod pack_games;
-mod resume;
 pub mod settings;
+mod transfer;
 pub mod world;
 
 use std::{
@@ -26,7 +26,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
     thread,
@@ -311,9 +311,10 @@ struct Control {
     download_cache: Option<PathBuf>,
     runtime_cache: Option<PathBuf>,
     progress: Mutex<ProgressState>,
-    cancelled: AtomicBool,
+    cancelled: Arc<AtomicBool>,
     paused: Mutex<bool>,
     resume: Condvar,
+    changed: tokio::sync::watch::Sender<u64>,
 }
 
 impl Control {
@@ -389,8 +390,36 @@ impl Control {
         self.check_cancelled()
     }
 
+    async fn ready(&self) -> Result<()> {
+        let mut changes = self.changed.subscribe();
+        loop {
+            self.check_cancelled()?;
+            if !*self.paused.lock().unwrap() {
+                return Ok(());
+            }
+            changes.changed().await?;
+        }
+    }
+
+    async fn until_interrupted<F: std::future::Future>(&self, work: F) -> Result<F::Output> {
+        let mut changes = self.changed.subscribe();
+        tokio::pin!(work);
+        loop {
+            self.check_cancelled()?;
+            if *self.paused.lock().unwrap() {
+                return Err(transfer::Paused.into());
+            }
+            tokio::select! {
+                result = &mut work => return Ok(result),
+                change = changes.changed() => change?,
+            }
+        }
+    }
+
     fn set_paused(&self, paused: bool) {
         *self.paused.lock().unwrap() = paused;
+        self.changed
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
         self.resume.notify_all();
     }
 
@@ -905,33 +934,35 @@ fn asset_files(index: AssetIndex) -> Result<Vec<FileSpec>> {
 }
 
 fn fetch_batch(
-    agent: &ureq::Agent,
+    _agent: &ureq::Agent,
     root: &Path,
     control: &Control,
     files: &[FileSpec],
 ) -> Result<()> {
-    let next = AtomicUsize::new(0);
-    let first_error = Mutex::new(None);
-    thread::scope(|scope| {
-        for worker in 0..files.len().min(WORKERS) {
-            let next = &next;
-            let first_error = &first_error;
-            scope.spawn(move || {
-                while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(error) = file.fetch(agent, root, control, Some(worker)) {
-                        let mut first_error = first_error.lock().unwrap();
-                        if first_error.is_none() {
-                            *first_error = Some(error);
-                            control.cancel();
-                        }
-                        break;
-                    }
-                }
-            });
+    use futures_util::{TryStreamExt as _, stream};
+    // Each lane owns a stable progress slot. Completing a file admits the next one.
+    let mut pending = files.iter();
+    transfer::run(async {
+        let mut active = stream::FuturesUnordered::new();
+        for slot in 0..WORKERS {
+            if let Some(file) = pending.next() {
+                active.push(file.fetch_slot(root, control, slot));
+            }
         }
-    });
-    if let Some(error) = first_error.into_inner().unwrap() {
-        return Err(error);
-    }
-    control.check_cancelled()
+        loop {
+            let slot = match active.try_next().await {
+                Ok(Some(slot)) => slot,
+                Ok(None) => break,
+                Err(e) => {
+                    control.cancel();
+                    while futures_util::StreamExt::next(&mut active).await.is_some() {}
+                    return Err(e);
+                }
+            };
+            if let Some(file) = pending.next() {
+                active.push(file.fetch_slot(root, control, slot));
+            }
+        }
+        control.check_cancelled()
+    })
 }

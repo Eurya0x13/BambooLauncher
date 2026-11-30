@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use serde::Deserialize;
 use url::Url;
 
-use crate::minecraft::{Control, files};
+use crate::minecraft::files;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Distribution {
@@ -77,7 +77,7 @@ pub struct Release {
     pub major: u8,
     pub version: String,
     pub(super) filename: String,
-    url: String,
+    pub(super) url: String,
     pub(super) checksum: Checksum,
     pub(super) size: Option<u64>,
     pub(super) archive: ArchiveType,
@@ -129,48 +129,6 @@ impl Release {
                 | (Distribution::Liberica, Some("download.bell-sw.com"), ["java", _, _]) => true,
                 _ => false,
             }
-    }
-
-    pub(super) fn response(
-        &self,
-        control: &Control,
-        offset: u64,
-    ) -> Result<ureq::http::Response<ureq::Body>> {
-        ensure!(self.valid(), "JRE 包地址或校验值无效");
-        let agent = files::agent();
-        let mut url = Url::parse(&self.url)?;
-        for _ in 0..=3 {
-            control.checkpoint()?;
-            let response = crate::minecraft::resume::range(agent.get(url.as_str()), offset)
-                .call()
-                .context("请求 JRE 文件")?;
-            if response.status().is_success() {
-                return Ok(response);
-            }
-            ensure!(
-                response.status().is_redirection(),
-                "JRE 下载失败（HTTP {}）",
-                response.status()
-            );
-            let location = response
-                .headers()
-                .get("location")
-                .context("JRE 下载跳转缺少地址")?;
-            let next = url.join(location.to_str()?)?;
-            ensure!(
-                files::secure_url(&next)
-                    && matches!(
-                        next.host_str(),
-                        Some(
-                            "release-assets.githubusercontent.com"
-                                | "objects.githubusercontent.com"
-                        )
-                    ),
-                "JRE 下载跳转地址无效"
-            );
-            url = next;
-        }
-        anyhow::bail!("JRE 下载跳转过多")
     }
 }
 

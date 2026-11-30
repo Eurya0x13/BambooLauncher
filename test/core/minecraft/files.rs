@@ -8,7 +8,7 @@ fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
         "client.jar".into(),
         "client.jar".into(),
         String::new(),
-        format!("{:x}", Sha1::digest(b"verified")),
+        format!("{:x}", Sha1::digest(b"cache-ok")),
         Some(8),
     );
     let control = Control::default();
@@ -17,7 +17,7 @@ fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
     assert!(spec.fetch(&agent(), root.path(), &control, None).is_err());
     assert_eq!(fs::read(&path)?, b"tampered");
 
-    fs::write(&path, b"verified")?;
+    fs::write(&path, b"cache-ok")?;
     spec.fetch(&agent(), root.path(), &control, None)?;
     Ok(())
 }
@@ -184,5 +184,67 @@ fn curseforge_authorizes_only_expected_download_origins() -> Result<()> {
     assert!(preview.key().is_none());
     assert!(!preview.allows_download(&cdn));
     assert!(!preview.allows_download(&Url::parse("http://127.0.0.1:8914/blobs/1")?));
+    Ok(())
+}
+
+#[test]
+fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Result<()> {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        thread,
+        time::Instant,
+    };
+    let root = tempfile::tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
+    let digest = format!("{:x}", Sha1::digest(b"shared-value"));
+    let spec = FileSpec::curseforge(
+        "mod.jar".into(),
+        "mod.jar".into(),
+        origin.join("mod.jar")?.to_string(),
+        digest.clone(),
+        12,
+        CurseForgeAccess::Preview(origin),
+    )?;
+    let observer = transfer::Flight::new(format!("{digest}--12"));
+    let server = thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = listener.accept()?;
+        let mut reader = BufReader::new(&socket);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        let limit = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&observer.published) < 3 {
+            ensure!(
+                Instant::now() < limit,
+                "second installer did not join the transfer"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        socket.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nshared-value",
+        )?;
+        Ok(())
+    });
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    let a = Control::default();
+    let b = Control::default();
+    transfer::run(async {
+        futures_util::try_join!(
+            spec.fetch_slot(&first, &a, 0),
+            spec.fetch_slot(&second, &b, 0)
+        )?;
+        Ok(())
+    })?;
+    server.join().unwrap()?;
+    assert_eq!((a.snapshot().files, b.snapshot().files), (1, 1));
+    fs::write(first.join("mod.jar"), b"changed")?;
+    assert_eq!(fs::read(second.join("mod.jar"))?, b"shared-value");
     Ok(())
 }
