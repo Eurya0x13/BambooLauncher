@@ -23,6 +23,32 @@ fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
 }
 
 #[test]
+fn batch_verification_ignores_bytes_left_by_a_previous_file() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("object");
+    let control = Control::default();
+    let mut buffer = [0; BUFFER_SIZE];
+    let large = vec![0xa7; BUFFER_SIZE + 31];
+
+    for bytes in [large.as_slice(), b"tiny", b""] {
+        fs::write(&path, bytes)?;
+        let spec = FileSpec::pack(
+            "object".into(),
+            "object".into(),
+            vec!["https://cdn.modrinth.com/data/object".into()],
+            format!("{:x}", Sha1::digest(bytes)),
+            format!("{:x}", Sha512::digest(bytes)),
+            bytes.len() as u64,
+        )?;
+        assert_eq!(
+            spec.cached_with_buffer(&path, &control, Some(&mut buffer))?,
+            Some(bytes.len() as u64),
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn modpack_reuse_preserves_the_manifest_checksums() -> Result<()> {
     let root = tempfile::tempdir()?;
     let source = root.path().join("instances/instance-source");

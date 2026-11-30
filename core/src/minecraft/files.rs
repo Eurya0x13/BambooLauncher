@@ -15,7 +15,7 @@ use url::Url;
 
 use super::{Control, local_mods::LocalModFiles, manifest::Artifact, mirror, transfer};
 
-const BUFFER_SIZE: usize = 64 * 1024;
+pub(super) const BUFFER_SIZE: usize = 64 * 1024;
 pub(super) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
 pub(super) const ARTIFACT_LIMIT: u64 = 512 * 1024 * 1024;
 
@@ -626,6 +626,15 @@ impl FileSpec {
     }
 
     pub(super) fn cached(&self, path: &Path, control: &Control) -> Result<Option<u64>> {
+        self.cached_with_buffer(path, control, None)
+    }
+
+    pub(super) fn cached_with_buffer(
+        &self,
+        path: &Path,
+        control: &Control,
+        buffer: Option<&mut [u8; BUFFER_SIZE]>,
+    ) -> Result<Option<u64>> {
         let mut file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -638,14 +647,21 @@ impl FileSpec {
         {
             return Ok(None);
         }
-        let copied = copy_and_hash(
-            &mut file,
-            &mut io::sink(),
-            self.size.unwrap_or(ARTIFACT_LIMIT),
-            control,
-            Transfer::Silent,
-            self.sha512().is_some(),
-        )?;
+        let mut verify = |buffer: &mut [u8; BUFFER_SIZE]| {
+            copy_and_hash(
+                &mut file,
+                &mut io::sink(),
+                self.size.unwrap_or(ARTIFACT_LIMIT),
+                control,
+                Transfer::Silent,
+                self.sha512().is_some(),
+                buffer,
+            )
+        };
+        let copied = match buffer {
+            Some(buffer) => verify(buffer)?,
+            None => verify(&mut [0; BUFFER_SIZE])?,
+        };
         Ok(self.matches(&copied).then_some(copied.size))
     }
 
@@ -682,6 +698,7 @@ impl FileSpec {
             control,
             transfer,
             self.sha512().is_some(),
+            &mut [0; BUFFER_SIZE],
         )?;
         if let Transfer::Observed(report) = transfer {
             report(TransferEvent::Verifying);
@@ -727,6 +744,7 @@ pub(super) fn file_sha1(file: &mut File, size: u64, control: &Control) -> Result
         control,
         Transfer::Silent,
         false,
+        &mut [0; BUFFER_SIZE],
     )?;
     ensure!(copied.size == size, "文件大小已变化");
     Ok(copied.sha1)
@@ -744,6 +762,7 @@ pub(super) fn verify(path: &Path, sha1: &str, size: Option<u64>, control: &Contr
         control,
         Transfer::Silent,
         false,
+        &mut [0; BUFFER_SIZE],
     )?;
     ensure!(
         file.sha1.eq_ignore_ascii_case(sha1) && size.is_none_or(|expected| expected == file.size),
@@ -798,6 +817,7 @@ fn publish_file(
         control,
         Transfer::Silent,
         false,
+        &mut [0; BUFFER_SIZE],
     )?;
     ensure!(
         sha1.is_none_or(|hash| file.sha1.eq_ignore_ascii_case(hash))
@@ -830,14 +850,14 @@ fn copy_and_hash(
     control: &Control,
     transfer: Transfer<'_>,
     check_sha512: bool,
+    buffer: &mut [u8; BUFFER_SIZE],
 ) -> Result<CopiedFile> {
     let mut hash = Sha1::new();
     let mut sha512 = check_sha512.then(Sha512::new);
     let mut size = 0;
-    let mut buffer = [0u8; BUFFER_SIZE];
     loop {
         control.check_cancelled()?;
-        let length = reader.read(&mut buffer).context("读取文件数据")?;
+        let length = reader.read(buffer).context("读取文件数据")?;
         if length == 0 {
             break;
         }

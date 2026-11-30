@@ -964,6 +964,14 @@ fn fetch_batch(
     use futures_util::{StreamExt as _, stream};
     use std::cell::RefCell;
 
+    // Persistent tickets sync each verified download before publication. Retain
+    // their existing verification path while those writes are in flight.
+    let persistent = control.download_cache.is_some();
+    let check_limit = if persistent {
+        transfer::BASE_CACHE_LIMIT
+    } else {
+        *transfer::CACHE_CHECK_LIMIT
+    };
     let error = RefCell::new(None);
     let fail = |cause| {
         let mut error = error.borrow_mut();
@@ -988,10 +996,15 @@ fn fetch_batch(
                 let (hits, bytes, misses) = transfer::check_cache(move || {
                     let mut misses = Vec::new();
                     let mut bytes = 0;
+                    let mut buffer = (!persistent).then(|| Box::new([0; files::BUFFER_SIZE]));
                     for (i, spec) in specs.iter().enumerate() {
                         local.check_cancelled()?;
                         if let Some(n) = spec
-                            .cached(&root.join(&spec.path), &local)
+                            .cached_with_buffer(
+                                &root.join(&spec.path),
+                                &local,
+                                buffer.as_deref_mut(),
+                            )
                             .with_context(|| format!("检查 {}", spec.label))?
                         {
                             bytes += n;
@@ -1009,7 +1022,7 @@ fn fetch_batch(
                 }
                 Ok::<_, anyhow::Error>(misses)
             })
-            .buffer_unordered(transfer::CACHE_CHECK_LIMIT);
+            .buffer_unordered(check_limit);
         let slots = RefCell::new((0..WORKERS).rev().collect::<Vec<_>>());
         groups
             .flat_map(|result| {

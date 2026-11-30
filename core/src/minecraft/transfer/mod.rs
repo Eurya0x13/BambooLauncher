@@ -23,10 +23,17 @@ use tokio::{fs::File, io::AsyncWriteExt as _, sync::Semaphore};
 use super::Control;
 
 const BUFFER: usize = 128 * 1024;
-pub(super) const CACHE_CHECK_LIMIT: usize = 8;
+pub(super) const BASE_CACHE_LIMIT: usize = 8;
+// Small hosts keep the existing I/O overlap. Larger hosts can verify more files
+// in parallel while leaving CPU capacity for running games and network transfers.
+pub(super) static CACHE_CHECK_LIMIT: LazyLock<usize> = LazyLock::new(|| {
+    std::thread::available_parallelism()
+        .map(|cores| cores.get().saturating_sub(2).clamp(BASE_CACHE_LIMIT, 12))
+        .unwrap_or(BASE_CACHE_LIMIT)
+});
 // Cached-file hashing and transfer writes can make progress together. Both
 // budgets are shared across installations.
-static CACHE_CHECKS: Semaphore = Semaphore::const_new(CACHE_CHECK_LIMIT);
+static CACHE_CHECKS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(*CACHE_CHECK_LIMIT));
 static DISK: Semaphore = Semaphore::const_new(8);
 static RUNTIME: LazyLock<io::Result<tokio::runtime::Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
