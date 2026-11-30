@@ -880,8 +880,8 @@ fn libraries(
 }
 
 fn asset_files(index: AssetIndex) -> Result<Vec<FileSpec>> {
-    let mut known = BTreeMap::<_, u64>::new();
-    let mut files = Vec::new();
+    let mut known = std::collections::HashMap::with_capacity(index.objects.len());
+    let mut files = Vec::with_capacity(index.objects.len());
     for (label, asset) in index.objects {
         let hash = asset.hash.to_ascii_lowercase();
         ensure!(

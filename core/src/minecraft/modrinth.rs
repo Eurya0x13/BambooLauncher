@@ -664,6 +664,7 @@ pub struct StagedMods {
 
 struct InstallPlan<'a> {
     request: &'a InstallRequest,
+    installed: HashMap<&'a str, &'a InstalledMod>,
     agent: &'a ureq::Agent,
     control: &'a Control,
     resolved: HashMap<String, String>,
@@ -674,10 +675,7 @@ struct InstallPlan<'a> {
 
 impl InstallPlan<'_> {
     fn installed_version(&self, project: &str) -> Option<&InstalledMod> {
-        self.request
-            .installed
-            .iter()
-            .find(|item| item.record.project_id == project)
+        self.installed.get(project).copied()
     }
 
     fn add(&mut self, title: &str, version: &Version) -> Result<()> {
@@ -838,6 +836,12 @@ pub(super) fn stage_install(request: InstallRequest, control: &Control) -> Resul
     let agent = files::agent();
     let mut plan = InstallPlan {
         request: &request,
+        installed: request
+            .installed
+            .iter()
+            .rev()
+            .map(|item| (item.record.project_id.as_str(), item))
+            .collect(),
         agent: &agent,
         control,
         resolved: HashMap::new(),

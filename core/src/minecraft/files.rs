@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File},
-    io::{self, Read, Seek, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -724,19 +724,7 @@ impl FileSpec {
         if !metadata.is_file() || self.size != Some(metadata.len()) {
             return Ok(None);
         }
-        let copied = copy_and_hash(
-            &mut source,
-            &mut io::sink(),
-            metadata.len(),
-            control,
-            Transfer::Silent,
-            self.sha512().is_some(),
-        )?;
-        if !self.matches(&copied) {
-            return Ok(None);
-        }
-        source.rewind()?;
-        // Verify the bytes again while copying in case a source file changed during the scan.
+        // Only the verified temporary copy is published, even if the source changes mid-copy.
         self.store_reader(&mut source, path, control, transfer)
             .map(Some)
     }
