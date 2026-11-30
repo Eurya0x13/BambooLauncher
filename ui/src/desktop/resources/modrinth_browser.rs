@@ -145,7 +145,7 @@ pub(super) struct ModrinthBrowser {
     pub(super) game_versions: modrinth::GameVersions,
     requested_game_versions: bool,
     pack_games: HashMap<Option<Loader>, PackGameOptions>,
-    key: Option<modrinth::Search>,
+    key: Option<modrinth::Search<'static>>,
     results: Remote<modrinth::Page>,
     search_task: Option<Task<()>>,
     project: Option<String>,

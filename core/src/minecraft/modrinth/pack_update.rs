@@ -30,6 +30,7 @@ struct PackFile {
 
 type Manifest = BTreeMap<PathBuf, PackFile>;
 
+#[derive(serde::Serialize)]
 pub struct PackUpdateCatalog {
     pub current: Version,
     pub releases: Vec<Arc<Version>>,

@@ -10,6 +10,7 @@ dirs = "6"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 md-5 = "0.10"
+mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
 regex = "1"
 roxmltree = "0.21"
 semver = "1"
@@ -50,4 +51,6 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 xz2 = { version = "0.1", features = ["static"] }
 
 [build-dependencies]
+# Keep Lua 5.5.1 pinned in the separate Android Cargo workspace as well.
+lua-src = "=551.1.1"
 toml = "1"

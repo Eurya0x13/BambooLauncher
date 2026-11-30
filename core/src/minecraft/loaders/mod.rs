@@ -82,7 +82,7 @@ impl Loader {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct LoaderBuild {
     pub version: String,
     pub stable: bool,

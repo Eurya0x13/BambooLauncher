@@ -40,7 +40,7 @@ impl Profile {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct Discovery {
     pub profiles: Vec<Profile>,
     pub unsupported: Vec<String>,

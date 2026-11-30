@@ -359,7 +359,7 @@ impl<T> Page<T> {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Category {
     pub id: u32,
@@ -386,7 +386,7 @@ pub struct Project {
     latest_files_indexes: Vec<FileIndex>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct ProjectAuthor {
     pub name: String,
 }

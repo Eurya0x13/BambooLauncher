@@ -55,6 +55,8 @@ use super::{
 #[cfg(not(target_os = "android"))]
 pub use host::HostOptions;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Request {
     pub root: PathBuf,
     pub instance: PathBuf,
@@ -100,7 +102,8 @@ pub enum Event {
     Finished(Result<()>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Phase {
     Java,
     Files,

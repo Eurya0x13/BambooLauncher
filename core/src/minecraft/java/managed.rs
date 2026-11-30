@@ -22,7 +22,7 @@ use crate::minecraft::{Control, Stage, data_dir, files, resume, settings::JavaCh
 
 const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Runtime {
     pub(crate) executable: PathBuf,
     pub(crate) major: u8,
@@ -68,7 +68,7 @@ impl Runtime {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub enum RuntimeOrigin {
     Managed(String),
     System,
@@ -99,7 +99,7 @@ impl RuntimeOrigin {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct RuntimeEntry {
     pub executable: PathBuf,
     pub origin: RuntimeOrigin,

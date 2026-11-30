@@ -11,6 +11,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 
 pub const ANDROID_JAVA_VERSIONS: [u8; 4] = [8, 17, 21, 25];
 
+#[derive(serde::Serialize)]
 pub struct BundledRuntime {
     pub major: u8,
     pub version: Option<String>,

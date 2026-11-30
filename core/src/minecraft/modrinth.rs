@@ -62,23 +62,23 @@ impl ProjectType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Search {
+pub struct Search<'a> {
     pub kind: ProjectType,
     pub query: String,
     pub game: Option<String>,
     pub loader: Option<Loader>,
-    pub category: Option<&'static str>,
-    pub sort: &'static str,
+    pub category: Option<&'a str>,
+    pub sort: &'a str,
     pub offset: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct Page {
     pub hits: Vec<Project>,
     pub total_hits: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct Project {
     pub project_id: String,
     pub slug: String,
@@ -278,12 +278,12 @@ fn post<T: DeserializeOwned>(
     serde_json::from_slice(&bytes).context("解析 Modrinth 返回的数据")
 }
 
-pub fn search(args: &Search) -> Result<Page> {
+pub fn search(args: &Search<'_>) -> Result<Page> {
     let games = args.game.as_deref().into_iter().collect::<Vec<_>>();
     search_page(&files::agent(), args, &games, PAGE_SIZE)
 }
 
-fn search_page(agent: &ureq::Agent, args: &Search, games: &[&str], limit: usize) -> Result<Page> {
+fn search_page(agent: &ureq::Agent, args: &Search<'_>, games: &[&str], limit: usize) -> Result<Page> {
     let mut facets = vec![vec![format!("project_type:{}", args.kind.code())]];
     if args.kind != ProjectType::Content(ContentKind::DataPack) {
         facets.push(vec!["client_side!=unsupported".into()]);
@@ -367,7 +367,7 @@ pub fn pack_game_versions(
 
 fn discover_pack_games(
     agent: &ureq::Agent,
-    args: &Search,
+    args: &Search<'_>,
     catalog: &[&str],
 ) -> Result<HashSet<String>> {
     let mut available = HashSet::<String>::new();
@@ -406,7 +406,8 @@ pub struct GameVersions {
     special: HashMap<String, SpecialVersionKind>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SpecialVersionKind {
     Preview,
     Candidate,
@@ -475,6 +476,7 @@ fn release_order(id: &str) -> Option<Vec<u32>> {
         .ok()
 }
 
+#[derive(serde::Serialize)]
 pub struct SupportedGameVersions {
     pub releases: Vec<String>,
     pub special: BTreeMap<SpecialVersionKind, Vec<String>>,

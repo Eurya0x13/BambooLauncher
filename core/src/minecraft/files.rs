@@ -157,6 +157,14 @@ fn artifact_response(
     offset: u64,
 ) -> Result<ureq::http::Response<ureq::Body>> {
     ensure!(official_url(url), "下载目录包含未识别的地址 {url}");
+    file_response(agent, url, offset)
+}
+
+fn file_response(
+    agent: &ureq::Agent,
+    url: &str,
+    offset: u64,
+) -> Result<ureq::http::Response<ureq::Body>> {
     let response = resume::range(agent.get(url), offset)
         .call()
         .with_context(|| format!("请求 {url}"))?;
@@ -306,6 +314,7 @@ pub(super) fn limited_bytes(
 
 enum DownloadSource {
     Official(String),
+    VerifiedUrl(String),
     Pack {
         urls: Vec<String>,
         sha512: String,
@@ -340,6 +349,17 @@ impl FileSpec {
             source: DownloadSource::Official(url),
             sha1,
             size,
+            local_mod_files: None,
+        }
+    }
+
+    pub(super) fn verified_url(filename: String, url: Url, sha1: String, size: u64) -> Self {
+        Self {
+            path: PathBuf::from(&filename),
+            label: filename,
+            source: DownloadSource::VerifiedUrl(url.into()),
+            sha1,
+            size: Some(size),
             local_mod_files: None,
         }
     }
@@ -530,7 +550,7 @@ impl FileSpec {
                     )
                 },
             ),
-            DownloadSource::CurseForge { url, .. } => {
+            DownloadSource::VerifiedUrl(url) | DownloadSource::CurseForge { url, .. } => {
                 self.fetch_retries(agent, path, control, transfer, std::slice::from_ref(url), 3)
             }
             DownloadSource::Pack { urls, .. } => {
@@ -602,6 +622,7 @@ impl FileSpec {
     ) -> Result<u64> {
         let request = |offset| match &self.source {
             DownloadSource::Official(_) => artifact_response(agent, url, offset),
+            DownloadSource::VerifiedUrl(_) => file_response(agent, url, offset),
             DownloadSource::Pack { .. } => pack_response(agent, url, control, offset),
             DownloadSource::CurseForge { access, .. } => redirected_response(
                 agent,
@@ -751,7 +772,9 @@ impl FileSpec {
 
     fn sha512(&self) -> Option<&str> {
         match &self.source {
-            DownloadSource::Official(_) | DownloadSource::CurseForge { .. } => None,
+            DownloadSource::Official(_)
+            | DownloadSource::VerifiedUrl(_)
+            | DownloadSource::CurseForge { .. } => None,
             DownloadSource::Pack { sha512, .. } => Some(sha512),
         }
     }

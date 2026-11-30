@@ -43,9 +43,11 @@ impl LanguagePreference {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Locale {
+    #[serde(rename = "zh-CN")]
     Chinese,
+    #[serde(rename = "en-US")]
     English,
 }
 

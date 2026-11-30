@@ -22,7 +22,8 @@ use crate::minecraft::{
     pack::OVERRIDES_LIMIT,
 };
 
-#[derive(Clone)]
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExportSource {
     pub name: String,
     pub game: String,

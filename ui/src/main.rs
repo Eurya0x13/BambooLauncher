@@ -1,7 +1,28 @@
+use std::{ffi::OsStr, path::Path};
+
+use anyhow::{Context as _, Result};
+use bamboo_core::scripting::LuaRuntime;
+
 fn main() {
+    let mut arguments = std::env::args_os().skip(1);
+    let command = arguments.next();
+    if command.as_deref() == Some(OsStr::new("--run-lua")) {
+        let result = match (arguments.next(), arguments.next()) {
+            (Some(path), None) => run_lua(Path::new(&path)),
+            _ => Err(anyhow::anyhow!(
+                "Usage: bamboo-launcher --run-lua <script.lua>"
+            )),
+        };
+        if let Err(error) = result {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     #[cfg(target_os = "linux")]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new(
+    if command.as_deref()
+        == Some(OsStr::new(
             bamboo_core::minecraft::launch::vulkan::PROBE_ARGUMENT,
         ))
     {
@@ -12,4 +33,11 @@ fn main() {
         return;
     }
     bamboo_ui::run_desktop();
+}
+
+fn run_lua(path: &Path) -> Result<()> {
+    let source = std::fs::read(path).with_context(|| format!("Read {}", path.display()))?;
+    let runtime = LuaRuntime::with_core_modules(bamboo_core::minecraft::data_dir()?)?;
+    runtime.run::<()>(&format!("@{}", path.display()), &source)?;
+    Ok(())
 }

@@ -1,4 +1,5 @@
 pub mod account;
+pub(crate) mod artifact_download;
 pub mod curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod dedup;
@@ -202,7 +203,8 @@ fn java_requirement(profile: &Profile) -> Option<u8> {
         .or_else(|| (!cfg!(target_os = "android")).then_some(8))
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Stage {
     PackArchive,
     #[default]
@@ -264,7 +266,7 @@ impl Stage {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Progress {
     pub stage: Stage,
     pub file: Option<String>,
@@ -275,7 +277,7 @@ pub struct Progress {
     pub pack_runtime: Option<PackRuntime>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct PackRuntime {
     pub game: String,
     pub loader: Option<LoaderSelection>,
@@ -403,9 +405,9 @@ pub struct InstalledVersion {
     pub launch_version: String,
 }
 
-pub struct Job {
+pub struct Job<T = InstallResult> {
     control: Arc<Control>,
-    result: Receiver<Result<InstallResult>>,
+    result: Receiver<Result<T>>,
 }
 
 #[derive(Default)]
@@ -584,11 +586,20 @@ impl Job {
             curseforge::stage_pack(request, &root, control).map(InstallResult::Pack)
         })
     }
+}
+
+impl<T: Send + 'static> Job<T> {
+    pub(crate) fn background(
+        name: &str,
+        run: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<Self> {
+        Self::spawn(DownloadOptions::default(), name, move |_| run())
+    }
 
     fn spawn(
         options: DownloadOptions,
         name: &str,
-        run: impl FnOnce(&Control) -> Result<InstallResult> + Send + 'static,
+        run: impl FnOnce(&Control) -> Result<T> + Send + 'static,
     ) -> Result<Self> {
         Self::spawn_with_source(options, name, GameDownloadSource::Official, run)
     }
@@ -597,7 +608,7 @@ impl Job {
         options: DownloadOptions,
         name: &str,
         source: GameDownloadSource,
-        run: impl FnOnce(&Control) -> Result<InstallResult> + Send + 'static,
+        run: impl FnOnce(&Control) -> Result<T> + Send + 'static,
     ) -> Result<Self> {
         let mut control = Control::with_source(source);
         if options.cache.is_some() {
@@ -621,12 +632,16 @@ impl Job {
         self.control.snapshot()
     }
 
-    pub fn result(&self) -> Option<Result<InstallResult>> {
+    pub fn result(&self) -> Option<Result<T>> {
         match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => Some(Err(anyhow!(tr!("下载任务意外中断")))),
         }
+    }
+
+    pub(crate) fn wait_result(&self) -> Result<T> {
+        self.result.recv().context(tr!("下载任务意外中断"))?
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -638,9 +653,9 @@ impl Job {
     }
 }
 
-impl Drop for Job {
+impl<T> Drop for Job<T> {
     fn drop(&mut self) {
-        self.cancel();
+        self.control.cancel();
     }
 }
 

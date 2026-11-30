@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result, ensure};
 use super::super::settings::{OpenGlRenderer, Priority, WindowMode};
 
 #[derive(Clone, Default)]
+#[derive(serde::Serialize)]
 pub struct HostOptions {
     pub borderless: bool,
     pub software_gl: bool,

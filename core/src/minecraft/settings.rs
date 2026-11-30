@@ -236,7 +236,7 @@ pub fn jvm_arguments(raw: &str) -> Result<Vec<String>> {
     Ok(args)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize)]
 pub struct MemoryInfo {
     pub total_mib: u32,
     pub available_mib: u32,
