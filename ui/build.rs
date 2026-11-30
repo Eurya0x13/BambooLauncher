@@ -11,6 +11,7 @@ const COLORS: &[&str] = &[
     "surface_hover",
     "surface_pressed",
     "surface_selected",
+    "on_selected",
     "surface_disabled",
     "border",
     "border_control",
@@ -93,6 +94,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         writeln!(generated, "}} }}")?;
     }
+    writeln!(
+        generated,
+        "pub(super) fn set_role(&mut self, role: &str, value: Hsla) -> bool {{ match role {{"
+    )?;
+    for color in COLORS {
+        writeln!(generated, "{color:?} => self.{color} = value,")?;
+    }
+    writeln!(generated, "_ => return false, }} true }}")?;
     writeln!(generated, "}}")?;
 
     for (prefix, table, names) in [

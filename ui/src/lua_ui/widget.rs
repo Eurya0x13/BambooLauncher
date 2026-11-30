@@ -15,11 +15,12 @@ use crate::design_system::tokens::{
     STROKE_FOCUS, TEXT_BODY, TEXT_LABEL,
 };
 use crate::design_system::{
-    InputEvent, InputState, checkbox, loading_spinner, palette, progress_fill,
+    InputEvent, InputState, checkbox, loading_spinner, palette, progress_fill, toggle,
 };
 
 use super::LuaView;
 use super::binding::{Binding, Scalar, State};
+use super::fields::{Selector, Slider};
 use super::style::{Color, Style};
 
 #[derive(Clone)]
@@ -43,9 +44,10 @@ impl Widget {
             Kind::Button {
                 label, disabled, ..
             } => label.needs_polling() || disabled.needs_polling(),
-            Kind::Checkbox { disabled, .. } => disabled.needs_polling(),
+            Kind::Check { disabled, .. } => disabled.needs_polling(),
+            Kind::Select(select) => select.needs_polling(),
             Kind::Progress { fraction, .. } => fraction.needs_polling(),
-            Kind::Input(_) => false,
+            Kind::Input(_) | Kind::Slider(_) => false,
         }
     }
 
@@ -65,6 +67,8 @@ impl Widget {
                 }
             }
             Kind::Input(input) => input.mount(window, cx)?,
+            Kind::Select(select) => select.mount(window, cx)?,
+            Kind::Slider(slider) => slider.mount(window, cx)?,
             _ => {}
         }
         Ok(())
@@ -91,7 +95,9 @@ impl Widget {
                 disabled.refresh()
             }
             Kind::Input(input) => input.refresh(window, cx),
-            Kind::Checkbox {
+            Kind::Select(select) => select.refresh(window, cx),
+            Kind::Slider(slider) => slider.refresh(window, cx),
+            Kind::Check {
                 checked,
                 value,
                 disabled,
@@ -141,6 +147,7 @@ struct Node {
 #[derive(Clone, Copy)]
 enum Layout {
     Box,
+    Scroll,
     Row,
     Column,
 }
@@ -162,8 +169,11 @@ enum Kind {
         pressed: Option<Color>,
     },
     Input(Editor),
-    Checkbox {
+    Select(Selector),
+    Slider(Slider),
+    Check {
         label: SharedString,
+        switch: bool,
         disabled: Binding<bool>,
         checked: bool,
         value: State,
@@ -181,10 +191,16 @@ impl Node {
         let colors = palette(cx);
         match &self.kind {
             Kind::Layout { layout, children } => {
+                let box_element = div().id(self.id);
                 let element = match layout {
-                    Layout::Box => div(),
-                    Layout::Row => div().flex().flex_row(),
-                    Layout::Column => div().flex().flex_col(),
+                    Layout::Box => box_element,
+                    Layout::Scroll => box_element
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .bg(colors.surface)
+                        .border_color(colors.border),
+                    Layout::Row => box_element.flex().flex_row(),
+                    Layout::Column => box_element.flex().flex_col(),
                 };
                 self.style
                     .apply(element)
@@ -234,8 +250,11 @@ impl Node {
                     .into_any_element()
             }
             Kind::Input(input) => input.render(self.id, &self.style, window, cx),
-            Kind::Checkbox {
+            Kind::Select(select) => select.render(self.id, &self.style, cx),
+            Kind::Slider(slider) => slider.render(&self.style),
+            Kind::Check {
                 label,
+                switch,
                 disabled,
                 checked,
                 value,
@@ -243,19 +262,34 @@ impl Node {
             } => {
                 let value = value.clone();
                 let on_change = on_change.clone();
+                let on_change = cx.listener(move |view, checked: &bool, window, cx| {
+                    value.set(Scalar::Boolean(*checked));
+                    let result = on_change
+                        .as_ref()
+                        .map_or(Ok(()), |call| call.call(*checked));
+                    view.finish_event(result, window, cx);
+                });
+                if *switch {
+                    return self
+                        .style
+                        .apply(TEXT_LABEL.apply(div().flex().items_center().gap(SPACE_S1)))
+                        .child(toggle(
+                            self.id,
+                            label.clone(),
+                            *checked,
+                            disabled.value,
+                            on_change,
+                        ))
+                        .child(div().child(label.clone()))
+                        .into_any_element();
+                }
                 let control = checkbox(
                     self.id,
                     label.clone(),
                     *checked,
                     false,
                     disabled.value,
-                    cx.listener(move |view, checked: &bool, window, cx| {
-                        value.set(Scalar::Boolean(*checked));
-                        let result = on_change
-                            .as_ref()
-                            .map_or(Ok(()), |call| call.call(*checked));
-                        view.finish_event(result, window, cx);
-                    }),
+                    on_change,
                 )
                 .min_h(BUTTON_MEDIUM)
                 .justify_start()
@@ -420,24 +454,23 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             })?,
         )?;
     }
-    module.raw_set(
-        "box",
-        lua.create_function(|lua, (child, style): (Option<AnyUserData>, Value)| {
-            let children = child
-                .as_ref()
-                .map(Widget::from_userdata)
-                .transpose()?
-                .into_iter()
-                .collect();
-            Ok(Widget::new(
-                Kind::Layout {
-                    layout: Layout::Box,
-                    children,
-                },
-                Style::from_lua(lua, style)?,
-            ))
-        })?,
-    )?;
+    for (name, layout) in [("box", Layout::Box), ("scroll", Layout::Scroll)] {
+        module.raw_set(
+            name,
+            lua.create_function(move |lua, (child, style): (Option<AnyUserData>, Value)| {
+                let children = child
+                    .as_ref()
+                    .map(Widget::from_userdata)
+                    .transpose()?
+                    .into_iter()
+                    .collect();
+                Ok(Widget::new(
+                    Kind::Layout { layout, children },
+                    Style::from_lua(lua, style)?,
+                ))
+            })?,
+        )?;
+    }
     module.raw_set(
         "text",
         lua.create_function(|lua, (text, style): (Value, Value)| {
@@ -491,20 +524,41 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             ))
         })?,
     )?;
+    for (name, switch) in [("checkbox", false), ("switch", true)] {
+        module.raw_set(
+            name,
+            lua.create_function(move |lua, (label, options): (String, Option<Table>)| {
+                let options = options.unwrap_or(lua.create_table()?);
+                let value =
+                    State::from_value(lua, options.raw_get("checked")?, Scalar::Boolean(false))?;
+                Ok(Widget::new(
+                    Kind::Check {
+                        label: label.into(),
+                        switch,
+                        disabled: disabled(lua, &options)?,
+                        checked: value.get().boolean()?,
+                        value,
+                        on_change: options.raw_get("on_change")?,
+                    },
+                    style(lua, &options)?,
+                ))
+            })?,
+        )?;
+    }
     module.raw_set(
-        "checkbox",
-        lua.create_function(|lua, (label, options): (String, Option<Table>)| {
-            let options = options.unwrap_or(lua.create_table()?);
-            let value =
-                State::from_value(lua, options.raw_get("checked")?, Scalar::Boolean(false))?;
+        "select",
+        lua.create_function(|lua, options: Table| {
             Ok(Widget::new(
-                Kind::Checkbox {
-                    label: label.into(),
-                    disabled: disabled(lua, &options)?,
-                    checked: value.get().boolean()?,
-                    value,
-                    on_change: options.raw_get("on_change")?,
-                },
+                Kind::Select(Selector::new(lua, &options)?),
+                style(lua, &options)?,
+            ))
+        })?,
+    )?;
+    module.raw_set(
+        "slider",
+        lua.create_function(|lua, options: Table| {
+            Ok(Widget::new(
+                Kind::Slider(Slider::new(lua, &options)?),
                 style(lua, &options)?,
             ))
         })?,
@@ -537,7 +591,7 @@ fn optional_color(lua: &Lua, options: &Table, key: &str) -> Result<Option<Color>
     lua.from_value(options.raw_get(key)?)
 }
 
-fn disabled(lua: &Lua, options: &Table) -> Result<Binding<bool>> {
+pub(super) fn disabled(lua: &Lua, options: &Table) -> Result<Binding<bool>> {
     let value: Value = options.raw_get("disabled")?;
     Binding::new(
         lua,

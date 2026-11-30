@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="launcher_starting_background">#111714</color>
+    <color name="launcher_starting_background">#282A29</color>
     <style name="BambooLauncherBaseTheme" parent="android:style/Theme.Material.NoActionBar.Fullscreen">
         <item name="android:windowBackground">@color/launcher_starting_background</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>

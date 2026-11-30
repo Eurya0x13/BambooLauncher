@@ -1,15 +1,23 @@
-use std::path::PathBuf;
-
-use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Styled as _, Window, WindowAppearance, div,
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
 };
 
-use crate::design_system::{Appearance, Button, ButtonVariant, tokens::*};
+use anyhow::{Context as _, Result};
+use gpui_kit::{
+    Context, IntoElement, ParentElement as _, PathPromptOptions, Styled as _, Window,
+    WindowAppearance, div,
+};
+
+use crate::design_system::{
+    Appearance, Button, ButtonState, ButtonVariant, CustomTheme, ThemeDefinition, tokens::*,
+};
 
 use super::{
     app_shell::{AppShell, Route},
     page_scaffold::PageScaffold,
-    widgets::{column, reset_scroll, row},
+    store,
+    widgets::{column, muted, reset_scroll, row},
 };
 
 pub(super) mod game;
@@ -77,7 +85,25 @@ pub(super) fn preference_path() -> Option<PathBuf> {
     )
 }
 
+pub(super) fn custom_theme_path() -> Option<PathBuf> {
+    preference_path().map(|path| path.with_file_name("custom-theme.json"))
+}
+
+fn import_theme(source: &Path, destination: &Path) -> Result<CustomTheme> {
+    let definition = ThemeDefinition::import(source)?;
+    let theme = definition.resolve()?;
+    fs::create_dir_all(destination.parent().context(tr!("保存目录无效"))?)?;
+    store::write(destination, &definition)?;
+    Ok(theme)
+}
+
 impl AppShell {
+    pub(super) fn apply_theme(&self, window: &Window, cx: &mut Context<Self>) {
+        self.preference
+            .resolve(window)
+            .apply_custom(self.custom_theme.as_ref(), cx);
+    }
+
     pub(super) fn set_theme(
         &mut self,
         preference: ThemePreference,
@@ -85,7 +111,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.preference = preference;
-        preference.resolve(window).apply(cx);
+        self.apply_theme(window, cx);
         if let Some(path) = preference_path() {
             let (_, key, _) = ThemePreference::ALL
                 .into_iter()
@@ -100,6 +126,64 @@ impl AppShell {
                 }
             }
         }
+        cx.notify();
+    }
+
+    fn choose_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.importing_theme {
+            return;
+        }
+        let Some(destination) = custom_theme_path() else {
+            self.notify_message(tr!("未能保存外观偏好"), cx);
+            return;
+        };
+        self.importing_theme = true;
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr!("选择 Lua 主题文件").into()),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = match selection.await {
+                Ok(Ok(paths)) => match paths.and_then(|mut paths| paths.pop()) {
+                    Some(path) => {
+                        cx.background_executor()
+                            .spawn(async move { import_theme(&path, &destination).map(Some) })
+                            .await
+                    }
+                    None => Ok(None),
+                },
+                _ => Err(anyhow::anyhow!(tr!("未能打开文件选择器。"))),
+            };
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.importing_theme = false;
+                match result {
+                    Ok(Some(theme)) => {
+                        view.custom_theme = Some(theme);
+                        view.apply_theme(window, cx);
+                    }
+                    Ok(None) => {}
+                    Err(error) => view
+                        .notify_message(tr_format!("导入主题失败 - {error:#}", error = error), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn reset_theme(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(path) = custom_theme_path()
+            && let Err(error) = fs::remove_file(path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            self.notify_message(tr_format!("恢复主题失败 - {error:#}", error = error), cx);
+            return;
+        }
+        self.custom_theme = None;
+        self.apply_theme(window, cx);
         cx.notify();
     }
 
@@ -156,7 +240,7 @@ impl AppShell {
                 .body(self.java_panel(cx));
         }
 
-        page.body(
+        page.track_scroll(&self.settings_scroll).body(
             column()
                 .items_start()
                 .child(TEXT_H2.apply(div().child(tr!("外观"))))
@@ -171,8 +255,39 @@ impl AppShell {
                             }))
                     })),
                 )
+                .child(self.custom_theme_controls(cx))
                 .child(self.preview_entry(cx)),
         )
+    }
+
+    fn custom_theme_controls(&self, cx: &Context<Self>) -> impl IntoElement {
+        let active = self
+            .custom_theme
+            .as_ref()
+            .map_or(tr!("竹色"), |theme| theme.name.as_str());
+        column()
+            .items_start()
+            .gap(SPACE_S2)
+            .child(TEXT_H3.apply(div().child(tr!("主题配色"))))
+            .child(muted(active.to_owned(), cx))
+            .child(
+                row().flex_wrap().children([
+                    Button::new("import-lua-theme", tr!("导入 Lua 主题"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .state(if self.importing_theme {
+                            ButtonState::Loading
+                        } else {
+                            ButtonState::Ready
+                        })
+                        .on_click(cx.listener(|view, _, window, cx| view.choose_theme(window, cx))),
+                    Button::new("reset-lua-theme", tr!("恢复竹色主题"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::disabled_if(self.importing_theme))
+                        .on_click(cx.listener(|view, _, window, cx| view.reset_theme(window, cx))),
+                ]),
+            )
     }
 
     fn preview_entry(&self, cx: &Context<Self>) -> impl IntoElement {

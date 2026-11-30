@@ -17,23 +17,56 @@ cargo run --locked -p bamboo-launcher -- --run-lua-ui ui/examples/lua/widgets.lu
 脚本的 `require` 查找宿主预加载的模块。`bamboo.platform.os` 和 `arch`
 可用于按平台选择布局。
 
+[设置控件示例](../examples/lua/settings-widgets.lua)演示下拉选择、开关、滑条以及定高滚动区。
+
 ## 构建界面
 
 | 函数 | 参数与行为 |
 | --- | --- |
 | `ui.window(options, child)` | 构造入口脚本返回的窗口。可选 `title`、`width`、`height` 和 `theme`。默认 640 × 480 和 `dark`，另可选 `light`。 |
 | `ui.close()` | 在事件回调中请求关闭脚本窗口。 |
+| `ui.setTheme(colors)` | 设置脚本窗口的主题颜色。参数为颜色角色表。`nil` 恢复窗口当前深浅模式的竹色配色。 |
 | `ui.row(children, style)` | 横向排列控件，`children` 为从 1 开始且连续的 Lua 数组。 |
 | `ui.column(children, style)` | 纵向排列控件。 |
 | `ui.box(child, style)` | 给单个控件加外框或留白。`child` 可为 `nil`，用于占位或分隔线。 |
+| `ui.scroll(child, style)` | 纵向滚动单个控件。默认取主题的 `surface` 和 `border`。为容器设置 `height` 或通过父布局约束高度。 |
 | `ui.text(value, style)` | 显示 UTF-8 文本。`value` 可绑定。 |
 | `ui.button(label, on_click, options)` | 点击、Enter 或 Space 调用 `on_click()`。`label` 和 `disabled` 可绑定。可选 `hover`、`pressed` 背景色与 `style`。 |
 | `ui.input(options)` | 单行输入。提供 `label` 作为无障碍名称。可选 `value`、`placeholder`、`readonly`、`on_change(text)` 和 `style`。 |
 | `ui.checkbox(label, options)` | 勾选变化后调用 `on_change(checked)`。可选 `checked`、`disabled` 和 `style`。`disabled` 可绑定。 |
+| `ui.switch(label, options)` | 带文字的二态开关。参数与 `checkbox` 相同。 |
+| `ui.select(options)` | 下拉选择。提供 `label` 和 `items = {{value = "id", label = "名称"}, ...}`。键必须唯一。可选 `value`、`placeholder`、`on_change(value)`、`disabled` 和 `style`。`disabled` 可绑定。 |
+| `ui.slider(options)` | 水平数值滑条。提供 `label`，可选 `min`、`max`、`step`、`value`、`on_change(value)` 和 `style`。范围默认 0 至 100，步进默认 1。 |
 | `ui.progress(value, options)` | 显示 0 到 1 的进度。数值自动限制在该范围内，`nil` 显示等待指示器。`value` 可绑定。可选无障碍名称 `label`、进度填充色 `fill` 和 `style`。 |
 
 窗口里的内容超出高度时可纵向滚动。控件树在脚本启动时创建。绑定更新保留控件的焦点
 和输入状态，内部标识由宿主分配。脚本用 Lua 变量持有状态引用。
+
+### 运行时配色
+
+在入口脚本中调用 `ui.setTheme` 可设置首帧颜色。在按钮等事件的回调中调用时，已挂载的
+控件用新配色重绘。`ui.setTheme({ ... })` 每次替换整组覆盖，省略的角色从窗口当前深浅
+模式的竹色配色取值。控件显式指定的颜色优先。运行时配色随脚本窗口关闭释放。
+
+```lua
+local ui = require("bamboo.ui")
+
+ui.setTheme({
+    canvas = "#252B34",
+    surface = "#2E3641",
+    accent = "#B0C9F5",
+    focus_ring = "#BDD3FA",
+})
+
+return ui.window({title = "配色预览"}, ui.column({
+    ui.text("自定义主题"),
+    ui.progress(0.6),
+    ui.button("恢复竹色", function() ui.setTheme(nil) end),
+}, {padding = 20, gap = 10}))
+```
+
+颜色使用 `#RRGGBB`，`scrim` 和 `shadow` 使用 `#RRGGBBAA`。非法颜色或未知
+角色会抛出 Lua 错误，已应用的配色继续生效。[颜色角色和主题文件格式](lua-themes.md)
 
 ### 样式属性
 
@@ -50,8 +83,9 @@ cargo run --locked -p bamboo-launcher -- --run-lua-ui ui/examples/lua/widgets.lu
 ## 绑定值和交互
 
 `ui.state(initial)` 返回一个原生对象，通过 `:get()` 和 `:set(value)` 读取
-和修改。值可以是布尔值、有限数值、UTF-8 字符串或 `nil`。输入框的 `value`
-和复选框的 `checked` 可以直接接收这个对象。控件先写入新值，再调用 Lua 回调。
+和修改。值可以是布尔值、有限数值、UTF-8 字符串或 `nil`。输入框、复选框、开关、
+下拉选择和滑条的值可以直接接收这个对象。下拉选择接受选项键或 `nil`，滑条把
+传入值限制在显示范围内。控件先写入新值，再调用 Lua 回调。
 脚本通过 `:set()` 同步控件时，宿主直接设置控件的值，省去重复触发用户事件。
 
 ```lua

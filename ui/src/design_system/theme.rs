@@ -4,6 +4,7 @@ use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Global};
 
+use super::CustomTheme;
 #[cfg(target_os = "android")]
 use super::tokens::{
     ANDROID_SCROLLBAR_DRAG_WIDTH, ANDROID_SCROLLBAR_INSET, ANDROID_SCROLLBAR_THUMB_WIDTH,
@@ -48,11 +49,19 @@ impl Appearance {
     }
 
     pub(crate) fn apply(self, cx: &mut App) {
-        let (mode, colors) = match self {
-            Self::Dark => (ThemeMode::Dark, Palette::dark()),
-            Self::Light => (ThemeMode::Light, Palette::light()),
-        };
+        self.apply_custom(None, cx);
+    }
 
+    pub(crate) fn apply_custom(self, theme: Option<&CustomTheme>, cx: &mut App) {
+        let colors = theme.map_or_else(|| self.default_palette(), |theme| theme.colors(self));
+        self.apply_palette(colors, cx);
+    }
+
+    pub(crate) fn apply_palette(self, colors: Palette, cx: &mut App) {
+        let mode = match self {
+            Self::Dark => ThemeMode::Dark,
+            Self::Light => ThemeMode::Light,
+        };
         cx.set_global(colors);
         #[cfg(target_os = "android")]
         crate::android::set_native_appearance(
@@ -93,13 +102,14 @@ impl Appearance {
             let kit = &mut theme.colors;
             kit.background = colors.canvas;
             kit.foreground = colors.text;
+            kit.muted = colors.surface_disabled;
             kit.muted_foreground = colors.text_muted;
             kit.border = colors.border;
             kit.input = colors.border_control;
             kit.caret = colors.text;
             kit.selection = colors.surface_selected;
             kit.accent = colors.surface_selected;
-            kit.accent_foreground = colors.accent;
+            kit.accent_foreground = colors.on_selected;
             kit.ring = colors.focus_ring;
             kit.popover = colors.surface_raised;
             kit.popover_foreground = colors.text;
@@ -109,9 +119,16 @@ impl Appearance {
             kit.list_active_border = colors.accent;
             kit.list_highlight_foreground = colors.accent;
             kit.primary = colors.accent;
+            kit.primary_hover = colors.accent_hover;
+            kit.primary_active = colors.accent_pressed;
             kit.primary_foreground = colors.on_accent;
+            kit.secondary = colors.surface_hover;
+            kit.secondary_foreground = colors.text;
+            kit.scrollbar = colors.surface_hover;
+            kit.scrollbar_thumb = colors.border_control;
+            kit.scrollbar_thumb_hover = colors.accent;
             kit.tab_active = colors.surface_selected;
-            kit.tab_active_foreground = colors.accent;
+            kit.tab_active_foreground = colors.on_selected;
             kit.tab_bar = colors.canvas;
             kit.tab_foreground = colors.text_muted;
             kit.switch = colors.border_control;
@@ -138,6 +155,13 @@ impl Appearance {
                 .thumb_hover(thumb)
                 .thumb_active(thumb);
             theme.scrollbar = theme.scrollbar.clone().with_styles(styles);
+        }
+    }
+
+    pub(super) fn default_palette(self) -> Palette {
+        match self {
+            Self::Dark => Palette::dark(),
+            Self::Light => Palette::light(),
         }
     }
 }

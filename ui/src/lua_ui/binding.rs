@@ -55,6 +55,21 @@ impl Scalar {
         }
     }
 
+    pub(super) fn optional_text(self) -> Result<Option<String>> {
+        match self {
+            Self::Nil => Ok(None),
+            other => other.text().map(Some),
+        }
+    }
+
+    pub(super) fn number(self) -> Result<f64> {
+        match self {
+            Self::Integer(value) => Ok(value as f64),
+            Self::Number(value) => Ok(value),
+            _ => Err(Error::runtime("expected a number")),
+        }
+    }
+
     pub(super) fn fraction(self) -> Result<Option<f32>> {
         match self {
             Self::Nil => Ok(None),

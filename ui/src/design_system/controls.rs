@@ -62,7 +62,9 @@ pub(crate) fn tabs(
                         })
                         .styles(|styles| {
                             styles.selected(|style| {
-                                style.bg(colors.surface_selected).text_color(colors.accent)
+                                style
+                                    .bg(colors.surface_selected)
+                                    .text_color(colors.on_selected)
                             })
                         })
                         .when(is_selected, |tab| {
@@ -474,7 +476,7 @@ pub(crate) fn tag(
             .gap(SPACE_S1)
             .px(SPACE_S1)
             .bg(colors.surface_selected)
-            .text_color(colors.accent)
+            .text_color(colors.on_selected)
             .children(glyph)
             .child(label.into()),
     )

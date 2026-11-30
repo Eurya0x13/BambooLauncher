@@ -528,9 +528,8 @@ impl RenderOnce for Button {
                     .selected(|selected| {
                         selected
                             .when(!compact_topbar, |style| style.bg(selected_background))
-                            .when(!row, |style| {
-                                style.text_color(colors.accent).border_color(colors.accent)
-                            })
+                            .text_color(colors.on_selected)
+                            .when(!row, |style| style.border_color(colors.accent))
                     })
                     .disabled(|disabled| {
                         disabled.when(!loading, |disabled| {

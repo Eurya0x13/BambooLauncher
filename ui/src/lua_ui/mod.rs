@@ -1,9 +1,11 @@
 mod binding;
+mod fields;
 mod style;
 mod widget;
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     path::Path,
     rc::Rc,
     time::Duration,
@@ -16,9 +18,12 @@ use gpui_kit::{
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window,
     WindowBounds, WindowOptions, application, div, init, open_window, px, size,
 };
-use mlua::{AnyUserData, Lua, Table, UserData};
+use mlua::{AnyUserData, Lua, LuaSerdeExt as _, Table, UserData, Value};
 
-use crate::design_system::{Appearance, palette, register_fonts, tokens::TEXT_BODY};
+use crate::design_system::{
+    Appearance, palette, register_fonts, resolve_palette,
+    tokens::{Palette, TEXT_BODY},
+};
 use crate::desktop::LauncherAssets;
 
 use self::binding::{Scalar, State};
@@ -35,17 +40,33 @@ struct WindowSpec {
 
 impl UserData for WindowSpec {}
 
+#[derive(Default)]
+struct WindowCommands {
+    close: Cell<bool>,
+    theme: Cell<Option<(Palette, Palette)>>,
+}
+
+impl WindowCommands {
+    fn take_palette(&self, appearance: Appearance) -> Option<Palette> {
+        let (dark, light) = self.theme.take()?;
+        Some(match appearance {
+            Appearance::Dark => dark,
+            Appearance::Light => light,
+        })
+    }
+}
+
 pub fn run(path: &Path) -> Result<()> {
     let source = std::fs::read(path).with_context(|| format!("Read {}", path.display()))?;
-    let close = Rc::new(Cell::new(false));
+    let commands = Rc::new(WindowCommands::default());
     let data_dir = crate::minecraft::data_dir()?;
-    let runtime = LuaRuntime::with_host_modules(data_dir, |lua| register(lua, close.clone()))?;
+    let runtime = LuaRuntime::with_host_modules(data_dir, |lua| register(lua, commands.clone()))?;
     let spec = runtime
         .run::<AnyUserData>(&format!("@{}", path.display()), &source)
         .and_then(|value| Ok(value.borrow::<WindowSpec>()?.clone()))
         .context("Lua UI script must return a window from ui.window")?;
 
-    if close.get() {
+    if commands.close.get() {
         return Ok(());
     }
 
@@ -54,7 +75,11 @@ pub fn run(path: &Path) -> Result<()> {
     application().with_assets(LauncherAssets).run(move |cx| {
         init(cx);
         register_fonts(cx);
-        spec.theme.apply(cx);
+        if let Some(colors) = commands.take_palette(spec.theme) {
+            spec.theme.apply_palette(colors, cx);
+        } else {
+            spec.theme.apply(cx);
+        }
         let bounds = Bounds::centered(None, size(px(spec.width), px(spec.height)), cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -65,7 +90,7 @@ pub fn run(path: &Path) -> Result<()> {
             ..Default::default()
         };
         match open_window(options, cx, |window, cx| {
-            cx.new(|cx| LuaView::new(runtime, spec.content, close, window, cx))
+            cx.new(|cx| LuaView::new(runtime, spec.content, commands, window, cx))
         }) {
             Ok(_) => {
                 cx.on_window_closed(|cx, _| {
@@ -88,7 +113,7 @@ pub fn run(path: &Path) -> Result<()> {
     }
 }
 
-fn register(lua: &Lua, close: Rc<Cell<bool>>) -> mlua::Result<()> {
+fn register(lua: &Lua, commands: Rc<WindowCommands>) -> mlua::Result<()> {
     lua.preload_module(
         "bamboo.ui",
         lua.create_function(move |lua, ()| {
@@ -118,11 +143,30 @@ fn register(lua: &Lua, close: Rc<Cell<bool>>) -> mlua::Result<()> {
                     })
                 })?,
             )?;
-            let close = close.clone();
+            let theme_commands = commands.clone();
+            module.raw_set(
+                "setTheme",
+                lua.create_function(move |lua, colors: Option<Table>| {
+                    let colors: BTreeMap<String, String> = colors
+                        .map(|table| lua.from_value(Value::Table(table)))
+                        .transpose()?
+                        .unwrap_or_default();
+                    let resolve = |mode| {
+                        resolve_palette(mode, &colors)
+                            .map_err(|error| mlua::Error::runtime(format!("{error:#}")))
+                    };
+                    theme_commands.theme.set(Some((
+                        resolve(Appearance::Dark)?,
+                        resolve(Appearance::Light)?,
+                    )));
+                    Ok(())
+                })?,
+            )?;
+            let close_commands = commands.clone();
             module.raw_set(
                 "close",
                 lua.create_function(move |_, ()| {
-                    close.set(true);
+                    close_commands.close.set(true);
                     Ok(())
                 })?,
             )?;
@@ -145,7 +189,7 @@ fn window_dimension(options: &Table, name: &str, default: f32) -> mlua::Result<f
 struct LuaView {
     _runtime: LuaRuntime,
     content: Option<Widget>,
-    close: Rc<Cell<bool>>,
+    commands: Rc<WindowCommands>,
     callback_error: Option<String>,
     binding_error: Option<String>,
 }
@@ -154,7 +198,7 @@ impl LuaView {
     fn new(
         runtime: LuaRuntime,
         mut content: Widget,
-        close: Rc<Cell<bool>>,
+        commands: Rc<WindowCommands>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -162,7 +206,7 @@ impl LuaView {
         let mut view = Self {
             _runtime: runtime,
             content: result.is_ok().then_some(content),
-            close,
+            commands,
             callback_error: None,
             binding_error: None,
         };
@@ -192,15 +236,19 @@ impl LuaView {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close.get() {
+        if self.commands.close.get() {
             window.remove_window();
             return;
         }
-        let Some(content) = &mut self.content else {
-            return;
-        };
         let mut update = Update::default();
-        content.refresh(window, cx, &mut update);
+        if let Some(content) = &mut self.content {
+            content.refresh(window, cx, &mut update);
+        }
+        let appearance = Appearance::current(cx);
+        if let Some(colors) = self.commands.take_palette(appearance) {
+            appearance.apply_palette(colors, cx);
+            update.changed = true;
+        }
         if set_error(&mut self.binding_error, update.error.map_or(Ok(()), Err)) || update.changed {
             cx.notify();
         }
@@ -263,3 +311,7 @@ impl Render for LuaView {
             )
     }
 }
+
+#[cfg(test)]
+#[path = "../../../test/ui/lua_ui/theme.rs"]
+mod tests;

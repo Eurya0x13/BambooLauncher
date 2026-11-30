@@ -42,10 +42,19 @@
 
 主题数值来自 [设计 token](../assets/design/tokens.toml)。代码使用语义角色，主题适配将角色转换为 GPUI 或原生值。首启默认深色。设置保存深色、浅色或跟随系统的偏好。切换时重绘弹层和普通内容，保留当前路由、表单和焦点。
 
+内置竹色以品牌绿 `#29624D` 为种子，使用 Material 3 Tonal Spot 生成强调色、选中容器和错误色。
+画布及控件表面取低彩度中性色。深色画布、控件和浮层分别使用 HCT 色调 17、21、26。
+浅色画布、控件和浮层分别使用色调 97、99、95，以区分纸白内容面和中性色浮层。
+用 8% 悬停和 12% 按下状态层生成不透明状态色，强调和危险填充使用各自对应的前景色作为状态层。
+[Material 3 色彩角色](https://m3.material.io/styles/color/the-color-system/) - [Material Color Utilities 配色指南](https://github.com/material-foundation/material-color-utilities/blob/main/dev_guide/creating_color_scheme.md)
+
+「设置 → 外观」可导入 Lua 配色覆盖。宿主按当前深浅偏好合并主题颜色和内置 token，并将同一份配色映射到 GPUI Kit 和 Android 原生启动层。导入成功后保存配色，重启时直接加载保存值。可以在外观设置恢复竹色主题。[Lua 主题](lua-themes.md)
+
 | 角色 | 用法 |
 | --- | --- |
 | `canvas`、`surface`、`surface_raised` | 应用底色、局部内容面、浮层实色面。正文和设置分组默认沿用底色。 |
-| `surface_hover`、`surface_pressed`、`surface_selected`、`surface_disabled` | 交互反馈。选中项同时有标记和语义状态。停用原因用可读的正文色呈现。 |
+| `surface_hover`、`surface_pressed`、`surface_disabled` | 中性控件的交互反馈。停用原因用可读的正文色呈现。 |
+| `surface_selected`、`on_selected` | 对应 Material 3 的 Secondary Container 和 On Secondary Container。用于选中按钮、标签和选项文字。选中项同时保留线条或勾号及语义状态。 |
 | `border`、`border_control` | `border` 用于装饰分隔，`border_control` 用于需要辨认边界的控件和进度轨道边界。 |
 | `text`、`text_muted`、`text_disabled` | 正文、辅助信息、停用控件标签。仍需阅读的说明使用前两个角色。 |
 | `accent`、`on_accent`、`focus_ring` | 强调填充和链接、填充内的前景、独立键盘焦点环。 |

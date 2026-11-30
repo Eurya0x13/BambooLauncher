@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Appearance, Button, ButtonVariant, IconName, menu_open_up, palette, scaled_bamboo_mark,
-    scaled_icon, state_feedback, tokens::*,
+    Appearance, Button, ButtonVariant, CustomTheme, IconName, menu_open_up, palette,
+    scaled_bamboo_mark, scaled_icon, state_feedback, tokens::*,
 };
 
 use super::{
@@ -27,7 +27,9 @@ use super::{
     page_scaffold::{PageMotion, PageScaffold},
     preview::ComponentPreview,
     resources::ResourceBrowser,
-    settings::{SettingsTab, ThemePreference, game::GameSettings, preference_path},
+    settings::{
+        SettingsTab, ThemePreference, custom_theme_path, game::GameSettings, preference_path,
+    },
     store,
     widgets::{column, muted, row},
 };
@@ -105,6 +107,8 @@ pub(crate) struct AppShell {
     pub(super) home_create_focus: FocusHandle,
     pub(super) home_details_focus: FocusHandle,
     pub(super) preference: ThemePreference,
+    pub(super) custom_theme: Option<CustomTheme>,
+    pub(super) importing_theme: bool,
     notice: Option<Notice>,
     pub(super) page_motion: Option<PageMotion>,
     sidebar_card: SidebarCard,
@@ -155,9 +159,22 @@ impl AppShell {
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|saved| ThemePreference::parse(saved.trim()))
             .unwrap_or_default();
-        preference.resolve(window).apply(cx);
+        let (custom_theme, theme_error) = match custom_theme_path()
+            .as_deref()
+            .map(CustomTheme::load)
+            .transpose()
+        {
+            Ok(theme) => (theme.flatten(), None),
+            Err(error) => (
+                None,
+                Some(tr_format!("读取主题失败 - {error:#}", error = error)),
+            ),
+        };
+        preference
+            .resolve(window)
+            .apply_custom(custom_theme.as_ref(), cx);
         cx.observe_window_appearance(window, |view, window, cx| {
-            view.preference.resolve(window).apply(cx);
+            view.apply_theme(window, cx);
             cx.notify();
         })
         .detach();
@@ -170,6 +187,8 @@ impl AppShell {
             pack_update: None,
             detail,
             preference,
+            custom_theme,
+            importing_theme: false,
             page_focus,
             preview: cx.new(|cx| ComponentPreview::new(window, cx)),
             home_details_focus: cx.focus_handle(),
@@ -208,6 +227,7 @@ impl AppShell {
             library_error,
             account_error,
             game_settings_error,
+            theme_error,
             download_error,
         ]
         .into_iter()

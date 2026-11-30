@@ -5,7 +5,7 @@ use gpui_kit::base::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, Styled as _, Window, div, relative,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, relative,
 };
 
 use super::{controls::focus_outline, palette, tokens::*};
@@ -13,12 +13,12 @@ use super::{controls::focus_outline, palette, tokens::*};
 pub(crate) fn square_slider(
     state: &Entity<SliderState>,
     focus: &FocusHandle,
-    label: &'static str,
+    label: impl Into<SharedString>,
 ) -> impl IntoElement {
     SquareSlider {
         state: state.clone(),
         focus: focus.clone(),
-        label,
+        label: label.into(),
     }
 }
 
@@ -26,7 +26,7 @@ pub(crate) fn square_slider(
 struct SquareSlider {
     state: Entity<SliderState>,
     focus: FocusHandle,
-    label: &'static str,
+    label: SharedString,
 }
 
 impl RenderOnce for SquareSlider {
