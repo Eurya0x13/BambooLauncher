@@ -19,6 +19,8 @@ Linux 构建需要 Clang 和 mold（仓库为 x86-64 Linux 配置了这组链接
 
 Linux 默认数据根为 `~/.local/share/BambooLauncher`。共用游戏文件位于 `minecraft/`，实例配置与游戏目录位于 `instances/`。
 
+「多人联机」可按实例保存、查询并连接 Minecraft Java 版服务器。Linux x86_64 和 ARM64 可在同一页创建或加入陶瓦房间。房主在游戏内对局域网开放世界，访客使用房间码；联机时请保持 BambooLauncher 运行。 [陶瓦联机项目](https://github.com/burningtnt/Terracotta)
+
 界面使用随应用分发的 Google Sans，JVM 参数使用 Google Sans Code。[Google Sans 许可](ui/assets/fonts/google-sans/OFL.txt) - [Google Sans Code 许可](ui/assets/fonts/google-sans-code/OFL.txt)
 
 ## 渲染优化与致谢

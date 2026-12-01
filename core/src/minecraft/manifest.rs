@@ -263,9 +263,22 @@ impl Library {
 
 impl Rule {
     pub(super) fn allows(rules: &[Self], platform: &Platform, os_version: &str) -> Result<bool> {
+        Self::allows_features(rules, platform, os_version, &[])
+    }
+
+    pub(super) fn allows_features(
+        rules: &[Self],
+        platform: &Platform,
+        os_version: &str,
+        enabled: &[&str],
+    ) -> Result<bool> {
         let mut allowed = rules.is_empty();
         for rule in rules {
-            if rule.features.values().any(|&enabled| enabled) {
+            if rule
+                .features
+                .iter()
+                .any(|(name, &required)| enabled.contains(&name.as_str()) != required)
+            {
                 continue;
             }
             if let Some(os) = &rule.os {

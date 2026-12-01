@@ -22,6 +22,7 @@ use super::{
     instance_icons::IconPicker,
     instances::{InstanceDetail, InstanceList, export::InstanceExport},
     model::{ItemId, Library},
+    multiplayer::Multiplayer,
     overlay::Overlay,
     pack_update::PackUpdatePage,
     page_scaffold::PageMotion,
@@ -56,6 +57,7 @@ pub(super) enum Route {
     Detail(ItemId),
     Create,
     Resources,
+    Multiplayer,
     Download(ItemId),
     Launch(ItemId),
     Settings,
@@ -63,17 +65,28 @@ pub(super) enum Route {
 }
 
 impl Route {
-    const NAV: [(Self, &'static str, &'static str, IconName); 4] = [
+    const NAV: [(Self, &'static str, &'static str, IconName); 5] = [
         (Self::Home, "nav-home", "首页", IconName::House),
         (Self::Instances, "nav-instances", "实例", IconName::Package),
         (Self::Resources, "nav-resources", "资源", IconName::Search),
+        (
+            Self::Multiplayer,
+            "nav-multiplayer",
+            "多人联机",
+            IconName::Server,
+        ),
         (Self::Settings, "nav-settings", "设置", IconName::Settings),
     ];
 
     fn is_main_page(self) -> bool {
         matches!(
             self,
-            Self::Home | Self::Instances | Self::Resources | Self::Settings | Self::Accounts
+            Self::Home
+                | Self::Instances
+                | Self::Resources
+                | Self::Multiplayer
+                | Self::Settings
+                | Self::Accounts
         )
     }
 }
@@ -94,6 +107,7 @@ pub(crate) struct AppShell {
     pub(super) wizard: Option<Wizard>,
     pub(super) game_versions: VersionCatalog,
     pub(super) resources: ResourceBrowser,
+    pub(super) multiplayer: Multiplayer,
     pub(super) accounts: AccountPage,
     pub(super) java_settings: super::java_runtime::JavaSettings,
     pub(super) settings_tab: SettingsTab,
@@ -157,6 +171,21 @@ impl AppShell {
             std::future::ready(())
         })
         .detach();
+        #[cfg(target_os = "linux")]
+        cx.on_app_quit(|view, cx| {
+            let worker = view.multiplayer.stop_on_quit();
+            let executor = cx.background_executor().clone();
+            async move {
+                if let Some(worker) = worker {
+                    executor
+                        .spawn(async move {
+                            let _ = worker.join();
+                        })
+                        .await;
+                }
+            }
+        })
+        .detach();
         cx.observe_window_appearance(window, |view, window, cx| {
             view.apply_theme(window, cx);
             cx.notify();
@@ -188,6 +217,7 @@ impl AppShell {
             game_settings: GameSettings::new(game_settings),
             game_launch: super::launch::GameLaunch::default(),
             resources: ResourceBrowser::new(window, cx),
+            multiplayer: Multiplayer::new(window, cx),
             home_create_focus: cx.focus_handle(),
             notice: None,
             page_motion: None,
@@ -268,6 +298,9 @@ impl AppShell {
             self.page_focus.focus(window, cx);
             if route == Route::Settings {
                 self.open_settings_tab(window, cx);
+            }
+            if route == Route::Multiplayer {
+                self.prepare_multiplayer(window, cx);
             }
             cx.notify();
         }
@@ -829,6 +862,7 @@ impl Render for AppShell {
             Route::Resources => {
                 self.resources_page(workspace_width, compact_resources, compact_header, cx)
             }
+            Route::Multiplayer => self.multiplayer_page(cx),
             Route::Download(id) => self.download_page(id, compact_header, cx),
             Route::Launch(id) => self.launch_page(id, compact_header, cx),
             Route::Settings => self.settings_page(workspace_width, cx),

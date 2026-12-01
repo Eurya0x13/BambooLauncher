@@ -11,6 +11,7 @@ mod instances;
 mod java_runtime;
 mod launch;
 mod model;
+mod multiplayer;
 mod overlay;
 mod pack_update;
 mod page_scaffold;

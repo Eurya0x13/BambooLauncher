@@ -133,7 +133,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     fs::write(
         &java,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = -XshowSettings:properties ]; then\nprintf '%s\\n' 'java.version = 21.0.1' 'os.arch = {}' >&2\nelse\nprintf '%s\\n' 'fixture launched'\nif [ -f crash ]; then exit 1; fi\nprintf '%s\\n' 'Created: 1024x512 textures-atlas'\nsleep 0.4\nfi\n",
+            "#!/bin/sh\nif [ \"$1\" = -XshowSettings:properties ]; then\nprintf '%s\\n' 'java.version = 21.0.1' 'os.arch = {}' >&2\nelse\nprintf '%s\\n' \"$@\" > launch-args\nprintf '%s\\n' 'fixture launched'\nif [ -f crash ]; then exit 1; fi\nprintf '%s\\n' 'Created: 1024x512 textures-atlas'\nsleep 0.4\nfi\n",
             std::env::consts::ARCH,
         ),
     )?;
@@ -185,6 +185,16 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
         (client, true, None, false),
         (client, true, None, true),
     ] {
+        let server = valid.then(|| "[::1]:25566".parse()).transpose()?;
+        let profile = version_file(&cache, version, "json");
+        if crash {
+            let mut value: serde_json::Value = serde_json::from_reader(File::open(&profile)?)?;
+            value["arguments"] = json!({"game": [{
+                "rules": [{"action": "allow", "features": {"is_quick_play_multiplayer": true}}],
+                "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"]
+            }]});
+            fs::write(profile, serde_json::to_vec(&value)?)?;
+        }
         fs::write(&client_path, bytes)?;
         if crash {
             fs::write(options.with_file_name("crash"), [])?;
@@ -208,6 +218,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             language,
             player: "Fixture".into(),
             uuid: uuid::Uuid::nil(),
+            server,
         })?;
         let mut phases = Vec::new();
         let mut started = false;
@@ -252,6 +263,13 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
         assert_eq!(skipped_language, valid && language.is_none());
         let mut expected = vec![Phase::Java, Phase::Files];
         if valid {
+            let received = fs::read_to_string(options.with_file_name("launch-args"))?;
+            if crash {
+                assert!(received.contains("--quickPlayMultiplayer\n[::1]:25566\n"));
+                assert!(!received.contains("--server\n"));
+            } else {
+                assert!(received.contains("--server\n::1\n--port\n25566\n"));
+            }
             expected.extend([Phase::Assets, Phase::Graphics]);
             if language.is_some() {
                 expected.push(Phase::Language);

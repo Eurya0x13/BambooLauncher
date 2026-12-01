@@ -526,7 +526,7 @@ pub(super) fn write(path: &Path, record: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-fn lock(path: &Path) -> Result<File> {
+pub(super) fn lock(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .write(true)
         .create(true)

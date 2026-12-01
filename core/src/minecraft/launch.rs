@@ -50,6 +50,7 @@ use super::settings::WindowMode;
 use super::{
     Control, Loader, Progress, Stage, files, game_directory, java, java_requirement, loaders,
     manifest::{Artifact, AssetIndex, Library, Platform, Profile, Rule, library_path, safe_name},
+    multiplayer::ServerAddress,
     settings::{GAME_USE_LOCK, GameDownloadSource, GameOptions, MemoryInfo, jvm_arguments},
 };
 #[cfg(not(target_os = "android"))]
@@ -73,6 +74,8 @@ pub struct Request {
     pub language: Option<Locale>,
     pub player: String,
     pub uuid: uuid::Uuid,
+    #[serde(default)]
+    pub server: Option<ServerAddress>,
 }
 
 pub enum Event {
@@ -498,6 +501,14 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         variables.insert("launcher_name", "BambooLauncher".into());
         variables.insert("launcher_version", env!("CARGO_PKG_VERSION").into());
 
+        let features: &[&str] = if let Some(server) = &request.server {
+            variables.insert("quickPlayMultiplayer", server.to_string());
+            variables.insert("quickPlayPath", "quickPlay/log.json".into());
+            &["has_quick_plays_support", "is_quick_play_multiplayer"]
+        } else {
+            &[]
+        };
+
         let legacy = layer
             .as_ref()
             .and_then(|layer| layer.minecraft_arguments.as_deref())
@@ -512,14 +523,32 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         };
         let mut jvm = Vec::new();
         for current in std::iter::once(&base).chain(layer.iter()) {
-            push_arguments(&mut jvm, &current.arguments.jvm, &variables, &platform, &os)?;
+            push_arguments(
+                &mut jvm,
+                &current.arguments.jvm,
+                &variables,
+                &platform,
+                &os,
+                &[],
+            )?;
             push_arguments(
                 &mut args,
                 &current.arguments.game,
                 &variables,
                 &platform,
                 &os,
+                features,
             )?;
+        }
+        if let Some(server) = &request.server
+            && !args.iter().any(|arg| arg == "--quickPlayMultiplayer")
+        {
+            args.extend([
+                "--server".into(),
+                server.host().to_owned(),
+                "--port".into(),
+                server.port().to_string(),
+            ]);
         }
         if !jvm.iter().any(|arg| {
             matches!(arg.as_str(), "-cp" | "-classpath" | "--class-path")
@@ -1588,11 +1617,14 @@ fn push_arguments(
     variables: &HashMap<&str, String>,
     platform: &Platform,
     os: &str,
+    features: &[&str],
 ) -> Result<()> {
     for arg in arguments {
         let values = match arg {
             Argument::Plain(text) => std::slice::from_ref(text),
-            Argument::Conditional { rules, value } if Rule::allows(rules, platform, os)? => {
+            Argument::Conditional { rules, value }
+                if Rule::allows_features(rules, platform, os, features)? =>
+            {
                 match value {
                     ArgumentValue::Single(text) => std::slice::from_ref(text),
                     ArgumentValue::Multiple(args) => args,

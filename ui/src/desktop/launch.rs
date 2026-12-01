@@ -132,6 +132,7 @@ impl CheckResult {
 
 struct LaunchSession {
     origin: Route,
+    server: Option<minecraft::multiplayer::ServerAddress>,
     directory: PathBuf,
     java: String,
     java_progress: Option<Progress>,
@@ -366,7 +367,7 @@ impl AppShell {
         .on_click(cx.listener(move |view, _, window, cx| view.launch_game(id, window, cx)))
     }
 
-    fn launch_blocked(&self, id: ItemId) -> bool {
+    pub(super) fn launch_blocked(&self, id: ItemId) -> bool {
         #[cfg(target_os = "android")]
         if self.game_launch.is_active() {
             return true;
@@ -375,6 +376,16 @@ impl AppShell {
     }
 
     fn launch_game(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        self.launch_with_server(id, None, window, cx);
+    }
+
+    pub(super) fn launch_with_server(
+        &mut self,
+        id: ItemId,
+        server: Option<minecraft::multiplayer::ServerAddress>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.launch_blocked(id) {
             return;
         }
@@ -407,7 +418,7 @@ impl AppShell {
                 .sessions
                 .get(&id)
                 .map_or(Route::Detail(id), |session| session.origin),
-            Route::Home | Route::Detail(_) => self.route,
+            Route::Home | Route::Detail(_) | Route::Multiplayer => self.route,
             _ => Route::Detail(id),
         };
         let global = &self.game_settings.saved;
@@ -416,6 +427,7 @@ impl AppShell {
         let capture = Arc::new(history::Capture::new(&instance_dir, &content));
         let mut session = LaunchSession {
             origin,
+            server: server.clone(),
             directory: content.clone(),
             java: self
                 .game_settings
@@ -457,6 +469,7 @@ impl AppShell {
                 language: global.sync_game_language.then(crate::i18n::Locale::current),
                 player: account.name.clone(),
                 uuid: account.uuid,
+                server,
             })
         })();
         let events = match task {
@@ -781,13 +794,14 @@ impl AppShell {
                     }))
             }))
             .children(can_retry.then(|| {
+                let server = session.server.clone();
                 Button::new("retry-launch", tr!("重试"))
                     .tile()
                     .variant(ButtonVariant::Primary)
                     .state(ButtonState::disabled_if(self.launch_blocked(id)))
-                    .on_click(
-                        cx.listener(move |view, _, window, cx| view.launch_game(id, window, cx)),
-                    )
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.launch_with_server(id, server.clone(), window, cx)
+                    }))
             }));
         let config = panel(cx)
             .flex_1()

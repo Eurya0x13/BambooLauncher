@@ -14,6 +14,7 @@ mod manifest;
 pub mod migration;
 mod mirror;
 pub mod modrinth;
+pub mod multiplayer;
 mod pack;
 pub mod pack_games;
 pub mod settings;
