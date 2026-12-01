@@ -96,6 +96,7 @@ pub struct Project {
 #[derive(Deserialize)]
 struct DependencyProject {
     id: String,
+    icon_url: Option<String>,
     title: String,
     project_type: String,
     client_side: Option<String>,
@@ -563,6 +564,19 @@ pub fn game_versions() -> Result<GameVersions> {
         names: tags.into_iter().map(|tag| tag.version).collect(),
         special,
     })
+}
+
+pub fn mod_icon_url(project_id: &str) -> Option<String> {
+    let id = checked_id(project_id).ok()?;
+    let details: DependencyProject = api(
+        &files::agent(),
+        &Url::parse(&format!("{API}/project/{id}")).ok()?,
+    )
+    .ok()?;
+    if details.id != id || details.project_type != "mod" {
+        return None;
+    }
+    details.icon_url.filter(|url| files::modrinth_cdn(url))
 }
 
 pub fn icon_png(url: &str) -> Result<Vec<u8>> {

@@ -1,8 +1,12 @@
-use std::{borrow::Cow, sync::Arc};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui_kit::{
-    App, Asset, AssetSource, Corners, Div, Image, ImageFormat, ParentElement as _, Pixels,
-    RenderImage, SharedString, Styled as _, assets::AllAssets, canvas, fill,
+    App, Asset, AssetSource, Corners, Div, Image, ImageFormat, ObjectFit, ParentElement as _,
+    Pixels, RenderImage, SharedString, Styled as _, Window, assets::AllAssets, canvas, fill,
 };
 
 use crate::{
@@ -10,7 +14,7 @@ use crate::{
     minecraft::modrinth,
 };
 
-use super::widgets::mark;
+use super::{model::InstalledMod, widgets::mark};
 
 pub(crate) struct LauncherAssets;
 
@@ -112,24 +116,104 @@ pub(super) fn resource_mark(
     size: Pixels,
     cx: &App,
 ) -> Div {
-    let fallback = mark(bundled, IconName::Package, size, cx).relative();
+    let fallback = mark(bundled, IconName::Package, size, cx);
     let Some(url) = url.filter(|url| !url.is_empty()).map(str::to_owned) else {
         return fallback;
     };
+    asset_mark(fallback, size, cx, move |window, cx| {
+        window.use_asset::<ModrinthIcon>(&url, cx).flatten()
+    })
+}
+
+struct InstalledModIcon;
+
+impl Asset for InstalledModIcon {
+    // A reimport or an in-place version update can reuse the previous JAR filename.
+    type Source = (PathBuf, super::model::ItemId, String);
+    type Output = Option<Arc<RenderImage>>;
+
+    fn load(
+        (path, _, _): Self::Source,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        let renderer = cx.svg_renderer();
+        async move {
+            let bytes = crate::minecraft::mod_icon::thumbnail(&path)?;
+            Image::from_bytes(ImageFormat::Png, bytes)
+                .to_image_data(renderer)
+                .ok()
+        }
+    }
+}
+
+struct ModProjectIconUrl;
+
+impl Asset for ModProjectIconUrl {
+    type Source = String;
+    type Output = Option<String>;
+
+    fn load(id: String, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        async move { modrinth::mod_icon_url(&id) }
+    }
+}
+
+pub(super) fn installed_mod_mark(
+    mods: Option<&Path>,
+    item: &InstalledMod,
+    project_id: &str,
+    size: Pixels,
+    cx: &App,
+) -> Div {
+    let source = mods
+        .filter(|_| modrinth::valid_mod_filename(&item.record.filename))
+        .map(|mods| {
+            let filename = &item.record.filename;
+            let path = if item.enabled {
+                mods.join(filename)
+            } else {
+                mods.join(format!("{filename}.disabled"))
+            };
+            (path, item.id, item.record.version_id.clone())
+        });
+    let bundled = project_icon(project_id);
+    let fallback = mark(bundled, IconName::Package, size, cx);
+    let Some(source) = source else {
+        return fallback;
+    };
+    let project_id = project_id.to_owned();
+    asset_mark(fallback, size, cx, move |window, cx| match window
+        .use_asset::<InstalledModIcon>(&source, cx)?
+    {
+        Some(image) => Some(image),
+        None if bundled.is_none() && !project_id.contains(':') => {
+            let url = window.use_asset::<ModProjectIconUrl>(&project_id, cx)??;
+            window.use_asset::<ModrinthIcon>(&url, cx).flatten()
+        }
+        None => None,
+    })
+}
+
+fn asset_mark(
+    fallback: Div,
+    size: Pixels,
+    cx: &App,
+    resolve: impl FnOnce(&mut Window, &mut App) -> Option<Arc<RenderImage>> + 'static,
+) -> Div {
     let background = palette(cx).surface_hover;
-    fallback.child(
+    fallback.relative().child(
         canvas(
             move |bounds, window, cx| {
                 let visible = bounds.intersect(&window.content_mask().bounds);
                 if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
                     return None;
                 }
-                window.use_asset::<ModrinthIcon>(&url, cx).flatten()
+                resolve(window, cx)
             },
             move |bounds, image, window, _| {
                 if let Some(image) = image {
                     window.paint_quad(fill(bounds, background));
-                    let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                    let fitted = ObjectFit::Contain.get_bounds(bounds, image.size(0));
+                    let _ = window.paint_image(bounds, fitted, Corners::default(), image, 0, false);
                 }
             },
         )

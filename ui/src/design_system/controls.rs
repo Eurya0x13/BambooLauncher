@@ -13,8 +13,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, UniformList, UniformListScrollHandle, Window,
-    canvas, div, fill, point, relative, size, transparent_black,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, UniformList,
+    UniformListScrollHandle, Window, canvas, div, fill, point, relative, size, transparent_black,
 };
 
 use super::{motion::selection_amount, palette, tokens::*};
@@ -28,6 +28,8 @@ pub(crate) fn tabs(
     cx: &App,
 ) -> impl IntoElement {
     let colors = palette(cx);
+    let fill = colors.surface_selected.opacity(surface_opacity);
+    let preview = move |style: StyleRefinement| style.bg(fill).text_color(colors.on_selected);
     let on_select = Rc::new(on_select);
     let measured = Rc::new(Cell::new(None));
     let tabs =
@@ -49,13 +51,9 @@ pub(crate) fn tabs(
                         .border_b(STROKE_FOCUS)
                         .border_color(transparent_black())
                         .text_color(colors.text_muted)
-                        .when(!is_selected, |tab| {
-                            tab.hover(move |style| {
-                                style.bg(colors.surface_hover.opacity(surface_opacity))
-                            })
-                        })
+                        .hover(preview)
                         .focus_visible(move |style| {
-                            style.shadow(vec![BoxShadow {
+                            preview(style).shadow(vec![BoxShadow {
                                 color: colors.focus_ring,
                                 offset: point(Pixels::ZERO, Pixels::ZERO),
                                 blur_radius: Pixels::ZERO,
@@ -64,11 +62,7 @@ pub(crate) fn tabs(
                             }])
                         })
                         .styles(|styles| {
-                            styles.selected(|style| {
-                                style
-                                    .bg(colors.surface_selected.opacity(surface_opacity))
-                                    .text_color(colors.on_selected)
-                            })
+                            styles.selected(|style| style.bg(fill).text_color(colors.on_selected))
                         })
                         .when(is_selected, |tab| {
                             tab.relative()

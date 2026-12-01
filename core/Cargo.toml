@@ -26,6 +26,7 @@ sha2 = "0.10"
 shlex = "2"
 sys-locale = "0.3"
 tempfile = "3"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = "2"
 uuid = { version = "1", features = ["serde"] }

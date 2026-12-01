@@ -13,6 +13,7 @@ mod local_mods;
 mod manifest;
 pub mod migration;
 mod mirror;
+pub mod mod_icon;
 pub mod modrinth;
 pub mod multiplayer;
 mod pack;

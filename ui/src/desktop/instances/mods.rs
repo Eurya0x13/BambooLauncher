@@ -17,6 +17,7 @@ use crate::{
 
 use crate::desktop::{
     app_shell::{AppShell, Route},
+    assets::installed_mod_mark,
     catalog::ResourceKind,
     model::{InstalledMod, Instance, ItemId, ModCheckResult, ModCheckState, ModUpdates},
     page_scaffold::PageScaffold,
@@ -259,6 +260,7 @@ impl AppShell {
         &self,
         page: PageScaffold,
         instance: &Instance,
+        short: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let field_surface = self.appearance.workspace_surface(cx);
@@ -289,15 +291,152 @@ impl AppShell {
             .collect();
         let all_selected = !chosen.is_empty() && chosen.len() == visible.len();
 
+        let feedback = (install.is_some() || checking || checked || failed != 0).then(|| {
+            row()
+                .flex_wrap()
+                .gap(SPACE_S2)
+                .children(install.map(|(stage, tone)| status(stage, tone, cx)))
+                .children(checking.then(|| {
+                    row()
+                        .id("mod-check-loading")
+                        .role(Role::Status)
+                        .gap(SPACE_S2)
+                        .child(loading_spinner(ICON_SMALL, cx))
+                        .child(status(
+                            tr_format!(
+                                "正在检查模组更新 - {}/{}",
+                                updates.results.len(),
+                                instance.mods.len()
+                            ),
+                            StatusTone::Active,
+                            cx,
+                        ))
+                }))
+                .children(checked.then(|| {
+                    let available = instance.available_mod_updates();
+                    let missing = updates
+                        .results
+                        .values()
+                        .filter(|result| matches!(result, ModCheckResult::Unidentified))
+                        .count();
+                    let identified = updates.results.len() - missing - failed;
+                    let unidentified = if missing == 0 {
+                        String::new()
+                    } else {
+                        tr_format!(" - {missing} 个未识别", missing = missing)
+                    };
+                    status(
+                        tr_format!(
+                            "已识别 {identified} 个 - {available} 个可更新{unidentified}",
+                            identified = identified,
+                            available = available,
+                            unidentified = unidentified
+                        ),
+                        if available == 0 {
+                            StatusTone::Neutral
+                        } else {
+                            StatusTone::Active
+                        },
+                        cx,
+                    )
+                }))
+                .children((failed != 0).then(|| {
+                    status(
+                        tr_format!("{} 个模组检查失败", failed),
+                        StatusTone::Warning,
+                        cx,
+                    )
+                }))
+        });
+        let (compact_feedback, feedback) = if short {
+            (feedback, None)
+        } else {
+            (None, feedback)
+        };
+
+        let header = (!visible.is_empty()).then(|| {
+            let header = row()
+                .min_h(if short {
+                    BUTTON_MEDIUM
+                } else {
+                    MODS_ROW_MIN_HEIGHT
+                })
+                .bg(if chosen.is_empty() {
+                    field_surface
+                } else {
+                    colors.surface_selected.opacity(field_surface.a)
+                })
+                .px(SPACE_S3)
+                .border_y(STROKE_DIVIDER)
+                .border_color(colors.border)
+                .child(checkbox(
+                    "select-visible-mods",
+                    tr!("全选当前结果"),
+                    all_selected,
+                    !chosen.is_empty() && !all_selected,
+                    busy,
+                    cx.listener(move |view, select: &bool, _, cx| {
+                        if *select {
+                            view.detail.mods.selected.extend(&mark_ids);
+                        } else {
+                            view.detail.mods.selected.clear();
+                        }
+                        cx.notify();
+                    }),
+                ));
+            if chosen.is_empty() {
+                TEXT_LABEL.apply(
+                    mod_columns(
+                        header,
+                        tr!("模组名称"),
+                        tr!("当前版本"),
+                        tr!("可用更新"),
+                        div().text_right().child(tr!("状态")),
+                    )
+                    .text_color(colors.text_muted),
+                )
+            } else {
+                header.child(
+                    row()
+                        .flex_1()
+                        .justify_between()
+                        .child(
+                            TEXT_LABEL.apply(div().child(tr_format!("已选 {} 项", chosen.len()))),
+                        )
+                        .child(row().gap(SPACE_S2).children(ModAction::ALL.into_iter().map(
+                            |(action, key, single, multiple)| {
+                                let label = if chosen.len() == 1 {
+                                    tr!(single)
+                                } else {
+                                    tr!(multiple)
+                                };
+                                Button::new(key, label)
+                                    .tile()
+                                    .size(ControlSize::Small)
+                                    .variant(ButtonVariant::Ghost)
+                                    .state(ButtonState::disabled_if(
+                                        busy || !chosen
+                                            .iter()
+                                            .any(|item| action.applies(item, updates)),
+                                    ))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        view.apply_mod_action(id, action, window, cx)
+                                    }))
+                            },
+                        ))),
+                )
+            }
+        });
         let toolbar = column()
             .w_full()
+            .when(short, |toolbar| toolbar.gap(SPACE_S1))
             .child(
                 row()
                     .items_end()
                     .child(div().flex_1().child(search_field_on(
                         "mod-search",
                         tr!("搜索模组"),
-                        true,
+                        !short,
                         &state.query,
                         field_surface,
                         cx,
@@ -355,276 +494,172 @@ impl AppShell {
                                 }))
                         },
                     )))
+                    .when(short, |filters| filters.flex_wrap().gap(SPACE_S1))
+                    .children(compact_feedback)
                     .child(
                         TEXT_CAPTION.apply(muted(tr_format!("共 {} 个模组", visible.len()), cx)),
                     ),
-            );
-        let results = column()
-            .w_full()
-            .children(install.map(|(stage, tone)| status(stage, tone, cx)))
-            .children(checking.then(|| {
-                row()
-                    .id("mod-check-loading")
-                    .role(Role::Status)
-                    .gap(SPACE_S2)
-                    .child(loading_spinner(ICON_SMALL, cx))
-                    .child(status(
-                        tr_format!(
-                            "正在检查模组更新 - {}/{}",
-                            updates.results.len(),
-                            instance.mods.len()
-                        ),
-                        StatusTone::Active,
-                        cx,
-                    ))
-            }))
-            .children(checked.then(|| {
-                let available = instance.available_mod_updates();
-                let missing = updates
-                    .results
-                    .values()
-                    .filter(|result| matches!(result, ModCheckResult::Unidentified))
-                    .count();
-                let identified = updates.results.len() - missing - failed;
-                let unidentified = if missing == 0 {
-                    String::new()
-                } else {
-                    tr_format!(" - {missing} 个未识别", missing = missing)
-                };
-                status(
-                    tr_format!(
-                        "已识别 {identified} 个 - {available} 个可更新{unidentified}",
-                        identified = identified,
-                        available = available,
-                        unidentified = unidentified
-                    ),
-                    if available == 0 {
-                        StatusTone::Neutral
+            )
+            .children(feedback)
+            .children(header);
+
+        let empty_state = (visible.is_empty() && !(checking && state.filter == ModFilter::Updates))
+            .then(|| {
+                empty(
+                    if instance.mods.is_empty() {
+                        tr!("此实例尚未安装模组。")
+                    } else if state.filter == ModFilter::Updates
+                        && checked
+                        && state.query.read(cx).value().trim().is_empty()
+                    {
+                        if failed == 0 {
+                            tr!("已识别的模组暂无可用更新。")
+                        } else {
+                            tr!("已检查成功的模组暂无更新。")
+                        }
                     } else {
-                        StatusTone::Active
+                        tr!("没有符合筛选条件的模组。")
                     },
                     cx,
                 )
-            }))
-            .children((failed != 0).then(|| {
-                status(
-                    tr_format!("{} 个模组检查失败", failed),
-                    StatusTone::Warning,
-                    cx,
-                )
-            }))
-            .children(
-                (visible.is_empty() && !(checking && state.filter == ModFilter::Updates)).then(
-                    || {
-                        empty(
-                            if instance.mods.is_empty() {
-                                tr!("此实例尚未安装模组。")
-                            } else if state.filter == ModFilter::Updates
-                                && checked
-                                && state.query.read(cx).value().trim().is_empty()
-                            {
-                                if failed == 0 {
-                                    tr!("已识别的模组暂无可用更新。")
+            });
+        let mods_dir = instance
+            .content_directory()
+            .map(|dir| dir.join("game/mods"));
+        let list = (!visible.is_empty()).then(|| {
+            div()
+                .id("installed-mods")
+                .role(Role::List)
+                .aria_label(tr!("已安装模组"))
+                .children(visible.into_iter().map(|item| {
+                    let mod_id = item.id;
+                    let result = updates.results.get(&item.record.filename);
+                    let identified = updates.identified(item);
+                    let available = updates.available(item);
+                    let project_id = identified.map_or(item.record.project_id.as_str(), |info| {
+                        info.current.project_id.as_str()
+                    });
+                    let active = matches!(&updates.state, ModCheckState::Checking(filename)
+                            if *filename == item.record.filename);
+                    let availability = match result {
+                        Some(ModCheckResult::Identified(_)) => available.unwrap_or(tr!("暂无更新")),
+                        Some(ModCheckResult::Unidentified) => tr!("未识别"),
+                        Some(ModCheckResult::Failed(_)) => tr!("检查更新失败"),
+                        None if active => tr!("正在检查更新…"),
+                        None if checking => tr!("等待检查"),
+                        None => "—",
+                    };
+                    let failure = match result {
+                        Some(ModCheckResult::Failed(error)) => Some(error.clone()),
+                        _ => None,
+                    };
+                    let selected = state.selected.contains(&mod_id);
+                    let entry = row()
+                        .min_h(MODS_ROW_MIN_HEIGHT)
+                        .px(SPACE_S3)
+                        .py(SPACE_S1)
+                        .when(selected, |row| {
+                            row.bg(colors.surface_selected.opacity(field_surface.a))
+                        })
+                        .border_b(STROKE_DIVIDER)
+                        .border_color(colors.border)
+                        .child(checkbox(
+                            ("select-mod", mod_id),
+                            tr_format!("选择 {}", item.record.name),
+                            selected,
+                            false,
+                            busy,
+                            cx.listener(move |view, select: &bool, _, cx| {
+                                if *select {
+                                    view.detail.mods.selected.insert(mod_id);
                                 } else {
-                                    tr!("已检查成功的模组暂无更新。")
+                                    view.detail.mods.selected.remove(&mod_id);
                                 }
+                                cx.notify();
+                            }),
+                        ));
+                    let enabled = row()
+                        .gap(SPACE_S2)
+                        .justify_end()
+                        .child(toggle(
+                            ("toggle-mod", mod_id),
+                            tr_format!("启用 {}", item.record.name),
+                            item.enabled,
+                            busy,
+                            cx.listener(move |view, enabled: &bool, _, cx| {
+                                view.set_mods_enabled(id, &[mod_id], *enabled, cx);
+                            }),
+                        ))
+                        .child(TEXT_LABEL.apply(muted(
+                            if item.enabled {
+                                tr!("已启用")
                             } else {
-                                tr!("没有符合筛选条件的模组。")
+                                tr!("已停用")
                             },
                             cx,
-                        )
-                    },
-                ),
-            )
-            .children((!visible.is_empty()).then(|| {
-                let header = row()
-                    .min_h(MODS_ROW_MIN_HEIGHT)
-                    .bg(if chosen.is_empty() {
-                        field_surface
-                    } else {
-                        colors.surface_selected.opacity(field_surface.a)
-                    })
-                    .px(SPACE_S3)
-                    .border_y(STROKE_DIVIDER)
-                    .border_color(colors.border)
-                    .child(checkbox(
-                        "select-visible-mods",
-                        tr!("全选当前结果"),
-                        all_selected,
-                        !chosen.is_empty() && !all_selected,
-                        busy,
-                        cx.listener(move |view, select: &bool, _, cx| {
-                            if *select {
-                                view.detail.mods.selected.extend(&mark_ids);
-                            } else {
-                                view.detail.mods.selected.clear();
-                            }
-                            cx.notify();
-                        }),
-                    ));
-                let header = if chosen.is_empty() {
-                    TEXT_LABEL.apply(
-                        mod_columns(
-                            header,
-                            tr!("模组名称"),
-                            tr!("当前版本"),
-                            tr!("可用更新"),
-                            div().text_right().child(tr!("状态")),
-                        )
-                        .text_color(colors.text_muted),
-                    )
-                } else {
-                    header.child(
+                        )));
+                    mod_columns(
+                        entry,
                         row()
-                            .flex_1()
-                            .justify_between()
-                            .child(
-                                TEXT_LABEL
-                                    .apply(div().child(tr_format!("已选 {} 项", chosen.len()))),
-                            )
-                            .child(row().gap(SPACE_S2).children(ModAction::ALL.into_iter().map(
-                                |(action, key, single, multiple)| {
-                                    let label = if chosen.len() == 1 {
-                                        tr!(single)
-                                    } else {
-                                        tr!(multiple)
-                                    };
-                                    Button::new(key, label)
-                                        .tile()
-                                        .size(ControlSize::Small)
-                                        .variant(ButtonVariant::Ghost)
-                                        .state(ButtonState::disabled_if(
-                                            busy || !chosen
-                                                .iter()
-                                                .any(|item| action.applies(item, updates)),
-                                        ))
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.apply_mod_action(id, action, window, cx)
-                                        }))
-                                },
-                            ))),
-                    )
-                };
-                let list = div()
-                    .id("installed-mods")
-                    .role(Role::List)
-                    .aria_label(tr!("已安装模组"))
-                    .children(visible.into_iter().map(|item| {
-                        let mod_id = item.id;
-                        let result = updates.results.get(&item.record.filename);
-                        let identified = updates.identified(item);
-                        let available = updates.available(item);
-                        let active = matches!(&updates.state, ModCheckState::Checking(filename)
-                            if *filename == item.record.filename);
-                        let availability = match result {
-                            Some(ModCheckResult::Identified(_)) => {
-                                available.unwrap_or(tr!("暂无更新"))
-                            }
-                            Some(ModCheckResult::Unidentified) => tr!("未识别"),
-                            Some(ModCheckResult::Failed(_)) => tr!("检查更新失败"),
-                            None if active => tr!("正在检查更新…"),
-                            None if checking => tr!("等待检查"),
-                            None => "—",
-                        };
-                        let failure = match result {
-                            Some(ModCheckResult::Failed(error)) => Some(error.clone()),
-                            _ => None,
-                        };
-                        let selected = state.selected.contains(&mod_id);
-                        let entry = row()
-                            .min_h(MODS_ROW_MIN_HEIGHT)
-                            .px(SPACE_S3)
-                            .py(SPACE_S1)
-                            .when(selected, |row| {
-                                row.bg(colors.surface_selected.opacity(field_surface.a))
-                            })
-                            .border_b(STROKE_DIVIDER)
-                            .border_color(colors.border)
-                            .child(checkbox(
-                                ("select-mod", mod_id),
-                                tr_format!("选择 {}", item.record.name),
-                                selected,
-                                false,
-                                busy,
-                                cx.listener(move |view, select: &bool, _, cx| {
-                                    if *select {
-                                        view.detail.mods.selected.insert(mod_id);
-                                    } else {
-                                        view.detail.mods.selected.remove(&mod_id);
-                                    }
-                                    cx.notify();
-                                }),
-                            ));
-                        let enabled = row()
                             .gap(SPACE_S2)
-                            .justify_end()
-                            .child(toggle(
-                                ("toggle-mod", mod_id),
-                                tr_format!("启用 {}", item.record.name),
-                                item.enabled,
-                                busy,
-                                cx.listener(move |view, enabled: &bool, _, cx| {
-                                    view.set_mods_enabled(id, &[mod_id], *enabled, cx);
-                                }),
-                            ))
-                            .child(TEXT_LABEL.apply(muted(
-                                if item.enabled {
-                                    tr!("已启用")
-                                } else {
-                                    tr!("已停用")
-                                },
+                            .min_w_0()
+                            .child(installed_mod_mark(
+                                mods_dir.as_deref(),
+                                item,
+                                project_id,
+                                SPACE_S8,
                                 cx,
-                            )));
-                        mod_columns(
-                            entry,
-                            TEXT_BODY
-                                .apply(div().child(item.record.name.clone()))
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .font_weight(FontWeight::SEMIBOLD),
-                            TEXT_CAPTION.apply(
-                                muted(
-                                    identified.map_or_else(
-                                        || match item.record.version.as_str() {
-                                            "" => tr!("本地文件").into(),
-                                            "整合包随附" => tr!("整合包随附").into(),
-                                            version => version.into(),
-                                        },
-                                        |result| result.current.version_number.clone(),
-                                    ),
-                                    cx,
-                                )
-                                .text_ellipsis()
-                                .whitespace_nowrap(),
-                            ),
-                            TEXT_CAPTION.apply(
-                                div()
-                                    .whitespace_nowrap()
+                            ))
+                            .child(
+                                TEXT_BODY
+                                    .apply(div().min_w_0().child(item.record.name.clone()))
                                     .text_ellipsis()
-                                    .when(available.is_some(), |value| {
-                                        value
-                                            .text_color(colors.accent)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                    })
-                                    .when(available.is_none(), |value| {
-                                        value.text_color(colors.text_muted)
-                                    })
-                                    .child(availability.to_owned()),
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::SEMIBOLD),
                             ),
-                            enabled,
-                        )
-                        .id(("installed-mod", mod_id))
-                        .role(Role::ListItem)
-                        .when_some(failure, |line, error| {
-                            line.aria_description(error.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(error.clone()).build(window, cx)
+                        TEXT_CAPTION.apply(
+                            muted(
+                                identified.map_or_else(
+                                    || match item.record.version.as_str() {
+                                        "" => tr!("本地文件").into(),
+                                        "整合包随附" => tr!("整合包随附").into(),
+                                        version => version.into(),
+                                    },
+                                    |result| result.current.version_number.clone(),
+                                ),
+                                cx,
+                            )
+                            .text_ellipsis()
+                            .whitespace_nowrap(),
+                        ),
+                        TEXT_CAPTION.apply(
+                            div()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .when(available.is_some(), |value| {
+                                    value
+                                        .text_color(colors.accent)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                 })
-                        })
-                    }));
-                div().child(header).child(list)
-            }));
-        page.body_header(Some(toolbar)).body(results)
+                                .when(available.is_none(), |value| {
+                                    value.text_color(colors.text_muted)
+                                })
+                                .child(availability.to_owned()),
+                        ),
+                        enabled,
+                    )
+                    .id(("installed-mod", mod_id))
+                    .role(Role::ListItem)
+                    .when_some(failure, |line, error| {
+                        line.aria_description(error.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(error.clone()).build(window, cx)
+                            })
+                    })
+                }))
+        });
+        page.body_header(Some(toolbar))
+            .body(div().children(empty_state).children(list))
     }
 
     fn set_mods_enabled(

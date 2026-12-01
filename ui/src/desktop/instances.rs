@@ -817,6 +817,7 @@ impl AppShell {
         &self,
         id: ItemId,
         compact_header: bool,
+        safe_height: gpui_kit::Pixels,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let Some(instance) = self.library.instance(id) else {
@@ -951,7 +952,10 @@ impl AppShell {
                 };
                 page.body(self.instance_overview(instance, compact_header, cx))
             }
-            DetailTab::Mods => self.mods_page(page, instance, cx),
+            DetailTab::Mods => {
+                let short = safe_height < DESKTOP_MIN_CLIENT.height + MODS_ROW_MIN_HEIGHT * 2.;
+                self.mods_page(page, instance, short, cx)
+            }
             DetailTab::Content => self.content_page(page, instance, cx),
             DetailTab::Logs => page.body(self.instance_logs(id, cx)),
             DetailTab::Settings => page.body(div().w_full().children(settings.map(|form| {

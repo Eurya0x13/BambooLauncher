@@ -442,18 +442,27 @@ impl RenderOnce for Button {
         } else {
             0.
         };
-        let selection_fill = self
+        let selectable = self.selection.is_some() && !content_selection;
+        let selection_color = self
             .selection_panel
             .map_or(colors.surface_selected, |panel| {
                 super::theme::panel_selection_fill(panel, colors)
-            })
-            .opacity(selection);
-        let selected_background = if style.background.a == 0.0 {
-            selection_fill
-        } else {
-            style.background.blend(selection_fill)
-        }
-        .opacity(self.surface_opacity);
+            });
+        let selection_background = |amount| {
+            let fill = selection_color.opacity(amount);
+            if style.background.a == 0.0 {
+                fill
+            } else {
+                style.background.blend(fill)
+            }
+            .opacity(self.surface_opacity)
+        };
+        let selected_background = selection_background(selection);
+        let preview = |state: StyleRefinement| {
+            state
+                .bg(selection_background(1.))
+                .text_color(colors.on_selected)
+        };
         let icon_only = matches!(self.content, ButtonContent::Icon(_));
         let compact_topbar = self.compact_topbar;
         let scale = self.layout_scale;
@@ -519,7 +528,14 @@ impl RenderOnce for Button {
                 } else {
                     style.border
                 })
-                .bg(selection_fill)
+                .bg(selection_color.opacity(selection))
+                .when(ready && selectable, |face| {
+                    face.when(show_focus, |face| {
+                        face.bg(selection_background(1.))
+                            .text_color(colors.on_selected)
+                    })
+                    .group_hover("compact-choice", preview)
+                })
                 .child(content)
                 .into_any_element()
         } else {
@@ -528,6 +544,9 @@ impl RenderOnce for Button {
 
         let button = BaseButton::new(self.id.clone())
             .track_focus(&focus)
+            .when(compact_topbar && selectable, |button| {
+                button.group("compact-choice")
+            })
             .accessibility_label(self.label.clone())
             .disabled(!ready)
             .relative()
@@ -594,6 +613,9 @@ impl RenderOnce for Button {
                     })
             })
             .when(ready, |button| button.cursor_pointer())
+            .when(ready && selectable && !compact_topbar, |button| {
+                button.hover(preview).focus_visible(preview)
+            })
             .when(ready && (!selected || content_selection), |button| {
                 let feedback = |style: StyleRefinement, background: Hsla| {
                     let style = style.bg(background.opacity(self.surface_opacity));
@@ -606,7 +628,9 @@ impl RenderOnce for Button {
                     }
                 };
                 button
-                    .hover(|state| feedback(state, style.hover))
+                    .when(!selectable, |button| {
+                        button.hover(|state| feedback(state, style.hover))
+                    })
                     .active(|state| feedback(state, style.pressed))
             })
             .when(loading, |button| button.aria_description(tr!("正在处理")))
