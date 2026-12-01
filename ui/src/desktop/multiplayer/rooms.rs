@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use super::super::{
     app_shell::AppShell,
-    widgets::{column, input, muted, panel_on, row},
+    widgets::{column, input, muted, row},
 };
 use crate::{
     design_system::{Button, ButtonState, ButtonVariant, InputState, text_field_on, tokens::*},
@@ -157,7 +157,8 @@ impl AppShell {
         .tile()
         .variant(ButtonVariant::Ghost)
         .on_click(|_, _, cx| cx.open_url("https://github.com/burningtnt/Terracotta"));
-        let mut card = panel_on(self.appearance.workspace_surface(cx), cx)
+        let mut card = self
+            .workspace_panel(cx)
             .w_full()
             .child(title)
             .child(row().child(credit));

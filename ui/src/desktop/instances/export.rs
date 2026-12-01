@@ -12,7 +12,7 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, Choice, SelectFieldState, StatusTone, labeled_checkbox,
-        list_scrollbar, loading_indicator, palette, progress, select_field, status, tokens::*,
+        list_scrollbar, loading_indicator, palette, progress, select_field_on, status, tokens::*,
     },
     minecraft::modrinth::{ExportFileKind, ExportOptions, ExportPlan, ExportSource},
 };
@@ -331,17 +331,26 @@ impl AppShell {
         }
         scaffold = scaffold.footer(footer);
         if matches!(page.phase, Phase::Write | Phase::Done) {
-            return export_results(scaffold, page, ready, finished, exported, cx);
+            return export_results(
+                scaffold,
+                page,
+                ready,
+                finished,
+                exported,
+                self.appearance.workspace_surface(cx),
+                cx,
+            );
         }
         let mut toolbar =
             row()
                 .flex_wrap()
                 .items_end()
-                .child(div().flex_1().min_w(SPACE_S12 * 4.).child(select_field(
+                .child(div().flex_1().min_w(SPACE_S12 * 4.).child(select_field_on(
                     "export-instance-picker",
                     tr!("核对实例"),
                     tr!("选择实例"),
                     &page.active,
+                    self.appearance.workspace_surface(cx),
                     cx,
                 )));
         if let Some(Ok(plan)) = &item.plan {
@@ -558,6 +567,7 @@ fn export_results(
     ready: usize,
     finished: usize,
     exported: usize,
+    surface: gpui_kit::Hsla,
     cx: &Context<AppShell>,
 ) -> PageScaffold {
     let colors = palette(cx);
@@ -618,7 +628,7 @@ fn export_results(
             cx,
         ));
     }
-    scaffold.body(column().bg(colors.surface).children(rows))
+    scaffold.body(column().bg(surface).children(rows))
 }
 
 #[cfg(not(target_os = "android"))]

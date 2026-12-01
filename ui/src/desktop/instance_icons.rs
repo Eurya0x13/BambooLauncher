@@ -158,7 +158,8 @@ impl AppShell {
         Button::with_content("change-instance-icon", tr!("更换实例图标"), content)
             .tile()
             .full_width()
-            .variant(ButtonVariant::Outline)
+            .variant(ButtonVariant::Secondary)
+            .surface_opacity(self.appearance.workspace_surface_opacity())
             .track_focus(&draft.trigger)
             .on_click(
                 cx.listener(move |view, _, window, cx| view.open_instance_icon(target, window, cx)),

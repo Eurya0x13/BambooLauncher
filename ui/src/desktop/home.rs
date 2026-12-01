@@ -1,4 +1,8 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     App, Context, Image, IntoElement, ObjectFit, ParentElement as _, Styled as _, StyledImage as _,
@@ -7,7 +11,9 @@ use gpui_kit::{
 use serde::Deserialize;
 use url::Url;
 
-use crate::design_system::{Button, ButtonVariant, IconName, icon, palette, tokens::*};
+use crate::design_system::{
+    Button, ButtonVariant, IconName, icon, palette, state_feedback, tokens::*,
+};
 
 use super::{
     app_shell::{AppShell, Route},
@@ -240,9 +246,11 @@ impl AppShell {
                     row()
                         .justify_between()
                         .gap(SPACE_S6)
-                        .child(
+                        .child(state_feedback(
+                            self.home_selection_changed,
                             column()
                                 .flex_1()
+                                .min_w_0()
                                 .gap(SPACE_S1)
                                 .child(TEXT_H1.apply(div().truncate().child(instance.name.clone())))
                                 .child(
@@ -255,7 +263,7 @@ impl AppShell {
                                             ),
                                         ),
                                 ),
-                        )
+                        ))
                         .child(
                             row()
                                 .flex_shrink_0()
@@ -271,7 +279,6 @@ impl AppShell {
                                 )
                                 .child(self.launch_button("home-launch", instance_id, cx)),
                         ),
-                    self.appearance.backdrop().is_some(),
                 );
         } else {
             page = page.body(
@@ -376,6 +383,7 @@ impl AppShell {
         match super::store::save_home_instance(instance) {
             Ok(()) => {
                 self.library.home = Some(id);
+                self.home_selection_changed = (self.route == Route::Home).then(Instant::now);
                 self.notify_message(tr!("已设为首页实例"), cx);
             }
             Err(error) => {

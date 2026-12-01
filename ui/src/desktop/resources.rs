@@ -3,7 +3,11 @@ mod install;
 mod modrinth_browser;
 mod worlds;
 
-use std::{cell::RefCell, cmp::Reverse};
+use std::{
+    cell::RefCell,
+    cmp::Reverse,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,7 +20,8 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonVariant, Choice, ControlSize, IconName, InputEvent, InputState, SelectEvent,
-    SelectFieldState, icon, new_select, palette, search_field_on, select_field_on, tokens::*,
+    SelectFieldState, icon, new_select, palette, search_field_on, select_field_on, state_feedback,
+    tokens::*,
 };
 use crate::minecraft::{
     Loader, curseforge,
@@ -161,6 +166,15 @@ impl Sort {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchAction {
+    Browse,
+    Type,
+    Retry,
+}
+
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
+
 #[derive(Clone, Copy)]
 struct ResourceOrigin {
     instance: ItemId,
@@ -223,6 +237,8 @@ pub(super) struct ResourceBrowser {
     curseforge: curseforge_browser::CurseForgeBrowser,
     results_scroll: ListState,
     inspector_scroll: ScrollHandle,
+    results_shown: Option<Instant>,
+    detail_changed: Option<Instant>,
 }
 
 impl ResourceBrowser {
@@ -232,9 +248,14 @@ impl ResourceBrowser {
                 crate::design_system::localized_placeholder("搜索名称或关键词", window, cx);
             InputState::new(window, cx).placeholder(placeholder)
         });
-        cx.subscribe_in(&query, window, |view, _, event, window, cx| {
-            if matches!(event, InputEvent::Change) {
-                view.refresh_resource_results(window, cx);
+        cx.subscribe_in(&query, window, |view, field, event, window, cx| {
+            if matches!(event, InputEvent::Change) && view.route == Route::Resources {
+                let action = if field.read(cx).value().trim().is_empty() {
+                    SearchAction::Browse
+                } else {
+                    SearchAction::Type
+                };
+                view.refresh_resource_results(action, window, cx);
             }
         })
         .detach();
@@ -244,7 +265,7 @@ impl ResourceBrowser {
                 view.resources.refresh_options(&view.library, window, cx);
                 view.resources
                     .refresh_worlds(&view.library, None, window, cx);
-                view.refresh_resource_results(window, cx);
+                view.refresh_resource_results(SearchAction::Browse, window, cx);
             }
         })
         .detach();
@@ -265,7 +286,7 @@ impl ResourceBrowser {
                     .unwrap_or_default();
                 view.resources.clear_searches(cx);
                 view.resources.refresh_options(&view.library, window, cx);
-                view.refresh_resource_results(window, cx);
+                view.refresh_resource_results(SearchAction::Browse, window, cx);
             }
         })
         .detach();
@@ -274,7 +295,7 @@ impl ResourceBrowser {
         cx.subscribe_in(&loader, window, |view, _, event, window, cx| {
             if matches!(event, SelectEvent::Confirm(_)) {
                 view.resources.refresh_options(&view.library, window, cx);
-                view.refresh_resource_results(window, cx);
+                view.refresh_resource_results(SearchAction::Browse, window, cx);
             }
         })
         .detach();
@@ -306,6 +327,8 @@ impl ResourceBrowser {
             curseforge: curseforge_browser::CurseForgeBrowser::new(window, cx),
             results_scroll: ListState::new(0, ListAlignment::Top, SPACE_S12).measure_all(),
             inspector_scroll: ScrollHandle::new(),
+            results_shown: None,
+            detail_changed: None,
         }
     }
 
@@ -640,7 +663,7 @@ fn watch_results<T: Clone + PartialEq + 'static>(
 ) {
     cx.subscribe_in(field, window, |view, _, event, window, cx| {
         if matches!(event, SelectEvent::Confirm(_)) {
-            view.refresh_resource_results(window, cx);
+            view.refresh_resource_results(SearchAction::Browse, window, cx);
         }
     })
     .detach();
@@ -696,7 +719,7 @@ impl AppShell {
         self.resources.set_filters_default(window, cx);
         self.resources.refresh_options(&self.library, window, cx);
         self.navigate(Route::Resources, window, cx);
-        self.refresh_resource_results(window, cx);
+        self.refresh_resource_results(SearchAction::Browse, window, cx);
     }
 
     pub(super) fn sync_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -706,23 +729,33 @@ impl AppShell {
         self.resources.refresh_options(&self.library, window, cx);
         self.resources
             .refresh_worlds(&self.library, world, window, cx);
-        self.refresh_resource_selection(window, cx);
+        self.refresh_resource_selection(SearchAction::Browse, window, cx);
     }
 
-    fn refresh_resource_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn refresh_resource_results(
+        &mut self,
+        action: SearchAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.resources.remote.offset = 0;
         self.resources.curseforge.offset = 0;
         self.resources
             .results_scroll
             .scroll_to(ListOffset::default());
-        self.refresh_resource_selection(window, cx);
+        self.refresh_resource_selection(action, window, cx);
     }
 
-    fn refresh_resource_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn refresh_resource_selection(
+        &mut self,
+        action: SearchAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.resources.source() == ResourceSource::CurseForge {
-            self.refresh_curseforge_search(false, window, cx);
+            self.refresh_curseforge_search(action, window, cx);
         } else {
-            self.refresh_modrinth_search(false, window, cx);
+            self.refresh_modrinth_search(action, window, cx);
         }
     }
 
@@ -741,7 +774,7 @@ impl AppShell {
             let previous = self.resources.game_filter(cx);
             self.resources.refresh_options(&self.library, window, cx);
             if self.resources.game_filter(cx) != previous {
-                self.refresh_resource_results(window, cx);
+                self.refresh_resource_results(SearchAction::Browse, window, cx);
             }
         }
         cx.notify();
@@ -760,13 +793,13 @@ impl AppShell {
         self.resources.kind = kind;
         self.resources.set_filters_default(window, cx);
         self.resources.refresh_options(&self.library, window, cx);
-        self.refresh_resource_results(window, cx);
+        self.refresh_resource_results(SearchAction::Browse, window, cx);
     }
 
     pub(super) fn clear_resource_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.resources.set_filters_default(window, cx);
         self.resources.refresh_options(&self.library, window, cx);
-        self.refresh_resource_results(window, cx);
+        self.refresh_resource_results(SearchAction::Browse, window, cx);
     }
 
     pub(super) fn resources_page(
@@ -958,7 +991,7 @@ impl AppShell {
             .when(state.results_scroll.item_count() > 0, |page| {
                 page.fixed_body()
             })
-            .body(body)
+            .body(state_feedback(state.results_shown, body))
             .inspector(self.resource_inspector(inspector_width, cx))
     }
 
@@ -1000,6 +1033,7 @@ impl AppShell {
     fn resource_row(
         item: ResourceRow<'_>,
         compact: bool,
+        surface_opacity: f32,
         cx: &App,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> gpui_kit::Stateful<Div> {
@@ -1062,6 +1096,7 @@ impl AppShell {
                 .tile()
                 .full_width()
                 .variant(ButtonVariant::Ghost)
+                .surface_opacity(surface_opacity)
                 .selected_row(item.selected)
                 .on_click(on_click),
             )
@@ -1078,7 +1113,7 @@ impl AppShell {
             .h_full()
             .w(width)
             .flex_shrink_0()
-            .when(self.appearance.backdrop().is_none(), |inspector| {
+            .when(!self.appearance.has_backdrop(), |inspector| {
                 inspector.bg(colors.surface)
             })
             .border_l(STROKE_DIVIDER)

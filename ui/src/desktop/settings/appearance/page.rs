@@ -45,7 +45,7 @@ impl AppShell {
                 Button::labeled_icon(id, label, glyph)
                     .tile()
                     .variant(ButtonVariant::Outline)
-                    .selected(mode == saved.mode)
+                    .selected_on_panel(mode == saved.mode, surface)
                     .on_click(
                         cx.listener(move |view, _, window, cx| view.set_theme(mode, window, cx)),
                     )
@@ -98,7 +98,7 @@ impl AppShell {
         )
         .tile()
         .variant(ButtonVariant::Outline)
-        .selected(custom.is_some())
+        .selected_on_panel(custom.is_some(), surface)
         .track_focus(&state.color_trigger)
         .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
         let theme = card(surface, cx)
@@ -156,7 +156,7 @@ impl AppShell {
                                     Button::new(label, tr!(label))
                                         .tile()
                                         .variant(ButtonVariant::Outline)
-                                        .selected(value == saved.instance_view)
+                                        .selected_on_panel(value == saved.instance_view, surface)
                                         .on_click(cx.listener(move |view, _, _, cx| {
                                             view.appearance.saved.instance_view = value;
                                             view.save_appearance(cx);
@@ -208,13 +208,17 @@ impl AppShell {
             ))
             .child(setting_row(
                 tr!("减弱动画"),
-                tr!("待接入 - 首次使用时跟随系统。"),
+                tr!("即时切换页面和控件，保留进度提示。首次使用时跟随系统。"),
                 toggle(
                     "appearance-reduce-motion",
                     tr!("减弱动画"),
+                    cx.reduce_motion(),
                     false,
-                    true,
-                    |_, _, _| {},
+                    cx.listener(|view, checked, _, cx| {
+                        view.appearance.saved.reduce_motion = Some(*checked);
+                        view.appearance.saved.apply_motion(cx);
+                        view.save_appearance(cx);
+                    }),
                 ),
                 cx,
             ));

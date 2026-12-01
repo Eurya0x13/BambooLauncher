@@ -26,7 +26,7 @@ use crate::desktop::{
     instances::DetailTab,
     model::ItemId,
     store,
-    widgets::{column, configuration_row, empty, muted, panel, reset_scroll, row},
+    widgets::{column, configuration_row, empty, muted, reset_scroll, row},
 };
 
 const PREVIEW_BYTES: u64 = 32 * 1024;
@@ -457,7 +457,9 @@ impl AppShell {
             .iter()
             .find(|entry| Some(entry.report.id) == history.selected)
             .unwrap_or_else(|| &entries[0]);
-        let history_list = panel(cx)
+        let surface = self.appearance.workspace_surface(cx);
+        let history_list = self
+            .workspace_panel(cx)
             .w(LAYOUT_DIALOG_WIDTH * 0.55)
             .flex_shrink_0()
             .gap(SPACE_S2)
@@ -483,7 +485,7 @@ impl AppShell {
                 .tile()
                 .full_width()
                 .variant(ButtonVariant::Outline)
-                .selected(id == selected.report.id)
+                .selected_on_panel(id == selected.report.id, surface)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.detail.logs.selected = Some(id);
                     view.detail.logs.preview = None;
@@ -513,6 +515,7 @@ impl AppShell {
         let preview = self.detail.logs.preview.as_ref().filter(|item| {
             entry.output.as_ref() == Some(&item.path) || entry.game.as_ref() == Some(&item.path)
         });
+        let surface = self.appearance.workspace_surface(cx);
         let log_actions = row()
             .flex_wrap()
             .gap(SPACE_S2)
@@ -521,7 +524,7 @@ impl AppShell {
                     .tile()
                     .size(ControlSize::Small)
                     .variant(ButtonVariant::Outline)
-                    .selected(preview.is_none())
+                    .selected_on_panel(preview.is_none(), surface)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.detail.logs.preview = None;
                         reset_scroll(&view.detail.scroll);
@@ -540,13 +543,13 @@ impl AppShell {
                         .tile()
                         .size(ControlSize::Small)
                         .variant(ButtonVariant::Outline)
-                        .selected(preview.is_some_and(|item| item.path == path))
+                        .selected_on_panel(preview.is_some_and(|item| item.path == path), surface)
                         .on_click(
                             cx.listener(move |view, _, _, cx| view.preview_log(path.clone(), cx)),
                         )
                 }),
             );
-        panel(cx)
+        self.workspace_panel(cx)
             .flex_1()
             .min_w_0()
             .child(
@@ -676,7 +679,7 @@ impl AppShell {
                         .min_w_0()
                         .border(STROKE_DIVIDER)
                         .border_color(colors.border)
-                        .bg(colors.canvas)
+                        .when(!self.appearance.has_backdrop(), |log| log.bg(colors.canvas))
                         .p(SPACE_S3)
                         .child(tail),
                 ),

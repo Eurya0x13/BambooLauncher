@@ -201,6 +201,7 @@ pub(crate) struct Button {
     content: ButtonContent,
     focus: Option<FocusHandle>,
     selection: Option<(bool, SelectionStyle)>,
+    selection_panel: Option<Hsla>,
     full_width: bool,
     minimum_width: Pixels,
     padding: Option<(Pixels, Pixels)>,
@@ -223,6 +224,7 @@ impl Button {
             content: ButtonContent::Text,
             focus: None,
             selection: None,
+            selection_panel: None,
             full_width: false,
             minimum_width: CONTROL_DESKTOP_MIN_TARGET,
             padding: None,
@@ -345,6 +347,11 @@ impl Button {
         self
     }
 
+    pub(crate) fn selected_on_panel(mut self, selected: bool, panel: Hsla) -> Self {
+        self.selection_panel = Some(panel);
+        self.selected(selected)
+    }
+
     pub(crate) fn selected_in_content(mut self, selected: bool) -> Self {
         self.selection = Some((selected, SelectionStyle::Content));
         self
@@ -435,7 +442,12 @@ impl RenderOnce for Button {
         } else {
             0.
         };
-        let selection_fill = colors.surface_selected.opacity(selection);
+        let selection_fill = self
+            .selection_panel
+            .map_or(colors.surface_selected, |panel| {
+                super::theme::panel_selection_fill(panel, colors)
+            })
+            .opacity(selection);
         let selected_background = if style.background.a == 0.0 {
             selection_fill
         } else {

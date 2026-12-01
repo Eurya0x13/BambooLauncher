@@ -264,7 +264,7 @@
 "Google Sans - TTF 和 OTF 支持待接入。" = "Google Sans - TTF and OTF support is pending."
 "选择字体" = "Choose font"
 "减弱动画" = "Reduce motion"
-"待接入 - 首次使用时跟随系统。" = "Pending - defaults to the system preference."
+"即时切换页面和控件，保留进度提示。首次使用时跟随系统。" = "Switch pages and controls instantly and keep progress visible. Initially follows your system setting."
 "窗口材质" = "Window material"
 "当前使用默认材质。亚克力和云母待接入，需系统支持。" = "Using the default material. Acrylic and Mica are pending and require system support."
 "默认" = "Default"

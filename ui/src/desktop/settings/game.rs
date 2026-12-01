@@ -674,12 +674,12 @@ impl AdvancedForm {
                     ))
                     .child(disclosure_body(
                         "instance-game-body",
-                        ui.expanded.then(|| self.rows(settings, cx)),
+                        ui.expanded.then(|| self.rows(settings, surface, cx)),
                     )),
             )
     }
 
-    fn rows(&self, settings: &GameSettings, cx: &Context<AppShell>) -> Div {
+    fn rows(&self, settings: &GameSettings, surface: Hsla, cx: &Context<AppShell>) -> Div {
         let ui = self.ui.read(cx);
         let values = self.values(cx);
         let game = values.resolve(&settings.saved.game);
@@ -780,7 +780,7 @@ impl AdvancedForm {
                             .size(ControlSize::Small)
                             .min_width(RADIO_GROUP_MINIMUM_BUTTON_WIDTH)
                             .variant(ButtonVariant::Outline)
-                            .selected(game.memory.mode == mode)
+                            .selected_on_panel(game.memory.mode == mode, surface)
                             .on_click(cx.listener(move |_, _, window, cx| {
                                 let value = state.read(cx).memory.unwrap_or(game.memory);
                                 if mode == value.mode {
@@ -1304,7 +1304,7 @@ impl AppShell {
                         )),
                 )
                 .child(TEXT_H3.apply(div().child(tr!("全局游戏设置"))))
-                .child(card(surface, cx).child(form.game.rows(settings, cx)))
+                .child(card(surface, cx).child(form.game.rows(settings, surface, cx)))
                 .child(
                     card(surface, cx)
                         .child(disclosure(

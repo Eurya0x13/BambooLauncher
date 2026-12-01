@@ -39,8 +39,10 @@ pub(super) fn focus_text_on_desktop(
     }
 }
 
-pub(super) fn panel(cx: &App) -> Div {
-    panel_on(palette(cx).surface, cx)
+impl AppShell {
+    pub(super) fn workspace_panel(&self, cx: &App) -> Div {
+        panel_on(self.appearance.workspace_surface(cx), cx)
+    }
 }
 
 pub(super) fn panel_on(surface: Hsla, cx: &App) -> Div {

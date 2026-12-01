@@ -28,8 +28,7 @@ use super::{
     store,
     widgets::{
         InstanceForm, column, empty, field_row, input, instance_icon_mark, instance_mark,
-        instance_meta, labels, loader_tag, muted, panel, reset_scroll, row, runtime_summary,
-        select,
+        instance_meta, labels, loader_tag, muted, reset_scroll, row, runtime_summary, select,
     },
 };
 use content::ContentPage;
@@ -642,6 +641,7 @@ impl AppShell {
                         .tile()
                         .full_width()
                         .variant(ButtonVariant::Ghost)
+                        .surface_opacity(field_surface.a)
                         .track_focus(&list.row_focus[&id]);
                     let button = if list.multi_select {
                         button
@@ -836,6 +836,7 @@ impl AppShell {
             "instance-tabs",
             &labels,
             detail.tab as usize,
+            self.appearance.workspace_surface_opacity(),
             cx.listener(|view, index, window, cx| {
                 view.set_detail_tab(DetailTab::ALL[*index], window, cx)
             }),
@@ -932,7 +933,7 @@ impl AppShell {
             .toolbar(tab)
             .separated()
             .track_scroll(&detail.scroll)
-            .instance_footer(footer, self.appearance.backdrop().is_some());
+            .instance_footer(footer);
 
         match detail.tab {
             DetailTab::Overview => {
@@ -1012,7 +1013,7 @@ impl AppShell {
             .items_start()
             .gap(if compact_header { SPACE_S3 } else { SPACE_S6 })
             .child(
-                panel(cx)
+                self.workspace_panel(cx)
                     .flex_1()
                     .min_w_0()
                     .child(
@@ -1037,7 +1038,7 @@ impl AppShell {
                     .flex_shrink_0()
                     .gap(SPACE_S4)
                     .child(
-                        panel(cx)
+                        self.workspace_panel(cx)
                             .items_start()
                             .child(TEXT_H3.apply(div().child(tr!("模组"))))
                             .child(TEXT_DETAIL.apply(muted(
@@ -1067,7 +1068,7 @@ impl AppShell {
                             ),
                     )
                     .child(
-                        panel(cx)
+                        self.workspace_panel(cx)
                             .items_start()
                             .child(TEXT_H3.apply(div().child(tr!("内容"))))
                             .child(div().w_full().children(ResourceKind::CONTENT.chunks(2).map(

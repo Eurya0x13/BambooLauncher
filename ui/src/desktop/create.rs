@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, choice_mark,
     form_dialog, icon, inline_icon, list_scrollbar, loading_indicator, loading_spinner, palette,
-    search_field, tokens::*,
+    search_field, search_field_on, tokens::*,
 };
 use crate::minecraft::{self, LoaderBuild, LoaderCatalog, Version};
 
@@ -19,10 +19,10 @@ use super::{
     catalog::{Loader, VersionKind, loader_icon},
     instance_icons::IconTarget,
     model::{Instance, ItemId},
-    page_scaffold::PageScaffold,
+    page_scaffold::{PageMotion, PageScaffold},
     settings::game::GameSettings,
     widgets::{
-        InstanceForm, column, empty, focus_text_on_desktop, input, muted, panel, picture, row,
+        InstanceForm, column, empty, focus_text_on_desktop, input, muted, picture, row,
         runtime_summary, version_tag,
     },
 };
@@ -664,6 +664,11 @@ impl AppShell {
                 self.load_loader_versions(cx);
             }
         }
+        self.page_motion = Some(PageMotion::slide_from(if advance {
+            SPACE_S3
+        } else {
+            -SPACE_S3
+        }));
         cx.notify();
     }
 
@@ -679,6 +684,9 @@ impl AppShell {
             return base;
         };
         let colors = palette(cx);
+        let selected_fill = colors
+            .surface_selected
+            .opacity(self.appearance.workspace_surface_opacity());
         let steps = row()
             .gap(SPACE_S3)
             .children(
@@ -705,7 +713,7 @@ impl AppShell {
                                 } else {
                                     colors.border
                                 })
-                                .when(current, |tile| tile.bg(colors.surface_selected))
+                                .when(current, |tile| tile.bg(selected_fill))
                                 .text_color(color)
                                 .child(
                                     div()
@@ -835,6 +843,7 @@ impl AppShell {
                 .into_iter()
                 .map(|kind| (Some(kind), kind.label())),
         );
+        let surface = self.appearance.workspace_surface(cx);
         let toolbar = column()
             .gap(SPACE_S2)
             .child(steps)
@@ -843,11 +852,12 @@ impl AppShell {
                     .items_end()
                     .justify_between()
                     .child(step_title(tr!("选择 Minecraft 版本"), wizard))
-                    .child(div().w(DESKTOP_INSPECTOR_WIDTH).child(search_field(
+                    .child(div().w(DESKTOP_INSPECTOR_WIDTH).child(search_field_on(
                         "wizard-version-query",
                         tr!("搜索版本"),
                         false,
                         &wizard.query,
+                        surface,
                         cx,
                     ))),
             )
@@ -862,6 +872,7 @@ impl AppShell {
                         .tile()
                         .size(ControlSize::Small)
                         .variant(ButtonVariant::Outline)
+                        .surface_opacity(surface.a)
                         .selected(wizard.kind == kind)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(wizard) = &mut view.wizard {
@@ -958,6 +969,7 @@ impl AppShell {
                             .full_width()
                             .fill_height(BUTTON_LIST_ROW - STROKE_DIVIDER)
                             .variant(ButtonVariant::Ghost)
+                            .surface_opacity(surface.a)
                             .selected_row(active)
                             .on_click(move |_, _window, cx| {
                                 let _ = parent.update(cx, |view, cx| {
@@ -997,7 +1009,7 @@ impl AppShell {
         base.body(
             TEXT_LABEL.apply(
                 row()
-                    .bg(colors.surface)
+                    .bg(surface)
                     .min_h(BUTTON_SMALL)
                     .px(LIST_ACTION_PADDING)
                     .text_color(colors.text_muted)
@@ -1015,6 +1027,7 @@ impl AppShell {
             .loader_game()
             .expect("the loader step requires a game version");
         let colors = palette(cx);
+        let opacity = self.appearance.workspace_surface_opacity();
         let failed: Vec<_> = Loader::installable()
             .filter(|loader| {
                 matches!(
@@ -1091,7 +1104,8 @@ impl AppShell {
                         )
                         .tile()
                         .full_width()
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Secondary)
+                        .surface_opacity(opacity)
                         .selected(selected)
                         .state(ButtonState::disabled_if(!available))
                         .on_click(cx.listener(
@@ -1107,7 +1121,7 @@ impl AppShell {
                                 }
                             },
                         ));
-                        div().min_w_0().bg(colors.surface).child(if selected {
+                        div().min_w_0().child(if selected {
                             button.track_focus(&wizard.loader_focus)
                         } else {
                             button
@@ -1183,7 +1197,7 @@ impl AppShell {
             .gap(SPACE_S2)
             .child(self.instance_icon_entry(&instance, &form.icon, IconTarget::Wizard, cx))
             .child(
-                panel(cx)
+                self.workspace_panel(cx)
                     .child(TEXT_H3.apply(div().child(tr!("运行配置"))))
                     .child(runtime_summary(&instance, Some(&self.game_settings), cx)),
             );

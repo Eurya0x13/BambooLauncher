@@ -9,7 +9,7 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, Choice, SelectFieldState, StatusTone,
-        loading_indicator, select_field, status, tokens::*,
+        loading_indicator, select_field_on, status, tokens::*,
     },
     minecraft::{
         self,
@@ -25,7 +25,7 @@ use super::{
     model::ItemId,
     page_scaffold::PageScaffold,
     store,
-    widgets::{column, empty, field_row, muted, panel, row, select},
+    widgets::{column, empty, field_row, muted, row, select},
 };
 
 struct Versions {
@@ -335,11 +335,12 @@ impl AppShell {
                             ),
                         ),
                 )
-                .child(div().flex_1().min_w_0().child(select_field(
+                .child(div().flex_1().min_w_0().child(select_field_on(
                     "pack-update-target",
                     tr!("目标版本"),
                     tr!("没有可用的更新"),
                     &versions.selected,
+                    self.appearance.workspace_surface(cx),
                     cx,
                 ))),
         );
@@ -366,7 +367,7 @@ impl AppShell {
             || tr!("原版").to_owned(),
             |loader| format!("{} {}", loader.loader.label(), loader.build),
         );
-        let mut facts = panel(cx);
+        let mut facts = self.workspace_panel(cx);
         if let Some(instance) = self.library.instance(id) {
             let loader = instance.build.as_ref().map_or_else(
                 || instance.loader.label().to_owned(),
@@ -443,7 +444,7 @@ impl AppShell {
                                 .children(incoming.map(|path| {
                                     TEXT_CAPTION.apply(muted(path.display().to_string(), cx))
                                 }));
-                            panel(cx).child(
+                            self.workspace_panel(cx).child(
                                 row().flex_wrap().child(data).child(
                                     row().gap(SPACE_S2).children(
                                         [
@@ -473,7 +474,10 @@ impl AppShell {
                                                 )
                                                 .tile()
                                                 .variant(ButtonVariant::Outline)
-                                                .selected(apply == chosen)
+                                                .selected_on_panel(
+                                                    apply == chosen,
+                                                    self.appearance.workspace_surface(cx),
+                                                )
                                                 .state(ButtonState::disabled_if(
                                                     apply && !conflict.can_use_pack(),
                                                 ))

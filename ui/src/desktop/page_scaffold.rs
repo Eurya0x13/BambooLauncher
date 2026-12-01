@@ -35,6 +35,7 @@ pub(super) struct PageScaffold {
     body_header: Option<AnyElement>,
     body: Vec<AnyElement>,
     motion: Option<PageMotion>,
+    surface_opacity: f32,
     scroll: Option<ScrollHandle>,
     fixed_body: bool,
     separated: bool,
@@ -116,6 +117,7 @@ impl PageScaffold {
             body_header: None,
             body: Vec::new(),
             motion: None,
+            surface_opacity: 1.,
             scroll: None,
             fixed_body: false,
             separated: false,
@@ -181,15 +183,10 @@ impl PageScaffold {
         self.with_footer(content, Pixels::ZERO, SPACE_S3, false)
     }
 
-    pub(super) fn instance_footer(self, content: impl IntoElement, show_wallpaper: bool) -> Self {
+    pub(super) fn instance_footer(self, content: impl IntoElement) -> Self {
         let summary_height =
             TEXT_H1.line_height + SPACE_S1 + TEXT_CAPTION.line_height + STROKE_DIVIDER * 2.;
-        self.with_footer(
-            content,
-            summary_height.max(BUTTON_MEDIUM),
-            SPACE_S2,
-            show_wallpaper,
-        )
+        self.with_footer(content, summary_height.max(BUTTON_MEDIUM), SPACE_S2, true)
     }
 
     fn with_footer(
@@ -223,8 +220,9 @@ impl PageScaffold {
         self
     }
 
-    pub(super) fn motion(mut self, motion: Option<PageMotion>) -> Self {
+    pub(super) fn in_workspace(mut self, motion: Option<PageMotion>, surface_opacity: f32) -> Self {
         self.motion = motion;
+        self.surface_opacity = surface_opacity;
         self
     }
 
@@ -405,7 +403,10 @@ impl RenderOnce for PageScaffold {
                     .flex_shrink_0()
                     .border_t(STROKE_DIVIDER)
                     .border_color(colors.border)
-                    .when(!footer.show_wallpaper, |footer| footer.bg(colors.surface))
+                    .when(
+                        !footer.show_wallpaper || self.surface_opacity == 1.,
+                        |footer| footer.bg(colors.surface.opacity(self.surface_opacity)),
+                    )
                     .child(
                         frame(div().flex().flex_col(), self.padding, self.frame_width)
                             .justify_center()

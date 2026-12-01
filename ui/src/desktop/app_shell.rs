@@ -116,6 +116,7 @@ pub(crate) struct AppShell {
     pub(super) game_launch: super::launch::GameLaunch,
     pub(super) home_create_focus: FocusHandle,
     pub(super) home_details_focus: FocusHandle,
+    pub(super) home_selection_changed: Option<Instant>,
     pub(super) appearance: AppearanceSettings,
     notice: Option<Notice>,
     pub(super) page_motion: Option<PageMotion>,
@@ -219,6 +220,7 @@ impl AppShell {
             resources: ResourceBrowser::new(window, cx),
             multiplayer: Multiplayer::new(window, cx),
             home_create_focus: cx.focus_handle(),
+            home_selection_changed: None,
             notice: None,
             page_motion: None,
             sidebar_card: SidebarCard::Account,
@@ -356,7 +358,7 @@ impl AppShell {
             .pl(SPACE_S4 * SIDEBAR_SCALE + safe.left)
             .pt(SHELL_SIDEBAR_PADDING)
             .pb(SHELL_SIDEBAR_PADDING + safe.bottom)
-            .when(self.appearance.backdrop().is_none(), |sidebar| {
+            .when(!self.appearance.has_backdrop(), |sidebar| {
                 sidebar.bg(colors.surface)
             })
             .border_r(STROKE_DIVIDER)
@@ -768,7 +770,7 @@ impl AppShell {
             .pl(SHELL_TOPBAR_PADDING + safe.left)
             .pr(SHELL_TOPBAR_PADDING + safe.right)
             .pt(safe.top)
-            .when(self.appearance.backdrop().is_none(), |bar| {
+            .when(!self.appearance.has_backdrop(), |bar| {
                 bar.bg(colors.surface)
             })
             .border_b(STROKE_DIVIDER)
@@ -869,7 +871,10 @@ impl Render for AppShell {
             Route::Accounts => self.accounts_page(cx),
         };
         let back = page.take_topbar_back();
-        let page = page.motion(self.page_motion);
+        let page = page.in_workspace(
+            self.page_motion,
+            self.appearance.workspace_surface_opacity(),
+        );
         let shell = div()
             .id("app-shell")
             .tab_group()

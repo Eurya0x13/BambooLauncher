@@ -27,12 +27,14 @@ type NativeEditorHintProvider = Rc<dyn Fn(FocusId) -> Option<SharedString>>;
 
 pub fn run(
     application: Application,
+    system_reduce_motion: bool,
     native_appearance: fn([i32; 4], StartupAppearance),
     set_native_editor_hint_provider: fn(NativeEditorHintProvider),
 ) {
     application.with_assets(LauncherAssets).run(move |cx| {
         cx.set_global(NativeAppearance(native_appearance));
         init(cx);
+        cx.set_reduce_motion(system_reduce_motion);
         register_fonts(cx);
         Appearance::Dark.apply(cx);
         open_window(WindowOptions::default(), cx, |window, cx| {

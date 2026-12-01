@@ -7,7 +7,7 @@ use crate::design_system::{Appearance, tokens::*};
 
 use super::{
     app_shell::{AppShell, Route},
-    page_scaffold::PageScaffold,
+    page_scaffold::{PageMotion, PageScaffold},
     widgets::reset_scroll,
 };
 
@@ -86,8 +86,12 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let changed = self.settings_tab != tab;
         self.settings_tab = tab;
         self.open_settings_tab(window, cx);
+        if changed && self.route == Route::Settings {
+            self.page_motion = Some(PageMotion::fade_in());
+        }
         cx.notify();
     }
 
@@ -115,6 +119,7 @@ impl AppShell {
                 "settings-tabs",
                 &tabs.map(|(_, label)| label),
                 active,
+                self.appearance.workspace_surface_opacity(),
                 cx.listener(move |view, tab: &usize, window, cx| {
                     if view.settings_tab != tabs[*tab].0 {
                         reset_scroll(&view.settings_scroll);

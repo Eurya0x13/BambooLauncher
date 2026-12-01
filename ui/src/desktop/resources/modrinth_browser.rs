@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Instant};
 
 use gpui_kit::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, Stateful, Styled as _, Task,
@@ -26,7 +22,8 @@ use super::{
         model::{Instance, WorldSave},
         widgets::{column, empty, field_row, labels, muted, reset_scroll, row},
     },
-    AppShell, Loader, ResourceKind, ResourceRow, ResourceSource, Sort,
+    AppShell, Loader, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE, SearchAction,
+    Sort,
     install::InstallIssue,
     project_icon,
 };
@@ -144,6 +141,7 @@ pub(super) struct ModrinthBrowser {
     pub(super) offset: usize,
     pub(super) game_versions: modrinth::GameVersions,
     requested_game_versions: bool,
+    version_labels: RefCell<Option<(String, modrinth::SupportedGameVersions)>>,
     pack_games: HashMap<Option<Loader>, PackGameOptions>,
     key: Option<modrinth::Search<'static>>,
     results: Remote<modrinth::Page>,
@@ -276,6 +274,7 @@ impl AppShell {
                 match versions {
                     Ok(versions) => {
                         view.resources.remote.game_versions = versions;
+                        view.resources.remote.version_labels.get_mut().take();
                         if view.resources.source() == ResourceSource::Modrinth
                             && view.resources.kind != ResourceKind::Pack
                         {
@@ -351,6 +350,7 @@ impl AppShell {
                 entry.status = match result {
                     Ok((catalog, index)) => {
                         remote.game_versions = catalog;
+                        remote.version_labels.get_mut().take();
                         entry.games = index.supported().map(str::to_owned).collect();
                         Remote::Ready(())
                     }
@@ -397,7 +397,7 @@ impl AppShell {
 
     pub(super) fn refresh_modrinth_search(
         &mut self,
-        retry: bool,
+        action: SearchAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -432,11 +432,13 @@ impl AppShell {
             offset: browser.remote.offset,
         };
         let state = &mut self.resources.remote;
-        if !retry && state.key.as_ref() == Some(&search) {
+        if action != SearchAction::Retry && state.key.as_ref() == Some(&search) {
             cx.notify();
             return;
         }
         state.release_icons(cx);
+        self.resources.results_shown = None;
+        self.resources.detail_changed = None;
         state.key = Some(search.clone());
         state.results = Remote::Loading;
         state.project = None;
@@ -448,7 +450,9 @@ impl AppShell {
         });
         state.search_task = Some(cx.spawn_in(window, async move |view, cx| {
             let executor = cx.background_executor();
-            executor.timer(Duration::from_millis(250)).await;
+            if action == SearchAction::Type {
+                executor.timer(SEARCH_DEBOUNCE).await;
+            }
             let requested = search.clone();
             let result = executor
                 .spawn(async move { modrinth::search(&requested) })
@@ -471,6 +475,7 @@ impl AppShell {
                     Ok(page) => Remote::Ready(page),
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
+                view.resources.results_shown = first.as_ref().map(|_| Instant::now());
                 if let Some(first) = first {
                     view.select_modrinth_project(first, false, window, cx);
                 }
@@ -495,8 +500,10 @@ impl AppShell {
         let Some(search) = state.key.clone() else {
             return;
         };
+        self.resources.detail_changed = (state.project.is_some() && !retry).then(Instant::now);
         state.project = Some(project.clone());
         state.expanded_versions = None;
+        state.version_labels.get_mut().take();
         state.versions = Remote::Loading;
         reset_scroll(&self.resources.inspector_scroll);
         self.resources.release.update(cx, |field, cx| {
@@ -593,7 +600,7 @@ impl AppShell {
                             Button::new("retry-modrinth-search", tr!("重试"))
                                 .tile()
                                 .on_click(cx.listener(|view, _, window, cx| {
-                                    view.refresh_modrinth_search(true, window, cx)
+                                    view.refresh_modrinth_search(SearchAction::Retry, window, cx)
                                 })),
                         ),
                 );
@@ -625,7 +632,7 @@ impl AppShell {
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.resources.remote.offset =
                                     offset.saturating_sub(modrinth::PAGE_SIZE);
-                                view.refresh_modrinth_search(false, window, cx);
+                                view.refresh_modrinth_search(SearchAction::Browse, window, cx);
                             })),
                     )
                     .child(TEXT_CAPTION.apply(muted(
@@ -643,11 +650,12 @@ impl AppShell {
                             .state(ButtonState::disabled_if(after >= page.total_hits))
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.resources.remote.offset = after;
-                                view.refresh_modrinth_search(false, window, cx);
+                                view.refresh_modrinth_search(SearchAction::Browse, window, cx);
                             })),
                     )
             }));
         let owner = cx.weak_entity();
+        let surface_opacity = self.appearance.workspace_surface_opacity();
         let list = self.resource_results_list(
             "resource-results",
             tr_format!("{label}列表", label = label),
@@ -672,6 +680,7 @@ impl AppShell {
                             selected: state.project.as_deref() == Some(id.as_str()),
                         },
                         compact,
+                        surface_opacity,
                         cx,
                         move |_, window, cx| {
                             let _ = owner.update(cx, |view, cx| {
@@ -841,7 +850,10 @@ impl AppShell {
                 scrollable(
                     "resource-inspector-scroll",
                     &resources.inspector_scroll,
-                    body.p(DESKTOP_INSPECTOR_PADDING),
+                    super::state_feedback(
+                        self.resources.detail_changed,
+                        body.p(DESKTOP_INSPECTOR_PADDING),
+                    ),
                 )
                 .flex_1(),
             )
@@ -874,13 +886,22 @@ impl AppShell {
 
     fn minecraft_versions(&self, release: &modrinth::Version, cx: &Context<Self>) -> Div {
         let state = &self.resources.remote;
-        let display = state.game_versions.supported_labels(&release.game_versions);
+        let mut labels = state.version_labels.borrow_mut();
+        if labels.as_ref().is_some_and(|(id, _)| id != &release.id) {
+            *labels = None;
+        }
+        let (_, display) = labels.get_or_insert_with(|| {
+            (
+                release.id.clone(),
+                state.game_versions.supported_labels(&release.game_versions),
+            )
+        });
         let expanded = state.expanded_versions.as_deref() == Some(release.id.as_str());
         let id = release.id.clone();
         let releases = if display.releases.is_empty() {
             vec!["—".to_owned()]
         } else {
-            display.releases
+            display.releases.clone()
         };
         div()
             .child(field_row(
@@ -927,14 +948,14 @@ impl AppShell {
                     )
                     .child(TEXT_CAPTION.apply(version_tokens(summary)))
                     .children(expanded.then(|| {
-                        column()
-                            .gap(SPACE_S2)
-                            .children(display.special.into_iter().map(|(kind, versions)| {
+                        column().gap(SPACE_S2).children(display.special.iter().map(
+                            |(kind, versions)| {
                                 column()
                                     .gap(SPACE_S1)
                                     .child(TEXT_CAPTION.apply(muted(kind.label(), cx)))
-                                    .child(TEXT_DETAIL.apply(version_tokens(versions)))
-                            }))
+                                    .child(TEXT_DETAIL.apply(version_tokens(versions.clone())))
+                            },
+                        ))
                     }))
             }))
     }

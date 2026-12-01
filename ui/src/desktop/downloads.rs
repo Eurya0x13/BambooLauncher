@@ -34,7 +34,7 @@ use super::{
     model::{InstalledAsset, InstalledMod, InstalledPack, Instance, ItemId, WorldSave},
     page_scaffold::PageScaffold,
     store,
-    widgets::{column, empty, muted, panel, row},
+    widgets::{column, empty, muted, row},
 };
 
 enum DownloadState {
@@ -1814,7 +1814,9 @@ impl AppShell {
         div()
             .relative()
             .when(compact, |tile| tile.flex().flex_col())
-            .bg(colors.canvas)
+            .bg(colors
+                .canvas
+                .opacity(self.appearance.workspace_surface_opacity()))
             .border(STROKE_DIVIDER)
             .border_color(colors.border)
             .child({
@@ -2128,7 +2130,7 @@ impl AppShell {
                 item = item,
                 message = message
             );
-            panel(cx)
+            self.workspace_panel(cx)
                 .id("install-error")
                 .role(Role::Alert)
                 .border_color(colors.danger)
@@ -2169,7 +2171,8 @@ impl AppShell {
                         ),
                 )
         });
-        let summary = panel(cx)
+        let summary = self
+            .workspace_panel(cx)
             .flex_1()
             .flex_grow(1.3)
             .min_w_0()
@@ -2260,7 +2263,12 @@ impl AppShell {
                     ),
             );
         let queue_stage = job.kind.queue_stage(job.progress.stage);
-        let queue = panel(cx)
+        let selection_fill = crate::design_system::panel_selection_fill(
+            self.appearance.workspace_surface(cx),
+            colors,
+        );
+        let queue = self
+            .workspace_panel(cx)
             .flex_1()
             .p(SPACE_S6)
             .child(TEXT_H3.apply(div().child(tr!("安装任务"))))
@@ -2293,7 +2301,7 @@ impl AppShell {
                                 .border_t(STROKE_DIVIDER)
                                 .border_color(colors.border)
                                 .when(current, |row| {
-                                    row.bg(colors.surface_selected).child(state_feedback(
+                                    row.bg(selection_fill).child(state_feedback(
                                         job.pause_changed_at,
                                         div()
                                             .absolute()
@@ -2338,6 +2346,7 @@ impl AppShell {
                                     .tile()
                                     .variant(ButtonVariant::Outline)
                                     .size(ControlSize::Small)
+                                    .surface_opacity(self.appearance.workspace_surface_opacity())
                                     .selected(other_id == id)
                                     .on_click(cx.listener(move |view, _, window, cx| {
                                         view.open_download(other_id, window, cx)

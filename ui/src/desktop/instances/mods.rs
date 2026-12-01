@@ -336,6 +336,7 @@ impl AppShell {
                                 .tile()
                                 .size(ControlSize::Small)
                                 .variant(ButtonVariant::Outline)
+                                .surface_opacity(field_surface.a)
                                 .selected(state.filter == filter)
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.detail.mods.filter = filter;
@@ -433,7 +434,7 @@ impl AppShell {
                     .bg(if chosen.is_empty() {
                         field_surface
                     } else {
-                        colors.surface_selected
+                        colors.surface_selected.opacity(field_surface.a)
                     })
                     .px(SPACE_S3)
                     .border_y(STROKE_DIVIDER)
@@ -526,7 +527,9 @@ impl AppShell {
                             .min_h(MODS_ROW_MIN_HEIGHT)
                             .px(SPACE_S3)
                             .py(SPACE_S1)
-                            .when(selected, |row| row.bg(colors.surface_selected))
+                            .when(selected, |row| {
+                                row.bg(colors.surface_selected.opacity(field_surface.a))
+                            })
                             .border_b(STROKE_DIVIDER)
                             .border_color(colors.border)
                             .child(checkbox(

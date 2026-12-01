@@ -116,6 +116,7 @@ impl AppShell {
             return page.body(empty(tr!("暂无账户，点击「添加账户」选择登录方式。"), cx));
         }
 
+        let surface = self.appearance.workspace_surface(cx);
         let accounts = column()
             .gap(SPACE_S2)
             .id("account-list")
@@ -149,9 +150,9 @@ impl AppShell {
                     .border(STROKE_DIVIDER)
                     .border_color(colors.border)
                     .bg(if current {
-                        colors.surface_selected
+                        colors.surface_selected.opacity(surface.a)
                     } else {
-                        colors.surface
+                        surface
                     })
                     .when(current, |tile| {
                         tile.child(

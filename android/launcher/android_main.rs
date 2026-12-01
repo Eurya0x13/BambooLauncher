@@ -36,9 +36,28 @@ fn android_main(app: AndroidApp) {
     let platform = activity::shared_platform().expect("Android GPUI platform");
     bamboo_ui::android::run(
         Application::with_platform(platform.into_rc()),
+        system_reduce_motion(),
         set_native_appearance,
         activity::set_native_editor_hint_provider,
     );
+}
+
+fn system_reduce_motion() -> bool {
+    activity::with_env(|env| {
+        env.call_static_method(
+            jni::jni_str!("android/animation/ValueAnimator"),
+            jni::jni_str!("areAnimatorsEnabled"),
+            jni::jni_sig!("()Z"),
+            &[],
+        )
+        .and_then(|value| value.z())
+        .map(|enabled| !enabled)
+        .map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })
+    })
+    .unwrap_or(false)
 }
 
 fn publish_pack_export(path: &Path) -> Result<String> {

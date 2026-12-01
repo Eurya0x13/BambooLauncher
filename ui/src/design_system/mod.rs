@@ -33,4 +33,4 @@ pub(crate) use gpui_kit::component::input::{InputEvent, InputState, TextareaStat
 pub(crate) use gpui_kit::component::select::SelectEvent;
 pub(crate) use motion::{disclosure_body, menu_open_up, state_feedback};
 pub(crate) use slider::square_slider;
-pub(crate) use theme::{Appearance, palette, register_fonts};
+pub(crate) use theme::{Appearance, palette, panel_selection_fill, register_fonts};

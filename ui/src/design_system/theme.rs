@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Global, transparent_black};
+use gpui_kit::{App, Global, Hsla, transparent_black};
 
 #[cfg(target_os = "android")]
 use super::tokens::{
@@ -165,6 +165,14 @@ impl Global for Palette {}
 #[cfg(target_os = "android")]
 fn android_argb(color: gpui_kit::Hsla) -> i32 {
     u32::from(gpui_kit::Rgba::from(color)).rotate_right(8) as i32
+}
+
+pub(crate) fn panel_selection_fill(surface: Hsla, colors: Palette) -> Hsla {
+    if surface.a < 1. {
+        colors.accent.opacity(0.16)
+    } else {
+        colors.surface_selected
+    }
 }
 
 pub(crate) fn palette(cx: &App) -> Palette {

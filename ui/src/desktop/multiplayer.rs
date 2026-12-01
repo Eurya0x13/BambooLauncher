@@ -20,7 +20,7 @@ use super::{
     model::ItemId,
     page_scaffold::PageScaffold,
     store,
-    widgets::{column, input, muted, panel_on, row},
+    widgets::{column, input, muted, row},
 };
 
 #[cfg(target_os = "linux")]
@@ -260,7 +260,7 @@ impl AppShell {
         let selected = self.multiplayer_instance(cx);
         let ready = selected.is_some() && self.multiplayer.read_error.is_none();
         let mut content = column().w_full().gap(SPACE_S4).child(
-            panel_on(self.appearance.workspace_surface(cx), cx)
+            self.workspace_panel(cx)
                 .w_full()
                 .child(TEXT_H3.apply(div().child(tr!("实例服务器"))))
                 .child(select_field_on(

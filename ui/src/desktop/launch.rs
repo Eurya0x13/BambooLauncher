@@ -31,7 +31,7 @@ use super::{
     model::{AccountKind, Instance, ItemId},
     page_scaffold::PageScaffold,
     store,
-    widgets::{column, configuration_row, empty, instance_mark, instance_meta, muted, panel, row},
+    widgets::{column, configuration_row, empty, instance_mark, instance_meta, muted, row},
 };
 
 const PHASES: [Phase; 6] = [
@@ -317,6 +317,7 @@ impl AppShell {
             .tile()
             .full_width()
             .variant(ButtonVariant::Outline)
+            .surface_opacity(self.appearance.workspace_surface_opacity())
             .selected(self.route == Route::Launch(id))
             .on_click(
                 cx.listener(move |view, _, window, cx| {
@@ -803,7 +804,8 @@ impl AppShell {
                         view.launch_with_server(id, server.clone(), window, cx)
                     }))
             }));
-        let config = panel(cx)
+        let config = self
+            .workspace_panel(cx)
             .flex_1()
             .min_w_0()
             .child(TEXT_H3.apply(div().child(tr!("本次配置"))))
@@ -839,7 +841,8 @@ impl AppShell {
             ));
         let checks = self.launch_steps(id, session, cx);
         let (completed, total) = session.progress_counts();
-        let overall = panel(cx)
+        let overall = self
+            .workspace_panel(cx)
             .child(
                 row()
                     .justify_between()
@@ -930,7 +933,7 @@ impl AppShell {
             .selected_account()
             .is_none_or(|account| account.kind != AccountKind::Offline);
         let log = instance.directory.as_deref().map(launch::log_path);
-        panel(cx)
+        self.workspace_panel(cx)
             .id(("launch-error", id))
             .role(Role::Alert)
             .child(TEXT_H3.apply(div().child(tr!("游戏启动失败"))))
@@ -966,6 +969,10 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let mut list = column().gap_0();
+        let selection_fill = crate::design_system::panel_selection_fill(
+            self.appearance.workspace_surface(cx),
+            palette(cx),
+        );
         for phase in PHASES {
             let name = phase_name(phase);
             let current = session.phase == Some(phase);
@@ -1064,6 +1071,7 @@ impl AppShell {
                     label,
                     tone,
                     detail,
+                    selection_fill,
                     cx,
                 ));
             }
@@ -1085,6 +1093,7 @@ impl AppShell {
                     label,
                     tone,
                     detail,
+                    selection_fill,
                     cx,
                 ));
             }
@@ -1128,6 +1137,7 @@ impl AppShell {
                     label,
                     tone,
                     detail,
+                    selection_fill,
                     cx,
                 ));
                 if downloading
@@ -1153,11 +1163,12 @@ impl AppShell {
                     label,
                     tone,
                     detail,
+                    selection_fill,
                     cx,
                 ));
             }
         }
-        panel(cx)
+        self.workspace_panel(cx)
             .flex_grow(1.6)
             .flex_basis(gpui_kit::px(0.))
             .min_w_0()
@@ -1263,6 +1274,7 @@ fn launch_step(
     label: &'static str,
     tone: StatusTone,
     detail: String,
+    selection_fill: gpui_kit::Hsla,
     cx: &gpui_kit::App,
 ) -> impl IntoElement {
     let colors = palette(cx);
@@ -1277,7 +1289,7 @@ fn launch_step(
         .when(
             matches!(tone, StatusTone::Active | StatusTone::Danger),
             |step| {
-                step.bg(colors.surface_selected)
+                step.bg(selection_fill)
                     .border_l(STROKE_SELECTION)
                     .border_color(if matches!(tone, StatusTone::Danger) {
                         colors.danger

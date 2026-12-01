@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui_kit::{
@@ -26,7 +26,8 @@ use crate::{
 
 use super::{
     super::widgets::{column, empty, field_row, labels, muted, reset_scroll, row},
-    AppShell, Instance, Loader, ResourceKind, ResourceRow, ResourceSource, Sort, WorldSave,
+    AppShell, Instance, Loader, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE,
+    SearchAction, Sort, WorldSave,
     install::{InstallIssue, cached_data_pack},
     modrinth_browser::{Remote, version_tokens},
     watch_results,
@@ -299,7 +300,7 @@ impl AppShell {
 
     pub(super) fn refresh_curseforge_search(
         &mut self,
-        retry: bool,
+        action: SearchAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -340,7 +341,7 @@ impl AppShell {
             self.load_curseforge_pack_games(client.clone(), window, cx);
         }
         let state = &self.resources.curseforge;
-        if !retry && state.key.as_ref() == Some(&search) {
+        if action != SearchAction::Retry && state.key.as_ref() == Some(&search) {
             cx.notify();
             return;
         }
@@ -350,13 +351,17 @@ impl AppShell {
             field.set_selected_value(&None, window, cx);
         });
         let state = &mut self.resources.curseforge;
+        self.resources.results_shown = None;
+        self.resources.detail_changed = None;
         state.key = Some(search.clone());
         state.results = Remote::Loading;
         state.clear_versions();
         let cache = cache_source(&client);
         state.search_task = Some(cx.spawn_in(window, async move |view, cx| {
             let executor = cx.background_executor();
-            executor.timer(Duration::from_millis(250)).await;
+            if action == SearchAction::Type {
+                executor.timer(SEARCH_DEBOUNCE).await;
+            }
             let requested = search.clone();
             let result = executor
                 .spawn(async move { client.search(&requested) })
@@ -388,6 +393,7 @@ impl AppShell {
                 };
                 view.resources.reset_result_rows(count);
                 view.resources.refresh_options(&view.library, window, cx);
+                view.resources.results_shown = first.map(|_| Instant::now());
                 if let Some(project) = first {
                     view.select_curseforge_project(project, false, window, cx);
                 }
@@ -413,6 +419,7 @@ impl AppShell {
             return;
         };
         let client = client.clone();
+        self.resources.detail_changed = (state.project.is_some() && !retry).then(Instant::now);
         state.project = Some(id);
         state.versions = Remote::Loading;
         reset_scroll(&self.resources.inspector_scroll);
@@ -507,7 +514,7 @@ impl AppShell {
                         Button::new("retry-curseforge-search", tr!("重试"))
                             .tile()
                             .on_click(cx.listener(|view, _, window, cx| {
-                                view.refresh_curseforge_search(true, window, cx)
+                                view.refresh_curseforge_search(SearchAction::Retry, window, cx)
                             }))
                     }))
                     .children((self.resources.kind == ResourceKind::World).then(|| {
@@ -536,7 +543,7 @@ impl AppShell {
                     .state(ButtonState::disabled_if(offset == 0))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.resources.curseforge.offset = offset.saturating_sub(PAGE_SIZE);
-                        view.refresh_curseforge_search(false, window, cx);
+                        view.refresh_curseforge_search(SearchAction::Browse, window, cx);
                     })),
             )
             .child(TEXT_CAPTION.apply(muted(format!("{page_number}/{pages}"), cx)))
@@ -548,7 +555,7 @@ impl AppShell {
                     .state(ButtonState::disabled_if(offset + PAGE_SIZE >= total))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.resources.curseforge.offset = offset + PAGE_SIZE;
-                        view.refresh_curseforge_search(false, window, cx);
+                        view.refresh_curseforge_search(SearchAction::Browse, window, cx);
                     })),
             );
         let needs_game = state
@@ -578,6 +585,7 @@ impl AppShell {
             );
         }
         let owner = cx.weak_entity();
+        let surface_opacity = self.appearance.workspace_surface_opacity();
         let list = self.resource_results_list(
             "curseforge-results",
             format!("CurseForge {label}"),
@@ -606,6 +614,7 @@ impl AppShell {
                             selected: state.project == Some(id),
                         },
                         compact,
+                        surface_opacity,
                         cx,
                         move |_, window, cx| {
                             let _ = owner.update(cx, |view, cx| {
@@ -737,7 +746,10 @@ impl AppShell {
                 scrollable(
                     "resource-inspector-scroll",
                     &self.resources.inspector_scroll,
-                    body.p(DESKTOP_INSPECTOR_PADDING),
+                    super::state_feedback(
+                        self.resources.detail_changed,
+                        body.p(DESKTOP_INSPECTOR_PADDING),
+                    ),
                 )
                 .flex_1(),
             )

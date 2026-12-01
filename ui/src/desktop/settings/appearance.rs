@@ -69,6 +69,7 @@ struct Preferences {
     scale: u8,
     instance_view: InstanceView,
     compact: bool,
+    reduce_motion: Option<bool>,
 }
 
 impl Default for Preferences {
@@ -82,11 +83,24 @@ impl Default for Preferences {
             scale: 100,
             instance_view: InstanceView::List,
             compact: false,
+            reduce_motion: None,
         }
     }
 }
 
 impl Preferences {
+    fn apply_motion(&self, cx: &mut App) {
+        use gpui_kit::base::{ReduceMotionPreference, set_reduce_motion_preference};
+        if let Some(reduce) = self.reduce_motion {
+            let preference = if reduce {
+                ReduceMotionPreference::Reduce
+            } else {
+                ReduceMotionPreference::Allow
+            };
+            set_reduce_motion_preference(preference, cx);
+        }
+    }
+
     fn load() -> Result<Self> {
         let Some(path) = preferences_path() else {
             return Ok(Self::default());
@@ -194,6 +208,7 @@ impl AppearanceSettings {
                 Some(tr_format!("读取外观失败 - {error:#}", error = error)),
             ),
         };
+        saved.apply_motion(cx);
         let source = new_select(
             Background::OPTIONS
                 .into_iter()
@@ -293,13 +308,12 @@ impl AppearanceSettings {
         f32::from(self.saved.scale) / 100.
     }
 
-    pub(crate) fn backdrop(&self) -> Option<(Arc<RenderImage>, f32)> {
+    fn backdrop_image(&self) -> Option<&Arc<RenderImage>> {
         if self.saved.opacity == 0 {
             return None;
         }
         let source = self.saved.background;
-        let image = self
-            .wallpapers
+        self.wallpapers
             .get(&source)
             .and_then(|cached| cached.rendered.as_ref().map(|(_, image)| image))
             .or_else(|| {
@@ -307,12 +321,22 @@ impl AppearanceSettings {
                     .as_ref()
                     .filter(|(active, _)| *active == source)
                     .map(|(_, image)| image)
-            })?;
-        Some((image.clone(), f32::from(self.saved.opacity) / 100.))
+            })
+    }
+
+    pub(crate) fn backdrop(&self) -> Option<(Arc<RenderImage>, f32)> {
+        Some((
+            self.backdrop_image()?.clone(),
+            f32::from(self.saved.opacity) / 100.,
+        ))
+    }
+
+    pub(crate) fn has_backdrop(&self) -> bool {
+        self.backdrop_image().is_some()
     }
 
     pub(crate) fn workspace_surface_opacity(&self) -> f32 {
-        if self.backdrop().is_some() {
+        if self.has_backdrop() {
             crate::design_system::tokens::WALLPAPER_CONTROL_OPACITY
         } else {
             1.0

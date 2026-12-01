@@ -250,6 +250,7 @@ impl AppShell {
                 .tile()
                 .size(ControlSize::Small)
                 .variant(ButtonVariant::Secondary)
+                .surface_opacity(field_surface.a)
                 .selected(category == kind)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if view.detail.content.kind != category {

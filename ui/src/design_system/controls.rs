@@ -17,12 +17,13 @@ use gpui_kit::{
     canvas, div, fill, point, relative, size, transparent_black,
 };
 
-use super::{palette, tokens::*};
+use super::{motion::selection_amount, palette, tokens::*};
 
 pub(crate) fn tabs(
     id: &'static str,
     labels: &[&'static str],
     selected: usize,
+    surface_opacity: f32,
     on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -49,7 +50,9 @@ pub(crate) fn tabs(
                         .border_color(transparent_black())
                         .text_color(colors.text_muted)
                         .when(!is_selected, |tab| {
-                            tab.hover(move |style| style.bg(colors.surface_hover))
+                            tab.hover(move |style| {
+                                style.bg(colors.surface_hover.opacity(surface_opacity))
+                            })
                         })
                         .focus_visible(move |style| {
                             style.shadow(vec![BoxShadow {
@@ -63,7 +66,7 @@ pub(crate) fn tabs(
                         .styles(|styles| {
                             styles.selected(|style| {
                                 style
-                                    .bg(colors.surface_selected)
+                                    .bg(colors.surface_selected.opacity(surface_opacity))
                                     .text_color(colors.on_selected)
                             })
                         })
@@ -271,17 +274,23 @@ impl RenderOnce for Toggle {
             (false, true) => (colors.accent, colors.accent, colors.on_accent),
             (false, false) => (colors.surface, colors.border_control, colors.border_control),
         };
+        let amount = selection_amount(self.id.clone(), self.checked, window, cx);
         let track = div()
             .flex()
             .items_center()
-            .when(self.checked, |track| track.justify_end())
             .w(SWITCH_TRACK_WIDTH)
             .h(SWITCH_TRACK_HEIGHT)
             .px((SWITCH_TRACK_HEIGHT - SWITCH_THUMB_SIZE) / 2. - STROKE_CONTROL)
             .border(STROKE_CONTROL)
             .border_color(border)
             .bg(surface)
-            .child(div().size(SWITCH_THUMB_SIZE).bg(thumb));
+            .child(
+                div()
+                    .size(SWITCH_THUMB_SIZE)
+                    .relative()
+                    .left((SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * amount)
+                    .bg(thumb),
+            );
         let track = div().relative().child(track).when(show_focus, |track| {
             track.child(focus_outline(colors.focus_ring))
         });
