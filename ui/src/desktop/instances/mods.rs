@@ -19,6 +19,7 @@ use crate::desktop::{
     app_shell::{AppShell, Route},
     catalog::ResourceKind,
     model::{InstalledMod, Instance, ItemId, ModCheckResult, ModCheckState, ModUpdates},
+    page_scaffold::PageScaffold,
     store,
     widgets::{column, empty, input, muted, reset_scroll, row},
 };
@@ -254,7 +255,12 @@ impl AppShell {
         }
     }
 
-    pub(super) fn mods_page(&self, instance: &Instance, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn mods_page(
+        &self,
+        page: PageScaffold,
+        instance: &Instance,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
         let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.detail.mods;
         let colors = palette(cx);
@@ -283,7 +289,7 @@ impl AppShell {
             .collect();
         let all_selected = !chosen.is_empty() && chosen.len() == visible.len();
 
-        column()
+        let toolbar = column()
             .w_full()
             .child(
                 row()
@@ -352,7 +358,9 @@ impl AppShell {
                     .child(
                         TEXT_CAPTION.apply(muted(tr_format!("共 {} 个模组", visible.len()), cx)),
                     ),
-            )
+            );
+        let results = column()
+            .w_full()
             .children(install.map(|(stage, tone)| status(stage, tone, cx)))
             .children(checking.then(|| {
                 row()
@@ -615,7 +623,8 @@ impl AppShell {
                         })
                     }));
                 div().child(header).child(list)
-            }))
+            }));
+        page.body_header(Some(toolbar)).body(results)
     }
 
     fn set_mods_enabled(

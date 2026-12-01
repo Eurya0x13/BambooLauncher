@@ -951,8 +951,8 @@ impl AppShell {
                 };
                 page.body(self.instance_overview(instance, compact_header, cx))
             }
-            DetailTab::Mods => page.body(self.mods_page(instance, cx)),
-            DetailTab::Content => page.body(self.content_page(instance, cx)),
+            DetailTab::Mods => self.mods_page(page, instance, cx),
+            DetailTab::Content => self.content_page(page, instance, cx),
             DetailTab::Logs => page.body(self.instance_logs(id, cx)),
             DetailTab::Settings => page.body(div().w_full().children(settings.map(|form| {
                 let no_name = form.name.read(cx).value().trim().is_empty();

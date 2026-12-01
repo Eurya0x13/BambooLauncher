@@ -12,6 +12,7 @@ use crate::desktop::{
     app_shell::AppShell,
     catalog::ResourceKind,
     model::{Instance, ItemId},
+    page_scaffold::PageScaffold,
     store,
     widgets::{column, empty, input, mark, muted, reset_scroll, row, select},
 };
@@ -116,7 +117,12 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn content_page(&self, instance: &Instance, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn content_page(
+        &self,
+        page: PageScaffold,
+        instance: &Instance,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
         let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.detail.content;
         let id = instance.id;
@@ -259,11 +265,11 @@ impl AppShell {
                 }))
             }));
 
-        column()
+        let toolbar = column()
             .child(
                 row()
                     .items_end()
-                    .child(div().flex_1().child(search_field_on(
+                    .child(div().flex_1().min_w_0().child(search_field_on(
                         "installed-content-query",
                         tr!("搜索内容"),
                         true,
@@ -271,6 +277,20 @@ impl AppShell {
                         field_surface,
                         cx,
                     )))
+                    .children((kind == ResourceKind::Data).then(|| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(DESKTOP_INSPECTOR_WIDTH)
+                            .child(select_field_on(
+                                "content-world",
+                                tr!("目标存档"),
+                                tr!("无（实例已下载）"),
+                                &state.world,
+                                field_surface,
+                                cx,
+                            ))
+                    }))
                     .child(
                         Button::labeled_icon("browse-instance-content", action, IconName::Plus)
                             .tile()
@@ -287,17 +307,8 @@ impl AppShell {
                     .justify_between()
                     .child(categories)
                     .child(TEXT_CAPTION.apply(muted(tr_format!("共 {} 项", rows.len()), cx))),
-            )
-            .children((kind == ResourceKind::Data).then(|| {
-                div().w(DESKTOP_INSPECTOR_WIDTH).child(select_field_on(
-                    "content-world",
-                    tr!("目标存档"),
-                    tr!("无（实例已下载）"),
-                    &state.world,
-                    field_surface,
-                    cx,
-                ))
-            }))
+            );
+        let results = column()
             .child(muted(
                 if kind == ResourceKind::Data && world.is_none() {
                     tr!("这里显示保存在实例中的数据包，可通过「定位文件」在游戏中手动导入。")
@@ -316,7 +327,8 @@ impl AppShell {
                     cx,
                 )
             }))
-            .child(div().children(rows))
+            .child(div().children(rows));
+        page.body_header(Some(toolbar)).body(results)
     }
 
     fn rename_world(
