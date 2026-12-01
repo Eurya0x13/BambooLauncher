@@ -3,6 +3,8 @@ mod install;
 mod modrinth_browser;
 mod worlds;
 
+use std::{cell::RefCell, cmp::Reverse};
+
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -166,8 +168,45 @@ struct ResourceOrigin {
     tab: DetailTab,
 }
 
+#[derive(Default)]
+struct ResourceMenuItems {
+    targets: RefCell<Vec<Choice<Option<ItemId>>>>,
+    sources: RefCell<Vec<Choice<ResourceSource>>>,
+    games: RefCell<Vec<Choice<GameFilter>>>,
+    loaders: RefCell<Vec<Choice<LoaderFilter>>>,
+    categories: RefCell<Vec<Choice<Option<&'static str>>>>,
+    worlds: RefCell<Vec<Choice<Option<ItemId>>>>,
+}
+
+fn sync_menu<T: Clone + PartialEq + 'static>(
+    state: &Entity<SelectFieldState<T>>,
+    cached: &RefCell<Vec<Choice<T>>>,
+    items: Vec<Choice<T>>,
+    selection: Option<&T>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut cache = cached.borrow_mut();
+    if *cache == items {
+        if let Some(value) = selection
+            && state.read(cx).selected_value() != Some(value)
+        {
+            state.update(cx, |field, cx| field.set_selected_value(value, window, cx));
+        }
+        return;
+    }
+    cache.clone_from(&items);
+    state.update(cx, |field, cx| {
+        field.set_items(items, window, cx);
+        if let Some(value) = selection {
+            field.set_selected_value(value, window, cx);
+        }
+    });
+}
+
 pub(super) struct ResourceBrowser {
     kind: ResourceKind,
+    menu_items: ResourceMenuItems,
     pub(super) filters_expanded: bool,
     origin: Option<ResourceOrigin>,
     query: Entity<InputState>,
@@ -250,6 +289,7 @@ impl ResourceBrowser {
             .detach();
         Self {
             kind: ResourceKind::Pack,
+            menu_items: ResourceMenuItems::default(),
             filters_expanded: false,
             origin: None,
             query,
@@ -394,28 +434,29 @@ impl ResourceBrowser {
             .filter(|&id| library.instance(id).is_some())
             .or(library.home)
             .or_else(|| library.instances.first().map(|instance| instance.id));
-        self.target.update(cx, |field, cx| {
-            field.set_items(
-                library
-                    .instances
-                    .iter()
-                    .map(|instance| {
-                        Choice::new(
-                            Some(instance.id),
-                            format!(
-                                "{} - {} - {}",
-                                instance.name,
-                                instance.version,
-                                instance.loader.label()
-                            ),
-                        )
-                    })
-                    .collect(),
-                window,
-                cx,
-            );
-            field.set_selected_value(&target, window, cx);
-        });
+        let items = library
+            .instances
+            .iter()
+            .map(|instance| {
+                Choice::new(
+                    Some(instance.id),
+                    format!(
+                        "{} - {} - {}",
+                        instance.name,
+                        instance.version,
+                        instance.loader.label()
+                    ),
+                )
+            })
+            .collect();
+        sync_menu(
+            &self.target,
+            &self.menu_items.targets,
+            items,
+            Some(&target),
+            window,
+            cx,
+        );
     }
 
     fn refresh_worlds(
@@ -430,20 +471,21 @@ impl ResourceBrowser {
             .map(|target| target.worlds.as_slice())
             .unwrap_or_default();
         let world = preferred.filter(|id| worlds.iter().any(|world| world.id == *id));
-        self.world.update(cx, |field, cx| {
-            field.set_items(
-                std::iter::once(Choice::localized(None, "无（保存到实例）"))
-                    .chain(
-                        worlds
-                            .iter()
-                            .map(|world| Choice::new(Some(world.id), world.record.name.clone())),
-                    )
-                    .collect(),
-                window,
-                cx,
-            );
-            field.set_selected_value(&world, window, cx);
-        });
+        let items = std::iter::once(Choice::localized(None, "无（保存到实例）"))
+            .chain(
+                worlds
+                    .iter()
+                    .map(|world| Choice::new(Some(world.id), world.record.name.clone())),
+            )
+            .collect();
+        sync_menu(
+            &self.world,
+            &self.menu_items.worlds,
+            items,
+            Some(&world),
+            window,
+            cx,
+        );
     }
 
     pub(super) fn refresh_options(&self, library: &Library, window: &mut Window, cx: &mut App) {
@@ -456,24 +498,34 @@ impl ResourceBrowser {
             self.curseforge.label(),
         ));
         let source = self.source();
-        self.source.update(cx, |field, cx| {
-            field.set_items(sources, window, cx);
-            field.set_selected_value(&source, window, cx);
-        });
+        sync_menu(
+            &self.source,
+            &self.menu_items.sources,
+            sources,
+            Some(&source),
+            window,
+            cx,
+        );
         if let Some(kind) = self.kind.modrinth() {
-            self.category.update(cx, |field, cx| {
-                let items = std::iter::once(Choice::localized(None, "全部分类"))
-                    .chain(
-                        modrinth_browser::categories(kind)
-                            .iter()
-                            .map(|&(code, label)| Choice::localized(Some(code), label)),
-                    )
-                    .collect();
-                field.set_items(items, window, cx);
-                if field.selected_value().is_none() {
-                    field.set_selected_value(&None, window, cx);
-                }
-            });
+            let items = std::iter::once(Choice::localized(None, "全部分类"))
+                .chain(
+                    modrinth_browser::categories(kind)
+                        .iter()
+                        .map(|&(code, label)| Choice::localized(Some(code), label)),
+                )
+                .collect();
+            sync_menu(
+                &self.category,
+                &self.menu_items.categories,
+                items,
+                None,
+                window,
+                cx,
+            );
+            if self.category.read(cx).selected_value().is_none() {
+                self.category
+                    .update(cx, |field, cx| field.set_selected_value(&None, window, cx));
+            }
         }
         if source == ResourceSource::CurseForge {
             self.curseforge
@@ -507,12 +559,19 @@ impl ResourceBrowser {
                     })
                     .map(|loader| Choice::new(LoaderFilter::Exact(loader), loader.label())),
             );
-            self.loader.update(cx, |field, cx| {
-                field.set_items(loaders, window, cx);
-                if field.selected_value().is_none() {
-                    field.set_selected_value(&LoaderFilter::Follow, window, cx);
-                }
-            });
+            sync_menu(
+                &self.loader,
+                &self.menu_items.loaders,
+                loaders,
+                None,
+                window,
+                cx,
+            );
+            if self.loader.read(cx).selected_value().is_none() {
+                self.loader.update(cx, |field, cx| {
+                    field.set_selected_value(&LoaderFilter::Follow, window, cx)
+                });
+            }
         }
         let mut game_choices = vec![Choice::new(
             GameFilter::Follow,
@@ -540,23 +599,27 @@ impl ResourceBrowser {
                 .chain(self.remote.game_versions.names.iter().cloned())
                 .collect()
         };
-        games.sort_unstable_by(|a, b| {
-            version_order(b.as_str())
-                .cmp(&version_order(a.as_str()))
-                .then_with(|| b.cmp(a))
-        });
+        games.sort_unstable_by(|a, b| b.cmp(a));
         games.dedup();
+        games.sort_by_cached_key(|game| Reverse(version_order(game)));
         game_choices.extend(
             games
                 .into_iter()
                 .map(|game| Choice::new(GameFilter::Exact(game.clone()), game)),
         );
-        self.game.update(cx, |field, cx| {
-            field.set_items(game_choices, window, cx);
-            if field.selected_value().is_none() {
-                field.set_selected_value(&GameFilter::Follow, window, cx);
-            }
-        });
+        sync_menu(
+            &self.game,
+            &self.menu_items.games,
+            game_choices,
+            None,
+            window,
+            cx,
+        );
+        if self.game.read(cx).selected_value().is_none() {
+            self.game.update(cx, |field, cx| {
+                field.set_selected_value(&GameFilter::Follow, window, cx)
+            });
+        }
     }
 }
 

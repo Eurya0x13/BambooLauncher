@@ -30,7 +30,7 @@ pub(crate) fn localized_placeholder(
     tr!(message)
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Choice<T> {
     pub(crate) value: T,
     label: SharedString,
