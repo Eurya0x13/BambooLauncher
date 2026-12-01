@@ -44,6 +44,8 @@ static LOCAL: LazyLock<Result<Client>> = LazyLock::new(|| client(true));
 #[derive(Clone, Copy)]
 pub(in crate::minecraft) enum Policy<'a> {
     Official,
+    #[cfg(test)]
+    Loopback,
     Verified,
     Pack,
     CurseForge(&'a CurseForgeAccess),
@@ -55,6 +57,8 @@ pub(in crate::minecraft) enum Policy<'a> {
 impl Policy<'_> {
     fn allows(self, url: &Url, redirected: bool) -> bool {
         match self {
+            #[cfg(test)]
+            Self::Loopback => url.scheme() == "http" && url.host_str() == Some("127.0.0.1"),
             Self::Official => !redirected && files::official_url(url.as_str()),
             Self::Verified => {
                 !redirected
@@ -120,6 +124,7 @@ impl Endpoint<'_> {
                 self.policy.allows(&url, hop > 0),
                 "不支持的下载地址或重定向"
             );
+            super::backoff::check(&url)?;
             let host = url.host_str().context("下载地址缺少主机")?;
             let pool = {
                 let mut hosts = control.http_hosts.0.lock().unwrap();
@@ -134,6 +139,8 @@ impl Endpoint<'_> {
             };
             let host_slot = control.until_interrupted(pool.acquire_owned()).await??;
             let net_slot = control.until_interrupted(NETWORK.acquire()).await??;
+            // A sibling request may have received a cooldown while we queued.
+            super::backoff::check(&url)?;
             let local = matches!(
                 self.policy,
                 Policy::CurseForge(CurseForgeAccess::Preview(_))
@@ -173,6 +180,7 @@ impl Endpoint<'_> {
                 }
             };
             let response = response.inspect_err(mirror_failure)?;
+            super::backoff::observe(&url, response.status(), response.headers())?;
             if response.status().is_redirection() {
                 url = url.join(
                     response

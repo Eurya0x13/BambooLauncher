@@ -560,51 +560,36 @@ impl FileSpec {
                 f(TransferEvent::Verifying);
             }
         };
-        let mut last = None;
-        for (url, policy, attempts, route) in self.endpoints(control) {
+        let endpoints = self.endpoints(control);
+        let size = transfer::retry(control, endpoints.iter().map(|e| e.2), async |index| {
+            let (url, policy, _, route) = &endpoints[index];
             let endpoint = transfer::Endpoint {
-                url: &url,
-                policy,
+                url,
+                policy: *policy,
                 sample: Default::default(),
             };
-            for attempt in 0..attempts {
-                control.until_interrupted(std::future::ready(())).await?;
-                match object
-                    .fetch(&endpoint, &partial, control, &progress, &verifying)
-                    .await
-                {
-                    Ok(size) => {
-                        if let Some(route) = route {
-                            route.record(&endpoint.sample, true);
-                        }
-                        control.check_cancelled()?;
-                        let file = File::open(&partial)?;
-                        let consume = control.download_cache.is_none()
-                            || control
-                                .runtime_cache
-                                .as_ref()
-                                .is_some_and(|root| path.starts_with(root));
-                        publish_download(&partial, path, size, consume, control).await?;
-                        *published = Some(file);
-                        return Ok(size);
-                    }
-                    Err(e) if e.is::<transfer::Paused>() => return Err(e),
-                    Err(e) => {
-                        control.check_cancelled()?;
-                        let retry = transfer::retryable(&e);
-                        last = Some(e);
-                        if !retry || attempt + 1 == attempts {
-                            break;
-                        }
-                        transfer::retry_delay(control, attempt).await?;
-                    }
-                }
+            let result = object
+                .fetch(&endpoint, &partial, control, &progress, &verifying)
+                .await;
+            if let Some(route) = route
+                && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
+                && control.check_cancelled().is_ok()
+            {
+                route.record(&endpoint.sample, result.is_ok());
             }
-            if let Some(route) = route {
-                route.record(&endpoint.sample, false);
-            }
-        }
-        Err(last.context("没有可用的文件下载地址")?)
+            result
+        })
+        .await?;
+        control.check_cancelled()?;
+        let file = File::open(&partial)?;
+        let consume = control.download_cache.is_none()
+            || control
+                .runtime_cache
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root));
+        publish_download(&partial, path, size, consume, control).await?;
+        *published = Some(file);
+        Ok(size)
     }
 
     fn endpoints(

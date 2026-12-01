@@ -124,8 +124,20 @@ impl Requests {
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
         let mut range = None;
         let mut validator = false;
-        for line in BufReader::new(&socket).lines() {
-            let line = line?.to_ascii_lowercase();
+        // Dropping sibling range futures can close an accepted socket before
+        // the client finishes sending its headers. That is not a full GET.
+        let mut lines = BufReader::new(&socket).lines();
+        let Some(request) = lines.next().transpose()? else {
+            return Ok(());
+        };
+        if !request.starts_with("GET ") {
+            return Ok(());
+        }
+        loop {
+            let Some(line) = lines.next().transpose()? else {
+                return Ok(());
+            };
+            let line = line.to_ascii_lowercase();
             if line.is_empty() {
                 break;
             }
@@ -332,4 +344,23 @@ fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
             probe
         );
     }
+}
+
+#[test]
+fn incomplete_range_request_is_not_counted_as_a_full_get() -> Result<()> {
+    let fixture = Fixture::new(Behavior::Ignore);
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    for partial in [
+        "",
+        "GE",
+        "GET /archive HTTP/1.1\r\n",
+        "GET /archive HTTP/1.1\r\nRange: bytes=0-3\r\n",
+    ] {
+        let mut client = TcpStream::connect(listener.local_addr()?)?;
+        client.write_all(partial.as_bytes())?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        fixture.records.serve(listener.accept()?.0, &fixture.data)?;
+    }
+    assert!(fixture.records.ranges.lock().unwrap().is_empty());
+    Ok(())
 }

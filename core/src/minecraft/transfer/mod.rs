@@ -1,8 +1,10 @@
 //! Shared file-transfer runtime. Installation jobs retain their own publication and recovery state.
+mod backoff;
 mod http;
 mod segments;
 
-pub(super) use http::{Endpoint, JobHosts, Policy, Sample, retryable};
+pub(super) use backoff::retry;
+pub(super) use http::{Endpoint, JobHosts, Policy, Sample};
 
 use anyhow::{Result, ensure};
 use reqwest::{StatusCode, header};
@@ -402,14 +404,6 @@ fn interval(body: &http::Body) -> Option<(u64, u64, u64)> {
             .content_length()
             .is_none_or(|n| n == end - start + 1))
     .then_some((start, end, total))
-}
-
-pub(super) async fn retry_delay(control: &Control, attempt: usize) -> Result<()> {
-    control
-        .until_interrupted(tokio::time::sleep(Duration::from_millis(
-            250 * (attempt as u64 + 1),
-        )))
-        .await
 }
 
 pub(super) async fn lock(path: &Path, control: &Control) -> Result<fs::File> {
