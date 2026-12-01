@@ -579,10 +579,31 @@ pub fn mod_icon_url(project_id: &str) -> Option<String> {
     details.icon_url.filter(|url| files::modrinth_cdn(url))
 }
 
-pub fn icon_png(url: &str) -> Result<Vec<u8>> {
+fn fetch_icon(url: &str) -> Result<Vec<u8>> {
     ensure!(files::modrinth_cdn(url), "Modrinth 图标地址无效");
-    let bytes = files::fetch_bytes(&files::agent(), url, 8 * 1024 * 1024)?;
-    crate::images::thumbnail_png(&bytes, 128, 128).context("无法解码 Modrinth 图标")
+    files::fetch_bytes(&files::agent(), url, 8 * 1024 * 1024)
+}
+
+pub fn icon_png(url: &str) -> Result<Vec<u8>> {
+    crate::images::thumbnail_png(&fetch_icon(url)?, 128, 128).context("无法解码 Modrinth 图标")
+}
+
+/// Bounded source shared by the list and detail pane, retaining the project's
+/// centered square crop without baking in either pane's display density.
+pub fn icon_artwork(url: &str) -> Result<image::DynamicImage> {
+    let image = crate::images::decode(&fetch_icon(url)?).context("无法解码 Modrinth 图标")?;
+    let (width, height) = (image.width(), image.height());
+    let edge = width.min(height);
+    let square = if width == height {
+        image
+    } else {
+        image.crop_imm((width - edge) / 2, (height - edge) / 2, edge, edge)
+    };
+    Ok(if edge > crate::images::MAX_ICON_EDGE {
+        crate::images::icon_at_size(&square, crate::images::MAX_ICON_EDGE).into()
+    } else {
+        square
+    })
 }
 
 pub fn versions(

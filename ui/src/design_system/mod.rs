@@ -12,7 +12,8 @@ pub(crate) mod tokens;
 
 pub(crate) use brand::{bamboo_mark, scaled_bamboo_mark};
 pub(crate) use button::{
-    Button, ButtonState, ButtonVariant, ControlSize, icon, inline_icon, play_icon, scaled_icon,
+    Button, ButtonState, ButtonVariant, ControlSize, control_glyph, icon, inline_icon, play_icon,
+    scaled_icon,
 };
 #[cfg(not(target_os = "android"))]
 pub(crate) use controls::progress_fill;

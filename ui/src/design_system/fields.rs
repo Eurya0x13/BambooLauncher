@@ -1,5 +1,5 @@
 use gpui_kit::component::{
-    Icon, IndexPath, Sizable as _, Size, Theme,
+    IndexPath, Sizable as _, Size, Theme,
     input::{Input, InputState, Textarea, TextareaState},
     select::{Select, SelectItem as SearchableListItem, SelectState},
 };
@@ -15,7 +15,7 @@ use super::tokens::{
     BUTTON_LARGE, BUTTON_MEDIUM, ICON_SMALL, RADIUS_NONE, SPACE_S1, STROKE_FIELD, TEXT_BODY,
     TEXT_LABEL, TEXT_MONO, ui_length,
 };
-use super::{IconName, palette};
+use super::{IconName, control_glyph, palette};
 use crate::i18n::LanguageChanged;
 
 pub(crate) fn localized_placeholder(
@@ -139,7 +139,7 @@ pub(crate) fn search_field_on(
         .prefix(
             div()
                 .text_color(palette(cx).text_muted)
-                .child(Icon::new(IconName::Search).with_size(ICON_SMALL)),
+                .child(control_glyph(IconName::Search, ICON_SMALL).with_size(ICON_SMALL)),
         )
         .cleanable(true);
     div()

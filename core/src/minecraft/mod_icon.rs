@@ -8,7 +8,6 @@ use std::{
 use serde_json::Value;
 use zip::ZipArchive;
 
-const THUMBNAIL_SIZE: u32 = 64;
 const METADATA_LIMIT: u64 = 512 * 1024;
 const ICON_LIMIT: u64 = 4 * 1024 * 1024;
 type Jar = ZipArchive<BufReader<File>>;
@@ -23,29 +22,42 @@ fn entry(jar: &mut Jar, name: &str, limit: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
-fn artwork(jar: &mut Jar, path: &str) -> Option<Vec<u8>> {
+fn artwork(jar: &mut Jar, path: &str, edge: u32) -> Option<image::RgbaImage> {
     let bytes = entry(jar, path.trim_start_matches('/'), ICON_LIMIT)?;
-    crate::images::contained_thumbnail_png(&bytes, THUMBNAIL_SIZE)
+    Some(crate::images::icon_at_size(
+        &crate::images::decode(&bytes)?,
+        edge,
+    ))
 }
 
 fn json(jar: &mut Jar, name: &str) -> Option<Value> {
     serde_json::from_slice(&entry(jar, name, METADATA_LIMIT)?).ok()
 }
 
-fn json_icon_path(icon: &Value) -> Option<&str> {
+fn json_artwork(jar: &mut Jar, icon: &Value, edge: u32) -> Option<image::RgbaImage> {
     if let Some(path) = icon.as_str() {
-        return Some(path);
+        return artwork(jar, path, edge);
     }
     // Prefer the smallest image large enough for the thumbnail, else the largest available.
-    icon.as_object()?
+    let mut candidates: Vec<_> = icon
+        .as_object()?
         .iter()
         .filter_map(|(size, path)| Some((size.parse::<u32>().ok()?, path.as_str()?)))
-        .min_by_key(|(size, _)| (*size < THUMBNAIL_SIZE, size.abs_diff(THUMBNAIL_SIZE)))
-        .map(|(_, path)| path)
+        .collect();
+    candidates.sort_unstable_by_key(|(size, _)| (*size < edge, size.abs_diff(edge)));
+    candidates
+        .into_iter()
+        .find_map(|(_, path)| artwork(jar, path, edge))
 }
 
 /// Resolves the logo inside the archive. Nothing is extracted to the file system.
 pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
+    crate::images::png(thumbnail_at(path, 64)?.into())
+}
+
+/// Choose an archive asset for the actual painted size and decode just that image.
+pub fn thumbnail_at(path: &Path, edge: u32) -> Option<image::RgbaImage> {
+    let edge = edge.clamp(1, crate::images::MAX_ICON_EDGE);
     if !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
@@ -59,14 +71,13 @@ pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
         };
         if let Some(image) = metadata
             .pointer(field)
-            .and_then(json_icon_path)
-            .and_then(|path| artwork(&mut jar, path))
+            .and_then(|icon| json_artwork(&mut jar, icon, edge))
         {
             return Some(image);
         }
         if name == "fabric.mod.json"
             && let Some(id) = metadata["id"].as_str()
-            && let Some(image) = artwork(&mut jar, &format!("assets/{id}/icon.png"))
+            && let Some(image) = artwork(&mut jar, &format!("assets/{id}/icon.png"), edge)
         {
             return Some(image);
         }
@@ -85,7 +96,7 @@ pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
             && let Some(image) = mods
                 .iter()
                 .filter_map(|item| item.get("logoFile")?.as_str())
-                .find_map(|path| artwork(&mut jar, path))
+                .find_map(|path| artwork(&mut jar, path, edge))
         {
             return Some(image);
         }
@@ -96,7 +107,7 @@ pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
         .or_else(|| metadata["modList"].as_array())?
         .iter()
         .filter_map(|item| item["logoFile"].as_str())
-        .find_map(|path| artwork(&mut jar, path))
+        .find_map(|path| artwork(&mut jar, path, edge))
 }
 
 #[cfg(test)]

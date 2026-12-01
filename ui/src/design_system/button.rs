@@ -1,4 +1,8 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::base::{ElementExt as _, is_mobile};
@@ -156,16 +160,34 @@ enum SelectionStyle {
     Content,
 }
 
+/// Small controls use an optical weight of their own. Keep a stable SVG path so
+/// GPUI can reuse its rasterized mask across rows, colors and repaints.
+pub(crate) fn control_glyph(name: IconName, size: Pixels) -> Icon {
+    if size > gpui_kit::px(20.) {
+        return Icon::new(name);
+    }
+    thread_local! {
+        static PATHS: RefCell<HashMap<IconName, SharedString>> = RefCell::default();
+    }
+    let path = PATHS.with_borrow_mut(|paths| {
+        paths
+            .entry(name)
+            .or_insert_with(|| format!("bamboo-small/{}", name.path()).into())
+            .clone()
+    });
+    Icon::default().path(path)
+}
+
 pub(crate) fn icon(name: IconName) -> impl IntoElement {
     scaled_icon(name, 1.0)
 }
 
 pub(crate) fn scaled_icon(name: IconName, scale: f32) -> impl IntoElement {
-    Icon::new(name).size(ui_length(ICON_MEDIUM * scale))
+    control_glyph(name, ICON_MEDIUM * scale).size(ui_length(ICON_MEDIUM * scale))
 }
 
 pub(crate) fn inline_icon(name: IconName) -> impl IntoElement {
-    Icon::new(name).size(ui_length(ICON_INLINE))
+    control_glyph(name, ICON_INLINE).size(ui_length(ICON_INLINE))
 }
 
 pub(crate) fn play_icon() -> impl IntoElement {
@@ -289,8 +311,13 @@ impl Button {
         scale: f32,
     ) -> Self {
         let width = ICON_INLINE * scale;
-        Self::labeled_glyph(id, label, Icon::new(glyph).size(ui_length(width)), width)
-            .layout_scale(scale)
+        Self::labeled_glyph(
+            id,
+            label,
+            control_glyph(glyph, width).size(ui_length(width)),
+            width,
+        )
+        .layout_scale(scale)
     }
 
     pub(crate) fn labeled_glyph(
@@ -486,7 +513,7 @@ impl RenderOnce for Button {
             ButtonContent::Text => TEXT_LABEL
                 .centered_label(div().min_w_0().text_center(), self.label.clone(), scale)
                 .into_any_element(),
-            ButtonContent::Icon(name) if compact_topbar => Icon::new(name)
+            ButtonContent::Icon(name) if compact_topbar => control_glyph(name, ICON_SMALL * scale)
                 .with_size(ICON_SMALL * scale)
                 .into_any_element(),
             ButtonContent::Icon(name) => scaled_icon(name, scale).into_any_element(),

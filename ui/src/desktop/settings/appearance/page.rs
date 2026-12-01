@@ -1,4 +1,3 @@
-use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, IntoElement, ParentElement as _, Pixels,
@@ -6,8 +5,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, ControlSize, FormDialog, IconName, icon, menu_field,
-    palette, square_slider, text_field, toggle, tokens::*,
+    Button, ButtonState, ButtonVariant, ControlSize, FormDialog, IconName, control_glyph, icon,
+    menu_field, palette, square_slider, text_field, toggle, tokens::*,
 };
 use crate::desktop::widgets::{column, focus_text_on_desktop, mark, muted, row};
 
@@ -558,7 +557,10 @@ fn swatch(seed: u32, selected: bool, cx: &App) -> Div {
                 .items_center()
                 .justify_center()
                 .text_color(tick)
-                .children(selected.then(|| Icon::new(IconName::Check).size(ui_length(px(14.))))),
+                .children(
+                    selected
+                        .then(|| control_glyph(IconName::Check, px(14.)).size(ui_length(px(14.)))),
+                ),
         )
 }
 

@@ -1,12 +1,18 @@
 use std::{
     borrow::Cow,
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use futures_util::{
+    FutureExt as _,
+    future::{BoxFuture, Shared},
+};
 use gpui_kit::{
-    App, Asset, AssetSource, Corners, Div, Image, ImageFormat, ObjectFit, ParentElement as _,
-    Pixels, RenderImage, SharedString, Styled as _, Window, assets::AllAssets, canvas, fill,
+    App, Asset, AssetSource, Corners, Div, Global, Image, ImageFormat, ObjectFit,
+    ParentElement as _, Pixels, RenderImage, SharedString, Styled as _, Window, assets::AllAssets,
+    canvas, fill,
 };
 
 use crate::{
@@ -50,6 +56,17 @@ images![
 
 impl AssetSource for LauncherAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(original) = path.strip_prefix("bamboo-small/") {
+            let Some(svg) = AllAssets.load(original)? else {
+                return Ok(None);
+            };
+            // Only the root stroke changes. Filled paths and their geometry stay intact.
+            let xml = std::str::from_utf8(&svg)?;
+            return Ok(Some(Cow::Owned(
+                xml.replacen(r#"stroke-width="2""#, r#"stroke-width="2.5""#, 1)
+                    .into_bytes(),
+            )));
+        }
         if let Some((_, bytes)) = IMAGES.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
@@ -93,19 +110,79 @@ pub(super) fn decode_thumbnail(
     )))
 }
 
+fn render_icon(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+}
+
+struct ProjectIconSource {
+    artwork: Shared<BoxFuture<'static, Option<Arc<image::DynamicImage>>>>,
+    sizes: Vec<u32>,
+}
+
+#[derive(Default)]
+struct ProjectIcons(VecDeque<(SharedString, ProjectIconSource)>);
+
+// Retain enough sources for the visible rows and inspector, including installed
+// mods that have no archive artwork. Browsing many instances must stay bounded.
+const RETAINED_PROJECT_ICONS: usize = 64;
+const RETAINED_ICON_SIZES: usize = 4;
+
+impl Global for ProjectIcons {}
+
 pub(super) struct ModrinthIcon;
 
+impl ModrinthIcon {
+    pub(super) fn release(url: &str, cx: &mut App) {
+        let sources = &mut cx.default_global::<ProjectIcons>().0;
+        let Some(index) = sources.iter().position(|(key, _)| key.as_ref() == url) else {
+            return;
+        };
+        let (url, source) = sources.remove(index).unwrap();
+        for edge in source.sizes {
+            cx.remove_asset::<Self>(&(url.clone(), edge));
+        }
+    }
+}
+
 impl Asset for ModrinthIcon {
-    type Source = String;
+    type Source = (SharedString, u32);
     type Output = Option<Arc<RenderImage>>;
 
-    fn load(url: String, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        let renderer = cx.svg_renderer();
+    fn load(
+        (url, edge): Self::Source,
+        cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        // Concurrent requests for different physical sizes share one fetch and decode.
+        let sources = &mut cx.default_global::<ProjectIcons>().0;
+        let mut source = match sources.iter().position(|(key, _)| *key == url) {
+            Some(index) => sources.remove(index).unwrap().1,
+            None => {
+                let url = url.clone();
+                ProjectIconSource {
+                    artwork: async move { modrinth::icon_artwork(&url).ok().map(Arc::new) }
+                        .boxed()
+                        .shared(),
+                    sizes: Vec::new(),
+                }
+            }
+        };
+        let artwork = source.artwork.clone();
+        source.sizes.push(edge);
+        let old_size = (source.sizes.len() > RETAINED_ICON_SIZES).then(|| source.sizes.remove(0));
+        sources.push_back((url.clone(), source));
+        let oldest = (sources.len() > RETAINED_PROJECT_ICONS).then(|| sources[0].0.clone());
+        if let Some(old_size) = old_size {
+            cx.remove_asset::<Self>(&(url, old_size));
+        }
+        if let Some(oldest) = oldest {
+            Self::release(&oldest, cx);
+        }
         async move {
-            let bytes = modrinth::icon_png(&url).ok()?;
-            Image::from_bytes(ImageFormat::Png, bytes)
-                .to_image_data(renderer)
-                .ok()
+            let artwork = artwork.await?;
+            Some(render_icon(crate::images::icon_at_size(&artwork, edge)))
         }
     }
 }
@@ -117,31 +194,29 @@ pub(super) fn resource_mark(
     cx: &App,
 ) -> Div {
     let fallback = mark(bundled, IconName::Package, size, cx);
-    let Some(url) = url.filter(|url| !url.is_empty()).map(str::to_owned) else {
+    let Some(url) = url.filter(|url| !url.is_empty()).map(SharedString::from) else {
         return fallback;
     };
-    asset_mark(fallback, size, cx, move |window, cx| {
-        window.use_asset::<ModrinthIcon>(&url, cx).flatten()
+    asset_mark(fallback, size, cx, move |edge, window, cx| {
+        window.use_asset::<ModrinthIcon>(&(url, edge), cx).flatten()
     })
 }
 
-struct InstalledModIcon;
+#[derive(Clone, Hash)]
+struct InstalledModIcon {
+    path: PathBuf,
+    id: super::model::ItemId,
+    version: String,
+    edge: u32,
+}
 
 impl Asset for InstalledModIcon {
-    // A reimport or an in-place version update can reuse the previous JAR filename.
-    type Source = (PathBuf, super::model::ItemId, String);
+    type Source = Self;
     type Output = Option<Arc<RenderImage>>;
 
-    fn load(
-        (path, _, _): Self::Source,
-        cx: &mut App,
-    ) -> impl Future<Output = Self::Output> + Send + 'static {
-        let renderer = cx.svg_renderer();
+    fn load(source: Self, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         async move {
-            let bytes = crate::minecraft::mod_icon::thumbnail(&path)?;
-            Image::from_bytes(ImageFormat::Png, bytes)
-                .to_image_data(renderer)
-                .ok()
+            crate::minecraft::mod_icon::thumbnail_at(&source.path, source.edge).map(render_icon)
         }
     }
 }
@@ -150,10 +225,10 @@ struct ModProjectIconUrl;
 
 impl Asset for ModProjectIconUrl {
     type Source = String;
-    type Output = Option<String>;
+    type Output = Option<SharedString>;
 
     fn load(id: String, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        async move { modrinth::mod_icon_url(&id) }
+        async move { modrinth::mod_icon_url(&id).map(Into::into) }
     }
 }
 
@@ -177,17 +252,24 @@ pub(super) fn installed_mod_mark(
         });
     let bundled = project_icon(project_id);
     let fallback = mark(bundled, IconName::Package, size, cx);
-    let Some(source) = source else {
+    let Some((path, id, version)) = source else {
         return fallback;
     };
     let project_id = project_id.to_owned();
-    asset_mark(fallback, size, cx, move |window, cx| match window
-        .use_asset::<InstalledModIcon>(&source, cx)?
-    {
+    asset_mark(fallback, size, cx, move |edge, window, cx| match window
+        .use_asset::<InstalledModIcon>(
+            &InstalledModIcon {
+                path,
+                id,
+                version,
+                edge,
+            },
+            cx,
+        )? {
         Some(image) => Some(image),
         None if bundled.is_none() && !project_id.contains(':') => {
             let url = window.use_asset::<ModProjectIconUrl>(&project_id, cx)??;
-            window.use_asset::<ModrinthIcon>(&url, cx).flatten()
+            window.use_asset::<ModrinthIcon>(&(url, edge), cx).flatten()
         }
         None => None,
     })
@@ -197,7 +279,7 @@ fn asset_mark(
     fallback: Div,
     size: Pixels,
     cx: &App,
-    resolve: impl FnOnce(&mut Window, &mut App) -> Option<Arc<RenderImage>> + 'static,
+    resolve: impl FnOnce(u32, &mut Window, &mut App) -> Option<Arc<RenderImage>> + 'static,
 ) -> Div {
     let background = palette(cx).surface_hover;
     fallback.relative().child(
@@ -207,7 +289,13 @@ fn asset_mark(
                 if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
                     return None;
                 }
-                resolve(window, cx)
+                let edge =
+                    f32::from(bounds.size.width.max(bounds.size.height)) * window.scale_factor();
+                resolve(
+                    (edge.round() as u32).clamp(1, crate::images::MAX_ICON_EDGE),
+                    window,
+                    cx,
+                )
             },
             move |bounds, image, window, _| {
                 if let Some(image) = image {

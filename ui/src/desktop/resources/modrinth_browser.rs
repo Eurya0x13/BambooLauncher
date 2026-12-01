@@ -179,7 +179,7 @@ impl ModrinthBrowser {
     fn release_icons(&self, cx: &mut App) {
         if let Some(page) = self.page() {
             for url in page.hits.iter().filter_map(|hit| hit.icon_url.as_ref()) {
-                cx.remove_asset::<ModrinthIcon>(url);
+                ModrinthIcon::release(url, cx);
             }
         }
     }

@@ -17,7 +17,7 @@ use gpui_kit::{
     UniformListScrollHandle, Window, canvas, div, fill, point, relative, size, transparent_black,
 };
 
-use super::{motion::selection_amount, palette, tokens::*};
+use super::{control_glyph, motion::selection_amount, palette, tokens::*};
 
 pub(crate) fn tabs(
     id: &'static str,
@@ -219,7 +219,7 @@ pub(crate) fn choice_mark(selected: bool, cx: &App) -> Div {
         .when(selected, |mark| {
             mark.bg(colors.accent)
                 .text_color(colors.on_accent)
-                .child(Icon::new(IconName::Check).with_size(SPACE_S3))
+                .child(control_glyph(IconName::Check, SPACE_S3).with_size(SPACE_S3))
         })
 }
 

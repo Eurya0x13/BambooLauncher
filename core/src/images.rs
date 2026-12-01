@@ -1,8 +1,8 @@
 use std::io::Cursor;
 
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage, imageops::FilterType};
 
-fn decode(bytes: &[u8]) -> Option<DynamicImage> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -21,7 +21,7 @@ fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     reader.decode().ok()
 }
 
-fn png(thumbnail: DynamicImage) -> Option<Vec<u8>> {
+pub(crate) fn png(thumbnail: DynamicImage) -> Option<Vec<u8>> {
     let mut png = Cursor::new(Vec::new());
     thumbnail.write_to(&mut png, ImageFormat::Png).ok()?;
     Some(png.into_inner())
@@ -31,6 +31,28 @@ pub fn thumbnail_png(bytes: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     png(decode(bytes)?.resize_to_fill(width, height, FilterType::Lanczos3))
 }
 
-pub(crate) fn contained_thumbnail_png(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
-    png(decode(bytes)?.thumbnail(size, size))
+/// Upper bound for in-memory launcher icon variants, in physical pixels.
+pub const MAX_ICON_EDGE: u32 = 256;
+
+/// Fit the artwork in a square without cropping. Use a cheap area reduction
+/// before filtering very large sources so a tiny row does not need a wide kernel.
+pub fn icon_at_size(image: &DynamicImage, edge: u32) -> RgbaImage {
+    let edge = edge.clamp(1, MAX_ICON_EDGE);
+    let longest = image.width().max(image.height());
+    if longest == edge {
+        return image.to_rgba8();
+    }
+    let filter = if longest <= 32 && edge.is_multiple_of(longest) {
+        FilterType::Nearest
+    } else {
+        FilterType::CatmullRom
+    };
+    if longest > edge * 4 {
+        image
+            .thumbnail(edge * 2, edge * 2)
+            .resize(edge, edge, filter)
+            .into_rgba8()
+    } else {
+        image.resize(edge, edge, filter).into_rgba8()
+    }
 }

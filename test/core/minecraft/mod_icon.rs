@@ -87,3 +87,24 @@ fn handles_multiple_resolutions_and_absent_or_broken_icons() {
     }
     assert!(thumbnail(jar(&[("unrelated.png", &red)]).path()).is_none());
 }
+
+#[test]
+fn picks_artwork_for_the_physical_edge_at_fractional_scale() {
+    let metadata = br#"{"icon":{"32":"list.png","40":"missing.png","48":"detail.png"}}"#;
+    let small = image([37, 24, 22, 255]);
+    let large = image([19, 83, 45, 255]);
+    let files = jar(&[
+        ("fabric.mod.json", metadata),
+        ("list.png", &small),
+        ("detail.png", &large),
+    ]);
+    for (edge, height, expected) in [
+        (32, 16, [37, 24, 22, 255]),
+        (40, 20, [19, 83, 45, 255]),
+        (96, 48, [19, 83, 45, 255]),
+    ] {
+        let pixels = thumbnail_at(files.path(), edge).unwrap();
+        assert_eq!(pixels.dimensions(), (edge, height));
+        assert_eq!(pixels.get_pixel(0, 0).0, expected);
+    }
+}
