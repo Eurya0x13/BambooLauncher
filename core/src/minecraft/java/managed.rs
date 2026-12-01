@@ -585,11 +585,17 @@ impl Release {
         control.stage(Stage::JavaFiles, Some(self.filename.clone()));
         let previous = control.snapshot();
         let announced = std::cell::Cell::new(None);
-        control.totals(
-            previous.files + 1,
-            self.size.map_or(0, |size| previous.bytes + size),
-        );
-        control.begin(0, &self.filename);
+        let in_plan = super::super::download::runtime_size(control, self.size);
+        let worker = if in_plan {
+            super::super::RUNTIME_WORKER
+        } else {
+            control.totals(
+                previous.files + 1,
+                self.size.map_or(0, |size| previous.bytes + size),
+            );
+            0
+        };
+        control.begin_in(worker, &self.filename, in_plan.then_some(Stage::JavaCheck));
         let digest = match &self.checksum {
             Checksum::Sha256(s) => transfer::Expected::Sha256(s),
             Checksum::Sha1(s) => transfer::Expected::Sha1(s, None),
@@ -598,33 +604,52 @@ impl Release {
             size: self.size,
             limit: ARCHIVE_LIMIT,
             digest,
-            sync_on_complete: true,
+            split: true,
         };
+        let trace = transfer::trace::begin(Stage::JavaFiles, self.size);
         let path = partial.as_deref().unwrap_or(path);
         let progress = |bytes, size: Option<u64>| {
             if announced.replace(size) != size {
-                control.totals(
-                    previous.files + 1,
-                    size.map_or(0, |size| previous.bytes + size),
-                );
+                if in_plan {
+                    super::super::download::runtime_size(control, size);
+                } else {
+                    control.totals(
+                        previous.files + 1,
+                        size.map_or(0, |size| previous.bytes + size),
+                    );
+                }
             }
-            control.received(0, bytes);
+            control.received(worker, bytes);
         };
         let package = transfer::run(async {
             tokio::fs::create_dir_all(path.parent().context("下载目录无效")?).await?;
             let endpoint = transfer::Endpoint {
                 url: &self.url,
                 policy: transfer::Policy::Java,
-                sample: Default::default(),
+                sample: transfer::Sample {
+                    file: trace,
+                    ..Default::default()
+                },
             };
             loop {
                 control.ready().await?;
                 let attempt = async {
-                    let _lock = transfer::lock(path, control).await?;
-                    transfer::retry(control, [3].into_iter(), None, |_| {
-                        object.fetch(&endpoint, path, control, &progress, &|| {})
-                    })
-                    .await
+                    let _lock = transfer::lock(path, control, None).await?;
+                    let mut admission = transfer::FileAdmission::acquire(
+                        control,
+                        Stage::JavaFiles,
+                        self.size,
+                        None,
+                    )
+                    .await?;
+                    let verified =
+                        transfer::retry(control, [3].into_iter(), Some(&mut admission), |_| {
+                            object.fetch_verified(&endpoint, path, control, &progress, &|| {})
+                        })
+                        .await?;
+                    let size = verified.bytes;
+                    verified.sync(path, control, trace).await?;
+                    Ok::<_, anyhow::Error>(size)
                 }
                 .await;
                 match attempt {
@@ -633,7 +658,9 @@ impl Release {
                 }
             }
         });
-        control.end(0, package.as_ref().ok().copied());
+        // Completion of the runtime stage also includes extraction and validation.
+        control.end(worker, package.as_ref().ok().copied());
+        transfer::trace::end(trace, package.as_ref().ok().copied());
         package.context("下载并校验 JRE")?;
         Ok(File::open(path)?)
     }

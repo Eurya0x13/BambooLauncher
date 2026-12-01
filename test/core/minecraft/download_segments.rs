@@ -6,7 +6,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     thread,
@@ -21,6 +21,7 @@ enum Behavior {
     Ignore,
     Malformed,
     Interrupt,
+    Stall,
     Changed,
     SlowHeaders,
 }
@@ -41,11 +42,10 @@ struct Fixture {
 }
 impl Fixture {
     fn new(behavior: Behavior) -> Self {
-        let data = Arc::new(
-            (0..LENGTH)
-                .map(|i| (i / 65537 + i % 31) as u8)
-                .collect::<Vec<_>>(),
-        );
+        static DATA: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+        let data = DATA
+            .get_or_init(|| Arc::new((0..LENGTH).map(|i| (i / 65537 + i % 31) as u8).collect()))
+            .clone();
         let records = Arc::new(Requests {
             behavior,
             ranges: Mutex::default(),
@@ -93,7 +93,7 @@ impl Fixture {
             size: Some(LENGTH as u64),
             limit: LENGTH as u64,
             digest: Expected::Sha1(&digest, None),
-            sync_on_complete: true,
+            split: true,
         };
         let endpoint = Endpoint {
             url: &self.url,
@@ -179,10 +179,16 @@ impl Requests {
                 )?;
                 socket.flush()?;
                 thread::sleep(Duration::from_millis(20));
-                if start == PROBE + BLOCK * 2
-                    && matches!(self.behavior, Behavior::Interrupt)
+                if start == PROBE
+                    && matches!(self.behavior, Behavior::Interrupt | Behavior::Stall)
                     && !self.interrupted.swap(true, SeqCst)
                 {
+                    let delay = if matches!(self.behavior, Behavior::Stall) {
+                        2400
+                    } else {
+                        300
+                    };
+                    thread::sleep(Duration::from_millis(delay));
                     return socket.write_all(&data[start as usize..start as usize + 64]);
                 }
                 return socket.write_all(&data[start as usize..=end as usize]);
@@ -206,42 +212,53 @@ fn ordered_parallel_ranges_are_bounded_verified_and_not_repeated_on_cache_hit() 
     let path = temp.path().join("archive.part");
     assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
     assert_eq!(fs::read(&path)?, *fixture.data);
-    let expected: Vec<_> = std::iter::once(Some((0, PROBE - 1)))
-        .chain(
-            (PROBE..LENGTH as u64)
-                .step_by(BLOCK as usize)
-                .map(|s| Some((s, (s + BLOCK).min(LENGTH as u64) - 1))),
-        )
-        .collect();
     assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
     let mut ranges = fixture.records.ranges.lock().unwrap().clone();
     ranges.sort();
-    assert_eq!(ranges, expected);
+    assert_eq!(ranges[0], Some((0, PROBE - 1)));
+    let mut next = 0;
+    for requested in ranges {
+        let (start, end) = requested.expect("segmented range");
+        assert_eq!(start, next);
+        assert!(end + 1 - start <= MAX_BLOCK);
+        next = end + 1;
+    }
+    assert_eq!(next, LENGTH as u64);
     assert!((2..=LANES).contains(&fixture.records.peak.load(SeqCst)));
     Ok(())
 }
 
 #[test]
-fn interrupted_parallel_download_resumes_from_contiguous_prefix() -> Result<()> {
+fn interrupted_parallel_download_reuses_completed_noncontiguous_ranges() -> Result<()> {
     let fixture = Fixture::new(Behavior::Interrupt);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
     assert!(fixture.fetch(&path).is_err());
-    assert_eq!(fs::metadata(&path)?.len(), PROBE + BLOCK * 2);
-    assert_eq!(
-        fs::read(&path)?,
-        fixture.data[..(PROBE + BLOCK * 2) as usize]
-    );
+    let digest = format!("{:x}", Sha1::digest(fixture.data.as_slice()));
+    let verified = run(range_state::State::load(
+        &path,
+        Expected::Sha1(&digest, None),
+        &fixture.url,
+        Some(LENGTH as u64),
+        LENGTH as u64,
+    ))?
+    .expect("durable range journal");
+    assert!(verified.received() > PROBE);
+    let holes = verified.holes();
+    assert_eq!(holes[0].start, PROBE);
     let before = fixture.records.ranges.lock().unwrap().len();
     assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
     assert_eq!(fs::read(&path)?, *fixture.data);
+    assert!(!range_state::sidecar(&path).exists());
     let requests = fixture.records.ranges.lock().unwrap();
-    assert!(
-        requests[before..]
-            .iter()
-            .all(|r| r.is_some_and(|(s, _)| s >= PROBE + BLOCK * 2)),
-        "before={before} requests={requests:?}"
-    );
+    for &(start, end) in requests[before..].iter().map(|r| r.as_ref().unwrap()) {
+        assert!(
+            holes
+                .iter()
+                .any(|hole| start >= hole.start && end < hole.end),
+            "resumed range overlaps saved data: {start}-{end}, {holes:?}"
+        );
+    }
     Ok(())
 }
 
@@ -256,8 +273,11 @@ fn unsupported_or_changed_ranges_fall_back_to_one_verified_stream() -> Result<()
         let requests = fixture.records.ranges.lock().unwrap();
         if matches!(behavior, Behavior::Ignore) {
             assert_eq!(requests.len(), 1);
-        } else {
+        } else if matches!(behavior, Behavior::Malformed) {
             assert_eq!(requests.iter().filter(|r| r.is_none()).count(), 1);
+        } else {
+            // The 200 caused by a stale If-Range already carries the complete file.
+            assert!(requests.iter().all(Option::is_some));
         }
     }
     Ok(())
@@ -362,5 +382,115 @@ fn incomplete_range_request_is_not_counted_as_a_full_get() -> Result<()> {
         fixture.records.serve(listener.accept()?.0, &fixture.data)?;
     }
     assert!(fixture.records.ranges.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn timestamp_validator_requires_a_clear_margin_and_no_entity_tag() {
+    let mut headers = header::HeaderMap::new();
+    headers.insert(
+        header::LAST_MODIFIED,
+        header::HeaderValue::from_static("Tue, 01 Dec 2026 00:00:00 GMT"),
+    );
+    headers.insert(
+        header::DATE,
+        header::HeaderValue::from_static("Tue, 01 Dec 2026 00:00:04 GMT"),
+    );
+    assert!(validator(&headers).is_none());
+    headers.insert(
+        header::DATE,
+        header::HeaderValue::from_static("Tue, 01 Dec 2026 00:02:00 GMT"),
+    );
+    assert_eq!(validator(&headers), headers.get(header::LAST_MODIFIED));
+    headers.insert(header::ETAG, header::HeaderValue::from_static("W/\"weak\""));
+    assert!(validator(&headers).is_none());
+    headers.insert(header::ETAG, header::HeaderValue::from_static("\"strong\""));
+    assert_eq!(validator(&headers), headers.get(header::ETAG));
+}
+
+#[test]
+#[ignore = "helper process for archive restart test"]
+fn archive_crash_worker() -> Result<()> {
+    let url = std::env::var("BAMBOO_TEST_ARCHIVE_URL")?;
+    let path = std::path::PathBuf::from(std::env::var("BAMBOO_TEST_ARCHIVE_PATH")?);
+    let digest = std::env::var("BAMBOO_TEST_ARCHIVE_DIGEST")?;
+    let object = Object {
+        size: Some(LENGTH as u64),
+        limit: LENGTH as u64,
+        digest: Expected::Sha1(&digest, None),
+        split: true,
+    };
+    let endpoint = Endpoint {
+        url: &url,
+        policy: Policy::Verified,
+        sample: Default::default(),
+    };
+    run(object.fetch(&endpoint, &path, &Control::default(), &|_, _| {}, &|| {}))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn process_exit_reuses_only_ranges_that_reached_disk() -> Result<()> {
+    use std::process::{Command, Stdio};
+
+    let fixture = Fixture::new(Behavior::Stall);
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("archive.part");
+    let digest = format!("{:x}", Sha1::digest(fixture.data.as_slice()));
+    let mut child = Command::new(std::env::current_exe()?)
+        .args([
+            "minecraft::transfer::segments::tests::archive_crash_worker",
+            "--exact",
+            "--ignored",
+        ])
+        .env("BAMBOO_TEST_ARCHIVE_URL", &fixture.url)
+        .env("BAMBOO_TEST_ARCHIVE_PATH", &path)
+        .env("BAMBOO_TEST_ARCHIVE_DIGEST", &digest)
+        .stdout(Stdio::null())
+        .spawn()?;
+    let stop_at = Instant::now() + Duration::from_secs(4);
+    let mut reached = false;
+    while Instant::now() < stop_at && child.try_wait()?.is_none() {
+        if run(range_state::State::load(
+            &path,
+            Expected::Sha1(&digest, None),
+            &fixture.url,
+            Some(LENGTH as u64),
+            LENGTH as u64,
+        ))?
+        .is_some_and(|state| state.received() > PROBE && state.holes()[0].start == PROBE)
+        {
+            reached = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+    }
+    assert!(!child.wait()?.success());
+    assert!(reached, "worker never committed a noncontiguous range");
+    let saved = run(range_state::State::load(
+        &path,
+        Expected::Sha1(&digest, None),
+        &fixture.url,
+        Some(LENGTH as u64),
+        LENGTH as u64,
+    ))?
+    .expect("checkpoint survived termination");
+    let before = fixture.records.ranges.lock().unwrap().len();
+    fixture.fetch(&path)?;
+    assert_eq!(fs::read(&path)?, *fixture.data);
+    assert!(!range_state::sidecar(&path).exists());
+    let holes = saved.holes();
+    for request in &fixture.records.ranges.lock().unwrap()[before..] {
+        let (start, end) = request.expect("resume uses Range");
+        assert!(
+            holes
+                .iter()
+                .any(|hole| start >= hole.start && end < hole.end)
+        );
+    }
     Ok(())
 }

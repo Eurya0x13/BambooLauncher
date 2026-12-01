@@ -12,7 +12,7 @@ use zip::ZipArchive;
 
 use super::modrinth::ModRecord;
 use super::{
-    Control, InstalledVersion, LoaderSelection, Stage, Version, fetch_batch,
+    Control, InstalledVersion, LoaderSelection, Stage, Version,
     files::{self, FileSpec},
     settings::GameLocation,
 };
@@ -146,7 +146,7 @@ pub(super) fn stage_game(
     loader: Option<&LoaderSelection>,
     client_files: &[FileSpec],
     #[cfg(not(target_os = "android"))] java: &super::settings::JavaChoice,
-    agent: &ureq::Agent,
+    _agent: &ureq::Agent,
     control: &Control,
 ) -> Result<(Version, InstalledVersion, PathBuf)> {
     control.pack_runtime(game, loader);
@@ -154,18 +154,16 @@ pub(super) fn stage_game(
         .into_iter()
         .find(|version| version.id == game)
         .with_context(|| format!("Mojang 版本目录中没有 Minecraft {game}"))?;
+    let game_dir = directory.join("game");
+    fs::create_dir(&game_dir)?;
     let runtime = super::install(
         &version,
         loader,
         &root.join("minecraft"),
-        client_files,
+        Some((&game_dir, client_files)),
         #[cfg(not(target_os = "android"))]
         java,
         control,
     )?;
-    let game_dir = directory.join("game");
-    fs::create_dir(&game_dir)?;
-    control.stage(Stage::PackFiles, None);
-    fetch_batch(agent, &game_dir, control, client_files)?;
     Ok((version, runtime, game_dir))
 }

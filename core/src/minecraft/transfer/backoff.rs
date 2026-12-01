@@ -166,13 +166,12 @@ struct Source {
     attempts: usize,
     remaining: usize,
     ready_at: Instant,
-    server_wait: bool,
 }
 
-pub(in crate::minecraft) async fn retry<T>(
-    control: &Control,
+pub(in crate::minecraft) async fn retry<'a, T>(
+    control: &'a Control,
     mut limits: impl ExactSizeIterator<Item = usize>,
-    mut admission: Option<&mut FileAdmission<'_>>,
+    mut admission: Option<&mut FileAdmission<'a>>,
     mut fetch: impl AsyncFnMut(usize) -> Result<T>,
 ) -> Result<T> {
     anyhow::ensure!(limits.len() > 0, "没有可用的文件下载地址");
@@ -194,7 +193,6 @@ pub(in crate::minecraft) async fn retry<T>(
                 attempts,
                 remaining: attempts,
                 ready_at: now,
-                server_wait: false,
             }));
         }
         let source = &mut sources[index];
@@ -206,7 +204,6 @@ pub(in crate::minecraft) async fn retry<T>(
             source.remaining = 0;
         }
         let mut delay = deferred.map_or(Duration::ZERO, |d| d.cooldown.remaining(now));
-        source.server_wait = !delay.is_zero();
         if delay.is_zero() {
             delay = Duration::from_millis(250 * (source.attempts - source.remaining) as u64);
         }
@@ -230,8 +227,9 @@ pub(in crate::minecraft) async fn retry<T>(
             return Err(error);
         }
         if !delay.is_zero() {
+            super::trace::retry(delay, index);
             // The fetch future (including range windows and HTTP permits) is gone.
-            if let Some(admission) = admission.as_deref_mut().filter(|_| source.server_wait) {
+            if let Some(admission) = admission.as_deref_mut() {
                 admission.wait(delay, control).await?;
             } else {
                 control.until_interrupted(tokio::time::sleep(delay)).await?;

@@ -261,11 +261,10 @@ fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Re
     let second = root.path().join("second");
     let a = Control::default();
     let b = Control::default();
-    let slots = tokio::sync::Semaphore::new(2);
     transfer::run(async {
         futures_util::try_join!(
-            spec.fetch_checked_slot(&first, &a, 0, &slots),
-            spec.fetch_checked_slot(&second, &b, 0, &slots)
+            spec.fetch_ready(&first, &a, 0, None, None),
+            spec.fetch_ready(&second, &b, 0, None, None)
         )?;
         Ok(())
     })?;

@@ -3,6 +3,7 @@ pub(crate) mod artifact_download;
 pub mod curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod dedup;
+mod download;
 mod files;
 pub mod game_directory;
 pub mod java;
@@ -45,6 +46,7 @@ const VERSION_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_m
 const WORKERS: usize = 12;
 // Keep a bounded lookahead when running files yield their execution permits.
 const TRACKED_DOWNLOADS: usize = 2 * WORKERS;
+const RUNTIME_WORKER: usize = usize::MAX;
 
 #[cfg(target_os = "android")]
 pub fn data_dir() -> Result<PathBuf> {
@@ -299,17 +301,40 @@ impl Progress {
 struct ActiveFile {
     label: String,
     bytes: u64,
+    stage: Option<Stage>,
 }
 
 #[derive(Default)]
 struct ProgressState {
     completed: Progress,
-    active: [Option<ActiveFile>; TRACKED_DOWNLOADS],
+    active: BTreeMap<usize, ActiveFile>,
+    pending: BTreeMap<Stage, usize>,
+    inventory: Option<download::Inventory>,
+}
+
+impl ProgressState {
+    fn complete_phase(&mut self, stage: Option<Stage>, files: usize) -> bool {
+        if let Some(stage) = stage
+            && let Some(left) = self.pending.get_mut(&stage)
+        {
+            *left -= files;
+            if *left == 0 {
+                self.pending.remove(&stage);
+                if self.pending.is_empty() {
+                    self.completed.stage = stage;
+                    self.completed.file = None;
+                }
+                return true;
+            }
+        }
+        false
+    }
 }
 
 #[derive(Default)]
 struct Control {
     http_hosts: transfer::JobHosts,
+    admission: transfer::Admission,
     mirror: Option<mirror::Mirror>,
     download_cache: Option<PathBuf>,
     runtime_cache: Option<PathBuf>,
@@ -348,32 +373,75 @@ impl Control {
     }
 
     fn begin(&self, worker: usize, label: &str) {
-        self.progress.lock().unwrap().active[worker] = Some(ActiveFile {
-            label: label.to_owned(),
-            bytes: 0,
-        });
+        self.begin_in(worker, label, None);
+    }
+
+    fn begin_in(&self, worker: usize, label: &str, stage: Option<Stage>) {
+        self.progress.lock().unwrap().active.insert(
+            worker,
+            ActiveFile {
+                label: label.to_owned(),
+                bytes: 0,
+                stage,
+            },
+        );
     }
 
     fn received(&self, worker: usize, bytes: u64) {
-        if let Some(file) = &mut self.progress.lock().unwrap().active[worker] {
+        if let Some(file) = self.progress.lock().unwrap().active.get_mut(&worker) {
             file.bytes = bytes;
         }
     }
 
     fn end(&self, worker: usize, verified: Option<u64>) {
         let mut progress = self.progress.lock().unwrap();
-        progress.active[worker] = None;
+        let stage = progress.active.remove(&worker).and_then(|file| file.stage);
         if let Some(bytes) = verified {
             progress.completed.files += 1;
             progress.completed.bytes += bytes;
+            if worker != RUNTIME_WORKER && progress.complete_phase(stage, 1) {
+                drop(progress);
+                self.wake();
+            }
+        }
+    }
+
+    fn wake(&self) {
+        self.changed
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    fn phase_finished(&self, stage: Stage) {
+        self.progress.lock().unwrap().complete_phase(Some(stage), 1);
+        self.wake();
+    }
+
+    async fn wait_downloads(&self, stages: &[Stage]) -> Result<()> {
+        let mut changes = self.changed.subscribe();
+        loop {
+            self.ready().await?;
+            if stages
+                .iter()
+                .all(|stage| !self.progress.lock().unwrap().pending.contains_key(stage))
+            {
+                return Ok(());
+            }
+            changes.changed().await?;
         }
     }
 
     fn snapshot(&self) -> Progress {
         let state = self.progress.lock().unwrap();
         let mut snapshot = state.completed.clone();
-        let mut active = state.active.iter().flatten().peekable();
-        if let Some(file) = active.peek() {
+        let active = state.active.values();
+        if let Some((&stage, _)) = state.pending.first_key_value() {
+            snapshot.stage = stage;
+            snapshot.file = active
+                .clone()
+                .find(|file| file.stage == Some(stage))
+                .map(|file| file.label.clone())
+                .or_else(|| state.completed.file.clone());
+        } else if let Some(file) = active.clone().next() {
             snapshot.file = Some(file.label.clone());
         }
         snapshot.bytes += active.map(|file| file.bytes).sum::<u64>();
@@ -421,8 +489,7 @@ impl Control {
 
     fn set_paused(&self, paused: bool) {
         *self.paused.lock().unwrap() = paused;
-        self.changed
-            .send_modify(|generation| *generation = generation.wrapping_add(1));
+        self.wake();
         self.resume.notify_all();
     }
 
@@ -505,7 +572,7 @@ impl Job {
                 &version,
                 loader.as_ref(),
                 &root.join("minecraft"),
-                &[],
+                None,
                 #[cfg(not(target_os = "android"))]
                 &selected_java,
                 control,
@@ -721,156 +788,190 @@ fn install(
     version: &Version,
     loader: Option<&LoaderSelection>,
     root: &Path,
-    additional_files: &[FileSpec],
+    pack_files: Option<(&Path, &[FileSpec])>,
     #[cfg(not(target_os = "android"))] selected_java: &settings::JavaChoice,
     control: &Control,
 ) -> Result<InstalledVersion> {
     let platform = Platform::current()?;
     let agent = files::agent();
-    let profile = read_profile(version, &agent, root, control)?;
+    let mut profile = read_profile(version, &agent, root, control)?;
     let version_id = version.id.as_str();
     let version_dir = Path::new("versions").join(version_id);
     let required_java = java_requirement(&profile);
-
-    let loader_plan = loader
-        .map(|selection| {
-            control.stage(
-                Stage::Metadata,
-                Some(format!("{} {}", selection.loader.label(), selection.build)),
-            );
-            loaders::prepare(&agent, root, version_id, selection, &platform, control).with_context(
-                || {
-                    format!(
-                        "准备 {} {} 的安装配置",
-                        selection.loader.label(),
-                        selection.build
-                    )
-                },
-            )
-        })
-        .transpose()?;
-    #[cfg(target_os = "android")]
-    let compatibility_libraries = launch::check_android_profile(
-        &profile,
-        loader_plan
-            .as_ref()
-            .zip(loader)
-            .map(|(plan, loader)| (plan.profile.as_slice(), loader.loader)),
-    )?;
-
     let index_id = safe_name(&profile.asset_index.id)?;
     let index = FileSpec::artifact(
         Path::new("assets")
             .join("indexes")
             .join(format!("{index_id}.json")),
         format!("资源索引 {index_id}.json"),
-        profile.asset_index.artifact,
+        profile.asset_index.artifact.clone(),
     );
-    control.stage(Stage::Metadata, Some(index.label.clone()));
-    index.fetch(&agent, root, control, None)?;
-    let assets: AssetIndex =
-        serde_json::from_reader(BufReader::new(File::open(root.join(&index.path))?))
-            .context("解析 Minecraft 资源索引")?;
-
     let client = FileSpec::artifact(
         version_dir.join(format!("{version_id}.jar")),
         format!("{version_id}.jar"),
-        profile.downloads.client,
+        profile.downloads.client.clone(),
     );
-    let libraries = libraries(profile.libraries, profile.logging, &platform)?;
-    #[cfg(target_os = "android")]
-    let libraries: Vec<_> = libraries
-        .into_iter()
-        .chain(compatibility_libraries)
-        .collect();
-    let assets = asset_files(assets)?;
-    let mappings = loader_plan
-        .as_ref()
-        .map(|plan| plan.mappings(version_id, profile.downloads.client_mappings.as_ref()))
-        .transpose()?
-        .flatten();
-    #[cfg(not(target_os = "android"))]
-    let runtime = java::resolve_runtime(
-        &root.with_file_name("runtimes"),
-        selected_java,
-        required_java.unwrap_or(8),
-        control,
-    )
-    .context(tr!("准备游戏所需 Java"))?;
-    #[cfg(not(target_os = "android"))]
-    if required_java.unwrap_or(8) == 8
-        && loader
-            .is_some_and(|loader| matches!(loader.loader, Loader::LiteLoader | Loader::OptiFine))
-    {
-        ensure!(runtime.major == 8, tr!("此独立加载器需要使用 Java 8"));
-    }
-    let loader_files = loader_plan
-        .as_ref()
-        .map_or(&[][..], |plan| plan.files.as_slice());
-    let downloaded = control.snapshot();
-    let (file_count, byte_count, known) = [&client]
-        .into_iter()
-        .chain(libraries.iter())
-        .chain(assets.iter())
-        .chain(loader_files)
-        .chain(mappings.iter())
-        .chain(additional_files)
-        .try_fold(
-            (downloaded.files, downloaded.bytes, true),
-            |(count, sum, known), file| {
-                let bytes = sum
-                    .checked_add(file.size.unwrap_or(0))
-                    .context("下载文件总量过大")?;
-                Ok::<_, anyhow::Error>((count + 1, bytes, known && file.size.is_some()))
-            },
-        )?;
-    control.totals(file_count, if known { byte_count } else { 0 });
-
-    control.stage(Stage::Client, Some(client.label.clone()));
-    client.fetch(&agent, root, control, Some(0))?;
-    control.stage(Stage::Libraries, None);
-    fetch_batch(&agent, root, control, &libraries)?;
-    control.stage(Stage::Assets, None);
-    fetch_batch(&agent, root, control, &assets)?;
-
-    let launch_version = if let Some(mut plan) = loader_plan {
-        control.stage(Stage::Loader, None);
-        fetch_batch(&agent, root, control, &plan.files)?;
-        if let Some(file) = &mappings {
-            file.fetch(&agent, root, control, Some(0))?;
-        }
-        let generated = if let Some(script) = &plan.script {
-            #[cfg(not(target_os = "android"))]
-            let _runtime_lock =
-                java::hold_runtime(&root.with_file_name("runtimes"), &runtime.executable)?;
-            let mappings = mappings.as_ref().map(|file| root.join(&file.path));
-            control.stage(Stage::Processors, None);
-            script
-                .run(
-                    root,
-                    version_id,
-                    &root.join(&client.path),
-                    mappings.as_deref(),
-                    #[cfg(target_os = "android")]
-                    loader.and_then(|loader| loader.java).or(required_java),
-                    #[cfg(not(target_os = "android"))]
-                    &runtime,
-                    control,
-                )
-                .with_context(|| format!("执行 {} 安装处理器", plan.id))?
-        } else {
-            BTreeMap::new()
-        };
-        plan.write_profile(root, generated, control)?;
-        plan.id
+    let vanilla = if loader.is_none() {
+        installation_libraries(&mut profile, &platform, None)?
     } else {
-        version_id.to_owned()
+        Vec::new()
     };
+    let mut groups = vec![
+        download::Group {
+            root,
+            stage: Stage::Client,
+            files: std::slice::from_ref(&client),
+        },
+        download::Group {
+            root,
+            stage: Stage::Libraries,
+            files: &vanilla,
+        },
+    ];
+    if let Some((root, files)) = pack_files {
+        groups.push(download::Group {
+            root,
+            stage: Stage::PackFiles,
+            files,
+        });
+    }
+    let has_processors = loader.is_some_and(|s| {
+        matches!(
+            s.loader,
+            Loader::Forge | Loader::NeoForge | Loader::OptiFine
+        )
+    });
+    let launch_version = download::install(
+        root,
+        &index,
+        &groups,
+        loader.is_some(),
+        has_processors,
+        control,
+        |dependencies| {
+            std::thread::scope(|scope| {
+                #[cfg(not(target_os = "android"))]
+                let java = scope.spawn(|| {
+                    let runtime = java::resolve_runtime(
+                        &root.with_file_name("runtimes"),
+                        selected_java,
+                        required_java.unwrap_or(8),
+                        control,
+                    )
+                    .context(tr!("准备游戏所需 Java"))?;
+                    if required_java.unwrap_or(8) == 8
+                        && loader.is_some_and(|s| {
+                            matches!(s.loader, Loader::LiteLoader | Loader::OptiFine)
+                        })
+                    {
+                        ensure!(runtime.major == 8, tr!("此独立加载器需要使用 Java 8"));
+                    }
+                    download::runtime_ready(control);
+                    Ok::<_, anyhow::Error>(runtime)
+                });
+                #[cfg(target_os = "android")]
+                let _ = scope;
+
+                let prepared = (|| {
+                    let Some(selection) = loader else {
+                        drop(dependencies);
+                        return Ok::<_, anyhow::Error>(None);
+                    };
+                    let plan =
+                        loaders::prepare(&agent, root, version_id, selection, &platform, control)
+                            .with_context(|| {
+                            format!(
+                                "准备 {} {} 的安装配置",
+                                selection.loader.label(),
+                                selection.build
+                            )
+                        })?;
+                    let mappings =
+                        plan.mappings(version_id, profile.downloads.client_mappings.as_ref())?;
+                    let mut loader_files = plan.files.clone();
+                    if let Some(file) = &mappings {
+                        loader_files.retain(|other| other.path != file.path);
+                        loader_files.push(file.clone());
+                    }
+                    let mut libraries =
+                        installation_libraries(&mut profile, &platform, Some((&plan, selection)))?;
+                    // Layers with a shared destination have a real ordering constraint.
+                    let overrides: HashSet<_> =
+                        loader_files.iter().map(|file| &file.path).collect();
+                    libraries.retain(|file| !overrides.contains(&file.path));
+                    dependencies.discovered(&libraries, &loader_files)?;
+                    Ok(Some((plan, mappings)))
+                })();
+                #[cfg(not(target_os = "android"))]
+                let runtime = java.join().expect("Java preparation worker");
+                let prepared = prepared?;
+                #[cfg(not(target_os = "android"))]
+                let runtime = runtime?;
+                let Some((mut plan, mappings)) = prepared else {
+                    return Ok(version_id.to_owned());
+                };
+                transfer::run(control.wait_downloads(&[
+                    Stage::Client,
+                    Stage::Libraries,
+                    Stage::Loader,
+                ]))?;
+                let generated = if let Some(script) = &plan.script {
+                    #[cfg(not(target_os = "android"))]
+                    let _runtime_lock =
+                        java::hold_runtime(&root.with_file_name("runtimes"), &runtime.executable)?;
+                    let mappings = mappings.as_ref().map(|file| root.join(&file.path));
+                    control.stage(Stage::Processors, None);
+                    script
+                        .run(
+                            root,
+                            version_id,
+                            &root.join(&client.path),
+                            mappings.as_deref(),
+                            #[cfg(target_os = "android")]
+                            loader.and_then(|loader| loader.java).or(required_java),
+                            #[cfg(not(target_os = "android"))]
+                            &runtime,
+                            control,
+                        )
+                        .with_context(|| format!("执行 {} 安装处理器", plan.id))?
+                } else {
+                    BTreeMap::new()
+                };
+                plan.write_profile(root, generated, control)?;
+                if has_processors {
+                    control.phase_finished(Stage::Processors);
+                }
+                Ok(plan.id)
+            })
+        },
+    )?;
     control.check_cancelled()?;
     Ok(InstalledVersion {
         required_java,
         launch_version,
     })
+}
+
+fn installation_libraries(
+    profile: &mut Profile,
+    platform: &Platform,
+    loader: Option<(&loaders::Plan, &LoaderSelection)>,
+) -> Result<Vec<FileSpec>> {
+    #[cfg(target_os = "android")]
+    let compatibility = launch::check_android_profile(
+        profile,
+        loader.map(|(plan, selection)| (plan.profile.as_slice(), selection.loader)),
+    )?;
+    #[cfg(not(target_os = "android"))]
+    let _ = loader;
+    let files = libraries(
+        std::mem::take(&mut profile.libraries),
+        profile.logging.take(),
+        platform,
+    )?;
+    #[cfg(target_os = "android")]
+    let files = files.into_iter().chain(compatibility).collect();
+    Ok(files)
 }
 
 fn libraries(
@@ -938,122 +1039,11 @@ fn asset_files(index: AssetIndex) -> Result<Vec<FileSpec>> {
 
 // Adjacent music files in an asset index can exceed 100 MiB per 32 entries.
 // Bound both hashing work and dispatch overhead so one scanner cannot hold the tail.
-fn cache_batches(files: &[FileSpec]) -> impl Iterator<Item = (usize, &[FileSpec])> {
-    const MAX_FILES: usize = 64;
-    const MAX_BYTES: u64 = 2 * 1024 * 1024;
-    let mut offset = 0;
-    std::iter::from_fn(move || {
-        let start = offset;
-        let mut bytes = 0;
-        for spec in files[start..].iter().take(MAX_FILES) {
-            let cost = spec.size.unwrap_or(MAX_BYTES).min(MAX_BYTES);
-            if offset > start && bytes + cost > MAX_BYTES {
-                break;
-            }
-            bytes += cost;
-            offset += 1;
-        }
-        (offset > start).then(|| (start, &files[start..offset]))
-    })
-}
-
 fn fetch_batch(
     _agent: &ureq::Agent,
     root: &Path,
     control: &Control,
     files: &[FileSpec],
 ) -> Result<()> {
-    use futures_util::{StreamExt as _, stream};
-    use std::cell::RefCell;
-
-    // Persistent tickets sync each verified download before publication. Retain
-    // their existing verification path while those writes are in flight.
-    let persistent = control.download_cache.is_some();
-    let check_limit = if persistent {
-        transfer::BASE_CACHE_LIMIT
-    } else {
-        *transfer::CACHE_CHECK_LIMIT
-    };
-    let error = RefCell::new(None);
-    let fail = |cause| {
-        let mut error = error.borrow_mut();
-        if error.is_none() {
-            *error = Some(cause);
-            control.cancel();
-        }
-    };
-    transfer::run(async {
-        // Verify a group per blocking-pool dispatch. Start transfers as soon as any
-        // group yields misses, while other groups are still checking the local cache.
-        let groups = stream::iter(cache_batches(files))
-            .take_while(|_| std::future::ready(error.borrow().is_none()))
-            .map(|(start, batch)| async move {
-                control.ready().await?;
-                let root = root.to_owned();
-                let specs = batch.to_vec();
-                let local = Control {
-                    cancelled: control.cancelled.clone(),
-                    ..Control::default()
-                };
-                let (hits, bytes, misses) = transfer::check_cache(move || {
-                    let mut misses = Vec::new();
-                    let mut bytes = 0;
-                    let mut buffer = (!persistent).then(|| Box::new([0; files::BUFFER_SIZE]));
-                    for (i, spec) in specs.iter().enumerate() {
-                        local.check_cancelled()?;
-                        if let Some(n) = spec
-                            .cached_with_buffer(
-                                &root.join(&spec.path),
-                                &local,
-                                buffer.as_deref_mut(),
-                            )
-                            .with_context(|| format!("检查 {}", spec.label))?
-                        {
-                            bytes += n;
-                        } else {
-                            misses.push(start + i);
-                        }
-                    }
-                    Ok((specs.len() - misses.len(), bytes, misses))
-                })
-                .await?;
-                if hits > 0 {
-                    let mut state = control.progress.lock().unwrap();
-                    state.completed.files += hits;
-                    state.completed.bytes += bytes;
-                }
-                Ok::<_, anyhow::Error>(misses)
-            })
-            .buffer_unordered(check_limit);
-        let slots = RefCell::new((0..TRACKED_DOWNLOADS).rev().collect::<Vec<_>>());
-        let admission = tokio::sync::Semaphore::new(WORKERS);
-        groups
-            .flat_map(|result| {
-                stream::iter(result.unwrap_or_else(|e| {
-                    fail(e);
-                    Vec::new()
-                }))
-            })
-            .for_each_concurrent(TRACKED_DOWNLOADS, |index| {
-                let slots = &slots;
-                let fail = &fail;
-                let admission = &admission;
-                async move {
-                    let slot = slots.borrow_mut().pop().unwrap();
-                    if let Err(e) = files[index]
-                        .fetch_checked_slot(root, control, slot, admission)
-                        .await
-                    {
-                        fail(e);
-                    }
-                    slots.borrow_mut().push(slot);
-                }
-            })
-            .await;
-        if let Some(e) = error.take() {
-            Err(e)
-        } else {
-            control.check_cancelled()
-        }
-    })
+    download::batch(root, control, files)
 }

@@ -90,12 +90,14 @@ impl Policy<'_> {
 pub(in crate::minecraft) struct Sample {
     pub bytes: Cell<u64>,
     pub elapsed: Cell<Duration>,
+    pub file: Option<u64>,
 }
 
 pub(super) struct Body {
     pub response: reqwest::Response,
     _host: OwnedSemaphorePermit,
     _network: SemaphorePermit<'static>,
+    trace: Option<super::trace::Http>,
 }
 
 pub(in crate::minecraft) struct Endpoint<'a> {
@@ -126,6 +128,7 @@ impl Endpoint<'_> {
             );
             super::backoff::check(&url)?;
             let host = url.host_str().context("下载地址缺少主机")?;
+            let mut trace = super::trace::Http::new(self.sample.file, host, range);
             let pool = {
                 let mut hosts = control.http_hosts.0.lock().unwrap();
                 if let Some(pool) = hosts.get(host).and_then(Weak::upgrade) {
@@ -139,6 +142,9 @@ impl Endpoint<'_> {
             };
             let host_slot = control.until_interrupted(pool.acquire_owned()).await??;
             let net_slot = control.until_interrupted(NETWORK.acquire()).await??;
+            if let Some(trace) = &mut trace {
+                trace.admit();
+            }
             // A sibling request may have received a cooldown while we queued.
             super::backoff::check(&url)?;
             let local = matches!(
@@ -180,6 +186,9 @@ impl Endpoint<'_> {
                 }
             };
             let response = response.inspect_err(mirror_failure)?;
+            if let Some(trace) = &mut trace {
+                trace.headers(&response);
+            }
             super::backoff::observe(&url, response.status(), response.headers())?;
             if response.status().is_redirection() {
                 url = url.join(
@@ -200,6 +209,7 @@ impl Endpoint<'_> {
                 response,
                 _network: net_slot,
                 _host: host_slot,
+                trace,
             });
         }
         anyhow::bail!("下载重定向次数过多")
@@ -235,6 +245,9 @@ impl Body {
         };
         if let Some(bytes) = &bytes {
             sample.bytes.set(sample.bytes.get() + bytes.len() as u64);
+        }
+        if let Some(trace) = &mut self.trace {
+            trace.received(bytes.as_ref().map(bytes::Bytes::len));
         }
         Ok(bytes)
     }

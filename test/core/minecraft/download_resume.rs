@@ -62,7 +62,7 @@ fn download_content(url: &str, path: &Path, expected: &[u8]) -> Result<u64> {
         size: Some(expected.len() as u64),
         limit: 1024,
         digest: Expected::Sha1(&sum, None),
-        sync_on_complete: true,
+        split: false,
     };
     let endpoint = Endpoint {
         url,

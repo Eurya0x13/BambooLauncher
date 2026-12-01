@@ -317,7 +317,7 @@ fn java_archive_retries_with_the_same_verified_prefix() {
         size: Some(8),
         limit: 100,
         digest: Expected::Sha256(&sum),
-        sync_on_complete: true,
+        split: true,
     };
     let (url, server) = serve(vec![
         "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -348,7 +348,7 @@ fn java_archive_retries_with_the_same_verified_prefix() {
 
 #[test]
 fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()> {
-    use crate::minecraft::{WORKERS, fetch_batch, files::FileSpec};
+    use crate::minecraft::{TRACKED_DOWNLOADS, fetch_batch, files::FileSpec};
     use sha1::{Digest as _, Sha1};
 
     const HEALTHY: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz";
@@ -359,7 +359,8 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
     note(&cold, StatusCode::TOO_MANY_REQUESTS, "1");
 
     let root = tempfile::tempdir()?;
-    let mut files = (0..WORKERS)
+    const COOLING: usize = TRACKED_DOWNLOADS + 8;
+    let mut files = (0..COOLING)
         .map(|i| {
             FileSpec::verified_url(
                 format!("duplicate-{i}"),
@@ -383,9 +384,9 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
         &files,
     )?;
     let snapshot = control.snapshot();
-    assert_eq!(snapshot.files, WORKERS + 1);
-    assert_eq!(snapshot.bytes, 3 * (WORKERS as u64 + 1));
-    for i in 0..WORKERS {
+    assert_eq!(snapshot.files, COOLING + 1);
+    assert_eq!(snapshot.bytes, 3 * (COOLING as u64 + 1));
+    for i in 0..COOLING {
         assert_eq!(
             std::fs::read(root.path().join(format!("duplicate-{i}")))?,
             b"abc"

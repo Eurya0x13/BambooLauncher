@@ -343,7 +343,7 @@ pub(super) fn stage(profile: &Profile, root: &Path, control: &Control) -> Result
         &version,
         profile.loader.as_ref(),
         &root.join("minecraft"),
-        &[],
+        None,
         #[cfg(not(target_os = "android"))]
         &super::settings::JavaChoice::Auto,
         control,

@@ -1,8 +1,12 @@
 //! Shared file-transfer runtime. Installation jobs retain their own publication and recovery state.
+mod admission;
 mod backoff;
 mod http;
+mod range_state;
 mod segments;
+pub(in crate::minecraft) mod trace;
 
+pub(super) use admission::{Admission, Candidate, FileAdmission};
 pub(super) use backoff::retry;
 pub(super) use http::{Endpoint, JobHosts, Policy, Sample};
 
@@ -20,11 +24,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, Weak},
     time::Duration,
 };
-use tokio::{
-    fs::File,
-    io::AsyncWriteExt as _,
-    sync::{Semaphore, SemaphorePermit},
-};
+use tokio::{fs::File, io::AsyncWriteExt as _, sync::Semaphore};
 
 use super::Control;
 
@@ -41,6 +41,7 @@ pub(super) static CACHE_CHECK_LIMIT: LazyLock<usize> = LazyLock::new(|| {
 // budgets are shared across installations.
 static CACHE_CHECKS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(*CACHE_CHECK_LIMIT));
 static DISK: Semaphore = Semaphore::const_new(8);
+static SYNC: Semaphore = Semaphore::const_new(super::WORKERS);
 static RUNTIME: LazyLock<io::Result<tokio::runtime::Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -132,28 +133,6 @@ pub(super) async fn check_cache<T: Send + 'static>(
     blocking(&CACHE_CHECKS, f).await
 }
 
-pub(super) struct FileAdmission<'a> {
-    slots: &'a Semaphore,
-    active: Option<SemaphorePermit<'a>>,
-}
-
-impl<'a> FileAdmission<'a> {
-    pub(super) async fn acquire(slots: &'a Semaphore, control: &Control) -> Result<Self> {
-        let active = control.until_interrupted(slots.acquire()).await??;
-        Ok(Self {
-            slots,
-            active: Some(active),
-        })
-    }
-
-    async fn wait(&mut self, delay: Duration, control: &Control) -> Result<()> {
-        self.active.take();
-        control.until_interrupted(tokio::time::sleep(delay)).await?;
-        self.active = Some(control.until_interrupted(self.slots.acquire()).await??);
-        Ok(())
-    }
-}
-
 async fn blocking<T: Send + 'static>(
     budget: &'static Semaphore,
     f: impl FnOnce() -> Result<T> + Send + 'static,
@@ -217,9 +196,44 @@ pub(super) struct Object<'a> {
     pub size: Option<u64>,
     pub limit: u64,
     pub digest: Expected<'a>,
-    /// Ticket and managed-runtime files must reach disk before reporting completion.
-    /// One-shot downloads can publish the flushed, verified temporary file directly.
-    pub sync_on_complete: bool,
+    pub split: bool,
+}
+
+pub(super) struct Verified {
+    pub bytes: u64,
+    handle: Option<File>,
+    durable: bool,
+}
+
+impl Verified {
+    pub async fn sync(self, path: &Path, control: &Control, file: Option<u64>) -> Result<()> {
+        if !self.durable {
+            let waited = trace::now();
+            let _slot = control.until_interrupted(SYNC.acquire()).await??;
+            trace::phase("file.sync_wait", file, waited, None);
+            let start = trace::now();
+            let handle = match self.handle {
+                Some(handle) => handle,
+                None => File::options().write(true).open(path).await?,
+            };
+            handle.sync_all().await?;
+            trace::phase("file.sync", file, start, Some(self.bytes));
+        }
+        control.check_cancelled()
+    }
+}
+
+pub(super) fn archive(path: &Path, size: Option<u64>) -> bool {
+    size.is_some_and(|size| size >= segments::THRESHOLD)
+        && path.extension().is_some_and(|ext| {
+            ["zip", "mrpack", "gz", "xz", "tar", "7z"]
+                .iter()
+                .any(|format| ext.eq_ignore_ascii_case(format))
+        })
+}
+
+pub(super) async fn discard_temporary_ranges(path: &Path) {
+    let _ = range_state::clear(path).await;
 }
 
 impl Object<'_> {
@@ -259,6 +273,7 @@ impl Object<'_> {
         .await
     }
 
+    #[cfg(test)]
     pub async fn fetch(
         &self,
         endpoint: &Endpoint<'_>,
@@ -267,15 +282,67 @@ impl Object<'_> {
         progress: &dyn Fn(u64, Option<u64>),
         verifying: &dyn Fn(),
     ) -> Result<u64> {
+        Ok(self
+            .fetch_verified(endpoint, path, control, progress, verifying)
+            .await?
+            .bytes)
+    }
+
+    pub async fn fetch_verified(
+        &self,
+        endpoint: &Endpoint<'_>,
+        path: &Path,
+        control: &Control,
+        progress: &dyn Fn(u64, Option<u64>),
+        verifying: &dyn Fn(),
+    ) -> Result<Verified> {
+        let mut io = trace::Io::default();
+        let result = self
+            .transfer(endpoint, path, control, progress, verifying, &mut io)
+            .await;
+        io.finish(endpoint.sample.file);
+        result
+    }
+
+    async fn transfer(
+        &self,
+        endpoint: &Endpoint<'_>,
+        path: &Path,
+        control: &Control,
+        progress: &dyn Fn(u64, Option<u64>),
+        verifying: &dyn Fn(),
+        io: &mut trace::Io,
+    ) -> Result<Verified> {
         ensure!(
             self.size.is_none_or(|n| n <= self.limit),
             "下载文件超过大小限制"
         );
-        let (mut offset, mut hash) = self.prefix(path, control).await?;
+        let large = self.size.is_some_and(|size| size >= segments::THRESHOLD);
+        let split = large && self.split && endpoint.probe_ranges();
+        let sparse = large && tokio::fs::try_exists(range_state::sidecar(path)).await?;
+        if sparse && !split {
+            range_state::reset(path).await?;
+        }
+        let prefix_start = trace::now();
+        let (mut offset, mut hash) = if sparse {
+            (0, self.digest.start())
+        } else {
+            self.prefix(path, control).await?
+        };
+        trace::phase(
+            "file.prefix",
+            endpoint.sample.file,
+            prefix_start,
+            Some(offset),
+        );
         if offset > 0 && self.size.is_none_or(|n| n == offset) {
             if self.digest.matches(hash.clone()) {
                 progress(offset, Some(offset));
-                return Ok(offset);
+                return Ok(Verified {
+                    bytes: offset,
+                    handle: None,
+                    durable: false,
+                });
             }
             if self.size == Some(offset) || offset >= self.limit {
                 offset = 0;
@@ -283,25 +350,18 @@ impl Object<'_> {
             }
         }
         let mut full_response = None;
-        let probe_unknown = {
-            #[cfg(not(target_os = "android"))]
-            {
-                self.size.is_none() && matches!(endpoint.policy, Policy::Java)
-            }
-            #[cfg(target_os = "android")]
-            {
-                false
-            }
-        };
-        if (self.size.is_some_and(|size| size >= segments::THRESHOLD) || probe_unknown)
-            && endpoint.probe_ranges()
-            && offset < self.size.unwrap_or(self.limit)
-        {
+        if split && offset < self.size.unwrap_or(self.limit) {
             match self
                 .segmented(endpoint, path, (offset, hash), control, progress, verifying)
                 .await?
             {
-                segments::Outcome::Complete(size) => return Ok(size),
+                segments::Outcome::Complete(size) => {
+                    return Ok(Verified {
+                        bytes: size,
+                        handle: None,
+                        durable: true,
+                    });
+                }
                 segments::Outcome::Single(body) => {
                     full_response = body;
                     offset = 0;
@@ -313,6 +373,8 @@ impl Object<'_> {
                 }
             }
         }
+        let tracing = trace::enabled();
+        let clock = || tracing.then(std::time::Instant::now);
         loop {
             progress(offset, self.size);
             let mut body = match full_response.take() {
@@ -366,16 +428,24 @@ impl Object<'_> {
                 let chunk = match body.chunk(&endpoint.sample, control).await {
                     Ok(Some(chunk)) => chunk,
                     tail => {
+                        let started = clock();
                         output.flush().await?;
+                        io.writing += trace::elapsed(started);
                         tail?;
                         break;
                     }
                 };
                 bytes += chunk.len() as u64;
                 ensure!(bytes <= total.unwrap_or(self.limit), "响应超出下载文件大小");
+                let waited = clock();
                 let _slot = DISK.acquire().await?;
+                io.disk_wait += trace::elapsed(waited);
+                let writing = clock();
                 output.write_all(&chunk).await?;
+                io.writing += trace::elapsed(writing);
+                let verifying = clock();
                 hash.update(&chunk);
+                io.verification += trace::elapsed(verifying);
                 progress(bytes, total);
             }
             drop(output);
@@ -384,12 +454,16 @@ impl Object<'_> {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "下载文件不完整").into());
             }
             verifying();
-            if self.digest.matches(hash) {
+            let verified = clock();
+            let matches = self.digest.matches(hash);
+            io.verification += trace::elapsed(verified);
+            if matches {
                 control.check_cancelled()?;
-                if self.sync_on_complete {
-                    file.sync_all().await?;
-                }
-                return Ok(bytes);
+                return Ok(Verified {
+                    bytes,
+                    handle: Some(file),
+                    durable: false,
+                });
             }
             file.set_len(0).await?;
             ensure!(resumed, "文件长度或哈希校验失败");
@@ -432,7 +506,11 @@ fn interval(body: &http::Body) -> Option<(u64, u64, u64)> {
     .then_some((start, end, total))
 }
 
-pub(super) async fn lock(path: &Path, control: &Control) -> Result<fs::File> {
+pub(super) async fn lock(
+    path: &Path,
+    control: &Control,
+    candidate: Option<&Candidate>,
+) -> Result<fs::File> {
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -440,8 +518,16 @@ pub(super) async fn lock(path: &Path, control: &Control) -> Result<fs::File> {
         .open(path.with_extension("lock"))?;
     loop {
         match lock.try_lock() {
-            Ok(()) => return Ok(lock),
+            Ok(()) => {
+                if let Some(candidate) = candidate {
+                    candidate.enter(control).await?;
+                }
+                return Ok(lock);
+            }
             Err(fs::TryLockError::WouldBlock) => {
+                if let Some(candidate) = candidate {
+                    candidate.park();
+                }
                 control
                     .until_interrupted(tokio::time::sleep(Duration::from_millis(80)))
                     .await?

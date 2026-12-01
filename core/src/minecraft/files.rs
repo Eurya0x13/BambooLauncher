@@ -10,11 +10,10 @@ use anyhow::{Context as _, Result, ensure};
 use sha1::{Digest as _, Sha1};
 use sha2::Sha512;
 use tempfile::NamedTempFile;
-use tokio::sync::Semaphore;
 use ureq::http::HeaderValue;
 use url::Url;
 
-use super::{Control, local_mods::LocalModFiles, manifest::Artifact, mirror, transfer};
+use super::{Control, Stage, local_mods::LocalModFiles, manifest::Artifact, mirror, transfer};
 
 pub(super) const BUFFER_SIZE: usize = 64 * 1024;
 pub(super) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
@@ -407,18 +406,39 @@ impl FileSpec {
             worker.map_or(Transfer::Silent, Transfer::Worker),
             true,
             None,
+            None,
         ))
     }
 
-    pub(super) async fn fetch_checked_slot(
+    pub(super) async fn fetch_ready(
         &self,
         root: &Path,
         control: &Control,
         worker: usize,
-        slots: &Semaphore,
+        stage: Option<Stage>,
+        candidate: Option<&transfer::Candidate>,
     ) -> Result<()> {
-        self.fetch_with(root, control, Transfer::Worker(worker), false, Some(slots))
-            .await
+        self.fetch_with(
+            root,
+            control,
+            Transfer::Worker(worker),
+            false,
+            stage,
+            candidate,
+        )
+        .await
+    }
+
+    pub(super) async fn fetch_metadata(&self, root: &Path, control: &Control) -> Result<()> {
+        self.fetch_with(
+            root,
+            control,
+            Transfer::Silent,
+            true,
+            Some(Stage::Metadata),
+            None,
+        )
+        .await
     }
 
     pub(super) fn repair(
@@ -428,7 +448,7 @@ impl FileSpec {
         control: &Control,
         report: &dyn Fn(TransferEvent),
     ) -> Result<()> {
-        transfer::run(self.fetch_with(root, control, Transfer::Observed(report), true, None))
+        transfer::run(self.fetch_with(root, control, Transfer::Observed(report), true, None, None))
     }
 
     async fn fetch_with(
@@ -437,7 +457,8 @@ impl FileSpec {
         control: &Control,
         transfer: Transfer<'_>,
         check_target: bool,
-        slots: Option<&Semaphore>,
+        stage: Option<Stage>,
+        candidate: Option<&transfer::Candidate>,
     ) -> Result<()> {
         ensure!(
             valid_hash(&self.sha1),
@@ -445,13 +466,20 @@ impl FileSpec {
             self.label
         );
         let path = root.join(&self.path);
+        let priority = stage.unwrap_or_else(|| control.progress.lock().unwrap().completed.stage);
+        let file_trace = transfer::trace::begin(priority, self.size);
         if let Transfer::Worker(worker) = transfer {
-            control.begin(worker, &self.label);
+            control.begin_in(worker, &self.label, stage);
         }
         let mut temporary = None;
         let mut check_target = check_target;
         let result = loop {
             if let Err(error) = control.ready().await {
+                break Err(error);
+            }
+            if let Some(candidate) = candidate
+                && let Err(error) = candidate.enter(control).await
+            {
                 break Err(error);
             }
             if check_target {
@@ -469,15 +497,34 @@ impl FileSpec {
                 }
             }
             match self
-                .fetch_or_reuse(&path, control, transfer, &mut temporary, slots)
+                .fetch_or_reuse(
+                    &path,
+                    control,
+                    transfer,
+                    &mut temporary,
+                    priority,
+                    candidate,
+                    file_trace,
+                )
                 .await
             {
-                Err(e) if e.is::<transfer::Paused>() => continue,
+                Err(e) if e.is::<transfer::Paused>() => {
+                    if let Some(candidate) = candidate {
+                        candidate.park();
+                    }
+                    continue;
+                }
                 other => break other,
             }
         };
         if let Transfer::Worker(worker) = transfer {
             control.end(worker, result.as_ref().ok().copied());
+        }
+        transfer::trace::end(file_trace, result.as_ref().ok().copied());
+        if let Some(temporary) = &temporary
+            && transfer::archive(&self.path, self.size)
+        {
+            transfer::discard_temporary_ranges(temporary).await;
         }
         result
             .map(|_| ())
@@ -490,7 +537,9 @@ impl FileSpec {
         control: &Control,
         transfer: Transfer<'_>,
         temporary: &mut Option<tempfile::TempPath>,
-        slots: Option<&Semaphore>,
+        stage: Stage,
+        candidate: Option<&transfer::Candidate>,
+        file_trace: Option<u64>,
     ) -> Result<u64> {
         let parent = path.parent().context("下载目录无效")?;
         let key = format!(
@@ -500,13 +549,22 @@ impl FileSpec {
             self.size.map(|n| n.to_string()).unwrap_or_default()
         );
         let flight = transfer::Flight::new(key.clone());
-        let mut published = control.until_interrupted(flight.published.lock()).await?;
+        let lock_wait = transfer::trace::now();
+        let mut published = if let Ok(verified) = flight.published.try_lock() {
+            verified
+        } else {
+            if let Some(candidate) = candidate {
+                candidate.park();
+            }
+            let verified = control.until_interrupted(flight.published.lock()).await?;
+            if let Some(candidate) = candidate {
+                candidate.enter(control).await?;
+            }
+            verified
+        };
+        transfer::trace::phase("file.object_lock", file_trace, lock_wait, None);
         // A cooling download can keep the content lock. Another copy waits for
         // that lock before taking a slot, so it cannot block the owner's retry.
-        let mut admission = match slots {
-            Some(slots) => Some(transfer::FileAdmission::acquire(slots, control).await?),
-            None => None,
-        };
         tokio::fs::create_dir_all(parent).await?;
         let prior = published.as_ref().map(File::try_clone).transpose()?;
         let sources = self.local_mod_files.as_ref();
@@ -553,17 +611,23 @@ impl FileSpec {
             }
             temporary.as_ref().unwrap().to_path_buf()
         };
+        let lock_wait = transfer::trace::now();
         let _lock = if control.download_cache.is_some() {
-            Some(transfer::lock(&partial, control).await?)
+            Some(transfer::lock(&partial, control, candidate).await?)
         } else {
             None
         };
+        transfer::trace::phase("file.ticket_lock", file_trace, lock_wait, None);
+        let queued = transfer::trace::now();
+        let mut admission =
+            transfer::FileAdmission::acquire(control, stage, self.size, candidate).await?;
+        transfer::trace::phase("file.admission", file_trace, queued, self.size);
         let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
         let object = transfer::Object {
             size: self.size,
             limit: ARTIFACT_LIMIT,
             digest,
-            sync_on_complete: control.download_cache.is_some(),
+            split: transfer::archive(&self.path, self.size),
         };
         let progress = |n, _| transfer.received(n, control);
         let verifying = || {
@@ -572,19 +636,22 @@ impl FileSpec {
             }
         };
         let endpoints = self.endpoints(control);
-        let size = transfer::retry(
+        let verified = transfer::retry(
             control,
             endpoints.iter().map(|e| e.2),
-            admission.as_mut(),
+            Some(&mut admission),
             async |index| {
                 let (url, policy, _, route) = &endpoints[index];
                 let endpoint = transfer::Endpoint {
                     url,
                     policy: *policy,
-                    sample: Default::default(),
+                    sample: transfer::Sample {
+                        file: file_trace,
+                        ..Default::default()
+                    },
                 };
                 let result = object
-                    .fetch(&endpoint, &partial, control, &progress, &verifying)
+                    .fetch_verified(&endpoint, &partial, control, &progress, &verifying)
                     .await;
                 if let Some(route) = route
                     && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
@@ -596,6 +663,15 @@ impl FileSpec {
             },
         )
         .await?;
+        // A durable file keeps its work permit through publication. Its HTTP
+        // permits are already free, while the work permit bounds dirty writes.
+        let _publication = control.download_cache.is_some().then_some(admission);
+        let size = verified.bytes;
+        if control.download_cache.is_some() {
+            verified.sync(&partial, control, file_trace).await?;
+        } else {
+            drop(verified);
+        }
         control.check_cancelled()?;
         let file = File::open(&partial)?;
         let consume = control.download_cache.is_none()
@@ -603,7 +679,9 @@ impl FileSpec {
                 .runtime_cache
                 .as_ref()
                 .is_some_and(|root| path.starts_with(root));
+        let publishing = transfer::trace::now();
         publish_download(&partial, path, size, consume, control).await?;
+        transfer::trace::phase("file.publish", file_trace, publishing, Some(size));
         *published = Some(file);
         Ok(size)
     }
