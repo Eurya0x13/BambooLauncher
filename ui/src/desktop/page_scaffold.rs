@@ -10,8 +10,8 @@ use gpui_kit::{
 use crate::design_system::{
     Button, palette, scrollable,
     tokens::{
-        BUTTON_MEDIUM, DESKTOP_PAGE_TOP_PADDING, MOTION_FAST, MOTION_NORMAL, MOTION_PAGE, SPACE_S1,
-        SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, ui_length,
+        BUTTON_MEDIUM, DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE, SPACE_S1, SPACE_S2,
+        SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, ui_length,
     },
 };
 
@@ -55,6 +55,10 @@ pub(super) enum PageMotion {
         started: Instant,
         start_offset: Pixels,
     },
+    Tab {
+        selected: usize,
+        start_offset: Pixels,
+    },
 }
 
 impl PageMotion {
@@ -65,30 +69,15 @@ impl PageMotion {
         }
     }
 
-    pub(super) fn fade_in() -> Self {
-        Self::slide_from(Pixels::ZERO)
-    }
-
-    fn sample_body(self, window: &Window, cx: &App) -> Option<(Pixels, f32)> {
-        let Self::Body {
-            started,
-            start_offset,
-        } = self
-        else {
-            return None;
-        };
-        let fade = start_offset == Pixels::ZERO;
-        let duration = if fade { MOTION_FAST } else { MOTION_NORMAL };
-        let elapsed = started.elapsed();
-        if elapsed >= duration || cx.reduce_motion() {
-            return None;
+    pub(super) fn between_tabs(previous: usize, selected: usize) -> Self {
+        Self::Tab {
+            selected,
+            start_offset: if selected > previous {
+                SPACE_S6
+            } else {
+                -SPACE_S6
+            },
         }
-        let remaining = (1. - elapsed.as_secs_f32() / duration.as_secs_f32()).powi(3);
-        window.request_animation_frame();
-        Some((
-            start_offset * remaining,
-            if fade { 1. - 0.22 * remaining } else { 1. },
-        ))
     }
 }
 
@@ -337,18 +326,35 @@ impl RenderOnce for PageScaffold {
             .min_w_0()
             .child(body)
             .children(self.inspector);
-        let body = match self
-            .motion
-            .and_then(|motion| motion.sample_body(window, cx))
-        {
-            Some((offset, opacity)) => div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .overflow_hidden()
-                .child(body.relative().left(offset).opacity(opacity)),
-            None => body,
+        let viewport = div().flex().flex_1().min_h_0().min_w_0().overflow_hidden();
+        let body = match self.motion {
+            Some(PageMotion::Tab {
+                selected,
+                start_offset,
+            }) => viewport.child(body.with_animation(
+                ("tab-body-enter", selected),
+                Animation::new(MOTION_PAGE).with_easing(|t| 1. - (1. - t).powi(2)),
+                move |body, progress| {
+                    body.relative()
+                        .left(ui_length(start_offset) * (1. - progress))
+                        .opacity(0.60 + 0.40 * progress)
+                },
+            )),
+            Some(PageMotion::Body {
+                started,
+                start_offset,
+            }) if !cx.reduce_motion() => {
+                let elapsed = started.elapsed();
+                if elapsed < MOTION_NORMAL {
+                    let remaining =
+                        (1. - elapsed.as_secs_f32() / MOTION_NORMAL.as_secs_f32()).powi(3);
+                    window.request_animation_frame();
+                    viewport.child(body.relative().left(start_offset * remaining))
+                } else {
+                    body
+                }
+            }
+            _ => body,
         };
 
         let content = div()
@@ -374,6 +380,7 @@ impl RenderOnce for PageScaffold {
             .min_h_0()
             .flex()
             .flex_col();
+        const CONTENT_ID: &str = "main-page-enter";
         let page = if matches!(self.motion, Some(PageMotion::MainPage)) {
             page.child(
                 div()
@@ -383,7 +390,7 @@ impl RenderOnce for PageScaffold {
                     .min_w_0()
                     .overflow_hidden()
                     .child(content.with_animation(
-                        "main-page-enter",
+                        CONTENT_ID,
                         Animation::new(MOTION_PAGE).with_easing(|t| 1. - (1. - t).powi(2)),
                         |content, progress| {
                             content
@@ -394,7 +401,8 @@ impl RenderOnce for PageScaffold {
                     )),
             )
         } else {
-            page.child(content)
+            // Keep tab focus and underline state when the first tab switch ends page entry.
+            page.child(content.id(CONTENT_ID))
         };
 
         page.when_some(self.footer, |page, footer| {

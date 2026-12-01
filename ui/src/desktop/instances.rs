@@ -785,11 +785,15 @@ impl AppShell {
     }
 
     fn set_detail_tab(&mut self, tab: DetailTab, window: &mut Window, cx: &mut Context<Self>) {
-        if self.detail.tab != tab {
-            self.icon_picker = None;
-            if matches!(self.route, Route::Detail(_)) {
-                self.page_motion = Some(PageMotion::fade_in());
-            }
+        if self.detail.tab == tab {
+            return;
+        }
+        self.icon_picker = None;
+        if matches!(self.route, Route::Detail(_)) {
+            self.page_motion = Some(PageMotion::between_tabs(
+                self.detail.tab as usize,
+                tab as usize,
+            ));
         }
         self.detail.tab = tab;
         if let Route::Detail(id) = self.route {

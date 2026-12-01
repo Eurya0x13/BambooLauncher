@@ -86,11 +86,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let changed = self.settings_tab != tab;
+        let previous = self.settings_tab;
         self.settings_tab = tab;
         self.open_settings_tab(window, cx);
-        if changed && self.route == Route::Settings {
-            self.page_motion = Some(PageMotion::fade_in());
+        if previous != tab && self.route == Route::Settings {
+            self.page_motion = Some(PageMotion::between_tabs(previous as usize, tab as usize));
         }
         cx.notify();
     }

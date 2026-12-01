@@ -107,7 +107,7 @@ struct TabUnderline {
 impl TabUnderline {
     fn position(self, now: Instant) -> (Pixels, Pixels) {
         let elapsed = now.duration_since(self.started).as_secs_f32();
-        let remaining = (1. - (elapsed / MOTION_FAST.as_secs_f32()).min(1.)).powi(3);
+        let remaining = (1. - (elapsed / MOTION_NORMAL.as_secs_f32()).min(1.)).powi(3);
         (
             self.to.0 + (self.from.0 - self.to.0) * remaining,
             self.to.1 + (self.from.1 - self.to.1) * remaining,
@@ -155,7 +155,7 @@ impl RenderOnce for UnderlinedTabs {
                     };
                     state.set(Some(underline));
                     if underline.from != underline.to
-                        && now.duration_since(underline.started) < MOTION_FAST
+                        && now.duration_since(underline.started) < MOTION_NORMAL
                     {
                         window.request_animation_frame();
                     }
