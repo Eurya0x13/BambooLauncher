@@ -13,7 +13,7 @@ use anyhow::Result;
 use reqwest::{StatusCode, header};
 use url::{Origin, Url};
 
-use super::{Control, http};
+use super::{Control, FileAdmission, http};
 
 // Match the existing per-request time budget. A longer server delay is
 // reported to the caller; it is never shortened to send an early request.
@@ -166,11 +166,13 @@ struct Source {
     attempts: usize,
     remaining: usize,
     ready_at: Instant,
+    server_wait: bool,
 }
 
 pub(in crate::minecraft) async fn retry<T>(
     control: &Control,
     mut limits: impl ExactSizeIterator<Item = usize>,
+    mut admission: Option<&mut FileAdmission<'_>>,
     mut fetch: impl AsyncFnMut(usize) -> Result<T>,
 ) -> Result<T> {
     anyhow::ensure!(limits.len() > 0, "没有可用的文件下载地址");
@@ -192,6 +194,7 @@ pub(in crate::minecraft) async fn retry<T>(
                 attempts,
                 remaining: attempts,
                 ready_at: now,
+                server_wait: false,
             }));
         }
         let source = &mut sources[index];
@@ -203,6 +206,7 @@ pub(in crate::minecraft) async fn retry<T>(
             source.remaining = 0;
         }
         let mut delay = deferred.map_or(Duration::ZERO, |d| d.cooldown.remaining(now));
+        source.server_wait = !delay.is_zero();
         if delay.is_zero() {
             delay = Duration::from_millis(250 * (source.attempts - source.remaining) as u64);
         }
@@ -227,7 +231,11 @@ pub(in crate::minecraft) async fn retry<T>(
         }
         if !delay.is_zero() {
             // The fetch future (including range windows and HTTP permits) is gone.
-            control.until_interrupted(tokio::time::sleep(delay)).await?;
+            if let Some(admission) = admission.as_deref_mut().filter(|_| source.server_wait) {
+                admission.wait(delay, control).await?;
+            } else {
+                control.until_interrupted(tokio::time::sleep(delay)).await?;
+            }
             wait_budget -= delay;
         }
     }

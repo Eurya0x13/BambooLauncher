@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result, ensure};
 use sha1::{Digest as _, Sha1};
 use sha2::Sha512;
 use tempfile::NamedTempFile;
+use tokio::sync::Semaphore;
 use ureq::http::HeaderValue;
 use url::Url;
 
@@ -405,6 +406,7 @@ impl FileSpec {
             control,
             worker.map_or(Transfer::Silent, Transfer::Worker),
             true,
+            None,
         ))
     }
 
@@ -413,8 +415,9 @@ impl FileSpec {
         root: &Path,
         control: &Control,
         worker: usize,
+        slots: &Semaphore,
     ) -> Result<()> {
-        self.fetch_with(root, control, Transfer::Worker(worker), false)
+        self.fetch_with(root, control, Transfer::Worker(worker), false, Some(slots))
             .await
     }
 
@@ -425,7 +428,7 @@ impl FileSpec {
         control: &Control,
         report: &dyn Fn(TransferEvent),
     ) -> Result<()> {
-        transfer::run(self.fetch_with(root, control, Transfer::Observed(report), true))
+        transfer::run(self.fetch_with(root, control, Transfer::Observed(report), true, None))
     }
 
     async fn fetch_with(
@@ -434,6 +437,7 @@ impl FileSpec {
         control: &Control,
         transfer: Transfer<'_>,
         check_target: bool,
+        slots: Option<&Semaphore>,
     ) -> Result<()> {
         ensure!(
             valid_hash(&self.sha1),
@@ -465,7 +469,7 @@ impl FileSpec {
                 }
             }
             match self
-                .fetch_or_reuse(&path, control, transfer, &mut temporary)
+                .fetch_or_reuse(&path, control, transfer, &mut temporary, slots)
                 .await
             {
                 Err(e) if e.is::<transfer::Paused>() => continue,
@@ -486,9 +490,9 @@ impl FileSpec {
         control: &Control,
         transfer: Transfer<'_>,
         temporary: &mut Option<tempfile::TempPath>,
+        slots: Option<&Semaphore>,
     ) -> Result<u64> {
         let parent = path.parent().context("下载目录无效")?;
-        tokio::fs::create_dir_all(parent).await?;
         let key = format!(
             "{}-{}-{}",
             self.sha1.to_ascii_lowercase(),
@@ -497,6 +501,13 @@ impl FileSpec {
         );
         let flight = transfer::Flight::new(key.clone());
         let mut published = control.until_interrupted(flight.published.lock()).await?;
+        // A cooling download can keep the content lock. Another copy waits for
+        // that lock before taking a slot, so it cannot block the owner's retry.
+        let mut admission = match slots {
+            Some(slots) => Some(transfer::FileAdmission::acquire(slots, control).await?),
+            None => None,
+        };
+        tokio::fs::create_dir_all(parent).await?;
         let prior = published.as_ref().map(File::try_clone).transpose()?;
         let sources = self.local_mod_files.as_ref();
         if prior.is_some() || sources.is_some_and(|s| !s.candidates(self.size).is_empty()) {
@@ -561,24 +572,29 @@ impl FileSpec {
             }
         };
         let endpoints = self.endpoints(control);
-        let size = transfer::retry(control, endpoints.iter().map(|e| e.2), async |index| {
-            let (url, policy, _, route) = &endpoints[index];
-            let endpoint = transfer::Endpoint {
-                url,
-                policy: *policy,
-                sample: Default::default(),
-            };
-            let result = object
-                .fetch(&endpoint, &partial, control, &progress, &verifying)
-                .await;
-            if let Some(route) = route
-                && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
-                && control.check_cancelled().is_ok()
-            {
-                route.record(&endpoint.sample, result.is_ok());
-            }
-            result
-        })
+        let size = transfer::retry(
+            control,
+            endpoints.iter().map(|e| e.2),
+            admission.as_mut(),
+            async |index| {
+                let (url, policy, _, route) = &endpoints[index];
+                let endpoint = transfer::Endpoint {
+                    url,
+                    policy: *policy,
+                    sample: Default::default(),
+                };
+                let result = object
+                    .fetch(&endpoint, &partial, control, &progress, &verifying)
+                    .await;
+                if let Some(route) = route
+                    && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
+                    && control.check_cancelled().is_ok()
+                {
+                    route.record(&endpoint.sample, result.is_ok());
+                }
+                result
+            },
+        )
         .await?;
         control.check_cancelled()?;
         let file = File::open(&partial)?;

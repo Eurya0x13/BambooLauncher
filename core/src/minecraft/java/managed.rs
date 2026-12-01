@@ -621,7 +621,7 @@ impl Release {
                 control.ready().await?;
                 let attempt = async {
                     let _lock = transfer::lock(path, control).await?;
-                    transfer::retry(control, [3].into_iter(), |_| {
+                    transfer::retry(control, [3].into_iter(), None, |_| {
                         object.fetch(&endpoint, path, control, &progress, &|| {})
                     })
                     .await

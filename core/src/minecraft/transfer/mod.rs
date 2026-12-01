@@ -20,7 +20,11 @@ use std::{
     sync::{Arc, LazyLock, Mutex, Weak},
     time::Duration,
 };
-use tokio::{fs::File, io::AsyncWriteExt as _, sync::Semaphore};
+use tokio::{
+    fs::File,
+    io::AsyncWriteExt as _,
+    sync::{Semaphore, SemaphorePermit},
+};
 
 use super::Control;
 
@@ -126,6 +130,28 @@ pub(super) async fn check_cache<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     blocking(&CACHE_CHECKS, f).await
+}
+
+pub(super) struct FileAdmission<'a> {
+    slots: &'a Semaphore,
+    active: Option<SemaphorePermit<'a>>,
+}
+
+impl<'a> FileAdmission<'a> {
+    pub(super) async fn acquire(slots: &'a Semaphore, control: &Control) -> Result<Self> {
+        let active = control.until_interrupted(slots.acquire()).await??;
+        Ok(Self {
+            slots,
+            active: Some(active),
+        })
+    }
+
+    async fn wait(&mut self, delay: Duration, control: &Control) -> Result<()> {
+        self.active.take();
+        control.until_interrupted(tokio::time::sleep(delay)).await?;
+        self.active = Some(control.until_interrupted(self.slots.acquire()).await??);
+        Ok(())
+    }
 }
 
 async fn blocking<T: Send + 'static>(

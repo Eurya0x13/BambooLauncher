@@ -64,7 +64,7 @@ fn server_deadline_is_shared_and_cannot_be_shortened() {
     let error = run(async {
         tokio::time::timeout(
             Duration::from_secs(1),
-            retry(&control, [3].into_iter(), |_| async {
+            retry(&control, [3].into_iter(), None, |_| async {
                 calls.set(calls.get() + 1);
                 check(&same)
             }),
@@ -84,7 +84,7 @@ fn cooldown_wait_yields_to_pause_and_cancel() {
         let control = Control::default();
         let calls = Cell::new(0);
         run(async {
-            let pending = retry(&control, [1].into_iter(), |_| async {
+            let pending = retry(&control, [1].into_iter(), None, |_| async {
                 calls.set(calls.get() + 1);
                 check(&url)
             });
@@ -182,8 +182,10 @@ fn another_job_waits_for_origin_without_spending_its_only_attempt() {
         let error = busy.get(None, None, &first).await.err().unwrap();
         assert!(error.downcast_ref::<Deferred>().unwrap().sent);
         let (restored, other) = tokio::join!(
-            retry(&second, [1].into_iter(), |_| busy.get(None, None, &second)),
-            retry(&first, [1].into_iter(), |_| healthy.get(None, None, &first)),
+            retry(&second, [1].into_iter(), None, |_| busy
+                .get(None, None, &second)),
+            retry(&first, [1].into_iter(), None, |_| healthy
+                .get(None, None, &first)),
         );
         for response in [restored?, other?] {
             assert_eq!(&response.response.bytes().await?[..], b"abc");
@@ -221,7 +223,7 @@ fn missing_fallback_returns_to_the_cooling_first_source() {
                 .unwrap()
                 .is::<Deferred>()
         );
-        let body = retry(&install, [1, 1].into_iter(), |i: usize| {
+        let body = retry(&install, [1, 1].into_iter(), None, |i: usize| {
             sources[i].get(None, None, &install)
         })
         .await?;
@@ -255,7 +257,7 @@ fn chooses_the_first_recovering_source_when_both_are_cooling() {
     run(async {
         let body = tokio::time::timeout(
             Duration::from_secs(5),
-            retry(&control, [1, 1].into_iter(), |i: usize| {
+            retry(&control, [1, 1].into_iter(), None, |i: usize| {
                 sources[i].get(None, None, &control)
             }),
         )
@@ -289,7 +291,7 @@ fn a_redirect_throttles_only_its_actual_target_origin() {
         let target = endpoint(&target);
         let held = target.get(None, None, &control).await.err().unwrap();
         assert!(!held.downcast_ref::<Deferred>().unwrap().sent);
-        let body = retry(&control, [1].into_iter(), |_| {
+        let body = retry(&control, [1].into_iter(), None, |_| {
             target.get(None, None, &control)
         })
         .await?;
@@ -324,7 +326,7 @@ fn java_archive_retries_with_the_same_verified_prefix() {
     let control = Control::default();
     let source = endpoint(&url);
     assert_eq!(
-        run(retry(&control, [3].into_iter(), |_| archive.fetch(
+        run(retry(&control, [3].into_iter(), None, |_| archive.fetch(
             &source,
             &path,
             &control,
@@ -342,4 +344,59 @@ fn java_archive_retries_with_the_same_verified_prefix() {
             .all(|r| r.range.as_deref() == Some("bytes=4-"))
     );
     assert!(requests[1].at - requests[0].at >= Duration::from_secs(1));
+}
+
+#[test]
+fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()> {
+    use crate::minecraft::{WORKERS, fetch_batch, files::FileSpec};
+    use sha1::{Digest as _, Sha1};
+
+    const HEALTHY: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz";
+    let (cold, cold_server) = serve(vec![OK]);
+    let (healthy, healthy_server) = serve(vec![HEALTHY]);
+    let cold = Url::parse(&cold)?;
+    let healthy = Url::parse(&healthy)?;
+    note(&cold, StatusCode::TOO_MANY_REQUESTS, "1");
+
+    let root = tempfile::tempdir()?;
+    let mut files = (0..WORKERS)
+        .map(|i| {
+            FileSpec::verified_url(
+                format!("duplicate-{i}"),
+                cold.clone(),
+                format!("{:x}", Sha1::digest(b"abc")),
+                3,
+            )
+        })
+        .collect::<Vec<_>>();
+    files.push(FileSpec::verified_url(
+        "healthy".into(),
+        healthy,
+        format!("{:x}", Sha1::digest(b"xyz")),
+        3,
+    ));
+    let control = Control::default();
+    fetch_batch(
+        &ureq::Agent::new_with_defaults(),
+        root.path(),
+        &control,
+        &files,
+    )?;
+    let snapshot = control.snapshot();
+    assert_eq!(snapshot.files, WORKERS + 1);
+    assert_eq!(snapshot.bytes, 3 * (WORKERS as u64 + 1));
+    for i in 0..WORKERS {
+        assert_eq!(
+            std::fs::read(root.path().join(format!("duplicate-{i}")))?,
+            b"abc"
+        );
+    }
+    assert_eq!(std::fs::read(root.path().join("healthy"))?, b"xyz");
+
+    // Only the owner of the content lock sends a request. The copies consume
+    // its validated file after the deadline.
+    let cold = cold_server.join().unwrap();
+    let healthy = healthy_server.join().unwrap();
+    assert!(healthy[0].at < cold[0].at);
+    Ok(())
 }

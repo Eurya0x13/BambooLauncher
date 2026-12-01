@@ -43,6 +43,8 @@ pub use manifest::Version;
 
 const VERSION_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const WORKERS: usize = 12;
+// Keep a bounded lookahead when running files yield their execution permits.
+const TRACKED_DOWNLOADS: usize = 2 * WORKERS;
 
 #[cfg(target_os = "android")]
 pub fn data_dir() -> Result<PathBuf> {
@@ -302,7 +304,7 @@ struct ActiveFile {
 #[derive(Default)]
 struct ProgressState {
     completed: Progress,
-    active: [Option<ActiveFile>; WORKERS],
+    active: [Option<ActiveFile>; TRACKED_DOWNLOADS],
 }
 
 #[derive(Default)]
@@ -1023,7 +1025,8 @@ fn fetch_batch(
                 Ok::<_, anyhow::Error>(misses)
             })
             .buffer_unordered(check_limit);
-        let slots = RefCell::new((0..WORKERS).rev().collect::<Vec<_>>());
+        let slots = RefCell::new((0..TRACKED_DOWNLOADS).rev().collect::<Vec<_>>());
+        let admission = tokio::sync::Semaphore::new(WORKERS);
         groups
             .flat_map(|result| {
                 stream::iter(result.unwrap_or_else(|e| {
@@ -1031,12 +1034,16 @@ fn fetch_batch(
                     Vec::new()
                 }))
             })
-            .for_each_concurrent(WORKERS, |index| {
+            .for_each_concurrent(TRACKED_DOWNLOADS, |index| {
                 let slots = &slots;
                 let fail = &fail;
+                let admission = &admission;
                 async move {
                     let slot = slots.borrow_mut().pop().unwrap();
-                    if let Err(e) = files[index].fetch_checked_slot(root, control, slot).await {
+                    if let Err(e) = files[index]
+                        .fetch_checked_slot(root, control, slot, admission)
+                        .await
+                    {
                         fail(e);
                     }
                     slots.borrow_mut().push(slot);
