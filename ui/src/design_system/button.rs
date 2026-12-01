@@ -14,11 +14,11 @@ use gpui_kit::{
 use super::motion::selection_amount;
 use super::theme::palette;
 use super::tokens::{
-    BUTTON_LARGE, BUTTON_MEDIUM, BUTTON_SMALL, CONTROL_DESKTOP_MIN_TARGET, FOOTER_ACTION_MIN_WIDTH,
-    ICON_INLINE, ICON_LAUNCH, ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_MD,
-    RADIUS_NONE, SHELL_SCALE, SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT,
-    SHELL_TOPBAR_ICON_TARGET_WIDTH, SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER,
-    STROKE_FOCUS, STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_LABEL,
+    BUTTON_MEDIUM, BUTTON_SMALL, CONTROL_DESKTOP_MIN_TARGET, FOOTER_ACTION_MIN_WIDTH, ICON_INLINE,
+    ICON_LAUNCH, ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_MD, RADIUS_NONE,
+    SHELL_SCALE, SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT, SHELL_TOPBAR_ICON_TARGET_WIDTH,
+    SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER, STROKE_FOCUS,
+    STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_LABEL, ui_length,
 };
 use gpui_kit::assets::IconName;
 
@@ -40,7 +40,6 @@ pub(crate) enum ControlSize {
     Small,
     #[default]
     Medium,
-    Large,
 }
 
 impl ControlSize {
@@ -48,7 +47,6 @@ impl ControlSize {
         match self {
             Self::Small => BUTTON_SMALL,
             Self::Medium => BUTTON_MEDIUM,
-            Self::Large => BUTTON_LARGE,
         }
     }
 }
@@ -145,6 +143,7 @@ enum ButtonContent {
 enum SelectionStyle {
     Outline,
     Row,
+    Content,
 }
 
 pub(crate) fn icon(name: IconName) -> impl IntoElement {
@@ -152,11 +151,11 @@ pub(crate) fn icon(name: IconName) -> impl IntoElement {
 }
 
 pub(crate) fn scaled_icon(name: IconName, scale: f32) -> impl IntoElement {
-    Icon::new(name).with_size(ICON_MEDIUM * scale)
+    Icon::new(name).size(ui_length(ICON_MEDIUM * scale))
 }
 
 pub(crate) fn inline_icon(name: IconName) -> impl IntoElement {
-    Icon::new(name).with_size(ICON_INLINE)
+    Icon::new(name).size(ui_length(ICON_INLINE))
 }
 
 pub(crate) fn play_icon() -> impl IntoElement {
@@ -181,7 +180,7 @@ pub(crate) fn play_icon() -> impl IntoElement {
             }
         },
     )
-    .size(ICON_LAUNCH)
+    .size(ui_length(ICON_LAUNCH))
     .flex_shrink_0()
 }
 
@@ -194,7 +193,7 @@ pub(crate) struct Button {
     selection: Option<(bool, SelectionStyle)>,
     full_width: bool,
     minimum_width: Pixels,
-    row_padding: (Pixels, Pixels),
+    padding: Option<(Pixels, Pixels)>,
     layout_scale: f32,
     fill_height: Option<Pixels>,
     compact_topbar: bool,
@@ -215,7 +214,7 @@ impl Button {
             selection: None,
             full_width: false,
             minimum_width: CONTROL_DESKTOP_MIN_TARGET,
-            row_padding: (LIST_ACTION_PADDING, LIST_ACTION_PADDING),
+            padding: None,
             layout_scale: 1.0,
             fill_height: None,
             compact_topbar: false,
@@ -276,7 +275,8 @@ impl Button {
         scale: f32,
     ) -> Self {
         let width = ICON_INLINE * scale;
-        Self::labeled_glyph(id, label, Icon::new(glyph).with_size(width), width).layout_scale(scale)
+        Self::labeled_glyph(id, label, Icon::new(glyph).size(ui_length(width)), width)
+            .layout_scale(scale)
     }
 
     pub(crate) fn labeled_glyph(
@@ -333,13 +333,18 @@ impl Button {
         self
     }
 
+    pub(crate) fn selected_in_content(mut self, selected: bool) -> Self {
+        self.selection = Some((selected, SelectionStyle::Content));
+        self
+    }
+
     pub(crate) fn selected_row(mut self, selected: bool) -> Self {
         self.selection = Some((selected, SelectionStyle::Row));
         self
     }
 
-    pub(crate) fn row_padding(mut self, horizontal: Pixels, vertical: Pixels) -> Self {
-        self.row_padding = (horizontal, vertical);
+    pub(crate) fn padding(mut self, horizontal: Pixels, vertical: Pixels) -> Self {
+        self.padding = Some((horizontal, vertical));
         self
     }
 
@@ -403,11 +408,16 @@ impl RenderOnce for Button {
         let loading = self.state == ButtonState::Loading;
         let ring_outset = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
         let row = matches!(self.selection, Some((_, SelectionStyle::Row)));
+        let content_selection = matches!(self.selection, Some((_, SelectionStyle::Content)));
         let selected_row = matches!(self.selection, Some((true, SelectionStyle::Row)));
         let selected = self.selection.is_some_and(|(selected, _)| selected);
-        let selection = self.selection.map_or(0., |(selected, _)| {
+        let selection = if let Some((selected, _)) = self.selection
+            && !content_selection
+        {
             selection_amount(self.id.clone(), selected, window, cx)
-        });
+        } else {
+            0.
+        };
         let selected_background = style
             .background
             .blend(colors.surface_selected.opacity(selection));
@@ -420,6 +430,11 @@ impl RenderOnce for Button {
             self.size.min_height() * scale
         };
         let target = min_height.max(CONTROL_DESKTOP_MIN_TARGET * scale);
+        let padding = self.padding.unwrap_or(if row {
+            (LIST_ACTION_PADDING, LIST_ACTION_PADDING)
+        } else {
+            (SPACE_S3, SPACE_S1)
+        });
         let radius = if icon_only || self.tile {
             RADIUS_NONE
         } else {
@@ -439,7 +454,7 @@ impl RenderOnce for Button {
                 .gap(SPACE_S2 * scale)
                 .child(
                     div()
-                        .w(glyph_width)
+                        .w(ui_length(glyph_width))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -483,27 +498,30 @@ impl RenderOnce for Button {
             .accessibility_label(self.label.clone())
             .disabled(!ready)
             .relative()
-            .min_w(self.minimum_width * scale)
-            .min_h(min_height)
+            .min_w(ui_length(self.minimum_width * scale))
+            .when_else(
+                compact_topbar,
+                |button| button.min_h(min_height),
+                |button| button.min_h(ui_length(min_height)),
+            )
             .when_some(self.fill_height, |button, minimum| {
                 button
                     .flex_grow(1.)
-                    .min_h((minimum * scale).max(min_height))
+                    .min_h(ui_length((minimum * scale).max(min_height)))
             })
-            .when(icon_only && !compact_topbar, |button| button.size(target))
+            .when(icon_only && !compact_topbar, |button| {
+                button.size(ui_length(target))
+            })
             .when(icon_only && compact_topbar, |button| {
                 button.w(SHELL_TOPBAR_ICON_TARGET_WIDTH)
             })
-            .when(row, |button| {
+            .when(!icon_only && !compact_topbar, |button| {
                 button
-                    .px(self.row_padding.0 * scale)
-                    .py(self.row_padding.1 * scale)
-            })
-            .when(!icon_only && !row && !compact_topbar, |button| {
-                button.px(SPACE_S3 * scale).py(SPACE_S1 * scale)
+                    .px(ui_length(padding.0 * scale))
+                    .py(ui_length(padding.1 * scale))
             })
             .rounded(radius)
-            .when(!row && !compact_topbar, |button| {
+            .when(!row && !compact_topbar && !content_selection, |button| {
                 button.border(STROKE_CONTROL)
             })
             .bg(if compact_topbar {
@@ -517,11 +535,13 @@ impl RenderOnce for Button {
                 button.w_full().justify_start()
             })
             .when_some(self.selection, |button, (selected, _)| {
-                button.selected(selected).aria_toggled(if selected {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                })
+                button
+                    .when(!content_selection, |button| button.selected(selected))
+                    .aria_toggled(if selected {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
             })
             .styles(|styles| {
                 styles

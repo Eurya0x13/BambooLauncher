@@ -14,7 +14,6 @@ mod model;
 mod overlay;
 mod pack_update;
 mod page_scaffold;
-mod preview;
 mod resources;
 mod settings;
 mod store;

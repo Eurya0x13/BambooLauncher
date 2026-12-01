@@ -239,7 +239,6 @@ secondary_route = "settings"
 account_route = "accounts"
 media_aspect = [16, 9]
 media_card_preferred_min = 248
-form_max = 720
 dialog_width = 448
 
 [layout.home]

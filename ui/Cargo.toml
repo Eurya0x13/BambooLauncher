@@ -12,6 +12,7 @@ bamboo-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 gpui-kit = "0.10"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 log = "0.4"
 mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
 serde = { version = "1", features = ["derive"] }
@@ -25,7 +26,6 @@ uuid = { version = "1", features = ["serde"] }
 async-channel = "2"
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 sha1 = "0.10"
 
 [build-dependencies]

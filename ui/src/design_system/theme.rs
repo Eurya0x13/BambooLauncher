@@ -4,7 +4,6 @@ use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Global};
 
-use super::CustomTheme;
 #[cfg(target_os = "android")]
 use super::tokens::{
     ANDROID_SCROLLBAR_DRAG_WIDTH, ANDROID_SCROLLBAR_INSET, ANDROID_SCROLLBAR_THUMB_WIDTH,
@@ -49,12 +48,7 @@ impl Appearance {
     }
 
     pub(crate) fn apply(self, cx: &mut App) {
-        self.apply_custom(None, cx);
-    }
-
-    pub(crate) fn apply_custom(self, theme: Option<&CustomTheme>, cx: &mut App) {
-        let colors = theme.map_or_else(|| self.default_palette(), |theme| theme.colors(self));
-        self.apply_palette(colors, cx);
+        self.apply_palette(self.default_palette(), cx);
     }
 
     pub(crate) fn apply_palette(self, colors: Palette, cx: &mut App) {
@@ -158,7 +152,7 @@ impl Appearance {
         }
     }
 
-    pub(super) fn default_palette(self) -> Palette {
+    pub(crate) fn default_palette(self) -> Palette {
         match self {
             Self::Dark => Palette::dark(),
             Self::Light => Palette::light(),

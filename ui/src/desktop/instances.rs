@@ -300,9 +300,15 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn instances_page(&self, cx: &Context<Self>) -> PageScaffold {
+    pub(super) fn instances_page(
+        &self,
+        width: gpui_kit::Pixels,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
         let list = &self.instance_list;
         let colors = palette(cx);
+        let compact = self.appearance.compact_instances();
+        let icon_size = if compact { BUTTON_SMALL } else { INSTANCE_ICON };
         let list_inset = SPACE_S3 + STROKE_CONTROL;
         let visible: Vec<_> = self
             .library
@@ -459,6 +465,71 @@ impl AppShell {
             return page.body(empty(caption, cx));
         }
 
+        if self.appearance.instance_grid() && !list.multi_select {
+            let cols = (f32::from(width - DESKTOP_MAIN_PADDING * 2.) / 230.)
+                .floor()
+                .clamp(1., 6.) as u16;
+            return page.body(
+                div()
+                    .id("instance-grid")
+                    .role(Role::List)
+                    .aria_label(tr!("实例列表"))
+                    .grid()
+                    .grid_cols(cols)
+                    .gap(if compact { SPACE_S2 } else { SPACE_S3 })
+                    .children(visible.into_iter().map(|instance| {
+                        let id = instance.id;
+                        let tile = column()
+                            .w_full()
+                            .gap(if compact { SPACE_S1 } else { SPACE_S2 })
+                            .py(if compact { px(0.) } else { SPACE_S1 })
+                            .child(
+                                row()
+                                    .items_center()
+                                    .child(instance_mark(instance, false, icon_size, cx))
+                                    .child(
+                                        column()
+                                            .flex_1()
+                                            .gap_0()
+                                            .child(TEXT_BODY.apply(
+                                                div().text_ellipsis().child(instance.name.clone()),
+                                            ))
+                                            .child(
+                                                TEXT_CAPTION
+                                                    .apply(muted(instance.version.clone(), cx)),
+                                            ),
+                                    )
+                                    .child(icon(IconName::ChevronRight)),
+                            )
+                            .child(
+                                row()
+                                    .flex_wrap()
+                                    .gap(SPACE_S2)
+                                    .child(loader_tag(instance.loader, cx))
+                                    .child(self.instance_status(instance, cx)),
+                            );
+                        div()
+                            .id(("instance-tile", id))
+                            .role(Role::ListItem)
+                            .min_w_0()
+                            .child(
+                                Button::with_content(
+                                    ("open-instance", id),
+                                    instance.name.clone(),
+                                    tile,
+                                )
+                                .tile()
+                                .full_width()
+                                .variant(ButtonVariant::Outline)
+                                .track_focus(&list.row_focus[&id])
+                                .on_click(cx.listener(
+                                    move |view, _, window, cx| view.open_detail(id, window, cx),
+                                )),
+                            )
+                    })),
+            );
+        }
+
         let header = TEXT_LABEL.apply(
             row()
                 .bg(colors.surface)
@@ -486,7 +557,7 @@ impl AppShell {
                         }),
                     )
                 }))
-                .child(div().w(INSTANCE_ICON))
+                .child(div().w(icon_size))
                 .child(div().flex_1().child(tr!("名称")))
                 .child(div().w(VERSION_COLUMN).child(tr!("游戏版本")))
                 .child(div().w(LOADER_COLUMN).child(tr!("Mod 加载器")))
@@ -505,7 +576,7 @@ impl AppShell {
                     let content =
                         row()
                             .w_full()
-                            .py(SPACE_S1)
+                            .py(if compact { px(0.) } else { SPACE_S1 })
                             .children(list.multi_select.then(|| {
                                 div()
                                     .w(SELECTION_COLUMN)
@@ -518,11 +589,11 @@ impl AppShell {
                                             .border_color(colors.border_control),
                                     )
                             }))
-                            .child(instance_mark(instance, false, INSTANCE_ICON, cx))
+                            .child(instance_mark(instance, false, icon_size, cx))
                             .child(
                                 column()
                                     .flex_1()
-                                    .gap(SPACE_S1)
+                                    .gap(if compact { px(0.) } else { SPACE_S1 })
                                     // Reserve the same wrapping width as in multi-select.
                                     .when(!list.multi_select, |name| {
                                         name.pr(SELECTION_COLUMN + SPACE_S3)
@@ -569,7 +640,7 @@ impl AppShell {
                     let button = if list.multi_select {
                         button
                             .selected_row(checked)
-                            .row_padding(list_inset, SPACE_S1 + STROKE_CONTROL)
+                            .padding(list_inset, SPACE_S1 + STROKE_CONTROL)
                             .state(ButtonState::disabled_if(instance.directory.is_none()))
                     } else {
                         button

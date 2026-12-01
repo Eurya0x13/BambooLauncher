@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
+#[cfg(test)]
 use std::{
     cell::Cell,
-    collections::BTreeMap,
     fs::File,
     io::{self, Read as _},
     path::Path,
@@ -8,15 +9,19 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{rgb, rgba};
+#[cfg(test)]
 use mlua::{
     HookTriggers, Lua, LuaOptions, LuaSerdeExt as _, StdLib, Value, VmState, chunk::ChunkMode,
 };
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
 
 use super::{Appearance, tokens::Palette};
 
+#[cfg(test)]
 const MAX_SOURCE_SIZE: u64 = 64 * 1024;
 
+#[cfg(test)]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ThemeDefinition {
@@ -27,17 +32,15 @@ pub(crate) struct ThemeDefinition {
     light: BTreeMap<String, String>,
 }
 
+#[cfg(test)]
 pub(crate) struct CustomTheme {
     pub(crate) name: String,
     dark: Palette,
     light: Palette,
 }
 
+#[cfg(test)]
 impl ThemeDefinition {
-    pub(crate) fn import(path: &Path) -> Result<Self> {
-        Self::from_lua(&read_theme(File::open(path)?)?)
-    }
-
     fn from_lua(source: &[u8]) -> Result<Self> {
         let lua = Lua::new_with(StdLib::NONE, LuaOptions::default())?;
         lua.set_memory_limit(2 * 1024 * 1024)?;
@@ -80,6 +83,7 @@ impl ThemeDefinition {
     }
 }
 
+#[cfg(test)]
 impl CustomTheme {
     pub(crate) fn load(path: &Path) -> Result<Option<Self>> {
         let file = match File::open(path) {
@@ -99,6 +103,7 @@ impl CustomTheme {
     }
 }
 
+#[cfg(test)]
 fn read_theme(file: File) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(MAX_SOURCE_SIZE + 1).read_to_end(&mut bytes)?;

@@ -1402,7 +1402,7 @@ fn fixed_menu(control: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-fn card(cx: &App) -> Div {
+pub(super) fn card(cx: &App) -> Div {
     panel(cx).w_full().gap_0().p_0().border_t(px(0.))
 }
 
@@ -1434,7 +1434,12 @@ fn legend(label: &'static str, value: String, fill: Option<gpui_kit::Hsla>, cx: 
     )
 }
 
-fn setting_row(title: &'static str, description: &str, control: impl IntoElement, cx: &App) -> Div {
+pub(super) fn setting_row(
+    title: &'static str,
+    description: &str,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
     let content = row()
         .justify_between()
         .w_full()
@@ -1451,7 +1456,10 @@ fn setting_row(title: &'static str, description: &str, control: impl IntoElement
                             .child(title),
                     ),
                 )
-                .child(TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
+                .children(
+                    (!description.is_empty())
+                        .then(|| TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
+                ),
         )
         .child(control);
     content

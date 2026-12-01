@@ -3,15 +3,15 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::Popover;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, AppContext as _, ClickEvent, Context, Edges, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, ScrollDelta,
-    ScrollEvent, ScrollHandle, ScrollSource, StatefulInteractiveElement as _, Styled as _, Task,
-    TouchPhase, Window, div, px,
+    Anchor, AnyElement, ClickEvent, Context, Edges, FocusHandle, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, Pixels, Render, Role, ScrollDelta, ScrollEvent,
+    ScrollHandle, ScrollSource, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Task, TouchPhase, Window, div, img, px,
 };
 
 use crate::design_system::{
-    Appearance, Button, ButtonVariant, CustomTheme, IconName, menu_open_up, palette,
-    scaled_bamboo_mark, scaled_icon, state_feedback, tokens::*,
+    Appearance, Button, ButtonVariant, IconName, menu_open_up, palette, scaled_bamboo_mark,
+    scaled_icon, state_feedback, tokens::*,
 };
 
 use super::{
@@ -24,12 +24,9 @@ use super::{
     model::{ItemId, Library},
     overlay::Overlay,
     pack_update::PackUpdatePage,
-    page_scaffold::{PageMotion, PageScaffold},
-    preview::ComponentPreview,
+    page_scaffold::PageMotion,
     resources::ResourceBrowser,
-    settings::{
-        SettingsTab, ThemePreference, custom_theme_path, game::GameSettings, preference_path,
-    },
+    settings::{SettingsTab, ThemePreference, appearance::AppearanceSettings, game::GameSettings},
     store,
     widgets::{column, muted, row},
 };
@@ -63,7 +60,6 @@ pub(super) enum Route {
     Launch(ItemId),
     Settings,
     Accounts,
-    Preview,
 }
 
 impl Route {
@@ -106,9 +102,7 @@ pub(crate) struct AppShell {
     pub(super) game_launch: super::launch::GameLaunch,
     pub(super) home_create_focus: FocusHandle,
     pub(super) home_details_focus: FocusHandle,
-    pub(super) preference: ThemePreference,
-    pub(super) custom_theme: Option<CustomTheme>,
-    pub(super) importing_theme: bool,
+    pub(super) appearance: AppearanceSettings,
     notice: Option<Notice>,
     pub(super) page_motion: Option<PageMotion>,
     sidebar_card: SidebarCard,
@@ -118,7 +112,6 @@ pub(crate) struct AppShell {
     sidebar_menu_open: bool,
     notice_timer: Option<Task<()>>,
     page_focus: FocusHandle,
-    preview: Entity<ComponentPreview>,
 }
 
 impl AppShell {
@@ -155,24 +148,15 @@ impl AppShell {
         let accounts = AccountPage::new(&library.accounts, cx);
         let instance_list = InstanceList::new(&library.instances, window, cx);
         let detail = InstanceDetail::new(window, cx);
-        let preference = preference_path()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|saved| ThemePreference::parse(saved.trim()))
-            .unwrap_or_default();
-        let (custom_theme, theme_error) = match custom_theme_path()
-            .as_deref()
-            .map(CustomTheme::load)
-            .transpose()
-        {
-            Ok(theme) => (theme.flatten(), None),
-            Err(error) => (
-                None,
-                Some(tr_format!("读取主题失败 - {error:#}", error = error)),
-            ),
-        };
-        preference
-            .resolve(window)
-            .apply_custom(custom_theme.as_ref(), cx);
+        let (appearance, theme_error) = AppearanceSettings::new(window, cx);
+        appearance.apply_theme(window, cx);
+        cx.on_app_quit(|view, _| {
+            if let Err(error) = view.appearance.flush() {
+                log::warn!("Could not save appearance: {error:#}");
+            }
+            std::future::ready(())
+        })
+        .detach();
         cx.observe_window_appearance(window, |view, window, cx| {
             view.apply_theme(window, cx);
             cx.notify();
@@ -186,11 +170,8 @@ impl AppShell {
             instance_export: None,
             pack_update: None,
             detail,
-            preference,
-            custom_theme,
-            importing_theme: false,
+            appearance,
             page_focus,
-            preview: cx.new(|cx| ComponentPreview::new(window, cx)),
             home_details_focus: cx.focus_handle(),
             overlay: None,
             icon_picker: None,
@@ -236,6 +217,7 @@ impl AppShell {
         if !errors.is_empty() {
             view.notify_message(errors.join(" - "), cx);
         }
+        view.refresh_wallpaper(window, cx);
         view
     }
 
@@ -327,15 +309,6 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let colors = palette(cx);
-        let current = match self.route {
-            Route::Detail(_)
-            | Route::Create
-            | Route::Launch(_)
-            | Route::ExportInstances
-            | Route::PackUpdate(_) => Route::Instances,
-            Route::Preview => Route::Settings,
-            route => route,
-        };
         let sidebar = div()
             .id("app-navigation")
             .role(Role::Navigation)
@@ -350,23 +323,12 @@ impl AppShell {
             .pl(SPACE_S4 * SIDEBAR_SCALE + safe.left)
             .pt(SHELL_SIDEBAR_PADDING)
             .pb(SHELL_SIDEBAR_PADDING + safe.bottom)
-            .bg(colors.surface)
+            .when(self.appearance.backdrop().is_none(), |sidebar| {
+                sidebar.bg(colors.surface)
+            })
             .border_r(STROKE_DIVIDER)
             .border_color(colors.border)
-            .children(Route::NAV.map(|(route, id, label, glyph)| {
-                Button::labeled_icon_scaled(id, tr!(label), glyph, SIDEBAR_SCALE)
-                    .tile()
-                    .full_width()
-                    .variant(ButtonVariant::Ghost)
-                    .selected(current == route)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if route == Route::Resources {
-                            view.open_resources(window, cx);
-                        } else {
-                            view.navigate(route, window, cx);
-                        }
-                    }))
-            }))
+            .children(self.navigation_buttons(cx))
             .child(div().flex_1());
         if compact {
             let width =
@@ -381,6 +343,35 @@ impl AppShell {
                 .children(self.launch_tile(SIDEBAR_SCALE, cx))
                 .child(self.sidebar_account(false, cx))
         }
+    }
+
+    fn current_navigation(&self) -> Route {
+        match self.route {
+            Route::Detail(_)
+            | Route::Create
+            | Route::Launch(_)
+            | Route::ExportInstances
+            | Route::PackUpdate(_) => Route::Instances,
+            route => route,
+        }
+    }
+
+    fn navigation_buttons(&self, cx: &Context<Self>) -> [Button; 4] {
+        let current = self.current_navigation();
+        Route::NAV.map(|(route, id, label, glyph)| {
+            Button::labeled_icon_scaled(id, tr!(label), glyph, SIDEBAR_SCALE)
+                .tile()
+                .full_width()
+                .variant(ButtonVariant::Ghost)
+                .selected(current == route)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if route == Route::Resources {
+                        view.open_resources(window, cx);
+                    } else {
+                        view.navigate(route, window, cx);
+                    }
+                }))
+        })
     }
 
     fn sidebar_account(&self, with_switch: bool, cx: &Context<Self>) -> Button {
@@ -730,7 +721,9 @@ impl AppShell {
             .pl(SHELL_TOPBAR_PADDING + safe.left)
             .pr(SHELL_TOPBAR_PADDING + safe.right)
             .pt(safe.top)
-            .bg(colors.surface)
+            .when(self.appearance.backdrop().is_none(), |bar| {
+                bar.bg(colors.surface)
+            })
             .border_b(STROKE_DIVIDER)
             .border_color(colors.border)
             .child(
@@ -780,6 +773,7 @@ impl AppShell {
                             }
                         }))
                     }))
+                    .child(self.layout_button(cx))
                     .child(
                         Button::topbar_icon("toggle-theme", theme_label, glyph).on_click(
                             cx.listener(move |view, _, window, cx| {
@@ -793,6 +787,8 @@ impl AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(16.) * self.appearance.ui_scale());
+        let backdrop = self.appearance.backdrop();
         let colors = palette(cx);
         #[cfg(target_os = "android")]
         let (safe, topbar_safe) = crate::android_insets::logical(window);
@@ -811,7 +807,7 @@ impl Render for AppShell {
             && (safe_height < COMPACT_RESOURCES_HEIGHT || workspace_width < filter_width);
         let mut page = match self.route {
             Route::Home => self.home_page(cx),
-            Route::Instances => self.instances_page(cx),
+            Route::Instances => self.instances_page(workspace_width, cx),
             Route::ExportInstances => self.instance_export_page(cx),
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
             Route::Detail(id) => self.instance_detail(id, compact_header, cx),
@@ -821,20 +817,8 @@ impl Render for AppShell {
             }
             Route::Download(id) => self.download_page(id, compact_header, cx),
             Route::Launch(id) => self.launch_page(id, compact_header, cx),
-            Route::Settings => self.settings_page(cx),
+            Route::Settings => self.settings_page(workspace_width, cx),
             Route::Accounts => self.accounts_page(cx),
-            Route::Preview => {
-                PageScaffold::new("component-preview", tr!("组件预览"), DESKTOP_MAIN_PADDING)
-                    .actions(
-                        Button::labeled_icon("preview-back", tr!("返回设置"), IconName::ArrowLeft)
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.navigate(Route::Settings, window, cx)
-                            })),
-                    )
-                    .body(self.preview.clone())
-            }
         };
         let back = page.take_topbar_back();
         let page = page.motion(self.page_motion);
@@ -848,8 +832,17 @@ impl Render for AppShell {
             })
             .flex()
             .flex_col()
+            .relative()
             .bg(colors.canvas)
             .text_color(colors.text)
+            .children(backdrop.map(|(image, opacity)| {
+                div().absolute().inset_0().overflow_hidden().child(
+                    img(image)
+                        .size_full()
+                        .object_fit(ObjectFit::Cover)
+                        .opacity(opacity),
+                )
+            }))
             .child(self.topbar(topbar_safe, back, compact_resources, cx))
             .child(
                 div()
@@ -920,6 +913,6 @@ impl Render for AppShell {
             .children(self.account_dialog(window, cx));
         #[cfg(not(target_os = "android"))]
         let viewport = viewport.children(self.java_dialog(window, cx));
-        viewport
+        viewport.children(self.appearance_dialog(window, cx))
     }
 }

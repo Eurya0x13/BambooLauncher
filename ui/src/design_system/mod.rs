@@ -1,6 +1,7 @@
 mod brand;
 mod button;
 mod controls;
+#[cfg(any(test, not(target_os = "android")))]
 mod custom_theme;
 mod fields;
 mod form_dialog;
@@ -21,7 +22,6 @@ pub(crate) use controls::{
 };
 #[cfg(not(target_os = "android"))]
 pub(crate) use custom_theme::resolve_palette;
-pub(crate) use custom_theme::{CustomTheme, ThemeDefinition};
 pub(crate) use fields::{
     Choice, SelectFieldState, fixed_field, localized_placeholder, menu_field, new_select,
     search_field, select_field, technical_field, text_field,

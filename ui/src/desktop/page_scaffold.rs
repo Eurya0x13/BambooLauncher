@@ -11,7 +11,7 @@ use crate::design_system::{
     Button, palette, scrollable,
     tokens::{
         BUTTON_MEDIUM, DESKTOP_PAGE_TOP_PADDING, MOTION_FAST, MOTION_NORMAL, MOTION_PAGE, SPACE_S1,
-        SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1,
+        SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, ui_length,
     },
 };
 
@@ -235,7 +235,7 @@ impl PageScaffold {
 fn frame(element: Div, padding: Pixels, width: Option<Pixels>) -> Div {
     element
         .w_full()
-        .px(padding)
+        .px(ui_length(padding))
         .when_some(width, |frame, width| frame.max_w(width).mx_auto())
 }
 
@@ -261,7 +261,7 @@ impl RenderOnce for PageScaffold {
             .flex()
             .items_center()
             .gap(SPACE_S3)
-            .min_h(BUTTON_MEDIUM)
+            .min_h(ui_length(BUTTON_MEDIUM))
             .children(self.image)
             .child(title_group)
             .children(self.actions);

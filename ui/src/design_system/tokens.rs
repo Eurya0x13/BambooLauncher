@@ -1,7 +1,11 @@
 use gpui_kit::{
-    BoxShadow, Div, FontWeight, Hsla, ParentElement as _, Pixels, SharedString, Size, Styled,
-    point, px, rgb, rgba, size,
+    BoxShadow, Div, FontWeight, Hsla, ParentElement as _, Pixels, Rems, SharedString, Size, Styled,
+    point, px, rems, rgb, rgba, size,
 };
+
+pub(crate) fn ui_length(length: Pixels) -> Rems {
+    rems(f32::from(length) / 16.)
+}
 
 pub(crate) struct TextStyle {
     pub(super) size: Pixels,
@@ -16,8 +20,8 @@ impl TextStyle {
 
     pub(crate) fn apply_scaled<T: Styled>(&self, element: T, scale: f32) -> T {
         element
-            .text_size(self.size * scale)
-            .line_height(self.line_height * scale)
+            .text_size(ui_length(self.size * scale))
+            .line_height(ui_length(self.line_height * scale))
             .font_weight(self.weight)
     }
 

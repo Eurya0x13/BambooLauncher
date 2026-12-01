@@ -13,7 +13,7 @@ use gpui_kit::{
 use super::controls::focus_outline;
 use super::tokens::{
     BUTTON_LARGE, BUTTON_MEDIUM, ICON_SMALL, RADIUS_NONE, SPACE_S1, STROKE_FIELD, TEXT_BODY,
-    TEXT_LABEL, TEXT_MONO,
+    TEXT_LABEL, TEXT_MONO, ui_length,
 };
 use super::{IconName, palette};
 use crate::i18n::LanguageChanged;
@@ -166,7 +166,7 @@ pub(crate) fn technical_field(
             .accessibility_id(id)
             .aria_label(label)
             .appearance(false)
-            .min_h(BUTTON_LARGE)
+            .min_h(ui_length(BUTTON_LARGE))
             .font_family(Theme::global(cx).mono_font_family.clone()),
         cx,
     );
@@ -212,7 +212,7 @@ pub(crate) fn menu_field<T: Clone + PartialEq + 'static>(
             .when_some(popup_width, |select, width| select.menu_width(width))
             .with_size(Size::Large)
             // GPUI Kit shares the size between the field and its menu rows.
-            .h(BUTTON_MEDIUM)
+            .h(ui_length(BUTTON_MEDIUM))
             .px(Size::Medium.input_px()),
         cx,
     );
@@ -242,7 +242,11 @@ fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
 }
 
 fn single_line<T: Styled>(control: T, cx: &App) -> T {
-    TEXT_BODY.apply(edit_surface(control, cx).min_h(BUTTON_MEDIUM).py(SPACE_S1))
+    TEXT_BODY.apply(
+        edit_surface(control, cx)
+            .min_h(ui_length(BUTTON_MEDIUM))
+            .py(SPACE_S1),
+    )
 }
 
 fn accessible_label(label: &'static str, error: Option<&'static str>) -> SharedString {

@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     writeln!(
         generated,
-        "pub(super) fn set_role(&mut self, role: &str, value: Hsla) -> bool {{ match role {{"
+        "#[cfg(any(test, not(target_os = \"android\")))]\npub(super) fn set_role(&mut self, role: &str, value: Hsla) -> bool {{ match role {{"
     )?;
     for color in COLORS {
         writeln!(generated, "{color:?} => self.{color} = value,")?;
@@ -149,7 +149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &spec["icon"],
             &["small", "medium", "large", "inline", "launch"],
         ),
-        ("LAYOUT", &spec["layout"], &["form_max", "dialog_width"]),
+        ("LAYOUT", &spec["layout"], &["dialog_width"]),
         ("HOME", &spec["layout"]["home"], &["recent_tile_min_height"]),
         (
             "FOOTER_ACTION",
