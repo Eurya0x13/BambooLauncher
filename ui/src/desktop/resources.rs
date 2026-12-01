@@ -1066,7 +1066,9 @@ impl AppShell {
             .h_full()
             .w(width)
             .flex_shrink_0()
-            .bg(colors.surface)
+            .when(self.appearance.backdrop().is_none(), |inspector| {
+                inspector.bg(colors.surface)
+            })
             .border_l(STROKE_DIVIDER)
             .border_color(colors.border);
         match self.resources.source() {

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Global, transparent_black};
 
 #[cfg(target_os = "android")]
 use super::tokens::{
@@ -118,7 +118,7 @@ impl Appearance {
             kit.primary_foreground = colors.on_accent;
             kit.secondary = colors.surface_hover;
             kit.secondary_foreground = colors.text;
-            kit.scrollbar = colors.surface_hover;
+            kit.scrollbar = transparent_black();
             kit.scrollbar_thumb = colors.border_control;
             kit.scrollbar_thumb_hover = colors.accent;
             kit.tab_active = colors.surface_selected;

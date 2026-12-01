@@ -44,6 +44,7 @@ struct PageFooter {
     content: AnyElement,
     min_content_height: Pixels,
     padding: Pixels,
+    show_wallpaper: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -177,13 +178,18 @@ impl PageScaffold {
     }
 
     pub(super) fn footer(self, content: impl IntoElement) -> Self {
-        self.with_footer(content, Pixels::ZERO, SPACE_S3)
+        self.with_footer(content, Pixels::ZERO, SPACE_S3, false)
     }
 
-    pub(super) fn instance_footer(self, content: impl IntoElement) -> Self {
+    pub(super) fn instance_footer(self, content: impl IntoElement, show_wallpaper: bool) -> Self {
         let summary_height =
             TEXT_H1.line_height + SPACE_S1 + TEXT_CAPTION.line_height + STROKE_DIVIDER * 2.;
-        self.with_footer(content, summary_height.max(BUTTON_MEDIUM), SPACE_S2)
+        self.with_footer(
+            content,
+            summary_height.max(BUTTON_MEDIUM),
+            SPACE_S2,
+            show_wallpaper,
+        )
     }
 
     fn with_footer(
@@ -191,11 +197,13 @@ impl PageScaffold {
         content: impl IntoElement,
         min_content_height: Pixels,
         padding: Pixels,
+        show_wallpaper: bool,
     ) -> Self {
         self.footer = Some(PageFooter {
             content: content.into_any_element(),
             min_content_height,
             padding,
+            show_wallpaper,
         });
         self
     }
@@ -397,7 +405,7 @@ impl RenderOnce for PageScaffold {
                     .flex_shrink_0()
                     .border_t(STROKE_DIVIDER)
                     .border_color(colors.border)
-                    .bg(colors.surface)
+                    .when(!footer.show_wallpaper, |footer| footer.bg(colors.surface))
                     .child(
                         frame(div().flex().flex_col(), self.padding, self.frame_width)
                             .justify_center()

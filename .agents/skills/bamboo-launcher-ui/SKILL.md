@@ -22,7 +22,7 @@ Implement and verify page changes directly in Rust and GPUI through the normal l
 | Desktop layout | Design system sections 5 and 9. Check the navigation, workspace and resource details at the 1280 × 480 logical-pixel client minimum and in a wider window. |
 | Android top bar | Follow the shared top-bar rules below. |
 | Focus, input, accessibility, or platform behavior | Design system sections 4 and 6. For Android, check landscape and short-height resource layouts, safe insets, touch, and the native keyboard editor on the affected host. |
-| Appearance settings | Use the [appearance contract](../../../ui/docs/DESIGN_SYSTEM.md#外观). Verify wallpaper across the host window, its removal in alternate layouts, and recovery to Bamboo from the host top bar. |
+| Appearance settings | Use the [appearance contract](../../../ui/docs/DESIGN_SYSTEM.md#外观). Verify wallpaper across the host window, including the [instance footer](../../../ui/docs/DESIGN_SYSTEM.md#桌面布局) on Home and instance details. Check its removal in alternate layouts and recovery to Bamboo from the host top bar. |
 | Component changes | Exercise the affected controls on their normal pages in light and dark mode. |
 
 ## Android top bar
@@ -36,6 +36,7 @@ Implement and verify page changes directly in Rust and GPUI through the normal l
 - Keep the title on the left and the six category buttons in one strip on the right. Use the category-specific primary fields in the design contract. The primary fields and the source, game version, category, and sort filters wrap independently in their existing order. [Resource toolbar](../../../ui/docs/DESIGN_SYSTEM.md#资源工具栏) - [GPUI resource page](../../../ui/src/desktop/resources.rs)
 - On Android, show the filter toggle when the safe viewport is shorter than 420 dp or the workspace cannot fit the secondary filters in one row. The primary fields stay visible. Reset clears active filters and preserves the source, resource type, target instance, and expanded state. [Android compact layout](../../../ui/docs/DESIGN_SYSTEM.md#短屏资源页)
 - Keep pagination above the results and the install action at the foot of the separate resource detail pane. On compact Android, the category strip scrolls horizontally when needed.
+- Let the global wallpaper show through the detail pane and fixed install area when visible. Use the theme surface under solid backgrounds. Scrollbars use transparent tracks and visible thumbs. Verify both scenarios in light and dark mode. [Resource toolbar](../../../ui/docs/DESIGN_SYSTEM.md#资源工具栏) - [Appearance](../../../ui/docs/DESIGN_SYSTEM.md#外观)
 
 ## Implement and verify
 

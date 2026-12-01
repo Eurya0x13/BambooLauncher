@@ -926,7 +926,7 @@ impl AppShell {
             .toolbar(tab)
             .separated()
             .track_scroll(&detail.scroll)
-            .instance_footer(footer);
+            .instance_footer(footer, self.appearance.backdrop().is_some());
 
         match detail.tab {
             DetailTab::Overview => {

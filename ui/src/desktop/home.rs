@@ -265,6 +265,7 @@ impl AppShell {
                                 )
                                 .child(self.launch_button("home-launch", instance_id, cx)),
                         ),
+                    self.appearance.backdrop().is_some(),
                 );
         } else {
             page = page.body(
