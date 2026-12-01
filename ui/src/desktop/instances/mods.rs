@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, StatusTone,
-        checkbox, loading_spinner, palette, search_field, status, toggle, tokens::*,
+        checkbox, loading_spinner, palette, search_field_on, status, toggle, tokens::*,
     },
     minecraft::modrinth,
 };
@@ -255,6 +255,7 @@ impl AppShell {
     }
 
     pub(super) fn mods_page(&self, instance: &Instance, cx: &Context<Self>) -> impl IntoElement {
+        let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.detail.mods;
         let colors = palette(cx);
         let id = instance.id;
@@ -287,11 +288,12 @@ impl AppShell {
             .child(
                 row()
                     .items_end()
-                    .child(div().flex_1().child(search_field(
+                    .child(div().flex_1().child(search_field_on(
                         "mod-search",
                         tr!("搜索模组"),
                         true,
                         &state.query,
+                        field_surface,
                         cx,
                     )))
                     .child(
@@ -429,7 +431,7 @@ impl AppShell {
                 let header = row()
                     .min_h(MODS_ROW_MIN_HEIGHT)
                     .bg(if chosen.is_empty() {
-                        colors.surface
+                        field_surface
                     } else {
                         colors.surface_selected
                     })

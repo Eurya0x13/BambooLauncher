@@ -205,6 +205,7 @@ impl AppShell {
             instance.directory.is_some()
                 && self.library.local_game_versions.contains(&instance.version)
         });
+        let surface_opacity = self.appearance.workspace_surface_opacity();
         let mut recent: Vec<_> = installed.clone().take(3).collect();
         let current = installed
             .find(|instance| Some(instance.id) == self.library.home)
@@ -225,7 +226,12 @@ impl AppShell {
                                 .items_stretch()
                                 .gap(SPACE_S4)
                                 .children(recent.into_iter().map(|item| {
-                                    Self::recent_instance_tile(item, instance_id == item.id, cx)
+                                    Self::recent_instance_tile(
+                                        item,
+                                        instance_id == item.id,
+                                        surface_opacity,
+                                        cx,
+                                    )
                                 })),
                         )
                         .child(self.news_panel(cx)),
@@ -281,6 +287,7 @@ impl AppShell {
     fn recent_instance_tile(
         instance: &Instance,
         selected: bool,
+        surface_opacity: f32,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let colors = palette(cx);
@@ -302,7 +309,7 @@ impl AppShell {
                     .child(
                         div()
                             .text_color(if selected {
-                                colors.accent
+                                colors.on_selected
                             } else {
                                 colors.text_muted
                             })
@@ -318,7 +325,17 @@ impl AppShell {
                     .child(
                         row()
                             .gap(SPACE_S2)
-                            .child(TEXT_CAPTION.apply(muted(instance.version.clone(), cx)))
+                            .child(
+                                TEXT_CAPTION.apply(
+                                    div()
+                                        .text_color(if selected {
+                                            colors.on_selected
+                                        } else {
+                                            colors.text_muted
+                                        })
+                                        .child(instance.version.clone()),
+                                ),
+                            )
                             .child(loader_tag(instance.loader, cx)),
                     ),
             );
@@ -328,13 +345,13 @@ impl AppShell {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .bg(colors.surface)
             .child(
                 Button::with_content(("home-instance", id), instance.name.clone(), content)
                     .tile()
                     .full_width()
                     .fill_height(HOME_RECENT_TILE_MIN_HEIGHT)
-                    .variant(ButtonVariant::Outline)
+                    .variant(ButtonVariant::Secondary)
+                    .surface_opacity(surface_opacity)
                     .selected(selected)
                     .on_click(cx.listener(move |view, _, _, cx| view.select_home_instance(id, cx))),
             )

@@ -5,9 +5,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div, transparent_black,
 };
 
 use super::controls::focus_outline;
@@ -98,21 +98,20 @@ pub(crate) fn text_field(
     error: Option<&'static str>,
     cx: &App,
 ) -> impl IntoElement {
-    input_field(id, label, state, error, false, cx)
+    text_field_on(id, label, state, error, palette(cx).surface, cx)
 }
 
-pub(crate) fn input_field(
+pub(crate) fn text_field_on(
     id: &'static str,
     label: &'static str,
     state: &Entity<InputState>,
     error: Option<&'static str>,
-    readonly: bool,
+    background: Hsla,
     cx: &App,
 ) -> impl IntoElement {
     let colors = palette(cx);
     let input = standard_input(id, accessible_label(label, error), state, cx)
-        .readonly(readonly)
-        .when(readonly, |input| input.bg(colors.surface_hover))
+        .bg(background)
         .when(error.is_some(), |input| input.border_color(colors.danger));
     field(id, label, FieldFrame::new(input, state, cx), error, cx)
 }
@@ -124,7 +123,19 @@ pub(crate) fn search_field(
     state: &Entity<InputState>,
     cx: &App,
 ) -> impl IntoElement {
+    search_field_on(id, label, visible_label, state, palette(cx).surface, cx)
+}
+
+pub(crate) fn search_field_on(
+    id: &'static str,
+    label: &'static str,
+    visible_label: bool,
+    state: &Entity<InputState>,
+    background: Hsla,
+    cx: &App,
+) -> impl IntoElement {
     let input = standard_input(id, label.into(), state, cx)
+        .bg(background)
         .prefix(
             div()
                 .text_color(palette(cx).text_muted)
@@ -186,13 +197,19 @@ pub(crate) fn select_field<T: Clone + PartialEq + 'static>(
     state: &Entity<SelectFieldState<T>>,
     cx: &App,
 ) -> impl IntoElement {
-    field(
-        id,
-        label,
-        menu_field(id, label, state, placeholder, None, cx),
-        None,
-        cx,
-    )
+    select_field_on(id, label, placeholder, state, palette(cx).surface, cx)
+}
+
+pub(crate) fn select_field_on<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    label: &'static str,
+    placeholder: &'static str,
+    state: &Entity<SelectFieldState<T>>,
+    background: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    let select = menu_control(id, label, state, placeholder, None, cx).bg(background);
+    field(id, label, FieldFrame::new(select, state, cx), None, cx)
 }
 
 pub(crate) fn menu_field<T: Clone + PartialEq + 'static>(
@@ -203,7 +220,22 @@ pub(crate) fn menu_field<T: Clone + PartialEq + 'static>(
     popup_width: Option<Pixels>,
     cx: &App,
 ) -> impl IntoElement {
-    let select = single_line(
+    FieldFrame::new(
+        menu_control(id, label, state, placeholder, popup_width, cx),
+        state,
+        cx,
+    )
+}
+
+fn menu_control<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    label: &'static str,
+    state: &Entity<SelectFieldState<T>>,
+    placeholder: &'static str,
+    popup_width: Option<Pixels>,
+    cx: &App,
+) -> Select<Vec<Choice<T>>> {
+    single_line(
         Select::new(state)
             .id(id)
             .accessibility_label(label)
@@ -215,8 +247,7 @@ pub(crate) fn menu_field<T: Clone + PartialEq + 'static>(
             .h(ui_length(BUTTON_MEDIUM))
             .px(Size::Medium.input_px()),
         cx,
-    );
-    FieldFrame::new(select, state, cx)
+    )
 }
 
 pub(crate) fn fixed_field(value: &'static str, cx: &App) -> impl IntoElement {
@@ -235,7 +266,7 @@ fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
     let colors = palette(cx);
     control
         .rounded(RADIUS_NONE)
-        .bg(colors.surface)
+        .bg(transparent_black())
         .text_color(colors.text)
         .border(STROKE_FIELD)
         .border_color(colors.border_control)

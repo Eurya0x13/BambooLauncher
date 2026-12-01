@@ -162,7 +162,7 @@ impl AppShell {
         .id("java-columns")
         .role(Role::Row)
         .min_h(BUTTON_SMALL)
-        .bg(colors.surface);
+        .bg(self.appearance.workspace_surface(cx));
         let jobs = self.java_downloads().map(|(id, release, label, tone)| {
             let package = release.clone();
             java_columns(

@@ -50,7 +50,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     private Typeface editorFont;
     private long lastKeyboardSession;
     private long gameId;
-    private int[] editorColors = {0xff1d2521, 0xffe9eee8, 0xffaebbb0, 0xff8ec8a8};
+    private int[] editorColors = {0xff282828, 0xffe3e3e3, 0xffc6c6c6, 0xff8bd6b6};
     private int[] startupColors;
     private float startupPadding;
     private float startupTrackHeight;

@@ -2,6 +2,11 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 use toml::Table;
 
+#[allow(dead_code)]
+#[path = "src/desktop/settings/wallpaper/preview.rs"]
+mod wallpaper_preview;
+
+const BUILTIN_WALLPAPER: &str = "docs/previews/appearance-bamboo-wallpaper.png";
 const DESIGN_SPEC: &str = "assets/design/tokens.toml";
 
 const COLORS: &[&str] = &[
@@ -59,6 +64,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let workspace_scale = android_scale("compact_workspace_scale")?;
     let sidebar_scale = android_scale("compact_sidebar_scale")?;
     let mut generated = String::new();
+    let wallpaper_control_opacity = spec["theme"]["wallpaper_control_opacity"]
+        .as_float()
+        .filter(|value| (0.0..=1.0).contains(value))
+        .ok_or("invalid theme.wallpaper_control_opacity")?;
+    writeln!(
+        generated,
+        "pub(crate) const WALLPAPER_CONTROL_OPACITY: f32 = {wallpaper_control_opacity}f32;"
+    )?;
     writeln!(
         generated,
         "pub(crate) const SHELL_SCALE: f32 = 1.0 / {workspace_scale}f32;"
@@ -434,5 +447,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let destination = PathBuf::from(env::var_os("OUT_DIR").ok_or("missing Cargo output path")?);
     fs::write(destination.join("design_tokens.rs"), generated)?;
+    println!("cargo:rerun-if-changed={BUILTIN_WALLPAPER}");
+    println!("cargo:rerun-if-changed=src/desktop/settings/wallpaper/preview.rs");
+    let wallpaper = image::open(BUILTIN_WALLPAPER)?;
+    fs::write(
+        destination.join("wallpaper-preview.rgba"),
+        wallpaper_preview::encode(&wallpaper.into_rgba8()),
+    )?;
     Ok(())
 }

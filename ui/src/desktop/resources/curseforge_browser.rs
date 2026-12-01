@@ -12,7 +12,7 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, Choice, ControlSize, SelectFieldState, StatusTone,
-        loading_indicator, new_select, scrollable, select_field, status, tokens::*,
+        loading_indicator, new_select, scrollable, select_field_on, status, tokens::*,
     },
     minecraft::{
         curseforge::{
@@ -86,12 +86,17 @@ impl CurseForgeBrowser {
             .cloned()
     }
 
-    pub(super) fn category_field(&self, cx: &App) -> impl gpui_kit::IntoElement {
-        select_field(
+    pub(super) fn category_field(
+        &self,
+        background: gpui_kit::Hsla,
+        cx: &App,
+    ) -> impl gpui_kit::IntoElement {
+        select_field_on(
             "curseforge-category",
             tr!("分类"),
             tr!("全部分类"),
             &self.category,
+            background,
             cx,
         )
     }
@@ -620,6 +625,7 @@ impl AppShell {
         inspector: Stateful<Div>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.resources.curseforge;
         let kind = self.resources.kind.curseforge();
         let label = self.resources.kind.label();
@@ -652,11 +658,12 @@ impl AppShell {
             ))
             .child(muted(project.summary.clone(), cx))
             .children(is_data_pack.then(|| {
-                select_field(
+                select_field_on(
                     "resource-world",
                     tr!("目标存档"),
                     tr!("选择存档"),
                     &self.resources.world,
+                    field_surface,
                     cx,
                 )
             }));
@@ -686,11 +693,12 @@ impl AppShell {
                 tr_format!("这个{label}没有匹配当前筛选的可安装版本。", label = label),
                 cx,
             )),
-            Remote::Ready(_) => body.child(select_field(
+            Remote::Ready(_) => body.child(select_field_on(
                 "curseforge-release",
                 tr!("版本"),
                 tr!("选择版本"),
                 &self.resources.release,
+                field_surface,
                 cx,
             )),
         };

@@ -7,8 +7,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AnyTooltip, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, PathBuilder, Pixels, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit::Toggled, canvas, div, point,
-    transparent_black,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, accesskit::Toggled,
+    canvas, div, point, transparent_black,
 };
 
 use super::motion::selection_amount;
@@ -110,19 +110,29 @@ impl ButtonColors {
                 foreground: colors.accent,
                 ..Self::resolve(ButtonVariant::Ghost, colors)
             },
-            ButtonVariant::Secondary | ButtonVariant::Outline | ButtonVariant::Ghost => Self {
-                background: match variant {
-                    ButtonVariant::Secondary => colors.surface,
-                    _ => transparent,
-                },
-                foreground: colors.text,
-                border: match variant {
-                    ButtonVariant::Ghost => transparent,
-                    _ => colors.border_control,
-                },
-                hover: colors.surface_hover,
-                pressed: colors.surface_pressed,
-            },
+            ButtonVariant::Secondary | ButtonVariant::Outline | ButtonVariant::Ghost => {
+                let (hover, pressed) = if cfg!(target_os = "android") {
+                    (colors.surface_hover, colors.surface_pressed)
+                } else {
+                    (
+                        colors.surface.blend(colors.accent.opacity(0.08)),
+                        colors.surface.blend(colors.accent.opacity(0.12)),
+                    )
+                };
+                Self {
+                    background: match variant {
+                        ButtonVariant::Secondary => colors.surface,
+                        _ => transparent,
+                    },
+                    foreground: colors.text,
+                    border: match variant {
+                        ButtonVariant::Ghost => transparent,
+                        _ => colors.border_control,
+                    },
+                    hover,
+                    pressed,
+                }
+            }
         }
     }
 }
@@ -196,6 +206,7 @@ pub(crate) struct Button {
     padding: Option<(Pixels, Pixels)>,
     layout_scale: f32,
     fill_height: Option<Pixels>,
+    surface_opacity: f32,
     compact_topbar: bool,
     tile: bool,
     variant: ButtonVariant,
@@ -217,6 +228,7 @@ impl Button {
             padding: None,
             layout_scale: 1.0,
             fill_height: None,
+            surface_opacity: 1.0,
             compact_topbar: false,
             tile: false,
             variant: ButtonVariant::default(),
@@ -353,6 +365,11 @@ impl Button {
         self
     }
 
+    pub(crate) fn surface_opacity(mut self, opacity: f32) -> Self {
+        self.surface_opacity = opacity;
+        self
+    }
+
     pub(crate) fn min_width(mut self, width: Pixels) -> Self {
         self.minimum_width = width.max(CONTROL_DESKTOP_MIN_TARGET);
         self
@@ -418,9 +435,13 @@ impl RenderOnce for Button {
         } else {
             0.
         };
-        let selected_background = style
-            .background
-            .blend(colors.surface_selected.opacity(selection));
+        let selection_fill = colors.surface_selected.opacity(selection);
+        let selected_background = if style.background.a == 0.0 {
+            selection_fill
+        } else {
+            style.background.blend(selection_fill)
+        }
+        .opacity(self.surface_opacity);
         let icon_only = matches!(self.content, ButtonContent::Icon(_));
         let compact_topbar = self.compact_topbar;
         let scale = self.layout_scale;
@@ -486,7 +507,7 @@ impl RenderOnce for Button {
                 } else {
                     style.border
                 })
-                .bg(transparent_black().blend(colors.surface_selected.opacity(selection)))
+                .bg(selection_fill)
                 .child(content)
                 .into_any_element()
         } else {
@@ -554,17 +575,27 @@ impl RenderOnce for Button {
                     .disabled(|disabled| {
                         disabled.when(!loading, |disabled| {
                             disabled
-                                .bg(colors.surface_disabled)
+                                .bg(colors.surface_disabled.opacity(self.surface_opacity))
                                 .text_color(colors.text_disabled)
                                 .border_color(transparent_black())
                         })
                     })
             })
             .when(ready, |button| button.cursor_pointer())
-            .when(ready && !selected_row, |button| {
+            .when(ready && (!selected || content_selection), |button| {
+                let feedback = |style: StyleRefinement, background: Hsla| {
+                    let style = style.bg(background.opacity(self.surface_opacity));
+                    if !cfg!(target_os = "android")
+                        && matches!(self.variant, ButtonVariant::AccentGhost)
+                    {
+                        style.text_color(colors.on_selected)
+                    } else {
+                        style
+                    }
+                };
                 button
-                    .hover(|style_refinement| style_refinement.bg(style.hover))
-                    .active(|style_refinement| style_refinement.bg(style.pressed))
+                    .hover(|state| feedback(state, style.hover))
+                    .active(|state| feedback(state, style.pressed))
             })
             .when(loading, |button| button.aria_description(tr!("正在处理")))
             .when_some(self.on_click, |button, handler| button.on_click(handler))

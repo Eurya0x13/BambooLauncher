@@ -14,8 +14,8 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState,
-    SelectFieldState, StatusTone, checkbox, choice_mark, icon, palette, search_field, select_field,
-    status, tabs, tokens::*,
+    SelectFieldState, StatusTone, checkbox, choice_mark, icon, palette, search_field_on,
+    select_field_on, status, tabs, tokens::*,
 };
 
 use super::{
@@ -305,6 +305,7 @@ impl AppShell {
         width: gpui_kit::Pixels,
         cx: &Context<Self>,
     ) -> PageScaffold {
+        let field_surface = self.appearance.workspace_surface(cx);
         let list = &self.instance_list;
         let colors = palette(cx);
         let compact = self.appearance.compact_instances();
@@ -328,25 +329,28 @@ impl AppShell {
         let all = !selectable.is_empty() && marked == selectable.len();
         let toolbar = row()
             .items_end()
-            .child(div().flex_1().child(search_field(
+            .child(div().flex_1().child(search_field_on(
                 "instance-query",
                 tr!("查询名称"),
                 true,
                 &list.query,
+                field_surface,
                 cx,
             )))
-            .child(div().w(SPACE_S12 * 3.).child(select_field(
+            .child(div().w(SPACE_S12 * 3.).child(select_field_on(
                 "instance-version-filter",
                 tr!("游戏版本"),
                 tr!("全部版本"),
                 &list.version,
+                field_surface,
                 cx,
             )))
-            .child(div().w(SPACE_S12 * 3.).child(select_field(
+            .child(div().w(SPACE_S12 * 3.).child(select_field_on(
                 "instance-loader-filter",
                 tr!("Mod 加载器"),
                 tr!("全部加载器"),
                 &list.loader,
+                field_surface,
                 cx,
             )))
             .child(
@@ -361,6 +365,7 @@ impl AppShell {
                 .tile()
                 .variant(ButtonVariant::Outline)
                 .selected(list.multi_select)
+                .surface_opacity(field_surface.a)
                 .state(ButtonState::disabled_if(
                     !list.multi_select && selectable.is_empty(),
                 ))
@@ -520,7 +525,8 @@ impl AppShell {
                                 )
                                 .tile()
                                 .full_width()
-                                .variant(ButtonVariant::Outline)
+                                .variant(ButtonVariant::Secondary)
+                                .surface_opacity(field_surface.a)
                                 .track_focus(&list.row_focus[&id])
                                 .on_click(cx.listener(
                                     move |view, _, window, cx| view.open_detail(id, window, cx),
@@ -532,7 +538,7 @@ impl AppShell {
 
         let header = TEXT_LABEL.apply(
             row()
-                .bg(colors.surface)
+                .bg(field_surface)
                 .px(list_inset)
                 .min_h(TEXT_LABEL.line_height + SPACE_S2 * 2. + STROKE_DIVIDER)
                 .border_b(STROKE_DIVIDER)
@@ -955,6 +961,7 @@ impl AppShell {
                     .child(form.fields(
                         no_name.then_some(tr!("请输入实例名称。")),
                         &self.game_settings,
+                        self.appearance.workspace_surface(cx),
                         cx,
                     ))
             }))),

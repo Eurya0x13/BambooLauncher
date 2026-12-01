@@ -37,6 +37,6 @@ fn lua_can_replace_and_restore_theme_colors() {
         .run::<()>("restore.lua", b"ui.setTheme(nil)")
         .unwrap();
     let restored = commands.take_palette(Appearance::Dark).unwrap();
-    assert_eq!(restored.canvas, rgb(0x282A29).into());
+    assert_eq!(restored.canvas, rgb(0x111111).into());
     assert_eq!(restored.on_selected, rgb(0xCFE9DA).into());
 }

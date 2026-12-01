@@ -180,7 +180,7 @@ impl AppShell {
                                     .role(Role::Row)
                                     .min_h(BUTTON_LARGE + SPACE_S3)
                                     .px(SPACE_S3)
-                                    .bg(colors.surface)
+                                    .bg(self.appearance.workspace_surface(cx))
                                     .border_color(colors.border)
                                     .when(index > 0, |row| row.border_t(STROKE_DIVIDER))
                                     .child(

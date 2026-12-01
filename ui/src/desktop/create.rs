@@ -1187,22 +1187,23 @@ impl AppShell {
                     .child(TEXT_H3.apply(div().child(tr!("运行配置"))))
                     .child(runtime_summary(&instance, Some(&self.game_settings), cx)),
             );
+        let surface = self.appearance.workspace_surface(cx);
         if compact {
             return page
-                .child(form.name_field(None, cx))
+                .child(form.name_field(None, surface, cx))
                 .child(summary)
-                .child(form.game.instance_panel(&self.game_settings, cx));
+                .child(form.game.instance_panel(&self.game_settings, surface, cx));
         }
         page.child(
             row()
                 .items_start()
                 .gap(SPACE_S6)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(form.fields(None, &self.game_settings, cx)),
-                )
+                .child(div().flex_1().min_w_0().child(form.fields(
+                    None,
+                    &self.game_settings,
+                    surface,
+                    cx,
+                )))
                 .child(summary.flex_1().min_w_0()),
         )
     }

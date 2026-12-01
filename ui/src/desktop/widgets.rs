@@ -1,5 +1,5 @@
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     Window, div, img, point, transparent_black,
@@ -40,12 +40,15 @@ pub(super) fn focus_text_on_desktop(
 }
 
 pub(super) fn panel(cx: &App) -> Div {
-    let colors = palette(cx);
+    panel_on(palette(cx).surface, cx)
+}
+
+pub(super) fn panel_on(surface: Hsla, cx: &App) -> Div {
     column()
-        .bg(colors.surface)
+        .bg(surface)
         .p(SPACE_S4)
         .border(STROKE_DIVIDER)
-        .border_color(colors.border)
+        .border_color(palette(cx).border)
 }
 
 pub(super) fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -357,19 +360,32 @@ impl InstanceForm {
         focus_text_on_desktop(&self.name, container, window, cx);
     }
 
-    pub(super) fn name_field(&self, error: Option<&'static str>, cx: &App) -> impl IntoElement {
-        crate::design_system::text_field("instance-name", tr!("实例名称"), &self.name, error, cx)
+    pub(super) fn name_field(
+        &self,
+        error: Option<&'static str>,
+        surface: Hsla,
+        cx: &App,
+    ) -> impl IntoElement {
+        crate::design_system::text_field_on(
+            "instance-name",
+            tr!("实例名称"),
+            &self.name,
+            error,
+            surface,
+            cx,
+        )
     }
 
     pub(super) fn fields(
         &self,
         error: Option<&'static str>,
         settings: &GameSettings,
+        surface: Hsla,
         cx: &Context<AppShell>,
     ) -> impl IntoElement {
         column()
             .gap(SPACE_S2)
-            .child(self.name_field(error, cx))
-            .child(self.game.instance_panel(settings, cx))
+            .child(self.name_field(error, surface, cx))
+            .child(self.game.instance_panel(settings, surface, cx))
     }
 }

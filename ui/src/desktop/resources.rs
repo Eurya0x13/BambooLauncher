@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonVariant, Choice, ControlSize, IconName, InputEvent, InputState, SelectEvent,
-    SelectFieldState, icon, new_select, palette, search_field, select_field, tokens::*,
+    SelectFieldState, icon, new_select, palette, search_field_on, select_field_on, tokens::*,
 };
 use crate::minecraft::{
     Loader, curseforge,
@@ -776,6 +776,7 @@ impl AppShell {
         compact_header: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
+        let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.resources;
         let curseforge = state.source() == ResourceSource::CurseForge;
         let filter_width = RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4. + SPACE_S4 * 3.;
@@ -800,37 +801,44 @@ impl AppShell {
         let show_filters = !compact || state.filters_expanded;
         let filters = show_filters.then(|| {
             grid()
-                .child(div().min_w_0().child(select_field(
+                .child(div().min_w_0().child(select_field_on(
                     "resource-source",
                     tr!("下载源"),
                     tr!("全部来源"),
                     &state.source,
+                    field_surface,
                     cx,
                 )))
-                .child(div().min_w_0().child(select_field(
+                .child(div().min_w_0().child(select_field_on(
                     "resource-game",
                     tr!("游戏版本"),
                     tr!("全部版本"),
                     &state.game,
+                    field_surface,
                     cx,
                 )))
                 .child(div().min_w_0().child(if curseforge {
-                    state.curseforge.category_field(cx).into_any_element()
+                    state
+                        .curseforge
+                        .category_field(field_surface, cx)
+                        .into_any_element()
                 } else {
-                    select_field(
+                    select_field_on(
                         "resource-category",
                         tr!("分类"),
                         tr!("全部分类"),
                         &state.category,
+                        field_surface,
                         cx,
                     )
                     .into_any_element()
                 }))
-                .child(div().min_w_0().child(select_field(
+                .child(div().min_w_0().child(select_field_on(
                     "resource-sort",
                     tr!("排序"),
                     tr!("相关度"),
                     &state.sort,
+                    field_surface,
                     cx,
                 )))
         });
@@ -847,6 +855,7 @@ impl AppShell {
                         .size(ControlSize::Small)
                         .variant(ButtonVariant::Outline)
                         .selected(state.kind == kind)
+                        .surface_opacity(field_surface.a)
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.change_resource_kind(kind, window, cx)
                         })),
@@ -895,30 +904,33 @@ impl AppShell {
             .pb(SPACE_S4)
             .child(
                 grid()
-                    .child(div().min_w_0().col_span(search_span).child(search_field(
+                    .child(div().min_w_0().col_span(search_span).child(search_field_on(
                         "resource-query",
                         tr!("搜索"),
                         true,
                         &state.query,
+                        field_surface,
                         cx,
                     )))
                     .children(
                         matches!(state.kind, ResourceKind::Pack | ResourceKind::Mod).then(|| {
-                            div().min_w_0().col_span(target_span).child(select_field(
+                            div().min_w_0().col_span(target_span).child(select_field_on(
                                 "resource-loader",
                                 tr!("目标模组加载器"),
                                 tr!("全部加载器"),
                                 &state.loader,
+                                field_surface,
                                 cx,
                             ))
                         }),
                     )
                     .children((state.kind != ResourceKind::Pack).then(|| {
-                        div().min_w_0().col_span(target_span).child(select_field(
+                        div().min_w_0().col_span(target_span).child(select_field_on(
                             "resource-target",
                             tr!("目标实例"),
                             tr!("无可选实例"),
                             &state.target,
+                            field_surface,
                             cx,
                         ))
                     })),

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, IntoElement,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Hsla, IntoElement,
     ParentElement as _, Styled as _, Window, div, px, relative,
 };
 
@@ -28,7 +28,7 @@ use super::{AppShell, SettingsTab};
 use crate::desktop::{
     page_scaffold::PageScaffold,
     store,
-    widgets::{column, muted, panel, row, select},
+    widgets::{column, muted, panel_on, row, select},
 };
 
 #[derive(Clone)]
@@ -612,6 +612,7 @@ impl AdvancedForm {
     pub(in crate::desktop) fn instance_panel(
         &self,
         settings: &GameSettings,
+        surface: Hsla,
         cx: &Context<AppShell>,
     ) -> impl IntoElement {
         let ui = self.ui.read(cx);
@@ -664,7 +665,7 @@ impl AdvancedForm {
             .gap(SPACE_S1)
             .child(TEXT_LABEL.apply(div().child(tr!("实例游戏设置"))))
             .child(
-                card(cx)
+                card(surface, cx)
                     .child(setting_row(
                         tr!("高级游戏设置"),
                         tr!("按项覆盖全局游戏设置。"),
@@ -1187,6 +1188,7 @@ impl AppShell {
         };
         let settings = &self.game_settings;
         let value = form.value(&settings.saved, cx);
+        let surface = self.appearance.workspace_surface(cx);
         let integrity = form.integrity.clone();
         let sync_game_language = form.sync_game_language.clone();
         let directories = form.directories.clone();
@@ -1232,7 +1234,7 @@ impl AppShell {
             column()
                 .child(TEXT_H3.apply(div().child(tr!("基本设置"))))
                 .child(
-                    card(cx)
+                    card(surface, cx)
                         .child(setting_row(
                             tr!("语言"),
                             &tr_format!("当前界面语言 - {}", Locale::current().display_name()),
@@ -1302,9 +1304,9 @@ impl AppShell {
                         )),
                 )
                 .child(TEXT_H3.apply(div().child(tr!("全局游戏设置"))))
-                .child(card(cx).child(form.game.rows(settings, cx)))
+                .child(card(surface, cx).child(form.game.rows(settings, cx)))
                 .child(
-                    card(cx)
+                    card(surface, cx)
                         .child(disclosure(
                             "game-directories",
                             tr!("游戏目录"),
@@ -1402,8 +1404,12 @@ fn fixed_menu(control: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn card(cx: &App) -> Div {
-    panel(cx).w_full().gap_0().p_0().border_t(px(0.))
+pub(super) fn card(surface: Hsla, cx: &App) -> Div {
+    panel_on(surface, cx)
+        .w_full()
+        .gap_0()
+        .p_0()
+        .border_t(px(0.))
 }
 
 fn inset(cx: &App) -> Div {

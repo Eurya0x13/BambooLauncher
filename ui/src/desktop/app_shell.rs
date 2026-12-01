@@ -328,7 +328,18 @@ impl AppShell {
             })
             .border_r(STROKE_DIVIDER)
             .border_color(colors.border)
-            .children(self.navigation_buttons(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .gap(if cfg!(target_os = "android") {
+                        SPACE_S2 * SIDEBAR_SCALE
+                    } else {
+                        SPACE_S1 * SIDEBAR_SCALE
+                    })
+                    .children(self.navigation_buttons(cx)),
+            )
             .child(div().flex_1());
         if compact {
             let width =
@@ -356,14 +367,17 @@ impl AppShell {
         }
     }
 
-    fn navigation_buttons(&self, cx: &Context<Self>) -> [Button; 4] {
+    fn navigation_buttons(&self, cx: &Context<Self>) -> [Button; Route::NAV.len()] {
         let current = self.current_navigation();
+        let surface_opacity = self.appearance.workspace_surface_opacity();
         Route::NAV.map(|(route, id, label, glyph)| {
             Button::labeled_icon_scaled(id, tr!(label), glyph, SIDEBAR_SCALE)
                 .tile()
                 .full_width()
                 .variant(ButtonVariant::Ghost)
-                .selected(current == route)
+                .selected_row(current == route)
+                .padding(SPACE_S3, SPACE_S1)
+                .surface_opacity(surface_opacity)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if route == Route::Resources {
                         view.open_resources(window, cx);

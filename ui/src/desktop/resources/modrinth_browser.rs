@@ -12,7 +12,7 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, Choice, ControlSize, StatusTone, loading_indicator,
-        palette, scrollable, select_field, status, tokens::*,
+        palette, scrollable, select_field_on, status, tokens::*,
     },
     minecraft::{
         modrinth::{self, ContentKind, PackDirectory, ProjectType},
@@ -691,6 +691,7 @@ impl AppShell {
         inspector: Stateful<Div>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let field_surface = self.appearance.workspace_surface(cx);
         let resources = &self.resources;
         let kind = resources.kind.modrinth().expect("Modrinth category");
         let download_only =
@@ -729,11 +730,12 @@ impl AppShell {
             .child(muted(project.description.clone(), cx))
             .children(
                 (kind == ProjectType::Content(ContentKind::DataPack)).then(|| {
-                    select_field(
+                    select_field_on(
                         "resource-world",
                         tr!("目标存档"),
                         tr!("选择存档"),
                         &resources.world,
+                        field_surface,
                         cx,
                     )
                 }),
@@ -770,11 +772,12 @@ impl AppShell {
                 ));
             }
             Remote::Ready(_) => {
-                body = body.child(select_field(
+                body = body.child(select_field_on(
                     "resource-release",
                     tr!("版本"),
                     tr!("选择版本"),
                     &resources.release,
+                    field_surface,
                     cx,
                 ));
             }

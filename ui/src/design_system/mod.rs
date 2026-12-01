@@ -24,7 +24,8 @@ pub(crate) use controls::{
 pub(crate) use custom_theme::resolve_palette;
 pub(crate) use fields::{
     Choice, SelectFieldState, fixed_field, localized_placeholder, menu_field, new_select,
-    search_field, select_field, technical_field, text_field,
+    search_field, search_field_on, select_field, select_field_on, technical_field, text_field,
+    text_field_on,
 };
 pub(crate) use form_dialog::{FormDialog, form_dialog};
 pub(crate) use gpui_kit::assets::IconName;

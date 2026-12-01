@@ -174,8 +174,9 @@ pub(crate) struct AppearanceSettings {
     scale: RangeControl,
     save_pending: bool,
     save_task: Option<Task<()>>,
-    wallpaper_task: Option<Task<()>>,
+    wallpaper_task: Option<(Background, Task<()>)>,
     wallpapers: HashMap<Background, CachedWallpaper>,
+    preview: Option<(Background, Arc<RenderImage>)>,
     pick_in_progress: bool,
     color_dialog: Option<ColorDialog>,
     color_trigger: FocusHandle,
@@ -224,10 +225,18 @@ impl AppearanceSettings {
                     let saved = &mut view.appearance.saved;
                     match (kind, event) {
                         (RangeKind::Opacity, SliderEvent::Change(value)) => {
+                            let was_hidden = saved.opacity == 0;
                             saved.opacity = value.end().round() as u8;
+                            if was_hidden && saved.opacity > 0 {
+                                view.refresh_wallpaper(window, cx);
+                            }
                         }
                         (RangeKind::Blur, SliderEvent::Change(value)) => {
-                            saved.blur = value.end().round() as u8;
+                            let blur = value.end().round() as u8;
+                            if saved.blur == blur {
+                                return;
+                            }
+                            saved.blur = blur;
                             view.refresh_wallpaper(window, cx);
                         }
                         (RangeKind::Scale, SliderEvent::Change(_)) => {
@@ -260,6 +269,7 @@ impl AppearanceSettings {
                 save_task: None,
                 wallpaper_task: None,
                 wallpapers: HashMap::new(),
+                preview: None,
                 pick_in_progress: false,
                 color_dialog: None,
                 color_trigger: cx.focus_handle(),
@@ -287,12 +297,40 @@ impl AppearanceSettings {
         if self.saved.opacity == 0 {
             return None;
         }
-        let (_, image) = self
+        let source = self.saved.background;
+        let image = self
             .wallpapers
-            .get(&self.saved.background)?
-            .rendered
-            .as_ref()?;
+            .get(&source)
+            .and_then(|cached| cached.rendered.as_ref().map(|(_, image)| image))
+            .or_else(|| {
+                self.preview
+                    .as_ref()
+                    .filter(|(active, _)| *active == source)
+                    .map(|(_, image)| image)
+            })?;
         Some((image.clone(), f32::from(self.saved.opacity) / 100.))
+    }
+
+    pub(crate) fn workspace_surface_opacity(&self) -> f32 {
+        if self.backdrop().is_some() {
+            crate::design_system::tokens::WALLPAPER_CONTROL_OPACITY
+        } else {
+            1.0
+        }
+    }
+
+    pub(crate) fn workspace_surface(&self, cx: &App) -> Hsla {
+        crate::design_system::palette(cx)
+            .surface
+            .opacity(self.workspace_surface_opacity())
+    }
+
+    fn rendered_blur(&self, source: Background) -> Option<u8> {
+        self.wallpapers
+            .get(&source)?
+            .rendered
+            .as_ref()
+            .map(|(blur, _)| *blur)
     }
 
     pub(crate) fn apply_theme(&self, window: &Window, cx: &mut App) {
@@ -364,64 +402,115 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(crate) fn refresh_wallpaper(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.appearance;
-        state.wallpaper_task = None;
         let source = state.saved.background;
-        if source == Background::Solid {
+        if state
+            .wallpaper_task
+            .as_ref()
+            .is_some_and(|(active, _)| *active == source)
+        {
+            // The active render picks up the latest slider value on completion.
+            return;
+        }
+        state.wallpaper_task = None;
+        if let Some((_, image)) = state.preview.take() {
+            cx.drop_image(image, Some(window));
+        }
+        if source == Background::Solid || state.saved.opacity == 0 {
             return;
         }
         let blur = state.saved.blur;
-        let cached = state.wallpapers.get(&source);
-        let rendered = cached.and_then(|wallpaper| wallpaper.rendered.as_ref());
-        if rendered.is_some_and(|(existing, _)| *existing == blur) {
+        if state.rendered_blur(source) == Some(blur) {
             return;
         }
-        let debounce = rendered.is_some();
-        let cached = cached.map(|wallpaper| wallpaper.pixels.clone());
-        state.wallpaper_task = Some(cx.spawn_in(window, async move |view, cx| {
-            let executor = cx.background_executor();
-            if debounce {
-                executor.timer(Duration::from_millis(70)).await;
-            }
-            let outcome = executor
+        let cached = state
+            .wallpapers
+            .get(&source)
+            .map(|wallpaper| wallpaper.pixels.clone());
+        if cached.is_none() {
+            let preview = match source {
+                Background::Builtin => wallpaper::first_frame(None, blur),
+                Background::Custom => source
+                    .path()
+                    .and_then(|path| wallpaper::first_frame(Some(&path), blur)),
+                Background::Solid => None,
+            };
+            state.preview = preview.map(|image| (source, image));
+        }
+        let needs_preview = state.preview.is_none();
+        let task = cx.spawn_in(window, async move |view, cx| {
+            let outcome = cx
+                .background_executor()
                 .spawn(async move {
-                    let pixels = match (cached, source) {
-                        (Some(image), _) => image,
-                        (_, Background::Builtin) => Arc::new(wallpaper::builtin()?),
-                        (_, Background::Custom) => Arc::new(wallpaper::open(
-                            &source.path().context(tr!("保存目录无效"))?,
-                        )?),
+                    let (pixels, pending_cache) = match (cached, source) {
+                        (Some(image), _) => (image, None),
+                        (_, Background::Builtin) => (Arc::new(wallpaper::builtin()?), None),
+                        (_, Background::Custom) => {
+                            let path = source.path().context(tr!("保存目录无效"))?;
+                            let (image, cache) = wallpaper::open_managed(&path, needs_preview)?;
+                            (Arc::new(image), cache)
+                        }
                         (_, Background::Solid) => unreachable!(),
                     };
                     let image = wallpaper::render(&pixels, blur);
-                    Ok::<_, anyhow::Error>((pixels, image))
+                    Ok::<_, anyhow::Error>((pixels, image, pending_cache))
                 })
                 .await;
-            let _ = view.update_in(cx, |view, window, cx| match outcome {
-                Ok((pixels, image)) => {
-                    let previous = view.appearance.wallpapers.insert(
-                        source,
-                        CachedWallpaper {
-                            pixels,
-                            rendered: Some((blur, image)),
-                        },
-                    );
-                    if let Some((_, image)) = previous.and_then(|wallpaper| wallpaper.rendered) {
-                        cx.drop_image(image, Some(window));
-                    }
-                    cx.notify();
+            let _ = view.update_in(cx, |view, window, cx| {
+                let state = &mut view.appearance;
+                state.wallpaper_task = None;
+                let requested = state.saved.blur;
+                if state.rendered_blur(source) == Some(requested) {
+                    return;
                 }
-                Err(error) => {
-                    view.appearance.saved.background = Background::Solid;
-                    view.appearance.source.update(cx, |state, cx| {
-                        state.set_selected_value(&Background::Solid, window, cx)
-                    });
-                    view.save_appearance(cx);
-                    view.notify_message(tr_format!("无法读取壁纸 - {error:#}", error = error), cx);
+                match outcome {
+                    Ok((pixels, image, pending_cache)) => {
+                        if let Some((_, preview)) = state.preview.take() {
+                            cx.drop_image(preview, Some(window));
+                        }
+                        if let Some(cache) = pending_cache {
+                            let original = pixels.clone();
+                            cx.background_executor()
+                                .spawn(async move {
+                                    let _ = cache.write(&original);
+                                })
+                                .detach();
+                        }
+                        let previous = state.wallpapers.insert(
+                            source,
+                            CachedWallpaper {
+                                pixels,
+                                rendered: Some((blur, image)),
+                            },
+                        );
+                        if let Some((_, image)) = previous.and_then(|wallpaper| wallpaper.rendered)
+                        {
+                            cx.drop_image(image, Some(window));
+                        }
+                        cx.notify();
+                        if requested != blur {
+                            view.refresh_wallpaper(window, cx);
+                        }
+                    }
+                    Err(error) => {
+                        if let Some((_, image)) = state.preview.take() {
+                            cx.drop_image(image, Some(window));
+                        }
+                        view.appearance.saved.background = Background::Solid;
+                        view.appearance.source.update(cx, |state, cx| {
+                            state.set_selected_value(&Background::Solid, window, cx)
+                        });
+                        view.save_appearance(cx);
+                        view.notify_message(
+                            tr_format!("无法读取壁纸 - {error:#}", error = error),
+                            cx,
+                        );
+                    }
                 }
             });
-        }));
+        });
+        state.wallpaper_task = Some((source, task));
     }
 
     fn choose_wallpaper(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -458,6 +547,7 @@ impl AppShell {
                 state.pick_in_progress = false;
                 match outcome {
                     Ok(Some(image)) => {
+                        state.wallpaper_task = None;
                         state.saved.background = Background::Custom;
                         state.source.update(cx, |state, cx| {
                             state.set_selected_value(&Background::Custom, window, cx)

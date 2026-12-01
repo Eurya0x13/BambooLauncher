@@ -27,6 +27,7 @@ impl AppShell {
         let state = &self.appearance;
         let saved = state.saved;
         let colors = palette(cx);
+        let surface = state.workspace_surface(cx);
         let narrow = width < px(760.) * state.ui_scale();
 
         let modes = row().flex_wrap().children(
@@ -100,7 +101,7 @@ impl AppShell {
         .selected(custom.is_some())
         .track_focus(&state.color_trigger)
         .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
-        let theme = card(cx)
+        let theme = card(surface, cx)
             .child(setting_row(
                 tr!("显示模式"),
                 tr!("跟随系统时，界面随设备外观自动切换。"),
@@ -125,7 +126,7 @@ impl AppShell {
                 cx,
             ));
 
-        let display = card(cx)
+        let display = card(surface, cx)
             .border_t(STROKE_DIVIDER)
             .when(!narrow, |card| card.flex_row())
             .child(
@@ -195,7 +196,7 @@ impl AppShell {
                     .child(self.instance_view_preview(cx)),
             );
 
-        let font_motion = card(cx)
+        let font_motion = card(surface, cx)
             .child(setting_row(
                 tr!("自定义字体"),
                 tr!("Google Sans - TTF 和 OTF 支持待接入。"),
@@ -217,7 +218,7 @@ impl AppShell {
                 ),
                 cx,
             ));
-        let material = card(cx).child(setting_row(
+        let material = card(surface, cx).child(setting_row(
             tr!("窗口材质"),
             tr!("当前使用默认材质。亚克力和云母待接入，需系统支持。"),
             Button::with_content(
@@ -250,7 +251,7 @@ impl AppShell {
         let saved = state.saved;
         let enabled = saved.background != Background::Solid;
         let content =
-            card(cx)
+            card(state.workspace_surface(cx), cx)
                 .child(setting_row(
                     tr!("背景来源"),
                     match saved.background {

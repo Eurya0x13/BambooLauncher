@@ -5,7 +5,7 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState,
-    SelectFieldState, palette, search_field, select_field, tokens::*,
+    SelectFieldState, palette, search_field_on, select_field_on, tokens::*,
 };
 
 use crate::desktop::{
@@ -117,6 +117,7 @@ impl AppShell {
     }
 
     pub(super) fn content_page(&self, instance: &Instance, cx: &Context<Self>) -> impl IntoElement {
+        let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.detail.content;
         let id = instance.id;
         let kind = state.kind;
@@ -261,11 +262,12 @@ impl AppShell {
             .child(
                 row()
                     .items_end()
-                    .child(div().flex_1().child(search_field(
+                    .child(div().flex_1().child(search_field_on(
                         "installed-content-query",
                         tr!("搜索内容"),
                         true,
                         &state.query,
+                        field_surface,
                         cx,
                     )))
                     .child(
@@ -286,11 +288,12 @@ impl AppShell {
                     .child(TEXT_CAPTION.apply(muted(tr_format!("共 {} 项", rows.len()), cx))),
             )
             .children((kind == ResourceKind::Data).then(|| {
-                div().w(DESKTOP_INSPECTOR_WIDTH).child(select_field(
+                div().w(DESKTOP_INSPECTOR_WIDTH).child(select_field_on(
                     "content-world",
                     tr!("目标存档"),
                     tr!("无（实例已下载）"),
                     &state.world,
+                    field_surface,
                     cx,
                 ))
             }))

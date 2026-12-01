@@ -72,6 +72,15 @@ def contrast_groups(rules):
     }
 
 
+def wallpaper_surfaces(palette, opacity, backdrop):
+    composite = palette.copy()
+    for role in ("surface", "surface_selected"):
+        channels = bytes.fromhex(palette[role][1:])
+        fill = bytes(round(channel * opacity + backdrop * (1 - opacity)) for channel in channels)
+        composite[role] = "#" + fill.hex()
+    return composite
+
+
 def check_contract(contract):
     if contract["schema_version"] not in (1, 2):
         raise ValueError("unsupported design contract schema")
@@ -92,6 +101,25 @@ def check_contract(contract):
                         f"{name} {category}: {foreground} on {background} is {ratio:.3f}:1, requires {threshold}:1",
                         file=sys.stderr,
                     )
+        if (opacity := contract["theme"].get("wallpaper_control_opacity")) is not None:
+            if not 0 <= opacity <= 1:
+                raise ValueError("wallpaper_control_opacity must be between 0 and 1")
+            checks = (
+                ("text", "surface", "text_min"),
+                ("text_muted", "surface", "text_min"),
+                ("on_selected", "surface_selected", "text_min"),
+                ("border_control", "surface", "non_text_min"),
+            )
+            for backdrop in (0, 255):
+                composite = wallpaper_surfaces(palette, opacity, backdrop)
+                for fg, bg, threshold in checks:
+                    ratio = contrast(composite, fg, bg)
+                    if ratio < contract["contrast"][threshold]:
+                        violations += 1
+                        print(
+                            f"{name} wallpaper {backdrop}: {fg} on {bg} is {ratio:.3f}:1",
+                            file=sys.stderr,
+                        )
     return violations == 0
 
 

@@ -61,8 +61,8 @@ final class StartupPanel extends FrameLayout {
     private static final int MUTED_TEXT = 5;
     private static final int ACCENT = 6;
     private static final int TRACK = 7;
-    private static final int[] FALLBACK = {0xff282a29, 0xff313331, 0xff505954, 0xff949d97,
-            0xffe2e3e0, 0xffbfc9c2, 0xff8bd6b6, 0xff464846};
+    private static final int[] FALLBACK = {0xff111111, 0xff1c1c1c, 0xff484848, 0xff9b9b9b,
+            0xffe3e3e3, 0xffc6c6c6, 0xff8bd6b6, 0xff343434};
 
     private final Context strings;
     private final Typeface font;
