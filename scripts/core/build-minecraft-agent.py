@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -44,8 +46,17 @@ def dependency(cache, key):
     path = cache / name
     if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == expected:
         return path
-    with urllib.request.urlopen(f"{repository}/{directory}/{name}", timeout=30) as response:
-        payload = response.read()
+    url = f"{repository}/{directory}/{name}"
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                payload = response.read()
+            break
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt == 2 or (isinstance(error, urllib.error.HTTPError)
+                                and error.code not in (408, 429, 500, 502, 503, 504)):
+                raise RuntimeError(f"Failed to download {name} from {url}: {error}") from error
+            time.sleep(2 ** attempt)
     if hashlib.sha256(payload).hexdigest() != expected:
         raise ValueError(f"Checksum mismatch for {name}")
     with tempfile.NamedTemporaryFile(dir=cache, delete=False) as output:

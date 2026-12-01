@@ -25,20 +25,8 @@ jobs:
           sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Check theme
         run: python3 scripts/ui/check_theme.py
-      - name: Build Minecraft agents
-        run: |
-          set -o pipefail
-          bash scripts/core/prepare-agent-deps.sh target/agent-dependencies
-          for attempt in 1 2 3; do
-            if python3 scripts/core/build-minecraft-agent.py target/agent-dependencies target/minecraft-agent/bamboo-minecraft-agent.jar 2>&1 | tee "$RUNNER_TEMP/agent-build.log"; then
-              exit 0
-            fi
-            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
-          done
-          if [ -f "$RUNNER_TEMP/agent-build.log" ]; then
-            tail -n 6 "$RUNNER_TEMP/agent-build.log" | while IFS= read -r line; do echo "::error::$line"; done
-          fi
-          exit 1
+      - name: Prepare desktop agent dependencies
+        run: bash scripts/core/prepare-agent-deps.sh target/minecraft-agent/dependencies
       - name: Build desktop launcher
         run: cargo build-platform desktop --release --locked -j 2
 
