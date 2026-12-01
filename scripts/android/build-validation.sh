@@ -112,6 +112,8 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java" \
     "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java" \
     "$java_sources/dev/bamboo/game/GameActivity.java" \
+    "$java_sources/dev/bamboo/game/CapturePermission.java" \
+    "$java_sources/dev/bamboo/game/OpenALOutput.java" \
     "$java_sources/dev/bamboo/game/StartupPanel.java" \
     "$java_sources/dev/bamboo/game/MovementPad.java" \
     "$java_sources/dev/bamboo/game/FrameRateHud.java" \
@@ -159,7 +161,7 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
     archive.write(legacy, "assets/game/lwjgl2/" + legacy.name)
     archive.write(staging / "lwjgl2/bamboo-lwjgl2-hardware.jar", "assets/game/lwjgl2/bamboo-lwjgl2-hardware.jar")
     archive.write(game_assets / "lwjgl2/LWJGL2-LICENSE.txt", "assets/licenses/lwjgl2/LWJGL2-LICENSE.txt")
-    for dependency in ("lwjgl3", "jna", "sdl3"):
+    for dependency in ("lwjgl3", "jna", "sdl3", "openal"):
         for notice in sorted((native / (dependency + "-notices")).iterdir()):
             archive.write(notice, f"assets/licenses/{dependency}/{notice.name}")
     for notice in sorted((native / "vulkan-probe-notices").glob("*")):

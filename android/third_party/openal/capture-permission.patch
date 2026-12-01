@@ -1,0 +1,46 @@
+--- a/alc/alc.cpp
++++ b/alc/alc.cpp
+@@ -3118,6 +3118,8 @@
+ /************************************************
+  * ALC capture functions
+  ************************************************/
++extern "C" bool bambooAllowMicrophoneCapture();
++
+ ALC_API ALCdevice* ALC_APIENTRY alcCaptureOpenDevice(const ALCchar *deviceName, ALCuint frequency, ALCenum format, ALCsizei samples) noexcept
+ {
+     InitConfig();
+@@ -3180,6 +3182,14 @@
+     TRACE("Capture format: {}, {}, {}hz, {} / {} buffer",
+         DevFmtChannelsString(device->FmtChans), DevFmtTypeString(device->FmtType),
+         device->mSampleRate, device->mUpdateSize, device->mBufferSize);
++
++    // A foreground Android permission request may wait for the user.
++    // Keep it outside ListLock so playback and device queries remain available.
++    if(!bambooAllowMicrophoneCapture())
++    {
++        alcSetError(nullptr, ALC_INVALID_VALUE);
++        return nullptr;
++    }
+
+     try {
+         auto backend = CaptureFactory->createBackend(device.get(), BackendType::Capture);
+--- a/libopenal.version
++++ b/libopenal.version
+@@ -1,5 +1,7 @@
+ {
+ global:
++Java_dev_bamboo_game_GameActivity_nativeBindOpenAL;
++Java_dev_bamboo_game_OpenALOutput_setDefaults;
+ alBuffer3f;
+ alBuffer3i;
+ alBufferData;
+--- a/fmt-11.1.1/include/fmt/format.h
++++ b/fmt-11.1.1/include/fmt/format.h
+@@ -43,6 +43,7 @@
+ #ifndef FMT_MODULE
+ #  include <cmath>    // std::signbit
+ #  include <cstddef>  // std::byte
++#  include <cstdlib>  // malloc, free
+ #  include <cstdint>  // uint32_t
+ #  include <cstring>  // std::memcpy
+ #  include <limits>   // std::numeric_limits

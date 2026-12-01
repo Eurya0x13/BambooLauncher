@@ -1,0 +1,154 @@
+--- a/alc/backends/oboe.cpp
++++ b/alc/backends/oboe.cpp
+@@ -6,7 +6,10 @@
+ #include <cassert>
+ #include <cstdint>
+ #include <cstring>
+-
++#include <optional>
++
++#include "alc/alconfig.h"
++#include "oboe_playback.h"
+ #include "alnumeric.h"
+ #include "alstring.h"
+ #include "core/device.h"
+@@ -27,6 +30,7 @@
+     explicit OboePlayback(DeviceBase *device) : BackendBase{device} { }
+
+     oboe::ManagedStream mStream;
++    std::optional<bamboo::audio::PlaybackTuner> mTuner;
+
+     oboe::DataCallbackResult onAudioReady(oboe::AudioStream *oboeStream, void *audioData,
+         int32_t numFrames) override;
+@@ -37,6 +41,7 @@
+     bool reset() override;
+     void start() override;
+     void stop() override;
++    ClockLatency getClockLatency() override;
+ };
+
+
+@@ -69,9 +74,11 @@
+
+     /* Open a basic output stream, just to ensure it can work. */
+     oboe::ManagedStream stream;
+-    oboe::Result result{oboe::AudioStreamBuilder{}.setDirection(oboe::Direction::Output)
+-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+-        ->openManagedStream(stream)};
++    oboe::AudioStreamBuilder builder;
++    builder.setDirection(oboe::Direction::Output);
++    builder.setUsage(oboe::Usage::Game);
++    builder.setPerformanceMode(oboe::PerformanceMode::LowLatency);
++    const auto result = bamboo::audio::openPlayback(builder, stream);
+     if(result != oboe::Result::OK)
+         throw al::backend_exception{al::backend_error::DeviceError, "Failed to create stream: {}",
+             oboe::convertToText(result)};
+@@ -91,11 +98,12 @@
+     builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::None);
+     builder.setChannelConversionAllowed(false);
+     builder.setFormatConversionAllowed(false);
+-    builder.setCallback(this);
++    builder.setDataCallback(this);
++    builder.setErrorCallback(this);
+
+     if(mDevice->Flags.test(FrequencyRequest))
+     {
+-        builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::High);
++        builder.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium);
+         builder.setSampleRate(static_cast<int32_t>(mDevice->mSampleRate));
+     }
+     if(mDevice->Flags.test(ChannelsRequest))
+@@ -131,7 +139,8 @@
+         builder.setFormat(format);
+     }
+
+-    oboe::Result result{builder.openManagedStream(mStream)};
++    mTuner.reset(); // Release the control thread before replacing its stream.
++    oboe::Result result{bamboo::audio::openPlayback(builder, mStream)};
+     /* If the format failed, try asking for the defaults. */
+     while(result == oboe::Result::ErrorInvalidFormat)
+     {
+@@ -143,13 +152,21 @@
+             builder.setChannelCount(oboe::ChannelCount::Unspecified);
+         else
+             break;
+-        result = builder.openManagedStream(mStream);
++        result = bamboo::audio::openPlayback(builder, mStream);
+     }
+     if(result != oboe::Result::OK)
+         throw al::backend_exception{al::backend_error::DeviceError, "Failed to create stream: {}",
+             oboe::convertToText(result)};
+-    mStream->setBufferSizeInFrames(std::min(static_cast<int32_t>(mDevice->mBufferSize),
+-        mStream->getBufferCapacityInFrames()));
++    const bool routeBuffer = mStream->getAudioApi() == oboe::AudioApi::AAudio
++        && mStream->getPerformanceMode() == oboe::PerformanceMode::LowLatency
++        && mStream->getFramesPerBurst() > 0 && mStream->getBufferSizeInFrames() > 0
++        && !ConfigValueUInt(mDevice->mDeviceName, {}, "period_size")
++        && !ConfigValueUInt(mDevice->mDeviceName, {}, "periods");
++    if(!routeBuffer)
++        mStream->setBufferSizeInFrames(std::min(static_cast<int32_t>(mDevice->mBufferSize),
++            mStream->getBufferCapacityInFrames()));
++    else if(mStream->isXRunCountSupported())
++        mTuner.emplace(*mStream);
+     TRACE("Got stream with properties:\n{}", oboe::convertToText(mStream.get()));
+
+     if(static_cast<uint>(mStream->getChannelCount()) != mDevice->channelsFromFmt())
+@@ -198,7 +215,29 @@
+     mDevice->mBufferSize = std::max(mDevice->mUpdateSize*2u,
+         static_cast<uint32_t>(mStream->getBufferSizeInFrames()));
+
++    if(routeBuffer)
++    {
++        const auto frames = mStream->getBufferSizeInFrames();
++        if(frames > 0)
++        {
++            mDevice->mBufferSize = static_cast<uint32_t>(frames);
++            mDevice->mUpdateSize = std::min(mDevice->mBufferSize,
++                static_cast<uint32_t>(mStream->getFramesPerBurst()));
++        }
++    }
+     return true;
++}
++
++ClockLatency OboePlayback::getClockLatency()
++{
++    auto ret = BackendBase::getClockLatency();
++    if(mTuner)
++    {
++        const auto frames = std::max(0, mTuner->frames() - static_cast<int32_t>(mDevice->mUpdateSize));
++        ret.Latency = std::chrono::seconds{frames};
++        ret.Latency /= mDevice->mSampleRate;
++    }
++    return ret;
+ }
+
+ void OboePlayback::start()
+@@ -207,10 +246,16 @@
+     if(result != oboe::Result::OK)
+         throw al::backend_exception{al::backend_error::DeviceError, "Failed to start stream: {}",
+             oboe::convertToText(result)};
++    if(mTuner)
++    {
++        try { mTuner->start(); }
++        catch(const std::system_error &err) { WARN("Oboe buffer tuner unavailable: {}", err.what()); }
++    }
+ }
+
+ void OboePlayback::stop()
+ {
++    if(mTuner) mTuner->stop();
+     oboe::Result result{mStream->stop()};
+     if(result != oboe::Result::OK)
+         ERR("Failed to stop stream: {}", oboe::convertToText(result));
+@@ -345,7 +390,10 @@
+ bool OboeBackendFactory::init() { return true; }
+
+ bool OboeBackendFactory::querySupport(BackendType type)
+-{ return type == BackendType::Playback || type == BackendType::Capture; }
++{
++    // Keep capture on the existing Android OpenSL backend.
++    return type == BackendType::Playback;
++}
+
+ auto OboeBackendFactory::enumerate(BackendType type) -> std::vector<std::string>
+ {

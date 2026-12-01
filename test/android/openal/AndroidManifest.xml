@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.bamboo.audioqa">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <application android:label="Bamboo 音效对照" android:extractNativeLibs="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".ProbeActivity$OpenSL" android:process=":opensl"
+            android:screenOrientation="portrait" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".ProbeActivity$Oboe" android:process=":oboe"
+            android:screenOrientation="portrait" android:exported="false"/>
+        <activity android:name=".ProbeActivity$BufferBaseline" android:process=":fixedbuffer"
+            android:screenOrientation="portrait" android:exported="true"/>
+        <activity android:name=".ProbeActivity$RouteBaseline" android:process=":sdkdefaults"
+            android:screenOrientation="portrait" android:exported="true"/>
+        <activity android:name=".ProbeActivity$AdaptiveBuffer" android:process=":oboe"
+            android:screenOrientation="portrait" android:exported="false"/>
+    </application>
+</manifest>

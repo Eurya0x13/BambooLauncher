@@ -64,6 +64,7 @@ jobs:
           bash scripts/core/prepare-agent-deps.sh target/startup-dependencies
           python3 scripts/core/build-minecraft-agent.py --android target/startup-dependencies target/startup-dependencies/agent.jar
           bash scripts/android/check-startup.sh target/startup-dependencies
+          bash scripts/android/openal/test.sh
       - if: matrix.suite == 'legacy-gl'
         env:
           __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/50_mesa.json

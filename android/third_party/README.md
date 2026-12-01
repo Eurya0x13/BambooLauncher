@@ -10,6 +10,7 @@ Bamboo 的 C/C++ 宿主适配位于 [android/game/](../game/)。
 | `glfw/`、`gpui-mobile/` | Android 宿主适配补丁 |
 | `glibc-worker/` | 验证宿主使用的 LZ4 许可 |
 | `lwjgl/` | ARM64 随包库及许可 |
+| `openal/` | OpenAL Soft 1.24.3 的按需录音授权与 Oboe 1.11.2 播放适配 |
 | `lwjgl2/` | 兼容 Java 源、生成器补丁与运行时许可 |
 | `mobilegl/`、`swappy/` | MobileGL 与 AGDK Frame Pacing 源树的补丁 |
 

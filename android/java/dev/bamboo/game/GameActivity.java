@@ -1,7 +1,9 @@
 package dev.bamboo.game;
 
+import android.Manifest;
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
@@ -36,6 +38,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     public static final String STARTUP_COLORS = "dev.bamboo.game.STARTUP_COLORS";
     public static final String STARTUP_PADDING = "dev.bamboo.game.STARTUP_PADDING";
     public static final String STARTUP_TRACK_HEIGHT = "dev.bamboo.game.STARTUP_TRACK_HEIGHT";
+    private static final int MICROPHONE_REQUEST = 0xba7;
+    private static volatile CapturePermission activeMicrophone;
     private static final long STARTUP_POLL_MS = 80;
     private static final long MOVEMENT_PAD_POLL_MS = 100;
     private static final long FRAME_RATE_POLL_MS = 1000;
@@ -45,6 +49,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         System.loadLibrary("bamboo_game");
     }
 
+    private static native void nativeBindOpenAL();
     private static native void requestDebugHud();
     private static native void nativeGameBack();
     private static native boolean nativeMovementAvailable();
@@ -66,6 +71,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private boolean resumed, surfaceLive, startupFinished;
     private View fadingPanel;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final CapturePermission microphone = new CapturePermission(
+            () -> checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+            task -> uiHandler.post(task), this::requestMicrophone);
     private final Runnable pollStartup = this::refreshStartup;
     private final Runnable pollMovementPad = this::refreshMovementPad;
     private final Runnable pollFrameRates = this::refreshFrameRates;
@@ -89,8 +97,42 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         });
     }
 
+    // Called by the bundled OpenAL Soft at alcCaptureOpenDevice, before its device lock.
+    private static boolean allowMicrophoneCapture() {
+        CapturePermission permission = activeMicrophone;
+        return permission != null && permission.acquire(Looper.myLooper() != Looper.getMainLooper());
+    }
+
+    private void requestMicrophone() {
+        if (!resumed || isFinishing() || isDestroyed()) {
+            microphone.unavailable();
+            return;
+        }
+        try {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE_REQUEST);
+        } catch (RuntimeException error) {
+            Log.w("BambooGame", "Cannot request microphone permission", error);
+            microphone.unavailable();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == MICROPHONE_REQUEST) {
+            microphone.answer(results.length == 1 && permissions.length == 1 &&
+                    Manifest.permission.RECORD_AUDIO.equals(permissions[0]) &&
+                    results[0] == PackageManager.PERMISSION_GRANTED);
+        }
+    }
+
     @Override protected void onCreate(Bundle state) {
-        if (getIntent().hasExtra(LAUNCH_REQUEST)) nativeBeginStartup();
+        if (getIntent().hasExtra(LAUNCH_REQUEST)) {
+            System.loadLibrary("openal");
+            OpenALOutput.initialize(this);
+            nativeBindOpenAL();
+            activeMicrophone = microphone;
+            nativeBeginStartup();
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SPLIT_TOUCH);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams attributes = getWindow().getAttributes();
@@ -132,6 +174,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     }
 
     @Override protected void onDestroy() {
+        if (activeMicrophone == microphone) activeMicrophone = null;
+        microphone.close();
         clearOverlays();
         stopObservingDisplay();
         if (removeBackCallback != null) removeBackCallback.run();

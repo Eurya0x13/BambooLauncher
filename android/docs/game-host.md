@@ -1,5 +1,15 @@
 # Android 游戏宿主
 
+## 游戏音频
+
+**播放。** 默认使用 OpenAL Soft 的 Oboe 播放后端。AAudio 输出流无法打开时，Oboe 尝试 OpenSL ES。OpenAL Soft 的独立 OpenSL 后端也随包提供。游戏播放流请求低延迟、游戏用途和独占模式。Android 可以授予共享流，独占打开失败时以相同格式重试共享。默认采用设备采样率，应用指定其他采样率时允许 Oboe 以中等质量转换。 [OpenAL 构建](../../scripts/android/openal/build.sh) · [Android 低延迟音频指南](https://developer.android.com/games/sdk/oboe/low-latency-audio?hl=zh-cn)
+
+AAudio 低延迟输出按当前设备的 burst 大小设置双缓冲。支持欠载计数时，控制线程使用 Oboe 的 `LatencyTuner` 在欠载后逐个 burst 增加缓冲，最多到该流容量。停止播放时停止检查，重建流时重新协商。显式设置的 OpenAL `period_size` 或 `periods` 优先。音频回调只负责混音。 [播放适配](../third_party/openal/oboe-playback.patch) · [Oboe 调节器](https://github.com/google/oboe/blob/1.11.2/src/common/LatencyTuner.cpp)
+
+Oboe 的 OpenSL ES 后端从 Android `AudioManager` 取得内置输出的默认采样率和每个 burst 的帧数，缺失的属性分别沿用 Oboe 默认值。AAudio 使用打开后的流参数。外接耳机和蓝牙的实际缓冲可能更大。 [Oboe 接入指南](https://github.com/google/oboe/blob/main/docs/GettingStarted.md#obtaining-optimal-latency) · [流参数与生命周期](https://github.com/google/oboe/blob/main/docs/FullGuide.md)
+
+**录音。** 模组首次打开随包 OpenAL 的录音设备时，由前台游戏 Activity 请求麦克风权限。授权后同一次调用继续打开设备，拒绝时向调用方返回设备不可用。同一会话的自动重试复用权限结果。普通音效播放无需麦克风权限。 [OpenAL 录音入口](../third_party/openal/capture-permission.patch) · [权限处理](../java/dev/bamboo/game/CapturePermission.java)
+
 ## 进程和资源
 
 启动器向 `GameActivity` 传递运行时、游戏目录、classpath 和 JVM 参数。

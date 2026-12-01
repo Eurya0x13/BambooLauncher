@@ -217,6 +217,7 @@ fi
 bindings=()
 if [[ "$variant" == launcher ]]; then
     lwjgl_343="$output/lwjgl3-343"
+    bash "$script_dir/openal/build.sh" "$output/openal" "$ndk" "$native"
     bash "$script_dir/lwjgl3/build-native.sh" "$lwjgl_343" "$ndk" "$lwjgl_343/native"
     bindings=(--built "$lwjgl_343/native")
     cp -r -- "$lwjgl_343/native/lwjgl3-notices" "$native/"
@@ -388,6 +389,7 @@ if [[ "$variant" == launcher ]]; then
 OSHI_OVERLAYS
     install -D -m 644 -t "${3:?pass the launcher native output directory}" "$native"/*.so
     install -D -m 644 -t "$3/lwjgl3-notices" "$native/lwjgl3-notices/"*
+    install -D -m 644 -t "$3/openal-notices" "$native/openal-notices/"*
     install -D -m 644 -t "$3/jna-notices" "$native/jna-notices/"*
     install -D -m 644 -t "$3/sdl3-notices" "$native/sdl3-notices/"*
     if [[ "$vulkan_qa" == ON ]]; then
@@ -422,6 +424,8 @@ fi
 javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
     "$java_dir/dev/bamboo/game/GameActivity.java" "$java_dir/dev/bamboo/game/StartupPanel.java" \
+    "$java_dir/dev/bamboo/game/CapturePermission.java" \
+    "$java_dir/dev/bamboo/game/OpenALOutput.java" \
     "$java_dir/dev/bamboo/game/MovementPad.java" "$java_dir/dev/bamboo/game/FrameRateHud.java"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
