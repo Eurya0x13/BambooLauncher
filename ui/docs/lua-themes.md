@@ -1,19 +1,12 @@
 # Lua 主题
 
-在 BambooLauncher 的「设置 → 外观 → 导入 Lua 主题」选取
-[Moonlight 示例](../examples/lua/moonlight-theme.lua)，即可替换启动器的颜色。
-侧栏、背景、按钮、输入框、下拉菜单和进度等都从同一套调色板取色。
-外观仍可选择深色、浅色或跟随系统，对应主题中的同名配色。
-
-导入时保存一份主题配色，重启后继续使用。修改源文件后重新导入即可更新。
-「恢复竹色主题」会切回内置配色。导入失败时仍使用上一次成功导入的主题。
-
-Lua 脚本窗口可用 `require("bamboo.ui").setTheme({ ... })` 在运行时应用以下颜色角色。
+Lua 布局通过 `require("bamboo.ui").setTheme({ ... })` 设置自身配色。
 [运行时配色接口](lua-widgets.md#运行时配色)
 
 ## 编写自己的主题
 
-文件返回包含 `name`、`dark` 和 `light` 的表。`name` 会显示在外观设置中。
+布局可以用 `require` 读取独立的主题模块，再按布局当前外观调用 `setTheme`。
+[Moonlight 示例](../examples/lua/moonlight-theme.lua) 返回包含 `name`、`dark` 和 `light` 的表。
 深浅两套配色按角色覆盖，省略的角色从对应的竹色主题继承。
 
 Moonlight 的暗色从低饱和蓝灰画布开始，控件表面和浮层逐级提亮。弱化普通分隔线，
@@ -41,7 +34,7 @@ return {
 ```
 
 颜色使用 `#RRGGBB`。`scrim` 和 `shadow` 使用带透明度的 `#RRGGBBAA`。
-Lua 主题在独立环境中求值，可使用局部变量和表表达式。宿主读取返回的配色后完成导入。
+主题模块可使用局部变量和表表达式。布局将当前配色表传给 `setTheme`。
 
 | 用途 | 可覆盖的角色 |
 | --- | --- |
@@ -51,7 +44,7 @@ Lua 主题在独立环境中求值，可使用局部变量和表表达式。宿�
 | 状态 | `success`、`info`、`warning`、`warning_fill`、`warning_fill_hover`、`warning_fill_pressed`、`on_warning`、`danger`、`danger_hover`、`danger_pressed`、`on_danger` |
 | 进度和浮层 | `memory_used`、`memory_allocated`、`scrim`、`shadow` |
 
-同时修改背景和文字时，可在「外观 → 组件预览」检查对应深浅配色中的普通、禁用、
+同时修改背景和文字时，可在布局或组件的实际运行界面检查对应深浅配色中的普通、禁用、
 悬停和聚焦状态。[默认颜色与对比度规则](../assets/design/tokens.toml)
 
 `surface_selected` 与 `on_selected` 搭配。旧主题只覆盖 `surface_selected` 或

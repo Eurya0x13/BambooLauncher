@@ -22,7 +22,8 @@ Implement and verify page changes directly in Rust and GPUI through the normal l
 | Desktop layout | Design system sections 5 and 9. Check the navigation, workspace and resource details at the 1280 × 480 logical-pixel client minimum and in a wider window. |
 | Android top bar | Follow the shared top-bar rules below. |
 | Focus, input, accessibility, or platform behavior | Design system sections 4 and 6. For Android, check landscape and short-height resource layouts, safe insets, touch, and the native keyboard editor on the affected host. |
-| Component changes | Use Settings → Appearance → Component Preview, then exercise the affected controls in their normal page. |
+| Appearance settings | Use the [appearance contract](../../../ui/docs/DESIGN_SYSTEM.md#外观). Verify wallpaper across the host window, its removal in alternate layouts, and recovery to Bamboo from the host top bar. |
+| Component changes | Exercise the affected controls on their normal pages in light and dark mode. |
 
 ## Android top bar
 

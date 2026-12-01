@@ -1,0 +1,1269 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bamboo Launcher - 外观设置预览</title>
+  <style>
+    @font-face { font-family: Bamboo Sans; src: url("../../assets/fonts/google-sans/GoogleSans-Regular.ttf"); font-weight: 400; font-display: swap; }
+    @font-face { font-family: Bamboo Sans; src: url("../../assets/fonts/google-sans/GoogleSans-SemiBold.ttf"); font-weight: 600; font-display: swap; }
+
+    :root {
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px;
+      --page-inset: var(--s8); --sidebar: 232px; --topbar: 56px; --control: 36px;
+      --body: 14px; --caption: 12px; --label: 13px; --ui-scale: 1;
+      --ui-font: Bamboo Sans, "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      --slider-fill: var(--accent);
+      --slider-track: var(--surface-pressed);
+      --slider-border: var(--border-control);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --slider-fill: oklch(from var(--accent) calc(l - .025) min(.16, calc(c * 1.28)) h);
+      --slider-track: color-mix(in oklab, var(--surface-selected) 80%, var(--surface));
+      --slider-border: color-mix(in oklab, var(--border-control) 55%, var(--slider-fill));
+    }
+    :root[data-theme="light"] { color-scheme: light; }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      color: var(--text);
+      background: var(--canvas);
+      font: var(--body)/1.45 var(--ui-font);
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; }
+    :is(button, input, select):focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 24px; line-height: 32px; font-weight: 600; }
+    h2, h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+    small, .caption { color: var(--text-muted); font-size: var(--caption); line-height: 18px; }
+    .icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .brand-mark { width: 24px; height: 24px; fill: currentColor; color: var(--accent); flex: none; }
+
+    .app {
+      height: calc(100dvh / var(--ui-scale));
+      zoom: var(--ui-scale);
+      display: grid;
+      grid-template: var(--topbar) minmax(0, 1fr) / var(--sidebar) minmax(0, 1fr);
+      position: relative;
+    }
+    .topbar {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--s3);
+      padding-inline: var(--page-inset);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: var(--s3); white-space: nowrap; font-size: 16px; font-weight: 600; }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: var(--s2);
+      min-height: 0;
+      overflow: auto;
+      padding: var(--s6) var(--s4);
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+    }
+    .navigation { display: grid; gap: var(--s2); }
+    .nav-item, .account {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      padding: var(--s2) var(--s3);
+      border: 1px solid transparent;
+      font-size: var(--label);
+    }
+    .nav-item[aria-current="page"] {
+      color: var(--on-selected);
+      background: var(--surface-selected);
+      border-color: var(--accent);
+    }
+    .account { border-color: var(--border-control); }
+    .account > .icon:first-child { width: 22px; height: 22px; color: var(--accent); }
+    .account > .icon:last-child { margin-left: auto; }
+    .account span { display: grid; }
+
+    .workspace { min-width: 0; min-height: 0; }
+    .page { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+    .page-head { padding-top: var(--s6); border-bottom: 1px solid var(--border); }
+    .page-head h1, .tabs { margin-inline: var(--page-inset); }
+    .tabs { display: flex; gap: var(--s1); margin-top: var(--s4); }
+    .tab {
+      display: flex;
+      align-items: center;
+      min-height: var(--control);
+      padding-inline: var(--s4);
+      border-bottom: 2px solid transparent;
+      color: var(--text-muted);
+      white-space: nowrap;
+      font-size: var(--label);
+    }
+    .tab[aria-current="page"] { border-bottom-color: var(--accent); color: var(--on-selected); background: var(--surface-selected); }
+    .page-body { overflow: auto; padding: var(--s4) var(--page-inset) var(--s8); scrollbar-color: var(--border-control) var(--canvas); }
+    .appearance-groups { display: grid; gap: var(--s6); container-type: inline-size; }
+    .section-head { min-height: 32px; display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s2); }
+    .wallpaper {
+      position: fixed;
+      inset: 0;
+      isolation: isolate;
+      overflow: hidden;
+      pointer-events: none;
+      opacity: var(--wallpaper-opacity, .45);
+    }
+    .wallpaper-image {
+      position: absolute;
+      inset: -32px;
+      background-image: var(--wallpaper);
+      background-position: center;
+      background-size: cover;
+      filter: blur(var(--wallpaper-blur, 0px));
+    }
+    .app[data-wallpaper] :is(.topbar, .sidebar, .page-head) { background: transparent; }
+    .app[data-wallpaper] .settings-group { background: color-mix(in srgb, var(--surface) 94%, transparent); }
+
+    .settings-group { background: var(--surface); border: 1px solid var(--border); }
+    .setting {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--s2) var(--s4);
+      min-height: 60px;
+      padding: var(--s2) var(--s4);
+    }
+    .setting + .setting { border-top: 1px solid var(--border); }
+    .setting-copy { flex: 1 1 195px; min-width: 0; }
+    .setting-title { font-size: var(--body); line-height: 20px; font-weight: 600; }
+    .controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); max-width: 100%; margin-left: auto; }
+    .palette-options { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s3); }
+    .palette-presets { display: flex; flex-wrap: wrap; justify-content: inherit; align-items: center; }
+    .swatch {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 36px;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+    }
+    .swatch:hover .swatch-dot { outline: 1px solid var(--border-control); outline-offset: 2px; }
+    .swatch[aria-pressed="true"] .swatch-dot { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .swatch-dot {
+      display: grid;
+      place-items: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 0;
+      background: var(--swatch);
+      color: var(--swatch-check);
+    }
+    .swatch .icon { width: 14px; height: 14px; visibility: hidden; }
+    .swatch[aria-pressed="true"] .icon { visibility: visible; }
+    .custom-color-control { border-left: 1px solid var(--border); padding-left: var(--s3); }
+    .custom-color-control .button[data-selected="true"] { border-color: var(--accent); background: var(--surface-selected); color: var(--on-selected); }
+    .custom-sample { width: 14px; height: 14px; background: var(--custom-color); border: 1px solid var(--border-control); }
+    .custom-color-fields { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3); margin-top: var(--s4); }
+    .custom-color-fields label { display: grid; gap: var(--s1); color: var(--text-muted); }
+    .custom-color-fields input { height: var(--control); border: 1px solid var(--border-control); background: var(--surface); color: var(--text); border-radius: 0; }
+    .custom-color-fields input[type="color"] { width: 56px; padding: 2px; cursor: pointer; }
+    .custom-color-fields input[type="text"] { width: 9ch; padding-inline: var(--s2); }
+    .custom-color-fields input[aria-invalid="true"] { border-color: var(--danger); }
+    .setting select {
+      min-height: var(--control);
+      width: 170px;
+      max-width: 100%;
+      padding-inline: var(--s2);
+      background: var(--surface);
+      border: 1px solid var(--border-control);
+      border-radius: 0;
+      font-size: var(--label);
+    }
+    .setting-status { overflow-wrap: anywhere; }
+    .setting-status[data-error="true"] { color: var(--danger); }
+    .range-control { display: flex; align-items: center; gap: var(--s3); }
+    .range-control output { width: 6ch; text-align: end; font-variant-numeric: tabular-nums; }
+    .range-control input {
+      appearance: none;
+      width: clamp(112px, 19vw, 236px);
+      height: var(--control);
+      margin: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+    .range-control input:disabled { opacity: .45; cursor: default; }
+    .range-control input::-webkit-slider-runnable-track {
+      height: 8px;
+      border: 1px solid var(--slider-border);
+      background: linear-gradient(to right, var(--slider-fill) var(--range-fill, 0%), var(--slider-track) 0);
+    }
+    .range-control input::-webkit-slider-thumb {
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      margin-top: -4px;
+      background: var(--slider-fill);
+      border: 0;
+    }
+    .range-control input::-moz-range-track { height: 6px; background: var(--slider-track); border: 1px solid var(--slider-border); }
+    .range-control input::-moz-range-progress { background: var(--slider-fill); height: 6px; }
+    .range-control input::-moz-range-thumb { width: 14px; height: 14px; background: var(--slider-fill); border: 0; border-radius: 0; }
+    .button.switch { position: relative; width: 48px; padding: 0; border-color: transparent; }
+    .switch::before {
+      content: "";
+      display: block;
+      width: 32px;
+      height: 18px;
+      border: 1px solid var(--border-control);
+      background: var(--surface);
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      left: 11px;
+      width: 10px;
+      height: 10px;
+      background: var(--border-control);
+    }
+    .switch[aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
+    .switch[aria-checked="true"]::after { left: 25px; background: var(--on-accent); }
+    .settings-with-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, .60fr); }
+    .instances-preview {
+      min-width: 0;
+      padding: var(--s3) var(--s4);
+      border-left: 1px solid var(--border);
+      background: var(--canvas);
+    }
+    .instances-preview .setting-title { margin-bottom: var(--s2); }
+    .instance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s1); }
+    .instance-sample {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      padding: var(--s2);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: var(--label);
+    }
+    .instance-sample img { width: 26px; height: 26px; object-fit: contain; }
+    .instance-copy { min-width: 0; display: grid; overflow-wrap: anywhere; }
+    .instance-grid .instance-sample { flex-direction: column; align-items: flex-start; }
+    .instance-samples[data-compact] .instance-sample { padding: var(--s1) var(--s2); gap: var(--s1); }
+    .instance-samples[data-compact] .instance-sample img { width: 18px; height: 18px; }
+    .instance-preview-list { border: 1px solid var(--border-control); }
+    .instance-preview-list .instance-sample { border: 0; }
+    .instance-preview-list .instance-sample + .instance-sample { border-top: 1px solid var(--border); }
+    @container (max-width: 830px) {
+      .palette-options { justify-content: flex-start; margin-left: 0; }
+      .palette-setting .setting-copy { flex-basis: 100%; }
+    }
+    @container (max-width: 620px) {
+      .settings-with-preview { grid-template-columns: minmax(0, 1fr); }
+      .instances-preview { border-left: 0; border-top: 1px solid var(--border); }
+    }
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--s2);
+      min-height: var(--control);
+      padding: 0 var(--s3);
+      border: 1px solid var(--border-control);
+      border-radius: 0;
+      background: transparent;
+      font-size: var(--label);
+      font-weight: 600;
+    }
+    .button:hover:not(:disabled) { background: var(--surface-hover); }
+    .button:active:not(:disabled) { background: var(--surface-pressed); }
+    .button[aria-pressed="true"] { color: var(--on-selected); background: var(--surface-selected); border-color: var(--accent); }
+    .button[aria-pressed="true"]:hover { background: var(--surface-selected); }
+    .button:disabled { color: var(--text-disabled); border-color: transparent; background: var(--surface-disabled); }
+    .button.icon-only { padding: 0; width: var(--control); }
+    .button.primary:not(:disabled) { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+    .button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .button.primary:active:not(:disabled) { background: var(--accent-pressed); }
+    .button.danger-outline:not(:disabled) { color: var(--danger); }
+
+    .topbar-controls { display: flex; align-items: center; gap: var(--s2); }
+    .app[data-custom] .workspace { grid-column: 1 / -1; }
+    .layout-dialog[open] {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      width: min(560px, calc(100vw / var(--ui-scale) - 32px));
+      max-height: calc(100dvh / var(--ui-scale) - 32px);
+      overflow: hidden;
+      padding: 0;
+    }
+    .layout-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); }
+    .layout-dialog[open]::backdrop { background: color-mix(in srgb, var(--scrim) 68%, transparent); }
+    .layout-dialog-header h2 { font-size: 20px; line-height: 28px; }
+    .layout-dialog-header .button { border-color: transparent; }
+    .layout-dialog-body { overflow-y: auto; padding: 0 var(--s4) var(--s4); scrollbar-color: var(--border-control) var(--surface-raised); }
+    .layout-list { display: grid; }
+    .layout-row {
+      display: grid;
+      grid-template-columns: 32px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: var(--s3);
+      width: 100%;
+      min-height: 60px;
+      padding: var(--s2) var(--s4);
+      border: 0;
+      border-left: 3px solid transparent;
+      text-align: left;
+      background: var(--surface);
+    }
+    .layout-row + .layout-row { border-top: 1px solid var(--border); }
+    .layout-row:hover { background: var(--surface-hover); }
+    .layout-row[aria-pressed="true"] {
+      background: var(--surface-selected);
+      color: var(--on-selected);
+      border-left-color: var(--accent);
+    }
+    .layout-row:focus-visible { outline-offset: -2px; }
+    .layout-icon {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      color: var(--accent);
+      background: var(--canvas);
+    }
+    .layout-label { min-width: 0; display: grid; gap: 2px; }
+    .layout-label strong { overflow-wrap: anywhere; }
+    .layout-current { display: flex; align-items: center; gap: var(--s1); color: var(--accent); }
+    .layout-footer { display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); padding: var(--s3) var(--s4); border-top: 1px solid var(--border); }
+    .layout-footer .danger-outline { margin-inline-end: auto; }
+    #custom { grid-template-rows: minmax(0, 1fr); }
+    .custom-frame { display: block; width: 100%; height: 100%; border: 0; }
+
+    dialog {
+      margin: auto;
+      padding: var(--s6);
+      width: min(440px, calc(100vw / var(--ui-scale) - 32px));
+      max-height: calc(100dvh / var(--ui-scale) - 32px);
+      zoom: var(--ui-scale);
+      overflow: auto;
+      background: var(--surface-raised);
+      color: var(--text);
+      border: 1px solid var(--border-control);
+    }
+    dialog::backdrop { background: var(--scrim); }
+    dialog p { margin: var(--s2) 0 var(--s4); }
+    dialog .controls { margin-top: var(--s4); }
+    .file-error { color: var(--danger); overflow-wrap: anywhere; }
+    .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+    @media (max-width: 1000px) {
+      :root { --sidebar: 168px; --topbar: 38px; --page-inset: var(--s3); --control: 32px; }
+      .topbar .icon-only { --control: 28px; }
+      .topbar-controls .button { min-height: 28px; }
+      .sidebar { padding: var(--s3); }
+      .page-head { padding-top: var(--s3); }
+      .tabs { margin-top: var(--s2); }
+      .swatch { width: 36px; height: 44px; }
+    }
+    @media (max-height: 520px) {
+      .page-head { padding-top: var(--s3); }
+      .tabs { margin-top: var(--s2); }
+      .page-body { padding-block: var(--s3); }
+      .setting { min-height: 50px; padding-block: var(--s1); }
+      .layout-footer { padding-block: var(--s2); }
+      .appearance-groups { gap: var(--s4); }
+    }
+    @media (max-height: 430px) {
+      .page-head { padding-top: var(--s2); }
+      .page-body { padding-block: var(--s2); }
+      .layout-dialog-header { padding-block: var(--s2); }
+      .layout-dialog-body { padding-bottom: var(--s3); }
+      .layout-row { min-height: 52px; }
+    }
+    @media (max-width: 660px) {
+      :root { --sidebar: 48px; }
+      .sidebar { padding: var(--s2) var(--s1); }
+      .nav-item, .account { justify-content: center; padding: var(--s2) 0; }
+      .nav-item span, .account span, .account > .icon:last-child { display: none; }
+      .setting-copy { flex-basis: 100%; }
+    }
+    @media (max-width: 480px) {
+      .topbar-controls { gap: var(--s1); }
+    }
+  </style>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="bamboo" viewBox="0 0 100 100">
+      <path d="M47 12H58L53 29H42ZM41 34H52L47 53H36ZM34 58H45L36 91H25ZM47 43Q30 20 9 23Q20 45 47 43ZM45 51Q63 30 91 28Q80 56 45 51ZM39 69Q56 52 74 62Q59 76 39 69Z"/>
+    </symbol>
+    <symbol id="home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></symbol>
+    <symbol id="box" viewBox="0 0 24 24"><path d="M12 3 3.5 7.8v8.4L12 21l8.5-4.8V7.8L12 3Zm0 9 8.5-4.2M12 12 3.5 7.8M12 12v9m-4.3-16L16 9.9"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><path d="m10 3-.6 2.6-1.8 1-2.5-.8-2 3.4L5 11v2l-1.9 1.8 2 3.4 2.5-.8 1.8 1 .6 2.6h4l.6-2.6 1.8-1 2.5.8 2-3.4L19 13v-2l1.9-1.8-2-3.4-2.5.8-1.8-1L14 3z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 22v-2a8 8 0 0 1 16 0v2"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.5 1.5m11.2 11.2 1.5 1.5M19.1 4.9l-1.5 1.5M6.4 17.6l-1.5 1.5"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.7 14.1A9 9 0 0 1 9.9 3.3a9 9 0 1 0 10.8 10.8Z"/></symbol>
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="1"/><path d="M12 17v4m-4 0h8"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="layout-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16"/><path d="M3 9h18m-11 0v11"/></symbol>
+    <symbol id="horizontal-layout" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16"/><path d="M3 9h18m-18 4h18"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  </svg>
+
+  <div id="wallpaper" class="wallpaper" aria-hidden="true" hidden><div class="wallpaper-image"></div></div>
+  <div class="app" id="app">
+    <header class="topbar" id="host-topbar">
+      <div class="brand"><svg class="brand-mark" aria-hidden="true"><use href="#bamboo"/></svg><span class="brand-label">Bamboo Launcher</span></div>
+      <div class="topbar-controls">
+        <button id="host-layouts" class="button icon-only" type="button" aria-haspopup="dialog" aria-label="布局管理" title="布局管理"><svg class="icon" aria-hidden="true"><use href="#layout-icon"/></svg></button>
+        <button id="quick-theme" class="button icon-only" type="button" aria-label="切换至浅色主题" title="切换至浅色主题"><svg class="icon" aria-hidden="true"><use href="#sun"/></svg></button>
+      </div>
+    </header>
+    <aside id="sidebar" class="sidebar" aria-label="启动器导航">
+      <div class="navigation">
+        <div class="nav-item"><svg class="icon" aria-hidden="true"><use href="#home"/></svg><span>首页</span></div>
+        <div class="nav-item"><svg class="icon" aria-hidden="true"><use href="#box"/></svg><span>实例</span></div>
+        <div class="nav-item"><svg class="icon" aria-hidden="true"><use href="#search"/></svg><span>资源</span></div>
+        <div class="nav-item" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#gear"/></svg><span>设置</span></div>
+      </div>
+      <div class="account"><svg class="icon" aria-hidden="true"><use href="#user"/></svg><span>账户管理<small>竹林玩家</small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></div>
+    </aside>
+    <main class="workspace">
+      <div id="appearance" class="page">
+        <header class="page-head">
+          <h1>设置</h1>
+          <div class="tabs" aria-label="设置分类">
+            <span class="tab">游戏管理</span>
+            <span class="tab">Java 运行时</span>
+            <span class="tab" aria-current="page">外观</span>
+          </div>
+        </header>
+        <div class="page-body">
+          <div class="appearance-groups">
+            <section aria-labelledby="theme-heading">
+              <div class="section-head"><h2 id="theme-heading">界面主题</h2></div>
+              <div class="settings-group">
+                <div class="setting">
+                  <div class="setting-copy"><h3 class="setting-title" id="mode-label">显示模式</h3><p class="caption">跟随系统时，界面随设备外观自动切换。</p></div>
+                  <div class="controls" role="group" aria-labelledby="mode-label">
+                    <button class="button" type="button" data-mode="light" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#sun"/></svg>浅色</button>
+                    <button class="button" type="button" data-mode="dark" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#moon"/></svg>深色</button>
+                    <button class="button" type="button" data-mode="system" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#monitor"/></svg>跟随系统</button>
+                  </div>
+                </div>
+                <div class="setting palette-setting">
+                  <div class="setting-copy"><h3 class="setting-title" id="preset-label">主题配色</h3><p class="caption">8 款预设颜色</p></div>
+                  <div class="controls palette-options">
+                    <div id="palette-presets" class="palette-presets" role="group" aria-labelledby="preset-label"></div>
+                    <div class="custom-color-control">
+                      <button id="custom-color" class="button" type="button" aria-haspopup="dialog">
+                        <svg id="custom-plus" class="icon" aria-hidden="true"><use href="#plus"/></svg>
+                        <span id="custom-sample" class="custom-sample" aria-hidden="true" hidden></span>
+                        自定义颜色
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section aria-labelledby="background-heading">
+              <div class="section-head"><h2 id="background-heading">背景与壁纸</h2></div>
+              <div class="settings-group">
+                <div class="setting">
+                  <div class="setting-copy"><h3 class="setting-title" id="background-label">背景来源</h3><p id="background-status" class="caption setting-status" role="status">使用当前主题的背景色。</p></div>
+                  <div class="controls">
+                    <button id="choose-wallpaper" class="button" type="button" hidden>选择图片</button>
+                    <select id="background-source" aria-labelledby="background-label">
+                      <option value="solid">纯色</option><option value="builtin">内置壁纸</option>
+                      <option value="custom">自定义图片</option>
+                    </select>
+                    <input id="wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+                  </div>
+                </div>
+                <div class="setting">
+                  <label class="setting-title" for="background-opacity">背景不透明度</label>
+                  <div class="range-control"><input id="background-opacity" type="range" min="0" max="100" step="5" value="45"><output for="background-opacity"></output></div>
+                </div>
+                <div class="setting">
+                  <label class="setting-title" for="background-blur">背景模糊</label>
+                  <div class="range-control"><input id="background-blur" type="range" min="0" max="24" step="1" value="0"><output for="background-blur"></output></div>
+                </div>
+              </div>
+            </section>
+
+            <section aria-labelledby="display-heading">
+              <div class="section-head"><h2 id="display-heading">布局与显示</h2></div>
+              <div class="settings-group settings-with-preview">
+                <div>
+                  <div class="setting">
+                    <label class="setting-title" for="ui-scale">界面缩放</label>
+                    <div class="range-control"><input id="ui-scale" type="range" min="80" max="150" step="5" value="100"><output for="ui-scale"></output></div>
+                  </div>
+                  <div class="setting">
+                    <h3 class="setting-title" id="instance-view-label">实例默认视图</h3>
+                    <div class="controls" role="group" aria-labelledby="instance-view-label">
+                      <button class="button" type="button" data-instance-view="grid" aria-pressed="false">网格</button>
+                      <button class="button" type="button" data-instance-view="list" aria-pressed="true">列表</button>
+                    </div>
+                  </div>
+                  <div class="setting">
+                    <div class="setting-copy"><h3 class="setting-title" id="compact-label">紧凑模式</h3><p class="caption">缩小实例图标和行内间距。</p></div>
+                    <div class="controls"><button id="compact-mode" class="button switch" type="button" role="switch" aria-labelledby="compact-label" aria-checked="false"></button></div>
+                  </div>
+                </div>
+                <aside class="instances-preview" aria-labelledby="instance-preview-title">
+                  <h3 class="setting-title" id="instance-preview-title">实例预览</h3>
+                  <div id="instance-samples" class="instance-samples" data-view="list">
+                    <div id="instance-grid" class="instance-grid" hidden>
+                      <article class="instance-sample"><img alt="" src="../../assets/desktop/version-release.png"><span class="instance-copy"><strong>竹林生存</strong><small>1.21.4 - 原版</small></span></article>
+                      <article class="instance-sample"><img alt="" src="../../assets/desktop/loader-fabric.png"><span class="instance-copy"><strong>红石工坊</strong><small>1.20.1 - Fabric</small></span></article>
+                    </div>
+                    <div id="instance-preview-list" class="instance-preview-list"></div>
+                  </div>
+                </aside>
+              </div>
+            </section>
+
+            <section aria-labelledby="font-motion-heading">
+              <div class="section-head"><h2 id="font-motion-heading">字体与动效</h2></div>
+              <div class="settings-group">
+                <div class="setting">
+                  <div class="setting-copy"><h3 class="setting-title">自定义字体</h3><p id="font-status" class="caption setting-status" role="status">Google Sans - 支持 TTF 和 OTF。</p></div>
+                  <div class="controls">
+                    <button id="restore-font" class="button" type="button" hidden>恢复默认</button>
+                    <button id="choose-font" class="button" type="button">选择字体</button>
+                    <input id="font-file" type="file" accept=".ttf,.otf" hidden>
+                  </div>
+                </div>
+                <div class="setting">
+                  <div class="setting-copy"><h3 class="setting-title" id="motion-label">减弱动画</h3><p class="caption">减少菜单展开等界面动效。首次使用时跟随系统。</p></div>
+                  <div class="controls"><button id="reduce-motion" class="button switch" type="button" role="switch" aria-labelledby="motion-label" aria-checked="false"></button></div>
+                </div>
+              </div>
+            </section>
+
+            <section aria-labelledby="window-heading">
+              <div class="section-head"><h2 id="window-heading">窗口</h2></div>
+              <div class="settings-group">
+                <div class="setting">
+                  <div class="setting-copy"><h3 class="setting-title" id="material-label">窗口材质</h3><p id="material-status" class="caption setting-status" role="status">亚克力和云母需系统支持。当前使用默认材质。</p></div>
+                  <div class="controls"><select id="window-material" aria-labelledby="material-label" aria-describedby="material-status">
+                    <option value="default">默认</option><option value="acrylic">亚克力</option><option value="mica">云母</option>
+                  </select></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <div id="custom" class="page" hidden>
+        <iframe id="custom-frame" class="custom-frame" title="自定义布局内容" sandbox></iframe>
+      </div>
+
+    </main>
+  </div>
+
+  <dialog id="layouts" class="layout-dialog" aria-labelledby="layouts-title">
+    <header class="layout-dialog-header">
+      <h2 id="layouts-title">布局管理</h2>
+      <button id="close-layouts" class="button icon-only" type="button" aria-label="关闭布局管理" title="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+    </header>
+    <div class="layout-dialog-body">
+      <div id="layout-list" class="settings-group layout-list" role="group" aria-label="可用布局"></div>
+      <p id="layout-file-error" class="caption file-error" role="alert" hidden></p>
+    </div>
+    <footer class="layout-footer">
+      <button id="delete-layout" class="button danger-outline" type="button" disabled>删除</button>
+      <button id="import-layout" class="button" type="button">导入</button>
+      <button id="apply-layout" class="button primary" type="button" disabled>应用</button>
+      <input id="layout-file" type="file" accept=".lua" hidden>
+    </footer>
+  </dialog>
+
+  <template id="layout-row-template">
+    <button class="layout-row" type="button" aria-pressed="false">
+      <span class="layout-icon"><svg class="icon" aria-hidden="true"><use href="#horizontal-layout"/></svg></span>
+      <span class="layout-label"><strong></strong><small></small></span>
+      <span class="caption layout-current" hidden><svg class="icon" aria-hidden="true"><use href="#check"/></svg>使用中</span>
+    </button>
+  </template>
+
+  <template id="custom-layout-template">
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--text); background: var(--canvas); font: 14px/1.45 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+      nav { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 var(--page-inset); border-bottom: 1px solid var(--border); }
+      nav span { min-height: var(--control); padding: 8px 16px; color: var(--text-muted); border-bottom: 2px solid transparent; font-size: 13px; }
+      nav [aria-current] { color: var(--on-selected); background: var(--surface-selected); border-color: var(--accent); }
+      main { padding: 24px var(--page-inset); }
+      h1 { margin: 0 0 16px; font-size: 24px; line-height: 32px; }
+      article { display: flex; align-items: center; width: min(100%, 552px); gap: 12px; border: 1px solid var(--border); background: var(--surface); padding: 16px; }
+      article div { display: grid; gap: 4px; }
+      article small { color: var(--text-muted); font-size: 12px; }
+      article svg { width: 24px; height: 24px; fill: var(--accent); flex: none; }
+      .loader { margin-left: auto; padding: 2px 8px; color: var(--on-selected); background: var(--surface-selected); border: 1px solid var(--accent); }
+    </style>
+    <nav aria-label="自定义布局导航">
+      <span aria-current="page">首页</span><span>实例</span><span>资源</span><span>设置</span>
+    </nav>
+    <main>
+      <h1>继续游玩</h1>
+      <article>
+        <svg aria-hidden="true"><use href="#bamboo"/></svg>
+        <div><strong>竹林生存</strong><small>Minecraft 1.21.1</small></div>
+        <span class="loader">Fabric</span>
+      </article>
+    </main>
+  </template>
+
+  <dialog id="color-dialog" aria-labelledby="color-title">
+    <h2 id="color-title">自定义颜色</h2>
+    <form id="color-form" novalidate>
+      <div class="custom-color-fields">
+        <label>选取颜色<input id="color-picker" type="color" value="#29624d"></label>
+        <label>十六进制颜色<input id="color-hex" type="text" spellcheck="false" autocomplete="off" aria-describedby="color-error"></label>
+      </div>
+      <p id="color-error" class="caption file-error" role="status" hidden>请输入 #RRGGBB 格式的颜色。</p>
+      <div class="controls">
+        <button id="cancel-color" class="button" type="button">取消</button>
+        <button id="apply-color" class="button primary" type="submit">应用</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="swatch-template">
+    <button class="swatch" type="button" aria-pressed="false">
+      <span class="swatch-dot"><svg class="icon" aria-hidden="true"><use href="#check"/></svg></span>
+    </button>
+  </template>
+
+  <script>
+    // Snapshot of the repository's semantic color roles for this standalone preview.
+    const bamboo = {
+  "dark": {
+    "canvas": "#282A29",
+    "surface": "#313331",
+    "surface_raised": "#3C3E3C",
+    "surface_hover": "#3F413F",
+    "surface_pressed": "#464846",
+    "surface_selected": "#354B41",
+    "on_selected": "#CFE9DA",
+    "surface_disabled": "#3E403F",
+    "border": "#505954",
+    "border_control": "#949D97",
+    "text": "#E2E3E0",
+    "text_muted": "#BFC9C2",
+    "text_disabled": "#6F706F",
+    "accent": "#8BD6B6",
+    "accent_hover": "#80C9AB",
+    "accent_pressed": "#7AC3A5",
+    "on_accent": "#003828",
+    "memory_used": "#6AB496",
+    "memory_allocated": "#96E1C1",
+    "focus_ring": "#9EE9C9",
+    "success": "#96CF90",
+    "warning": "#FABC35",
+    "warning_fill": "#FABC35",
+    "warning_fill_hover": "#EAB031",
+    "warning_fill_pressed": "#E2AA2F",
+    "on_warning": "#332300",
+    "danger": "#FFB4AB",
+    "danger_hover": "#F3A69E",
+    "danger_pressed": "#ED9E97",
+    "on_danger": "#690005",
+    "info": "#91CDFF",
+    "scrim": "#00000099",
+    "shadow": "#00000055"
+  },
+  "light": {
+    "canvas": "#F6F7F4",
+    "surface": "#FCFCF9",
+    "surface_raised": "#F0F1EE",
+    "surface_hover": "#EAEAE7",
+    "surface_pressed": "#E1E1DE",
+    "surface_selected": "#CFE9DA",
+    "on_selected": "#354B41",
+    "surface_disabled": "#DCDDDA",
+    "border": "#CDD7D0",
+    "border_control": "#707974",
+    "text": "#1A1C1B",
+    "text_muted": "#404944",
+    "text_disabled": "#A2A4A2",
+    "accent": "#1B6B51",
+    "accent_hover": "#2D775F",
+    "accent_pressed": "#367D66",
+    "on_accent": "#FFFFFF",
+    "memory_used": "#1B6B51",
+    "memory_allocated": "#4A9477",
+    "focus_ring": "#0A6148",
+    "success": "#306531",
+    "warning": "#6C4D00",
+    "warning_fill": "#FFCD6C",
+    "warning_fill_hover": "#EEBF63",
+    "warning_fill_pressed": "#E6B85F",
+    "on_warning": "#2C1D00",
+    "danger": "#BA1A1A",
+    "danger_hover": "#C02C2C",
+    "danger_pressed": "#C23535",
+    "on_danger": "#FFFFFF",
+    "info": "#005F8F",
+    "scrim": "#00000070",
+    "shadow": "#00000026"
+  }
+};
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const modeButtons = [...document.querySelectorAll("[data-mode]")];
+    const requestedMode = new URLSearchParams(location.search).get("mode");
+    let mode = modeButtons.some(button => button.dataset.mode === requestedMode) ? requestedMode : "dark";
+    const get = id => document.getElementById(id);
+    const presets = new Map([
+      ["bamboo", {label: "竹色", color: "#179B74"}],
+      ["pine", {label: "松绿", color: "#146B55"}],
+      ["lake", {label: "湖蓝", color: "#398ADD"}],
+      ["wisteria", {label: "紫藤", color: "#847AE1"}],
+      ["rose", {label: "玫红", color: "#CE4D7A"}],
+      ["amber", {label: "琥珀", color: "#BF7A1E"}],
+      ["vermilion", {label: "朱红", color: "#E94F4A"}],
+      ["stone", {label: "石灰", color: "#73837B"}],
+    ]);
+    const colorStorageKey = "bamboo.appearance-preview.color";
+    const colorDialog = get("color-dialog");
+    const colorPicker = get("color-picker");
+    const colorHex = get("color-hex");
+    const customColor = get("custom-color");
+    let colorChoice = "bamboo";
+
+    function hexColor(value) {
+      const color = value?.trim();
+      return /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : null;
+    }
+
+    try {
+      const saved = sessionStorage.getItem(colorStorageKey);
+      if (presets.has(saved)) colorChoice = saved;
+      else colorChoice = hexColor(saved) ?? colorChoice;
+    } catch {
+      // The file can also be opened with browser storage disabled.
+    }
+
+    function swatchForeground(color) {
+      const channels = [1, 3, 5].map(index => Number.parseInt(color.slice(index, index + 2), 16) / 255);
+      const linear = channels.map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+      const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      return luminance > 0.179 ? "#101612" : "#FFFFFF";
+    }
+
+    function chooseColor(choice) {
+      colorChoice = choice;
+      try { sessionStorage.setItem(colorStorageKey, choice); } catch { /* Keep the current session usable. */ }
+      refresh();
+    }
+
+    const swatches = new Map();
+    for (const [id, {label, color}] of presets) {
+      const swatch = get("swatch-template").content.firstElementChild.cloneNode(true);
+      swatch.dataset.preset = id;
+      swatch.setAttribute("aria-label", label);
+      swatch.title = label;
+      swatch.style.setProperty("--swatch", color);
+      swatch.style.setProperty("--swatch-check", swatchForeground(color));
+      swatch.addEventListener("click", () => chooseColor(id));
+      swatches.set(id, swatch);
+      get("palette-presets").append(swatch);
+    }
+
+    function applyPalette(element, colors) {
+      for (const [role, color] of Object.entries(colors)) {
+        element.style.setProperty("--" + role.replaceAll("_", "-"), color);
+      }
+    }
+
+    function paletteFor(key) {
+      const base = bamboo[key];
+      if (colorChoice === "bamboo") return base;
+
+      const seed = presets.get(colorChoice)?.color ?? colorChoice;
+      const dark = key === "dark";
+      // Relative tones approximate semantic color roles in the HTML preview.
+      const tone = (lightness, chroma) => `oklch(from ${seed} ${lightness} min(c, ${chroma}) h)`;
+      const accent = tone(dark ? 0.83 : 0.44, 0.13);
+      const onAccent = dark ? tone(0.30, 0.065) : "#FFFFFF";
+      return {
+        ...base,
+        accent,
+        on_accent: onAccent,
+        accent_hover: `color-mix(in srgb, ${accent}, ${onAccent} 8%)`,
+        accent_pressed: `color-mix(in srgb, ${accent}, ${onAccent} 12%)`,
+        surface_selected: tone(dark ? 0.36 : 0.91, 0.055),
+        on_selected: tone(dark ? 0.91 : 0.35, 0.07),
+        focus_ring: tone(dark ? 0.89 : 0.39, 0.13),
+        memory_used: accent,
+        memory_allocated: tone(dark ? 0.90 : 0.66, 0.085),
+      };
+    }
+
+    function displayMode() {
+      return mode === "system" ? (system.matches ? "dark" : "light") : mode;
+    }
+
+    function refreshLayoutSurface() {
+      const topbar = get("host-topbar");
+      if (get("custom").hidden) {
+        topbar.removeAttribute("style");
+        return;
+      }
+      const mode = displayMode();
+      applyPalette(topbar, bamboo[mode]);
+      const variables = Object.entries(paletteFor(mode))
+        .map(([role, color]) => `--${role.replaceAll("_", "-")}: ${color};`)
+        .join("");
+      get("custom-frame").srcdoc = `<!doctype html>
+        <html lang="zh-CN">
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <style>
+          :root { ${variables} --page-inset: 32px; --control: 36px; color-scheme: ${mode}; }
+          @media (max-width: 1000px) { :root { --page-inset: 12px; --control: 32px; } }
+        </style>
+        <svg aria-hidden="true" width="0" height="0" style="position: absolute">${get("bamboo").outerHTML}</svg>
+        ${get("custom-layout-template").innerHTML}
+        </html>`;
+    }
+
+    function refresh() {
+      const active = displayMode();
+      document.documentElement.dataset.theme = active;
+      applyPalette(document.documentElement, paletteFor(active));
+      for (const button of modeButtons) {
+        button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+      }
+      const label = "切换至" + (active === "dark" ? "浅色" : "深色") + "主题";
+      const quick = get("quick-theme");
+      quick.setAttribute("aria-label", label);
+      quick.title = label;
+      quick.querySelector("use").setAttribute("href", active === "dark" ? "#sun" : "#moon");
+      for (const [id, swatch] of swatches) {
+        swatch.setAttribute("aria-pressed", String(colorChoice === id));
+      }
+      const custom = hexColor(colorChoice);
+      customColor.dataset.selected = String(custom !== null);
+      get("custom-plus").hidden = custom !== null;
+      get("custom-sample").hidden = custom === null;
+      customColor.title = custom ? "自定义颜色 " + custom : "自定义颜色";
+      if (custom) customColor.style.setProperty("--custom-color", custom);
+      refreshLayoutSurface();
+    }
+
+    for (const button of modeButtons) {
+      button.addEventListener("click", () => { mode = button.dataset.mode; refresh(); });
+    }
+    get("quick-theme").addEventListener("click", () => { mode = displayMode() === "dark" ? "light" : "dark"; refresh(); });
+    system.addEventListener("change", () => { if (mode === "system") refresh(); });
+
+    function validateColor() {
+      const color = hexColor(colorHex.value);
+      colorHex.setAttribute("aria-invalid", String(color === null));
+      get("color-error").hidden = color !== null;
+      get("apply-color").disabled = color === null;
+      if (color) colorPicker.value = color;
+      return color;
+    }
+
+    customColor.addEventListener("click", () => {
+      colorHex.value = presets.get(colorChoice)?.color ?? colorChoice;
+      validateColor();
+      colorDialog.showModal();
+    });
+    colorPicker.addEventListener("input", () => {
+      colorHex.value = colorPicker.value.toUpperCase();
+      validateColor();
+    });
+    colorHex.addEventListener("input", validateColor);
+    get("cancel-color").addEventListener("click", () => colorDialog.close());
+    get("color-form").addEventListener("submit", event => {
+      event.preventDefault();
+      const color = validateColor();
+      if (!color) return;
+      chooseColor(color);
+      colorDialog.close();
+    });
+
+    const layoutDialog = get("layouts");
+    const layoutFile = get("layout-file");
+    const layoutError = get("layout-file-error");
+    const layoutStorageKey = "bamboo.appearance-preview.layouts";
+    let savedLayouts;
+    try {
+      savedLayouts = JSON.parse(sessionStorage.getItem(layoutStorageKey)) ??
+        {active: sessionStorage.getItem("bamboo.appearance-preview.layout")};
+    } catch {
+      // The file can also be opened with browser storage disabled.
+    }
+    const customLayouts = Array.isArray(savedLayouts?.custom)
+      ? savedLayouts.custom.filter(item => typeof item?.id === "string" && item.id !== "bamboo" && item.id !== "horizontal" && typeof item.name === "string")
+      : [];
+    const layouts = new Map(customLayouts.map(item => [item.id, item]));
+    let activeLayout = layouts.has(savedLayouts?.active) ? savedLayouts.active : "bamboo";
+    let selectedLayout = activeLayout;
+    const layoutRows = new Map();
+
+    function saveLayouts() {
+      try {
+        sessionStorage.setItem(layoutStorageKey, JSON.stringify({active: activeLayout, custom: [...layouts.values()]}));
+      } catch {
+        // State remains usable in memory.
+      }
+    }
+
+    function renderLayouts() {
+      const list = get("layout-list");
+      const builtin = {id: "bamboo", name: "Bamboo 默认布局"};
+      layoutRows.clear();
+      const rows = [builtin, ...layouts.values()].map(({id, name}) => {
+        const row = get("layout-row-template").content.firstElementChild.cloneNode(true);
+        row.dataset.layout = id;
+        row.querySelector("strong").textContent = name;
+        row.querySelector("small").textContent = id === "bamboo" ? "内置布局" : "Lua 布局";
+        if (id === "bamboo") {
+          row.querySelector("svg").setAttribute("class", "brand-mark");
+          row.querySelector("use").setAttribute("href", "#bamboo");
+        }
+        row.addEventListener("click", () => {
+          selectedLayout = id;
+          refreshLayouts();
+        });
+        layoutRows.set(id, row);
+        return row;
+      });
+      list.replaceChildren(...rows);
+      refreshLayouts();
+    }
+
+    function refreshLayouts() {
+      for (const [id, row] of layoutRows) {
+        row.setAttribute("aria-pressed", String(id === selectedLayout));
+        row.querySelector(".layout-current").hidden = id !== activeLayout;
+      }
+      get("apply-layout").disabled = selectedLayout === activeLayout;
+      get("delete-layout").disabled = selectedLayout === "bamboo" || selectedLayout === activeLayout;
+    }
+
+    function openLayouts() {
+      selectedLayout = activeLayout;
+      layoutError.hidden = true;
+      refreshLayouts();
+      layoutDialog.showModal();
+      layoutRows.get(selectedLayout).focus();
+    }
+
+    function showActiveLayout() {
+      const custom = activeLayout !== "bamboo";
+      get("appearance").hidden = custom;
+      get("custom").hidden = !custom;
+      get("sidebar").hidden = custom;
+      get("app").toggleAttribute("data-custom", custom);
+      renderBackground();
+      refreshLayoutSurface();
+    }
+
+    function setLayout(layout) {
+      if (layout !== "bamboo" && !layouts.has(layout)) return;
+      activeLayout = layout;
+      selectedLayout = layout;
+      saveLayouts();
+      showActiveLayout();
+      refreshLayouts();
+      layoutRows.get(activeLayout).focus();
+    }
+
+    get("host-layouts").addEventListener("click", openLayouts);
+    get("close-layouts").addEventListener("click", () => layoutDialog.close());
+    layoutDialog.addEventListener("close", () => {
+      if (!layoutDialog.open) get("host-layouts").focus();
+    });
+    get("delete-layout").addEventListener("click", () => {
+      layouts.delete(selectedLayout);
+      selectedLayout = activeLayout;
+      saveLayouts();
+      renderLayouts();
+      layoutRows.get(selectedLayout).focus();
+    });
+    get("import-layout").addEventListener("click", () => layoutFile.click());
+    layoutFile.addEventListener("change", () => {
+      const file = layoutFile.files[0];
+      layoutFile.value = "";
+      if (!file || !layoutDialog.open) return;
+      const name = file.name.replace(/\.lua$/i, "").trim();
+      if (!/\.lua$/i.test(file.name) || !name) {
+        layoutError.textContent = "请选择 .lua 布局文件。";
+        layoutError.hidden = false;
+        return;
+      }
+      // The HTML prototype registers the file name and displays the sample layout.
+      selectedLayout = "file:" + file.name;
+      layouts.set(selectedLayout, {id: selectedLayout, name});
+      layoutError.hidden = true;
+      saveLayouts();
+      renderLayouts();
+      layoutRows.get(selectedLayout).focus();
+    });
+    get("apply-layout").addEventListener("click", () => setLayout(selectedLayout));
+
+    const settingsKey = "bamboo.appearance-preview.settings";
+    const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+    const builtinWallpaper = {url: "./appearance-bamboo-wallpaper.png", label: "竹林烟岚"};
+    const settings = {
+      background: "solid", opacity: 45, blur: 0, scale: 100,
+      instanceView: "list", compact: false, reduceMotion: null, material: "default",
+    };
+    try {
+      const {shade, ...saved} = JSON.parse(sessionStorage.getItem(settingsKey)) ?? {};
+      Object.assign(settings, saved);
+      if (!Object.hasOwn(saved, "opacity") && Number.isFinite(shade)) {
+        settings.opacity = 100 - shade;
+      }
+    } catch {
+      // Use defaults when the saved preview preferences cannot be read.
+    }
+    if (settings.background === "panorama") settings.background = "builtin";
+    let wallpaperFile = null;
+    let customFont = null;
+    let assetDatabase;
+    const assetRequests = {wallpaper: 0, font: 0};
+    const instanceSamples = get("instance-samples");
+    const instanceGrid = get("instance-grid");
+    const instancePreviewList = get("instance-preview-list");
+    instancePreviewList.append(...[...instanceGrid.children].map(card => card.cloneNode(true)));
+
+    function saveSettings() {
+      try { sessionStorage.setItem(settingsKey, JSON.stringify(settings)); } catch { /* Keep the preview usable. */ }
+    }
+
+    function updateSetting(key, value) {
+      settings[key] = value;
+      saveSettings();
+      renderAppearanceSettings();
+    }
+
+    function setStatus(id, message, error = false) {
+      const status = get(id);
+      status.textContent = message;
+      status.dataset.error = String(error);
+    }
+
+    function setSwitch(id, enabled) {
+      get(id).setAttribute("aria-checked", String(enabled));
+    }
+
+    function renderRange(control, value, unit) {
+      control.value = value;
+      const percent = (control.valueAsNumber - Number(control.min)) / (Number(control.max) - Number(control.min));
+      control.style.setProperty("--range-fill", `${percent * 100}%`);
+      control.nextElementSibling.value = `${control.value}${unit}`;
+    }
+
+    function renderBackground() {
+      const backdrop = get("wallpaper");
+      const image = settings.background === "custom" ? wallpaperFile
+        : settings.background === "builtin" ? builtinWallpaper : null;
+      get("background-source").value = settings.background;
+      get("choose-wallpaper").hidden = settings.background !== "custom";
+      get("choose-wallpaper").textContent = wallpaperFile ? "更换图片" : "选择图片";
+      get("background-opacity").disabled = !image;
+      get("background-blur").disabled = !image;
+
+      const showWallpaper = activeLayout === "bamboo" && Boolean(image);
+      backdrop.hidden = !showWallpaper;
+      get("app").toggleAttribute("data-wallpaper", showWallpaper);
+      if (showWallpaper) {
+        backdrop.style.setProperty("--wallpaper", `url("${image.url}")`);
+        backdrop.style.setProperty("--wallpaper-opacity", settings.opacity / 100);
+        backdrop.style.setProperty("--wallpaper-blur", `${settings.blur}px`);
+      } else {
+        backdrop.style.removeProperty("--wallpaper");
+      }
+      const status = settings.background === "custom" ? "选择 PNG、JPEG 或 WebP 图片。" : "使用当前主题的背景色。";
+      setStatus("background-status", image?.label ?? status);
+    }
+
+    function renderAppearanceSettings() {
+      const reduced = settings.reduceMotion ?? motionPreference.matches;
+      document.documentElement.style.setProperty("--ui-scale", settings.scale / 100);
+      document.documentElement.toggleAttribute("data-reduced-motion", reduced);
+      renderBackground();
+      renderRange(get("ui-scale"), settings.scale, "%");
+      renderRange(get("background-opacity"), settings.opacity, "%");
+      renderRange(get("background-blur"), settings.blur, " px");
+      const listMode = settings.instanceView === "list";
+      instanceSamples.dataset.view = settings.instanceView;
+      instanceSamples.toggleAttribute("data-compact", settings.compact);
+      instanceGrid.hidden = listMode;
+      instancePreviewList.hidden = !listMode;
+      for (const control of document.querySelectorAll("[data-instance-view]")) {
+        control.setAttribute("aria-pressed", String(control.dataset.instanceView === settings.instanceView));
+      }
+      setSwitch("compact-mode", settings.compact);
+      setSwitch("reduce-motion", reduced);
+      get("restore-font").hidden = !customFont;
+      setStatus("font-status", customFont?.name ?? "Google Sans - 支持 TTF 和 OTF。");
+      get("window-material").value = settings.material;
+      const material = get("window-material").selectedOptions[0]?.textContent;
+      setStatus("material-status", settings.material === "default"
+        ? "亚克力和云母需系统支持。当前使用默认材质。"
+        : `${material}需系统支持。当前窗口已回退到默认材质。`);
+    }
+
+    function fileDatabase() {
+      assetDatabase ??= new Promise((resolve, reject) => {
+        const request = indexedDB.open("bamboo-appearance-preview", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("assets");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return assetDatabase;
+    }
+
+    async function assetOperation(mode, operation) {
+      const db = await fileDatabase();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("assets", mode);
+        const request = operation(transaction.objectStore("assets"));
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onerror = transaction.onabort = () => reject(transaction.error ?? request.error);
+      });
+    }
+
+    async function applyWallpaper(file, request) {
+      if (!/\.(png|jpe?g|webp)$/i.test(file.name)) throw new Error("Invalid image format");
+      const url = URL.createObjectURL(file);
+      try {
+        const probe = new Image();
+        probe.src = url;
+        await probe.decode();
+      } catch (error) {
+        URL.revokeObjectURL(url);
+        throw error;
+      }
+      if (request !== assetRequests.wallpaper) {
+        URL.revokeObjectURL(url);
+        return false;
+      }
+      if (wallpaperFile) URL.revokeObjectURL(wallpaperFile.url);
+      wallpaperFile = {url, label: file.name};
+      return true;
+    }
+
+    async function applyFont(file, request) {
+      if (!/\.(ttf|otf)$/i.test(file.name)) throw new Error("Invalid font format");
+      const face = new FontFace("Bamboo Custom", await file.arrayBuffer());
+      await face.load();
+      if (request !== assetRequests.font) return false;
+      if (customFont) document.fonts.delete(customFont.face);
+      document.fonts.add(face);
+      customFont = {face, name: file.name};
+      const fonts = '"Bamboo Custom", Bamboo Sans, "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+      document.documentElement.style.setProperty("--ui-font", fonts);
+      return true;
+    }
+
+    get("background-source").addEventListener("change", event => updateSetting("background", event.target.value));
+    get("choose-wallpaper").addEventListener("click", () => get("wallpaper-file").click());
+    get("choose-font").addEventListener("click", () => get("font-file").click());
+
+    for (const {key, id, status, apply, error} of [
+      {key: "wallpaper", id: "wallpaper-file", status: "background-status", apply: applyWallpaper, error: "无法读取图片，请选用 PNG、JPEG 或 WebP。"},
+      {key: "font", id: "font-file", status: "font-status", apply: applyFont, error: "无法载入字体，请选用有效的 TTF 或 OTF 文件。"},
+    ]) {
+      const input = get(id);
+      input.addEventListener("change", async () => {
+        const file = input.files[0];
+        input.value = "";
+        if (!file) return;
+        const request = ++assetRequests[key];
+        try {
+          if (!await apply(file, request)) return;
+          renderAppearanceSettings();
+        } catch {
+          if (request === assetRequests[key]) setStatus(status, error, true);
+          return;
+        }
+        try {
+          await assetOperation("readwrite", store => store.put(file, key));
+        } catch {
+          if (request === assetRequests[key]) {
+            setStatus(status, `${file.name} - 当前预览已应用，浏览器无法保存文件。`);
+          }
+        }
+      });
+    }
+
+    get("restore-font").addEventListener("click", async () => {
+      const request = ++assetRequests.font;
+      document.fonts.delete(customFont.face);
+      customFont = null;
+      document.documentElement.style.removeProperty("--ui-font");
+      renderAppearanceSettings();
+      get("choose-font").focus();
+      try {
+        await assetOperation("readwrite", store => store.delete("font"));
+      } catch {
+        if (request === assetRequests.font) {
+          setStatus("font-status", "当前预览已恢复默认，浏览器无法更新已存字体。");
+        }
+      }
+    });
+
+    for (const [id, key, unit] of [["background-opacity", "opacity", "%"], ["background-blur", "blur", " px"], ["ui-scale", "scale", "%"]]) {
+      const control = get(id);
+      control.addEventListener("input", () => {
+        if (key === "scale") renderRange(control, control.valueAsNumber, unit);
+        else updateSetting(key, control.valueAsNumber);
+      });
+      if (key === "scale") control.addEventListener("change", () => updateSetting(key, control.valueAsNumber));
+    }
+    for (const control of document.querySelectorAll("[data-instance-view]")) {
+      control.addEventListener("click", () => updateSetting("instanceView", control.dataset.instanceView));
+    }
+    get("compact-mode").addEventListener("click", () => updateSetting("compact", !settings.compact));
+    get("reduce-motion").addEventListener("click", () => updateSetting("reduceMotion", !(settings.reduceMotion ?? motionPreference.matches)));
+    motionPreference.addEventListener("change", renderAppearanceSettings);
+    get("window-material").addEventListener("change", event => updateSetting("material", event.target.value));
+
+    async function restoreAssets() {
+      const files = await Promise.allSettled([
+        assetOperation("readonly", store => store.get("wallpaper")),
+        assetOperation("readonly", store => store.get("font")),
+      ]);
+      const [image, font] = files.map(file => file.status === "fulfilled" ? file.value : null);
+      await Promise.allSettled([
+        image && assetRequests.wallpaper === 0 ? applyWallpaper(image, 0) : null,
+        font && assetRequests.font === 0 ? applyFont(font, 0) : null,
+      ]);
+      renderAppearanceSettings();
+    }
+
+    refresh();
+    renderLayouts();
+    showActiveLayout();
+    renderAppearanceSettings();
+    restoreAssets();
+  </script>
+</body>
+</html>
