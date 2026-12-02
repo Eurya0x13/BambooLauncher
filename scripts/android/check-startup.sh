@@ -21,7 +21,9 @@ javac --release 8 -d "$stage" "$java/startup/StartupSignals.java"
 javac --release 17 -cp "$stage:$classpath:$bindings" -sourcepath "$root/android/java:$root/core/java" -d "$stage" \
     "$java/terrain/StartupNames.java" "$java/terrain/StartupPatch.java" \
     "$java/legacy/StartupModProgress.java" "$java/terrain/StartupModProgress.java" \
+    "$java/input/TextWidgetPatch.java" "$root/test/android/java/TextWidgetPatchTest.java" \
     "$root/test/android/java/StartupPatchTest.java" "$root/test/android/java/StartupModProgressTest.java"
 java -Xverify:all -cp "$stage:$classpath" dev.bamboo.terrain.StartupPatchTest "$@"
 java -Xverify:all -cp "$stage:$classpath" dev.bamboo.terrain.StartupModProgressTest
+java -Xverify:all -cp "$stage:$classpath" dev.bamboo.input.TextWidgetPatchTest
 echo "Android startup host checks passed"

@@ -101,8 +101,9 @@ public final class TextWidgetPatch implements Opcodes {
         if (placedCaret != null) {
             click.instructions.insert(placedCaret, notifyClick(editable, legacyHitSlot));
         } else {
-            for (AbstractInsnNode insn : click.instructions.toArray())
-                if (insn.getOpcode() == RETURN) click.instructions.insertBefore(insn, notifyClick(editable, -1));
+            // The caller has already passed the hit test when it dispatches onClick.
+            // Use the entry frame, since an obfuscated return can omit the receiver.
+            click.instructions.insert(notifyClick(editable, -1));
         }
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         widget.accept(writer);
