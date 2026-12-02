@@ -24,4 +24,5 @@
     <string name="game_move_right">向右移动（D）</string>
     <string name="game_keyboard">输入</string>
     <string name="game_text_input">游戏文字输入</string>
+    <string name="terracotta_room">陶瓦联机</string>
 </resources>

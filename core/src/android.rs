@@ -6,6 +6,7 @@ use std::{
 use android_activity::AndroidApp;
 use anyhow::{Context as _, Result};
 
+type RoomCommand = fn(&str, &str, &str) -> Result<String>;
 type StartGame = fn(i64, &str, &str) -> Result<()>;
 type ProcessorExecutable = fn() -> Result<PathBuf>;
 type PublishPackExport = fn(&Path) -> Result<String>;
@@ -15,6 +16,7 @@ struct Host {
     start_game: StartGame,
     processor_executable: ProcessorExecutable,
     publish_pack_export: PublishPackExport,
+    room_command: RoomCommand,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -26,6 +28,7 @@ pub fn init(
     start_game: StartGame,
     processor_executable: ProcessorExecutable,
     publish_pack_export: PublishPackExport,
+    room_command: RoomCommand,
 ) {
     if let Some(path) = app.internal_data_path().filter(|path| path.is_absolute()) {
         PRIVATE_FILES.get_or_init(|| path);
@@ -38,6 +41,7 @@ pub fn init(
         start_game,
         processor_executable,
         publish_pack_export,
+        room_command,
     });
 }
 
@@ -63,4 +67,8 @@ pub fn publish_pack_export(path: &Path) -> Result<String> {
 
 pub fn game_result(id: i64, code: i32) {
     crate::minecraft::launch::android_game_result(id, code);
+}
+
+pub(crate) fn room_command(operation: &str, code: &str, player: &str) -> Result<String> {
+    (host()?.room_command)(operation, code, player)
 }

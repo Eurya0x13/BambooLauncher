@@ -1,0 +1,40 @@
+name: Terracotta rooms
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - core/src/minecraft/multiplayer/terracotta*
+      - core/src/minecraft/multiplayer/terracotta/**
+      - ui/src/desktop/multiplayer*.rs
+      - ui/src/desktop/multiplayer/**
+      - test/core/minecraft/multiplayer.rs
+      - core/Cargo.toml
+      - .github/workflows/terracotta.yml
+  pull_request:
+    paths:
+      - core/src/minecraft/multiplayer/terracotta*
+      - core/src/minecraft/multiplayer/terracotta/**
+      - ui/src/desktop/multiplayer*.rs
+      - ui/src/desktop/multiplayer/**
+      - test/core/minecraft/multiplayer.rs
+      - core/Cargo.toml
+      - .github/workflows/terracotta.yml
+
+permissions:
+  contents: read
+
+jobs:
+  native-room:
+    name: Room lifecycle / ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download, start, close, and reopen a room
+        run: cargo test --locked -p bamboo-core --lib official_sidecar_transitions_to_lan_scanning -- --ignored --nocapture

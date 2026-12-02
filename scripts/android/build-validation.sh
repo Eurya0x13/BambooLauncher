@@ -90,6 +90,7 @@ staging="$(mktemp -d "$apk_dir/build.XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
 mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"
 game_assets="$probe_dir/game-assets"
+bash "$script_dir/prepare-terracotta.sh" "$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
 bash "$script_dir/prepare-runtimes.sh" "$game_assets/runtimes"
 bash "$script_dir/build-probe.sh" "$game_assets" launcher "$staging/lib/arm64-v8a"
 bash "$script_dir/build-terrain.sh" "$game_assets" "$staging/bamboo-terrain.jar"
@@ -108,8 +109,12 @@ bash "$script_dir/glibc-worker/prepare.sh" "${glibc_worker_source:-${BAMBOO_GLIB
 "$build_tools/aapt2" compile --dir "$android_dir/res" -o "$staging/resources.zip"
 "$build_tools/aapt2" link -I "$android_jar" --manifest "$android_dir/AndroidManifest.xml" \
     --java "$staging/generated" "$staging/resources.zip" -o "$staging/unsigned.apk"
+room_package=com/eurya0x13/bamboo/launcher
+"$build_tools/aidl" --lang=java "-I$java_sources" "-o$staging/generated" "$java_sources/$room_package/ITerracottaRoom.aidl"
 javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
+    "$staging/generated/$room_package/ITerracottaRoom.java" \
+    "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java" \
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java" \
     "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java" \
     "$java_sources/dev/bamboo/game/GameActivity.java" \
@@ -205,6 +210,10 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
         for library in sorted(native.glob("*.so")):
             metadata["native_sha256"][library.name] = sha256(library.read_bytes()).hexdigest()
         archive.writestr("assets/game/frame-baseline.json", json.dumps(metadata, indent=2) + "\n")
+    for name in ("LICENSE", "NOTICE", "android-no-tun.patch", "Cargo.lock"):
+        archive.write(third_party / "terracotta" / name, "assets/licenses/terracotta/" + name)
+    archive.write(project / "scripts/android/prepare-terracotta.sh",
+                  "assets/licenses/terracotta/prepare-terracotta.sh")
     for license_file in (third_party / "lwjgl").glob("*LICENSE*"):
         archive.write(license_file, "assets/licenses/" + license_file.name)
     bridge = staging / "glibc-worker-native.jar"

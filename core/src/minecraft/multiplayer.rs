@@ -9,7 +9,6 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-#[cfg(target_os = "linux")]
 pub mod terracotta;
 
 const PORT: u16 = 25565;

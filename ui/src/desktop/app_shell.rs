@@ -174,7 +174,6 @@ impl AppShell {
             std::future::ready(())
         })
         .detach();
-        #[cfg(target_os = "linux")]
         cx.on_app_quit(|view, cx| {
             let worker = view.multiplayer.stop_on_quit();
             let executor = cx.background_executor().clone();

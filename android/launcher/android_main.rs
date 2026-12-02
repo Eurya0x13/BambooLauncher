@@ -26,7 +26,13 @@ fn android_main(app: AndroidApp) {
             .with_tag("BambooLauncher"),
     );
     activity::install_panic_hook();
-    bamboo_core::android::init(&app, start_game, processor_executable, publish_pack_export);
+    bamboo_core::android::init(
+        &app,
+        start_game,
+        processor_executable,
+        publish_pack_export,
+        room_command,
+    );
     if let Some(path) = app.external_data_path().filter(|path| path.is_absolute()) {
         log::info!("Android game files: {}", path.display());
     }
@@ -58,6 +64,37 @@ fn system_reduce_motion() -> bool {
         })
     })
     .unwrap_or(false)
+}
+
+fn room_command(operation: &str, code: &str, player: &str) -> Result<String> {
+    activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        let result = (|| -> jni::errors::Result<String> {
+            let operation = env.new_string(operation)?;
+            let code = env.new_string(code)?;
+            let player = env.new_string(player)?;
+            let value = env
+                .call_method(
+                    &activity,
+                    jni::jni_str!("bambooRoomCommand"),
+                    jni::jni_sig!(
+                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+                    ),
+                    &[
+                        JValue::Object(&operation),
+                        JValue::Object(&code),
+                        JValue::Object(&player),
+                    ],
+                )?
+                .l()?;
+            Ok(activity::get_string(env, &value))
+        })();
+        result.map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })
+    })
+    .map_err(anyhow::Error::msg)
 }
 
 fn publish_pack_export(path: &Path) -> Result<String> {

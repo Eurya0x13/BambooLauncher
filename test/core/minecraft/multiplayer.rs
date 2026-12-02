@@ -3,6 +3,21 @@ use std::net::TcpListener;
 use super::*;
 
 #[test]
+fn terracotta_checks_room_codes_before_starting_the_backend() {
+    for code in ["u/7000-0000-0000-0000", "U/7OOO-OOOO-OOOO-OOOO"] {
+        assert!(terracotta::Mode::join(code).is_ok());
+    }
+    for code in [
+        "U/8000-0000-0000-0000",
+        "U/7000-0000-0000",
+        "U/7000-0000-0000-0000-",
+        "U/7000-0000-0000-000!",
+    ] {
+        assert!(terracotta::Mode::join(code).is_err());
+    }
+}
+
+#[test]
 fn parses_dns_ipv4_and_ipv6_and_rejects_other_url_parts() -> Result<()> {
     for (input, expected) in [
         ("EXAMPLE.org:25565", "example.org"),

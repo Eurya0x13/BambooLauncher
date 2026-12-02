@@ -29,4 +29,5 @@
     <string name="game_move_right">Move right (D)</string>
     <string name="game_keyboard">Input</string>
     <string name="game_text_input">Game text input</string>
+    <string name="terracotta_room">Terracotta multiplayer</string>
 </resources>

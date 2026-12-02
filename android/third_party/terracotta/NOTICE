@@ -1,0 +1,8 @@
+Terracotta © burningtnt and contributors. GNU AGPL-3.0-or-later with the upstream IPC exception.
+Android ARM64 based on v0.4.2. Bamboo changes of 2026-12-02 skip Android VPN callbacks
+for port-forwarded rooms and release JNI callback references and pending exceptions.
+The patch, dependency lock and build recipe accompany this notice.
+Terracotta source and distribution terms:
+https://github.com/burningtnt/Terracotta/tree/70d542156377b316659b4ec2ac62341a43ddc4b2
+EasyTier source:
+https://github.com/burningtnt/EasyTier/tree/66c82d0a99ae6733463e37eaa3b8c91f584c4689

@@ -377,12 +377,17 @@ impl AppShell {
     }
 
     fn launch_game(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
-        self.launch_with_server(id, None, window, cx);
+        let origin = match self.route {
+            Route::Home | Route::Detail(_) | Route::Multiplayer => self.route,
+            _ => Route::Detail(id),
+        };
+        self.launch_from(id, origin, None, window, cx);
     }
 
-    pub(super) fn launch_with_server(
+    pub(super) fn launch_from(
         &mut self,
         id: ItemId,
+        origin: Route,
         server: Option<minecraft::multiplayer::ServerAddress>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -412,15 +417,6 @@ impl AppShell {
             self.navigate(Route::Accounts, window, cx);
             self.notify_warning(tr!("请先选用离线账户，再启动游戏。"), cx);
             return;
-        };
-        let origin = match self.route {
-            Route::Launch(current) if current == id => self
-                .game_launch
-                .sessions
-                .get(&id)
-                .map_or(Route::Detail(id), |session| session.origin),
-            Route::Home | Route::Detail(_) | Route::Multiplayer => self.route,
-            _ => Route::Detail(id),
         };
         let global = &self.game_settings.saved;
         let game = instance.options.resolve(&global.game);
@@ -757,10 +753,10 @@ impl AppShell {
         };
         let back = Button::back(
             "launch-back",
-            if session.origin == Route::Home {
-                tr!("返回首页")
-            } else {
-                tr!("返回实例")
+            match session.origin {
+                Route::Home => tr!("返回首页"),
+                Route::Multiplayer => tr!("返回联机"),
+                _ => tr!("返回实例"),
             },
         )
         .on_click(cx.listener(move |view, _, window, cx| {
@@ -793,12 +789,13 @@ impl AppShell {
             }))
             .children(can_retry.then(|| {
                 let server = session.server.clone();
+                let origin = session.origin;
                 Button::new("retry-launch", tr!("重试"))
                     .tile()
                     .variant(ButtonVariant::Primary)
                     .state(ButtonState::disabled_if(self.launch_blocked(id)))
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.launch_with_server(id, server.clone(), window, cx)
+                        view.launch_from(id, origin, server.clone(), window, cx)
                     }))
             }));
         let config = self

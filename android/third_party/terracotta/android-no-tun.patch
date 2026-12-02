@@ -1,0 +1,57 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -49,7 +49,7 @@
+ native-dialog = "0.9.0"
+
+ [target.'cfg(target_os = "android")'.dependencies]
+-easytier = { git = "https://github.com/burningtnt/EasyTier.git", branch = "main"}
++easytier = { path = "../et-android/easytier"}
+ jni = { version = "0.21.1", features = ["invocation"] }
+ # These libraries are the necessities to interact with EasyTier. DO NOT upgrade their version.
+ uuid = "1"
+--- a/src/easytier/linkage_impl.rs
++++ b/src/easytier/linkage_impl.rs
+@@ -59,6 +59,7 @@
+     acquire_table().insert("udp_whitelist".into(), Value::Array(vec![]));
+     let udp_whitelist = || acquire_table().get_mut("udp_whitelist").unwrap().as_array_mut().unwrap();
+
++    let no_tun = args.iter().any(|arg| matches!(arg, Argument::NoTun));
+     for arg in args {
+         match arg {
+             Argument::NoTun => {
+@@ -171,6 +172,9 @@
+         }
+         return EasyTier(None);
+     };
++    if no_tun {
++        return EasyTier(Some(EasyTierHolder { instance, runtime }));
++    }
+     let tun_fd = instance.launcher.as_ref().unwrap().data.tun_fd.clone();
+
+     runtime.spawn(async move {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -215,13 +215,13 @@
+             logging!("Android", "Requesting VpnService: ip={}, cidrs: {:?}", cfg.address, cfg.cidrs);
+             let [ip1, ip2, ip3, ip4] = cfg.address.octets().map(|i| i as i8);
+             let cidrs = cfg.cidrs.join("\0");
+-            let cidrs2 = jenv.new_string(cidrs).unwrap();
++            let cidrs2 = jenv.auto_local(jenv.new_string(cidrs).unwrap());
+
+             let tun_fd = unsafe {
+                 let arguments = [
+                     jvalue { b: ip1 }, jvalue { b: ip2 }, jvalue { b: ip3 }, jvalue { b: ip4 },
+                     jvalue { s: cfg.network_length as jshort },
+-                    jvalue { l: cidrs2.into_raw() }
++                    jvalue { l: cidrs2.as_raw() }
+                 ];
+                 jenv.call_static_method_unchecked(&clazz, on_vpn_service_sc, ReturnType::Primitive(Primitive::Int), &arguments)
+             };
+@@ -233,6 +233,7 @@
+                     cfg.dest.write().unwrap().replace(tun_fd);
+                 }
+                 Err(jni::errors::Error::JavaException) => {
++                    jenv.exception_clear().unwrap();
+                     logging!("Android", "Cannot request VpnService: An JavaException is thrown on Java Level.");
+                 }
+                 Err(e) => Err(e).unwrap(),

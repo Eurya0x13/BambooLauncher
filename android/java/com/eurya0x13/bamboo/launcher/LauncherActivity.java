@@ -256,6 +256,12 @@ public final class LauncherActivity extends GpuiInputActivity {
         });
     }
 
+    private final RoomConnection roomConnection = new RoomConnection();
+
+    public String bambooRoomCommand(String operation, String code, String player) {
+        return roomConnection.execute(getApplicationContext(), operation, code, player);
+    }
+
     @SuppressWarnings("deprecation")
     public void bambooStartGame(long id, String request, String ready, String language) {
         runOnUiThread(() -> {
