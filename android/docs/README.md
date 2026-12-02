@@ -27,7 +27,7 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 cargo build-platform android PATH_TO_VALIDATION
 ```
 
-普通 APK 会从锁定的 glibc-worker 源码构建 GNU JNI 运行时。Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链及 glibc 开发头文件、bison、gawk 和 texinfo。已有匹配提交的本地检出可通过 `BAMBOO_GLIBC_WORKER_SOURCE` 复用。
+普通 APK 会从锁定的 glibc-worker 源码构建 GNU JNI 运行时。Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链及 glibc 开发头文件、bison、gawk 和 texinfo。可通过 `BAMBOO_GLIBC_WORKER_SOURCE` 复用检出到 `activity_sdk_revision` 的源码。若要构建同线程验证宿主，使用检出到 `sdk_revision` 的源码作为第二个参数。 [同线程 JNI 验证](game-host-tests.md#glibc-worker-的-lz4-回归)
 
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
 界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。

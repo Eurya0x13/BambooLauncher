@@ -102,10 +102,14 @@ install -m 644 "$ndk_bin/../sysroot/usr/lib/$target/libc++_shared.so" "$staging/
 bash "$script_dir/lwjgl2/prepare.sh" \
     "$game_assets/lwjgl2/lwjgl-2.9.4-nightly-20150209.jar" "$staging/lwjgl2" "$game_assets/asm-9.6.jar"
 bash "$script_dir/lwjgl2/build-hardware-agent.sh" "$game_assets" "$staging/lwjgl2/bamboo-lwjgl2-hardware.jar"
-glibc_probe=0
-if [[ -n "$glibc_worker_source" ]]; then glibc_probe=1; fi
-bash "$script_dir/glibc-worker/prepare.sh" "${glibc_worker_source:-${BAMBOO_GLIBC_WORKER_SOURCE:-}}" \
-    "$game_assets" "$staging" "$ndk_dir" "$glibc_probe"
+bash "$script_dir/glibc-worker/prepare.sh" "${BAMBOO_GLIBC_WORKER_SOURCE:-}" \
+    "$game_assets" "$staging" "$ndk_dir"
+if [[ -n "$glibc_worker_source" ]]; then
+    glibc_probe="$staging/glibc-probe"
+    bash "$script_dir/glibc-worker/prepare.sh" "$glibc_worker_source" \
+        "$game_assets" "$glibc_probe" "$ndk_dir" 1
+    install -m 644 "$glibc_probe"/lib/arm64-v8a/*.so "$staging/lib/arm64-v8a/"
+fi
 "$build_tools/aapt2" compile --dir "$android_dir/res" -o "$staging/resources.zip"
 "$build_tools/aapt2" link -I "$android_jar" --manifest "$android_dir/AndroidManifest.xml" \
     --java "$staging/generated" "$staging/resources.zip" -o "$staging/unsigned.apk"
@@ -220,9 +224,13 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
     archive.write(bridge, "assets/game/" + bridge.name)
     for license_file in sorted((staging / "glibc-licenses").iterdir()):
         archive.write(license_file, "assets/licenses/glibc-worker/" + license_file.name)
-    if (staging / "glibc-worker-probe.jar").is_file():
-        archive.write(staging / "glibc-worker-probe.jar", "assets/tests/glibc/glibc-worker-probe.jar")
+    glibc_probe = staging / "glibc-probe"
+    if glibc_probe.is_dir():
+        for name in ("glibc-worker-native.jar", "glibc-worker-probe.jar"):
+            archive.write(glibc_probe / name, "assets/tests/glibc/" + name)
         archive.write(game_assets / "lz4-java-1.8.0.jar", "assets/tests/glibc/lz4-java-1.8.0.jar")
+        for license_file in sorted((glibc_probe / "glibc-licenses").iterdir()):
+            archive.write(license_file, "assets/licenses/glibc-worker-same-thread/" + license_file.name)
     for font in ("GoogleSans-Regular.ttf", "GoogleSans-SemiBold.ttf"):
         archive.write(project / "ui/assets/fonts/google-sans" / font, "assets/" + font)
 PYZIP

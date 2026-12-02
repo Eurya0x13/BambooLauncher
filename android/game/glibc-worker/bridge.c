@@ -30,7 +30,7 @@ static int start_worker(JNIEnv *env, const char *home, const char *native_dir,
     }
     char java[PATH_MAX], loader[PATH_MAX], service[PATH_MAX];
     if (snprintf(java, sizeof(java), "%s/%s", home, runtime->libjava) >= (int)sizeof(java) ||
-        snprintf(loader, sizeof(loader), "%s/libguest_loader.so", native_dir) >= (int)sizeof(loader) ||
+        snprintf(loader, sizeof(loader), "%s/" BAMBOO_GUEST_LOADER, native_dir) >= (int)sizeof(loader) ||
         snprintf(service, sizeof(service), "%s/" BAMBOO_GUEST_SERVICE, native_dir) >= (int)sizeof(service)) {
         return ENAMETOOLONG;
     }

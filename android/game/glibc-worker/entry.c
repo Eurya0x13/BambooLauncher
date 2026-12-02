@@ -36,7 +36,10 @@ static bool register_bridge(JNIEnv *env) {
          (void *)Java_dev_bamboo_game_GlibcWorker_initialize},
     };
     jclass bridge = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorker");
-    return bridge && (*env)->RegisterNatives(env, bridge, methods, 1) == JNI_OK;
+    if (!bridge) return false;
+    bool registered = (*env)->RegisterNatives(env, bridge, methods, 1) == JNI_OK;
+    (*env)->DeleteLocalRef(env, bridge);
+    return registered;
 }
 
 static void remove_probe_directory(const char *path) {

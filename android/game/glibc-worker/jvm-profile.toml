@@ -1,4 +1,6 @@
-sdk_revision = "cb32effd7feb975f566786963ff863dbb41764be"
+# The standalone host starts before HotSpot. The NativeActivity host already has ART.
+sdk_revision = "e66e1896779ff77e643c871f434cad953b03c300"
+activity_sdk_revision = "cb32effd7feb975f566786963ff863dbb41764be"
 abi = "arm64-v8a"
 
 [[profiles]]

@@ -43,8 +43,8 @@ adb shell am start -S -n 'dev.bamboo.audioqa/.ProbeActivity\$RouteBaseline'
 
 ## glibc-worker 的 LZ4 回归
 
-提供本地 glibc-worker 源码目录即可构建独立的 HotSpot/JNI 验证宿主。
-版本及 Java 归档、JVM 和 JNI 相关摘要以 [JVM 制品锁](../game/glibc-worker/jvm-profile.toml)为准。
+提供检出到 `sdk_revision` 的 glibc-worker 源码，构建同线程 JNI 宿主随验证包安装。
+两套宿主的 SDK、Java 归档和 JVM 摘要记录在 [JVM 制品锁](../game/glibc-worker/jvm-profile.toml)。
 
 ```sh
 cargo build-platform android PATH_TO_VALIDATION PATH_TO_GLIBC_WORKER
@@ -53,9 +53,8 @@ cargo build-platform android PATH_TO_VALIDATION PATH_TO_GLIBC_WORKER
 该宿主以应用 UID 由 `linker64` 启动，在装载 JVM 前初始化信号路由，并在同一线程
 执行 JNI 验证。随包 ARM64 Java 8、17、21、25 各有一份 profile。宿主按实际启动的 Java
 版本选择，SDK 在安装 JNI 适配器前核对 `libjava.so` 和 `libjvm.so` 的 SHA-256。
-解包要验证的随包 JRE，并将 APK 中的 `assets/game/glibc-worker-native.jar`、
-`assets/tests/glibc/glibc-worker-probe.jar` 和 `assets/tests/glibc/lz4-java-1.8.0.jar`
-放入应用私有 `files/` 的同一目录。测试从原始 LZ4 JAR 读取 Java 类和 ARM64 库。
+解包要验证的随包 JRE，并将 APK 中 `assets/tests/glibc/` 下的三个 JAR
+放进同一个应用私有测试目录。测试从原始 LZ4 JAR 读取 Java 类和 ARM64 库。
 以应用 UID 执行下列命令。`native`、`jre`、`files`
 分别为安装后的原生库目录、JRE 根目录和应用私有文件目录，均使用绝对路径。
 
@@ -72,10 +71,12 @@ LD_LIBRARY_PATH="$jre_lib/server:$jre_lib:$native" \
 检查 `BAMBOO_GLIBC_BOOTSTRAP` 与 `glibc-worker.log` 中的 `BAMBOO_GLIBC_START`，核对所选 profile。
 `BAMBOO_GLIBC_LZ4_OK` 表示 Linux ARM64 LZ4 JNI 压缩和解压校验成功。
 
-要独立回归普通游戏所用的 worker，可在同一验证包内用 Java 处理器运行无参数探针。它直接使用原始 JAR 解出的库。运行目录应是此次测试专用的应用私有目录。
+要独立回归普通游戏所用的 worker，可在同一验证包内用 Java 处理器运行无参数探针。
+这条命令使用 `assets/game/glibc-worker-native.jar`，将它解到单独的应用私有目录
+`game_probe`。它直接使用原始 JAR 解出的库。
 
 ```sh
 LD_LIBRARY_PATH="$native" /system/bin/linker64 "$native/libbamboo_java_processor.so" \
-    "$jre" "$native" "$files" "$files/glibc-worker-native.jar:$files/glibc-worker-probe.jar:$files/lz4-java-1.8.0.jar" \
+    "$jre" "$native" "$game_probe" "$game_probe/glibc-worker-native.jar:$files/glibc-worker-probe.jar:$files/lz4-java-1.8.0.jar" \
     dev/bamboo/game/GlibcWorkerProbe
 ```
