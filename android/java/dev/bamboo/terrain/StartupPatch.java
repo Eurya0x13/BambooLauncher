@@ -59,7 +59,12 @@ final class StartupPatch implements Opcodes {
                 }
                 if (possible.isEmpty()) return;
             } else if (mode.equals("neoforge")) {
-                possible.add(StartupNames.NAMED);
+                String loaderMappings = System.getProperty("bamboo.android.loaderMappings");
+                if (loaderMappings != null) {
+                    StartupNames srg = source.srg(Path.of(loaderMappings));
+                    if (srg != null) possible.add(srg);
+                }
+                possible.add(source.named());
             } else if (mode.equals("vanilla")) {
                 possible.add(source);
             } else {
@@ -73,20 +78,20 @@ final class StartupPatch implements Opcodes {
                 public byte[] transform(Module module, ClassLoader loader, String name, Class<?> redefining,
                                         ProtectionDomain domain, byte[] bytes) {
                     if (redefining != null || name == null) return null;
+                    boolean matched = false;
                     for (StartupNames table : possible) {
                         if (!target(table, name)) continue;
+                        matched = true;
                         try {
                             if (!LauncherAgent.isGameLoader(mode, loader, module, system)) {
                                 unsupported(name + " in an unrecognized game loader");
                                 return null;
                             }
-                            if (name.equals(table.client())) {
-                                if (!clientGetters(read(bytes), table, frames)) unsupported(name);
-                                return null;
-                            }
+                            if (name.equals(table.client()) && !table.completionCallback()
+                                    && clientGetters(read(bytes), table, frames)) return null;
                             byte[] patched = patch(table, name, bytes, mode.equals("neoforge"), frames);
-                            if (patched == null) unsupported(name);
-                            else if (module != null && module.isNamed() && !module.canRead(helper)) {
+                            if (patched == null) continue;
+                            if (module != null && module.isNamed() && !module.canRead(helper)) {
                                 instrumentation.redefineModule(module, Set.of(helper), java.util.Map.of(),
                                         java.util.Map.of(), Set.of(), java.util.Map.of());
                             }
@@ -96,6 +101,7 @@ final class StartupPatch implements Opcodes {
                             return null;
                         }
                     }
+                    if (matched) unsupported(name);
                     return null;
                 }
             });
@@ -127,7 +133,7 @@ final class StartupPatch implements Opcodes {
         for (String owner : List.of(n.client(), n.renderer(), n.reload(), n.simple())) {
             byte[] bytes = classBytes(jar, owner);
             if (bytes == null) return false;
-            if (owner.equals(n.client())) {
+            if (owner.equals(n.client()) && !n.completionCallback()) {
                 if (!clientGetters(read(bytes), n, frames)) return false;
             } else if (patch(n, owner, bytes, false, frames) == null) {
                 return false;
@@ -203,7 +209,9 @@ final class StartupPatch implements Opcodes {
     }
 
     private static boolean clientGetters(ClassNode type, StartupNames n, SplitFrames frames) {
-        if (!type.name.equals(n.client()) || method(type, n.gameLoaded(), "()Z") == null) return false;
+        if (!type.name.equals(n.client())) return false;
+        if (n.completionCallback() ? completionCallback(type, n) == null
+                : method(type, n.gameLoaded(), n.completionDescriptor()) == null) return false;
         GuiFrames gui = frames == null ? null : frames.gui();
         if (gui == null) {
             if (method(type, n.getOverlay(), "()L" + n.overlay() + ";") == null) return false;
@@ -212,6 +220,14 @@ final class StartupPatch implements Opcodes {
             return false;
         }
         return frames == null || frames.renderDescriptor().equals(splitRenderDescriptor(type, n));
+    }
+
+    private static MethodNode completionCallback(ClassNode type, StartupNames n) {
+        for (MethodNode method : type.methods) {
+            if (method.name.equals(n.gameLoaded()) && method.desc.equals(n.completionDescriptor())
+                    && (method.access & (ACC_STATIC | ACC_ABSTRACT | ACC_NATIVE)) == 0) return method;
+        }
+        return null;
     }
 
     private static String splitRenderDescriptor(ClassNode type, StartupNames n) {
@@ -261,7 +277,8 @@ final class StartupPatch implements Opcodes {
         reader.accept(type, 0);
         if (!type.name.equals(owner)) return null;
         boolean ok;
-        if (owner.equals(n.renderer())) ok = patchRenderer(type, n, neoForge, frames);
+        if (owner.equals(n.client())) ok = patchClient(type, n, frames);
+        else if (owner.equals(n.renderer())) ok = patchRenderer(type, n, neoForge, frames);
         else if (owner.equals(n.simple())) ok = patchProgress(type, n);
         else if (owner.equals(n.reload())) ok = patchFailure(type, n);
         else return null;
@@ -269,6 +286,19 @@ final class StartupPatch implements Opcodes {
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         type.accept(writer);
         return writer.toByteArray();
+    }
+
+    private static boolean patchClient(ClassNode type, StartupNames n, SplitFrames frames) {
+        if (!n.completionCallback() || !clientGetters(type, n, frames)) return false;
+        MethodNode completion = completionCallback(type, n);
+        boolean signalled = false;
+        for (AbstractInsnNode insn : completion.instructions.toArray()) {
+            if (insn.getOpcode() == RETURN) {
+                completion.instructions.insertBefore(insn, call("gameLoadCompleted", "()V"));
+                signalled = true;
+            }
+        }
+        return signalled;
     }
 
     private static boolean patchProgress(ClassNode type, StartupNames n) {
@@ -388,8 +418,12 @@ final class StartupPatch implements Opcodes {
         code.add(new InsnNode(DUP));
         code.add(new JumpInsnNode(IFNONNULL, withOverlay));
         code.add(new InsnNode(POP));
-        getClient(code, type.name, clientField, clientDesc);
-        code.add(new MethodInsnNode(INVOKEVIRTUAL, n.client(), n.gameLoaded(), "()Z", false));
+        if (n.completionCallback()) {
+            code.add(call("gameLoadComplete", "()Z"));
+        } else {
+            getClient(code, type.name, clientField, clientDesc);
+            code.add(new MethodInsnNode(INVOKEVIRTUAL, n.client(), n.gameLoaded(), "()Z", false));
+        }
         code.add(new JumpInsnNode(IFEQ, done));
         code.add(call("beginFrame", "()V"));
         code.add(new InsnNode(RETURN));
@@ -397,23 +431,10 @@ final class StartupPatch implements Opcodes {
         code.add(withOverlay);
         code.add(new FrameNode(F_SAME1, 0, null, 1, new Object[]{n.overlay()}));
         code.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/Object", "getClass", "()Ljava/lang/Class;", false));
-        if (neoForge) code.add(new InsnNode(DUP));
         code.add(new LdcInsnNode(Type.getObjectType(n.loadingOverlay())));
-        if (neoForge) {
-            LabelNode otherOverlay = new LabelNode();
-            code.add(new JumpInsnNode(IF_ACMPNE, otherOverlay));
-            code.add(new InsnNode(POP));
-            code.add(new JumpInsnNode(GOTO, done));
-            code.add(otherOverlay);
-            code.add(new FrameNode(F_SAME1, 0, null, 1, new Object[]{"java/lang/Class"}));
-            // The game module can display a NeoForge subclass without linking its optional owner here.
-            code.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/Class", "getName", "()Ljava/lang/String;", false));
-            code.add(new LdcInsnNode("net.neoforged.neoforge.client.loading.NeoForgeLoadingOverlay"));
-            code.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/String", "equals", "(Ljava/lang/Object;)Z", false));
-            code.add(new JumpInsnNode(IFNE, done));
-        } else {
-            code.add(new JumpInsnNode(IF_ACMPEQ, done));
-        }
+        code.add(new InsnNode(neoForge ? ICONST_1 : ICONST_0));
+        code.add(call("isLoadingOverlay", "(Ljava/lang/Class;Ljava/lang/Class;Z)Z"));
+        code.add(new JumpInsnNode(IFNE, done));
         code.add(call("useGameSplash", "()V"));
         endAt(code, done);
         type.methods.add(start);

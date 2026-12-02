@@ -8,6 +8,7 @@ public final class StartupSignals {
 
     private static volatile boolean connected;
     private static volatile boolean observingFrames;
+    private static volatile boolean completedLoad;
     private static volatile int lastResourceProgress = -1;
 
     private StartupSignals() {}
@@ -58,6 +59,22 @@ public final class StartupSignals {
 
     public static boolean observingFrames() {
         return connected && observingFrames;
+    }
+
+    public static void gameLoadCompleted() {
+        completedLoad = true;
+    }
+
+    public static boolean gameLoadComplete() {
+        return completedLoad;
+    }
+
+    public static boolean isLoadingOverlay(Class<?> actual, Class<?> vanilla, boolean forge) {
+        if (actual == vanilla) return true;
+        if (!forge) return false;
+        String name = actual.getName();
+        return name.equals("net.neoforged.neoforge.client.loading.NeoForgeLoadingOverlay")
+                || name.equals("net.minecraftforge.client.loading.ForgeLoadingOverlay");
     }
 
     public static void clearFrame() {

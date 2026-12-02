@@ -2,7 +2,7 @@ use std::{
     ffi::CStr,
     fs::{File, OpenOptions},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicI64, Ordering},
@@ -79,6 +79,7 @@ fn hardware_compatibility(
 
 pub(super) struct Game<'a> {
     pub runtime: &'a Path,
+    pub cache: &'a Path,
     pub directory: &'a Path,
     pub lock: &'a Path,
     pub log: &'a Path,
@@ -96,6 +97,26 @@ pub(super) struct Game<'a> {
 }
 
 impl Game<'_> {
+    fn loader_mappings(&self) -> Option<PathBuf> {
+        let argument = |flag| {
+            self.args
+                .windows(2)
+                .find(|pair| pair[0] == flag)
+                .and_then(|pair| super::safe_name(&pair[1]).ok())
+        };
+        let artifact = format!(
+            "{}-{}",
+            argument("--fml.mcVersion")?,
+            argument("--fml.mcpVersion")?
+        );
+        let path = self
+            .cache
+            .join("libraries/de/oceanlabs/mcp/mcp_config")
+            .join(&artifact)
+            .join(format!("mcp_config-{artifact}-mappings-merged.txt"));
+        path.is_file().then_some(path)
+    }
+
     fn launcher_agent(
         &self,
         private: &Path,
@@ -272,6 +293,9 @@ impl Game<'_> {
             );
             if let Some(path) = self.client_mappings {
                 jvm.push(format!("-Dbamboo.android.clientMappings={}", path_text(path)?).into());
+            }
+            if modular && let Some(path) = self.loader_mappings() {
+                jvm.push(format!("-Dbamboo.android.loaderMappings={}", path_text(&path)?).into());
             }
         }
 

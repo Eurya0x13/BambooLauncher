@@ -19,6 +19,7 @@ public final class StartupPatchTest {
         public Overlay overlay;
         public Gui gui = new Gui();
         public boolean isGameLoadFinished() { return ready; }
+        private void onGameLoadFinished() { ready = true; }
         public Overlay getOverlay() { return overlay; }
     }
 
@@ -96,12 +97,18 @@ public final class StartupPatchTest {
         public static int began, drawn, fallbacks;
         public static float progress;
         private static boolean candidate;
+        private static boolean completedLoad;
         public static boolean observingFrames() { return active; }
         public static void clearFrame() { candidate = false; }
         public static void beginFrame() { ++began; candidate = true; }
         public static void frameDrawn() { if (candidate) ++drawn; clearFrame(); }
         public static void resources(float value) { progress = value; }
         public static void useGameSplash() { ++fallbacks; active = false; }
+        public static void gameLoadCompleted() { completedLoad = true; }
+        public static boolean gameLoadComplete() { return completedLoad; }
+        public static boolean isLoadingOverlay(Class<?> actual, Class<?> vanilla, boolean forge) {
+            return dev.bamboo.startup.StartupSignals.isLoadingOverlay(actual, vanilla, forge);
+        }
     }
 
     private static String name(Class<?> type) { return type.getName().replace('.', '/'); }
@@ -158,8 +165,7 @@ public final class StartupPatchTest {
         }.define();
     }
 
-    private static Overlay neoForgeLoadingOverlay() throws Exception {
-        String owner = "net/neoforged/neoforge/client/loading/NeoForgeLoadingOverlay";
+    private static Overlay loaderOverlay(String owner) throws Exception {
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, owner, null, name(LoadingOverlay.class), null);
         var init = writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
@@ -176,9 +182,10 @@ public final class StartupPatchTest {
     public static void main(String[] args) throws Exception {
         StartupNames n = new StartupNames(name(Client.class), name(Renderer.class), name(Overlay.class),
                 name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
-                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V");
+                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", false);
         verifyDraws(n, false);
         verifyDraws(n, true);
+        verifyCompletionCallback();
         verifyResources(n);
         var gui = new StartupPatch.GuiFrames(name(Gui.class), "gui", "overlay");
         verifySplitDraws(SplitRenderer.class, new StartupPatch.SplitFrames("()V", gui));
@@ -195,7 +202,7 @@ public final class StartupPatchTest {
         Signals.began = Signals.drawn = Signals.fallbacks = 0;
         StartupNames n = new StartupNames(name(Client.class), name(source), name(Overlay.class),
                 name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
-                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V");
+                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", false);
         Class<?> renderer = transformed(source, n, false, frames);
         Object instance = renderer.getConstructor().newInstance();
         Client client = (Client)renderer.getField("client").get(instance);
@@ -235,7 +242,9 @@ public final class StartupPatchTest {
         client.ready = true;
         render.invoke(instance, true);
         if (neoForge) {
-            client.overlay = neoForgeLoadingOverlay();
+            client.overlay = loaderOverlay("net/neoforged/neoforge/client/loading/NeoForgeLoadingOverlay");
+            render.invoke(instance, true);
+            client.overlay = loaderOverlay("net/minecraftforge/client/loading/ForgeLoadingOverlay");
             render.invoke(instance, true);
         }
         if (Signals.began != 0 || Signals.drawn != 0 || Signals.fallbacks != 0) {
@@ -255,6 +264,33 @@ public final class StartupPatchTest {
         client.overlay = new InteractionPrompt();
         render.invoke(instance, true);
         if (Signals.fallbacks != 1 || Signals.drawn != 1) throw new AssertionError("interactive prompt was hidden");
+    }
+
+    private static void verifyCompletionCallback() throws Exception {
+        Signals.active = true;
+        Signals.completedLoad = false;
+        Signals.began = Signals.drawn = Signals.fallbacks = 0;
+        StartupNames n = new StartupNames(name(Client.class), name(Renderer.class), name(Overlay.class),
+                name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
+                "onGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", true);
+        Class<?> renderer = transformed(Renderer.class, n, false);
+        Object instance = renderer.getConstructor().newInstance();
+        var render = renderer.getMethod("render", boolean.class);
+        render.invoke(instance, true);
+        if (Signals.drawn != 0) throw new AssertionError("handed off before the completion callback");
+
+        Class<?> clientType = transformed(Client.class, n, false);
+        Object clientInstance = clientType.getConstructor().newInstance();
+        var completion = clientType.getDeclaredMethod("onGameLoadFinished");
+        completion.setAccessible(true);
+        completion.invoke(clientInstance);
+        Client client = (Client)renderer.getField("client").get(instance);
+        client.overlay = new LoadingOverlay();
+        render.invoke(instance, true);
+        if (Signals.drawn != 0) throw new AssertionError("handed off before the loading overlay cleared");
+        client.overlay = null;
+        render.invoke(instance, true);
+        if (Signals.drawn != 1) throw new AssertionError("completion callback did not admit a normal frame");
     }
 
     private static void verifyResources(StartupNames n) throws Exception {

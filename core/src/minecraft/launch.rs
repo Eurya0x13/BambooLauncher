@@ -671,10 +671,12 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
             ));
             let game = &game;
             let log_path = &log_path;
+            let cache = cache.as_path();
             move |_: &mut File| {
                 drop(lock);
                 android::Game {
                     runtime: &runtime,
+                    cache,
                     directory: game,
                     lock: &request.content.join(GAME_USE_LOCK),
                     log: log_path,
