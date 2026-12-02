@@ -1,25 +1,6 @@
 #include "touch.h"
 
-#include <stdlib.h>
-
 #define LONG_PRESS_NS INT64_C(350000000)
-
-bool bamboo_touch_queue_push(TouchQueue *queue, TouchEvent event) {
-    if (queue->count == queue->capacity) {
-        size_t capacity = queue->capacity ? queue->capacity * 2 : 128;
-        if (capacity < queue->capacity || capacity > SIZE_MAX / sizeof(*queue->events)) {
-            return false;
-        }
-        TouchEvent *events = realloc(queue->events, capacity * sizeof(*events));
-        if (!events) {
-            return false;
-        }
-        queue->events = events;
-        queue->capacity = capacity;
-    }
-    queue->events[queue->count++] = event;
-    return true;
-}
 
 TouchUpdate bamboo_touch_cancel(TouchGesture *gesture) {
     bool release = gesture->button_down;
@@ -45,7 +26,7 @@ TouchUpdate bamboo_touch_hold(TouchGesture *gesture, int64_t now_ns) {
 }
 
 TouchUpdate bamboo_touch_before_event(TouchGesture *gesture, const TouchEvent *event, bool looking) {
-    if (!event->mouse && !looking && gesture->id == event->id &&
+    if (!looking && gesture->id == event->id &&
         (event->phase == TOUCH_MOVE || event->phase == TOUCH_UP)) {
         return bamboo_touch_hold(gesture, event->time_ns);
     }

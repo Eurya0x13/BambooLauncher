@@ -40,7 +40,24 @@ Activity 暂停时撤销当前窗口的提交资格，失焦时释放按键和�
 
 ## 触控
 
-游戏捕获鼠标时，触摸移动超过 2 dp 后从落点计算相对位移。左下角的 WASD 支持一指持续移动、另一指转动视角。鼠标可见时，350 ms 内的短按在松手时发出左键点击，长按或移动超过 4 dp 后进入拖动。手势由起始手指持有，失焦、系统取消、鼠标模式切换或 Surface 更换时释放相应输入。Android 返回键和返回手势映射为一次 Esc。 [触控路由](../game/host/touch.c) · [移动按键](../java/dev/bamboo/game/MovementPad.java)
+游戏捕获鼠标时显示触控布局。默认左手用 WASD 移动，右手可以转动视角、跳跃、打开背包、按住挖掘或放置。按钮以外的触点进入游戏 Surface。失焦、系统取消、鼠标模式切换或 Surface 更换时释放按键和鼠标按钮。菜单中，350 ms 内的短按在松手时点击，长按或移动超过 4 dp 后拖动。Android 返回键映射为 Esc。 [默认布局](../controls/default.lua) · [触控路由](../game/host/touch.c)
+
+Android 的触点、鼠标、输入法和悬浮按钮共用一条先进先出队列。GLFW 在游戏线程按入队顺序发送回调，只合并相邻的移动采样。同一按键可由多个来源同时按住，最后一个来源松开时才发送释放。进入或离开菜单会作废上一模式的触点和布局按键。 [事件分发](../game/host/input_dispatch.c)
+
+要自定义，把 Lua 文件保存到应用外部文件目录 `Android/data/com.eurya0x13.bamboo.launcher/files/touch-layout.lua`，下次启动游戏时生效。移走文件可恢复默认布局。脚本返回按钮数组，可根据 `language`（`zh-CN` 或 `en-US`）选择文字。
+
+```lua
+return {
+    { label = "跳", anchor = "bottom_right", x = 16, y = 72,
+      width = 56, height = 48, on_press = "press Space", on_release = "release Space" },
+    { label = "包", anchor = "bottom_right", x = 76, y = 72,
+      width = 48, height = 48, on_release = "tap E" },
+}
+```
+
+`anchor` 取 `top_left`、`top_right`、`bottom_left` 或 `bottom_right`。从安全区对应角向内量取 `x` 和 `y`，位置和尺寸均用 dp。`description` 可提供读屏说明。绑定支持大写 A–Z、0–9、`Space`、`MouseLeft` 和 `MouseRight`。长按使用成对的 `press` 和 `release`。一次点击可绑定在按下或松开时，取消触摸不会触发松开时的点击。
+
+启动器为每次游戏启动创建独立的 mlua 状态，在运行脚本和校验布局后释放。JNI 只向宿主传递一份布局数据。游戏按钮的按键和鼠标事件沿现有队列送到游戏线程。自定义布局加载失败会记录原因并使用内置布局。
 
 可编辑的原版输入框处理触摸后会调起系统键盘，Bamboo 用该触点决定需要上移多少。SDL3 游戏通过文本输入请求和区域报告位置。手动点「输入」也能调起键盘，在世界里会先通过默认聊天键 T 打开聊天栏。键盘只改变游戏画面的显示位置，触摸坐标按同样的距离还原。游戏保管正文、光标和选区，输入法只在确认候选后提交字符。返回键收起键盘，回车交给当前游戏控件处理。 [Android 文本输入指南](https://developer.android.com/games/agdk/add-support-for-text-input)
 

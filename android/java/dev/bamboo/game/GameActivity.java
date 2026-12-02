@@ -34,6 +34,7 @@ import java.util.Arrays;
 
 public final class GameActivity extends NativeActivity implements DisplayManager.DisplayListener {
     public static final String LAUNCH_REQUEST = "dev.bamboo.game.LAUNCH_REQUEST";
+    public static final String TOUCH_LAYOUT = "dev.bamboo.game.TOUCH_LAYOUT";
     public static final String STARTUP_READY_FILE = "dev.bamboo.game.STARTUP_READY_FILE";
     public static final String STARTUP_LANGUAGE = "dev.bamboo.game.STARTUP_LANGUAGE";
     public static final String STARTUP_COLORS = "dev.bamboo.game.STARTUP_COLORS";
@@ -53,8 +54,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native void nativeBindOpenAL();
     private static native void requestDebugHud();
     private static native void nativeGameBack();
-    private static native boolean nativeMovementAvailable();
-    private static native void nativeMovementKey(int key, boolean pressed);
+    private static native long nativePadSession();
+    private static native void nativePadInput(long session, int binding, boolean pressed);
     private static native void nativeShowFrameRates(boolean visible);
     private static native long nativeFrameRates();
     private static native void nativeSurfacePaused();
@@ -66,6 +67,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private PopupWindow debugButton;
     private MovementPad movementPad;
+    private MovementPad.Spec[] controls;
     private GameTextInput textInput;
     private FrameRateHud frameRateHud;
     private Runnable removeBackCallback;
@@ -146,6 +148,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (getIntent().hasExtra(LAUNCH_REQUEST)) {
             getWindow().takeSurface(null);
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+            controls = MovementPad.parse(getIntent().getStringExtra(TOUCH_LAYOUT));
             textInput = new GameTextInput(this);
             textInput.getHolder().addCallback(this);
             addContentView(textInput, new ViewGroup.LayoutParams(
@@ -468,11 +471,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             dismissMovementPad();
             return;
         }
-        boolean captured = nativeMovementAvailable();
+        long session = nativePadSession();
+        boolean captured = session != 0;
         if (textInput != null) textInput.cursorChanged(captured);
+        if (movementPad != null && movementPad.session != session) dismissMovementPad();
         if (captured) {
             if (movementPad == null) {
-                movementPad = new MovementPad(this, decor, GameActivity::nativeMovementKey);
+                movementPad = new MovementPad(this, decor, controls, session, GameActivity::nativePadInput);
             }
         } else {
             dismissMovementPad();

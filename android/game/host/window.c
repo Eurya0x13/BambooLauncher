@@ -6,7 +6,7 @@
 #include "controller.h"
 #include "startup.h"
 #include "surface_lifecycle.h"
-#include "touch.h"
+#include "input_dispatch.h"
 #if BAMBOO_ANDROID_DRAW_PACING
 #include <android/api-level.h>
 #endif
@@ -56,8 +56,7 @@ static struct {
 static struct {
     pthread_mutex_t lock;
     BambooEventWait wait;
-    TouchQueue pending;
-    unsigned debug_presses;
+    InputQueue pending;
     unsigned epoch;
     bool enabled;
     bool movement_available;
@@ -81,13 +80,14 @@ static bool discard_pending_swap;
 static bool retried_surface;
 static bool reported_focus;
 static bool reported_window_size;
-static TouchGesture touch;
-static TouchQueue render_events;
+static InputState input_state;
+static const InputSink glfw_input;
+static InputQueue render_events;
 static unsigned input_epoch;
 // The cursor mode changes on the render thread. Producers read this under input_queue.lock.
 static unsigned movement_generation;
 static bool legacy_zig_gl;
-static void publish_movement_mode(bool available);
+static unsigned publish_movement_mode(bool available);
 
 unsigned bamboo_startup_surface_revision(void) {
     return bamboo_surface_revision(&host.surface);
@@ -221,23 +221,11 @@ static BambooLegacyGlProc legacy_zig_backend_proc(const char *name) {
 
 static void reset_input(void) {
     input_queue.pending.count = 0;
-    input_queue.debug_presses = 0;
     input_queue.wait.wake_delay_ns = 0;
     input_queue.epoch++;
     input_queue.editor_epoch++;
     input_queue.text_request = 0;
     input_queue.last_editor_tap_ns = 0;
-}
-
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_requestDebugHud(JNIEnv *env, jclass cls) {
-    (void)env;
-    (void)cls;
-    pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.enabled) {
-        input_queue.debug_presses++;
-        bamboo_event_wake(&input_queue.wait);
-    }
-    pthread_mutex_unlock(&input_queue.lock);
 }
 
 // Lifecycle changes hold host.lock first. Motion events never wait on EGL presentation.
@@ -251,46 +239,48 @@ static void sync_input(bool reset) {
     pthread_mutex_unlock(&input_queue.lock);
 }
 
-static void enqueue_input(TouchEvent event) {
-    if (!bamboo_touch_queue_push(&input_queue.pending, event)) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to grow the touch input queue");
+// Producers hold input_queue.lock while assigning a generation and appending.
+static void enqueue_input(InputEvent event) {
+    event.generation = movement_generation;
+    if (!bamboo_input_push(&input_queue.pending, event)) {
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to grow the game input queue");
         reset_input();
     }
 }
 
-static void enqueue_key(int key, TouchPhase phase) {
-    enqueue_input((TouchEvent){.phase = phase, .key = key, .movement_generation = movement_generation});
+static void enqueue_key(int key, InputType type) {
+    enqueue_input((InputEvent){.type = type, .key.binding = key});
     bamboo_event_wake(&input_queue.wait);
 }
 
-static int movement_key(jint android_key) {
-    switch (android_key) {
-        case AKEYCODE_W: return GLFW_KEY_W;
-        case AKEYCODE_A: return GLFW_KEY_A;
-        case AKEYCODE_S: return GLFW_KEY_S;
-        case AKEYCODE_D: return GLFW_KEY_D;
-        default: return GLFW_KEY_UNKNOWN;
-    }
-}
-
-JNIEXPORT jboolean JNICALL Java_dev_bamboo_game_GameActivity_nativeMovementAvailable(JNIEnv *env, jclass cls) {
-    (void)env;
-    (void)cls;
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_requestDebugHud(JNIEnv *env, jclass cls) {
     pthread_mutex_lock(&input_queue.lock);
-    bool available = input_queue.enabled && input_queue.movement_available;
+    if (input_queue.enabled) enqueue_key(GLFW_KEY_F3, INPUT_KEY_TAP);
     pthread_mutex_unlock(&input_queue.lock);
-    return available ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMovementKey(
-        JNIEnv *env, jclass cls, jint android_key, jboolean pressed) {
-    (void)env;
-    (void)cls;
-    int key = movement_key(android_key);
-    if (key == GLFW_KEY_UNKNOWN) return;
+// Both the cursor grab and Surface/focus epoch identify the visible pad.
+static jlong pad_session_locked(void) {
+    if (!input_queue.enabled || !input_queue.movement_available) return 0;
+    return (jlong)(((uint64_t)input_queue.epoch << 32) | movement_generation);
+}
+
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativePadSession(JNIEnv *env, jclass cls) {
     pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.enabled && input_queue.movement_available) {
-        enqueue_key(key, pressed ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
+    jlong session = pad_session_locked();
+    pthread_mutex_unlock(&input_queue.lock);
+    return session;
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePadInput(
+        JNIEnv *env, jclass cls, jlong session, jint binding, jboolean pressed) {
+    bool mouse = binding == -1 || binding == -2;
+    if (!mouse && binding != GLFW_KEY_SPACE &&
+        !(binding >= GLFW_KEY_A && binding <= GLFW_KEY_Z) &&
+        !(binding >= GLFW_KEY_0 && binding <= GLFW_KEY_9)) return;
+    pthread_mutex_lock(&input_queue.lock);
+    if (session && session == pad_session_locked()) {
+        enqueue_key(binding, pressed ? INPUT_PAD_PRESS : INPUT_PAD_RELEASE);
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
@@ -367,7 +357,7 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_begin(JNIEnv *env, jc
     if (input_queue.enabled && input_queue.text_window) {
         if (input_queue.movement_available) {
             if (open_chat) {
-                enqueue_key(GLFW_KEY_T, INPUT_KEY_TAP);
+                enqueue_key(GLFW_KEY_T, INPUT_OPEN_CHAT);
                 ticket = -1;
             }
         } else {
@@ -388,11 +378,9 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_edit(
     if (ticket > 0 && ticket == input_queue.editor_epoch && input_queue.enabled &&
         input_queue.text_window && !input_queue.movement_available) {
         for (jsize i = 0; i < length; ++i)
-            enqueue_input((TouchEvent){.phase = INPUT_CHARACTER, .key = values[i],
-                                       .movement_generation = movement_generation});
+            enqueue_input((InputEvent){.type = INPUT_CHARACTER, .codepoint = (unsigned)values[i]});
         for (jint i = 0; key && i < count; ++i)
-            enqueue_input((TouchEvent){.phase = INPUT_EDITOR_KEY, .key = key, .mods = mods,
-                                       .movement_generation = movement_generation});
+            enqueue_input((InputEvent){.type = INPUT_EDITOR_KEY, .key = {key, mods}});
         bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
@@ -405,7 +393,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_setKeyboardOffset(JNIE
     pthread_mutex_lock(&input_queue.lock);
     if (input_queue.keyboard_offset_y != y) {
         input_queue.keyboard_offset_y = y;
-        enqueue_input((TouchEvent){.phase = TOUCH_CANCEL});
+        enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch.phase = TOUCH_CANCEL});
         bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
@@ -544,14 +532,93 @@ void bamboo_stop_window(void) {
 }
 
 static void enqueue_pointer(AInputEvent *event, size_t index, TouchPhase phase) {
-    enqueue_input((TouchEvent){
+    enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch = {
         .phase = phase,
         .id = AMotionEvent_getPointerId(event, index),
         .x = AMotionEvent_getX(event, index),
         .y = AMotionEvent_getY(event, index) + input_queue.keyboard_offset_y,
         .time_ns = AMotionEvent_getEventTime(event),
-        .mouse = phase == TOUCH_HOVER || AMotionEvent_getToolType(event, index) == AMOTION_EVENT_TOOL_TYPE_MOUSE,
-    });
+    }});
+}
+
+static bool enqueue_fingers(AInputEvent *event, int raw, int action, size_t pointers) {
+    switch (action) {
+        case AMOTION_EVENT_ACTION_DOWN:
+        case AMOTION_EVENT_ACTION_POINTER_DOWN:
+        case AMOTION_EVENT_ACTION_UP:
+        case AMOTION_EVENT_ACTION_POINTER_UP: {
+            size_t index = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+            if (index < pointers) {
+                if (action == AMOTION_EVENT_ACTION_DOWN) {
+                    enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch.phase = TOUCH_CANCEL});
+                }
+                bool down = action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN;
+                enqueue_pointer(event, index, down ? TOUCH_DOWN : TOUCH_UP);
+            }
+            return true;
+        }
+        case AMOTION_EVENT_ACTION_MOVE: {
+            size_t history_count = AMotionEvent_getHistorySize(event);
+            for (size_t history = 0; history < history_count; history++) {
+                int64_t time_ns = AMotionEvent_getHistoricalEventTime(event, history);
+                for (size_t i = 0; i < pointers; i++) {
+                    enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch = {
+                        .phase = TOUCH_MOVE,
+                        .id = AMotionEvent_getPointerId(event, i),
+                        .x = AMotionEvent_getHistoricalX(event, i, history),
+                        .y = AMotionEvent_getHistoricalY(event, i, history) + input_queue.keyboard_offset_y,
+                        .time_ns = time_ns,
+                    }});
+                }
+            }
+            for (size_t i = 0; i < pointers; i++) {
+                enqueue_pointer(event, i, TOUCH_MOVE);
+            }
+            return true;
+        }
+        case AMOTION_EVENT_ACTION_HOVER_MOVE:
+            if (pointers > 0) {
+                enqueue_input((InputEvent){.type = INPUT_HOVER, .mouse = {
+                    .x = AMotionEvent_getX(event, 0),
+                    .y = AMotionEvent_getY(event, 0) + input_queue.keyboard_offset_y,
+                }});
+            }
+            return true;
+        case AMOTION_EVENT_ACTION_CANCEL:
+            enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch.phase = TOUCH_CANCEL});
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool enqueue_mouse(AInputEvent *event, int action, size_t pointers) {
+    if (action == AMOTION_EVENT_ACTION_CANCEL) {
+        enqueue_input((InputEvent){.type = INPUT_MOUSE_CANCEL});
+        return true;
+    }
+    if (!pointers) return false;
+    switch (action) {
+        case AMOTION_EVENT_ACTION_DOWN:
+        case AMOTION_EVENT_ACTION_UP:
+        case AMOTION_EVENT_ACTION_MOVE:
+        case AMOTION_EVENT_ACTION_HOVER_MOVE:
+        case AMOTION_EVENT_ACTION_BUTTON_PRESS:
+        case AMOTION_EVENT_ACTION_BUTTON_RELEASE:
+            break;
+        default:
+            return false;
+    }
+    // Android primary, secondary and tertiary correspond to GLFW left, right and middle.
+    unsigned buttons = (unsigned)AMotionEvent_getButtonState(event);
+    if (action == AMOTION_EVENT_ACTION_UP) buttons = 0;
+    if (!buttons && action == AMOTION_EVENT_ACTION_DOWN) buttons = AMOTION_EVENT_BUTTON_PRIMARY;
+    enqueue_input((InputEvent){.type = INPUT_MOUSE, .mouse = {
+        .x = AMotionEvent_getX(event, 0),
+        .y = AMotionEvent_getY(event, 0) + input_queue.keyboard_offset_y,
+        .buttons = buttons,
+    }});
+    return true;
 }
 
 int bamboo_on_input(AInputEvent *event) {
@@ -579,55 +646,10 @@ int bamboo_on_input(AInputEvent *event) {
         pthread_mutex_unlock(&input_queue.lock);
         return 0;
     }
-    int handled = 1;
-    switch (action) {
-        case AMOTION_EVENT_ACTION_DOWN:
-        case AMOTION_EVENT_ACTION_POINTER_DOWN:
-        case AMOTION_EVENT_ACTION_UP:
-        case AMOTION_EVENT_ACTION_POINTER_UP: {
-            size_t index = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
-            if (index < pointers) {
-                if (action == AMOTION_EVENT_ACTION_DOWN) {
-                    enqueue_input((TouchEvent){.phase = TOUCH_CANCEL});
-                }
-                bool down = action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN;
-                enqueue_pointer(event, index, down ? TOUCH_DOWN : TOUCH_UP);
-            }
-            break;
-        }
-        case AMOTION_EVENT_ACTION_MOVE: {
-            size_t history_count = AMotionEvent_getHistorySize(event);
-            for (size_t history = 0; history < history_count; history++) {
-                int64_t time_ns = AMotionEvent_getHistoricalEventTime(event, history);
-                for (size_t i = 0; i < pointers; i++) {
-                    if (AMotionEvent_getToolType(event, i) != AMOTION_EVENT_TOOL_TYPE_MOUSE) {
-                        enqueue_input((TouchEvent){
-                            .phase = TOUCH_MOVE,
-                            .id = AMotionEvent_getPointerId(event, i),
-                            .x = AMotionEvent_getHistoricalX(event, i, history),
-                            .y = AMotionEvent_getHistoricalY(event, i, history) + input_queue.keyboard_offset_y,
-                            .time_ns = time_ns,
-                        });
-                    }
-                }
-            }
-            for (size_t i = 0; i < pointers; i++) {
-                enqueue_pointer(event, i, TOUCH_MOVE);
-            }
-            break;
-        }
-        case AMOTION_EVENT_ACTION_HOVER_MOVE:
-            if (pointers > 0) {
-                enqueue_pointer(event, 0, TOUCH_HOVER);
-            }
-            break;
-        case AMOTION_EVENT_ACTION_CANCEL:
-            enqueue_input((TouchEvent){.phase = TOUCH_CANCEL});
-            break;
-        default:
-            handled = 0;
-            break;
-    }
+    bool mouse = (AInputEvent_getSource(event) & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE ||
+                 (pointers && AMotionEvent_getToolType(event, 0) == AMOTION_EVENT_TOOL_TYPE_MOUSE);
+    bool handled = mouse ? enqueue_mouse(event, action, pointers)
+                         : enqueue_fingers(event, raw, action, pointers);
     if (handled) {
         bamboo_event_wake(&input_queue.wait);
     }
@@ -1292,16 +1314,15 @@ static void destroy_window(_GLFWwindow *window) {
     }
     _glfwDestroyWindowNull(window);
     if (window == game_window) {
-        publish_movement_mode(false);
+        input_state = (InputState){.generation = publish_movement_mode(false)};
         pthread_mutex_lock(&input_queue.lock);
         input_queue.text_window = false;
         reset_input();
         pthread_mutex_unlock(&input_queue.lock);
         game_window = NULL;
         memset(&ime, 0, sizeof(ime));
-        touch = (TouchGesture){0};
         free(render_events.events);
-        render_events = (TouchQueue){0};
+        render_events = (InputQueue){0};
         bamboo_window_release(&egl_binding);
     }
 }
@@ -1347,80 +1368,65 @@ static void update_window_size(_GLFWwindow *window, int width, int height) {
     }
 }
 
-static bool cursor_grabbed(_GLFWwindow *window) {
-    return glfwGetInputMode((GLFWwindow *)window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
-}
-
-static void release_movement_keys(_GLFWwindow *window) {
-    const int keys[] = {GLFW_KEY_W, GLFW_KEY_A, GLFW_KEY_S, GLFW_KEY_D};
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
-        if (window->keys[keys[i]] == GLFW_PRESS) _glfwInputKey(window, keys[i], 0, GLFW_RELEASE, 0);
-    }
-}
-
-static void publish_movement_mode(bool available) {
+static unsigned publish_movement_mode(bool available) {
     pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.movement_available != available) input_queue.editor_epoch++;
-    input_queue.movement_available = available;
-    movement_generation++;
+    if (input_queue.movement_available != available) {
+        input_queue.editor_epoch++;
+        input_queue.movement_available = available;
+        movement_generation++;
+    }
+    unsigned generation = movement_generation;
     pthread_mutex_unlock(&input_queue.lock);
+    return generation;
 }
 
 static void set_cursor_mode(_GLFWwindow *window, int mode) {
     _glfwSetCursorModeNull(window, mode);
     if (window != game_window) return;
     const bool grabbed = mode == GLFW_CURSOR_DISABLED;
-    publish_movement_mode(grabbed);
-    if (!grabbed) release_movement_keys(window);
+    unsigned generation = publish_movement_mode(grabbed);
+    bamboo_input_cursor(&input_state, &glfw_input, window, grabbed, generation);
 }
 
-static void apply_game_key(_GLFWwindow *window, const TouchEvent *event) {
-    const int key = event->key;
-    if (key != GLFW_KEY_ESCAPE &&
-        (!cursor_grabbed(window) || event->movement_generation != movement_generation)) return;
-    if (event->phase == INPUT_KEY_PRESS || event->phase == INPUT_KEY_TAP) {
-        _glfwInputKey(window, key, 0, GLFW_PRESS, 0);
-    }
-    if (event->phase == INPUT_KEY_RELEASE || event->phase == INPUT_KEY_TAP) {
-        _glfwInputKey(window, key, 0, GLFW_RELEASE, 0);
-    }
+static void input_key(void *target, int key, bool pressed, int mods) {
+    _GLFWwindow *window = target;
+    // GLFW also releases its held inputs when reporting focus loss.
+    if (pressed || window->keys[key] == GLFW_PRESS)
+        _glfwInputKey(window, key, 0, pressed ? GLFW_PRESS : GLFW_RELEASE, mods);
 }
 
-static void apply_touch(_GLFWwindow *window, TouchUpdate update) {
-    if (update.button == TOUCH_BUTTON_PRESS) {
-        _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
-        // A menu can close and grab the cursor in its press callback.
-        if (cursor_grabbed(window)) {
-            return;
-        }
-    }
-    if (update.moved) {
-        if (update.relative) {
-            _glfwInputCursorPos(window, window->virtualCursorPosX + update.x, window->virtualCursorPosY + update.y);
-        } else {
-            _glfwSetCursorPosNull(window, update.x, update.y);
-            _glfwInputCursorPos(window, update.x, update.y);
-        }
-    }
-    if (update.button == TOUCH_BUTTON_CLICK) {
-        pthread_mutex_lock(&input_queue.lock);
-        input_queue.last_editor_tap_ns = cursor_grabbed(window) ? 0 : monotonic_ns();
-        input_queue.tapped_y = (int)update.y;
-        pthread_mutex_unlock(&input_queue.lock);
-        _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
-    }
-    if ((update.button == TOUCH_BUTTON_RELEASE || update.button == TOUCH_BUTTON_CLICK) &&
-        window->mouseButtons[GLFW_MOUSE_BUTTON_LEFT] == GLFW_PRESS) {
-        _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
-    }
+static void input_button(void *target, int button, bool pressed) {
+    _GLFWwindow *window = target;
+    if (pressed || window->mouseButtons[button] == GLFW_PRESS)
+        _glfwInputMouseClick(window, button, pressed ? GLFW_PRESS : GLFW_RELEASE, 0);
 }
 
-static void flush_move(_GLFWwindow *window, TouchUpdate *move) {
-    if (move->moved) {
-        apply_touch(window, *move);
-        *move = (TouchUpdate){0};
+static void input_move(void *target, bool relative, double x, double y) {
+    _GLFWwindow *window = target;
+    if (relative) {
+        x += window->virtualCursorPosX;
+        y += window->virtualCursorPosY;
+    } else {
+        _glfwSetCursorPosNull(window, x, y);
     }
+    _glfwInputCursorPos(window, x, y);
 }
+
+static void input_character(void *target, unsigned codepoint) {
+    _glfwInputChar(target, codepoint, 0, GLFW_TRUE);
+}
+
+static void input_editor_tap(void *target, int y) {
+    pthread_mutex_lock(&input_queue.lock);
+    input_queue.last_editor_tap_ns = monotonic_ns();
+    input_queue.tapped_y = y;
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+static const InputSink glfw_input = {
+    .key = input_key, .button = input_button, .move = input_move,
+    .character = input_character, .editor_tap = input_editor_tap,
+};
 
 static void poll_events_inner(void) {
     pthread_mutex_lock(&host.lock);
@@ -1429,12 +1435,10 @@ static void poll_events_inner(void) {
     bool stopped = host.stopped;
     const bool surface_changed = egl_binding.handle && !bamboo_window_current(&egl_binding);
     pthread_mutex_lock(&input_queue.lock);
-    TouchQueue events = input_queue.pending;
+    InputQueue events = input_queue.pending;
     input_queue.pending = render_events;
     input_queue.pending.count = 0;
     render_events = events;
-    unsigned debug_presses = input_queue.debug_presses;
-    input_queue.debug_presses = 0;
     unsigned epoch = input_queue.epoch;
     double density_scale = input_queue.density_scale;
     bool focused = input_queue.enabled;
@@ -1452,8 +1456,7 @@ static void poll_events_inner(void) {
         return;
     }
     if (stopped) {
-        apply_touch(window, bamboo_touch_cancel(&touch));
-        release_movement_keys(window);
+        bamboo_input_release(&input_state, &glfw_input, window);
         if (window->context.client != GLFW_NO_API)
             prepare_surface(window);
         else if (!window->shouldClose)
@@ -1461,77 +1464,14 @@ static void poll_events_inner(void) {
         return;
     }
     report_focus(window, focused);
-    if (!focused || epoch != input_epoch) {
-        apply_touch(window, bamboo_touch_cancel(&touch));
-        release_movement_keys(window);
-        if (window->keys[GLFW_KEY_ESCAPE] == GLFW_PRESS) {
-            _glfwInputKey(window, GLFW_KEY_ESCAPE, 0, GLFW_RELEASE, 0);
-        }
+    if (epoch != input_epoch) {
+        bamboo_input_release(&input_state, &glfw_input, window);
         input_epoch = epoch;
     }
     update_window_size(window, width, height);
-    for (unsigned i = 0; focused && i < debug_presses; i++) {
-        _glfwInputKey(window, GLFW_KEY_F3, 0, GLFW_PRESS, 0);
-        _glfwInputKey(window, GLFW_KEY_F3, 0, GLFW_RELEASE, 0);
-    }
-    TouchUpdate pending_move = {0};
-    for (size_t i = 0; focused && i < events.count; i++) {
-        const TouchEvent *event = &events.events[i];
-        if (event->phase != TOUCH_MOVE || event->mouse) {
-            flush_move(window, &pending_move);
-        }
-        if (event->phase == INPUT_CHARACTER || event->phase == INPUT_EDITOR_KEY) {
-            if (cursor_grabbed(window) || event->movement_generation != movement_generation) continue;
-            if (event->phase == INPUT_CHARACTER) {
-                _glfwInputChar(window, (unsigned)event->key, 0, GLFW_TRUE);
-            } else {
-                // MC also queries the physical modifier state while handling shortcuts.
-                if (event->mods & GLFW_MOD_SHIFT) _glfwInputKey(window, GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS, event->mods);
-                if (event->mods & GLFW_MOD_CONTROL) _glfwInputKey(window, GLFW_KEY_LEFT_CONTROL, 0, GLFW_PRESS, event->mods);
-                _glfwInputKey(window, event->key, 0, GLFW_PRESS, event->mods);
-                _glfwInputKey(window, event->key, 0, GLFW_RELEASE, event->mods);
-                if (event->mods & GLFW_MOD_CONTROL) _glfwInputKey(window, GLFW_KEY_LEFT_CONTROL, 0, GLFW_RELEASE, 0);
-                if (event->mods & GLFW_MOD_SHIFT) _glfwInputKey(window, GLFW_KEY_LEFT_SHIFT, 0, GLFW_RELEASE, 0);
-            }
-            continue;
-        }
-        if (event->key) {
-            apply_game_key(window, event);
-            continue;
-        }
-        if (event->mouse && !touch.active) {
-            apply_touch(window, (TouchUpdate){.moved = true, .x = event->x, .y = event->y});
-            if (event->phase == TOUCH_DOWN) {
-                _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
-            } else if (event->phase == TOUCH_UP) {
-                _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
-            }
-        } else if (!event->mouse) {
-            bool looking = cursor_grabbed(window);
-            TouchUpdate held = bamboo_touch_before_event(&touch, event, looking);
-            if (held.button != TOUCH_BUTTON_NONE) {
-                flush_move(window, &pending_move);
-                apply_touch(window, held);
-                looking = cursor_grabbed(window);
-            }
-            double slop = (looking ? 2.0 : 4.0) * density_scale;
-            TouchUpdate update = bamboo_touch_update(&touch, event, looking, slop);
-            // Check timing and drag thresholds against every sample before merging motion.
-            if (event->phase != TOUCH_MOVE || !bamboo_touch_coalesce_move(&pending_move, update)) {
-                flush_move(window, &pending_move);
-                apply_touch(window, update);
-            }
-        }
-    }
-    flush_move(window, &pending_move);
-    if (touch.active && touch.looking != cursor_grabbed(window)) {
-        apply_touch(window, bamboo_touch_cancel(&touch));
-    } else if (have_time && touch.active && !touch.looking && !touch.button_down) {
-        int64_t now_ns = now.tv_sec * NS_PER_SECOND + now.tv_nsec;
-        apply_touch(window, bamboo_touch_hold(&touch, now_ns));
-        if (touch.active && cursor_grabbed(window)) {
-            apply_touch(window, bamboo_touch_cancel(&touch));
-        }
+    if (focused) {
+        int64_t now_ns = have_time ? now.tv_sec * NS_PER_SECOND + now.tv_nsec : -1;
+        bamboo_input_dispatch(&input_state, &glfw_input, window, &events, density_scale, now_ns);
     }
     if (surface_changed) {
         const unsigned previous = egl_binding.revision;
@@ -1551,7 +1491,7 @@ static void poll_events(void) {
 static void wait_for_events(int64_t deadline_ns) {
     // A GLFW timeout is a deadline supplied by the caller, independent of the game's FPS setting.
     bool precise_timeout = game_window && deadline_ns >= 0;
-    int64_t hold_ns = bamboo_touch_hold_deadline_ns(&touch);
+    int64_t hold_ns = bamboo_touch_hold_deadline_ns(&input_state.gesture);
     if (hold_ns >= 0 && (deadline_ns < 0 || hold_ns <= deadline_ns)) {
         deadline_ns = hold_ns;
         precise_timeout = false;

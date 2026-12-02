@@ -263,7 +263,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     @SuppressWarnings("deprecation")
-    public void bambooStartGame(long id, String request, String ready, String language) {
+    public void bambooStartGame(long id, String request, String ready, String language, String layout) {
         runOnUiThread(() -> {
             if (gameId != 0 || isFinishing() || isDestroyed()) {
                 nativeGameResult(id, RESULT_FIRST_USER + 1);
@@ -275,6 +275,7 @@ public final class LauncherActivity extends GpuiInputActivity {
                 intent.putExtra(GameActivity.LAUNCH_REQUEST, request);
                 intent.putExtra(GameActivity.STARTUP_READY_FILE, ready);
                 intent.putExtra(GameActivity.STARTUP_LANGUAGE, language);
+                intent.putExtra(GameActivity.TOUCH_LAYOUT, layout);
                 if (startupColors != null) {
                     intent.putExtra(GameActivity.STARTUP_COLORS, startupColors);
                     intent.putExtra(GameActivity.STARTUP_PADDING, startupPadding);

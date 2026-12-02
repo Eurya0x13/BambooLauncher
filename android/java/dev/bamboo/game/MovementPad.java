@@ -3,71 +3,133 @@ package dev.bamboo.game;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.util.SparseIntArray;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.PopupWindow;
 
-import com.eurya0x13.bamboo.launcher.R;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
-/** A separate, non-modal touch window over the game's NativeActivity surface. */
+/** Non-modal touch targets; fingers starting in the gaps belong to the game Surface. */
 final class MovementPad {
     interface Input {
-        void key(int androidKey, boolean pressed);
+        void send(long session, int binding, boolean pressed);
     }
 
-    private final MovementKey[] keys;
-    private final PopupWindow window;
+    static final class Spec {
+        final int gravity, x, y, width, height, binding;
+        final String label, description, trigger;
 
-    MovementPad(GameActivity context, View decor, Input input) {
-        Context strings = StartupPanel.localizedContext(context, context.getIntent());
-        int size = dp(context, 48);
-        int stride = size + dp(context, 4);
-        FrameLayout pad = new FrameLayout(context);
-        pad.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        pad.setMotionEventSplittingEnabled(true);
-        keys = new MovementKey[]{
-            new MovementKey(context, KeyEvent.KEYCODE_W, "W", strings.getString(R.string.game_move_forward), input),
-            new MovementKey(context, KeyEvent.KEYCODE_A, "A", strings.getString(R.string.game_move_left), input),
-            new MovementKey(context, KeyEvent.KEYCODE_S, "S", strings.getString(R.string.game_move_back), input),
-            new MovementKey(context, KeyEvent.KEYCODE_D, "D", strings.getString(R.string.game_move_right), input),
-        };
-        addKey(pad, keys[0], size, stride, 0);
-        for (int column = 0; column < 3; column++) {
-            addKey(pad, keys[column + 1], size, column * stride, stride);
+        Spec(JSONObject json) throws JSONException {
+            String anchor = json.getString("anchor");
+            gravity = (anchor.startsWith("top_") ? Gravity.TOP : Gravity.BOTTOM)
+                    | (anchor.endsWith("_right") ? Gravity.RIGHT : Gravity.LEFT);
+            x = json.getInt("x");
+            y = json.getInt("y");
+            width = json.getInt("width");
+            height = json.getInt("height");
+            binding = json.getInt("binding");
+            label = json.getString("label");
+            description = json.getString("description");
+            trigger = json.getString("trigger");
         }
+    }
 
-        window = new PopupWindow(pad, 2 * stride + size, stride + size, false);
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setAnimationStyle(0);
-        window.setTouchModal(false);
-        window.setSplitTouchEnabled(true);
+    static Spec[] parse(String layout) {
+        if (layout == null) return new Spec[0];
+        try {
+            JSONArray array = new JSONArray(layout);
+            Spec[] specs = new Spec[array.length()];
+            for (int i = 0; i < specs.length; i++) specs[i] = new Spec(array.getJSONObject(i));
+            return specs;
+        } catch (JSONException e) {
+            throw new IllegalArgumentException("Invalid compiled game controls", e);
+        }
+    }
 
+    final long session;
+    private final Input input;
+    private final Spec[] specs;
+    private final MovementKey[] keys;
+    private final PopupWindow[] windows;
+    private final View decor;
+    private final SparseIntArray held = new SparseIntArray();
+    private final View.OnLayoutChangeListener onResize = (v, l, t, r, b, ol, ot, or, ob) -> position();
+
+    MovementPad(GameActivity context, View decor, Spec[] specs, long session, Input input) {
+        this.session = session;
+        this.input = input;
+        this.decor = decor;
+        this.specs = specs;
+        keys = new MovementKey[specs.length];
+        windows = new PopupWindow[specs.length];
+        for (int i = 0; i < specs.length; i++) {
+            keys[i] = new MovementKey(context, specs[i]);
+            PopupWindow window = new PopupWindow(keys[i], 1, 1, false);
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setAnimationStyle(0);
+            window.setTouchModal(false);
+            window.setSplitTouchEnabled(true);
+            windows[i] = window;
+        }
+        position();
+        decor.addOnLayoutChangeListener(onResize);
+    }
+
+    private void position() {
         WindowInsets insets = decor.getRootWindowInsets();
         Insets safe = insets == null ? Insets.NONE : StartupPanel.safeInsets(insets);
-        window.showAtLocation(decor, Gravity.LEFT | Gravity.BOTTOM,
-                safe.left + dp(context, 16), safe.bottom + dp(context, 20));
+        Context context = decor.getContext();
+        int availableWidth = Math.max(1, decor.getWidth() - safe.left - safe.right);
+        int availableHeight = Math.max(1, decor.getHeight() - safe.top - safe.bottom);
+        for (int i = 0; i < specs.length; i++) {
+            Spec s = specs[i];
+            int width = Math.min(availableWidth, dp(context, s.width));
+            int height = Math.min(availableHeight, dp(context, s.height));
+            int x = Math.min(dp(context, s.x), availableWidth - width)
+                    + ((s.gravity & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT ? safe.right : safe.left);
+            int y = Math.min(dp(context, s.y), availableHeight - height)
+                    + ((s.gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM ? safe.bottom : safe.top);
+            PopupWindow window = windows[i];
+            if (window.isShowing()) window.update(x, y, width, height);
+            else {
+                window.setWidth(width);
+                window.setHeight(height);
+                window.showAtLocation(decor, s.gravity, x, y);
+            }
+        }
     }
 
     void dismiss() {
-        for (MovementKey key : keys) key.release();
-        window.dismiss();
+        decor.removeOnLayoutChangeListener(onResize);
+        for (int i = 0; i < keys.length; i++) {
+            keys[i].finish(false);
+            windows[i].dismiss();
+        }
     }
 
-    private static void addKey(FrameLayout pad, MovementKey key, int size, int x, int y) {
-        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.LEFT);
-        layout.leftMargin = x;
-        layout.topMargin = y;
-        pad.addView(key, layout);
+    private void change(int binding, boolean down) {
+        int previous = held.get(binding);
+        if (down) held.put(binding, previous + 1);
+        else if (previous > 1) held.put(binding, previous - 1);
+        else held.delete(binding);
+        if ((down && previous == 0) || (!down && previous == 1))
+            input.send(session, binding, down);
+    }
+
+    private void tap(int binding) {
+        change(binding, true);
+        change(binding, false);
     }
 
     private static int dp(Context context, int value) {
@@ -81,20 +143,19 @@ final class MovementPad {
         return tile;
     }
 
-    private static final class MovementKey extends Button {
-        private final int key;
-        private final Input input;
-        private final Runnable endClick = this::release;
+    private final class MovementKey extends Button {
+        private final Spec spec;
+        private boolean active;
+        private int owner = MotionEvent.INVALID_POINTER_ID;
 
-        MovementKey(Context context, int key, String letter, String description, Input input) {
+        MovementKey(Context context, Spec spec) {
             super(context, null, android.R.attr.borderlessButtonStyle);
-            this.key = key;
-            this.input = input;
-            setText(letter);
+            this.spec = spec;
+            setText(spec.label);
             setTextSize(17);
             setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             setTextColor(ColorStateList.valueOf(Color.WHITE));
-            setContentDescription(description);
+            setContentDescription(spec.description);
             setStateListAnimator(null);
             setPadding(0, 0, 0, 0);
             setSoundEffectsEnabled(false);
@@ -104,35 +165,41 @@ final class MovementPad {
             background.addState(new int[0], tile(0xc818201c, 0xccd1dad2, stroke));
             setBackground(background);
             setOnClickListener(view -> {
-                press();
-                postDelayed(endClick, 120);
+                if (!active) {
+                    press();
+                    finish(true);
+                }
             });
         }
 
         private void press() {
-            removeCallbacks(endClick);
-            if (isPressed()) return;
+            active = true;
             setPressed(true);
-            input.key(key, true);
+            if (spec.trigger.equals("hold")) change(spec.binding, true);
+            else if (spec.trigger.equals("down")) tap(spec.binding);
         }
 
-        void release() {
-            removeCallbacks(endClick);
-            if (!isPressed()) return;
+        void finish(boolean completed) {
+            owner = MotionEvent.INVALID_POINTER_ID;
+            if (!active) return;
+            active = false;
             setPressed(false);
-            input.key(key, false);
+            if (spec.trigger.equals("hold")) change(spec.binding, false);
+            else if (completed && spec.trigger.equals("up")) tap(spec.binding);
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    owner = event.getPointerId(0);
                     press();
                     break;
+                case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    release();
+                    if (event.getPointerId(event.getActionIndex()) == owner) finish(true);
                     break;
-                default:
+                case MotionEvent.ACTION_CANCEL:
+                    finish(false);
                     break;
             }
             return true;

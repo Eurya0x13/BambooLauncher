@@ -53,6 +53,10 @@ pub(crate) fn app() -> Result<&'static AndroidApp> {
     Ok(&host()?.app)
 }
 
+pub fn touch_layout_path() -> Option<PathBuf> {
+    EXTERNAL_FILES.get().map(|dir| dir.join("touch-layout.lua"))
+}
+
 pub(crate) fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
     (host()?.start_game)(id, path, ready)
 }

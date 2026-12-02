@@ -1,0 +1,154 @@
+#include "host/input_dispatch.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+enum { ESC = 256, F3 = 292 };
+typedef struct {
+    char kind;
+    int code;
+    double x;
+} Record;
+typedef struct {
+    InputState state;
+    Record calls[48];
+    size_t count;
+    bool close_menu_on_click, inside_button;
+} Fixture;
+static const InputSink sink;
+
+static void record(Fixture *f, char kind, int code, double x) {
+    assert(f->count < sizeof(f->calls) / sizeof(f->calls[0]));
+    f->calls[f->count++] = (Record){kind, code, x};
+}
+static void key(void *w, int key, bool pressed, int mods) {
+    record(w, pressed ? 'K' : 'k', key, mods);
+}
+static void button(void *w, int number, bool pressed) {
+    Fixture *f = w;
+    assert(!f->inside_button);
+    f->inside_button = true;
+    record(f, pressed ? 'B' : 'b', number, 0);
+    if (f->close_menu_on_click && pressed)
+        bamboo_input_cursor(&f->state, &sink, f, true, f->state.generation + 1);
+    f->inside_button = false;
+}
+static void move(void *w, bool relative, double x, double y) {
+    (void)y;
+    record(w, relative ? 'R' : 'M', 0, x);
+}
+static void character(void *w, unsigned cp) { record(w, 'C', (int)cp, 0); }
+static void editor_tap(void *w, int y) { record(w, 'T', y, 0); }
+static const InputSink sink = {key, button, move, character, editor_tap};
+
+static void dispatch(Fixture *f, InputEvent *events, size_t count) {
+    InputQueue queue = {.events = events, .count = count};
+    bamboo_input_dispatch(&f->state, &sink, f, &queue, 1, -1);
+}
+static void expect(Fixture *f, size_t index, char kind, int code) {
+    assert(index < f->count);
+    assert(f->calls[index].kind == kind && f->calls[index].code == code);
+}
+static InputEvent finger(TouchPhase phase, double x, unsigned generation) {
+    return (InputEvent){.type = INPUT_TOUCH, .generation = generation,
+                        .touch = {.phase = phase, .id = 7, .x = x, .y = 3}};
+}
+
+static void ordered_burst(void) {
+    Fixture f = {0};
+    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    InputQueue queue = {0};
+    assert(bamboo_input_push(&queue, finger(TOUCH_DOWN, 0, 1)));
+    for (int i = 1; i <= 512; i++)
+        assert(bamboo_input_push(&queue, finger(TOUCH_MOVE, i, 1)));
+    assert(bamboo_input_push(&queue, (InputEvent){.type = INPUT_KEY_TAP, .key.binding = ESC}));
+    assert(bamboo_input_push(&queue, (InputEvent){.type = INPUT_KEY_TAP, .key.binding = F3}));
+    assert(bamboo_input_push(&queue, finger(TOUCH_MOVE, 518, 1)));
+    bamboo_input_dispatch(&f.state, &sink, &f, &queue, 1, -1);
+    assert(f.count == 6);
+    expect(&f, 0, 'R', 0);
+    assert(f.calls[0].x == 512);
+    expect(&f, 1, 'K', ESC);
+    expect(&f, 2, 'k', ESC);
+    expect(&f, 3, 'K', F3);
+    expect(&f, 4, 'k', F3);
+    expect(&f, 5, 'R', 0);
+    assert(f.calls[5].x == 6);
+    free(queue.events);
+}
+
+static void simultaneous_sources(void) {
+    Fixture f = {0};
+    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    InputEvent events[] = {
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = -1},
+        finger(TOUCH_DOWN, 2, 1),
+        {.type = INPUT_MOUSE, .mouse.buttons = 3},
+        {.type = INPUT_MOUSE, .mouse.buttons = 1},
+        {.type = INPUT_MOUSE_CANCEL},
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = 'W'},
+    };
+    dispatch(&f, events, sizeof(events) / sizeof(*events));
+    assert(f.count == 4);
+    expect(&f, 0, 'B', 0);
+    expect(&f, 1, 'B', 1);
+    expect(&f, 2, 'b', 1);
+    expect(&f, 3, 'K', 'W');
+    bamboo_input_release(&f.state, &sink, &f);
+    bamboo_input_release(&f.state, &sink, &f);
+    assert(!f.state.gesture.active && f.count == 6);
+    expect(&f, 4, 'k', 'W');
+    expect(&f, 5, 'b', 0);
+}
+
+static void cursor_change_inside_callback(void) {
+    Fixture f = {.close_menu_on_click = true};
+    InputEvent events[] = {
+        finger(TOUCH_DOWN, 4, 0), finger(TOUCH_UP, 4, 0),
+        {.type = INPUT_CHARACTER, .codepoint = 'x'},
+        finger(TOUCH_DOWN, 300, 0), finger(TOUCH_MOVE, 400, 0),
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = 'D'},
+    };
+    dispatch(&f, events, sizeof(events) / sizeof(*events));
+    assert(f.state.captured && !f.state.gesture.active && f.count == 6);
+    expect(&f, 2, 'T', 3);
+    expect(&f, 3, 'B', 0);
+    expect(&f, 4, 'b', 0);
+    expect(&f, 5, 'K', 'D');
+    bamboo_input_cursor(&f.state, &sink, &f, false, 2);
+    dispatch(&f, events + 5, 1);
+    assert(f.count == 7);
+    expect(&f, 6, 'k', 'D');
+}
+
+static void editor_shortcut_and_repeat(void) {
+    Fixture f = {0};
+    InputEvent events[] = {
+        {.type = INPUT_CHARACTER, .codepoint = 0x4e2d},
+        {.type = INPUT_EDITOR_KEY, .key = {'A', GLFW_MOD_CONTROL}},
+        {.type = INPUT_KEY_PRESS, .key.binding = ESC},
+        {.type = INPUT_KEY_PRESS, .key.binding = ESC},
+        {.type = INPUT_KEY_TAP, .key.binding = ESC},
+        {.type = INPUT_KEY_RELEASE, .key.binding = ESC},
+    };
+    dispatch(&f, events, sizeof(events) / sizeof(*events));
+    assert(f.count == 8);
+    expect(&f, 0, 'C', 0x4e2d);
+    expect(&f, 1, 'K', GLFW_KEY_LEFT_CONTROL);
+    expect(&f, 2, 'K', 'A');
+    assert(f.calls[2].x == GLFW_MOD_CONTROL);
+    expect(&f, 3, 'k', 'A');
+    expect(&f, 4, 'k', GLFW_KEY_LEFT_CONTROL);
+    expect(&f, 5, 'K', ESC);
+    expect(&f, 6, 'K', ESC);
+    expect(&f, 7, 'k', ESC);
+}
+
+int main(void) {
+    ordered_burst();
+    simultaneous_sources();
+    cursor_change_inside_callback();
+    editor_shortcut_and_repeat();
+    puts("GLFW input dispatch passed");
+}

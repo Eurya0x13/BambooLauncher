@@ -222,26 +222,36 @@ fn set_native_appearance(editor: [i32; 4], startup: StartupAppearance) {
 }
 
 fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
+    let language = match Locale::current() {
+        Locale::Chinese => "zh-CN",
+        Locale::English => "en-US",
+    };
+    let custom_layout = bamboo_core::android::touch_layout_path();
+    let layout = bamboo_core::scripting::touch_layout::load(custom_layout.as_deref(), language)
+        .or_else(|err| {
+            log::warn!("Invalid touch-layout.lua, using default layout: {err:#}");
+            bamboo_core::scripting::touch_layout::load(None, language)
+        })?;
     activity::with_env(|env| {
         let activity = activity::activity(env)?;
         let path = env.new_string(path).map_err(|error| error.to_string())?;
         let ready = env.new_string(ready).map_err(|error| error.to_string())?;
-        let language = match Locale::current() {
-            Locale::Chinese => "zh-CN",
-            Locale::English => "en-US",
-        };
+        let layout = env.new_string(&layout).map_err(|error| error.to_string())?;
         let language = env
             .new_string(language)
             .map_err(|error| error.to_string())?;
         env.call_method(
             &activity,
             jni::jni_str!("bambooStartGame"),
-            jni::jni_sig!("(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            jni::jni_sig!(
+                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+            ),
             &[
                 JValue::Long(id),
                 JValue::Object(&path),
                 JValue::Object(&ready),
                 JValue::Object(&language),
+                JValue::Object(&layout),
             ],
         )
         .map_err(|error| {

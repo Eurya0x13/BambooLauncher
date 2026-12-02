@@ -1,0 +1,52 @@
+#ifndef BAMBOO_INPUT_DISPATCH_H
+#define BAMBOO_INPUT_DISPATCH_H
+
+#include "touch.h"
+#include <GLFW/glfw3.h>
+
+typedef enum {
+    INPUT_TOUCH, INPUT_HOVER, INPUT_MOUSE, INPUT_MOUSE_CANCEL,
+    INPUT_KEY_PRESS, INPUT_KEY_RELEASE, INPUT_KEY_TAP, INPUT_OPEN_CHAT,
+    INPUT_PAD_PRESS, INPUT_PAD_RELEASE, INPUT_EDITOR_KEY, INPUT_CHARACTER,
+} InputType;
+
+typedef struct {
+    InputType type;
+    unsigned generation;
+    union {
+        TouchEvent touch;
+        struct { double x, y; unsigned buttons; } mouse;
+        struct { int binding, mods; } key;
+        unsigned codepoint;
+    };
+} InputEvent;
+
+typedef struct {
+    InputEvent *events;
+    size_t count, capacity;
+} InputQueue;
+
+// All callbacks run on the game's event thread. A callback may change the cursor mode.
+typedef struct {
+    void (*key)(void *window, int key, bool pressed, int mods);
+    void (*button)(void *window, int button, bool pressed);
+    void (*move)(void *window, bool relative, double x, double y);
+    void (*character)(void *window, unsigned codepoint);
+    void (*editor_tap)(void *window, int y);
+} InputSink;
+
+typedef struct {
+    TouchGesture gesture;
+    unsigned generation;
+    bool captured, dispatching, release_controls;
+    uint8_t keys[GLFW_KEY_LAST + 1], buttons[GLFW_MOUSE_BUTTON_LAST + 1];
+} InputState;
+
+bool bamboo_input_push(InputQueue *queue, InputEvent event);
+void bamboo_input_cursor(InputState *state, const InputSink *sink, void *window, bool captured,
+                         unsigned generation);
+void bamboo_input_release(InputState *state, const InputSink *sink, void *window);
+void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *window,
+                           const InputQueue *queue, double density, int64_t now_ns);
+
+#endif

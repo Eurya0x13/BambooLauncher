@@ -10,33 +10,15 @@ typedef enum {
     TOUCH_MOVE,
     TOUCH_UP,
     TOUCH_CANCEL,
-    TOUCH_HOVER,
-    INPUT_KEY_PRESS,
-    INPUT_KEY_RELEASE,
-    INPUT_KEY_TAP,
-    INPUT_EDITOR_KEY,
-    INPUT_CHARACTER,
 } TouchPhase;
 
 typedef struct {
     TouchPhase phase;
-    union {
-        int32_t id;
-        unsigned movement_generation;
-    };
+    int32_t id;
     double x;
     double y;
     int64_t time_ns;
-    int key; // GLFW key or Unicode scalar, according to phase.
-    int mods;
-    bool mouse;
 } TouchEvent;
-
-typedef struct {
-    TouchEvent *events;
-    size_t count;
-    size_t capacity;
-} TouchQueue;
 
 typedef struct {
     bool active;
@@ -64,7 +46,6 @@ typedef struct {
     TouchButton button;
 } TouchUpdate;
 
-bool bamboo_touch_queue_push(TouchQueue *queue, TouchEvent event);
 TouchUpdate bamboo_touch_cancel(TouchGesture *gesture);
 int64_t bamboo_touch_hold_deadline_ns(const TouchGesture *gesture);
 TouchUpdate bamboo_touch_hold(TouchGesture *gesture, int64_t now_ns);

@@ -2,7 +2,6 @@
 
 #include <assert.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 static TouchEvent sample(TouchPhase phase, int id, double x, double y, int milliseconds) {
     return (TouchEvent){.phase = phase, .id = id, .x = x, .y = y,
@@ -16,38 +15,27 @@ static TouchUpdate input(TouchGesture *gesture, TouchPhase phase, int id,
 }
 
 static void test_move_burst(void) {
-    TouchQueue queue = {0};
-    size_t moves = 512;
-    assert(bamboo_touch_queue_push(&queue, sample(TOUCH_DOWN, 4, 100, 200, 1000)));
-    for (size_t i = 1; i <= moves; i++) {
-        assert(bamboo_touch_queue_push(&queue,
-               sample(TOUCH_MOVE, 4, 100 + i * .25, 200 - i * .125, 1000 + (int)i)));
-    }
-    assert(bamboo_touch_queue_push(&queue, sample(TOUCH_UP, 4, 228, 136, 1520)));
-    assert(bamboo_touch_queue_push(&queue, sample(TOUCH_CANCEL, 0, 0, 0, 1521)));
-    assert(bamboo_touch_queue_push(&queue, sample(TOUCH_DOWN, 4, 10, 20, 1522)));
-    assert(queue.count == moves + 4 && queue.events[0].phase == TOUCH_DOWN);
-
+    const int moves = 512;
+    TouchEvent down = sample(TOUCH_DOWN, 4, 100, 200, 1000);
     TouchGesture gesture = {0};
     TouchUpdate pending = {0};
-    assert(!bamboo_touch_update(&gesture, &queue.events[0], true, 2).moved);
-    for (size_t i = 1; i <= moves; i++) {
-        assert(queue.events[i].phase == TOUCH_MOVE);
-        TouchUpdate held = bamboo_touch_before_event(&gesture, &queue.events[i], true);
+    assert(!bamboo_touch_update(&gesture, &down, true, 2).moved);
+    for (int i = 1; i <= moves; i++) {
+        TouchEvent move = sample(TOUCH_MOVE, 4, 100 + i * .25, 200 - i * .125, 1000 + i);
+        TouchUpdate held = bamboo_touch_before_event(&gesture, &move, true);
         assert(held.button == TOUCH_BUTTON_NONE);
-        TouchUpdate update = bamboo_touch_update(&gesture, &queue.events[i], true, 2);
+        TouchUpdate update = bamboo_touch_update(&gesture, &move, true, 2);
         assert(bamboo_touch_coalesce_move(&pending, update));
     }
     assert(gesture.active && pending.moved && pending.relative);
     assert(pending.x == 128 && pending.y == -64);
-    TouchEvent *edges = &queue.events[moves + 1];
-    assert(edges[0].phase == TOUCH_UP && edges[0].time_ns == INT64_C(1520000000));
-    assert(edges[1].phase == TOUCH_CANCEL && edges[2].phase == TOUCH_DOWN);
+    TouchEvent edges[] = {sample(TOUCH_UP, 4, 228, 136, 1520),
+                          sample(TOUCH_CANCEL, 0, 0, 0, 1521),
+                          sample(TOUCH_DOWN, 4, 10, 20, 1522)};
     assert(bamboo_touch_update(&gesture, &edges[0], true, 2).button == TOUCH_BUTTON_NONE);
     assert(!gesture.active);
     assert(bamboo_touch_update(&gesture, &edges[1], true, 2).button == TOUCH_BUTTON_NONE);
     assert(!bamboo_touch_update(&gesture, &edges[2], true, 2).moved);
-    free(queue.events);
 }
 
 static void test_queued_long_press(void) {

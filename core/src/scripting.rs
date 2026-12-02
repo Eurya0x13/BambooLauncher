@@ -5,6 +5,7 @@ mod launch;
 mod module;
 mod services;
 mod task;
+pub mod touch_layout;
 
 use module::{Module, decode, encode, native_error};
 
