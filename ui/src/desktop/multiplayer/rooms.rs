@@ -37,7 +37,7 @@ pub(super) struct RoomPage {
 impl RoomPage {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
         Self {
-            code: input("输入陶瓦房间码", window, cx, |_, _| {}),
+            code: input("粘贴房间邀请或陶瓦房间码", window, cx, |_, _| {}),
             stop: None,
             worker: None,
             leaving: false,
@@ -266,7 +266,7 @@ impl AppShell {
                 .child(TEXT_H3.apply(div().child(tr!("加入朋友的房间"))))
                 .child(text_field_on(
                     "terracotta-code",
-                    tr!("房间码"),
+                    tr!("房间邀请或房间码"),
                     &room.code,
                     None,
                     transparent_black(),
@@ -286,7 +286,7 @@ impl AppShell {
                                 ) {
                                     Ok(mode) => view.start_room(mode, window, cx),
                                     Err(_) => {
-                                        view.notify_warning(tr!("请输入有效的陶瓦房间码"), cx)
+                                        view.notify_warning(tr!("请输入有效的陶瓦房间码或邀请"), cx)
                                     }
                                 }
                             })),
@@ -309,6 +309,9 @@ impl AppShell {
                 Some(RoomState::HostScanning) => tr!("等待房主将游戏对局域网开放"),
                 Some(RoomState::HostStarting { .. }) => tr!("正在创建房间"),
                 Some(RoomState::GuestConnecting | RoomState::GuestStarting) => tr!("正在连接房间"),
+                Some(RoomState::HostOk {
+                    invitation: None, ..
+                }) => tr!("正在连接公共节点，连通后可复制邀请。"),
                 Some(RoomState::HostOk { .. } | RoomState::GuestOk { .. }) => tr!("联机房间已就绪"),
                 Some(RoomState::Exception { kind }) => match kind {
                     0 => tr!("未能连接到房主，请确认房间仍开放且双方网络可用。"),
@@ -324,12 +327,24 @@ impl AppShell {
         card = card.child(TEXT_BODY.apply(div().child(status)));
         if !room.leaving {
             match &room.state {
-                Some(RoomState::HostOk { room, profiles }) => {
+                Some(RoomState::HostOk {
+                    room,
+                    profiles,
+                    invitation,
+                }) => {
                     card = card
                         .child(
                             row()
                                 .flex_wrap()
                                 .child(TEXT_MONO.apply(div().child(room.clone())))
+                                .child(
+                                    copy_button(
+                                        "copy-invitation",
+                                        tr!("复制邀请"),
+                                        invitation.clone().unwrap_or_default(),
+                                    )
+                                    .state(ButtonState::disabled_if(invitation.is_none())),
+                                )
                                 .child(copy_button("copy-room", tr!("复制房间码"), room.clone())),
                         )
                         .child(column().children(

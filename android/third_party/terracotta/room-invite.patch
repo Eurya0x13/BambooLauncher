@@ -1,0 +1,122 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -9,6 +9,8 @@
+ )]
+ 
+ extern crate core;
++use reqwest::Url;
++mod bamboo_invite;
+ #[cfg(not(target_os = "android"))]
+ compile_error!("Terracotta Library is intended for Android platform.");
+ 
+@@ -282,7 +284,7 @@
+     try_jvm! { |jenv|
+         let room = parse_jstring(&jenv, &room);
+         let player = parse_jstring(&jenv, &player);
+-        controller::set_scanning(room, player, vec![]);
++        controller::set_scanning(room, player, vec![bamboo_invite::HOST_BOOTSTRAP.to_owned()]);
+     }
+ }
+ 
+@@ -291,7 +293,9 @@
+         let room = parse_jstring(&jenv, &room).expect("'room' must not be NULL.");
+         let player = parse_jstring(&jenv, &player);
+ 
+-        if let Some(room) = Room::from(&room) && controller::set_guesting(room, player, vec![]) {
++        if let Ok(invite) = bamboo_invite::RoomInvite::parse(&room)
++            && let Some(room) = Room::from(&invite.room)
++            && controller::set_guesting(room, player, invite.nodes) {
+             JNI_TRUE
+         } else {
+             JNI_FALSE
+--- a/src/controller/api.rs
++++ b/src/controller/api.rs
+@@ -27,7 +27,7 @@
+         AppState::HostStarting { room, .. } => {
+             json!({"state": "host-starting", "index": index, "room": room.code})
+         }
+-        AppState::HostOk { room, profiles, .. } => {
++        AppState::HostOk { room, profiles, easytier, .. } => {
+             struct Holder<'a>(&'a Vec<(SystemTime, Profile)>);
+             impl<'a> Serialize for Holder<'a> {
+                 fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+@@ -42,7 +42,12 @@
+                 }
+             }
+ 
+-            json!({"state": "host-ok", "index": index, "room": room.code, "profile_index": sharing_index, "profiles": Holder(profiles)})
++            let mut result = json!({"state": "host-ok", "index": index, "room": room.code, "profile_index": sharing_index, "profiles": Holder(profiles)});
++            #[cfg(target_os = "android")]
++            if let Some(invite) = easytier.invitation(&room.code) {
++                result["invitation"] = Value::String(invite);
++            }
++            result
+         }
+ 
+         AppState::GuestConnecting { room, .. } => {
+--- a/src/easytier/linkage_impl.rs
++++ b/src/easytier/linkage_impl.rs
+@@ -28,6 +28,7 @@
+ struct EasyTierHolder {
+     instance: NetworkInstance,
+     runtime: Runtime,
++    public_nodes: std::sync::Mutex<crate::bamboo_invite::PublicNodes>,
+ }
+ 
+ pub fn create(args: Vec<Argument>) -> EasyTier {
+@@ -173,7 +174,7 @@
+         return EasyTier(None);
+     };
+     if no_tun {
+-        return EasyTier(Some(EasyTierHolder { instance, runtime }));
++        return EasyTier(Some(EasyTierHolder { instance, runtime, public_nodes: Default::default() }));
+     }
+     let tun_fd = instance.launcher.as_ref().unwrap().data.tun_fd.clone();
+ 
+@@ -216,10 +217,31 @@
+         }
+     });
+ 
+-    EasyTier(Some(EasyTierHolder { instance, runtime }))
++    EasyTier(Some(EasyTierHolder { instance, runtime, public_nodes: Default::default() }))
+ }
+ 
+ impl EasyTier {
++    pub fn invitation(&self, room: &str) -> Option<String> {
++        use easytier::proto::api::instance::{list_peer_route_pair, ListPeerRequest};
++        let holder = self.0.as_ref()?;
++        let mut cache = holder.public_nodes.lock().ok()?;
++        let nodes = cache.read(|| {
++            let Some(api) = holder.instance.get_api_service() else { return vec![] };
++            let service = api.get_peer_manage_service();
++            let snapshot = async {
++                let peers = service.list_peer(BaseController::default(), ListPeerRequest::default()).await.ok()?;
++                let routes = service.list_route(BaseController::default(), ListRouteRequest::default()).await.ok()?;
++                let public = routes.routes.into_iter().filter(|r| r.feature_flag.as_ref().is_some_and(|f| f.is_public_server)).collect();
++                serde_json::to_value(list_peer_route_pair(peers.peer_infos, public)).ok()
++            };
++            let peers = holder.runtime.block_on(async {
++                tokio::time::timeout(Duration::from_millis(500), snapshot).await.ok().flatten()
++            });
++            peers.as_ref().map(crate::bamboo_invite::connected_nodes).unwrap_or_default()
++        });
++        crate::bamboo_invite::RoomInvite::share(room, nodes)
++    }
++
+     pub fn is_alive(&self) -> bool {
+         self.0.as_ref().is_some_and(|EasyTierHolder { instance, .. }| instance.is_easytier_running())
+     }
+--- a/src/easytier/mod.rs
++++ b/src/easytier/mod.rs
+@@ -66,6 +66,11 @@
+ }
+ 
+ impl EasyTier {
++    #[cfg(target_os = "android")]
++    pub fn invitation(&self, room: &str) -> Option<String> {
++        self.0.invitation(room)
++    }
++
+     pub fn is_alive(&self) -> bool {
+         self.0.is_alive()
+     }

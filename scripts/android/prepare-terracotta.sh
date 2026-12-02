@@ -5,6 +5,7 @@ cache=$(realpath -m "${1:?asset directory}/terracotta")
 dest=$(realpath -m "${2:?native library directory}/libterracotta.so")
 ndk=${3:?Android NDK directory}
 inputs=$(cd "$(dirname "$0")/../../android/third_party/terracotta" && pwd)
+invite="$inputs/../../../core/src/minecraft/multiplayer/terracotta/invite.rs"
 toolchain=nightly-2026-02-08
 target=aarch64-linux-android
 mkdir -p "$cache" "$(dirname "$dest")"
@@ -12,7 +13,7 @@ exec 9>"$cache/build.lock"
 flock 9
 
 # Include the NDK and the complete locked recipe in the native binary cache key.
-key=$(cat "$0" "$inputs/android-no-tun.patch" "$inputs/Cargo.lock" "$ndk/source.properties" | sha256sum | cut -d' ' -f1)
+key=$(cat "$0" "$inputs/android-no-tun.patch" "$inputs/room-invite.patch" "$invite" "$inputs/Cargo.lock" "$ndk/source.properties" | sha256sum | cut -d' ' -f1)
 library="$cache/libterracotta-$key.so"
 if [[ -s "$library" ]] && (cd "$cache" && sha256sum --check --status "$(basename "$library").sha256" 2>/dev/null); then
     install -m 644 "$library" "$dest"
@@ -37,7 +38,8 @@ mkdir "$work/room" "$work/et-android"
 tar -xzf "$cache/terracotta-source.tar.gz" -C "$work/room" --strip-components=1
 tar -xzf "$cache/easytier-android.tar.gz" -C "$work/et-android" --strip-components=1
 unzip -q "$cache/protoc.zip" -d "$work/protobuf"
-(cd "$work/room" && patch -p1 < "$inputs/android-no-tun.patch")
+(cd "$work/room" && patch -p1 < "$inputs/android-no-tun.patch" && patch -p1 < "$inputs/room-invite.patch")
+install -m 644 "$invite" "$work/room/src/bamboo_invite.rs"
 install -m 644 "$inputs/Cargo.lock" "$work/room/Cargo.lock"
 
 if ! rustup run "$toolchain" rustc -V >/dev/null 2>&1; then

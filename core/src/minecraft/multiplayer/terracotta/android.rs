@@ -29,7 +29,10 @@ impl Room {
     pub fn start(_: &Path, mode: Mode, player: &str) -> Result<Self> {
         match mode {
             Mode::Host => request("host", "", player)?,
-            Mode::Guest(code) => request("guest", &code, player)?,
+            Mode::Guest(invite) => {
+                let code = super::RoomInvite::share(&invite.room, &invite.nodes);
+                request("guest", code.as_deref().unwrap_or(&invite.room), player)?
+            }
         };
         Ok(Self)
     }
