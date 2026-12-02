@@ -34,6 +34,7 @@ public final class LegacyHardwareAgent {
 
     public static void premain(String arguments, Instrumentation instrumentation) {
         TextWidgetPatch.install(instrumentation, arguments);
+        if (Boolean.getBoolean("bamboo.android.textInputOnly")) return;
         final ClassLoader game = ClassLoader.getSystemClassLoader();
         String sha1 = System.getProperty("bamboo.android.clientSha1");
         String loader = System.getProperty("bamboo.android.atlasLoader", "vanilla");

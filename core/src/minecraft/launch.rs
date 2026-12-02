@@ -602,6 +602,9 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         let renderer_loader =
             game_agent::loader(request.loader, layer.is_some(), main, legacy_renderer);
         #[cfg(target_os = "android")]
+        let input_only_entry =
+            game_agent::android_input_only_entry(request.loader, layer.is_some(), main);
+        #[cfg(target_os = "android")]
         let modern_agent = !legacy_renderer;
         #[cfg(not(target_os = "android"))]
         let modern_agent = !legacy_renderer && runtime.major >= 16 && game_agent::available(false);
@@ -618,11 +621,11 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         #[cfg(not(target_os = "android"))]
         let legacy_agent = (legacy_renderer || mapped_legacy) && game_agent::available(true);
         #[cfg(target_os = "android")]
-        let include_agent = renderer_loader.is_some();
+        let include_agent = renderer_loader.is_some() || input_only_entry;
         #[cfg(not(target_os = "android"))]
         let include_agent = renderer_loader.is_some() && (modern_agent || legacy_agent);
         #[cfg(target_os = "android")]
-        let uses_mappings = modern_agent;
+        let uses_mappings = modern_agent && !input_only_entry;
         #[cfg(not(target_os = "android"))]
         let uses_mappings = modern_agent || mapped_legacy;
         let client = include_agent.then(|| version_file(&cache, game_id, "jar"));
@@ -684,6 +687,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                         .as_deref()
                         .map(|client| (client, official.downloads.client.sha1.as_str())),
                     client_mappings: client_mappings.as_deref(),
+                    input_only_entry,
                     loader: request.loader,
                     java: &jvm,
                     args: &args,

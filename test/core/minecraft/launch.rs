@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn android_text_input_uses_the_legacy_agent_without_renderer_hooks() {
+    use game_agent::{AndroidAgent, android_input_only_entry};
+
+    let old_forge = "cpw.mods.modlauncher.Launcher";
+    assert!(android_input_only_entry(Loader::Forge, true, old_forge));
+    assert!(!android_input_only_entry(Loader::Forge, false, old_forge));
+    assert!(!android_input_only_entry(Loader::Vanilla, true, old_forge));
+    assert_eq!(
+        game_agent::loader(Loader::Forge, true, old_forge, false),
+        None
+    );
+    for (loader, main) in [
+        (
+            Loader::Fabric,
+            "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        ),
+        (
+            Loader::Quilt,
+            "org.quiltmc.loader.impl.launch.knot.KnotClient",
+        ),
+    ] {
+        assert!(game_agent::loader(loader, true, main, false).is_some());
+        assert!(!android_input_only_entry(loader, true, main));
+    }
+    assert_eq!(
+        AndroidAgent::select(true, false, false, false),
+        AndroidAgent::TextInputOnly
+    );
+    assert_eq!(
+        AndroidAgent::select(false, false, false, true),
+        AndroidAgent::TextInputOnly
+    );
+    assert_eq!(
+        AndroidAgent::select(true, true, false, false),
+        AndroidAgent::LegacyLwjgl
+    );
+    assert_eq!(
+        AndroidAgent::select(true, false, true, false),
+        AndroidAgent::LegacyRenderer
+    );
+    assert_eq!(
+        AndroidAgent::select(false, false, false, false),
+        AndroidAgent::Modern
+    );
+}
+
+#[test]
 fn local_game_version_requires_both_the_profile_and_client() -> Result<()> {
     let data = tempfile::tempdir()?;
     let root = data.path();

@@ -13,7 +13,13 @@ use std::{
 use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest as _, Sha256};
 
-use super::{Event, game_agent, jvm::invocation_arguments, lwjgl::Lwjgl, path_text};
+use super::{
+    Event,
+    game_agent::{self, AndroidAgent},
+    jvm::invocation_arguments,
+    lwjgl::Lwjgl,
+    path_text,
+};
 use crate::minecraft::{Loader, private_data_dir};
 
 static NEXT_GAME: AtomicI64 = AtomicI64::new(1);
@@ -83,6 +89,7 @@ pub(super) struct Game<'a> {
     pub main: &'a str,
     pub client: Option<(&'a Path, &'a str)>,
     pub client_mappings: Option<&'a Path>,
+    pub input_only_entry: bool,
     pub loader: Loader,
     pub java: &'a [String],
     pub args: &'a [String],
@@ -163,30 +170,27 @@ impl Game<'_> {
         };
         let instrument = self.runtime.join(instrument);
         let lwjgl2 = matches!(self.lwjgl, Lwjgl::Legacy);
-        // LWJGL 3 games such as 1.13–1.16.5 can also run on Java 8.
-        // Use the Java 8 agent for their verified renderer layouts.
-        let renderer_only = java8
+        let mapped_vanilla = java8
             && !lwjgl2
             && self.loader == Loader::Vanilla
             && self.client.is_some_and(|(_, sha1)| {
                 self.client_mappings.is_some() || game_agent::has_bundled_renderer_mappings(sha1)
             });
-        let launcher = if java8 && !(lwjgl2 || renderer_only) {
-            None
-        } else {
-            self.launcher_agent(
+        // The Java 8 agent can install the text hook independently of renderer coverage.
+        let agent_kind = AndroidAgent::select(java8, lwjgl2, mapped_vanilla, self.input_only_entry);
+        let launcher = self
+            .launcher_agent(
                 &private,
                 &instrument,
                 &self.runtime.join(jli),
-                lwjgl2 || renderer_only,
+                agent_kind != AndroidAgent::Modern,
             )
             .unwrap_or_else(|error| {
                 if let Ok(mut log) = OpenOptions::new().append(true).open(self.log) {
                     let _ = writeln!(log, "Bamboo launcher agent: {error}");
                 }
                 None
-            })
-        };
+            });
         let launcher_arg = launcher
             .as_ref()
             .zip(self.client)
@@ -201,7 +205,7 @@ impl Game<'_> {
             .transpose()?;
         // Some Android HotSpot builds cannot append a JAR from an agent after VM creation.
         let bootstrap = if launcher_arg.is_some()
-            && !matches!(self.lwjgl, Lwjgl::Legacy)
+            && agent_kind == AndroidAgent::Modern
             && matches!(self.loader, Loader::Forge | Loader::NeoForge)
         {
             unpack_jar(c"game/bamboo-neoforge-bootstrap.jar", &private)?
@@ -235,8 +239,14 @@ impl Game<'_> {
         };
         if let Some(digest) = &client_digest {
             jvm.push(digest.as_str().into());
-            if renderer_only {
-                jvm.push("-Dbamboo.android.legacyRendererOnly=true".into());
+            match agent_kind {
+                AndroidAgent::LegacyRenderer => {
+                    jvm.push("-Dbamboo.android.legacyRendererOnly=true".into());
+                }
+                AndroidAgent::TextInputOnly => {
+                    jvm.push("-Dbamboo.android.textInputOnly=true".into());
+                }
+                _ => {}
             }
             jvm.push(
                 match self.loader {

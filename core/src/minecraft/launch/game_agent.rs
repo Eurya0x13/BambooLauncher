@@ -26,6 +26,41 @@ pub(super) fn loader(
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+pub(super) fn android_input_only_entry(loader: Loader, inherited: bool, main: &str) -> bool {
+    matches!(
+        (loader, inherited, main),
+        (Loader::Forge, true, "cpw.mods.modlauncher.Launcher")
+    )
+}
+
+#[cfg(any(target_os = "android", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum AndroidAgent {
+    Modern,
+    LegacyLwjgl,
+    LegacyRenderer,
+    TextInputOnly,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl AndroidAgent {
+    pub(super) fn select(
+        java8: bool,
+        lwjgl2: bool,
+        mapped_vanilla: bool,
+        input_only_entry: bool,
+    ) -> Self {
+        match (java8, lwjgl2, mapped_vanilla, input_only_entry) {
+            (_, _, _, true) => Self::TextInputOnly,
+            (_, true, _, _) => Self::LegacyLwjgl,
+            (true, false, true, _) => Self::LegacyRenderer,
+            (true, false, false, _) => Self::TextInputOnly,
+            _ => Self::Modern,
+        }
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 pub(super) use desktop::{available, jvm_arguments};
 
