@@ -1,6 +1,7 @@
 package dev.bamboo.legacy;
 
 import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.input.TextWidgetPatch;
 import dev.bamboo.startup.StartupSignals;
 import dev.bamboo.terrain.LegacyRendererAgent;
 import java.lang.instrument.ClassFileTransformer;
@@ -32,6 +33,7 @@ public final class LegacyHardwareAgent {
     private LegacyHardwareAgent() {}
 
     public static void premain(String arguments, Instrumentation instrumentation) {
+        TextWidgetPatch.install(instrumentation, arguments);
         final ClassLoader game = ClassLoader.getSystemClassLoader();
         String sha1 = System.getProperty("bamboo.android.clientSha1");
         String loader = System.getProperty("bamboo.android.atlasLoader", "vanilla");

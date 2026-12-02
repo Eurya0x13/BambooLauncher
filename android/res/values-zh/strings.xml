@@ -22,4 +22,6 @@
     <string name="game_move_left">向左移动（A）</string>
     <string name="game_move_back">向后移动（S）</string>
     <string name="game_move_right">向右移动（D）</string>
+    <string name="game_keyboard">输入</string>
+    <string name="game_text_input">游戏文字输入</string>
 </resources>

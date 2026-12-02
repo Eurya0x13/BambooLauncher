@@ -14,6 +14,8 @@ typedef enum {
     INPUT_KEY_PRESS,
     INPUT_KEY_RELEASE,
     INPUT_KEY_TAP,
+    INPUT_EDITOR_KEY,
+    INPUT_CHARACTER,
 } TouchPhase;
 
 typedef struct {
@@ -25,7 +27,8 @@ typedef struct {
     double x;
     double y;
     int64_t time_ns;
-    int key;
+    int key; // GLFW key or Unicode scalar, according to phase.
+    int mods;
     bool mouse;
 } TouchEvent;
 

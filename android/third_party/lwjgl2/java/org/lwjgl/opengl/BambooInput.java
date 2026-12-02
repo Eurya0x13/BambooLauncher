@@ -2,6 +2,7 @@ package org.lwjgl.opengl;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -30,7 +31,8 @@ final class BambooInput {
     };
 
     private final EventQueue mouse = new EventQueue(Mouse.EVENT_SIZE);
-    private final EventQueue keyboard = new EventQueue(Keyboard.EVENT_SIZE);
+    private final ArrayDeque<EventQueue> fullKeyPages = new ArrayDeque<>();
+    private EventQueue keyboard = new EventQueue(Keyboard.EVENT_SIZE);
     private final ByteBuffer mouseEvent = ByteBuffer.allocate(Mouse.EVENT_SIZE);
     private final ByteBuffer keyEvent = ByteBuffer.allocate(Keyboard.EVENT_SIZE);
     private final byte[] buttons = new byte[BUTTON_COUNT];
@@ -71,7 +73,8 @@ final class BambooInput {
         resetCursor();
     }
 
-    void clearKeyboard() {
+    synchronized void clearKeyboard() {
+        fullKeyPages.clear();
         keyboard.clearEvents();
         Arrays.fill(keys, (byte) 0);
         pendingKey = KEY_NONE;
@@ -133,7 +136,7 @@ final class BambooInput {
         mouse.copyEvents(destination);
     }
 
-    void key(int glfwKey, boolean pressed, boolean repeat, long nanos) {
+    synchronized void key(int glfwKey, boolean pressed, boolean repeat, long nanos) {
         flushKey();
         int key = toLwjglKey(glfwKey);
         if (key == KEY_NONE) return;
@@ -148,7 +151,7 @@ final class BambooInput {
         }
     }
 
-    void character(int codePoint, long nanos) {
+    synchronized void character(int codePoint, long nanos) {
         if (!Character.isValidCodePoint(codePoint)) return;
         char[] chars = Character.toChars(codePoint);
         putKey(pendingKey, true, chars[0], nanos, pendingKey != KEY_NONE && pendingRepeat);
@@ -168,16 +171,26 @@ final class BambooInput {
         keyEvent.putInt(key).put((byte) (pressed ? 1 : 0)).putInt(character);
         keyEvent.putLong(nanos).put((byte) (repeat ? 1 : 0));
         keyEvent.flip();
-        keyboard.putEvent(keyEvent);
+        // The upstream queue holds 200 events. A single IME commit can exceed it.
+        if (!keyboard.putEvent(keyEvent)) {
+            fullKeyPages.addLast(keyboard);
+            keyboard = new EventQueue(Keyboard.EVENT_SIZE);
+            keyboard.putEvent(keyEvent);
+        }
     }
 
-    void pollKeyboard(ByteBuffer destination) {
+    synchronized void pollKeyboard(ByteBuffer destination) {
         flushKey();
         for (int i = 0; i < keys.length; i++) destination.put(i, keys[i]);
     }
 
-    void readKeyboard(ByteBuffer destination) {
+    synchronized void readKeyboard(ByteBuffer destination) {
         flushKey();
+        while (!fullKeyPages.isEmpty()) {
+            fullKeyPages.getFirst().copyEvents(destination);
+            if (!destination.hasRemaining()) return;
+            fullKeyPages.removeFirst();
+        }
         keyboard.copyEvents(destination);
     }
 

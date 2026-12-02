@@ -27,4 +27,6 @@
     <string name="game_move_left">Move left (A)</string>
     <string name="game_move_back">Move backward (S)</string>
     <string name="game_move_right">Move right (D)</string>
+    <string name="game_keyboard">Input</string>
+    <string name="game_text_input">Game text input</string>
 </resources>

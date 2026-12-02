@@ -18,6 +18,11 @@ public final class StartupSignals {
     private static native boolean beginFrame0();
     private static native void frameDrawn0();
     private static native boolean progress(int stage, int completed, int total);
+    private static native void textInputClicked0();
+
+    public static void textInputClicked(boolean editable) {
+        if (editable && connected) textInputClicked0();
+    }
     public static native boolean vulkanSurfaceStale();
     public static native boolean awaitVulkanWindow();
     public static native int vulkanPreTransform(int currentTransform, int supportedTransforms);

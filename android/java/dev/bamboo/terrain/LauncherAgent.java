@@ -1,6 +1,7 @@
 package dev.bamboo.terrain;
 
 import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.input.TextWidgetPatch;
 import dev.bamboo.startup.StartupSignals;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Path;
@@ -11,6 +12,7 @@ public final class LauncherAgent {
     private LauncherAgent() {}
 
     public static void premain(String clientPath, Instrumentation instrumentation) {
+        TextWidgetPatch.install(instrumentation, clientPath);
         ClassLoader loader = ClassLoader.getSystemClassLoader();
         String mode = System.getProperty("bamboo.terrain", "atlas");
         boolean regions = "on".equals(mode);

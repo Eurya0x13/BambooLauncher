@@ -43,6 +43,7 @@ javac --release 8 -Xlint:all -Werror -sourcepath "$root/core/java" \
     "$root/core/java/dev/bamboo/atlas/"*.java \
     "$root/core/java/dev/bamboo/legacy/"*.java \
     "$root/core/java/dev/bamboo/terrain/"{CubeCornerScratch,ParticleQuadScratch,TerrainFaceCulling}.java \
+    "$root/android/java/dev/bamboo/input/"*.java \
     "$root/android/java/dev/bamboo/legacy/"*.java
 unzip -oq "$asm" 'org/objectweb/asm/*.class' -d "$stage/classes"
 unzip -oq "$tree" 'org/objectweb/asm/tree/*.class' -d "$stage/classes"

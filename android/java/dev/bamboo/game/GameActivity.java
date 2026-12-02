@@ -23,6 +23,7 @@ import android.view.WindowManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 
 import com.eurya0x13.bamboo.launcher.R;
@@ -65,6 +66,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private PopupWindow debugButton;
     private MovementPad movementPad;
+    private GameTextInput textInput;
     private FrameRateHud frameRateHud;
     private Runnable removeBackCallback;
     private StartupPanel startupPanel;
@@ -141,9 +143,17 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             getWindow().setAttributes(attributes);
         }
         super.onCreate(state);
+        if (getIntent().hasExtra(LAUNCH_REQUEST)) {
+            getWindow().takeSurface(null);
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+            textInput = new GameTextInput(this);
+            textInput.getHolder().addCallback(this);
+            addContentView(textInput, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
-            OnBackInvokedCallback callback = GameActivity::nativeGameBack;
+            OnBackInvokedCallback callback = this::onBackPressed;
             dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
             removeBackCallback = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
         }
@@ -155,7 +165,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        nativeGameBack();
+        if (textInput == null || !textInput.cancel()) nativeGameBack();
     }
 
     @Override public void onAttachedToWindow() {
@@ -198,6 +208,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceLive = false;
+        if (textInput != null) textInput.cancel();
         stopMovementPad();
         stopFrameRates();
         cancelFade();
@@ -212,6 +223,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     @Override public void onConfigurationChanged(Configuration configuration) {
         publishDisplayModes();
         super.onConfigurationChanged(configuration);
+        if (textInput != null) textInput.cancel();
         dismissStartup();
         stopMovementPad();
         stopFrameRates();
@@ -437,6 +449,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     }
 
     private void clearOverlays() {
+        if (textInput != null) textInput.cancel();
         uiHandler.removeCallbacks(pollStartup);
         dismissStartup();
         stopMovementPad();
@@ -455,7 +468,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             dismissMovementPad();
             return;
         }
-        if (nativeMovementAvailable()) {
+        boolean captured = nativeMovementAvailable();
+        if (textInput != null) textInput.cursorChanged(captured);
+        if (captured) {
             if (movementPad == null) {
                 movementPad = new MovementPad(this, decor, GameActivity::nativeMovementKey);
             }
@@ -508,23 +523,34 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 getPackageName().equals("com.eurya0x13.bamboo.launcher.ballgame")) {
             return;
         }
-        Button button = new Button(this);
         Context strings = StartupPanel.localizedContext(this, getIntent());
-        button.setText(strings.getString(R.string.game_debug_key));
-        button.setContentDescription(strings.getString(R.string.game_debug_hud));
+        int size = Math.round(48 * getResources().getDisplayMetrics().density);
+        int inset = Math.round(12 * getResources().getDisplayMetrics().density);
+        LinearLayout controls = new LinearLayout(this);
+        if (getIntent().hasExtra(LAUNCH_REQUEST)) {
+            Button keyboard = gameButton(strings.getString(R.string.game_keyboard),
+                    strings.getString(R.string.game_text_input));
+            keyboard.setOnClickListener(v -> textInput.open());
+            controls.addView(keyboard, size, size);
+        }
+        Button debug = gameButton(strings.getString(R.string.game_debug_key),
+                strings.getString(R.string.game_debug_hud));
+        debug.setOnClickListener(v -> requestDebugHud());
+        controls.addView(debug, size, size);
+        debugButton = new PopupWindow(controls, size * controls.getChildCount(), size, false);
+        debugButton.setAnimationStyle(0);
+        debugButton.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, inset, inset);
+    }
+
+    private Button gameButton(String label, String description) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setContentDescription(description);
         button.setTextColor(0xffffffff);
         button.setBackgroundColor(0xcc245b46);
         button.setStateListAnimator(null);
         button.setPadding(0, 0, 0, 0);
-        button.setOnClickListener(view -> requestDebugHud());
-
-        // NativeActivity owns the game window's input queue. The button has its own window.
-        float density = getResources().getDisplayMetrics().density;
-        int size = Math.round(48 * density);
-        int inset = Math.round(12 * density);
-        debugButton = new PopupWindow(button, size, size, false);
-        debugButton.setAnimationStyle(0);
-        debugButton.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, inset, inset);
+        return button;
     }
 
     @SuppressWarnings("deprecation")

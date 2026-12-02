@@ -11,6 +11,7 @@
 #include <EGL/egl.h>
 
 #include "../host/host.h"
+#include <limits.h>
 
 #ifdef SDL_VIDEO_VULKAN
 #include "video/android/SDL_androidvulkan.h"
@@ -87,9 +88,27 @@ static void keyboard(GLFWwindow *native, int key, int scan, int action, int mods
     else if (key == GLFW_KEY_ESCAPE) code = SDL_SCANCODE_ESCAPE;
     else if (key == GLFW_KEY_SPACE) code = SDL_SCANCODE_SPACE;
     else if (key == GLFW_KEY_ENTER) code = SDL_SCANCODE_RETURN;
+    else if (key == GLFW_KEY_TAB) code = SDL_SCANCODE_TAB;
+    else if (key == GLFW_KEY_BACKSPACE) code = SDL_SCANCODE_BACKSPACE;
+    else if (key == GLFW_KEY_DELETE) code = SDL_SCANCODE_DELETE;
+    else if (key == GLFW_KEY_LEFT) code = SDL_SCANCODE_LEFT;
+    else if (key == GLFW_KEY_RIGHT) code = SDL_SCANCODE_RIGHT;
+    else if (key == GLFW_KEY_UP) code = SDL_SCANCODE_UP;
+    else if (key == GLFW_KEY_DOWN) code = SDL_SCANCODE_DOWN;
+    else if (key == GLFW_KEY_HOME) code = SDL_SCANCODE_HOME;
+    else if (key == GLFW_KEY_END) code = SDL_SCANCODE_END;
+    else if (key == GLFW_KEY_LEFT_CONTROL) code = SDL_SCANCODE_LCTRL;
     else if (key == GLFW_KEY_LEFT_SHIFT) code = SDL_SCANCODE_LSHIFT;
     if (code != SDL_SCANCODE_UNKNOWN)
         SDL_SendKeyboardKey(0, SDL_GLOBAL_KEYBOARD_ID, scan, code, action != GLFW_RELEASE);
+}
+
+static void character(GLFWwindow *native, unsigned int codepoint) {
+    SDL_Window *window = glfwGetWindowUserPointer(native);
+    if (!window || SDL_GetKeyboardFocus() != window) return;
+    char text[5];
+    *SDL_UCS4ToUTF8(codepoint, text) = '\0';
+    SDL_SendKeyboardText(text);
 }
 
 static void cursor(GLFWwindow *native, double x, double y) {
@@ -121,6 +140,7 @@ static void set_window_callbacks(GLFWwindow *native) {
     glfwSetWindowFocusCallback(native, focus);
     glfwSetWindowCloseCallback(native, close_window);
     glfwSetKeyCallback(native, keyboard);
+    glfwSetCharCallback(native, character);
     glfwSetCursorPosCallback(native, cursor);
     glfwSetMouseButtonCallback(native, mouse_button);
 }
@@ -444,6 +464,31 @@ static bool swap_window(SDL_VideoDevice *device, SDL_Window *window) {
            SDL_SetError("Bamboo could not present the SDL window");
 }
 
+static int text_input_bottom(SDL_Window *window) {
+    SDL_Rect rect = window->text_input_rect;
+    return rect.y >= 0 && rect.h > 0 && rect.y <= INT_MAX - rect.h ? rect.y + rect.h : -1;
+}
+
+static bool start_text_input(SDL_VideoDevice *device, SDL_Window *window, SDL_PropertiesID props) {
+    (void)device;
+    (void)props;
+    bamboo_text_input_start(text_input_bottom(window));
+    return true;
+}
+
+static bool stop_text_input(SDL_VideoDevice *device, SDL_Window *window) {
+    (void)device;
+    (void)window;
+    bamboo_text_input_stop();
+    return true;
+}
+
+static bool update_text_input_area(SDL_VideoDevice *device, SDL_Window *window) {
+    (void)device;
+    bamboo_text_input_area(text_input_bottom(window));
+    return true;
+}
+
 static void free_device(SDL_VideoDevice *device) {
     SDL_free(device->internal);
     SDL_free(device);
@@ -460,6 +505,9 @@ static SDL_VideoDevice *create_device(void) {
     device->VideoInit = video_init;
     device->VideoQuit = video_quit;
     device->PumpEvents = pump_events;
+    device->StartTextInput = start_text_input;
+    device->StopTextInput = stop_text_input;
+    device->UpdateTextInputArea = update_text_input_area;
     device->CreateSDLWindow = create_window;
     device->DestroyWindow = destroy_window;
     device->GetWindowSizeInPixels = window_pixels;

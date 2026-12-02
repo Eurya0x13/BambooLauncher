@@ -61,6 +61,12 @@ static struct {
     unsigned epoch;
     bool enabled;
     bool movement_available;
+    bool text_window;
+    unsigned editor_epoch;
+    int keyboard_offset_y;
+    int text_request, text_bottom;
+    int tapped_y;
+    int64_t last_editor_tap_ns;
     double density_scale;
 } input_queue = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
@@ -154,6 +160,8 @@ GLFWAPI void glfwSetPreeditCursorRectangle(GLFWwindow *window, int x, int y, int
     ime.y = y;
     ime.width = width;
     ime.height = height;
+    if ((struct GLFWwindow *)game_window == window && height > 0 && y >= 0 && y <= INT_MAX - height)
+        bamboo_text_input_area(y + height);
 }
 
 GLFWAPI void glfwGetPreeditCursorRectangle(GLFWwindow *window, int *x, int *y, int *width, int *height) {
@@ -216,6 +224,9 @@ static void reset_input(void) {
     input_queue.debug_presses = 0;
     input_queue.wait.wake_delay_ns = 0;
     input_queue.epoch++;
+    input_queue.editor_epoch++;
+    input_queue.text_request = 0;
+    input_queue.last_editor_tap_ns = 0;
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_requestDebugHud(JNIEnv *env, jclass cls) {
@@ -280,6 +291,122 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMovementKey(
     pthread_mutex_lock(&input_queue.lock);
     if (input_queue.enabled && input_queue.movement_available) {
         enqueue_key(key, pressed ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+enum {
+    TEXT_INPUT_START = 1,
+    TEXT_INPUT_AREA = 2,
+    TEXT_INPUT_STOP = 3,
+};
+
+void bamboo_text_input_start(int bottom) {
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled && input_queue.text_window) {
+        input_queue.text_request = TEXT_INPUT_START;
+        input_queue.text_bottom = bottom;
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+void bamboo_text_input_area(int bottom) {
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled && input_queue.text_window && input_queue.text_bottom != bottom &&
+        input_queue.text_request != TEXT_INPUT_STOP) {
+        if (input_queue.text_request != TEXT_INPUT_START) input_queue.text_request = TEXT_INPUT_AREA;
+        input_queue.text_bottom = bottom;
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+void bamboo_text_input_stop(void) {
+    pthread_mutex_lock(&input_queue.lock);
+    input_queue.text_request = TEXT_INPUT_STOP;
+    input_queue.text_bottom = -1;
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+static int64_t monotonic_ns(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return now.tv_sec * NS_PER_SECOND + now.tv_nsec;
+}
+
+void bamboo_text_input_clicked(void) {
+    const int64_t now = monotonic_ns();
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.last_editor_tap_ns > 0 && now >= input_queue.last_editor_tap_ns &&
+        now - input_queue.last_editor_tap_ns <= INT64_C(250000000) && input_queue.enabled &&
+        input_queue.text_window && !input_queue.movement_available) {
+        // The widget has confirmed this click. Keep the physical touch row so
+        // GUI scaling, optional widget transforms and letterboxing agree with input.
+        input_queue.text_bottom = input_queue.tapped_y;
+        input_queue.text_request = TEXT_INPUT_START;
+    }
+    input_queue.last_editor_tap_ns = 0;
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_takeRequest(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    pthread_mutex_lock(&input_queue.lock);
+    jlong request = ((jlong)input_queue.text_request << 32) | (uint32_t)input_queue.text_bottom;
+    input_queue.text_request = 0;
+    pthread_mutex_unlock(&input_queue.lock);
+    return request;
+}
+
+// The UI thread only enqueues edits. Touches and edits reach MC on its event thread in order.
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_begin(JNIEnv *env, jclass cls, jboolean open_chat) {
+    (void)env;
+    (void)cls;
+    jlong ticket = 0;
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled && input_queue.text_window) {
+        if (input_queue.movement_available) {
+            if (open_chat) {
+                enqueue_key(GLFW_KEY_T, INPUT_KEY_TAP);
+                ticket = -1;
+            }
+        } else {
+            ticket = ++input_queue.editor_epoch;
+        }
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+    return ticket;
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_edit(
+        JNIEnv *env, jclass cls, jlong ticket, jintArray characters, jint key, jint mods, jint count) {
+    (void)cls;
+    jsize length = characters ? (*env)->GetArrayLength(env, characters) : 0;
+    jint *values = length ? (*env)->GetIntArrayElements(env, characters, NULL) : NULL;
+    if (length && !values) return;
+    pthread_mutex_lock(&input_queue.lock);
+    if (ticket > 0 && ticket == input_queue.editor_epoch && input_queue.enabled &&
+        input_queue.text_window && !input_queue.movement_available) {
+        for (jsize i = 0; i < length; ++i)
+            enqueue_input((TouchEvent){.phase = INPUT_CHARACTER, .key = values[i],
+                                       .movement_generation = movement_generation});
+        for (jint i = 0; key && i < count; ++i)
+            enqueue_input((TouchEvent){.phase = INPUT_EDITOR_KEY, .key = key, .mods = mods,
+                                       .movement_generation = movement_generation});
+        bamboo_event_wake(&input_queue.wait);
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+    if (values) (*env)->ReleaseIntArrayElements(env, characters, values, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_setKeyboardOffset(JNIEnv *env, jclass cls, jint y) {
+    (void)env;
+    (void)cls;
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.keyboard_offset_y != y) {
+        input_queue.keyboard_offset_y = y;
+        enqueue_input((TouchEvent){.phase = TOUCH_CANCEL});
+        bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
@@ -421,7 +548,7 @@ static void enqueue_pointer(AInputEvent *event, size_t index, TouchPhase phase) 
         .phase = phase,
         .id = AMotionEvent_getPointerId(event, index),
         .x = AMotionEvent_getX(event, index),
-        .y = AMotionEvent_getY(event, index),
+        .y = AMotionEvent_getY(event, index) + input_queue.keyboard_offset_y,
         .time_ns = AMotionEvent_getEventTime(event),
         .mouse = phase == TOUCH_HOVER || AMotionEvent_getToolType(event, index) == AMOTION_EVENT_TOOL_TYPE_MOUSE,
     });
@@ -430,17 +557,13 @@ static void enqueue_pointer(AInputEvent *event, size_t index, TouchPhase phase) 
 int bamboo_on_input(AInputEvent *event) {
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
         const int key = AKeyEvent_getKeyCode(event);
-        if (key != AKEYCODE_BACK && key != AKEYCODE_ESCAPE) return 0;
+        // Android and GameActivity dispatch Back after the IME has had a chance to consume it.
+        if (key != AKEYCODE_ESCAPE) return 0;
         const int action = AKeyEvent_getAction(event);
         if (action != AKEY_EVENT_ACTION_DOWN && action != AKEY_EVENT_ACTION_UP) return 1;
         pthread_mutex_lock(&input_queue.lock);
-        if (input_queue.enabled) {
-            if (key == AKEYCODE_ESCAPE) {
-                enqueue_key(GLFW_KEY_ESCAPE, action == AKEY_EVENT_ACTION_DOWN ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
-            } else if (action == AKEY_EVENT_ACTION_UP && !(AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_CANCELED)) {
-                enqueue_key(GLFW_KEY_ESCAPE, INPUT_KEY_TAP);
-            }
-        }
+        if (input_queue.enabled)
+            enqueue_key(GLFW_KEY_ESCAPE, action == AKEY_EVENT_ACTION_DOWN ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
         pthread_mutex_unlock(&input_queue.lock);
         return 1;
     }
@@ -482,7 +605,7 @@ int bamboo_on_input(AInputEvent *event) {
                             .phase = TOUCH_MOVE,
                             .id = AMotionEvent_getPointerId(event, i),
                             .x = AMotionEvent_getHistoricalX(event, i, history),
-                            .y = AMotionEvent_getHistoricalY(event, i, history),
+                            .y = AMotionEvent_getHistoricalY(event, i, history) + input_queue.keyboard_offset_y,
                             .time_ns = time_ns,
                         });
                     }
@@ -1125,6 +1248,9 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
     window->null.height = size.height;
     reported_window_size = false;
     game_window = window;
+    pthread_mutex_lock(&input_queue.lock);
+    input_queue.text_window = true;
+    pthread_mutex_unlock(&input_queue.lock);
     reported_focus = window_focused(window);
     if (!use_egl) return GLFW_TRUE;
 #if BAMBOO_ANDROID_LEGACY_GL
@@ -1167,6 +1293,10 @@ static void destroy_window(_GLFWwindow *window) {
     _glfwDestroyWindowNull(window);
     if (window == game_window) {
         publish_movement_mode(false);
+        pthread_mutex_lock(&input_queue.lock);
+        input_queue.text_window = false;
+        reset_input();
+        pthread_mutex_unlock(&input_queue.lock);
         game_window = NULL;
         memset(&ime, 0, sizeof(ime));
         touch = (TouchGesture){0};
@@ -1230,6 +1360,7 @@ static void release_movement_keys(_GLFWwindow *window) {
 
 static void publish_movement_mode(bool available) {
     pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.movement_available != available) input_queue.editor_epoch++;
     input_queue.movement_available = available;
     movement_generation++;
     pthread_mutex_unlock(&input_queue.lock);
@@ -1272,6 +1403,10 @@ static void apply_touch(_GLFWwindow *window, TouchUpdate update) {
         }
     }
     if (update.button == TOUCH_BUTTON_CLICK) {
+        pthread_mutex_lock(&input_queue.lock);
+        input_queue.last_editor_tap_ns = cursor_grabbed(window) ? 0 : monotonic_ns();
+        input_queue.tapped_y = (int)update.y;
+        pthread_mutex_unlock(&input_queue.lock);
         _glfwInputMouseClick(window, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
     }
     if ((update.button == TOUCH_BUTTON_RELEASE || update.button == TOUCH_BUTTON_CLICK) &&
@@ -1344,6 +1479,21 @@ static void poll_events_inner(void) {
         const TouchEvent *event = &events.events[i];
         if (event->phase != TOUCH_MOVE || event->mouse) {
             flush_move(window, &pending_move);
+        }
+        if (event->phase == INPUT_CHARACTER || event->phase == INPUT_EDITOR_KEY) {
+            if (cursor_grabbed(window) || event->movement_generation != movement_generation) continue;
+            if (event->phase == INPUT_CHARACTER) {
+                _glfwInputChar(window, (unsigned)event->key, 0, GLFW_TRUE);
+            } else {
+                // MC also queries the physical modifier state while handling shortcuts.
+                if (event->mods & GLFW_MOD_SHIFT) _glfwInputKey(window, GLFW_KEY_LEFT_SHIFT, 0, GLFW_PRESS, event->mods);
+                if (event->mods & GLFW_MOD_CONTROL) _glfwInputKey(window, GLFW_KEY_LEFT_CONTROL, 0, GLFW_PRESS, event->mods);
+                _glfwInputKey(window, event->key, 0, GLFW_PRESS, event->mods);
+                _glfwInputKey(window, event->key, 0, GLFW_RELEASE, event->mods);
+                if (event->mods & GLFW_MOD_CONTROL) _glfwInputKey(window, GLFW_KEY_LEFT_CONTROL, 0, GLFW_RELEASE, 0);
+                if (event->mods & GLFW_MOD_SHIFT) _glfwInputKey(window, GLFW_KEY_LEFT_SHIFT, 0, GLFW_RELEASE, 0);
+            }
+            continue;
         }
         if (event->key) {
             apply_game_key(window, event);

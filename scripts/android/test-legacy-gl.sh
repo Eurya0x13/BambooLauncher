@@ -36,6 +36,10 @@ fetch https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-201502
 fetch https://maven.fabricmc.net/org/ow2/asm/asm/9.6/asm-9.6.jar \
     "$cache/asm.jar" 3c6fac2424db3d4a853b669f4e3d1d9c3c552235e19a319673f887083c2303a1
 bash scripts/android/lwjgl2/prepare.sh "$cache/lwjgl.jar" "$stage/lwjgl" "$cache/asm.jar"
+mkdir -p "$stage/ime-test"
+javac --release 8 -cp "$stage/lwjgl/bamboo-lwjgl2.jar" -d "$stage/ime-test" test/android/java/LegacyGameTextTest.java
+jar uf "$stage/lwjgl/bamboo-lwjgl2.jar" -C "$stage/ime-test" .
+java -cp "$stage/lwjgl/bamboo-lwjgl2.jar" org.lwjgl.opengl.LegacyGameTextTest
 jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
 cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -shared -fPIC \
     -I "$jdk/include" -I "$jdk/include/linux" -I android/game/lwjgl2/compat \

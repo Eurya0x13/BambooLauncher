@@ -426,6 +426,9 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_dir/dev/bamboo/game/GameActivity.java" "$java_dir/dev/bamboo/game/StartupPanel.java" \
     "$java_dir/dev/bamboo/game/CapturePermission.java" \
     "$java_dir/dev/bamboo/game/OpenALOutput.java" \
+    "$java_dir/dev/bamboo/game/GameTextInput.java" \
+    "$java_dir/dev/bamboo/game/GameEditConnection.java" \
+    "$java_dir/dev/bamboo/game/GameInputKeys.java" \
     "$java_dir/dev/bamboo/game/MovementPad.java" "$java_dir/dev/bamboo/game/FrameRateHud.java"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"

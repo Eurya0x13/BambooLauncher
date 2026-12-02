@@ -129,6 +129,7 @@ def build(cache, output, bootstrap, android):
             startup = stage / "startup"
             startup.mkdir()
             sources.extend((platform / "terrain").glob("*.java"))
+            sources.extend((platform / "input").glob("*.java"))
             jdk("javac", "--release", 8, "-d", startup, platform / "startup/StartupSignals.java",
                 platform / "terrain/GpuHudSampler.java")
             pack(output.with_name("bamboo-startup.jar"), startup, startup.rglob("*.class"))

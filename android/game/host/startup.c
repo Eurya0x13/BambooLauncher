@@ -1,7 +1,7 @@
 #include "startup.h"
+#include "host.h"
 #include "startup_state.h"
 #if BAMBOO_ANDROID_VULKAN_QA
-#include "host.h"
 #include "vulkan_rates.h"
 #include "frame_rates.h"
 #include "present_timing.h"
@@ -167,6 +167,12 @@ static void vulkan_swapchain_destroyed(JNIEnv *env, jclass cls) {
 }
 #endif
 
+static void text_input_clicked(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    bamboo_text_input_clicked();
+}
+
 bool bamboo_startup_register(JNIEnv *env) {
     update(BAMBOO_STARTUP_GAME, 0, 0);
     // This JNIEnv belongs to HotSpot. The resulting state is read by ART through its own JNI.
@@ -179,6 +185,7 @@ bool bamboo_startup_register(JNIEnv *env) {
             {"beginFrame0", "()Z", (void *)begin_frame},
             {"frameDrawn0", "()V", (void *)frame_drawn},
             {"progress", "(III)Z", (void *)progress},
+            {"textInputClicked0", "()V", (void *)text_input_clicked},
 #if BAMBOO_ANDROID_VULKAN_QA
             {"vulkanSurfaceStale", "()Z", (void *)vulkan_surface_stale},
             {"awaitVulkanWindow", "()Z", (void *)await_vulkan_window},
