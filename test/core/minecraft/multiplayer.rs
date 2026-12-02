@@ -86,3 +86,54 @@ fn reads_minecraft_status_and_rejects_oversized_packets() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn terracotta_invitations_round_trip_and_preserve_raw_codes() {
+    use terracotta::{Mode, RoomInvite};
+    let code = "U/7000-0000-0000-0000";
+    let nodes = vec![
+        "wss://relay.example.org/ET".into(),
+        "tcp://1.2.3.4:39409".into(),
+    ];
+    let text = RoomInvite::share(code, &nodes).unwrap();
+    let Mode::Guest(parsed) = Mode::join(&text).unwrap() else {
+        panic!()
+    };
+    assert_eq!(parsed.room, code);
+    assert_eq!(parsed.nodes, nodes);
+    let Mode::Guest(legacy) = Mode::join(code).unwrap() else {
+        panic!()
+    };
+    assert!(legacy.nodes.is_empty());
+    assert!(RoomInvite::share(code, &[]).is_none());
+    for invalid in [
+        "file:///tmp/room",
+        "http://127.0.0.1",
+        "tcp://10.0.0.8:1234",
+        "tcp://0x7f.0x0.0x0.0x1:1234",
+        "tcp://127.1:1234",
+        "tcp://localhost:1234",
+        "wss://a.local/",
+        "tcp://[::1]:1234",
+        "wss://name:pass@relay.org/",
+    ] {
+        assert!(Mode::join(&format!("bamboo://room/{code}?node={invalid}")).is_err());
+    }
+    assert!(Mode::join(&text.replace("7000", "8000")).is_err());
+    let long_path = "%".repeat(450);
+    let long_nodes = (0..8)
+        .map(|n| format!("wss://relay{n}.example.org/{long_path}"))
+        .collect::<Vec<_>>();
+    let bounded = RoomInvite::share(code, &long_nodes).unwrap();
+    let Mode::Guest(reparsed) = Mode::join(&bounded).unwrap() else {
+        panic!()
+    };
+    assert!(!reparsed.nodes.is_empty() && reparsed.nodes.len() < long_nodes.len());
+    assert!(
+        Mode::join(&format!(
+            "bamboo://room/{code}?{}",
+            vec!["node=tcp://1.2.3.4:1"; 9].join("&")
+        ))
+        .is_err()
+    );
+}

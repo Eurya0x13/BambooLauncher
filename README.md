@@ -21,7 +21,9 @@ Linux 默认数据根为 `~/.local/share/BambooLauncher`。共用游戏文件位
 
 Android 普通游戏实例可以直接加载模组 JAR 内的 Linux ARM64 glibc JNI 库。已用 Fabric 1.21.4 和原版 Simple Voice Chat 验证进世界，随包 Java 8、17、21、25 均通过原版 LZ4 JNI 回归。 [Android 游戏宿主](android/docs/game-host.md#glibc-模组兼容)
 
-「多人联机」可按实例保存、查询并连接 Minecraft Java 版服务器。Windows、macOS、Linux 的 x86_64 和 ARM64 版本，以及 Android ARM64，可在同一页创建或加入陶瓦房间。Android 的房间仅转发游戏端口，无需系统 VPN 权限。房主在游戏内对局域网开放世界，访客使用房间码；联机时请保持 BambooLauncher 运行。 [陶瓦联机项目](https://github.com/burningtnt/Terracotta)
+「多人联机」可按实例保存、查询并连接 Minecraft Java 版服务器。Windows、macOS、Linux 的 x86_64 和 ARM64 版本，以及 Android ARM64，可在同一页创建或加入陶瓦房间。Android 的房间仅转发游戏端口，无需系统 VPN 权限。
+
+房主在游戏内对局域网开放世界后，点击「复制邀请」发给朋友。访客将邀请粘贴到「加入朋友的房间」，即可通过房主已连通的公共节点发现房间。建房时会尝试陶瓦默认节点和 EasyTier 社区节点 `et.sumnight.top`。与旧版陶瓦联机时可以选择「复制房间码」。联机期间请保持 BambooLauncher 运行。 [陶瓦联机项目](https://github.com/burningtnt/Terracotta)
 
 界面使用随应用分发的 Google Sans，JVM 参数使用 Google Sans Code。[Google Sans 许可](ui/assets/fonts/google-sans/OFL.txt) - [Google Sans Code 许可](ui/assets/fonts/google-sans-code/OFL.txt)
 

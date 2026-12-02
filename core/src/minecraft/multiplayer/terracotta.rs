@@ -1,7 +1,18 @@
 use std::net::IpAddr;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Deserialize;
+use url::Url;
+
+#[cfg_attr(
+    target_os = "android",
+    expect(
+        dead_code,
+        reason = "The Android room service compiles this same module and owns host peer discovery."
+    )
+)]
+mod invite;
+pub use invite::RoomInvite;
 
 use super::ServerAddress;
 
@@ -24,6 +35,8 @@ pub enum RoomState {
     },
     HostOk {
         room: String,
+        #[serde(default)]
+        invitation: Option<String>,
         profiles: Vec<Member>,
     },
     GuestConnecting,
@@ -45,42 +58,14 @@ pub struct Member {
 
 pub enum Mode {
     Host,
-    Guest(String),
+    Guest(RoomInvite),
 }
 
 impl Mode {
-    pub fn join(code: &str) -> Result<Self> {
-        let code = code.trim().to_ascii_uppercase();
-        let groups = code.strip_prefix("U/").context("请输入有效的陶瓦房间码")?;
-        let mut groups = groups.split('-');
-        let mut digits = [0u8; 16];
-        const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-        for chunk in digits.chunks_exact_mut(4) {
-            let group = groups
-                .next()
-                .filter(|s| s.len() == 4)
-                .context("请输入有效的陶瓦房间码")?;
-            for (digit, c) in chunk.iter_mut().zip(group.bytes()) {
-                let c = match c {
-                    b'I' => b'1',
-                    b'O' => b'0',
-                    _ => c,
-                };
-                *digit = ALPHABET
-                    .iter()
-                    .position(|&symbol| symbol == c)
-                    .context("请输入有效的陶瓦房间码")? as u8;
-            }
-        }
-        // Terracotta encodes the least significant base-34 digit first.
-        let checksum = digits.iter().rev().fold(0u16, |remainder, &digit| {
-            (remainder * 34 + u16::from(digit)) % 7
-        });
-        ensure!(
-            groups.next().is_none() && checksum == 0,
-            "请输入有效的陶瓦房间码"
-        );
-        Ok(Self::Guest(code))
+    pub fn join(input: &str) -> Result<Self> {
+        RoomInvite::parse(input)
+            .map(Self::Guest)
+            .map_err(anyhow::Error::msg)
     }
 }
 
@@ -91,5 +76,43 @@ impl RoomState {
             ensure!(address.is_loopback(), "陶瓦返回了无效的本地转发地址");
         }
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invite::connected_nodes;
+    use serde_json::json;
+
+    #[test]
+    fn invitations_use_the_connected_public_transport() {
+        let pair = |public, client, closed, kind, remote| {
+            json!({
+                "route":{"feature_flag":{"is_public_server":public}},
+                "peer":{"conns":[{"is_client":client,"is_closed":closed,"tunnel":{
+                    "tunnel_type":kind,"remote_addr":{"url":remote}}}]}
+            })
+        };
+        let directory = "https://directory.example.org/node2";
+        let live = pair(
+            true,
+            true,
+            false,
+            "BodyUrls-wss://relay.example.org/",
+            directory,
+        );
+        let peers = json!([
+            live,
+            live,
+            pair(true, true, false, "tcp", "tcp://1.2.3.4:11010"),
+            pair(true, false, false, "tcp", "tcp://1.2.3.5:11010"),
+            pair(false, true, false, "tcp", "tcp://1.2.3.6:11010"),
+            pair(true, true, true, "tcp", "tcp://1.2.3.7:11010"),
+            pair(true, true, false, "Unknown", directory)
+        ]);
+        assert_eq!(
+            connected_nodes(&peers),
+            ["tcp://1.2.3.4:11010", "wss://relay.example.org/"]
+        );
     }
 }

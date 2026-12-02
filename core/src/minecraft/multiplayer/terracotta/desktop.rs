@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -19,7 +19,10 @@ use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use super::{Mode, RoomState};
+use super::{
+    Mode, RoomInvite, RoomState,
+    invite::{HOST_BOOTSTRAP, PublicNodes, connected_nodes},
+};
 
 const RELEASE: &str = "https://github.com/burningtnt/Terracotta/releases/download/v0.4.2";
 const VERSION: &str = "0.4.2";
@@ -71,6 +74,8 @@ pub struct Room {
     directory: TempDir,
     agent: ureq::Agent,
     base: Option<Url>,
+    peer_cli: Option<(PathBuf, u16)>,
+    public_nodes: PublicNodes,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +160,8 @@ impl Room {
             directory,
             agent,
             base: None,
+            peer_cli: None,
+            public_nodes: PublicNodes::default(),
         };
         session.handshake()?;
         let base = session.base.as_ref().context("陶瓦控制接口未就绪")?;
@@ -164,8 +171,19 @@ impl Room {
         };
         let mut url = base.join(route)?;
         url.query_pairs_mut().append_pair("player", player);
-        if let Mode::Guest(code) = mode {
-            url.query_pairs_mut().append_pair("room", &code);
+        {
+            let mut query = url.query_pairs_mut();
+            match mode {
+                Mode::Host => {
+                    query.append_pair("public_nodes", HOST_BOOTSTRAP);
+                }
+                Mode::Guest(invite) => {
+                    query.append_pair("room", &invite.room);
+                    for node in invite.nodes {
+                        query.append_pair("public_nodes", &node);
+                    }
+                }
+            }
         }
         session
             .agent
@@ -216,7 +234,23 @@ impl Room {
     pub fn state(&mut self) -> Result<RoomState> {
         ensure!(self.child.try_wait()?.is_none(), "陶瓦联机进程已退出");
         let base = self.base.as_ref().context("陶瓦控制接口未就绪")?;
-        let state: RoomState = self.json(&base.join("state/")?)?;
+        let mut state: RoomState = self.json(&base.join("state/")?)?;
+        if let RoomState::HostOk {
+            room, invitation, ..
+        } = &mut state
+        {
+            let root = self.directory.path();
+            let cli = &mut self.peer_cli;
+            let nodes = self.public_nodes.read(|| {
+                if cli.is_none() {
+                    *cli = find_peer_cli(root);
+                }
+                cli.as_ref()
+                    .and_then(|(path, port)| read_public_peers(path, *port).ok())
+                    .unwrap_or_default()
+            });
+            *invitation = RoomInvite::share(room, nodes);
+        }
         state.validate()
     }
 
@@ -250,6 +284,69 @@ impl Drop for Room {
             let _ = self.child.wait();
         }
     }
+}
+
+// Terracotta 0.4.2 exposes room state over HTTP and live connections through
+// its bundled EasyTier CLI. Locate both within this room's private directory.
+fn find_peer_cli(root: &Path) -> Option<(PathBuf, u16)> {
+    for entry in fs::read_dir(root.join("terracotta")).ok()?.flatten() {
+        let path = entry.path();
+        let cli = path
+            .join("embedded-easytier")
+            .join(format!("easytier-cli{}", std::env::consts::EXE_SUFFIX));
+        if !cli.is_file() {
+            continue;
+        }
+        let Ok(log) = File::open(path.join("application.log")) else {
+            continue;
+        };
+        let mut prefix = Vec::new();
+        if log.take(128 * 1024).read_to_end(&mut prefix).is_err() {
+            continue;
+        }
+        if let Some(port) = String::from_utf8_lossy(&prefix)
+            .lines()
+            .filter(|line| line.starts_with("[Easytier]: Starting easytier:"))
+            .filter_map(|line| line.rsplit_once(", rpc=")?.1.parse::<u16>().ok())
+            .next_back()
+        {
+            return Some((cli, port));
+        }
+    }
+    None
+}
+
+fn read_public_peers(cli: &Path, port: u16) -> Result<Vec<String>> {
+    use std::io::{Seek, SeekFrom};
+    let mut output = tempfile::tempfile()?;
+    let mut command = Command::new(cli);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let mut child = command
+        .args(["-p", &format!("127.0.0.1:{port}"), "-v", "peer"])
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            ensure!(status.success(), "EasyTier peer query failed");
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("EasyTier peer query timed out");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    ensure!(
+        output.metadata()?.len() <= 4 * 1024 * 1024,
+        "EasyTier peer response too large"
+    );
+    output.seek(SeekFrom::Start(0))?;
+    Ok(connected_nodes(&serde_json::from_reader(output)?))
 }
 
 fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
