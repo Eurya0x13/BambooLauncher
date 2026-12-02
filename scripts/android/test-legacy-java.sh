@@ -7,25 +7,33 @@ mkdir -p "$cache/libraries"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 
-python3 - "$cache" <<'PY'
+python3 - "$cache" "$stage" <<'PY'
 from hashlib import sha1
 import json
 from pathlib import Path
+import subprocess
 import sys
-import urllib.request
 
-cache = Path(sys.argv[1])
-with urllib.request.urlopen("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", timeout=30) as source:
-    manifest = json.load(source)
+cache, stage = map(Path, sys.argv[1:])
+
+
+def download(url, timeout):
+    output = stage / "download"
+    subprocess.run([
+        "curl", "-fsSL", "--retry", "3", "--retry-all-errors", "--connect-timeout", "15",
+        "--max-time", str(timeout), url, "-o", output,
+    ], check=True)
+    return output.read_bytes()
+
+
+manifest = json.loads(download("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", 30))
 version = next(item for item in manifest["versions"] if item["id"] == "1.12.2")
-with urllib.request.urlopen(version["url"], timeout=30) as source:
-    metadata = source.read()
+metadata = download(version["url"], 30)
 assert sha1(metadata).hexdigest() == version["sha1"]
 metadata = json.loads(metadata)
 artifacts = [(metadata["downloads"]["client"], cache / "1.12.2.jar")]
 older = next(item for item in manifest["versions"] if item["id"] == "1.8.9")
-with urllib.request.urlopen(older["url"], timeout=30) as source:
-    older_metadata = source.read()
+older_metadata = download(older["url"], 30)
 assert sha1(older_metadata).hexdigest() == older["sha1"]
 artifacts.append((json.loads(older_metadata)["downloads"]["client"], cache / "1.8.9.jar"))
 for library in metadata["libraries"]:
@@ -34,8 +42,7 @@ for library in metadata["libraries"]:
         artifacts.append((artifact, cache / "libraries" / Path(artifact["path"]).name))
 for artifact, path in artifacts:
     if not path.is_file() or sha1(path.read_bytes()).hexdigest() != artifact["sha1"]:
-        with urllib.request.urlopen(artifact["url"], timeout=120) as source:
-            data = source.read()
+        data = download(artifact["url"], 120)
         assert sha1(data).hexdigest() == artifact["sha1"]
         path.write_bytes(data)
 PY
@@ -79,7 +86,10 @@ cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -shared -fPIC \
     -lEGL -lGL -lm -o "$stage/liblwjgl.so"
 utility="$cache/libraries/lwjgl_util-2.9.4-nightly-20150209.jar"
 javac --release 17 -cp "$classpath" -d "$stage/classes" test/android/java/LegacyLwjglBindingTest.java
-EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 java -ea -Xverify:all \
+# Match the launcher: publish StartupSignals to the bootstrap loader before premain.
+javac --release 8 -d "$stage/startup" android/java/dev/bamboo/startup/StartupSignals.java
+jar --create --file "$stage/startup.jar" -C "$stage/startup" .
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 java -ea -Xverify:all "-Xbootclasspath/a:$stage/startup.jar" \
     "-javaagent:$stage/agent.jar=$cache/1.12.2.jar" \
     -Dbamboo.android.legacyMobileGL=true \
     -Dbamboo.android.clientSha1=0f275bc1547d01fa5f56ba34bdc87d981ee12daf \

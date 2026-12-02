@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+from http.client import IncompleteRead
 import os
 from pathlib import Path
 import subprocess
@@ -13,6 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT = Path(__file__).resolve().parents[2]
 JAVA = ROOT / "core/java"
 MAVEN = "https://repo.maven.apache.org/maven2"
+MINECRAFT_LIBRARIES = "https://libraries.minecraft.net"
 
 DEPENDENCIES = {
     "asm": (MAVEN, "org/ow2/asm/asm/9.11.1", "asm-9.11.1.jar",
@@ -25,18 +27,18 @@ DEPENDENCIES = {
                "9ed7b7f4197153ad97d71b4b9cd9148989e8f0c600934b035ce45f3ef003efc0"),
     "quilt": ("https://maven.quiltmc.org/repository/release", "org/quiltmc/quilt-loader/0.30.2", "quilt-loader-0.30.2.jar",
               "273033b1e92793e87f4800b02c6f3d8a89e14cbb71a8087a1f008837f24ab945"),
-    "lwjgl": (MAVEN, "org/lwjgl/lwjgl/3.3.3", "lwjgl-3.3.3.jar",
+    "lwjgl": (MINECRAFT_LIBRARIES, "org/lwjgl/lwjgl/3.3.3", "lwjgl-3.3.3.jar",
               "dc9c7b2d48e8396d68895f8902ffa01e46253de44dfe927533ff09457ebfeec4"),
-    "lwjgl-natives-linux": ("https://libraries.minecraft.net", "org/lwjgl/lwjgl/3.3.3",
+    "lwjgl-natives-linux": (MINECRAFT_LIBRARIES, "org/lwjgl/lwjgl/3.3.3",
                             "lwjgl-3.3.3-natives-linux.jar",
                             "e663738c519a06f6d659882fa8e4e09af7f10e921929ee5cc54a7587f62ed4c9"),
-    "opengl": (MAVEN, "org/lwjgl/lwjgl-opengl/3.3.3", "lwjgl-opengl-3.3.3.jar",
+    "opengl": (MINECRAFT_LIBRARIES, "org/lwjgl/lwjgl-opengl/3.3.3", "lwjgl-opengl-3.3.3.jar",
                "5062da750e5f7ec89e27e8b67b7d40fa8c4b16890159e35f828116ce6c8eca1e"),
-    "vulkan": (MAVEN, "org/lwjgl/lwjgl-vulkan/3.3.3", "lwjgl-vulkan-3.3.3.jar",
+    "vulkan": (MINECRAFT_LIBRARIES, "org/lwjgl/lwjgl-vulkan/3.3.3", "lwjgl-vulkan-3.3.3.jar",
                "d7715b77abb79c02c2b1928c0b3686762deccfbfd36a4c676c170c1eb138de78"),
-    "stb": ("https://libraries.minecraft.net", "org/lwjgl/lwjgl-stb/3.3.3", "lwjgl-stb-3.3.3.jar",
+    "stb": (MINECRAFT_LIBRARIES, "org/lwjgl/lwjgl-stb/3.3.3", "lwjgl-stb-3.3.3.jar",
             "0cff7aa46ea9d70fcc20857015293ea80fbf21adcac34600c84da9b81a44ca93"),
-    "launchwrapper": ("https://libraries.minecraft.net", "net/minecraft/launchwrapper/1.12", "launchwrapper-1.12.jar",
+    "launchwrapper": (MINECRAFT_LIBRARIES, "net/minecraft/launchwrapper/1.12", "launchwrapper-1.12.jar",
                       "57f402b626d16cc2705bf2a37add7adbb074f0ca3b3102fa6e23aa303dae682f"),
 }
 
@@ -52,7 +54,7 @@ def dependency(cache, key):
             with urllib.request.urlopen(url, timeout=30) as response:
                 payload = response.read()
             break
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (urllib.error.URLError, TimeoutError, IncompleteRead) as error:
             if attempt == 2 or (isinstance(error, urllib.error.HTTPError)
                                 and error.code not in (408, 429, 500, 502, 503, 504)):
                 raise RuntimeError(f"Failed to download {name} from {url}: {error}") from error
