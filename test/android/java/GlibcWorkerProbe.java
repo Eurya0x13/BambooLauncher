@@ -1,5 +1,9 @@
 package dev.bamboo.game;
 
+import java.io.FileNotFoundException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import net.jpountz.lz4.LZ4Factory;
@@ -8,7 +12,19 @@ public final class GlibcWorkerProbe {
     private GlibcWorkerProbe() {}
 
     public static void main(String[] args) throws Exception {
-        GlibcWorker.start(args[0], args[1], args[2], Paths.get(args[3]));
+        if (args.length == 0) {
+            System.setProperty("bamboo.android.privateDir", System.getProperty("java.io.tmpdir"));
+            GlibcWorker.startGame();
+        } else {
+            Path images = Paths.get(args[3], "images.tsv");
+            try (InputStream input = GlibcWorkerProbe.class.getResourceAsStream("/guest-images.tsv")) {
+                if (input == null) {
+                    throw new FileNotFoundException("Missing LZ4 probe image catalog");
+                }
+                Files.copy(input, images);
+            }
+            GlibcWorker.start(args[0], args[1], args[2], images);
+        }
         byte[] input = new byte[65536];
         for (int index = 0; index < input.length; index++) {
             input[index] = (byte)(index % 211);

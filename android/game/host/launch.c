@@ -25,6 +25,14 @@
 #define REQUEST_LIMIT (1024 * 1024)
 #define ARRAY_LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
+static bool prepare_game(JNIEnv *env) {
+    jclass type = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorker");
+    jmethodID start = type ? (*env)->GetStaticMethodID(env, type, "startGame", "()V") : NULL;
+    if (!start) return false;
+    (*env)->CallStaticVoidMethod(env, type, start);
+    return !(*env)->ExceptionCheck(env) && bamboo_startup_register(env);
+}
+
 #if BAMBOO_ANDROID_VULKAN_QA
 static bool wants_vulkan(const char *const *arguments, size_t count) {
     for (size_t i = 0; i < count; ++i) {
@@ -43,7 +51,7 @@ static bool register_vulkan_qa(JNIEnv *env) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "The Vulkan window lifecycle patch did not install");
         return false;
     }
-    return bamboo_startup_register(env);
+    return prepare_game(env);
 }
 #endif
 
@@ -166,7 +174,7 @@ int bamboo_launch(ANativeActivity *activity) {
     const BambooLwjglProfile *lwjgl = bamboo_lwjgl_profile(fields[LWJGL]);
     const bool legacy = lwjgl && lwjgl->legacy;
     bool vulkan_qa = false;
-    bool (*before_main)(JNIEnv *) = bamboo_startup_register;
+    bool (*before_main)(JNIEnv *) = prepare_game;
 #if BAMBOO_ANDROID_VULKAN_QA
     vulkan_qa = lwjgl && lwjgl->sdl &&
         wants_vulkan(fields + FIRST_ARG + java_count, count - FIRST_ARG - java_count);

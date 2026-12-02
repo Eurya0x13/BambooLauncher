@@ -49,7 +49,7 @@ jobs:
           set -o pipefail
           if ! {
             sudo apt-get update &&
-            sudo apt-get install -y clang mold cmake ninja-build ripgrep &&
+            sudo apt-get install -y clang mold cmake ninja-build ripgrep bison gawk texinfo gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross &&
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;30.0.16138531"
           } 2>&1 | tee "$RUNNER_TEMP/android-dependencies.log"; then
             tail -n 6 "$RUNNER_TEMP/android-dependencies.log" | while IFS= read -r line; do echo "::error::$line"; done
@@ -70,6 +70,7 @@ jobs:
           apk=target/android-validation/apk/BambooLauncher-android-arm64-validation.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          unzip -tq "$apk" assets/game/glibc-worker-native.jar lib/arm64-v8a/libbamboo_glibc.so lib/arm64-v8a/libbamboo_guest_worker.so
       - uses: actions/upload-artifact@v7
         with:
           name: bamboo-android-arm64-validation

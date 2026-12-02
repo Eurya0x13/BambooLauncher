@@ -8,7 +8,7 @@ Bamboo 的 C/C++ 宿主适配位于 [android/game/](../game/)。
 | `android-openjdk/` | 随包 JRE 归档的 SHA-256 清单 |
 | `asm/`、`oshi/`、`filament/` | Java Agent、硬件适配和渲染探针所需的许可 |
 | `glfw/`、`gpui-mobile/` | Android 宿主适配补丁 |
-| `glibc-worker/` | 验证宿主使用的 LZ4 许可 |
+| `glibc-worker/` | 独立 JNI 回归使用的 LZ4 许可。随包 GNU 运行时的许可来自锁定的 SDK |
 | `lwjgl/` | ARM64 随包库及许可 |
 | `openal/` | OpenAL Soft 1.24.3 的按需录音授权与 Oboe 1.11.2 播放适配 |
 | `lwjgl2/` | 兼容 Java 源、生成器补丁与运行时许可 |

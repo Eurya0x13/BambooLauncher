@@ -47,6 +47,7 @@
 "正在检查内置 Java…" = "Checking bundled Java runtimes…"
 "正在解包 Java…" = "Extracting Java…"
 "正在清理 Java 解包文件…" = "Removing extracted Java files…"
+"APK 缺少 glibc JNI 运行时。" = "The APK is missing the glibc JNI runtime."
 "APK 缺少 Android 硬件兼容组件。" = "The APK is missing the Android hardware compatibility component."
 "JVM 参数缺少 classpath 值。" = "A JVM classpath argument is missing its value."
 "无法打开 Android 游戏窗口。" = "Could not open the Android game window."

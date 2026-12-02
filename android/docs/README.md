@@ -27,6 +27,8 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 cargo build-platform android PATH_TO_VALIDATION
 ```
 
+普通 APK 会从锁定的 glibc-worker 源码构建 GNU JNI 运行时。Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链及 glibc 开发头文件、bison、gawk 和 texinfo。已有匹配提交的本地检出可通过 `BAMBOO_GLIBC_WORKER_SOURCE` 复用。
+
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
 界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。
 
@@ -43,7 +45,7 @@ BAMBOO_VULKAN_PROBE_DRIVER_DIR="$PWD/target/android-panvk/package" \
 
 ## 回归
 
-主机需要 JDK 17、C/C++ 编译器、EGL 开发头文件及 Mesa EGL。
+窗口、游戏音频和 glibc JNI 探针的构建步骤与通过条件见[游戏宿主验证](game-host-tests.md)。帧同步的主机测试需要 JDK 17、C/C++ 编译器、EGL 开发头文件及 Mesa EGL。
 
 ```sh
 bash scripts/android/check-pacing.sh
@@ -55,6 +57,7 @@ bash scripts/android/check-pacing.sh
 ## 技术参考
 
 - [游戏宿主](game-host.md)描述进程、JRE、原生库、Surface 和触控。
+- [glibc 模组兼容](game-host.md#glibc-模组兼容)说明 Linux ARM64 JNI 库如何装载及其依赖要求。
 - [游戏启动进度](startup-progress.md)描述阶段信号、启动动画和游戏画面交接。
 - [帧同步](frame-pacing.md)描述当帧交接、呈现回退和采集方法。
 - [LWJGL 2 Zig 兼容层](lwjgl2-compat.md)记录原版 1.12.2 的支持范围和分阶段验收。

@@ -41,4 +41,5 @@ CurseForge 正式 API Key 仍在申请中。正式接口及联调待取得 Key �
 ## Android
 
 - [ ] 待触控自定义方案确定后，补齐跳跃、背包、挖掘与放置等基本操作。
+- [x] 普通 Android 游戏实例接入 glibc JNI，验证原始 ARM64 模组与 bionic 原生库在同一游戏会话中运行。 [宿主接入状态](../android/docs/game-host.md#glibc-模组兼容)
 - [ ] 接通满足 Minecraft 要求的原生 Vulkan 启动路径，并按设备能力处理回退。

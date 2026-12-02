@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source_dir=$(cd -- "${1:?pass the glibc-worker checkout}" && pwd)
+source_dir=$1
+probe=${5:-0}
 cache=$(cd -- "${2:?pass the game assets cache}" && pwd)
 mkdir -p "${3:?pass the APK staging directory}"
 stage=$(cd -- "$3" && pwd)
@@ -12,6 +13,21 @@ integration="$root/android/game/glibc-worker"
 java="$root/android/java/dev/bamboo/game"
 revision=$(python3 -c 'from pathlib import Path; import sys, tomllib; print(tomllib.loads(Path(sys.argv[1]).read_text())["sdk_revision"])' \
     "$integration/jvm-profile.toml")
+exec {cache_lock}>"$cache/glibc-worker.lock"
+flock "$cache_lock"
+if [[ -z "$source_dir" ]]; then
+    source_dir="$cache/glibc-worker-$revision"
+    if [[ ! -d "$source_dir" ]]; then
+        checkout=$(mktemp -d "$cache/.glibc-worker-src.XXXXXX")
+        trap 'rm -rf -- "$checkout"' EXIT
+        git -C "$checkout" init -q
+        git -C "$checkout" fetch -q --depth 1 https://github.com/Eurya0x13/glibc-worker.git "$revision"
+        git -C "$checkout" checkout -q --detach FETCH_HEAD
+        mv "$checkout" "$source_dir"
+        trap - EXIT
+    fi
+fi
+source_dir=$(cd -- "$source_dir" && pwd)
 if [[ $(git -C "$source_dir" rev-parse HEAD) != "$revision" ]] ||
    ! git -C "$source_dir" diff --quiet HEAD; then
     printf 'glibc-worker checkout must match the pinned SDK revision %s\n' "$revision" >&2
@@ -43,13 +59,55 @@ native="$stage/lib/arm64-v8a"
 classes="$stage/glibc-worker-native-classes"
 resources="$classes/bamboo-glibc"
 mkdir -p "$native" "$resources" "$stage/glibc-licenses"
-for library in guest_loader guest_service guest_libc guest_math guest_pthread guest_dl guest_rt guest_unwind; do
+for library in guest_loader guest_libc guest_math guest_pthread guest_dl guest_rt guest_unwind; do
     install -m 644 "$sdk/lib$library.so" "$native/lib$library.so"
 done
 install -m 644 "$sdk/glibc-libs.tsv" "$resources/glibc-libs.tsv"
 install -m 644 "$sdk/licenses/"* "$stage/glibc-licenses/"
 install -m 644 "$source_dir/LICENSE" "$stage/glibc-licenses/glibc-worker-LICENSE"
 
+install -m 644 "$integration/jvm-profile.toml" "$resources/jvm-profile.toml"
+printf '%s\n' "$revision" > "$resources/source-commit.txt"
+javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar" -d "$classes" "$java/GlibcWorker.java"
+unzip -oq "$sdk/glibc-bridge-helpers.jar" 'dev/glibc/worker/*' -d "$classes"
+jar --create --file "$stage/glibc-worker-native.jar" -C "$classes" .
+
+# The ordinary game hosts ART and HotSpot together. Compile the SDK's plain GNU
+# service_main with the same JNI tables and transport layout as the Host.
+guest_ffi="$source_dir/core/build/ffi-linux/arm64-v8a"
+host_cc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+if [[ ! -f "$guest_ffi/lib/libffi.a" ]]; then
+    GW_ABI=arm64-v8a ANDROID_NDK_HOME="$ndk" bash "$source_dir/core/scripts/build-ffi.sh" "$host_cc"
+fi
+jni="$source_dir/android-jni"
+# Share only the JNI definitions. Giving GNU GCC the whole NDK include
+# directory would also select bionic's stdio and pthread headers.
+jni_headers="$host_build/jni"
+mkdir -p "$jni_headers"
+install -m 644 "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/jni.h" "$jni_headers/"
+python3 "$jni/scripts/gen-jni.py" --jni-header "$jni_headers/jni.h" --output "$host_build/generated"
+mapfile -t abi_flags < "$sdk/generated/abi-flags.txt"
+aarch64-linux-gnu-gcc -O2 -fPIE -pie "${abi_flags[@]}" \
+    -I "$jni/include" -I "$jni/src/common" -I "$jni/src/guest" \
+    -I "$source_dir/core/include" -I "$source_dir/bionic-dlopen/include" \
+    -I "$jni_headers" -I "$host_build" -I "$guest_ffi/include" \
+    "$jni/src/guest/service_main.c" "$jni/src/guest/full_guest.c" \
+    "$jni/src/guest/rpc.c" "$jni/src/guest/guest_loader.c" "$guest_ffi/lib/libffi.a" \
+    -ldl -pthread -o "$native/libbamboo_guest_worker.so"
+
+cmake -S "$integration" -B "$host_build" \
+    -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
+    -DGW_BOOTSTRAP_INCLUDE="$sdk/include/internal" -DBAMBOO_GLIBC_PROBE="$probe" \
+    -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH "-DCMAKE_PREFIX_PATH=${prefixes%;}"
+cmake --build "$host_build"
+install -m 755 "$host_build/libbamboo_glibc.so" "$native/"
+if [[ "$probe" != 1 ]]; then exit 0; fi
+install -m 755 "$host_build/libbamboo_glibc_host.so" "$native/"
+install -m 644 "$sdk/libguest_service.so" "$native/"
+# The standalone JVM probe loads the published JAR using its own class path.
+probe_classes="$stage/glibc-worker-probe-classes"
+mkdir -p "$probe_classes"
 lz4="$cache/lz4-java-1.8.0.jar"
 lz4_sha=d74a3334fb35195009b338a951f918203d6bbca3d1d359033dc33edd1cadc9ef
 if ! printf '%s  %s\n' "$lz4_sha" "$lz4" | sha256sum --check --status 2>/dev/null; then
@@ -63,21 +121,9 @@ unzip -p "$lz4" net/jpountz/util/linux/aarch64/liblz4-java.so > "$native/$image"
 image_hash=25f2e16f54b0232d281fc882ba88c3fb6a4d4ae80c9df35d3c3e19457be8b7cc
 printf '%s  %s\n' "$image_hash" "$native/$image" | sha256sum --check --status
 printf '%s\t%s\t%s\n' "$image_hash" "$(stat -c %s "$native/$image")" "$image" \
-    > "$resources/guest-images.tsv"
+    > "$probe_classes/guest-images.tsv"
 install -m 644 "$root/android/third_party/glibc-worker/lz4-LICENSE.txt" "$stage/glibc-licenses/lz4-LICENSE.txt"
-install -m 644 "$integration/jvm-profile.toml" "$resources/jvm-profile.toml"
-printf '%s\n' "$revision" > "$resources/source-commit.txt"
-
-cmake -S "$integration" -B "$host_build" \
-    -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH "-DCMAKE_PREFIX_PATH=${prefixes%;}"
-cmake --build "$host_build"
-install -m 755 "$host_build/libbamboo_glibc_host.so" "$native/"
-
-javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar:$lz4" -d "$classes" \
-    "$java/GlibcWorker.java" "$java/GlibcWorkerProbe.java"
-unzip -oq "$sdk/glibc-bridge-helpers.jar" 'dev/glibc/worker/*' -d "$classes"
-unzip -oq "$lz4" 'net/jpountz/lz4/*.class' 'net/jpountz/util/*.class' \
-    'net/jpountz/xxhash/*.class' net/jpountz/util/linux/aarch64/liblz4-java.so -d "$classes"
-jar --create --file "$stage/glibc-worker-native.jar" -C "$classes" .
+javac --release 8 -cp "$stage/glibc-worker-native.jar:$lz4" -d "$probe_classes" \
+    "$root/test/android/java/GlibcWorkerProbe.java"
+printf 'Class-Path: glibc-worker-native.jar lz4-java-1.8.0.jar\n' > "$stage/probe-manifest"
+jar --create --file "$stage/glibc-worker-probe.jar" --manifest "$stage/probe-manifest" -C "$probe_classes" .
