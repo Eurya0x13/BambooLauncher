@@ -398,7 +398,7 @@ impl AppShell {
             .as_deref()
             .is_some_and(store::pack_update_pending)
         {
-            self.notify_message(tr!("请重启启动器以恢复尚未完成的整合包更新。"), cx);
+            self.notify_warning(tr!("请重启启动器以恢复尚未完成的整合包更新。"), cx);
             return;
         }
         let Some(content) = instance.content_directory().map(Path::to_owned) else {
@@ -410,7 +410,7 @@ impl AppShell {
             .filter(|account| account.kind == AccountKind::Offline)
         else {
             self.navigate(Route::Accounts, window, cx);
-            self.notify_message(tr!("请先选用离线账户，再启动游戏。"), cx);
+            self.notify_warning(tr!("请先选用离线账户，再启动游戏。"), cx);
             return;
         };
         let origin = match self.route {
@@ -490,7 +490,7 @@ impl AppShell {
         cx.spawn_in(window, async move |view, cx| {
             if let Some(error) = capture.persist(report, cx.background_executor()).await {
                 let _ = view.update_in(cx, |view, _, cx| {
-                    view.notify_message(error, cx);
+                    view.notify_error(error, cx);
                 });
             }
             let Some(events) = events else {
@@ -558,7 +558,7 @@ impl AppShell {
                 let Ok(report) = view.update_in(cx, |view, window, cx| {
                     view.apply_launch_event(id, event, window, cx);
                     if let Some(error) = log_error {
-                        view.notify_message(error, cx);
+                        view.notify_error(error, cx);
                     }
                     cx.notify();
                     checkpoint
@@ -572,7 +572,7 @@ impl AppShell {
                     let error = capture.persist(report, cx.background_executor()).await;
                     let _ = view.update_in(cx, |view, _, cx| {
                         if let Some(error) = error {
-                            view.notify_message(error, cx);
+                            view.notify_error(error, cx);
                         }
                         view.refresh_logs_if_visible(id, cx);
                     });
@@ -694,7 +694,7 @@ impl AppShell {
             Event::Warning(message) => {
                 session.warnings.push(message.clone());
                 if self.route != Route::Launch(id) {
-                    self.notify_message(message, cx);
+                    self.notify_warning(message, cx);
                 }
             }
             Event::Cancelled => {
@@ -707,15 +707,12 @@ impl AppShell {
                 if let Err(error) = result {
                     session.fail(format!("{error:#}"));
                     if self.route != Route::Launch(id) {
-                        self.notify_message(
-                            tr_format!("启动游戏失败 - {}", error.root_cause()),
-                            cx,
-                        );
+                        self.notify_error(tr_format!("启动游戏失败 - {}", error.root_cause()), cx);
                     }
                 } else {
                     session.state = LaunchState::Exited;
                     if cfg!(target_os = "android") && started && self.route != Route::Launch(id) {
-                        self.notify_message(tr!("Minecraft 已正常退出"), cx);
+                        self.notify_success(tr!("Minecraft 已正常退出"), cx);
                     }
                 }
                 if started {
@@ -936,7 +933,7 @@ impl AppShell {
         self.workspace_panel(cx)
             .id(("launch-error", id))
             .role(Role::Alert)
-            .child(TEXT_H3.apply(div().child(tr!("游戏启动失败"))))
+            .child(TEXT_H3.apply(status(tr!("游戏启动失败"), StatusTone::Danger, cx)))
             .child(div().child(error.to_owned()))
             .child(
                 row()
@@ -956,7 +953,7 @@ impl AppShell {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     path.display().to_string(),
                                 ));
-                                view.notify_message(tr!("已复制启动日志路径"), cx);
+                                view.notify_success(tr!("已复制启动日志路径"), cx);
                             }))
                     })),
             )
@@ -1311,12 +1308,6 @@ fn launch_step_body(
     cx: &gpui_kit::App,
 ) -> Div {
     let colors = palette(cx);
-    let glyph = match tone {
-        StatusTone::Success => Some((IconName::Check, colors.success)),
-        StatusTone::Danger => Some((IconName::CircleAlert, colors.danger)),
-        StatusTone::Warning => Some((IconName::CircleAlert, colors.warning)),
-        _ => None,
-    };
     row()
         .w_full()
         .gap(SPACE_S2)
@@ -1330,8 +1321,11 @@ fn launch_step_body(
                 .children(
                     matches!(tone, StatusTone::Active).then(|| loading_spinner(ICON_SMALL, cx)),
                 )
-                .children(glyph.map(|(name, color)| {
-                    state_feedback(completed_at, div().text_color(color).child(icon(name)))
+                .children(tone.marker().map(|name| {
+                    state_feedback(
+                        completed_at,
+                        div().text_color(tone.color(colors)).child(icon(name)),
+                    )
                 })),
         )
         .child(
@@ -1346,7 +1340,7 @@ fn launch_step_body(
             row()
                 .gap(SPACE_S1)
                 .flex_shrink_0()
-                .child(TEXT_CAPTION.apply(status(label, tone, cx)))
+                .child(TEXT_CAPTION.apply(crate::design_system::status_text(label, tone, cx)))
                 .children(expanded.map(|expanded| {
                     div().text_color(colors.text_muted).child(scaled_icon(
                         if expanded {

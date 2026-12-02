@@ -271,7 +271,7 @@ impl AppShell {
                 self.accounts.editor = None;
                 self.restore_accounts(saved, cx);
                 self.focus_account(uuid, window, cx);
-                self.notify_message(
+                self.notify_success(
                     if selected {
                         tr!("已添加并选用账户")
                     } else {
@@ -283,7 +283,7 @@ impl AppShell {
             Err(error) => {
                 editor.error = Some(tr!("无法保存离线账户。"));
                 focus_text_on_desktop(&editor.name, &editor.focus, window, cx);
-                self.notify_message(
+                self.notify_error(
                     tr_format!("无法保存离线账户 - {error:#}", error = error),
                     cx,
                 );
@@ -303,7 +303,7 @@ impl AppShell {
         match store::update_accounts(|accounts| accounts.select(account.uuid)) {
             Ok((saved, ())) => self.restore_accounts(saved, cx),
             Err(error) => {
-                self.notify_message(tr_format!("无法选用账户 - {error:#}", error = error), cx)
+                self.notify_error(tr_format!("无法选用账户 - {error:#}", error = error), cx)
             }
         }
     }
@@ -362,10 +362,10 @@ impl AppShell {
                 Ok((saved, renamed)) => {
                     view.restore_accounts(saved, cx);
                     view.focus_account(renamed, window, cx);
-                    view.notify_message(tr!("已重命名账户"), cx);
+                    view.notify_success(tr!("已重命名账户"), cx);
                 }
                 Err(error) => {
-                    view.notify_message(tr_format!("无法重命名账户 - {error:#}", error = error), cx)
+                    view.notify_error(tr_format!("无法重命名账户 - {error:#}", error = error), cx)
                 }
             },
         );
@@ -393,10 +393,10 @@ impl AppShell {
                 Ok((saved, ())) => {
                     view.restore_accounts(saved, cx);
                     view.accounts.add_focus.focus(window, cx);
-                    view.notify_message(tr!("已移除账户"), cx);
+                    view.notify_success(tr!("已移除账户"), cx);
                 }
                 Err(error) => {
-                    view.notify_message(tr_format!("无法移除账户 - {error:#}", error = error), cx)
+                    view.notify_error(tr_format!("无法移除账户 - {error:#}", error = error), cx)
                 }
             },
         );

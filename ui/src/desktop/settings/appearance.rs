@@ -419,7 +419,7 @@ impl AppShell {
                 .await;
             let _ = view.update(cx, |view, cx| {
                 if let Err(error) = view.appearance.flush() {
-                    view.notify_message(tr_format!("保存外观失败 - {error:#}", error = error), cx);
+                    view.notify_error(tr_format!("保存外观失败 - {error:#}", error = error), cx);
                 }
             });
         }));
@@ -526,7 +526,7 @@ impl AppShell {
                             state.set_selected_value(&Background::Solid, window, cx)
                         });
                         view.save_appearance(cx);
-                        view.notify_message(
+                        view.notify_error(
                             tr_format!("无法读取壁纸 - {error:#}", error = error),
                             cx,
                         );
@@ -599,7 +599,7 @@ impl AppShell {
                         state.source.update(cx, |source, cx| {
                             source.set_selected_value(&state.saved.background, window, cx)
                         });
-                        view.notify_message(
+                        view.notify_error(
                             tr_format!("无法读取壁纸 - {error:#}", error = error),
                             cx,
                         );

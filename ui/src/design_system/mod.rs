@@ -19,7 +19,7 @@ pub(crate) use button::{
 pub(crate) use controls::progress_fill;
 pub(crate) use controls::{
     StatusTone, checkbox, choice_mark, labeled_checkbox, list_scrollbar, loading_indicator,
-    loading_spinner, progress, scrollable, status, tabs, tag, toggle,
+    loading_spinner, progress, scrollable, status, status_text, tabs, tag, toggle,
 };
 #[cfg(not(target_os = "android"))]
 pub(crate) use custom_theme::resolve_palette;

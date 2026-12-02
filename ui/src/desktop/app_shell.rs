@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Appearance, Button, ButtonVariant, IconName, menu_open_up, palette, scaled_bamboo_mark,
-    scaled_icon, state_feedback, tokens::*,
+    Appearance, Button, ButtonVariant, IconName, StatusTone, menu_open_up, palette,
+    scaled_bamboo_mark, scaled_icon, state_feedback, tokens::*,
 };
 
 use super::{
@@ -45,7 +45,8 @@ enum SidebarCard {
 
 struct Notice {
     message: String,
-    completed_at: Option<Instant>,
+    tone: StatusTone,
+    shown_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,7 +248,7 @@ impl AppShell {
         .flatten()
         .collect();
         if !errors.is_empty() {
-            view.notify_message(errors.join(" - "), cx);
+            view.notify_error(errors.join(" - "), cx);
         }
         view.refresh_wallpaper(window, cx);
         view
@@ -296,6 +297,7 @@ impl AppShell {
             }
             self.icon_picker = None;
             self.page_motion = motion;
+            self.cancel_mod_source_lookup();
             self.route = route;
             self.page_focus.focus(window, cx);
             if route == Route::Settings {
@@ -309,22 +311,31 @@ impl AppShell {
     }
 
     pub(super) fn notify_message(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-        self.show_notice(message.into(), None, cx);
+        self.show_notice(message.into(), StatusTone::Neutral, cx);
     }
 
     pub(super) fn notify_success(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
-        self.show_notice(message.into(), Some(Instant::now()), cx);
+        self.show_notice(message.into(), StatusTone::Success, cx);
     }
 
-    fn show_notice(
+    pub(super) fn notify_warning(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(message.into(), StatusTone::Warning, cx);
+    }
+
+    pub(super) fn notify_error(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(message.into(), StatusTone::Danger, cx);
+    }
+
+    pub(super) fn show_notice(
         &mut self,
         message: String,
-        completed_at: Option<Instant>,
+        tone: StatusTone,
         cx: &mut Context<Self>,
     ) {
         self.notice = Some(Notice {
             message,
-            completed_at,
+            tone,
+            shown_at: Instant::now(),
         });
         self.notice_timer = Some(cx.spawn(async |view, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
@@ -922,7 +933,11 @@ impl Render for AppShell {
                     TEXT_BODY.apply(
                         div()
                             .id("operation-status")
-                            .role(Role::Status)
+                            .role(if matches!(notice.tone, StatusTone::Danger) {
+                                Role::Alert
+                            } else {
+                                Role::Status
+                            })
                             .absolute()
                             .bottom(SPACE_S12 + SPACE_S6 + safe.bottom)
                             .right(DESKTOP_MAIN_PADDING + safe.right)
@@ -934,15 +949,20 @@ impl Render for AppShell {
                             .border_color(colors.accent)
                             .child(
                                 row()
-                                    .children(notice.completed_at.map(|at| {
-                                        state_feedback(
-                                            Some(at),
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_color(colors.success)
-                                                .child(scaled_icon(IconName::Check, 1.)),
-                                        )
-                                    }))
+                                    .gap(SPACE_S2)
+                                    .child(state_feedback(
+                                        matches!(notice.tone, StatusTone::Success)
+                                            .then_some(notice.shown_at),
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .flex_shrink_0()
+                                            .text_color(notice.tone.color(colors))
+                                            .child(scaled_icon(
+                                                notice.tone.marker().unwrap_or(IconName::Info),
+                                                1.,
+                                            )),
+                                    ))
                                     .child(div().min_w_0().child(notice.message.clone())),
                             ),
                     ),

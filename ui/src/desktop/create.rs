@@ -991,7 +991,14 @@ impl AppShell {
         let base = if let Some(error) = &wizard.java_error {
             base.body(
                 row()
-                    .child(TEXT_LABEL.apply(div().flex_1().child(error.clone())))
+                    .child(
+                        crate::design_system::status(
+                            error.clone(),
+                            crate::design_system::StatusTone::Danger,
+                            cx,
+                        )
+                        .flex_1(),
+                    )
                     .child(
                         Button::new("retry-version-profile", tr!("重试"))
                             .tile()

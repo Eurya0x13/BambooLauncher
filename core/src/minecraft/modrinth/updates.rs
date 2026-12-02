@@ -137,6 +137,10 @@ pub struct ModUpdateChecker {
     game: String,
     loader: Loader,
     code: &'static str,
+    client: VersionClient,
+}
+
+struct VersionClient {
     agent: ureq::Agent,
     retry_at: Option<Instant>,
 }
@@ -148,8 +152,7 @@ impl ModUpdateChecker {
             game,
             loader,
             code: loader_code(loader)?,
-            agent: files::agent(),
-            retry_at: None,
+            client: VersionClient::new(),
         })
     }
 
@@ -170,25 +173,16 @@ impl ModUpdateChecker {
         let sha1 = identity.sha1.clone();
         *cached = Some(identity);
 
-        let Some(current) = self.version(&format!("version_file/{sha1}?algorithm=sha1"), None)?
-        else {
+        let Some(current) = self.client.identify(&sha1)? else {
             return Ok(None);
         };
-        checked_id(&current.project_id)?;
-        checked_id(&current.id)?;
-        ensure!(
-            current
-                .files
-                .iter()
-                .any(|file| file.hashes.sha1.eq_ignore_ascii_case(&sha1)),
-            tr!("Modrinth 返回的模组文件哈希不匹配")
-        );
         let body = serde_json::to_vec(&json!({
             "loaders": [self.code],
             "game_versions": [&self.game],
             "version_types": &CHANNELS[..channels(&current)],
         }))?;
         let available = self
+            .client
             .version(
                 &format!("version_file/{sha1}/update?algorithm=sha1"),
                 Some(&body),
@@ -200,6 +194,44 @@ impl ModUpdateChecker {
             available,
             sha1,
         }))
+    }
+}
+
+// Project identification only requires the installed bytes, including for disabled
+// mods and instances whose loader has no supported update channel.
+pub fn identify_mod_file(
+    mods: &Path,
+    filename: &str,
+    cached: Option<&ModFingerprint>,
+) -> Result<Option<Version>> {
+    let path = installed_file(mods, filename)?;
+    let identity = fingerprint(&path, cached, &Control::default())?;
+    VersionClient::new().identify(identity.sha1())
+}
+
+impl VersionClient {
+    fn new() -> Self {
+        Self {
+            agent: files::agent(),
+            retry_at: None,
+        }
+    }
+
+    fn identify(&mut self, sha1: &str) -> Result<Option<Version>> {
+        let Some(current) = self.version(&format!("version_file/{sha1}?algorithm=sha1"), None)?
+        else {
+            return Ok(None);
+        };
+        checked_id(&current.project_id)?;
+        checked_id(&current.id)?;
+        ensure!(
+            current
+                .files
+                .iter()
+                .any(|file| file.hashes.sha1.eq_ignore_ascii_case(sha1)),
+            tr!("Modrinth 返回的模组文件哈希不匹配")
+        );
+        Ok(Some(current))
     }
 
     fn version(&mut self, endpoint: &str, body: Option<&[u8]>) -> Result<Option<Version>> {

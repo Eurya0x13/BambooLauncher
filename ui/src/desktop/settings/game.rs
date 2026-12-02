@@ -1153,7 +1153,7 @@ impl AppShell {
         if let Err(error) =
             jvm_arguments(&value.game.jvm_args).and_then(|_| store::save_global_settings(&value))
         {
-            self.notify_message(
+            self.notify_error(
                 tr_format!("保存游戏设置失败 - {error:#}", error = error),
                 cx,
             );
@@ -1175,7 +1175,7 @@ impl AppShell {
         if let Some(form) = self.wizard.as_ref().and_then(|wizard| wizard.form.as_ref()) {
             form.game.sync_inherited_memory(memory, window, cx);
         }
-        self.notify_message(tr!("已保存全局游戏设置"), cx);
+        self.notify_success(tr!("已保存全局游戏设置"), cx);
     }
 
     pub(super) fn game_settings_page(
@@ -1421,7 +1421,11 @@ fn inset(cx: &App) -> Div {
 }
 
 fn error_label(text: String, cx: &App) -> Div {
-    TEXT_CAPTION.apply(div().text_color(palette(cx).danger).child(text))
+    TEXT_CAPTION.apply(crate::design_system::status(
+        text,
+        crate::design_system::StatusTone::Danger,
+        cx,
+    ))
 }
 
 fn legend(label: &'static str, value: String, fill: Option<gpui_kit::Hsla>, cx: &App) -> Div {

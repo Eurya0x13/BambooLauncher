@@ -202,7 +202,7 @@ impl AppShell {
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => view.notify_message(tr!("无法打开文件选择器"), cx),
+                    _ => view.notify_error(tr!("无法打开文件选择器"), cx),
                 }
                 cx.notify();
             });
@@ -264,7 +264,18 @@ impl AppShell {
                     if job + 1 == jobs_total {
                         page.phase = Phase::Done;
                         if view.route != Route::ExportInstances {
-                            view.notify_message(tr!("整合包导出已结束"), cx);
+                            let written = page
+                                .items
+                                .iter()
+                                .filter(|item| matches!(item.outcome, Some(Ok(_))))
+                                .count();
+                            if written == page.items.len() {
+                                view.notify_success(tr!("已导出整合包"), cx);
+                            } else if written == 0 {
+                                view.notify_error(tr!("整合包导出失败"), cx);
+                            } else {
+                                view.notify_warning(tr!("部分整合包未能导出"), cx);
+                            }
                         }
                     }
                     cx.notify();

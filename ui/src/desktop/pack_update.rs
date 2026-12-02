@@ -67,7 +67,7 @@ impl AppShell {
             return;
         }
         if instance.shared_directory.is_some() {
-            self.notify_message(tr!("共享目录中的整合包需要先复制为隔离实例。"), cx);
+            self.notify_warning(tr!("共享目录中的整合包需要先复制为隔离实例。"), cx);
             return;
         }
         if instance
@@ -75,7 +75,7 @@ impl AppShell {
             .as_deref()
             .is_some_and(store::pack_update_pending)
         {
-            self.notify_message(tr!("请重启启动器以恢复尚未完成的整合包更新。"), cx);
+            self.notify_warning(tr!("请重启启动器以恢复尚未完成的整合包更新。"), cx);
             return;
         }
         let pack = pack.record.clone();

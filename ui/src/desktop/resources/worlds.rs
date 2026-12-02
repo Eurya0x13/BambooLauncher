@@ -73,7 +73,7 @@ impl AppShell {
                 match source {
                     Ok(Some(source)) => view.confirm_world_import(id, source, window, cx),
                     Ok(None) => {}
-                    Err(error) => view.notify_message(error.to_string(), cx),
+                    Err(error) => view.notify_error(error.to_string(), cx),
                 }
             });
         })

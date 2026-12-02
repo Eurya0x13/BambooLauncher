@@ -378,13 +378,13 @@ impl AppShell {
                     return;
                 };
                 if let Err(error) = store::rename_world(&directory, &item.record.folder, &name) {
-                    view.notify_message(format!("{error:#}"), cx);
+                    view.notify_error(format!("{error:#}"), cx);
                     return;
                 }
                 item.record.name = name;
                 view.library.sync_shared_content(id);
                 view.sync_content_worlds(id, window, cx);
-                view.notify_message(tr!("已保存存档显示名称"), cx);
+                view.notify_success(tr!("已保存存档显示名称"), cx);
             },
         );
     }
@@ -448,9 +448,9 @@ impl AppShell {
                         }
                         instance.assets.retain(|item| item.id != item_id);
                         view.library.sync_shared_content(id);
-                        view.notify_message(tr!("已移除内容"), cx);
+                        view.notify_success(tr!("已移除内容"), cx);
                     }
-                    Err(error) => view.notify_message(format!("{error:#}"), cx),
+                    Err(error) => view.notify_error(format!("{error:#}"), cx),
                 }
             },
         );

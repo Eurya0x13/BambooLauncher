@@ -259,19 +259,29 @@ impl AppShell {
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.instance_list.deduplicating = false;
-                let message = match result {
-                    Ok(report) if report.skipped_files > 0 => tr_format!(
-                        "已共享 {} 个模组文件的数据块，{} 个无法共享",
-                        report.shared_files,
-                        report.skipped_files
+                let (tone, message) = match result {
+                    Ok(report) if report.skipped_files > 0 => (
+                        StatusTone::Warning,
+                        tr_format!(
+                            "已共享 {} 个模组文件的数据块，{} 个无法共享",
+                            report.shared_files,
+                            report.skipped_files
+                        ),
                     ),
-                    Ok(report) if report.shared_files > 0 => {
-                        tr_format!("已共享 {} 个模组文件的数据块", report.shared_files)
-                    }
-                    Ok(_) => tr!("所选隔离实例中没有可去重的模组文件").into(),
-                    Err(error) => tr_format!("模组去重未完成：{error:#}", error = error),
+                    Ok(report) if report.shared_files > 0 => (
+                        StatusTone::Success,
+                        tr_format!("已共享 {} 个模组文件的数据块", report.shared_files),
+                    ),
+                    Ok(_) => (
+                        StatusTone::Neutral,
+                        tr!("所选隔离实例中没有可去重的模组文件").into(),
+                    ),
+                    Err(error) => (
+                        StatusTone::Danger,
+                        tr_format!("模组去重未完成：{error:#}", error = error),
+                    ),
                 };
-                view.notify_message(message, cx);
+                view.show_notice(message, tone, cx);
                 cx.notify();
             });
         })
@@ -788,6 +798,7 @@ impl AppShell {
         if self.detail.tab == tab {
             return;
         }
+        self.cancel_mod_source_lookup();
         self.icon_picker = None;
         if matches!(self.route, Route::Detail(_)) {
             self.page_motion = Some(PageMotion::between_tabs(
@@ -1117,13 +1128,13 @@ impl AppShell {
         if !name.is_empty() && form.game.error(&self.game_settings, cx).is_none() {
             if let Err(error) = store::save_settings(instance, &name, &options, &form.icon.selected)
             {
-                self.notify_message(tr_format!("保存实例设置失败：{error:#}", error = error), cx);
+                self.notify_error(tr_format!("保存实例设置失败：{error:#}", error = error), cx);
                 return;
             }
             instance.name = name;
             instance.options = options;
             instance.icon = form.icon.selected.clone();
-            self.notify_message(tr!("已保存实例设置"), cx);
+            self.notify_success(tr!("已保存实例设置"), cx);
         }
     }
 
@@ -1162,7 +1173,7 @@ impl AppShell {
                     return;
                 };
                 if let Err(error) = store::remove(instance) {
-                    view.notify_message(tr_format!("删除实例失败：{error:#}", error = error), cx);
+                    view.notify_error(tr_format!("删除实例失败：{error:#}", error = error), cx);
                     return;
                 }
                 view.forget_failed_download(id);
@@ -1182,7 +1193,7 @@ impl AppShell {
                 if !cfg!(target_os = "android") {
                     view.instance_list.query.focus_handle(cx).focus(window, cx);
                 }
-                view.notify_message(tr!("已删除实例"), cx);
+                view.notify_success(tr!("已删除实例"), cx);
             },
         );
     }

@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, Choice, InputState, SelectFieldState, new_select,
-        select_field_on, text_field_on, tokens::*,
+        Button, ButtonState, ButtonVariant, Choice, InputState, SelectFieldState, StatusTone,
+        new_select, select_field_on, status, text_field_on, tokens::*,
     },
     minecraft::multiplayer::{self, ServerAddress, ServerStatus},
 };
@@ -166,7 +166,7 @@ impl AppShell {
                 true
             }
             Err(error) => {
-                self.notify_message(format!("{} - {error:#}", tr!("保存服务器列表失败")), cx);
+                self.notify_error(format!("{} - {error:#}", tr!("保存服务器列表失败")), cx);
                 false
             }
         }
@@ -182,7 +182,7 @@ impl AppShell {
         {
             Ok(address) => address,
             Err(_) => {
-                self.notify_message(tr!("请输入有效的服务器地址"), cx);
+                self.notify_warning(tr!("请输入有效的服务器地址"), cx);
                 return;
             }
         };
@@ -193,7 +193,7 @@ impl AppShell {
             name
         };
         if name.chars().count() > 96 || name.chars().any(char::is_control) {
-            self.notify_message(tr!("服务器名称无效"), cx);
+            self.notify_warning(tr!("服务器名称无效"), cx);
             return;
         }
         if self.change_servers(
@@ -275,12 +275,13 @@ impl AppShell {
                     (selected.is_none())
                         .then(|| muted(tr!("安装实例后即可保存和直连服务器。"), cx)),
                 )
-                .children(
-                    self.multiplayer
-                        .read_error
-                        .as_ref()
-                        .map(|error| muted(format!("{} - {error}", tr!("读取服务器列表失败")), cx)),
-                )
+                .children(self.multiplayer.read_error.as_ref().map(|error| {
+                    status(
+                        format!("{} - {error}", tr!("读取服务器列表失败")),
+                        StatusTone::Danger,
+                        cx,
+                    )
+                }))
                 .children(ready.then(|| {
                     column()
                         .child(text_field_on(
@@ -313,22 +314,30 @@ impl AppShell {
                     let address = server.address.clone();
                     let copy = address.to_string();
                     let ping = match self.multiplayer.pings.get(&id) {
-                        Some(Ping::Online(status)) => format!(
-                            "{} - {}/{} - {} ms",
-                            status.version.name,
-                            status.players.online,
-                            status.players.max,
-                            status.latency.as_millis(),
+                        Some(Ping::Online(server_status)) => status(
+                            format!(
+                                "{} - {}/{} - {} ms",
+                                server_status.version.name,
+                                server_status.players.online,
+                                server_status.players.max,
+                                server_status.latency.as_millis(),
+                            ),
+                            StatusTone::Success,
+                            cx,
                         ),
-                        Some(Ping::Checking) => tr!("正在检查服务器").into(),
-                        Some(Ping::Unreachable) => tr!("服务器未响应").into(),
-                        None => address.to_string(),
+                        Some(Ping::Checking) => {
+                            status(tr!("正在检查服务器"), StatusTone::Active, cx)
+                        }
+                        Some(Ping::Unreachable) => {
+                            status(tr!("服务器未响应"), StatusTone::Warning, cx)
+                        }
+                        None => muted(address.to_string(), cx),
                     };
                     column()
                         .w_full()
                         .gap(SPACE_S2)
                         .child(TEXT_BODY.apply(div().child(server.name.clone())))
-                        .child(muted(ping, cx))
+                        .child(ping)
                         .child(
                             row()
                                 .flex_wrap()

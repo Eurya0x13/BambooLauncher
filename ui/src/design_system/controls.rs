@@ -449,21 +449,58 @@ pub(crate) enum StatusTone {
     Danger,
 }
 
-pub(crate) fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
-    let label = label.into();
-    let colors = palette(cx);
-    let color = match tone {
-        StatusTone::Neutral => colors.text_muted,
-        StatusTone::Active => colors.accent,
-        StatusTone::Success => colors.success,
-        StatusTone::Warning => colors.warning,
-        StatusTone::Danger => colors.danger,
-    };
+impl StatusTone {
+    pub(crate) fn marker(self) -> Option<IconName> {
+        match self {
+            Self::Success => Some(IconName::Check),
+            Self::Warning => Some(IconName::TriangleAlert),
+            Self::Danger => Some(IconName::CircleX),
+            Self::Neutral | Self::Active => None,
+        }
+    }
+
+    pub(crate) fn color(self, colors: Palette) -> Hsla {
+        match self {
+            Self::Neutral => colors.text_muted,
+            Self::Active => colors.accent,
+            Self::Success => colors.success,
+            Self::Warning => colors.warning,
+            Self::Danger => colors.danger,
+        }
+    }
+}
+
+pub(crate) fn status_text(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
     TEXT_LABEL
-        .apply(div().text_color(color).child(label))
+        .apply(
+            div()
+                .text_color(tone.color(palette(cx)))
+                .child(label.into()),
+        )
         .when(matches!(tone, StatusTone::Active), |text| {
             text.font_weight(FontWeight::SEMIBOLD)
         })
+}
+
+pub(crate) fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
+    let label = label.into();
+    let Some(marker) = tone.marker() else {
+        return status_text(label, tone, cx);
+    };
+    TEXT_LABEL.apply(
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(SPACE_S1)
+            .text_color(tone.color(palette(cx)))
+            .child(
+                control_glyph(marker, ICON_SMALL)
+                    .with_size(ICON_SMALL)
+                    .flex_shrink_0(),
+            )
+            .child(div().min_w_0().child(label)),
+    )
 }
 
 pub(crate) fn tag(

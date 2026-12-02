@@ -25,7 +25,7 @@ pub(super) use pack::{inspect_local as inspect_local_pack, stage_local as stage_
 pub(super) use updates::stage_mod_updates;
 pub use updates::{
     ModFingerprints, ModUpdateChecker, ModUpdateInput, ModUpdateRequest, ModVersionCheck,
-    StagedModUpdates, verify_replacement,
+    StagedModUpdates, identify_mod_file, verify_replacement,
 };
 
 use anyhow::{Context as _, Result, ensure};
@@ -284,7 +284,12 @@ pub fn search(args: &Search<'_>) -> Result<Page> {
     search_page(&files::agent(), args, &games, PAGE_SIZE)
 }
 
-fn search_page(agent: &ureq::Agent, args: &Search<'_>, games: &[&str], limit: usize) -> Result<Page> {
+fn search_page(
+    agent: &ureq::Agent,
+    args: &Search<'_>,
+    games: &[&str],
+    limit: usize,
+) -> Result<Page> {
     let mut facets = vec![vec![format!("project_type:{}", args.kind.code())]];
     if args.kind != ProjectType::Content(ContentKind::DataPack) {
         facets.push(vec!["client_side!=unsupported".into()]);
@@ -662,6 +667,20 @@ pub struct ModRecord {
 }
 
 impl ModRecord {
+    /// Resolves an installed file to its platform page without guessing from its name.
+    /// A CurseForge installation retains its original platform for cross-published mods.
+    pub fn project_url(&self, matched_modrinth_id: Option<&str>) -> Option<String> {
+        if let Some(id) = self
+            .project_id
+            .strip_prefix("curseforge:")
+            .and_then(|id| id.parse::<std::num::NonZeroU32>().ok())
+        {
+            return Some(format!("https://www.curseforge.com/projects/{id}"));
+        }
+        let id = matched_modrinth_id.unwrap_or(&self.project_id);
+        Some(format!("https://modrinth.com/mod/{}", checked_id(id).ok()?))
+    }
+
     pub fn local(filename: &str) -> Self {
         Self {
             project_id: format!("local:{filename}"),

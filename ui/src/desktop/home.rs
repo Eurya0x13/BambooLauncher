@@ -384,10 +384,10 @@ impl AppShell {
             Ok(()) => {
                 self.library.home = Some(id);
                 self.home_selection_changed = (self.route == Route::Home).then(Instant::now);
-                self.notify_message(tr!("已设为首页实例"), cx);
+                self.notify_success(tr!("已设为首页实例"), cx);
             }
             Err(error) => {
-                self.notify_message(tr_format!("保存首页实例失败：{error:#}", error = error), cx)
+                self.notify_error(tr_format!("保存首页实例失败：{error:#}", error = error), cx)
             }
         }
     }

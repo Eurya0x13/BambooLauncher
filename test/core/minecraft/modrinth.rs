@@ -115,3 +115,41 @@ fn checks_content_game_versions_and_selects_the_primary_pack_zip() -> Result<()>
     assert!(!valid_zip_name("xyz"));
     Ok(())
 }
+
+#[test]
+fn resolves_installed_mod_pages_from_platform_ids_and_file_matches() {
+    let mut record = ModRecord::local("renamed.jar");
+    assert_eq!(record.project_url(None), None);
+    assert_eq!(
+        record.project_url(Some("Wb5oqrBJ")).as_deref(),
+        Some("https://modrinth.com/mod/Wb5oqrBJ")
+    );
+
+    record.project_id = "AABB0011".into();
+    assert_eq!(
+        record.project_url(None).as_deref(),
+        Some("https://modrinth.com/mod/AABB0011")
+    );
+    assert_eq!(
+        record.project_url(Some("Wb5oqrBJ")).as_deref(),
+        Some("https://modrinth.com/mod/Wb5oqrBJ")
+    );
+
+    record.project_id = "curseforge:238222".into();
+    assert_eq!(
+        record.project_url(Some("Wb5oqrBJ")).as_deref(),
+        Some("https://www.curseforge.com/projects/238222")
+    );
+
+    for id in [
+        "curseforge-preview:238222",
+        "curseforge:0",
+        "curseforge:foo",
+        "../wrong",
+        "https://example.com",
+        "",
+    ] {
+        record.project_id = id.into();
+        assert_eq!(record.project_url(None), None);
+    }
+}

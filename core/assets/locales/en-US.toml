@@ -510,6 +510,8 @@
 "模组名称" = "Mod name"
 "模组支持" = "Mod support"
 "模组管理" = "Mods"
+"未找到此模组对应的项目页。" = "No matching project page was found for this mod."
+"正在识别模组来源…" = "Identifying the mod source…"
 "正在下载资源" = "Downloading assets"
 "正在保存名称…" = "Saving name…"
 "正在保存安装结果…" = "Saving the installation…"
@@ -905,7 +907,9 @@
 "导出 .mrpack" = "Export .mrpack"
 "选择整合包输出文件夹" = "Choose a destination for the modpacks"
 "打开输出文件夹" = "Open output folder"
-"整合包导出已结束" = "Modpack export finished"
+"已导出整合包" = "Modpacks exported"
+"整合包导出失败" = "Modpack export failed"
+"部分整合包未能导出" = "Some modpacks could not be exported"
 "Modrinth (.mrpack) - 每个实例单独生成一个文件" = "Modrinth (.mrpack) - One file per instance"
 "核对实例" = "Review instance"
 "选择实例" = "Choose an instance"
@@ -1100,6 +1104,8 @@
 "关闭联机" = "Close multiplayer"
 
 [formats]
+"打开 {} 的项目页" = "Open the project page for {}"
+"无法识别模组来源：{}" = "Could not identify the mod source: {}"
 "读取外观失败 - {error:#}" = "Could not load appearance settings - {error:#}"
 "保存外观失败 - {error:#}" = "Could not save appearance settings - {error:#}"
 "无法读取壁纸 - {error:#}" = "Could not load the wallpaper - {error:#}"

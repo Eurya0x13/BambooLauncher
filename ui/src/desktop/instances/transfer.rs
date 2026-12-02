@@ -86,7 +86,7 @@ impl AppShell {
                         view.confirm_local_pack(request, window, cx)
                     }
                     Ok(None) => {}
-                    Err(error) => view.notify_message(format!("{error:#}"), cx),
+                    Err(error) => view.notify_error(format!("{error:#}"), cx),
                 }
             });
         })
@@ -258,7 +258,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.instance_busy(id) {
-            self.notify_message(tr!("请等待该实例的游戏和任务结束。"), cx);
+            self.notify_warning(tr!("请等待该实例的游戏和任务结束。"), cx);
             return;
         }
         let new_id = self.library.allocate_id();
@@ -306,10 +306,10 @@ impl AppShell {
                         view.reveal_created_instance(new_id, window, cx);
                         view.show_detail(new_id, Route::Instances, DetailTab::Overview, window, cx);
                     }
-                    view.notify_message(tr!("已复制实例"), cx);
+                    view.notify_success(tr!("已复制实例"), cx);
                 }
                 Err(error) => {
-                    view.notify_message(tr_format!("复制实例失败：{error:#}", error = error), cx)
+                    view.notify_error(tr_format!("复制实例失败：{error:#}", error = error), cx)
                 }
             });
         })
@@ -323,7 +323,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if store::load_instance_contents(&mut instance, &mut self.library) != 0 {
-            self.notify_message(tr!("部分实例内容读取失败。"), cx);
+            self.notify_warning(tr!("部分实例内容读取失败。"), cx);
         }
         if self.library.home.is_none() {
             self.library.home = Some(instance.id);
@@ -379,7 +379,7 @@ impl AppShell {
                         cx,
                     ),
                     Ok(_) => {}
-                    Err(error) => view.notify_message(format!("{error:#}"), cx),
+                    Err(error) => view.notify_error(format!("{error:#}"), cx),
                 }
             });
         })

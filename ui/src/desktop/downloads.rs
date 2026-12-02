@@ -646,7 +646,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if instance.version != version.id {
-            self.notify_message(tr!("选择的版本和实例配置不一致"), cx);
+            self.notify_warning(tr!("选择的版本和实例配置不一致"), cx);
             return;
         }
         let java = instance
@@ -655,7 +655,7 @@ impl AppShell {
             .java;
         let location = self.game_settings.saved.isolation.location(instance.loader);
         if let Err(error) = self.apply_storage_policy(&mut instance, location) {
-            self.notify_message(
+            self.notify_error(
                 tr_format!("无法确定实例目录 - {error:#}", error = error),
                 cx,
             );
@@ -665,7 +665,7 @@ impl AppShell {
             None
         } else {
             let Some(build) = &instance.build else {
-                self.notify_message(tr!("请先选择加载器版本"), cx);
+                self.notify_warning(tr!("请先选择加载器版本"), cx);
                 return;
             };
             Some(LoaderSelection {
@@ -1060,7 +1060,7 @@ impl AppShell {
                     self.instance_list
                         .refresh(&self.library.instances, window, cx);
                 }
-                self.notify_message(format!("{error:#}"), cx);
+                self.notify_error(format!("{error:#}"), cx);
                 return;
             }
         }
@@ -1133,7 +1133,7 @@ impl AppShell {
             };
             self.downloads[index].state = DownloadState::Failed(format!("{error:#}"));
             self.downloads[index].save_failure();
-            self.notify_message(message, cx);
+            self.notify_error(message, cx);
             return false;
         }
 
@@ -1365,7 +1365,7 @@ impl AppShell {
                 if !self.library.inherit_shared_content(id)
                     && store::reload_instance_contents(&mut self.library, id) != 0
                 {
-                    self.notify_message(tr!("实例已创建，部分共享内容读取失败。"), cx);
+                    self.notify_warning(tr!("实例已创建，部分共享内容读取失败。"), cx);
                 }
                 if self.library.home.is_none() {
                     self.library.home = Some(id);
@@ -1474,7 +1474,7 @@ impl AppShell {
                 self.library.local_game_versions.insert(staged.game.id);
                 let failed = store::reload_instance_contents(&mut self.library, id);
                 if failed != 0 {
-                    self.notify_message(tr!("部分实例内容读取失败。"), cx);
+                    self.notify_warning(tr!("部分实例内容读取失败。"), cx);
                 }
                 if let Some(form) = self.detail.settings.get_mut(&id) {
                     form.game.set_java_requirement(
@@ -1546,7 +1546,7 @@ impl AppShell {
                 {
                     let failed = store::load_instance_contents(&mut instance, &mut self.library);
                     if failed != 0 {
-                        self.notify_message(tr!("部分实例内容读取失败。"), cx);
+                        self.notify_warning(tr!("部分实例内容读取失败。"), cx);
                     }
                 }
                 self.library
@@ -1566,7 +1566,7 @@ impl AppShell {
 
     fn retry_download(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         if self.instance_busy(id) {
-            self.notify_message(tr!("实例正在使用，请稍后重试下载。"), cx);
+            self.notify_warning(tr!("实例正在使用，请稍后重试下载。"), cx);
             return;
         }
         let Some(download) = self.downloads.iter_mut().find(|job| job.id == id) else {
@@ -1579,7 +1579,7 @@ impl AppShell {
             download.source = self.game_settings.saved.download_source;
             if let Err(error) = download.save(persistence::State::Running) {
                 download.source = previous;
-                self.notify_message(format!("{error:#}"), cx);
+                self.notify_error(format!("{error:#}"), cx);
                 return;
             }
             download.start(false);
@@ -1603,7 +1603,7 @@ impl AppShell {
             } else {
                 persistence::State::Running
             }) {
-                self.notify_message(format!("{error:#}"), cx);
+                self.notify_error(format!("{error:#}"), cx);
                 return;
             }
             if let DownloadState::Running {
@@ -1625,7 +1625,7 @@ impl AppShell {
             return;
         };
         if let Err(error) = self.downloads[index].save(persistence::State::Cancelled) {
-            self.notify_message(format!("{error:#}"), cx);
+            self.notify_error(format!("{error:#}"), cx);
             return;
         }
         match &mut self.downloads[index].state {
@@ -2137,13 +2137,11 @@ impl AppShell {
                 .child(
                     row()
                         .justify_between()
-                        .child(
-                            TEXT_H3.apply(
-                                div()
-                                    .text_color(colors.danger)
-                                    .child(tr_format!("失败 - {phase}", phase = phase)),
-                            ),
-                        )
+                        .child(TEXT_H3.apply(status(
+                            tr_format!("失败 - {phase}", phase = phase),
+                            StatusTone::Danger,
+                            cx,
+                        )))
                         .child(
                             Button::new("copy-install-error", tr!("复制错误详情"))
                                 .tile()
@@ -2153,7 +2151,7 @@ impl AppShell {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         details.clone(),
                                     ));
-                                    view.notify_message(tr!("已复制错误详情"), cx);
+                                    view.notify_success(tr!("已复制错误详情"), cx);
                                 })),
                         ),
                 )

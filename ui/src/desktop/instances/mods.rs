@@ -4,7 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 
 use crate::{
@@ -83,6 +83,7 @@ pub(super) struct ModPage {
     query: Entity<InputState>,
     filter: ModFilter,
     selected: HashSet<ItemId>,
+    source_lookup: Option<(ItemId, Task<()>)>,
 }
 
 impl ModPage {
@@ -96,12 +97,14 @@ impl ModPage {
             query,
             filter: ModFilter::All,
             selected: HashSet::new(),
+            source_lookup: None,
         }
     }
 
     pub(super) fn reset(&mut self, window: &mut Window, cx: &mut App) {
         self.query
             .update(cx, |query, cx| query.set_value("", window, cx));
+        self.source_lookup = None;
         self.filter = ModFilter::All;
         self.selected.clear();
     }
@@ -120,28 +123,25 @@ impl ModPage {
     }
 }
 
-fn mod_columns(
-    row: Div,
-    name: impl IntoElement,
-    current: impl IntoElement,
-    update: impl IntoElement,
-    state: impl IntoElement,
-) -> Div {
-    row.child(
-        div()
-            .min_w(MODS_NAME_MIN_WIDTH)
-            .flex_1()
-            .flex_grow(1.3)
-            .child(name),
-    )
-    .child(div().min_w_0().flex_1().child(current))
-    .child(div().min_w_0().flex_1().flex_grow(1.2).child(update))
-    .child(
-        div()
-            .w(MODS_STATE_COLUMN_WIDTH)
-            .flex_shrink_0()
-            .child(state),
-    )
+fn mod_columns(name: impl IntoElement, current: impl IntoElement, update: impl IntoElement) -> Div {
+    row()
+        .w_full()
+        .child(
+            div()
+                .min_w(MODS_NAME_MIN_WIDTH)
+                .flex_1()
+                .flex_grow(1.3)
+                .child(name),
+        )
+        .child(div().min_w_0().flex_1().child(current))
+        .child(div().min_w_0().flex_1().flex_grow(1.2).child(update))
+}
+
+fn status_column(content: impl IntoElement) -> Div {
+    div()
+        .w(MODS_STATE_COLUMN_WIDTH)
+        .flex_shrink_0()
+        .child(content)
 }
 
 impl AppShell {
@@ -386,14 +386,20 @@ impl AppShell {
                 ));
             if chosen.is_empty() {
                 TEXT_LABEL.apply(
-                    mod_columns(
-                        header,
-                        tr!("模组名称"),
-                        tr!("当前版本"),
-                        tr!("可用更新"),
-                        div().text_right().child(tr!("状态")),
-                    )
-                    .text_color(colors.text_muted),
+                    header
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .px(STROKE_CONTROL)
+                                .child(mod_columns(
+                                    tr!("模组名称"),
+                                    tr!("当前版本"),
+                                    tr!("可用更新"),
+                                )),
+                        )
+                        .child(status_column(div().text_right().child(tr!("状态"))))
+                        .text_color(colors.text_muted),
                 )
             } else {
                 header.child(
@@ -557,7 +563,6 @@ impl AppShell {
                     let entry = row()
                         .min_h(MODS_ROW_MIN_HEIGHT)
                         .px(SPACE_S3)
-                        .py(SPACE_S1)
                         .when(selected, |row| {
                             row.bg(colors.surface_selected.opacity(field_surface.a))
                         })
@@ -598,8 +603,7 @@ impl AppShell {
                             },
                             cx,
                         )));
-                    mod_columns(
-                        entry,
+                    let columns = mod_columns(
                         row()
                             .gap(SPACE_S2)
                             .min_w_0()
@@ -646,20 +650,117 @@ impl AppShell {
                                 })
                                 .child(availability.to_owned()),
                         ),
-                        enabled,
+                    );
+                    let open = Button::with_content(
+                        ("open-mod-project", mod_id),
+                        tr_format!("打开 {} 的项目页", item.record.name),
+                        columns.min_h(MODS_ROW_MIN_HEIGHT - STROKE_DIVIDER - STROKE_CONTROL * 2.),
                     )
-                    .id(("installed-mod", mod_id))
-                    .role(Role::ListItem)
-                    .when_some(failure, |line, error| {
-                        line.aria_description(error.clone())
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(error.clone()).build(window, cx)
-                            })
-                    })
+                    .tile()
+                    .full_width()
+                    .padding(px(0.), px(0.))
+                    .variant(ButtonVariant::Ghost)
+                    .surface_opacity(field_surface.a)
+                    .on_click(
+                        cx.listener(move |view, _, _, cx| view.open_mod_project(id, mod_id, cx)),
+                    );
+                    entry
+                        .child(div().flex_1().min_w_0().child(open))
+                        .child(status_column(enabled))
+                        .id(("installed-mod", mod_id))
+                        .role(Role::ListItem)
+                        .when_some(failure, |line, error| {
+                            line.aria_description(error.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(error.clone()).build(window, cx)
+                                })
+                        })
                 }))
         });
         page.body_header(Some(toolbar))
             .body(div().children(empty_state).children(list))
+    }
+
+    pub(in crate::desktop) fn cancel_mod_source_lookup(&mut self) {
+        self.detail.mods.source_lookup = None;
+    }
+
+    fn open_mod_project(&mut self, id: ItemId, mod_id: ItemId, cx: &mut Context<Self>) {
+        let Some(instance) = self.library.instance(id) else {
+            return;
+        };
+        let Some(item) = instance.mods.iter().find(|item| item.id == mod_id) else {
+            return;
+        };
+        let updates = &instance.mod_updates;
+        if let Some(url) = item.record.project_url(
+            updates
+                .identified(item)
+                .map(|check| check.current.project_id.as_str()),
+        ) {
+            self.cancel_mod_source_lookup();
+            cx.open_url(&url);
+            return;
+        }
+        if self
+            .detail
+            .mods
+            .source_lookup
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == mod_id)
+        {
+            return;
+        }
+        let mods = instance
+            .content_directory()
+            .filter(|_| {
+                !matches!(
+                    updates.results.get(&item.record.filename),
+                    Some(ModCheckResult::Unidentified)
+                )
+            })
+            .map(|directory| directory.join("game/mods"));
+        let Some(mods) = mods else {
+            self.cancel_mod_source_lookup();
+            self.notify_warning(tr!("未找到此模组对应的项目页。"), cx);
+            return;
+        };
+        let record = item.record.clone();
+        let fingerprint = updates.fingerprints.get(&record.filename).cloned();
+        self.notify_message(tr!("正在识别模组来源…"), cx);
+        let task = cx.spawn(async move |view, cx| {
+            let filename = record.filename.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    modrinth::identify_mod_file(&mods, &filename, fingerprint.as_ref())
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.cancel_mod_source_lookup();
+                if view.route != Route::Detail(id)
+                    || view.detail.tab != super::DetailTab::Mods
+                    || !view.library.instance(id).is_some_and(|instance| {
+                        instance
+                            .mods
+                            .iter()
+                            .any(|item| item.id == mod_id && item.record == record)
+                    })
+                {
+                    return;
+                }
+                match result {
+                    Ok(Some(version)) => {
+                        if let Some(url) = record.project_url(Some(&version.project_id)) {
+                            cx.open_url(&url);
+                        }
+                    }
+                    Ok(None) => view.notify_warning(tr!("未找到此模组对应的项目页。"), cx),
+                    Err(error) => view.notify_error(tr_format!("无法识别模组来源：{}", error), cx),
+                }
+            });
+        });
+        self.detail.mods.source_lookup = Some((mod_id, task));
     }
 
     fn set_mods_enabled(
@@ -694,7 +795,7 @@ impl AppShell {
         self.library.sync_shared_content(id);
         self.prune_mod_selection(cx);
         if let Some(error) = error {
-            self.notify_message(tr_format!("更改模组状态失败：{error:#}", error = error), cx);
+            self.notify_error(tr_format!("更改模组状态失败：{error:#}", error = error), cx);
         } else {
             cx.notify();
         }
@@ -776,12 +877,12 @@ impl AppShell {
                         view.library.sync_shared_content(id);
                         view.prune_mod_selection(cx);
                         if let Some(error) = error {
-                            view.notify_message(
+                            view.notify_error(
                                 tr_format!("移除模组失败：{error:#}", error = error),
                                 cx,
                             );
                         } else {
-                            view.notify_message(tr!("已移除所选模组"), cx);
+                            view.notify_success(tr!("已移除所选模组"), cx);
                         }
                     },
                 );

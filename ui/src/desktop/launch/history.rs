@@ -439,14 +439,16 @@ impl AppShell {
                 ));
             }
             Some(Err(error)) => {
-                return column().child(empty(error.clone(), cx)).child(
-                    Button::new("retry-launch-history", tr!("重试"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .on_click(
-                            cx.listener(move |view, _, _, cx| view.load_instance_logs(id, cx)),
-                        ),
-                );
+                return column()
+                    .child(status(error.clone(), StatusTone::Danger, cx))
+                    .child(
+                        Button::new("retry-launch-history", tr!("重试"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .on_click(
+                                cx.listener(move |view, _, _, cx| view.load_instance_logs(id, cx)),
+                            ),
+                    );
             }
             Some(Ok(entries)) if entries.is_empty() => {
                 return div().child(empty(tr!("暂无启动记录。"), cx));

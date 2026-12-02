@@ -159,7 +159,7 @@ impl AppShell {
                     Ok(()) => {
                         view.close_java_path(window, cx);
                         view.refresh_java(window, cx);
-                        view.notify_message(tr!("已添加 Java 路径"), cx);
+                        view.notify_success(tr!("已添加 Java 路径"), cx);
                     }
                     Err(error) => {
                         dialog.error = Some(format!("{error:#}"));

@@ -106,7 +106,7 @@ impl AppShell {
                     view.refresh_java(window, cx);
                 }
                 if succeeded && let Some(completion) = completion {
-                    view.notify_message(completion, cx);
+                    view.notify_success(completion, cx);
                 }
                 cx.notify();
             });

@@ -15,7 +15,7 @@ use super::tokens::{
     BUTTON_LARGE, BUTTON_MEDIUM, ICON_SMALL, RADIUS_NONE, SPACE_S1, STROKE_FIELD, TEXT_BODY,
     TEXT_LABEL, TEXT_MONO, ui_length,
 };
-use super::{IconName, control_glyph, palette};
+use super::{IconName, StatusTone, control_glyph, palette, status};
 use crate::i18n::LanguageChanged;
 
 pub(crate) fn localized_placeholder(
@@ -321,7 +321,6 @@ fn field(
     error: Option<&'static str>,
     cx: &App,
 ) -> impl IntoElement {
-    let colors = palette(cx);
     div()
         .id(id)
         .min_w_0()
@@ -332,13 +331,9 @@ fn field(
         .child(control)
         .when_some(error, |field, error| {
             field.child(
-                TEXT_LABEL.apply(
-                    div()
-                        .id("field-error")
-                        .role(Role::Status)
-                        .text_color(colors.danger)
-                        .child(error),
-                ),
+                status(error, StatusTone::Danger, cx)
+                    .id("field-error")
+                    .role(Role::Status),
             )
         })
 }

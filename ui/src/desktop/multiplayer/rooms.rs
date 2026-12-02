@@ -14,7 +14,10 @@ use super::super::{
     widgets::{column, input, muted, row},
 };
 use crate::{
-    design_system::{Button, ButtonState, ButtonVariant, InputState, text_field_on, tokens::*},
+    design_system::{
+        Button, ButtonState, ButtonVariant, InputState, StatusTone, status, text_field_on,
+        tokens::*,
+    },
     minecraft::{
         self,
         multiplayer::terracotta::{self, Mode, Room, RoomState},
@@ -56,7 +59,7 @@ impl AppShell {
             return;
         }
         let Some(account) = self.library.selected_account() else {
-            self.notify_message(tr!("请先选择用于联机的账户"), cx);
+            self.notify_warning(tr!("请先选择用于联机的账户"), cx);
             return;
         };
         let player = account.name.clone();
@@ -95,7 +98,7 @@ impl AppShell {
         let worker = match worker {
             Ok(worker) => worker,
             Err(error) => {
-                self.notify_message(format!("{} - {error}", tr!("启动陶瓦联机失败")), cx);
+                self.notify_error(format!("{} - {error}", tr!("启动陶瓦联机失败")), cx);
                 return;
             }
         };
@@ -170,7 +173,11 @@ impl AppShell {
         }
 
         if let Some(error) = &room.error {
-            card = card.child(muted(format!("{} - {error}", tr!("陶瓦联机失败")), cx));
+            card = card.child(status(
+                format!("{} - {error}", tr!("陶瓦联机失败")),
+                StatusTone::Danger,
+                cx,
+            ));
         }
         if room.stop.is_none() {
             return card
@@ -210,7 +217,7 @@ impl AppShell {
                                     ) {
                                         Ok(mode) => view.start_room(mode, cx),
                                         Err(_) => {
-                                            view.notify_message(tr!("请输入有效的陶瓦房间码"), cx)
+                                            view.notify_warning(tr!("请输入有效的陶瓦房间码"), cx)
                                         }
                                     }
                                 })),
