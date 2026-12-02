@@ -1,0 +1,103 @@
+name: Release packages
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64.tar.gz
+          - runner: windows-2025
+            platform: windows-x86_64.zip
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Verify stable release version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+          tag = os.environ["GITHUB_REF_NAME"]
+          assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), f"Invalid stable release tag {tag}"
+          for path in ("core/Cargo.toml", "ui/Cargo.toml"):
+              version = tomllib.loads(Path(path).read_text())["package"]["version"]
+              assert tag == f"v{version}", f"{tag} does not match {path} version {version}"
+          PY
+      - name: Build desktop launcher
+        shell: bash
+        run: |
+          bash scripts/core/prepare-agent-deps.sh target/minecraft-agent/dependencies
+          cargo build-platform desktop --release --locked -j 2
+      - name: Package launcher
+        shell: bash
+        env:
+          BAMBOO_RELEASE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import tarfile
+          import zipfile
+          platform = os.environ["BAMBOO_RELEASE_PLATFORM"]
+          name = f'BambooLauncher-{os.environ["GITHUB_REF_NAME"]}-{platform}'
+          if platform.startswith("linux"):
+              with tarfile.open(name, "w:gz") as archive:
+                  archive.add(Path("target/release/bamboo-launcher"), arcname="bamboo-launcher")
+                  archive.add("LICENSE", arcname="LICENSE")
+          else:
+              with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as archive:
+                  archive.write(Path("target/release/bamboo-launcher.exe"), arcname="BambooLauncher.exe")
+                  archive.write("LICENSE", arcname="LICENSE")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: BambooLauncher-v*
+          if-no-files-found: error
+
+  draft:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Upload release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > draft-state; then
+            test "$(cat draft-state)" = true
+            gh release upload "$GITHUB_REF_NAME" packages/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes packages/*
+          fi

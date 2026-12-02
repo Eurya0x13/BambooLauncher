@@ -13,6 +13,7 @@ use super::{
 
 pub(super) mod appearance;
 pub(super) mod game;
+pub(super) mod update;
 mod wallpaper;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub(super) enum SettingsTab {
     Game,
     Java,
     Appearance,
+    About,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -108,6 +110,7 @@ impl AppShell {
             (SettingsTab::Game, tr!("游戏管理")),
             (SettingsTab::Java, tr!("Java 运行时")),
             (SettingsTab::Appearance, tr!("外观")),
+            (SettingsTab::About, tr!("关于")),
         ];
         let active = tabs
             .iter()
@@ -138,7 +141,10 @@ impl AppShell {
                 .body(self.java_panel(cx));
         }
 
-        page.track_scroll(&self.settings_scroll)
-            .body(self.appearance_page(width, cx))
+        let page = page.track_scroll(&self.settings_scroll);
+        if self.settings_tab == SettingsTab::About {
+            return page.body(self.update_panel(cx));
+        }
+        page.body(self.appearance_page(width, cx))
     }
 }

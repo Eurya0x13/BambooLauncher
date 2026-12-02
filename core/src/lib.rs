@@ -5,3 +5,4 @@ pub mod android;
 pub mod images;
 pub mod minecraft;
 pub mod scripting;
+pub mod update;

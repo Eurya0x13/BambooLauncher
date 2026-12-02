@@ -109,6 +109,7 @@ pub(crate) struct AppShell {
     pub(super) game_versions: VersionCatalog,
     pub(super) resources: ResourceBrowser,
     pub(super) multiplayer: Multiplayer,
+    pub(super) updates: super::settings::update::State,
     pub(super) accounts: AccountPage,
     pub(super) java_settings: super::java_runtime::JavaSettings,
     pub(super) settings_tab: SettingsTab,
@@ -220,6 +221,7 @@ impl AppShell {
             game_launch: super::launch::GameLaunch::default(),
             resources: ResourceBrowser::new(window, cx),
             multiplayer: Multiplayer::new(window, cx),
+            updates: Default::default(),
             home_create_focus: cx.focus_handle(),
             home_selection_changed: None,
             notice: None,
@@ -295,9 +297,9 @@ impl AppShell {
             {
                 self.instance_export = None;
             }
+            self.cancel_mod_source_lookup();
             self.icon_picker = None;
             self.page_motion = motion;
-            self.cancel_mod_source_lookup();
             self.route = route;
             self.page_focus.focus(window, cx);
             if route == Route::Settings {

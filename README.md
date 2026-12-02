@@ -25,6 +25,10 @@ Android 普通游戏实例可以直接加载模组 JAR 内的 Linux ARM64 glibc 
 
 界面使用随应用分发的 Google Sans，JVM 参数使用 Google Sans Code。[Google Sans 许可](ui/assets/fonts/google-sans/OFL.txt) - [Google Sans Code 许可](ui/assets/fonts/google-sans-code/OFL.txt)
 
+## 发布与更新
+
+发布时同步更新 `core/Cargo.toml`、`ui/Cargo.toml` 和 `Cargo.lock` 中的版本，推送与版本匹配的 `vX.Y.Z` 标签。发布工作流构建 Linux 和 Windows x86_64 软件包并上传到 GitHub Release 草稿。发布草稿后，用户可从「设置 → 关于」检查新版并下载对应的软件包。
+
 ## 渲染优化与致谢
 
 我们希望原版实例也能用上成熟的渲染优化。Bamboo 参考 Sodium（钠）的实现，在原版渲染路径中适配了动画图集的可见性判断、地形朝向剔除、实体角点复用，以及适用于不同渲染结构的粒子角点复用和批量顶点写入。实例加载 Sodium 或高清修复（OptiFine）时，Bamboo 会让出这些优化，由模组决定启用哪些功能。 [Sodium 源码](https://github.com/CaffeineMC/sodium)

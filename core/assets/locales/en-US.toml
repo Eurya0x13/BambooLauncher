@@ -1102,6 +1102,13 @@
 "房间连接失败，请退出后重试。" = "Could not connect to the room. Leave and try again."
 "复制房间码" = "Copy room code"
 "关闭联机" = "Close multiplayer"
+"关于" = "About"
+"正在检查启动器更新" = "Checking for launcher updates"
+"没有可用的新版本" = "No update available"
+"发现新版本" = "Update available"
+"启动器更新" = "Launcher updates"
+"查看发行版" = "View releases"
+"下载新版本" = "Download update"
 
 [formats]
 "打开 {} 的项目页" = "Open the project page for {}"

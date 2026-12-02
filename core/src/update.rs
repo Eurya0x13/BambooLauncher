@@ -1,0 +1,123 @@
+use std::{io::Read, time::Duration};
+
+use anyhow::{Context as _, Result, ensure};
+use semver::Version;
+use serde::Deserialize;
+
+const API: &str = "https://api.github.com/repos/Eurya0x13/BambooLauncher/releases/latest";
+pub const RELEASES: &str = "https://github.com/Eurya0x13/BambooLauncher/releases";
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Update {
+    pub version: Version,
+    pub page: String,
+    pub download: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
+}
+
+pub fn check() -> Result<Option<Update>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(12)))
+        .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
+    let mut response = match agent
+        .get(API)
+        .header("accept", "application/vnd.github+json")
+        .call()
+    {
+        Ok(response) => response,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .take(1_048_577)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 1_048_576, "版本信息太大");
+    select(&bytes, current_version(), platform_package())
+}
+
+pub fn current_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+fn platform_package() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("linux-x86_64.tar.gz"),
+        ("windows", "x86_64") => Some("windows-x86_64.zip"),
+        _ => None,
+    }
+}
+
+fn select(bytes: &[u8], current: &str, platform: Option<&str>) -> Result<Option<Update>> {
+    let Release {
+        tag_name,
+        draft,
+        prerelease,
+        assets,
+    } = serde_json::from_slice(bytes)?;
+    if draft || prerelease {
+        return Ok(None);
+    }
+    let version = Version::parse(tag_name.strip_prefix('v').context("发布标签格式无效")?)?;
+    if !version.pre.is_empty() || version <= Version::parse(current)? {
+        return Ok(None);
+    }
+    let download = platform.and_then(|platform| {
+        let file = format!("BambooLauncher-{tag_name}-{platform}");
+        assets
+            .iter()
+            .any(|asset| asset.name == file && asset.state == "uploaded")
+            .then(|| format!("{RELEASES}/download/{tag_name}/{file}"))
+    });
+    Ok(Some(Update {
+        version,
+        page: format!("{RELEASES}/tag/{tag_name}"),
+        download,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_stable_versions_and_selects_the_exact_platform() -> Result<()> {
+        let bytes = br#"{
+            "tag_name":"v0.10.0","draft":false,"prerelease":false,"assets":[
+                {"name":"BambooLauncher-v0.10.0-linux-x86_64.tar.gz","state":"uploaded"},
+                {"name":"BambooLauncher-v0.10.0-windows-x86_64.zip","state":"open"},
+                {"name":"BambooLauncher-android-arm64-validation.apk","state":"uploaded"}
+            ]
+        }"#;
+        let update = select(bytes, "0.9.0", Some("linux-x86_64.tar.gz"))?.unwrap();
+        assert!(update.download.unwrap().starts_with(RELEASES));
+        assert!(select(bytes, "0.10.0", Some("linux-x86_64.tar.gz"))?.is_none());
+        assert!(
+            select(bytes, "0.9.0", Some("windows-x86_64.zip"))?
+                .unwrap()
+                .download
+                .is_none()
+        );
+        assert!(select(bytes, "0.9.0", None)?.unwrap().download.is_none());
+        Ok(())
+    }
+}
