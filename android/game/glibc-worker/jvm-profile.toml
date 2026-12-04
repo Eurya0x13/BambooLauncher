@@ -1,52 +1,115 @@
-# The standalone host starts before HotSpot. The NativeActivity host already has ART.
-sdk_revision = "e66e1896779ff77e643c871f434cad953b03c300"
+# The Activity hosts ART and HotSpot together. The standalone probe starts before loading HotSpot.
+sdk_revision = "85236fb49125123ace473db3404308de766e41b3"
 activity_sdk_revision = "cb32effd7feb975f566786963ff863dbb41764be"
-abi = "arm64-v8a"
 
 [[profiles]]
-profile = "angelaura-8-arm64"
+profile = "bamboojdk-8-arm64"
+abi = "arm64-v8a"
 family = 1
 archive = "jre8-android-arm64.tar.xz"
-archive_sha256 = "9a59124d9791957d55c68be664ab76831f336cf2e1e1cd4414220c6fdbf0e06d"
+archive_sha256 = "c99cfa92b448a3a9916efed755682eb33ec4c45b085d0a86cd107f74d114ba7a"
 java_version = "1.8.0_482"
 java_specification_version = "1.8"
 java_source = ".:git:cea3cd4c1d7a+"
+os_arch = "aarch64"
 lib_dir = "lib/aarch64"
-libjava_sha256 = "bfc35d8fc9fe94792419e568f2409ef048c7a714b3fc23ec9217907f765eaa48"
-libjvm_sha256 = "f54272d9888c94a37afcf756c7c074152b8f5d50d870a1682237bd68e40f728b"
+libjava_sha256 = "627141339b19a53372937dec9edbbe979e31d4cd2a3c5dd0e0e562241a41bb7a"
+libjvm_sha256 = "5348a4d28e4669b34013b18a0f09d76cadd16e4f2e801be6aa832ae7f3ba0647"
 
 [[profiles]]
-profile = "angelaura-17-arm64"
+profile = "bamboojdk-17-arm64"
+abi = "arm64-v8a"
 family = 5
 archive = "jre17-android-arm64.tar.xz"
-archive_sha256 = "e162c860fe05ee4a4e4af7606437419879f6c748386a7b09fa77d10db6a64091"
+archive_sha256 = "ef766d38cc031a8b3fb28fc3bbb0918494f7f7f5fe411390321ab88854c4636b"
 java_version = "17.0.19"
 java_specification_version = "17"
-java_runtime_version = "17.0.19-internal+0-adhoc.runner.openjdk-17"
 java_source = ".:git:bce66e310857+"
-libjava_sha256 = "86a8c6cd4c5b8058a8495e394373565ea6c4eaf4d6a99446fa4aa9c753148f0c"
-libjvm_sha256 = "8108f612d66066964ce3c8cd55c4a75df2f58e10a8dd4006ea7e80a48193a4a8"
+os_arch = "aarch64"
+lib_dir = "lib"
+libjava_sha256 = "8dbeddca205f71157e2909897834c756a61e25f49c4736037450dae99a2ee9d9"
+libjvm_sha256 = "d3f23e3426417366d73358d5aaad7709813c0fca994f0c5dd04753b7d45dc553"
 
 [[profiles]]
-profile = "angelaura-21-arm64"
+profile = "bamboojdk-21-arm64"
+abi = "arm64-v8a"
 family = 6
 archive = "jre21-android-arm64.tar.xz"
-archive_sha256 = "8d41ec401ee59f7722df60ed991f81ad146e130452804bfdd8a05d3436f7bbfe"
+archive_sha256 = "9f5123096224a8e31789766a761ea64b3d5d96588a0fca05414812147de344f6"
 java_version = "21.0.1"
 java_specification_version = "21"
-java_runtime_version = "21.0.1-internal-adhoc.runner.openjdk-21"
 java_source = ".:git:060c4f7589e7+"
-libjava_sha256 = "d3a81966293689f61a896f3b39637d8070e1b39f4e3580628e39539a76087217"
-libjvm_sha256 = "df8665c98bc26493cc529896e2f493ed0a78500fe527667cd35f804b3abb749c"
+os_arch = "aarch64"
+lib_dir = "lib"
+libjava_sha256 = "9c133baaaf0638cdc44305a67b4625c5940b640a04efc4d66f28d66bda7ecebf"
+libjvm_sha256 = "79ee7f45847f7edd728ecd28d22e7274097f944dd281d09d241e6125aa3e1958"
 
 [[profiles]]
-profile = "angelaura-25-arm64"
+profile = "bamboojdk-25-arm64"
+abi = "arm64-v8a"
 family = 6
 archive = "jre25-android-arm64.tar.xz"
-archive_sha256 = "d3eb7afe2240c26728a1bb440502c5f18ac3883e932d202dd7f0c9bcbbce4c37"
+archive_sha256 = "294a81f75a157557c51e2fd4028df2f3a052ee37e4bf03c6b1be620a22020eb4"
 java_version = "25.0.5"
 java_specification_version = "25"
-java_runtime_version = "25.0.5-internal-adhoc.runner.openjdk"
 java_source = ".:git:29d0b2b336e0+"
-libjava_sha256 = "5619356d4fbb9893a7f38ac8679d5d7419ee17672f307f4bf5a699c504af5785"
-libjvm_sha256 = "5e1edd62f3162e12191f31730bf48cd8f256493ad4d4caef4b4dc398e8510818"
+os_arch = "aarch64"
+lib_dir = "lib"
+libjava_sha256 = "5d0d9ab0baf08cc995ba275c689e6b5ae7717e8531187ef65d51e6723adc19d7"
+libjvm_sha256 = "d750dcc32dbec464d9185cd32d5ef444c3f1c73575b0472d1c4e76a1e1c36cb9"
+
+[[profiles]]
+profile = "bamboojdk-8-x86_64"
+abi = "x86_64"
+family = 1
+archive = "jre8-android-x86_64.tar.xz"
+archive_sha256 = "3db4472ec6af5ffe0055cc07fbae6e579bc00b2b0a076499e823b49348f37ea0"
+java_version = "1.8.0_492"
+java_specification_version = "1.8"
+java_source = ".:git:829387f5d1de+"
+os_arch = "amd64"
+lib_dir = "lib/amd64"
+libjava_sha256 = "d0c84594fce242e2c8f0e30731b3b4ebfb2deae8b2a0def4880bd6d2d961640d"
+libjvm_sha256 = "b841f65ca1e68191235154f73cce01ca3a06be6f50a246d530dc9df781224b26"
+
+[[profiles]]
+profile = "bamboojdk-17-x86_64"
+abi = "x86_64"
+family = 5
+archive = "jre17-android-x86_64.tar.xz"
+archive_sha256 = "022ffe5b0de2de02a55bf1e377328829a800b00d6e77bf0d8503850419c23c8b"
+java_version = "17.0.19"
+java_specification_version = "17"
+java_source = ".:git:bce66e310857+"
+os_arch = "x86_64"
+lib_dir = "lib"
+libjava_sha256 = "8b8638f9b103c654225dea0a22dc8fefa9936c9dd4539ee70bf7ba311fc54205"
+libjvm_sha256 = "63a8aab100b1e259160f415b219045a1b1e1c546ff71642baf86f96ccfbb5978"
+
+[[profiles]]
+profile = "bamboojdk-21-x86_64"
+abi = "x86_64"
+family = 6
+archive = "jre21-android-x86_64.tar.xz"
+archive_sha256 = "43185a7efe10aea559e3d02a506b3a59a54ed4844abc8ac1e08d75f1525dffc9"
+java_version = "21.0.1"
+java_specification_version = "21"
+java_source = ".:git:060c4f7589e7+"
+os_arch = "x86_64"
+lib_dir = "lib"
+libjava_sha256 = "3ef309d4fd5311d90422fb411b0263ba8cde1b6dfa39348a673bbf22cc2e55dc"
+libjvm_sha256 = "3379a51afa733df027002bb73064ad125912054ab4bc140c655ef7f536391d49"
+
+[[profiles]]
+profile = "bamboojdk-25-x86_64"
+abi = "x86_64"
+family = 6
+archive = "jre25-android-x86_64.tar.xz"
+archive_sha256 = "2e80c8045f874ce9eddb812f5a763397d460a6b039af459a45dbc10eacbc950d"
+java_version = "25.0.5"
+java_specification_version = "25"
+java_source = ".:git:29d0b2b336e0+"
+os_arch = "x86_64"
+lib_dir = "lib"
+libjava_sha256 = "781c83a622e66651c5848130a8095158783e619daae2714f5cfd2968e3cb43bc"
+libjvm_sha256 = "da04d48a7d5cd1f9a56195dcefe3125139b24581b74a634ec537b02366a1ac70"

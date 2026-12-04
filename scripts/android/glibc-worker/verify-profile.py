@@ -27,7 +27,7 @@ def verify_archive(archive, pin):
     expected_release = {
         "JAVA_VERSION": pin["java_version"],
         "SOURCE": pin["java_source"],
-        "OS_ARCH": "aarch64",
+        "OS_ARCH": pin["os_arch"],
     }
     if "java_runtime_version" in pin:
         expected_release["JAVA_RUNTIME_VERSION"] = pin["java_runtime_version"]
@@ -52,12 +52,14 @@ def verify_archive(archive, pin):
         raise ValueError("Bundled JRE lacks the required release or ELF files")
 
 
-def verify(archive_dir):
-    profiles = tomllib.loads(LOCK.read_text(encoding="ascii"))["profiles"]
+def verify(archive_dir, abi):
+    profiles = [pin for pin in tomllib.loads(LOCK.read_text(encoding="ascii"))["profiles"]
+                if pin["abi"] == abi]
     catalog = ANDROID / "third_party/android-openjdk/runtimes.sha256"
     archives = dict(line.split()[::-1] for line in catalog.read_text().splitlines() if line)
-    if not profiles or len({pin["java_specification_version"] for pin in profiles}) != len(profiles):
-        raise ValueError("JVM profiles must have unique Java specification versions")
+    versions = {pin["java_specification_version"] for pin in profiles}
+    if versions != {"1.8", "17", "21", "25"} or len(profiles) != len(versions):
+        raise ValueError(f"Expected one JVM profile for each supported Java version on {abi}")
     for pin in profiles:
         archive_name = pin["archive"]
         if archives.get(archive_name) != pin["archive_sha256"]:
@@ -99,10 +101,11 @@ def write_header(path, profiles):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive_dir", type=Path, help="directory produced by prepare-runtimes.sh")
+    parser.add_argument("--abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a")
     parser.add_argument("--header", type=Path, help="output header for the Bamboo glibc-worker host")
     args = parser.parse_args()
     try:
-        profiles = verify(args.archive_dir)
+        profiles = verify(args.archive_dir, args.abi)
     except (OSError, ValueError, tarfile.TarError) as error:
         parser.exit(1, f"JVM profile verification failed: {error}\n")
 

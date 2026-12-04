@@ -21,7 +21,9 @@ pub use android::{
     clear_android_runtime,
 };
 #[cfg(target_os = "android")]
-pub(super) use android::{bundled_runtime, processor_java, processor_java_command};
+pub(super) use android::{
+    bundled_runtime, java8_library_dir, processor_java, processor_java_command,
+};
 
 #[cfg(not(target_os = "android"))]
 mod archive;

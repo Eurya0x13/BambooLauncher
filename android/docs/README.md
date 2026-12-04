@@ -29,6 +29,8 @@ cargo build-platform android PATH_TO_VALIDATION
 
 普通 APK 会从锁定的 glibc-worker 源码构建 GNU JNI 运行时。Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链及 glibc 开发头文件、bison、gawk 和 texinfo。可通过 `BAMBOO_GLIBC_WORKER_SOURCE` 复用检出到 `activity_sdk_revision` 的源码。若要构建同线程验证宿主，使用检出到 `sdk_revision` 的源码作为第二个参数。 [同线程 JNI 验证](game-host-tests.md#glibc-worker-的-lz4-回归)
 
+完整 APK 当前构建 ARM64。验证 x86_64 的 JVM 与 GNU JNI 时，可把 `x86_64` 传给 `scripts/android/prepare-runtimes.sh` 的第二个参数，以及 `scripts/android/glibc-worker/prepare.sh` 的第六个参数。为每种 ABI 使用各自的运行时缓存目录。Java 8 的 JVM 库分别位于 `lib/aarch64` 与 `lib/amd64`，Java 17 起统一位于 `lib`。
+
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
 界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。
 

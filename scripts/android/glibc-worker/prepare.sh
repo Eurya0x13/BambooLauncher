@@ -3,6 +3,22 @@ set -euo pipefail
 
 source_dir=$1
 probe=${5:-0}
+abi=${6:-arm64-v8a}
+case "$abi" in
+    arm64-v8a)
+        ndk_triplet=aarch64-linux-android
+        guest_cc=aarch64-linux-gnu-gcc
+        lz4_arch=aarch64
+        image_hash=25f2e16f54b0232d281fc882ba88c3fb6a4d4ae80c9df35d3c3e19457be8b7cc
+        ;;
+    x86_64)
+        ndk_triplet=x86_64-linux-android
+        guest_cc=gcc
+        lz4_arch=amd64
+        image_hash=9008c9b9ae43485c1b6a2c87e3109b1b6ec99684f5f6b3b935026dc001fed77f
+        ;;
+    *) printf 'Unsupported glibc-worker ABI: %s\n' "$abi" >&2; exit 2 ;;
+esac
 cache=$(cd -- "${2:?pass the game assets cache}" && pwd)
 mkdir -p "${3:?pass the APK staging directory}"
 stage=$(cd -- "$3" && pwd)
@@ -39,19 +55,22 @@ if [[ $(git -C "$source_dir" rev-parse HEAD) != "$revision" ]] ||
 fi
 
 sdk="$cache/glibc-worker-sdk-$revision"
+if [[ "$abi" != arm64-v8a ]]; then
+    sdk+="-$abi"
+fi
 host_build="$stage/glibc-worker-native-host"
 mkdir -p "$host_build"
-python3 "$scripts/verify-profile.py" "$cache/runtimes" --header "$host_build/bamboo-jvm-profiles.h"
+python3 "$scripts/verify-profile.py" "$cache/runtimes" --abi "$abi" --header "$host_build/bamboo-jvm-profiles.h"
 projects=(core bionic-dlopen android-jni jvm-jni)
 if [[ ! -f "$sdk/source-commit.txt" || $(< "$sdk/source-commit.txt") != "$revision" ||
       ! -f "$sdk/build-profile.txt" || $(< "$sdk/build-profile.txt") != unconfigured ]] ||
    ! (cd "$sdk" && sha256sum --check --status SHA256SUMS installed-SHA256SUMS); then
-    ANDROID_NDK_HOME="$ndk" GW_ABI=arm64-v8a GW_RUNTIME_OUT="$sdk" GW_PACKAGE_LIBSTDCXX=0 \
+    ANDROID_NDK_HOME="$ndk" GW_ABI="$abi" GW_RUNTIME_OUT="$sdk" GW_PACKAGE_LIBSTDCXX=0 \
         GW_JRE_ADAPTER_HEADER='' \
         bash "$source_dir/scripts/build-runtime.sh" --module jvm-jni
     for project in "${projects[@]}"; do
         mkdir -p "$sdk/cmake/$project"
-        cp -a "$source_dir/$project/build/arm64-v8a/install/." "$sdk/cmake/$project/"
+        cp -a "$source_dir/$project/build/$abi/install/." "$sdk/cmake/$project/"
     done
     (cd "$sdk" && find cmake -type f -print0 | sort -z | xargs -0 sha256sum > installed-SHA256SUMS)
     printf '%s\n' "$revision" > "$sdk/source-commit.txt"
@@ -59,7 +78,7 @@ if [[ ! -f "$sdk/source-commit.txt" || $(< "$sdk/source-commit.txt") != "$revisi
 fi
 prefixes=$(printf '%s;' "${projects[@]/#/$sdk/cmake/}")
 
-native="$stage/lib/arm64-v8a"
+native="$stage/lib/$abi"
 classes="$stage/glibc-worker-native-classes"
 resources="$classes/bamboo-glibc"
 mkdir -p "$native" "$resources" "$stage/glibc-licenses"
@@ -82,17 +101,17 @@ jar --create --file "$stage/glibc-worker-native.jar" -C "$classes" .
 
 cmake -S "$integration" -B "$host_build" \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
+    -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
     -DGW_BOOTSTRAP_INCLUDE="$sdk/include/internal" -DBAMBOO_GLIBC_PROBE="$probe" \
     -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH "-DCMAKE_PREFIX_PATH=${prefixes%;}"
 cmake --build "$host_build"
 if [[ "$probe" != 1 ]]; then
     install -m 755 "$host_build/libbamboo_glibc.so" "$native/"
     # NativeActivity already hosts ART. This process uses the paired-worker SDK.
-    guest_ffi="$source_dir/core/build/ffi-linux/arm64-v8a"
-    host_cc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+    guest_ffi="$source_dir/core/build/ffi-linux/$abi"
+    host_cc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${ndk_triplet}29-clang"
     if [[ ! -f "$guest_ffi/lib/libffi.a" ]]; then
-        GW_ABI=arm64-v8a ANDROID_NDK_HOME="$ndk" bash "$source_dir/core/scripts/build-ffi.sh" "$host_cc"
+        GW_ABI="$abi" ANDROID_NDK_HOME="$ndk" bash "$source_dir/core/scripts/build-ffi.sh" "$host_cc"
     fi
     jni="$source_dir/android-jni"
     # Copy only jni.h so the GNU compiler uses its own libc headers.
@@ -101,7 +120,7 @@ if [[ "$probe" != 1 ]]; then
     install -m 644 "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/jni.h" "$jni_headers/"
     python3 "$jni/scripts/gen-jni.py" --jni-header "$jni_headers/jni.h" --output "$host_build/generated"
     mapfile -t abi_flags < "$sdk/generated/abi-flags.txt"
-    aarch64-linux-gnu-gcc -O2 -fPIE -pie "${abi_flags[@]}" \
+    "$guest_cc" -O2 -fPIE -pie "${abi_flags[@]}" \
         -I "$jni/include" -I "$jni/src/common" -I "$jni/src/guest" \
         -I "$source_dir/core/include" -I "$source_dir/bionic-dlopen/include" \
         -I "$jni_headers" -I "$host_build" -I "$guest_ffi/include" \
@@ -124,8 +143,7 @@ if ! printf '%s  %s\n' "$lz4_sha" "$lz4" | sha256sum --check --status 2>/dev/nul
     mv -- "$lz4.part" "$lz4"
 fi
 image=libbamboo_guest_lz4.so
-unzip -p "$lz4" net/jpountz/util/linux/aarch64/liblz4-java.so > "$native/$image"
-image_hash=25f2e16f54b0232d281fc882ba88c3fb6a4d4ae80c9df35d3c3e19457be8b7cc
+unzip -p "$lz4" "net/jpountz/util/linux/$lz4_arch/liblz4-java.so" > "$native/$image"
 printf '%s  %s\n' "$image_hash" "$native/$image" | sha256sum --check --status
 printf '%s\t%s\t%s\n' "$image_hash" "$(stat -c %s "$native/$image")" "$image" \
     > "$probe_classes/guest-images.tsv"

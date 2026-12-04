@@ -16,6 +16,14 @@
 
 #define TAG "BambooGame"
 
+#if defined(__aarch64__)
+static const char java8_arch[] = "aarch64";
+#elif defined(__x86_64__)
+static const char java8_arch[] = "amd64";
+#else
+#error Unsupported Android HotSpot ABI
+#endif
+
 static atomic_int jvm_exit_status_fd = -1;
 
 static void report_jvm_exit(int code) {
@@ -84,12 +92,13 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
         return 1;
     }
 
-    char lib[PATH_MAX], java8_lib[PATH_MAX];
+    char lib[PATH_MAX], java8_lib[PATH_MAX], rt_jar[PATH_MAX];
     if (snprintf(lib, sizeof(lib), "%s/lib", home) >= (int)sizeof(lib) ||
-        snprintf(java8_lib, sizeof(java8_lib), "%s/lib/aarch64", home) >= (int)sizeof(java8_lib)) {
+        snprintf(java8_lib, sizeof(java8_lib), "%s/lib/%s", home, java8_arch) >= (int)sizeof(java8_lib) ||
+        snprintf(rt_jar, sizeof(rt_jar), "%s/lib/rt.jar", home) >= (int)sizeof(rt_jar)) {
         return 1;
     }
-    const bool java8 = access(java8_lib, F_OK) == 0;
+    const bool java8 = access(rt_jar, R_OK) == 0;
     const char *boot = java8 ? java8_lib : lib;
     // The Android port of HotSpot can lose pointer tags. This process only hosts the game.
     if (android_get_device_api_level() >= 30) {

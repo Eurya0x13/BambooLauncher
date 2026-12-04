@@ -4,7 +4,7 @@
 
 ## 进程和资源
 
-共用游戏文件和实例分别使用 `minecraft/` 和 `instances/`。应用私有目录保存账户、设置和解包的运行时。创建游戏目录时初始化分辨率、视距、模拟距离和画质，已有实例沿用自己的 `options.txt`。随包 JRE 按归档摘要校验。 [Android 目录](../../core/src/android.rs) · [运行时清单](../third_party/android-openjdk/runtimes.sha256)
+共用游戏文件和实例分别使用 `minecraft/` 和 `instances/`。应用私有目录保存账户、设置和解包的运行时。创建游戏目录时初始化分辨率、视距、模拟距离和画质，已有实例沿用自己的 `options.txt`。随包 JRE 使用 BambooJDK 8、17、21 和 25，按 Android ABI 选择归档并校验 SHA-256。解包路径含归档摘要，升级后会使用新目录。 [Android 目录](../../core/src/android.rs) · [BambooJDK 发布](https://github.com/Eurya0x13/BambooJDK/releases/tag/v0.1.0) · [运行时清单](../third_party/android-openjdk/runtimes.sha256)
 
 ## 原生库装载
 

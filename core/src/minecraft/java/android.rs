@@ -11,6 +11,15 @@ use anyhow::{Context as _, Result, bail, ensure};
 
 pub const ANDROID_JAVA_VERSIONS: [u8; 4] = [8, 17, 21, 25];
 
+#[cfg(target_arch = "aarch64")]
+const ANDROID_RUNTIME_ARCH: (&str, &str) = ("arm64", "aarch64");
+#[cfg(target_arch = "x86_64")]
+const ANDROID_RUNTIME_ARCH: (&str, &str) = ("x86_64", "amd64");
+
+pub(in crate::minecraft) fn java8_library_dir(home: &Path) -> PathBuf {
+    home.join("lib").join(ANDROID_RUNTIME_ARCH.1)
+}
+
 #[derive(serde::Serialize)]
 pub struct BundledRuntime {
     pub major: u8,
@@ -25,7 +34,7 @@ struct Archive {
 
 impl Archive {
     fn new(major: u8, catalog: &str, store: &Path) -> Result<Self> {
-        let name = format!("jre{major}-android-arm64.tar.xz");
+        let name = format!("jre{major}-android-{}.tar.xz", ANDROID_RUNTIME_ARCH.0);
         let revision = catalog
             .lines()
             .filter_map(|line| line.split_once("  "))
@@ -257,12 +266,13 @@ fn complete_runtime(home: &Path, major: u8) -> Option<String> {
         .lines()
         .find_map(|line| line.strip_prefix("JAVA_VERSION="))?
         .trim_matches('"');
-    let lib = if major == 8 {
-        home.join("lib/aarch64")
+    let (lib, classes) = if major == 8 {
+        (java8_library_dir(home), "lib/rt.jar")
     } else {
-        home.join("lib")
+        (home.join("lib"), "lib/modules")
     };
     (super::major_version(version) == Some(major)
+        && home.join(classes).is_file()
         && lib.join("server/libjvm.so").is_file()
         && lib.join("libjava.so").is_file())
     .then(|| version.to_owned())

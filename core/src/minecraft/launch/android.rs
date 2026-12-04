@@ -192,13 +192,16 @@ impl Game<'_> {
             jvm.push(format!("-Djava.io.tmpdir={}", path_text(native_tmp.path())?).into());
         }
         jvm.push(format!("-Dbamboo.android.privateDir={}", path_text(&private)?).into());
-        let java8 = self.runtime.join("lib/aarch64").is_dir();
-        let (instrument, jli) = if java8 {
-            ("lib/aarch64/libinstrument.so", "lib/aarch64/jli/libjli.so")
+        let java8 = self.runtime.join("lib/rt.jar").is_file();
+        let (library_dir, jli) = if java8 {
+            (
+                crate::minecraft::java::java8_library_dir(self.runtime),
+                "jli/libjli.so",
+            )
         } else {
-            ("lib/libinstrument.so", "lib/libjli.so")
+            (self.runtime.join("lib"), "libjli.so")
         };
-        let instrument = self.runtime.join(instrument);
+        let instrument = library_dir.join("libinstrument.so");
         let lwjgl2 = matches!(self.lwjgl, Lwjgl::Legacy);
         let mapped_vanilla = java8
             && !lwjgl2
@@ -212,7 +215,7 @@ impl Game<'_> {
             .launcher_agent(
                 &private,
                 &instrument,
-                &self.runtime.join(jli),
+                &library_dir.join(jli),
                 agent_kind != AndroidAgent::Modern,
             )
             .unwrap_or_else(|error| {
