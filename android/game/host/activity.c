@@ -13,6 +13,9 @@
 #include <android/window.h>
 #include <android_native_app_glue.h>
 #include <pthread.h>
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+#include <stdatomic.h>
+#endif
 #include <unistd.h>
 
 #define TAG "BambooGame"
@@ -117,6 +120,18 @@ static int32_t app_input(struct android_app *app, AInputEvent *event) {
 }
 
 void android_main(struct android_app *app) {
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+    static atomic_bool session_active;
+    if (atomic_exchange(&session_active, true)) {
+        ANativeActivity_finish(app->activity);
+        return;
+    }
+    if (!bamboo_reset_window_session()) {
+        atomic_store(&session_active, false);
+        ANativeActivity_finish(app->activity);
+        return;
+    }
+#endif
     Session session = {.app = app};
     app->userData = &session;
     app->onAppCmd = app_command;
@@ -151,6 +166,11 @@ void android_main(struct android_app *app) {
         pthread_join(session.thread, NULL);
     }
     bamboo_retire_window();
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+    atomic_store(&session_active, false);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SESSION_CLOSED pid=%d", getpid());
+#else
     // HotSpot is hosted for one game session in this dedicated process.
     _exit(0);
+#endif
 }

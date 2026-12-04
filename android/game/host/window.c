@@ -525,6 +525,22 @@ static void stop_window_locked(void) {
     pthread_cond_broadcast(&host.changed);
 }
 
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+bool bamboo_reset_window_session(void) {
+    pthread_mutex_lock(&host.lock);
+    const bool idle = !host.pending && !host.claimed_generation && !game_window;
+    if (idle) {
+        host.stopped = false;
+        host.graphics_failed = false;
+        host.focused = false;
+        bamboo_surface_set_resumed(&host.surface, false);
+        sync_input(true);
+    }
+    pthread_mutex_unlock(&host.lock);
+    return idle;
+}
+#endif
+
 void bamboo_stop_window(void) {
     pthread_mutex_lock(&host.lock);
     stop_window_locked();

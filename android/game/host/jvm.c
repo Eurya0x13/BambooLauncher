@@ -74,18 +74,65 @@ static bool fill_arguments(JNIEnv *env, jobjectArray args, const char *const *va
     return true;
 }
 
-int bamboo_run_java(const char *home, const char *library_dir, const char *classpath,
+static int invoke_main(JNIEnv *env, const char *main_class, const char *const *game_args,
+                       size_t game_count, bool (*before_main)(JNIEnv *)) {
+    int result = 1;
+    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) {
+        (*env)->ExceptionClear(env);
+        return 1;
+    }
+
+    if (before_main && (!before_main(env) || (*env)->ExceptionCheck(env))) {
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "Failed to prepare the JVM host");
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+        goto pop_frame;
+    }
+
+    jclass main = (*env)->FindClass(env, main_class);
+    jclass string = main ? (*env)->FindClass(env, "java/lang/String") : NULL;
+    jmethodID entry = string ? (*env)->GetStaticMethodID(env, main, "main", "([Ljava/lang/String;)V") : NULL;
+    jobjectArray args = entry ? (*env)->NewObjectArray(env, (jsize)game_count, string, NULL) : NULL;
+    if (args && fill_arguments(env, args, game_args, game_count)) {
+        (*env)->CallStaticVoidMethod(env, main, entry, args);
+        result = (*env)->ExceptionCheck(env) ? 1 : 0;
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
+pop_frame:
+    (*env)->PopLocalFrame(env, NULL);
+    return result;
+}
+
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+static JavaVM *retained_vm;
+static bool attempted_embedded_start;
+
+static int detach_session(JavaVM *vm, int result) {
+    if ((*vm)->DetachCurrentThread(vm) != JNI_OK) {
+        retained_vm = NULL;
+        return 1;
+    }
+    return result;
+}
+#endif
+
+static int run_java(const char *home, const char *library_dir, const char *classpath,
                     const char *game_dir, const char *log_path,
                     const char *main_class, const char *const *java_args, size_t java_count,
                     const char *const *game_args, size_t game_count,
-                    bool (*before_main)(JNIEnv *), bool destroy_vm, int exit_status_fd) {
-    if (java_count > BAMBOO_MAX_JAVA_ARGS || game_count > BAMBOO_MAX_GAME_ARGS || chdir(game_dir) != 0 ||
-        setenv("JAVA_HOME", home, 1) != 0 || setenv("HOME", game_dir, 1) != 0) {
+                    bool (*before_main)(JNIEnv *), bool destroy_vm, int exit_status_fd,
+                    bool embedded) {
+    if (java_count > BAMBOO_MAX_JAVA_ARGS || game_count > BAMBOO_MAX_GAME_ARGS ||
+        (!embedded && (chdir(game_dir) != 0 || setenv("JAVA_HOME", home, 1) != 0 ||
+                       setenv("HOME", game_dir, 1) != 0))) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Invalid JVM launch configuration");
         return 1;
     }
     // An empty path keeps the caller's captured stdout and stderr.
-    if ((!log_path || *log_path) &&
+    if (!embedded && (!log_path || *log_path) &&
         (!freopen(log_path ? log_path : "java-output.log", log_path ? "a" : "w", stderr) ||
          dup2(STDERR_FILENO, STDOUT_FILENO) < 0)) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to open the JVM log");
@@ -101,9 +148,29 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
     const bool java8 = access(rt_jar, R_OK) == 0;
     const char *boot = java8 ? java8_lib : lib;
     // The Android port of HotSpot can lose pointer tags. This process only hosts the game.
-    if (android_get_device_api_level() >= 30) {
+    if (!embedded && android_get_device_api_level() >= 30) {
         mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE);
     }
+    JavaVM *vm = NULL;
+    JNIEnv *env = NULL;
+    int result = 1;
+    char *properties[6] = {};
+    char *user_dir = NULL;
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+    if (embedded && retained_vm) {
+        vm = retained_vm;
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) {
+            return 1;
+        }
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SESSION_VM pid=%d vm=%p reused=1",
+                            getpid(), (void *)vm);
+        result = invoke_main(env, main_class, game_args, game_count, before_main);
+        return detach_session(vm, result);
+    }
+    if (embedded && attempted_embedded_start) {
+        return 1;
+    }
+#endif
     void *jvm = load_library(boot, "server/libjvm.so");
     if (!jvm) {
         return 1;
@@ -132,9 +199,7 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
         return 1;
     }
 
-    char *properties[6] = {};
     JavaVMOption options[7 + BAMBOO_MAX_JAVA_ARGS] = {};
-    int result = 1;
     if (asprintf(&properties[0], "-Djava.home=%s", home) < 0 ||
         asprintf(&properties[1], "-Dsun.boot.library.path=%s", boot) < 0 ||
         asprintf(&properties[2], "-Djava.class.path=%s", classpath) < 0 ||
@@ -150,7 +215,12 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
         options[i + 6].optionString = (char *)java_args[i];
     }
     jint option_count = (jint)(6 + java_count);
-    if (exit_status_fd >= 0) {
+    if (embedded) {
+        if (asprintf(&user_dir, "-Duser.dir=%s", game_dir) < 0) {
+            goto cleanup;
+        }
+        options[option_count++].optionString = user_dir;
+    } else if (exit_status_fd >= 0) {
         // HotSpot can terminate this process from System.exit before main returns.
         // Publish the code without waiting for the Activity or the render thread.
         atomic_store(&jvm_exit_status_fd, exit_status_fd);
@@ -163,8 +233,11 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
         .options = options,
         .ignoreUnrecognized = JNI_FALSE,
     };
-    JavaVM *vm = NULL;
-    JNIEnv *env = NULL;
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+    if (embedded) {
+        attempted_embedded_start = true;
+    }
+#endif
     jint status = create(&vm, (void **)&env, &init);
     if (status != JNI_OK) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "OpenJDK failed to initialize (%d)", status);
@@ -173,34 +246,48 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
     }
     __android_log_print(ANDROID_LOG_INFO, TAG, "OpenJDK initialized");
 
-    if (before_main && (!before_main(env) || (*env)->ExceptionCheck(env))) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "Failed to prepare the JVM host");
-        (*env)->ExceptionDescribe(env);
-        (*env)->ExceptionClear(env);
-        goto shutdown;
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+    if (embedded) {
+        retained_vm = vm;
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SESSION_VM pid=%d vm=%p reused=0",
+                            getpid(), (void *)vm);
     }
-
-    jclass main = (*env)->FindClass(env, main_class);
-    jclass string = main ? (*env)->FindClass(env, "java/lang/String") : NULL;
-    jmethodID entry = string ? (*env)->GetStaticMethodID(env, main, "main", "([Ljava/lang/String;)V") : NULL;
-    jobjectArray args = entry ? (*env)->NewObjectArray(env, (jsize)game_count, string, NULL) : NULL;
-    if (args && fill_arguments(env, args, game_args, game_count)) {
-        (*env)->CallStaticVoidMethod(env, main, entry, args);
-        result = (*env)->ExceptionCheck(env) ? 1 : 0;
-    }
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionDescribe(env);
-        (*env)->ExceptionClear(env);
-    }
-shutdown:
+#endif
+    result = invoke_main(env, main_class, game_args, game_count, before_main);
     if (destroy_vm) {
         (*vm)->DestroyJavaVM(vm);
     }
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+    if (embedded) {
+        result = detach_session(vm, result);
+    }
+#endif
 
 cleanup:
+    free(user_dir);
     atomic_store(&jvm_exit_status_fd, -1);
     for (size_t i = 0; i < sizeof(properties) / sizeof(properties[0]); i++) {
         free(properties[i]);
     }
     return result;
 }
+
+int bamboo_run_java(const char *home, const char *library_dir, const char *classpath,
+                    const char *game_dir, const char *log_path,
+                    const char *main_class, const char *const *java_args, size_t java_count,
+                    const char *const *game_args, size_t game_count,
+                    bool (*before_main)(JNIEnv *), bool destroy_vm, int exit_status_fd) {
+    return run_java(home, library_dir, classpath, game_dir, log_path, main_class,
+                    java_args, java_count, game_args, game_count, before_main,
+                    destroy_vm, exit_status_fd, false);
+}
+
+#if BAMBOO_ANDROID_EMBEDDED_SESSION
+int bamboo_run_embedded_session(const char *home, const char *libraries, const char *jar,
+                               const char *directory, bool (*prepare)(JNIEnv *)) {
+    const char *options[] = {"-Xmx192m", "-Xcheck:jni", "-XX:-UsePerfData", "-Xrs"};
+    return run_java(home, libraries, jar, directory, "", "dev/bamboo/game/EmbeddedSession",
+                    options, sizeof(options) / sizeof(*options), NULL, 0, prepare,
+                    false, -1, true);
+}
+#endif

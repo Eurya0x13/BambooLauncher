@@ -73,6 +73,13 @@ case "$variant" in
             fi
         fi
         ;;
+    embedded-session)
+        native_probe=1
+        vanilla=0; apk_name=bamboo-embedded-session.apk
+        launch_source="$game_dir/probe/embedded-session.c"
+        probe_flags+=(-DBAMBOO_ANDROID_EMBEDDED_SESSION=1)
+        manifest_args=(--rename-manifest-package com.eurya0x13.bamboo.launcher.embeddedsession)
+        ;;
     surface) vanilla=0; apk_name=bamboo-native-probe.apk ;;
     sdl3)
         native_probe=1
@@ -112,7 +119,7 @@ case "$variant" in
             swappy=1
         fi
         ;;
-    *) printf 'Usage: %s [output-directory] [surface|sdl3|sdl3-vulkan|pacing|frame-replay|ball-game|vanilla|launcher] [native-output]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [output-directory] [surface|sdl3|sdl3-vulkan|pacing|frame-replay|ball-game|vanilla|launcher|embedded-session] [native-output]\n' "$0" >&2; exit 2 ;;
 esac
 if [[ "$vulkan_qa" == ON ]]; then
     vulkan_sources=("$present_dir/vulkan_rates.c")
@@ -323,6 +330,11 @@ mkdir -p "$mg"
 mg="$(cd -- "$mg" && pwd -P)"
 if [[ "$variant" == sdl3-vulkan ]]; then
     mkdir -p "$mg/notices"
+elif [[ "$variant" == embedded-session ]]; then
+    mkdir -p "$mg/notices"
+    mkdir -p "$staging/session-classes"
+    javac --release 17 -d "$staging/session-classes" "$project_dir/test/android/java/EmbeddedSession.java"
+    jar --create --file "$output/embedded-session.jar" -C "$staging/session-classes" .
 elif [[ "$hooked_mobilegl" == 1 ]]; then
     bash "$script_dir/mobilegl/build-mobilegl.sh" "$mg" "$ndk" "$native"
 else
@@ -416,6 +428,12 @@ if [[ "$variant" == ball-game ]]; then
     sed 's/android:label="Bamboo Game Runtime"/android:label="Bamboo 3D Ball"/' "$manifest" > "$staging/AndroidManifest.xml"
     manifest="$staging/AndroidManifest.xml"
     filament_notices=("$third_party/filament/FILAMENT-LICENSE" "$third_party/filament/FILAMENT-NOTICE")
+elif [[ "$variant" == embedded-session ]]; then
+    sed -e '/android:process=":game"/d' \
+        -e '/android:allowNativeHeapPointerTagging="false"/d' \
+        -e 's/android:label="Bamboo Game Runtime"/android:label="Bamboo Embedded Session Test"/' \
+        "$manifest" > "$staging/AndroidManifest.xml"
+    manifest="$staging/AndroidManifest.xml"
 fi
 "$tools/aapt2" compile --dir "$android_dir/res" -o "$staging/resources.zip"
 "$tools/aapt2" link -I "$android_jar" --manifest "$manifest" "${manifest_args[@]}" \

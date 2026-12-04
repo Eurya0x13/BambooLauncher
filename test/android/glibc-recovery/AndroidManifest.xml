@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.bamboo.qa.glibcrecovery">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+    <application android:debuggable="true" android:extractNativeLibs="true"
+        android:allowBackup="false" android:label="Bamboo Guest recovery test" />
+    <instrumentation android:name="dev.bamboo.test.recovery.BambooRecovery"
+        android:targetPackage="com.eurya0x13.bamboo.launcher" />
+</manifest>

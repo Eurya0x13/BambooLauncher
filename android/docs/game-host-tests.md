@@ -18,6 +18,25 @@ bash scripts/android/build-probe.sh target/android-game-qa vanilla
 提供一行冒号分隔的 JAR 路径，相对路径以该目录为基准并以换行结束。
 宿主事件写入 Logcat 的 `BambooGame`，Java 输出写入 `java-output.log`。
 
+## 同进程关闭与再次打开 GameActivity
+
+```sh
+bash scripts/android/build-probe.sh target/embedded-session embedded-session
+bash scripts/android/test-embedded-session.sh target/embedded-session \
+    "$BAMBOO_JDK17_ARM64" "$ANDROID_SERIAL"
+```
+
+`BAMBOO_JDK17_ARM64` 指向已解包的 BambooJDK 17 ARM64 制品。脚本核对 JRE 的
+`libjvm.so` 和 `modules`，并确认手机上安装的测试 APK 与本地散列一致。它用独立
+包名打开真实的 `GameActivity` 两次。每轮从 JNI 获取并释放不同代的 Android 窗口，
+启动并 join 一条 Java 线程，核对文件读写，再由 ART 销毁 Activity。第二轮必须复用
+同一个 HotSpot 和 Android PID。日志和 JSON 留在 `target/embedded-session/run.*`，
+设备上的测试包随运行结束卸载。
+
+此变体覆盖可协作返回的 Java 入口和可选的 HotSpot 复用。正式游戏由 `:game` 里的
+`GameActivity` 承载，直连路径在该进程内接入 ART、HotSpot 和 Guest。主界面继续使用
+Activity 启动和返回结果，游戏结束后可以销毁游戏进程，下一次启动重新创建运行时。
+
 ## OpenAL 播放
 
 先运行独立测试，再构建和安装音频探针。普通入口对照 OpenSL 和 Oboe。以下 Activity 只对照 Oboe 缓冲，A 请求 1920 帧，B 使用游戏的自适应策略。两组使用同一份原生库，各自运行在独立进程。
