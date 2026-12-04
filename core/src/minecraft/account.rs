@@ -1,3 +1,6 @@
+pub mod microsoft;
+pub mod store;
+
 use anyhow::{Result, bail};
 use md5::{Digest as _, Md5};
 use serde::{Deserialize, Serialize};

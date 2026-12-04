@@ -13,9 +13,11 @@ cargo run --release
 
 Linux 构建需要 Clang 和 mold（仓库为 x86-64 Linux 配置了这组链接工具），以及 libxkbcommon 和 Fontconfig 的开发包。Void Linux 对应的包为 `clang`、`mold`、`libxkbcommon-devel` 和 `fontconfig-devel`。
 
+Bamboo 的 Microsoft Entra 应用 ID 会随程序分发，定义在 [应用配置](core/assets/microsoft-client-id.txt)。独立发布的派生版本可在构建时用 `BAMBOO_MICROSOFT_CLIENT_ID` 指定自己获批的应用 ID。该注册需要支持个人 Microsoft 账户和公共客户端流程，并通过 Minecraft Java Game Service API 审核。
+
 ## 使用
 
-从「实例」创建原版或加载器实例，也可安装整合包。桌面端从「设置 → Java 运行时」配置本地 Java 或下载受管理的 JRE。游戏资源、模组和存档按目标实例管理。游戏启动使用离线账户。
+从「实例」创建原版或加载器实例，也可安装整合包。桌面端从「设置 → Java 运行时」配置本地 Java 或下载受管理的 JRE。游戏资源、模组和存档按目标实例管理。在「账户管理 → 添加账户」可选择微软登录或离线账户。微软登录使用系统浏览器，授权完成后会读取 Minecraft Java 版档案。
 
 Linux 默认数据根为 `~/.local/share/BambooLauncher`。共用游戏文件位于 `minecraft/`，实例配置与游戏目录位于 `instances/`。
 

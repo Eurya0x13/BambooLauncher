@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn launch_arguments_use_the_selected_accounts_real_session() {
+    use crate::minecraft::account::microsoft::Session;
+    use uuid::Uuid;
+
+    let uuid = Uuid::from_u128(123);
+    let mut variables = HashMap::new();
+    account_arguments(&mut variables, "Offline", uuid, None);
+    assert_eq!(variables["auth_access_token"], "0");
+    assert_eq!(variables["user_type"], "legacy");
+    assert_eq!(variables["user_properties"], "{}");
+
+    let client_id = Uuid::from_u128(456);
+    let session = Session {
+        name: "RenamedPlayer".into(),
+        client_id,
+        token: "fixture".into(),
+        xuid: Some("987".into()),
+        expires_at: std::time::SystemTime::now(),
+    };
+    account_arguments(&mut variables, "OldName", uuid, Some(session));
+    assert_eq!(variables["auth_player_name"], "RenamedPlayer");
+    assert_eq!(variables["auth_uuid"], uuid.simple().to_string());
+    assert_eq!(
+        variables["auth_session"],
+        format!("token:fixture:{}", uuid.simple())
+    );
+    assert_eq!(variables["auth_access_token"], "fixture");
+    assert_eq!(variables["auth_xuid"], "987");
+    assert_eq!(variables["clientid"], client_id.to_string());
+    assert_eq!(variables["user_type"], "msa");
+}
+
+#[test]
 fn android_text_input_uses_the_legacy_agent_without_renderer_hooks() {
     use game_agent::{AndroidAgent, android_input_only_entry};
 
@@ -265,6 +298,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             language,
             player: "Fixture".into(),
             uuid: uuid::Uuid::nil(),
+            microsoft: false,
             server,
         })?;
         let mut phases = Vec::new();

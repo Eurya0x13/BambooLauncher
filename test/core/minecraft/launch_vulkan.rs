@@ -135,6 +135,7 @@ fn request(
         language: None,
         player: "test".into(),
         uuid: uuid::Uuid::nil(),
+        microsoft: false,
         server: None,
     }
 }

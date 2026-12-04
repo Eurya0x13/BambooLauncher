@@ -8,7 +8,7 @@ use gpui_kit::Image;
 use uuid::Uuid;
 
 use crate::minecraft::{
-    account::OfflineProfile,
+    account::store::Accounts,
     modrinth::{ContentRecord, ModFingerprints, ModRecord, ModVersionCheck, PackRecord},
     settings::InstanceOptions,
     world::WorldRecord,
@@ -309,32 +309,37 @@ impl Library {
         self.accounts.iter().find(|account| account.id == id)
     }
 
-    pub(super) fn restore_offline_accounts(
-        &mut self,
-        profiles: Vec<OfflineProfile>,
-        active: Option<Uuid>,
-    ) {
+    pub(super) fn restore_accounts(&mut self, saved: Accounts) {
         let ids: HashMap<_, _> = std::mem::take(&mut self.accounts)
             .into_iter()
             .map(|account| (account.uuid, account.id))
             .collect();
-        self.accounts = profiles
+        let profiles = saved
+            .profiles
             .into_iter()
-            .map(|profile| Account {
+            .map(|profile| (profile.uuid, profile.name, AccountKind::Offline))
+            .chain(
+                saved
+                    .microsoft
+                    .into_iter()
+                    .map(|profile| (profile.uuid, profile.name, AccountKind::Microsoft)),
+            );
+        self.accounts = profiles
+            .map(|(uuid, name, kind)| Account {
                 id: ids
-                    .get(&profile.uuid)
+                    .get(&uuid)
                     .copied()
                     .unwrap_or_else(|| self.allocate_id()),
-                name: profile.name,
-                uuid: profile.uuid,
-                kind: AccountKind::Offline,
+                name,
+                uuid,
+                kind,
                 server: None,
             })
             .collect();
         self.active_account = self
             .accounts
             .iter()
-            .find(|account| Some(account.uuid) == active)
+            .find(|account| Some(account.uuid) == saved.active)
             .map(|account| account.id);
     }
 }

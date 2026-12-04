@@ -412,10 +412,10 @@ impl AppShell {
         let Some(account) = self
             .library
             .selected_account()
-            .filter(|account| account.kind == AccountKind::Offline)
+            .filter(|account| account.kind != AccountKind::External)
         else {
             self.navigate(Route::Accounts, window, cx);
-            self.notify_warning(tr!("请先选用离线账户，再启动游戏。"), cx);
+            self.notify_warning(tr!("请先选用账户，再启动游戏。"), cx);
             return;
         };
         let global = &self.game_settings.saved;
@@ -466,6 +466,7 @@ impl AppShell {
                 language: global.sync_game_language.then(crate::i18n::Locale::current),
                 player: account.name.clone(),
                 uuid: account.uuid,
+                microsoft: account.kind == AccountKind::Microsoft,
                 server,
             })
         })();
@@ -922,7 +923,7 @@ impl AppShell {
         error: &str,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let account_needed = self
+        let manage_account = self
             .library
             .selected_account()
             .is_none_or(|account| account.kind != AccountKind::Offline);
@@ -934,7 +935,7 @@ impl AppShell {
             .child(div().child(error.to_owned()))
             .child(
                 row()
-                    .children(account_needed.then(|| {
+                    .children(manage_account.then(|| {
                         Button::new("launch-manage-account", tr!("账户管理"))
                             .tile()
                             .variant(ButtonVariant::Outline)

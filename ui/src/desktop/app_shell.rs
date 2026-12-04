@@ -155,12 +155,12 @@ impl AppShell {
                 Some(tr_format!("读取实例失败：{error:#}", error = error)),
             ),
         };
-        let account_error = match store::load_accounts() {
+        let account_error = match crate::minecraft::account::store::load_accounts() {
             Ok(saved) => {
-                library.restore_offline_accounts(saved.profiles, saved.active);
+                library.restore_accounts(saved);
                 None
             }
-            Err(error) => Some(tr_format!("读取离线账户失败 - {error:#}", error = error)),
+            Err(error) => Some(tr_format!("读取账户失败 - {error:#}", error = error)),
         };
         let accounts = AccountPage::new(&library.accounts, cx);
         let instance_list = InstanceList::new(&library.instances, window, cx);
@@ -233,6 +233,7 @@ impl AppShell {
             notice_timer: None,
         };
         view.load_news(cx);
+        view.restore_selected_microsoft(cx);
         let download_error = match view.restore_downloads(window, cx) {
             Ok(0) => None,
             Ok(count) => Some(tr_format!("有 {count} 个下载任务无法恢复", count = count)),

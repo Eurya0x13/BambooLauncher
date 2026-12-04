@@ -1,4 +1,3 @@
-mod accounts;
 mod content;
 mod mods;
 mod pack_update;
@@ -31,7 +30,6 @@ use super::{
     },
 };
 
-pub(super) use accounts::{OfflineAccounts, load_accounts, update_accounts};
 pub(super) use content::{install_content, installed_content, remove_content};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) use mods::deduplicate;

@@ -74,6 +74,8 @@ pub struct Request {
     pub language: Option<Locale>,
     pub player: String,
     pub uuid: uuid::Uuid,
+    #[serde(skip)]
+    pub microsoft: bool,
     #[serde(default)]
     pub server: Option<ServerAddress>,
 }
@@ -181,6 +183,33 @@ pub fn start(request: Request) -> Result<(LaunchControl, Receiver<Event>)> {
         })
         .context("建立后台启动任务")?;
     Ok((control, receive))
+}
+
+fn account_arguments(
+    variables: &mut HashMap<&str, String>,
+    player: &str,
+    uuid: uuid::Uuid,
+    session: Option<super::account::microsoft::Session>,
+) {
+    let uuid = uuid.simple().to_string();
+    let (name, token, xuid, client, kind) = match session {
+        Some(session) => (
+            session.name,
+            session.token,
+            session.xuid.unwrap_or_default(),
+            session.client_id.to_string(),
+            "msa",
+        ),
+        None => (player.into(), "0".into(), "0".into(), "0".into(), "legacy"),
+    };
+    variables.insert("auth_player_name", name);
+    variables.insert("auth_session", format!("token:{token}:{uuid}"));
+    variables.insert("auth_uuid", uuid);
+    variables.insert("auth_access_token", token);
+    variables.insert("auth_xuid", xuid);
+    variables.insert("clientid", client);
+    variables.insert("user_type", kind.into());
+    variables.insert("user_properties", "{}".into());
 }
 
 pub fn log_path(instance: &Path) -> PathBuf {
@@ -469,14 +498,13 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         let assets = game_assets(&cache, &game, &official, &mut checker)?;
         checker.finish_files(Phase::Assets);
         let mut variables = HashMap::new();
-        variables.insert("auth_player_name", request.player.clone());
-        variables.insert("auth_uuid", request.uuid.simple().to_string());
-        variables.insert("auth_access_token", "0".to_owned());
-        variables.insert("auth_session", format!("token:0:{}", request.uuid.simple()));
-        variables.insert("auth_xuid", "0".into());
-        variables.insert("clientid", "0".into());
-        variables.insert("user_type", "legacy".into());
-        variables.insert("user_properties", "{}".into());
+        control.check_cancelled()?;
+        let session = request
+            .microsoft
+            .then(|| super::account::store::minecraft_session(request.uuid))
+            .transpose()?;
+        control.check_cancelled()?;
+        account_arguments(&mut variables, &request.player, request.uuid, session);
         variables.insert("version_name", launch_id.to_owned());
         variables.insert(
             "version_type",
