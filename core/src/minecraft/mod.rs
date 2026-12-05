@@ -337,7 +337,7 @@ impl ProgressState {
 struct Control {
     http_hosts: transfer::JobHosts,
     admission: transfer::Admission,
-    mirror: Option<mirror::Mirror>,
+    mirror: Option<Arc<mirror::Mirror>>,
     download_cache: Option<PathBuf>,
     runtime_cache: Option<PathBuf>,
     progress: Mutex<ProgressState>,
@@ -350,7 +350,8 @@ struct Control {
 impl Control {
     fn with_source(source: GameDownloadSource) -> Self {
         Self {
-            mirror: (source != GameDownloadSource::Official).then(|| mirror::Mirror::new(source)),
+            mirror: (source != GameDownloadSource::Official)
+                .then(|| Arc::new(mirror::Mirror::new(source))),
             ..Self::default()
         }
     }
@@ -1014,10 +1015,10 @@ fn libraries(
     Ok(files)
 }
 
-fn asset_files(index: AssetIndex) -> Result<Vec<FileSpec>> {
+fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
     let mut known = std::collections::HashMap::with_capacity(index.objects.len());
     let mut files = Vec::with_capacity(index.objects.len());
-    for (label, asset) in index.objects {
+    for (label, asset) in &index.objects {
         let hash = asset.hash.to_ascii_lowercase();
         ensure!(
             hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
@@ -1030,7 +1031,7 @@ fn asset_files(index: AssetIndex) -> Result<Vec<FileSpec>> {
         let prefix = &hash[..2];
         files.push(FileSpec::new(
             Path::new("assets").join("objects").join(prefix).join(&hash),
-            label,
+            label.clone(),
             format!("https://resources.download.minecraft.net/{prefix}/{hash}"),
             hash,
             Some(asset.size),

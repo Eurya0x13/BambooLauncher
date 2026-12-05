@@ -48,7 +48,8 @@ use tempfile::TempDir;
 #[cfg(not(target_os = "android"))]
 use super::settings::WindowMode;
 use super::{
-    Control, Loader, Progress, Stage, files, game_directory, java, java_requirement, loaders,
+    Control, Loader, Progress, Stage, asset_files, download, files, game_directory, java,
+    java_requirement, loaders,
     manifest::{Artifact, AssetIndex, Library, Platform, Profile, Rule, library_path, safe_name},
     multiplayer::ServerAddress,
     settings::{GAME_USE_LOCK, GameDownloadSource, GameOptions, MemoryInfo, jvm_arguments},
@@ -1126,22 +1127,45 @@ impl ArtifactChecker<'_> {
         &mut self,
         downloads: BTreeMap<PathBuf, loaders::RecordedDownload>,
     ) -> Result<()> {
-        for (relative, download) in downloads {
-            let path = self.cache.join(&relative);
-            self.report_file(&self.label(&path));
-            if self.verify_recorded_file(&path, &download.digest).is_err() {
-                self.control.checkpoint()?;
-                self.repair(&files::FileSpec::new(
-                    relative,
-                    self.label(&path),
-                    download.url,
+        let specs: Vec<_> = downloads
+            .iter()
+            .map(|(path, download)| {
+                files::FileSpec::new(
+                    path.clone(),
+                    path.display().to_string(),
+                    download.url.clone(),
                     download.digest.sha1.clone(),
                     Some(download.digest.size),
-                ))?;
-            }
-            self.checked += 1;
-            self.verified_outputs.insert(path, download.digest);
+                )
+            })
+            .collect();
+        self.check_batch(Stage::Loader, &specs)?;
+        for (path, download) in downloads {
+            self.verified_outputs
+                .insert(self.cache.join(path), download.digest);
         }
+        Ok(())
+    }
+
+    fn check_batch(&mut self, stage: Stage, specs: &[files::FileSpec]) -> Result<()> {
+        if specs.is_empty() {
+            return Ok(());
+        }
+        download::repair_batch(
+            self.cache,
+            self.control,
+            stage,
+            specs,
+            self.integrity,
+            |progress| {
+                (self.report)(Event::FilesChecked {
+                    count: self.checked + progress.files,
+                    total: self.total,
+                    file: progress.file,
+                });
+            },
+        )?;
+        self.checked += specs.len();
         Ok(())
     }
 
@@ -1181,26 +1205,12 @@ impl ArtifactChecker<'_> {
     }
 
     fn check(&mut self, path: &Path, artifact: Option<&Artifact>) -> Result<()> {
-        self.check_named(path, artifact, &self.label(path))
-    }
-
-    fn label(&self, path: &Path) -> String {
-        path.strip_prefix(self.cache)
-            .unwrap_or(path)
-            .display()
-            .to_string()
-    }
-
-    fn check_named(&mut self, path: &Path, artifact: Option<&Artifact>, label: &str) -> Result<()> {
         self.control.checkpoint()?;
-        if let Some(digest) = self.verified_outputs.get(path)
-            && artifact.is_none_or(|file| {
-                file.size == digest.size && file.sha1.eq_ignore_ascii_case(&digest.sha1)
-            })
-        {
+        if self.has_verified(path, artifact) {
             return Ok(());
         }
-        self.report_file(label);
+        let label = self.label(path);
+        self.report_file(&label);
         let metadata = fs::metadata(path)
             .ok()
             .filter(|metadata| metadata.is_file());
@@ -1219,7 +1229,7 @@ impl ArtifactChecker<'_> {
             );
             self.repair(&files::FileSpec::artifact(
                 path.strip_prefix(self.cache)?.to_owned(),
-                label.to_owned(),
+                label,
                 artifact.clone(),
             ))?;
         } else {
@@ -1230,6 +1240,53 @@ impl ArtifactChecker<'_> {
             );
         }
         self.checked += 1;
+        Ok(())
+    }
+
+    fn has_verified(&self, path: &Path, artifact: Option<&Artifact>) -> bool {
+        self.verified_outputs.get(path).is_some_and(|digest| {
+            artifact.is_none_or(|file| {
+                file.size == digest.size && file.sha1.eq_ignore_ascii_case(&digest.sha1)
+            })
+        })
+    }
+
+    fn label(&self, path: &Path) -> String {
+        path.strip_prefix(self.cache)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
+    fn queue_artifact(
+        &mut self,
+        path: &Path,
+        artifact: Option<&Artifact>,
+        batch: &mut BTreeMap<PathBuf, files::FileSpec>,
+    ) -> Result<()> {
+        self.control.checkpoint()?;
+        if self.has_verified(path, artifact) {
+            return Ok(());
+        }
+        let Some(artifact) =
+            artifact.filter(|file| !file.url.is_empty() && files::valid_hash(&file.sha1))
+        else {
+            return self.check(path, artifact);
+        };
+        let relative = path.strip_prefix(self.cache)?;
+        if let Some(queued) = batch.get(relative) {
+            ensure!(
+                queued.size == Some(artifact.size)
+                    && queued.sha1.eq_ignore_ascii_case(&artifact.sha1),
+                "游戏文件的下载校验信息不一致：{}",
+                path.display()
+            );
+        } else {
+            batch.insert(
+                relative.to_owned(),
+                files::FileSpec::artifact(relative.to_owned(), self.label(path), artifact.clone()),
+            );
+        }
         Ok(())
     }
 
@@ -1427,6 +1484,9 @@ fn classpath(
     }));
 
     let mut classpath = Vec::new();
+    let mut pending = BTreeMap::new();
+    #[cfg(not(target_os = "android"))]
+    let mut native_jars = Vec::new();
     for LaunchLibrary {
         library,
         regular,
@@ -1437,7 +1497,7 @@ fn classpath(
             let path = cache.join("libraries").join(library_path(
                 artifact.path.as_deref().context("依赖库缺少文件路径")?,
             )?);
-            checker.check(&path, Some(artifact))?;
+            checker.queue_artifact(&path, Some(artifact), &mut pending)?;
             classpath.push(path);
         } else if !library.has_downloads() {
             let path = cache
@@ -1451,14 +1511,8 @@ fn classpath(
             let path = cache.join("libraries").join(library_path(
                 native.path.as_deref().context("本机依赖缺少文件路径")?,
             )?);
-            checker.check(&path, Some(native))?;
-            extract_natives(
-                &path,
-                natives,
-                library.extraction_excludes(),
-                checker.control,
-            )
-            .with_context(|| format!("解压本机依赖 {}", path.display()))?;
+            checker.queue_artifact(&path, Some(native), &mut pending)?;
+            native_jars.push((path, library.extraction_excludes()));
         }
         #[cfg(target_os = "android")]
         let _ = (native, natives);
@@ -1469,10 +1523,17 @@ fn classpath(
         .unwrap_or(&base.id);
     let jar = safe_name(jar)?;
     let client = version_file(cache, jar, "jar");
-    checker.check(
+    checker.queue_artifact(
         &client,
         (jar == base.id).then_some(&profile.downloads.client),
+        &mut pending,
     )?;
+    checker.check_batch(Stage::Libraries, &pending.into_values().collect::<Vec<_>>())?;
+    #[cfg(not(target_os = "android"))]
+    for (path, excludes) in native_jars {
+        extract_natives(&path, natives, excludes, checker.control)
+            .with_context(|| format!("解压本机依赖 {}", path.display()))?;
+    }
     classpath.push(client);
     let value = std::env::join_paths(classpath)
         .context("组合游戏依赖的 classpath")?
@@ -1548,42 +1609,25 @@ fn game_assets(
         .virtual_assets
         .then(|| assets.join("virtual").join(index_id));
     let resources = index.map_to_resources.then(|| game.join("resources"));
-    let mut hashed = HashSet::new();
+    let objects = asset_files(&index)?;
     checker.total = Some(
         checker.checked
-            + index
-                .objects
-                .values()
-                .map(|asset| asset.hash.to_ascii_lowercase())
-                .collect::<HashSet<_>>()
-                .len()
+            + objects.len()
             + (usize::from(virtual_root.is_some()) + usize::from(resources.is_some()))
                 * index.objects.len(),
     );
+    checker
+        .check_batch(Stage::Assets, &objects)
+        .context("检查游戏资源")?;
     checker.last_update = None;
-    for (name, object) in &index.objects {
-        let hash = object.hash.to_ascii_lowercase();
-        ensure!(files::valid_hash(&hash), "无效游戏资源哈希 {name}");
-        let source = assets.join("objects").join(&hash[..2]).join(&hash);
-        if hashed.insert(hash.clone()) {
-            let artifact = Artifact {
-                url: format!(
-                    "https://resources.download.minecraft.net/{}/{hash}",
-                    &hash[..2]
-                ),
-                sha1: hash.clone(),
-                size: object.size,
-                path: None,
-            };
-            checker
-                .check_named(&source, Some(&artifact), name)
-                .with_context(|| format!("检查游戏资源 {name}"))?;
-        }
-        for (root, managed) in virtual_root
-            .iter()
-            .map(|root| (root, true))
-            .chain(resources.iter().map(|root| (root, false)))
-        {
+    for (root, managed) in virtual_root
+        .iter()
+        .map(|root| (root, true))
+        .chain(resources.iter().map(|root| (root, false)))
+    {
+        for (name, object) in &index.objects {
+            checker.control.checkpoint()?;
+            let hash = object.hash.to_ascii_lowercase();
             let path = root.join(files::archive_path(name)?);
             checker.report_file(name);
             if !path.is_file()
@@ -1591,6 +1635,7 @@ fn game_assets(
                     && checker.integrity
                     && files::verify(&path, &hash, Some(object.size), checker.control).is_err())
             {
+                let source = assets.join("objects").join(&hash[..2]).join(&hash);
                 let mut source =
                     File::open(&source).with_context(|| format!("缺少旧版游戏资源 {name}"))?;
                 files::publish(

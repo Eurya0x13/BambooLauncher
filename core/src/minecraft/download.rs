@@ -1,9 +1,16 @@
-use std::{cell::RefCell, fs::File, io::BufReader, path::Path, sync::Arc};
+use std::{
+    cell::RefCell,
+    fs::{self, File},
+    io::BufReader,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context as _, Result};
 use futures_util::{Stream, StreamExt as _, stream};
 
-use super::{Control, FileSpec, Stage, TRACKED_DOWNLOADS, asset_files, files, transfer};
+use super::{Control, FileSpec, Progress, Stage, TRACKED_DOWNLOADS, asset_files, files, transfer};
 
 pub(super) struct Group<'a> {
     pub root: &'a Path,
@@ -52,7 +59,51 @@ pub(super) fn batch(root: &Path, control: &Control, specs: &[FileSpec]) -> Resul
     transfer::run(fetch(
         control,
         stream::iter(batches(root, None, specs).map(Ok)),
+        true,
     ))
+}
+
+pub(super) fn repair_batch(
+    root: &Path,
+    parent: &Control,
+    stage: Stage,
+    specs: &[FileSpec],
+    integrity: bool,
+    mut report: impl FnMut(Progress),
+) -> Result<()> {
+    // A transfer failure cancels the other downloads in its batch. Keep that
+    // cancellation distinct from the user's launch cancellation.
+    let control = Control {
+        mirror: parent.mirror.clone(),
+        ..Control::default()
+    };
+    control.stage(stage, None);
+    transfer::run(async {
+        let mut changes = parent.changed.subscribe();
+        parent.ready().await?;
+        let work = fetch(
+            &control,
+            stream::iter(batches(root, None, specs).map(Ok)),
+            integrity,
+        );
+        tokio::pin!(work);
+        let mut updates = tokio::time::interval(Duration::from_millis(100));
+        updates.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            if parent.check_cancelled().is_err() {
+                control.cancel();
+            }
+            tokio::select! {
+                result = &mut work => {
+                    parent.check_cancelled()?;
+                    report(control.snapshot());
+                    return result;
+                }
+                _ = updates.tick() => report(control.snapshot()),
+                change = changes.changed() => change?,
+            }
+        }
+    })
 }
 
 pub(super) struct Inventory {
@@ -217,7 +268,7 @@ pub(super) fn install<T: Send>(
                     let assets = transfer::disk(move || {
                         let parsed = serde_json::from_reader(BufReader::new(File::open(index)?))
                             .context("解析 Minecraft 资源索引")?;
-                        asset_files(parsed)
+                        asset_files(&parsed)
                     })
                     .await?;
                     {
@@ -247,6 +298,7 @@ pub(super) fn install<T: Send>(
             fetch(
                 control,
                 stream::select(stream::select(assets, later), ready),
+                true,
             )
             .await
         });
@@ -282,6 +334,7 @@ fn totals<'a>(
 async fn fetch<'a>(
     control: &Control,
     batches: impl Stream<Item = Result<Batch<'a>>>,
+    integrity: bool,
 ) -> Result<()> {
     let persistent = control.download_cache.is_some();
     let checks = if persistent {
@@ -312,13 +365,21 @@ async fn fetch<'a>(
                 let mut misses = Vec::new();
                 let mut hits = 0;
                 let mut bytes = 0;
-                let mut buffer = (!persistent).then(|| Box::new([0; files::BUFFER_SIZE]));
+                let mut buffer =
+                    (integrity && !persistent).then(|| Box::new([0; files::BUFFER_SIZE]));
                 for spec in specs {
                     local.check_cancelled()?;
-                    match spec
-                        .cached_with_buffer(&path.join(&spec.path), &local, buffer.as_deref_mut())
-                        .with_context(|| format!("检查 {}", spec.label))?
-                    {
+                    let path = path.join(&spec.path);
+                    let cached = if integrity {
+                        spec.cached_with_buffer(&path, &local, buffer.as_deref_mut())
+                            .with_context(|| format!("检查 {}", spec.label))?
+                    } else {
+                        fs::metadata(path)
+                            .ok()
+                            .filter(|file| file.is_file() && spec.size == Some(file.len()))
+                            .map(|file| file.len())
+                    };
+                    match cached {
                         Some(size) => {
                             hits += 1;
                             bytes += size;

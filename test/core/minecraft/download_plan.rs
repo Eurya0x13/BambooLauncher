@@ -11,6 +11,113 @@ use url::Url;
 use super::*;
 
 #[test]
+fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Result<()> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let address = listener.local_addr()?;
+    listener.set_nonblocking(true)?;
+    let server = std::thread::spawn(move || -> Result<()> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut requests = Vec::new();
+        // Keep each response pending until the other missing object is requested.
+        while requests.len() < 2 {
+            anyhow::ensure!(std::time::Instant::now() < deadline, "repairs ran serially");
+            let (socket, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let mut reader = BufReader::new(socket);
+            let mut request = String::new();
+            reader.read_line(&mut request)?;
+            let body = match request.split_ascii_whitespace().nth(1) {
+                Some("/missing") => b"missing".as_slice(),
+                Some("/corrupt") => b"correct".as_slice(),
+                _ => anyhow::bail!("unexpected request {request:?}"),
+            };
+            for line in (&mut reader).lines() {
+                if line?.is_empty() {
+                    break;
+                }
+            }
+            requests.push((reader.into_inner(), body));
+        }
+        for (mut socket, body) in requests {
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )?;
+            socket.write_all(body)?;
+        }
+        Ok(())
+    });
+
+    let root = tempfile::tempdir()?;
+    let spec = |name: &str, bytes: &[u8]| -> Result<FileSpec> {
+        Ok(FileSpec::verified_url(
+            name.to_owned(),
+            Url::parse(&format!("http://{address}/{name}"))?,
+            format!("{:x}", Sha1::digest(bytes)),
+            bytes.len() as u64,
+        ))
+    };
+    let cached = spec("cached", b"cached")?;
+    let corrupt = spec("corrupt", b"correct")?;
+    let missing = spec("missing", b"missing")?;
+    fs::write(root.path().join(&cached.path), b"cached")?;
+    fs::write(root.path().join(&corrupt.path), b"damaged")?;
+    let control = Control::default();
+    repair_batch(
+        root.path(),
+        &control,
+        Stage::Assets,
+        std::slice::from_ref(&corrupt),
+        false,
+        |_| {},
+    )?;
+    assert_eq!(fs::read(root.path().join(&corrupt.path))?, b"damaged");
+
+    let specs = [missing, corrupt, cached];
+    let mut completed = 0;
+    let result = repair_batch(root.path(), &control, Stage::Assets, &specs, true, |p| {
+        assert!(p.files >= completed && p.files <= specs.len());
+        completed = p.files;
+    });
+    server.join().unwrap()?;
+    result?;
+    assert_eq!(completed, specs.len());
+    for spec in specs {
+        assert!(
+            spec.cached(&root.path().join(&spec.path), &control)?
+                .is_some()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn launch_asset_batch_failure_does_not_look_like_user_cancellation() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let control = Control::default();
+    let bad = FileSpec::new(
+        "invalid".into(),
+        "invalid".into(),
+        String::new(),
+        String::new(),
+        Some(0),
+    );
+    let result = repair_batch(root.path(), &control, Stage::Assets, &[bad], true, |_| {});
+    assert!(format!("{:#}", result.unwrap_err()).contains("SHA-1"));
+    control.check_cancelled()?;
+    assert!(!root.path().join("invalid").exists());
+    Ok(())
+}
+
+#[test]
 fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
     const INDEX: &[u8] = br#"{"objects":{}}"#;
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
