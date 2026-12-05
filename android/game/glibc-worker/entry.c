@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
     int result = bamboo_run_java(argv[1], argv[2], argv[4], argv[3], "glibc-worker.log",
                                  "dev/bamboo/game/GlibcWorkerProbe", java_args,
                                  sizeof(java_args) / sizeof(java_args[0]), probe_args,
-                                 sizeof(probe_args) / sizeof(probe_args[0]), register_bridge, false, -1);
+                                 sizeof(probe_args) / sizeof(probe_args[0]), register_bridge, NULL, false, -1);
     // The probe has finished all JNI calls. The Guest uses the installed image.
     remove_probe_directory(scratch);
     return result;

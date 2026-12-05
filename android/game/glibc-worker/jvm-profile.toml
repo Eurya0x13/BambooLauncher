@@ -1,6 +1,5 @@
-# The Activity hosts ART and HotSpot together. The standalone probe starts before loading HotSpot.
-sdk_revision = "85236fb49125123ace473db3404308de766e41b3"
-activity_sdk_revision = "cb32effd7feb975f566786963ff863dbb41764be"
+# The Activity and standalone probe use matching packages from this SDK.
+sdk_revision = "5698602be78f306dd38bc6abe6dfd58669dc4e7f"
 
 [[profiles]]
 profile = "bamboojdk-8-arm64"

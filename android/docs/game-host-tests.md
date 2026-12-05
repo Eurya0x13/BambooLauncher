@@ -63,7 +63,7 @@ adb shell am start -S -n 'dev.bamboo.audioqa/.ProbeActivity\$RouteBaseline'
 ## glibc-worker 的 LZ4 回归
 
 提供检出到 `sdk_revision` 的 glibc-worker 源码，构建同线程 JNI 宿主随验证包安装。
-两套宿主的 SDK、Java 归档和 JVM 摘要记录在 [JVM 制品锁](../game/glibc-worker/jvm-profile.toml)。
+两套宿主共用一个 SDK 提交和同一组 JRE 指纹。记录见 [JVM 制品锁](../game/glibc-worker/jvm-profile.toml)。
 
 ```sh
 cargo build-platform android PATH_TO_VALIDATION PATH_TO_GLIBC_WORKER
@@ -90,9 +90,10 @@ LD_LIBRARY_PATH="$jre_lib/server:$jre_lib:$native" \
 检查 `BAMBOO_GLIBC_BOOTSTRAP` 与 `glibc-worker.log` 中的 `BAMBOO_GLIBC_START`，核对所选 profile。
 `BAMBOO_GLIBC_LZ4_OK` 表示 Linux ARM64 LZ4 JNI 压缩和解压校验成功。
 
-要独立回归普通游戏所用的 worker，可在同一验证包内用 Java 处理器运行无参数探针。
+要核对普通游戏所用的借用线程包，可在同一验证包内用 Java 处理器运行无参数探针。
 这条命令使用 `assets/game/glibc-worker-native.jar`，将它解到单独的应用私有目录
-`game_probe`。它直接使用原始 JAR 解出的库。
+`game_probe`。原始 JAR 解出的库通过 SHA-256 映射到随 APK 安装的 ELF。这个命令验证
+打包和装载，ART 与 HotSpot 的共存需要通过 GameActivity 验证。
 
 ```sh
 LD_LIBRARY_PATH="$native" /system/bin/linker64 "$native/libbamboo_java_processor.so" \

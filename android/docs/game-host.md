@@ -16,9 +16,11 @@
 
 ## glibc 模组兼容
 
-模组可以从原始 JAR 解出 Linux ARM64 JNI 库并调用 `System.load`。游戏宿主在模组加载前把当前 JVM 的 `JNIEnv` 交给 glibc-worker，完成握手后，GNU 库由 worker 装载，Android 原生库继续由 bionic 装载。模组的原生依赖须由随包运行时或模组提供。 [JNI 桥](../game/glibc-worker/bridge.c) · [上游装载契约](https://github.com/Eurya0x13/glibc-worker/blob/cb32effd7feb975f566786963ff863dbb41764be/android-jni/docs/en/LOADER_BACKEND.md)
+游戏宿主在模组加载前用 HotSpot 的 `JNIEnv` 启动 glibc-worker 借用线程运行时。GNU owner 负责打开和关闭库，JNI 调用和回调运行在原调用线程。SDK 串行执行多个调用线程的 GNU 调用，有两个普通调用线程槽位，另有一个槽位用于类加载器卸载。Android 原生库继续由 bionic 装载。ARM64 先完成 HotSpot 的网络、NIO 和 `SIGCHLD` 注册，再启用 SDK 的 x18 保护。 [JNI 桥](../game/glibc-worker/bridge.c) · [上游运行时契约](https://github.com/Eurya0x13/glibc-worker/blob/5698602be78f306dd38bc6abe6dfd58669dc4e7f/android-jni/docs/en/RUNTIME.md#borrowed-carriers-in-an-existing-art-process)
 
-普通 APK 包含 GNU loader、glibc 和 Java 8、17、21、25 的 JNI 适配资料。SDK 按运行中 `libjava.so` 与 `libjvm.so` 的摘要选择适配。JNI 临时目录属于当前游戏会话，仍受 Android 文件执行限制。 [JVM 制品锁](../game/glibc-worker/jvm-profile.toml) · [运行时打包](../../scripts/android/glibc-worker/prepare.sh)
+游戏入口正常返回后，由游戏线程释放自己的 SDK 上下文，生命周期线程尝试关闭 SDK。仍有活跃库或调用时，SDK 保留资源直到 `:game` 进程退出。 [原生入口](../game/host/launch.c) · [宿主生命周期](../java/dev/bamboo/game/GlibcWorker.java)
+
+普通 APK 包含 GNU loader、glibc、GNU C++ 运行库和 Java 8、17、21、25 的 JNI 适配资料。按 SDK 清单打包各个库，GNU loader 通过清单中的 SONAME 解析 `libstdc++.so.6` 等依赖。模组调用 `System.load` 或 `System.loadLibrary` 时，SDK 按 ELF 的 SHA-256 匹配随 APK 安装的 LZ4 1.8.0、Snappy 1.1.10.12 和 Zstd JNI 1.5.7-4、1.5.7-6 原始库。新增 GNU JNI 制品需要通过借用线程 ABI 验证再加入清单。地平线随包的 SQLite JDBC 根据 BambooJDK 的 Android 运行时标识选择对应 ABI 的 Bionic 库。 [JVM 制品锁](../game/glibc-worker/jvm-profile.toml) · [GNU JNI 制品锁](../../scripts/android/glibc-worker/prepare-images.py)
 
 ## 游戏音频
 

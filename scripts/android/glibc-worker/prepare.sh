@@ -6,14 +6,10 @@ probe=${5:-0}
 abi=${6:-arm64-v8a}
 case "$abi" in
     arm64-v8a)
-        ndk_triplet=aarch64-linux-android
-        guest_cc=aarch64-linux-gnu-gcc
         lz4_arch=aarch64
         image_hash=25f2e16f54b0232d281fc882ba88c3fb6a4d4ae80c9df35d3c3e19457be8b7cc
         ;;
     x86_64)
-        ndk_triplet=x86_64-linux-android
-        guest_cc=gcc
         lz4_arch=amd64
         image_hash=9008c9b9ae43485c1b6a2c87e3109b1b6ec99684f5f6b3b935026dc001fed77f
         ;;
@@ -27,12 +23,8 @@ scripts=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$scripts/../../.." && pwd)
 integration="$root/android/game/glibc-worker"
 java="$root/android/java/dev/bamboo/game"
-revision_key=activity_sdk_revision
-if [[ "$probe" == 1 ]]; then
-    revision_key=sdk_revision
-fi
-revision=$(python3 -c 'from pathlib import Path; import sys, tomllib; print(tomllib.loads(Path(sys.argv[1]).read_text())[sys.argv[2]])' \
-    "$integration/jvm-profile.toml" "$revision_key")
+revision=$(python3 -c 'from pathlib import Path; import sys, tomllib; print(tomllib.loads(Path(sys.argv[1]).read_text())["sdk_revision"])' \
+    "$integration/jvm-profile.toml")
 exec {cache_lock}>"$cache/glibc-worker.lock"
 flock "$cache_lock"
 if [[ -z "$source_dir" ]]; then
@@ -58,6 +50,9 @@ sdk="$cache/glibc-worker-sdk-$revision"
 if [[ "$abi" != arm64-v8a ]]; then
     sdk+="-$abi"
 fi
+if [[ "$probe" != 1 ]]; then
+    sdk+="-borrowed"
+fi
 host_build="$stage/glibc-worker-native-host"
 mkdir -p "$host_build"
 python3 "$scripts/verify-profile.py" "$cache/runtimes" --abi "$abi" --header "$host_build/bamboo-jvm-profiles.h"
@@ -65,8 +60,22 @@ projects=(core bionic-dlopen android-jni jvm-jni)
 if [[ ! -f "$sdk/source-commit.txt" || $(< "$sdk/source-commit.txt") != "$revision" ||
       ! -f "$sdk/build-profile.txt" || $(< "$sdk/build-profile.txt") != unconfigured ]] ||
    ! (cd "$sdk" && sha256sum --check --status SHA256SUMS installed-SHA256SUMS); then
-    ANDROID_NDK_HOME="$ndk" GW_ABI="$abi" GW_RUNTIME_OUT="$sdk" GW_PACKAGE_LIBSTDCXX=0 \
-        GW_JRE_ADAPTER_HEADER='' \
+    provider=
+    package_cxx=0
+    if [[ "$probe" != 1 ]]; then
+        package_cxx=1
+        provider="$cache/glibc-worker-provider-$revision-$abi"
+        domain=$(python3 "$source_dir/core/scripts/build-domain-runtime.py" --abi "$abi")
+        provider_options=(--abi "$abi" --carrier-compat)
+        if [[ "$abi" == arm64-v8a ]]; then
+            provider_options+=(--sdk-runtime)
+        fi
+        python3 "$source_dir/core/scripts/build-borrowed-runtime.py" \
+            "${provider_options[@]}" "$domain" "$provider"
+        export GW_DOMAIN_RUNTIME="$domain"
+    fi
+    ANDROID_NDK_HOME="$ndk" GW_ABI="$abi" GW_RUNTIME_OUT="$sdk" GW_PACKAGE_LIBSTDCXX="$package_cxx" \
+        GW_BORROWED_PROVIDER="$provider" GW_JRE_ADAPTER_HEADER='' \
         bash "$source_dir/scripts/build-runtime.sh" --module jvm-jni
     for project in "${projects[@]}"; do
         mkdir -p "$sdk/cmake/$project"
@@ -86,10 +95,27 @@ library_prefix=libguest_
 if [[ "$probe" == 1 ]]; then
     library_prefix=libguest_same_thread_
 fi
-for library in loader libc math pthread dl rt unwind; do
-    install -m 644 "$sdk/libguest_$library.so" "$native/$library_prefix$library.so"
-done
-sed "s/\tlibguest_/\t$library_prefix/" "$sdk/glibc-libs.tsv" > "$resources/glibc-libs.tsv"
+catalog="$resources/glibc-libs.tsv"
+while IFS=$'\t' read -r soname image digest; do
+    if [[ -z "$soname" || ! "$image" =~ ^libguest_[a-z0-9_]+\.so$ || ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+        printf 'Invalid GNU SDK library catalog row for %s\n' "$soname" >&2
+        exit 1
+    fi
+    packaged="$library_prefix${image#libguest_}"
+    install -m 644 "$sdk/$image" "$native/$packaged"
+    printf '%s\t%s\t%s\n' "$soname" "$packaged" "$digest"
+done < "$sdk/glibc-libs.tsv" > "$catalog"
+if [[ "$probe" != 1 ]]; then
+    if ! grep -Fq $'libstdc++.so.6\tlibguest_stdcpp.so\t' "$catalog"; then
+        printf 'The GNU SDK is missing its C++ runtime\n' >&2
+        exit 1
+    fi
+    for image in libguest_service.so libguest_dispatch.so; do
+        install -m 644 "$sdk/$image" "$native/"
+    done
+    python3 "$scripts/prepare-images.py" "$abi" "$cache" "$native" "$resources/guest-images.tsv"
+    install -m 644 "$root"/android/third_party/glibc-worker/*.txt "$stage/glibc-licenses/"
+fi
 install -m 644 "$sdk/licenses/"* "$stage/glibc-licenses/"
 install -m 644 "$source_dir/LICENSE" "$stage/glibc-licenses/glibc-worker-LICENSE"
 
@@ -102,31 +128,11 @@ jar --create --file "$stage/glibc-worker-native.jar" -C "$classes" .
 cmake -S "$integration" -B "$host_build" \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
-    -DGW_BOOTSTRAP_INCLUDE="$sdk/include/internal" -DBAMBOO_GLIBC_PROBE="$probe" \
+    -DBAMBOO_GLIBC_PROBE="$probe" \
     -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH "-DCMAKE_PREFIX_PATH=${prefixes%;}"
 cmake --build "$host_build"
 if [[ "$probe" != 1 ]]; then
     install -m 755 "$host_build/libbamboo_glibc.so" "$native/"
-    # NativeActivity already hosts ART. This process uses the paired-worker SDK.
-    guest_ffi="$source_dir/core/build/ffi-linux/$abi"
-    host_cc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/${ndk_triplet}29-clang"
-    if [[ ! -f "$guest_ffi/lib/libffi.a" ]]; then
-        GW_ABI="$abi" ANDROID_NDK_HOME="$ndk" bash "$source_dir/core/scripts/build-ffi.sh" "$host_cc"
-    fi
-    jni="$source_dir/android-jni"
-    # Copy only jni.h so the GNU compiler uses its own libc headers.
-    jni_headers="$host_build/jni"
-    mkdir -p "$jni_headers"
-    install -m 644 "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/jni.h" "$jni_headers/"
-    python3 "$jni/scripts/gen-jni.py" --jni-header "$jni_headers/jni.h" --output "$host_build/generated"
-    mapfile -t abi_flags < "$sdk/generated/abi-flags.txt"
-    "$guest_cc" -O2 -fPIE -pie "${abi_flags[@]}" \
-        -I "$jni/include" -I "$jni/src/common" -I "$jni/src/guest" \
-        -I "$source_dir/core/include" -I "$source_dir/bionic-dlopen/include" \
-        -I "$jni_headers" -I "$host_build" -I "$guest_ffi/include" \
-        "$jni/src/guest/service_main.c" "$jni/src/guest/full_guest.c" \
-        "$jni/src/guest/rpc.c" "$jni/src/guest/guest_loader.c" "$guest_ffi/lib/libffi.a" \
-        -ldl -pthread -o "$native/libbamboo_guest_worker.so"
     exit 0
 fi
 install -m 755 "$host_build/libbamboo_glibc_host.so" "$native/"

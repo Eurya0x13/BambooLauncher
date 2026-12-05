@@ -27,7 +27,7 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 cargo build-platform android PATH_TO_VALIDATION
 ```
 
-普通 APK 会从锁定的 glibc-worker 源码构建 GNU JNI 运行时。Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链及 glibc 开发头文件、bison、gawk 和 texinfo。可通过 `BAMBOO_GLIBC_WORKER_SOURCE` 复用检出到 `activity_sdk_revision` 的源码。若要构建同线程验证宿主，使用检出到 `sdk_revision` 的源码作为第二个参数。 [同线程 JNI 验证](game-host-tests.md#glibc-worker-的-lz4-回归)
+普通 APK 会从 `sdk_revision` 锁定的 glibc-worker 源码构建 GNU JNI。Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链、glibc 开发头文件、bison、gawk 和 texinfo。ARM64 的 GNU C++ 运行库还需要 GMP、MPFR 和 MPC 开发包。通过 `BAMBOO_GLIBC_WORKER_SOURCE` 可复用对应提交的源码。第二个参数可指定同一检出，为 APK 另打独立的同线程验证宿主。 [同线程 JNI 验证](game-host-tests.md#glibc-worker-的-lz4-回归)
 
 完整 APK 当前构建 ARM64。验证 x86_64 的 JVM 与 GNU JNI 时，可把 `x86_64` 传给 `scripts/android/prepare-runtimes.sh` 的第二个参数，以及 `scripts/android/glibc-worker/prepare.sh` 的第六个参数。为每种 ABI 使用各自的运行时缓存目录。Java 8 的 JVM 库分别位于 `lib/aarch64` 与 `lib/amd64`，Java 17 起统一位于 `lib`。
 
