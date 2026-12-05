@@ -1,10 +1,12 @@
 #include "bridge.h"
 #include "jvm_adapter.h"
+#include "runtime_bridge.h"
 
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 struct runtime_profile {
     const char *java_specification_version;
@@ -13,6 +15,25 @@ struct runtime_profile {
 };
 
 #include "bamboo-jvm-profiles.h"
+
+#if BAMBOO_GLIBC_BORROWED
+static int bamboo_start_guest(JNIEnv *env, char *loader, char *service, const char *library_path,
+                              struct gw_host_bridge_config *bridge) {
+    const struct gw_host_runtime_config config = {
+        .version = GW_HOST_RUNTIME_CONFIG_V3,
+        .size = sizeof(config),
+        .backend = GW_EXECUTION_BORROWED_CARRIER,
+#if defined(__aarch64__)
+        .borrowed_options = GW_HOST_BORROWED_X18,
+#endif
+        .loader_path = loader,
+        .library_path = library_path,
+        .service_path = service,
+        .bridge = bridge,
+    };
+    return gw_host_runtime_start(env, &config);
+}
+#endif
 
 static int start_worker(JNIEnv *env, const char *home, const char *native_dir,
                         const char *library_path, const char *catalog,
@@ -47,7 +68,7 @@ static int start_worker(JNIEnv *env, const char *home, const char *native_dir,
     struct gw_host_bridge_config bridge = {
         .abi_version = GW_HOST_BRIDGE_CONFIG_V2,
         .struct_size = sizeof(bridge),
-        .flags = GW_HOST_VM_ADAPTER | (*catalog ? 0 : GW_HOST_DIRECT_IMAGES),
+        .flags = GW_HOST_VM_ADAPTER,
         .native_directory = native_dir,
         .image_catalog = catalog,
         .jre_library_path = java,
@@ -80,3 +101,21 @@ JNIEXPORT jint JNICALL Java_dev_bamboo_game_GlibcWorker_initialize(
     }
     return status;
 }
+
+#if BAMBOO_GLIBC_BORROWED
+JNIEXPORT jint JNICALL Java_dev_bamboo_game_GlibcWorker_releaseThread(JNIEnv *env, jclass type) {
+    (void)env;
+    (void)type;
+    int status = gw_host_runtime_release_thread();
+    dprintf(STDERR_FILENO, "BAMBOO_GLIBC_RELEASE status=%d\n", status);
+    return status;
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GlibcWorker_shutdown(JNIEnv *env, jclass type) {
+    (void)env;
+    (void)type;
+    // App-loader libraries can stay live until this game process exits.
+    int status = gw_host_runtime_shutdown();
+    dprintf(STDERR_FILENO, "BAMBOO_GLIBC_SHUTDOWN status=%d\n", status);
+}
+#endif

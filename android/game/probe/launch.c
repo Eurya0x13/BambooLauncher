@@ -54,7 +54,7 @@ static int run_probe(const char *files, const char *jre, const char *libraries,
         "--accessToken", "0", "--userType", "legacy", "--versionType", "release", "--demo",
     };
     return bamboo_run_java(jre, libraries, classpath, game, NULL, "net/minecraft/client/main/Main",
-                           java_args, ARRAY_LENGTH(java_args), game_args, ARRAY_LENGTH(game_args), NULL, true, -1);
+                           java_args, ARRAY_LENGTH(java_args), game_args, ARRAY_LENGTH(game_args), NULL, NULL, true, -1);
 #else
     char classpath[PATH_MAX];
     if (snprintf(classpath, sizeof(classpath), "%s/probe.jar:%s/lwjgl.jar:%s/lwjgl-glfw.jar",
@@ -66,7 +66,7 @@ static int run_probe(const char *files, const char *jre, const char *libraries,
     };
     const char *probe_args[] = {host_library};
     return bamboo_run_java(jre, libraries, classpath, files, NULL, "dev/bamboo/game/SurfaceProbe",
-                           java_args, ARRAY_LENGTH(java_args), probe_args, ARRAY_LENGTH(probe_args), NULL, true, -1);
+                           java_args, ARRAY_LENGTH(java_args), probe_args, ARRAY_LENGTH(probe_args), NULL, NULL, true, -1);
 #endif
 }
 

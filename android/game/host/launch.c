@@ -33,6 +33,14 @@ static bool prepare_game(JNIEnv *env) {
     return !(*env)->ExceptionCheck(env) && bamboo_startup_register(env);
 }
 
+static void finish_game(JNIEnv *env) {
+    jclass type = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorker");
+    jmethodID finish = type ? (*env)->GetStaticMethodID(env, type, "finishGame", "()V") : NULL;
+    if (finish) {
+        (*env)->CallStaticVoidMethod(env, type, finish);
+    }
+}
+
 #if BAMBOO_ANDROID_VULKAN_QA
 static bool wants_vulkan(const char *const *arguments, size_t count) {
     for (size_t i = 0; i < count; ++i) {
@@ -369,7 +377,7 @@ int bamboo_launch(ANativeActivity *activity) {
     bamboo_startup_enter_jvm();
     result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY], fields[LOG],
                              fields[MAIN], options, java_count + host_count,
-                             game_args, game_count, before_main, true, exit_status_fd);
+                             game_args, game_count, before_main, finish_game, true, exit_status_fd);
 
 finish:
     bamboo_pacing_stop();

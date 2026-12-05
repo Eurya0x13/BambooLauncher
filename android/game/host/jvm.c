@@ -123,8 +123,8 @@ static int run_java(const char *home, const char *library_dir, const char *class
                     const char *game_dir, const char *log_path,
                     const char *main_class, const char *const *java_args, size_t java_count,
                     const char *const *game_args, size_t game_count,
-                    bool (*before_main)(JNIEnv *), bool destroy_vm, int exit_status_fd,
-                    bool embedded) {
+                    bool (*before_main)(JNIEnv *), void (*after_main)(JNIEnv *),
+                    bool destroy_vm, int exit_status_fd, bool embedded) {
     if (java_count > BAMBOO_MAX_JAVA_ARGS || game_count > BAMBOO_MAX_GAME_ARGS ||
         (!embedded && (chdir(game_dir) != 0 || setenv("JAVA_HOME", home, 1) != 0 ||
                        setenv("HOME", game_dir, 1) != 0))) {
@@ -254,6 +254,14 @@ static int run_java(const char *home, const char *library_dir, const char *class
     }
 #endif
     result = invoke_main(env, main_class, game_args, game_count, before_main);
+    if (after_main) {
+        after_main(env);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionDescribe(env);
+            (*env)->ExceptionClear(env);
+            result = 1;
+        }
+    }
     if (destroy_vm) {
         (*vm)->DestroyJavaVM(vm);
     }
@@ -276,9 +284,10 @@ int bamboo_run_java(const char *home, const char *library_dir, const char *class
                     const char *game_dir, const char *log_path,
                     const char *main_class, const char *const *java_args, size_t java_count,
                     const char *const *game_args, size_t game_count,
-                    bool (*before_main)(JNIEnv *), bool destroy_vm, int exit_status_fd) {
+                    bool (*before_main)(JNIEnv *), void (*after_main)(JNIEnv *),
+                    bool destroy_vm, int exit_status_fd) {
     return run_java(home, library_dir, classpath, game_dir, log_path, main_class,
-                    java_args, java_count, game_args, game_count, before_main,
+                    java_args, java_count, game_args, game_count, before_main, after_main,
                     destroy_vm, exit_status_fd, false);
 }
 
@@ -287,7 +296,7 @@ int bamboo_run_embedded_session(const char *home, const char *libraries, const c
                                const char *directory, bool (*prepare)(JNIEnv *)) {
     const char *options[] = {"-Xmx192m", "-Xcheck:jni", "-XX:-UsePerfData", "-Xrs"};
     return run_java(home, libraries, jar, directory, "", "dev/bamboo/game/EmbeddedSession",
-                    options, sizeof(options) / sizeof(*options), NULL, 0, prepare,
+                    options, sizeof(options) / sizeof(*options), NULL, 0, prepare, NULL,
                     false, -1, true);
 }
 #endif

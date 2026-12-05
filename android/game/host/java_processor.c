@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
     int result = bamboo_run_java(argv[JAVA_HOME], argv[LIBRARIES], argv[CLASSPATH],
                                  argv[STAGE], "", argv[MAIN_CLASS], options, 1,
                                  (const char *const *)&argv[FIRST_ARG], argc - FIRST_ARG,
-                                 NULL, true, -1);
+                                 NULL, NULL, true, -1);
     close(lock);
     return result;
 }
