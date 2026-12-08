@@ -10,7 +10,7 @@ case "$abi" in
     x86_64) arch=x86_64 ;;
     *) printf 'Unsupported Android JRE ABI: %s\n' "$abi" >&2; exit 2 ;;
 esac
-source_url=https://github.com/Eurya0x13/BambooJDK/releases/download/v0.1.0
+source_url=https://github.com/Eurya0x13/BambooJDK/releases/download/v0.1.1
 mkdir -p -- "$directory"
 
 fetch_runtime() (
