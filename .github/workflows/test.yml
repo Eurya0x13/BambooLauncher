@@ -8,23 +8,24 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   rust:
-    name: Rust / ${{ matrix.package }}
+    name: Rust / workspace
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        package: [bamboo-core, bamboo-launcher, bamboo-platform-build]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      - run: cargo test --locked -p "${{ matrix.package }}" -j 2
+      - run: cargo test --workspace --locked
 
   host:
     name: Host / ${{ matrix.suite }}
