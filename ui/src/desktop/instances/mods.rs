@@ -117,7 +117,7 @@ impl ModPage {
             .filter(|item| {
                 self.filter
                     .includes(item, instance.mod_updates.available(item).is_some())
-                    && item.record.name.to_lowercase().contains(&query)
+                    && (query.is_empty() || item.record.name.to_lowercase().contains(&query))
             })
             .collect()
     }
@@ -189,16 +189,18 @@ impl AppShell {
         self.prune_mod_selection(cx);
         cx.notify();
         cx.spawn(async move |view, cx| {
-            let mut queue = files.into_iter().peekable();
-            while let Some((filename, mut fingerprint)) = queue.next() {
-                let (returned_checker, filename, checked, fingerprint) = cx
+            let mut remaining = files.into_iter().peekable();
+            while remaining.peek().is_some() {
+                let batch: Vec<_> = remaining.by_ref().take(64).collect();
+                let (returned_checker, checked_batch) = cx
                     .background_executor()
                     .spawn(async move {
-                        let result = checker.check(&filename, &mut fingerprint);
-                        (checker, filename, result, fingerprint)
+                        let results = checker.check_batch(&batch);
+                        (checker, results)
                     })
                     .await;
                 checker = returned_checker;
+                let next_name = remaining.peek().map(|(name, _)| name.clone());
                 let active = view.update(cx, |view, cx| {
                     let Some(instance) = view.library.instance_mut(id) else {
                         return false;
@@ -207,21 +209,23 @@ impl AppShell {
                     if updates.revision != revision {
                         return false;
                     }
-                    if let Some(fingerprint) = fingerprint {
-                        updates.fingerprints.insert(filename.clone(), fingerprint);
-                    } else {
-                        updates.fingerprints.remove(&filename);
+                    for (filename, fingerprint, checked) in checked_batch {
+                        if let Some(fingerprint) = fingerprint {
+                            updates.fingerprints.insert(filename.clone(), fingerprint);
+                        } else {
+                            updates.fingerprints.remove(&filename);
+                        }
+                        updates.results.insert(
+                            filename,
+                            match checked {
+                                Ok(Some(result)) => ModCheckResult::Identified(result),
+                                Ok(None) => ModCheckResult::Unidentified,
+                                Err(error) => ModCheckResult::Failed(format!("{error:#}")),
+                            },
+                        );
                     }
-                    updates.results.insert(
-                        filename,
-                        match checked {
-                            Ok(Some(result)) => ModCheckResult::Identified(result),
-                            Ok(None) => ModCheckResult::Unidentified,
-                            Err(error) => ModCheckResult::Failed(format!("{error:#}")),
-                        },
-                    );
-                    updates.state = match queue.peek() {
-                        Some((next, _)) => ModCheckState::Checking(next.clone()),
+                    updates.state = match next_name {
+                        Some(next) => ModCheckState::Checking(next),
                         None => {
                             updates
                                 .fingerprints

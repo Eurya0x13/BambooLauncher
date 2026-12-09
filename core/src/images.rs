@@ -27,6 +27,14 @@ pub(crate) fn png(thumbnail: DynamicImage) -> Option<Vec<u8>> {
     Some(png.into_inner())
 }
 
+pub fn thumbnail_rgba(bytes: &[u8], width: u32, height: u32) -> Option<RgbaImage> {
+    Some(
+        decode(bytes)?
+            .resize_to_fill(width, height, FilterType::Lanczos3)
+            .into_rgba8(),
+    )
+}
+
 pub fn thumbnail_png(bytes: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     png(decode(bytes)?.resize_to_fill(width, height, FilterType::Lanczos3))
 }

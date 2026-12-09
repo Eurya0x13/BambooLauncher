@@ -110,6 +110,16 @@ pub(super) fn decode_thumbnail(
     )))
 }
 
+pub(super) fn decode_render_thumbnail(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+) -> Option<Arc<RenderImage>> {
+    Some(render_icon(crate::images::thumbnail_rgba(
+        bytes, width, height,
+    )?))
+}
+
 fn render_icon(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
@@ -202,7 +212,7 @@ pub(super) fn resource_mark(
     })
 }
 
-#[derive(Clone, Hash)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 struct InstalledModIcon {
     path: PathBuf,
     id: super::model::ItemId,
@@ -210,11 +220,27 @@ struct InstalledModIcon {
     edge: u32,
 }
 
+#[derive(Default)]
+struct InstalledModIcons(VecDeque<InstalledModIcon>);
+
+impl Global for InstalledModIcons {}
+
+const RETAINED_INSTALLED_MOD_ICONS: usize = 128;
+
 impl Asset for InstalledModIcon {
     type Source = Self;
     type Output = Option<Arc<RenderImage>>;
 
-    fn load(source: Self, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+    fn load(source: Self, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        let retained = &mut cx.default_global::<InstalledModIcons>().0;
+        if let Some(index) = retained.iter().position(|existing| existing == &source) {
+            retained.remove(index);
+        }
+        retained.push_back(source.clone());
+        let oldest = (retained.len() > RETAINED_INSTALLED_MOD_ICONS).then(|| retained.pop_front());
+        if let Some(Some(oldest)) = oldest {
+            cx.remove_asset::<Self>(&oldest);
+        }
         async move {
             crate::minecraft::mod_icon::thumbnail_at(&source.path, source.edge).map(render_icon)
         }
@@ -223,11 +249,27 @@ impl Asset for InstalledModIcon {
 
 struct ModProjectIconUrl;
 
+#[derive(Default)]
+struct ModProjectIconUrls(VecDeque<String>);
+
+impl Global for ModProjectIconUrls {}
+
+const RETAINED_MOD_PROJECT_URLS: usize = 256;
+
 impl Asset for ModProjectIconUrl {
     type Source = String;
     type Output = Option<SharedString>;
 
-    fn load(id: String, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+    fn load(id: String, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        let retained = &mut cx.default_global::<ModProjectIconUrls>().0;
+        if let Some(index) = retained.iter().position(|existing| existing == &id) {
+            retained.remove(index);
+        }
+        retained.push_back(id.clone());
+        let oldest = (retained.len() > RETAINED_MOD_PROJECT_URLS).then(|| retained.pop_front());
+        if let Some(Some(oldest)) = oldest {
+            cx.remove_asset::<Self>(&oldest);
+        }
         async move { modrinth::mod_icon_url(&id).map(Into::into) }
     }
 }

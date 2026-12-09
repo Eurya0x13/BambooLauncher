@@ -1274,7 +1274,7 @@ impl AppShell {
             .downloads
             .iter()
             .find(|download| download.id == id)
-            .expect("active download")
+            .ok_or_else(|| anyhow::anyhow!(tr!("下载任务不存在")))?
             .ticket
             .destination()?;
         match result {
@@ -1283,7 +1283,7 @@ impl AppShell {
                     .downloads
                     .iter()
                     .find(|download| download.id == id)
-                    .expect("migration download");
+                    .ok_or_else(|| anyhow::anyhow!(tr!("下载任务不存在")))?;
                 let DownloadKind::Migration(profile) = &download.kind else {
                     unreachable!("migration result");
                 };
@@ -1323,7 +1323,10 @@ impl AppShell {
                     .find(|job| job.id == id)
                     .map(|job| &job.kind)
                 {
-                    let instance = self.library.instance_mut(id).expect("loader change target");
+                    let instance = self
+                        .library
+                        .instance_mut(id)
+                        .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
                     store::save_loader_change(instance, loader.as_ref(), &version)?;
                     instance.loader = loader
                         .as_ref()
@@ -1344,7 +1347,10 @@ impl AppShell {
                         .refresh(&self.library.instances, window, cx);
                     return Ok(());
                 }
-                let instance = self.library.instance_mut(id).expect("installation target");
+                let instance = self
+                    .library
+                    .instance_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
                 instance.directory = Some(store::save_new_instance(
                     instance,
                     &version,
@@ -1373,7 +1379,10 @@ impl AppShell {
                 self.library.local_game_versions.insert(installed_game);
             }
             InstallResult::Mods(staged) => {
-                let instance = self.library.instance(id).expect("installation target");
+                let instance = self
+                    .library
+                    .instance(id)
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
                 let installed: Vec<_> = store::install_mods(instance, staged)?
                     .into_iter()
                     .map(|record| InstalledMod {
@@ -1382,12 +1391,18 @@ impl AppShell {
                         enabled: true,
                     })
                     .collect();
-                let instance = self.library.instance_mut(id).expect("installation target");
+                let instance = self
+                    .library
+                    .instance_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
                 instance.mods.splice(0..0, installed);
                 instance.mod_updates.invalidate();
             }
             InstallResult::ModUpdates(staged) => {
-                let instance = self.library.instance_mut(id).expect("update target");
+                let instance = self
+                    .library
+                    .instance_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
                 let directory = instance
                     .content_directory()
                     .ok_or_else(|| anyhow::anyhow!(tr!("目标实例目录不存在")))?;
@@ -1418,7 +1433,7 @@ impl AppShell {
                 };
                 self.library
                     .instance_mut(id)
-                    .expect("installation target")
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?
                     .assets
                     .insert(0, item);
             }
@@ -1432,7 +1447,7 @@ impl AppShell {
                     .downloads
                     .iter()
                     .find(|download| download.id == id)
-                    .expect("world download");
+                    .ok_or_else(|| anyhow::anyhow!(tr!("下载任务不存在")))?;
                 let (record, contents) = store::install_world(directory, staged, |folder| {
                     download.save(persistence::State::PublishingWorld(folder.to_owned()))
                 })?;
@@ -1444,7 +1459,10 @@ impl AppShell {
                         record,
                     })
                     .collect();
-                let instance = self.library.instance_mut(id).expect("world owner");
+                let instance = self
+                    .library
+                    .instance_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
                 instance.worlds.insert(
                     0,
                     WorldSave {
@@ -1458,7 +1476,10 @@ impl AppShell {
                 }
             }
             InstallResult::PackUpdated(staged) => {
-                let instance = self.library.instance_mut(id).expect("pack update target");
+                let instance = self
+                    .library
+                    .instance_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
                 instance.version_kind = Some(version_kind(&staged.game));
                 instance.version = staged.game.id.clone();
                 instance.loader = staged

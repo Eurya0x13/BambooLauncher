@@ -1,12 +1,12 @@
 use std::{
     collections::HashSet,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 
 use gpui_kit::{
-    App, Context, Image, IntoElement, ObjectFit, ParentElement as _, Styled as _, StyledImage as _,
-    Window, div, img,
+    App, Context, IntoElement, ObjectFit, ParentElement as _, RenderImage, Styled as _,
+    StyledImage as _, Window, div, img,
 };
 use serde::Deserialize;
 use url::Url;
@@ -17,7 +17,7 @@ use crate::design_system::{
 
 use super::{
     app_shell::{AppShell, Route},
-    assets::decode_thumbnail,
+    assets::decode_render_thumbnail,
     model::{Instance, ItemId},
     page_scaffold::PageScaffold,
     widgets::{column, empty, instance_mark, instance_meta, loader_tag, muted, row},
@@ -39,7 +39,7 @@ pub(super) struct Article {
     date: String,
     url: Url,
     image_url: Option<Url>,
-    thumbnail: Option<Arc<Image>>,
+    thumbnail: Option<Arc<RenderImage>>,
 }
 
 #[derive(Deserialize)]
@@ -63,11 +63,16 @@ struct NewsFeed {
     entries: Vec<NewsEntry>,
 }
 
-fn news_agent() -> ureq::Agent {
+static NEWS_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
+        .max_idle_connections_per_host(4)
         .build()
         .into()
+});
+
+fn news_agent() -> ureq::Agent {
+    NEWS_AGENT.clone()
 }
 
 fn fetch_news() -> Option<Vec<Article>> {
@@ -171,7 +176,7 @@ impl AppShell {
                 .limit(3 * 1024 * 1024)
                 .read_to_vec()
                 .ok()?;
-            decode_thumbnail(&bytes, 160, 90)
+            decode_render_thumbnail(&bytes, 160, 90)
         });
         cx.spawn(async move |view, cx| {
             let Some(thumbnail) = task.await else { return };

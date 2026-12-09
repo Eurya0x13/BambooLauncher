@@ -27,7 +27,7 @@ static CUTOUT: Mutex<CutoutState> = Mutex::new(CutoutState {
 
 pub(crate) fn observe(cx: &mut Context<AppShell>) {
     let (sender, receiver) = async_channel::bounded(1);
-    CUTOUT.lock().unwrap().updates = Some(sender);
+    CUTOUT.lock().unwrap_or_else(|e| e.into_inner()).updates = Some(sender);
     cx.spawn(async move |shell, cx| {
         while receiver.recv().await.is_ok() {
             if shell.update(cx, |_, cx| cx.notify()).is_err() {
@@ -40,7 +40,7 @@ pub(crate) fn observe(cx: &mut Context<AppShell>) {
 
 pub(crate) fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
     let scale = window.scale_factor();
-    let cutout = CUTOUT.lock().unwrap().physical;
+    let cutout = CUTOUT.lock().unwrap_or_else(|e| e.into_inner()).physical;
     let to_dp = |physical| px(physical as f32 / scale);
     let [left, top, right, bottom] = cutout.insets.map(to_dp);
     let [left_bounds, right_bounds] = cutout.side_bounds;
@@ -71,7 +71,7 @@ pub(crate) fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
 }
 
 pub fn update_cutout(insets: [i32; 4], side_bounds: [[i32; 2]; 2], waterfall: [i32; 2]) {
-    let mut state = CUTOUT.lock().unwrap();
+    let mut state = CUTOUT.lock().unwrap_or_else(|e| e.into_inner());
     let physical = Cutout {
         insets,
         side_bounds,

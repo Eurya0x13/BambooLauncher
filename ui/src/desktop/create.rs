@@ -830,7 +830,8 @@ impl AppShell {
             .enumerate()
             .filter(|(_, release)| {
                 wizard.kind.is_none_or(|kind| version_kind(release) == kind)
-                    && (release.id.to_lowercase().contains(&query)
+                    && (query.is_empty()
+                        || release.id.to_lowercase().contains(&query)
                         || (release.id == "20w14infinite" && "20w14∞".contains(&query)))
             })
             .map(|(index, _)| index)
@@ -962,7 +963,7 @@ impl AppShell {
                         .child(
                             Button::with_content(
                                 release.id.clone(),
-                                format!("{}，{}，{}", release.id, kind.label(), date),
+                                format!("{} - {} - {}", release.id, kind.label(), date),
                                 content,
                             )
                             .tile()
@@ -1275,7 +1276,7 @@ impl AppShell {
         let mut matches: Vec<_> = wizard
             .builds(wizard.loader)
             .iter()
-            .filter(|build| build.version.to_lowercase().contains(&filter))
+            .filter(|build| filter.is_empty() || build.version.to_lowercase().contains(&filter))
             .cloned()
             .collect();
         if !filter.is_empty() {
