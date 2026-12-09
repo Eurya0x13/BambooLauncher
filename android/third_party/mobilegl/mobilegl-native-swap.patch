@@ -2,8 +2,9 @@ diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Bac
 index 1300d8d..83bca7d 100644
 --- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-@@ -9,6 +9,15 @@
+@@ -9,7 +9,16 @@
  #include "DirectGLESInternal.h"
+ #include "BackendObject_DirectGLES.h"
  
  namespace MobileGL::MG_Backend::DirectGLES {
 +#if defined(__ANDROID__)
@@ -16,12 +17,12 @@ index 1300d8d..83bca7d 100644
 +#endif
 +
      namespace {
-         // Backend fence handle: a native ES sync plus the ES context
-         // generation it was created under.
-@@ -614,14 +623,22 @@ namespace MobileGL::MG_Backend::DirectGLES {
+         // A native fence belongs to the native share group that created it.
+         struct GLESSyncObject {
+@@ -622,14 +631,22 @@ namespace MobileGL::MG_Backend::DirectGLES {
          // surface's native window, and a pbuffer has none (Android's dereferences it regardless).
          NativeSessionState& session = ActiveNativeSession(); // before the lock: it takes it too
-         const EGLSurface drawSurface = session.Draw;
+         const EGLSurface drawSurface = CurrentContextDrawSurface();
 -        Bool windowSurface = false;
 +        NativeWindowType window{};
          if (drawSurface != EGL_NO_SURFACE) {
@@ -44,7 +45,7 @@ index 1300d8d..83bca7d 100644
              const MG_Util::Damage::Region& damage = MG_Backend::CurrentPresentDamage();
              EGLint rects[MG_Util::Damage::kMaxRects * 4] = {};
              const EGLint count = static_cast<EGLint>(MG_Util::Damage::NativeSwapRects(windowSurface, damage, rects));
-@@ -638,7 +655,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -646,7 +663,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
                               "surface; presenting through eglSwapBuffers for the rest of the process");
                  mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
              }
@@ -52,4 +53,4 @@ index 1300d8d..83bca7d 100644
 +        } else if (!handled && g_EGLFuncs.eglSwapBuffers != nullptr) {
              mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
          }
-         if (mglSwapped == EGL_TRUE) TextureImpl::EndDrawTextureBatch();
+         if (mglSwapped == EGL_TRUE) {

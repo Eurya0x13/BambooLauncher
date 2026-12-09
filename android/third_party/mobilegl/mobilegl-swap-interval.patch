@@ -19,8 +19,8 @@ diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESContext.cpp b/MobileGL/MG_
      namespace {
          // Last swap interval the app requested through eglSwapInterval; -1 = never
          // requested (keep the EGL default of 1). Re-applied when the window surface
-@@ -1239,6 +1250,12 @@
-             const EGLSurface surface = ActiveNativeSession().Draw;
+@@ -1296,6 +1307,12 @@
+             const EGLSurface surface = CurrentContextDrawSurface();
              if (!g_EGLFuncs.eglSwapInterval || g_Display == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE) return;
              const EGLBoolean ok = g_EGLFuncs.eglSwapInterval(g_Display, g_requestedSwapInterval);
 +#if defined(__ANDROID__)

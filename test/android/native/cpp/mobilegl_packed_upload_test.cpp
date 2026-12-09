@@ -5,8 +5,8 @@
 #include <iostream>
 #include <vector>
 
-namespace packed = MobileGL::MG_Backend::DirectGLES::TextureImpl::PackedTextureUpload;
-namespace boxes = MobileGL::MG_Backend::DirectGLES::TextureImpl::TextureUploadBoxes;
+namespace packed = MobileGL::MG_Util::PackedTextureUpload;
+namespace boxes = MobileGL::MG_Util::TextureUploadBoxes;
 
 static void atlasReplay() {
     constexpr int atlasWidth = 1024;
@@ -21,8 +21,8 @@ static void atlasReplay() {
     std::array<std::vector<std::uint8_t>, levels> shadow;
     std::array<std::vector<std::uint8_t>, levels> original;
     std::array<std::vector<std::uint8_t>, levels> expected;
-    packed::Batch batch;
-    std::uint64_t unionTexels = 0;
+    packed::Plan plan;
+    std::size_t regionCount = 0;
     for (int level = 0; level < levels; ++level) {
         const auto pitch = packed::BytesPerTexel * (atlasWidth >> level);
         const auto size = pitch * (atlasHeight >> level);
@@ -32,13 +32,13 @@ static void atlasReplay() {
         }
         original[level].assign(size, 91);
         expected[level] = original[level];
-        unionTexels += (464 >> level) * (368 >> level);
         for (const auto& rect : rects) {
             const int x = rect[0] >> level, y = rect[1] >> level;
             const int width = rect[2] >> level, height = rect[3] >> level;
             const auto offset = y * pitch + x * packed::BytesPerTexel;
             const auto* pixels = shadow[level].data() + offset;
-            batch.regions[batch.count++] = {pixels, pitch, level, x, y, width, height};
+            plan.Add({pixels, pitch, level, x, y, width, height}, true);
+            ++regionCount;
             for (int row = 0; row < height; ++row) {
                 std::memcpy(expected[level].data() + offset + row * pitch, pixels + row * pitch,
                             width * packed::BytesPerTexel);
@@ -46,22 +46,23 @@ static void atlasReplay() {
         }
     }
 
-    assert(unionTexels * packed::BytesPerTexel == 909788);
-    assert(packed::Pack(batch, unionTexels));
-    assert(batch.ByteSize() >= 6820 && batch.ByteSize() <= 8192);
-    std::vector<std::uint8_t> page(batch.ByteSize());
-    std::vector<bool> occupied(batch.width * batch.height);
-    packed::WritePage(batch, page.data());
-    for (std::size_t i = 0; i < batch.count; ++i) {
-        const auto& region = batch.regions[i];
-        const auto offset = batch.offsets[i];
-        assert(offset.x >= 0 && offset.x + region.width <= batch.width);
-        assert(offset.y >= 0 && offset.y + region.height <= batch.height);
+    assert(plan.pages.size() == 1 && plan.direct.empty() && plan.standalone.empty());
+    const auto& packedPage = plan.pages[0];
+    assert(packedPage.copies.size() == regionCount);
+    const auto pagePitch = packed::PageSide * packed::BytesPerTexel;
+    std::vector<std::uint8_t> page(static_cast<std::size_t>(packed::PageSide) * packed::PageSide *
+                                   packed::BytesPerTexel);
+    std::vector<bool> occupied(static_cast<std::size_t>(packed::PageSide) * packed::PageSide);
+    packedPage.Write(page.data());
+    for (const auto& copy : packedPage.copies) {
+        const auto& region = copy.region;
+        assert(copy.x >= 0 && copy.x + region.width <= packedPage.width);
+        assert(copy.y >= 0 && copy.y + region.height <= packedPage.height);
         const auto pitch = packed::BytesPerTexel * (atlasWidth >> region.level);
         auto* dest = original[region.level].data() + region.y * pitch + region.x * packed::BytesPerTexel;
         for (int row = 0; row < region.height; ++row) {
-            const auto pixel = (offset.y + row) * batch.width + offset.x;
-            std::memcpy(dest + row * pitch, page.data() + pixel * packed::BytesPerTexel,
+            const auto pixel = static_cast<std::size_t>(copy.y + row) * packed::PageSide + copy.x;
+            std::memcpy(dest + row * pitch, page.data() + (copy.y + row) * pagePitch + copy.x * packed::BytesPerTexel,
                         region.width * packed::BytesPerTexel);
             for (int column = 0; column < region.width; ++column) {
                 assert(!occupied[pixel + column]);
@@ -70,24 +71,20 @@ static void atlasReplay() {
         }
     }
     assert(original == expected);
-    std::cout << batch.count << " atlas regions packed into " << batch.ByteSize() << " bytes\n";
+    std::cout << regionCount << " atlas regions packed into " << packedPage.width << "x" << packedPage.height
+              << " page\n";
 }
 
 static void rejectsExpensiveOrUnsupportedBatches() {
     const std::uint8_t sample = 0;
-    packed::Batch batch;
-    batch.regions[0] = {&sample, 64, 0, 0, 0, 16, 16};
-    batch.regions[1] = {&sample, 64, 0, 16, 0, 16, 16};
-    batch.count = 2;
-    assert(!packed::Pack(batch, 512));
-    batch.count = 1;
-    assert(!packed::Pack(batch, 65536));
-    batch.count = 2;
-    batch.regions[0].width = packed::PageSide + 1;
-    assert(!packed::Pack(batch, 65536));
-    batch.regions[0].width = packed::PageSide;
-    batch.regions[0].height = packed::PageSide;
-    assert(!packed::Pack(batch, 65536));
+    packed::Plan plan;
+    plan.Add({&sample, 64, 0, 0, 0, packed::PageSide + 1, 16}, true);
+    plan.Add({&sample, 64, 0, 0, 0, packed::PageSide, packed::PageSide}, true);
+    assert(plan.pages.empty() && plan.direct.size() == 2 && plan.standalone.empty());
+    plan.Add({&sample, 64, 0, 0, 0, 512, 300}, false, packed::PageSide * packed::PageSide);
+    assert(plan.standalone.size() == 1);
+    assert(packed::BatchingEnabled("Mali-G78", false));
+    assert(!packed::BatchingEnabled("Software WebRender", true));
 }
 
 static void splitMipUploads() {
@@ -100,7 +97,6 @@ static void splitMipUploads() {
         {96, 32, 112, 48}, {60, 336, 76, 352}, {192, 16, 208, 32}, {112, 352, 128, 368},
     };
     constexpr std::size_t count = std::size(sprites);
-    static_assert(count * 5 > packed::MaxRegions);
     for (int level = 0; level < 5; ++level) {
         const int width = atlasWidth >> level, height = atlasHeight >> level;
         std::vector<std::uint32_t> before(static_cast<std::size_t>(width) * height);

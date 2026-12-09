@@ -166,13 +166,14 @@ diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESDraw.cpp b/MobileGL/MG_Bac
 diff --git a/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp b/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp
 --- a/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/ManagersTextureSync.cpp
-@@ -10,5 +10,6 @@
+@@ -10,6 +10,7 @@
  #include "DirectGLESInternal.h"
- #include "PackedTextureUpload.h"
- #include "TextureUploadBoxes.h"
+ #include "PackedTextureUploader.h"
+ #include <MG_Util/Texture/PackedTextureUpload.h>
+ #include <MG_Util/Texture/TextureUploadBoxes.h>
 +#include "BambooFrameTrace.h"
  
- namespace MobileGL::MG_Backend::DirectGLES {
+ #include <new>
 @@ -340,4 +341,5 @@
                                                   GLenum uploadType, Vector<Float>& convertedData,
                                                   Vector<Uint8>& widenedData) {
@@ -298,7 +299,7 @@ diff --git a/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp b/MobileGL/MG_Ba
  #include "ManagersInternal.h"
 +#include "BambooFrameTrace.h"
  
- namespace MobileGL::MG_Backend::DirectGLES {
+ #include <MG_Pipe/MGPipeCallbacks.h>
 @@ -246,5 +247,5 @@
                  const Bool extentChanged = !resource.storageInitialized || resource.storageSize != size;
                  BindBufferId(TempBufferTarget, resource.id);
@@ -352,11 +353,11 @@ diff --git a/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp b/MobileGL/MG_Ba
 +                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferData, GL_SHADER_STORAGE_BUFFER, kWords * 4, nullptr, GL_DYNAMIC_READ);
                      if (!linked) {
                          std::snprintf(detail, sizeof(detail), "gpu: the test's compute program did not link");
-@@ -2332,5 +2334,5 @@
-                         MGL_SERVER_STAGED_REQUIRE(*resource, liveHostBase(), 0, poolSize, "pool_reuse_whole_store");
+@@ -2343,5 +2345,5 @@
+                         MGL_SERVER_STAGED_REQUIRE(*resource, poolBytes, 0, poolSize, "pool_reuse_whole_store");
                      }
--                    g_GLESFuncs.glBufferSubData(TempBufferTarget, 0, (GLsizeiptr)poolSize, liveHostBase());
-+                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferSubData, TempBufferTarget, 0, (GLsizeiptr)poolSize, liveHostBase());
+-                    g_GLESFuncs.glBufferSubData(TempBufferTarget, 0, (GLsizeiptr)poolSize, poolBytes);
++                    BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferSubData, TempBufferTarget, 0, (GLsizeiptr)poolSize, poolBytes);
                      if (MG_Util::PipeStats::Enabled()) {
                          MG_Util::PipeStats::AddBytes(MG_Util::PipeStats::ByteClass::StageBuffer,
 diff --git a/MobileGL/MG_Backend/DirectGLES/BambooFrameTrace.h b/MobileGL/MG_Backend/DirectGLES/BambooFrameTrace.h

@@ -2,8 +2,9 @@ diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Bac
 index feb9542..5afefd6 100644
 --- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-@@ -9,6 +9,7 @@
+@@ -9,7 +9,8 @@
  #include "DirectGLESInternal.h"
+ #include "BackendObject_DirectGLES.h"
  #if defined(__ANDROID__)
  #include "AndroidWindowSwap.h"
 +#include <cstdint>

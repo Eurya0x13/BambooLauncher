@@ -21,8 +21,8 @@ if ! printf '%s  %s\n' "$MOBILEGL_ARCHIVE_SHA256" "$archive" | sha256sum --check
 fi
 tar -xzf "$archive" -C "$scratch" --strip-components=4 \
     "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Backend/DirectGLES/DrawTextureReads.h" \
-    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Backend/DirectGLES/PackedTextureUpload.h" \
-    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Backend/DirectGLES/TextureUploadBoxes.h"
+    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Util/Texture/PackedTextureUpload.h" \
+    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Util/Texture/TextureUploadBoxes.h"
 mobilegl_gles="$scratch"
 cc_flags=(-std=c11 -O2 -Wall -Wextra -Werror -I "$game")
 rates_source="$game/present/frame_rates.c"
@@ -63,7 +63,7 @@ rates_source="$game/present/frame_rates.c"
     "$scratch/system_presenter.o" "$scratch/frame_rates.o" -lEGL -ldl \
     -o "$scratch/mobilegl_swap_result_test"
 "$scratch/mobilegl_swap_result_test"
-"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror \
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror \
     -I "$mobilegl_gles" "$cpp_tests/mobilegl_packed_upload_test.cpp" \
     -o "$scratch/mobilegl_packed_upload_test"
 "$scratch/mobilegl_packed_upload_test"
