@@ -3,6 +3,7 @@ use std::{
     fs::{self, File},
     io::{Cursor, Read as _, Seek as _, Write as _},
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::Duration,
 };
 
@@ -36,11 +37,20 @@ pub(super) fn releases(agent: &ureq::Agent, game: &str) -> Result<Vec<Release>> 
     catalog(std::str::from_utf8(&bytes)?, game)
 }
 
+static CATALOG_LINKS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"adloadx\?f=((?:preview_)?OptiFine_[a-zA-Z0-9_.-]+\.jar)\b")
+        .expect("static OptiFine catalog regex")
+});
+
+static DOWNLOAD_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"downloadx\?f=([a-zA-Z0-9_.-]+)&(?:amp;)?x=([0-9a-fA-F]{8,64})\b")
+        .expect("static OptiFine download token regex")
+});
+
 pub(super) fn catalog(html: &str, game: &str) -> Result<Vec<Release>> {
-    let links = Regex::new(r"adloadx\?f=((?:preview_)?OptiFine_[a-zA-Z0-9_.-]+\.jar)\b")?;
     let prefix = format!("OptiFine_{game}_");
     let mut releases = Vec::<Release>::new();
-    let mut entries = links.captures_iter(html).peekable();
+    let mut entries = CATALOG_LINKS.captures_iter(html).peekable();
     ensure!(entries.peek().is_some(), tr!("OptiFine 官方版本目录无效"));
     for link in entries {
         let file = &link[1];
@@ -149,8 +159,8 @@ pub(super) fn prepare(
 }
 
 fn download_token<'a>(html: &'a str, filename: &str) -> Result<&'a str> {
-    let link = Regex::new(r"downloadx\?f=([a-zA-Z0-9_.-]+)&(?:amp;)?x=([0-9a-fA-F]{8,64})\b")?;
-    link.captures_iter(html)
+    DOWNLOAD_TOKEN
+        .captures_iter(html)
         .find(|capture| &capture[1] == filename)
         .and_then(|capture| capture.get(2))
         .map(|token| token.as_str())

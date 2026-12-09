@@ -2,7 +2,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek as _, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
@@ -87,16 +87,20 @@ pub(super) fn archive_path(raw: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(false, 12, 20));
+static PREVIEW_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(true, 12, 20));
+static MIRROR_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(false, 5, 8));
+
 pub(super) fn agent() -> ureq::Agent {
-    configured_agent(false, 12, 20)
+    AGENT.clone()
 }
 
 pub(super) fn preview_agent() -> ureq::Agent {
-    configured_agent(true, 12, 20)
+    PREVIEW_AGENT.clone()
 }
 
 pub(super) fn mirror_agent() -> ureq::Agent {
-    configured_agent(false, 5, 8)
+    MIRROR_AGENT.clone()
 }
 
 fn configured_agent(preview: bool, connect_seconds: u64, response_seconds: u64) -> ureq::Agent {

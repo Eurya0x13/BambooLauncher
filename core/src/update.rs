@@ -1,4 +1,4 @@
-use std::{io::Read, time::Duration};
+use std::{io::Read, sync::LazyLock, time::Duration};
 
 use anyhow::{Context as _, Result, ensure};
 use semver::Version;
@@ -28,15 +28,19 @@ struct Asset {
     state: String,
 }
 
-pub fn check() -> Result<Option<Update>> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(12)))
+        .max_idle_connections_per_host(2)
         .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
         .build()
-        .into();
-    let mut response = match agent
+        .into()
+});
+
+pub fn check() -> Result<Option<Update>> {
+    let mut response = match AGENT
         .get(API)
         .header("accept", "application/vnd.github+json")
         .call()

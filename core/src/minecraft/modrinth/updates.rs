@@ -1,17 +1,21 @@
 mod stage;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context as _, Result, ensure};
 use chrono::DateTime;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::{API, Loader, Version, checked_id, files, loader_code, valid_mod_filename};
@@ -195,6 +199,212 @@ impl ModUpdateChecker {
             sha1,
         }))
     }
+
+    pub fn check_batch(
+        &mut self,
+        items: &[(String, Option<ModFingerprint>)],
+    ) -> Vec<(String, Option<ModFingerprint>, Result<Option<ModVersionCheck>>)> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let workers = thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .clamp(1, 6)
+            .min(items.len());
+        let next = AtomicUsize::new(0);
+        let mut fingerprinted: Vec<Option<(Option<ModFingerprint>, Result<String>)>> =
+            (0..items.len()).map(|_| None).collect();
+        if workers == 1 {
+            for (slot, (filename, cached)) in fingerprinted.iter_mut().zip(items) {
+                let result = installed_file(&self.mods, filename)
+                    .and_then(|path| fingerprint(&path, cached.as_ref(), &Control::default()));
+                *slot = Some(match result {
+                    Ok(identity) => {
+                        let sha1 = identity.sha1.clone();
+                        (Some(identity), Ok(sha1))
+                    }
+                    Err(error) => (None, Err(error)),
+                });
+            }
+        } else {
+            let results: Vec<Vec<(usize, Option<ModFingerprint>, Result<String>)>> =
+                thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(workers);
+                    for _ in 0..workers {
+                        handles.push(scope.spawn(|| {
+                            let mut local = Vec::new();
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                let Some((filename, cached)) = items.get(index) else {
+                                    break;
+                                };
+                                let result = installed_file(&self.mods, filename).and_then(|path| {
+                                    fingerprint(&path, cached.as_ref(), &Control::default())
+                                });
+                                match result {
+                                    Ok(identity) => {
+                                        let sha1 = identity.sha1.clone();
+                                        local.push((index, Some(identity), Ok(sha1)));
+                                    }
+                                    Err(error) => local.push((index, None, Err(error))),
+                                }
+                            }
+                            local
+                        }));
+                    }
+                    handles
+                        .into_iter()
+                        .map(|handle| handle.join().unwrap_or_default())
+                        .collect()
+                });
+            for chunk in results {
+                for (index, fp, sha1) in chunk {
+                    fingerprinted[index] = Some((fp, sha1));
+                }
+            }
+        }
+
+        let mut unique_hashes = Vec::new();
+        let mut seen = HashSet::new();
+        for (_, result) in fingerprinted.iter().flatten() {
+            if let Ok(sha1) = result
+                && seen.insert(sha1.as_str())
+            {
+                unique_hashes.push(sha1.as_str());
+            }
+        }
+
+        let mut identified: HashMap<String, Result<Arc<Version>>> = HashMap::new();
+        let mut batch_errors: HashMap<String, String> = HashMap::new();
+        for chunk in unique_hashes.chunks(64) {
+            let body = match serde_json::to_vec(&json!({
+                "hashes": chunk,
+                "algorithm": "sha1",
+            })) {
+                Ok(body) => body,
+                Err(error) => {
+                    let message = error.to_string();
+                    for &sha1 in chunk {
+                        batch_errors.insert(sha1.to_owned(), message.clone());
+                    }
+                    continue;
+                }
+            };
+            match self
+                .client
+                .post_json::<HashMap<String, Version>>("version_files", &body)
+            {
+                Ok(found) => {
+                    for (sha1, version) in found {
+                        let validated = validate_identified(version, &sha1).map(Arc::new);
+                        identified.insert(sha1.to_ascii_lowercase(), validated);
+                    }
+                }
+                Err(error) => {
+                    let message = format!("{error:#}");
+                    for &sha1 in chunk {
+                        batch_errors.insert(sha1.to_owned(), message.clone());
+                    }
+                }
+            }
+        }
+
+        let mut by_channel: [Vec<String>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        for (sha1, version) in &identified {
+            if let Ok(current) = version {
+                by_channel[channels(current) - 1].push(sha1.clone());
+            }
+        }
+
+        let mut updates: HashMap<String, Arc<Version>> = HashMap::new();
+        for (index, hashes) in by_channel.into_iter().enumerate() {
+            let channel_count = index + 1;
+            for chunk in hashes.chunks(64) {
+                let body = match serde_json::to_vec(&json!({
+                    "hashes": chunk,
+                    "algorithm": "sha1",
+                    "loaders": [self.code],
+                    "game_versions": [&self.game],
+                    "version_types": &CHANNELS[..channel_count],
+                })) {
+                    Ok(body) => body,
+                    Err(error) => {
+                        let message = error.to_string();
+                        for sha1 in chunk {
+                            batch_errors.insert(sha1.clone(), message.clone());
+                        }
+                        continue;
+                    }
+                };
+                match self
+                    .client
+                    .post_json::<HashMap<String, Version>>("version_files/update", &body)
+                {
+                    Ok(found) => {
+                        for (sha1, version) in found {
+                            updates.insert(sha1.to_ascii_lowercase(), Arc::new(version));
+                        }
+                    }
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        for sha1 in chunk {
+                            batch_errors.insert(sha1.clone(), message.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        items
+            .iter()
+            .zip(fingerprinted)
+            .map(|((filename, _), slot)| {
+                let (fp, sha1_result) = slot.expect("fingerprint slot populated");
+                let checked = match sha1_result {
+                    Err(error) => Err(error),
+                    Ok(sha1) => {
+                        let key = sha1.to_ascii_lowercase();
+                        if let Some(message) = batch_errors.get(&key) {
+                            Err(anyhow::anyhow!("{message}"))
+                        } else {
+                            match identified.get(&key) {
+                                None => Ok(None),
+                                Some(Err(error)) => Err(anyhow::anyhow!("{error:#}")),
+                                Some(Ok(current)) => {
+                                    let available = updates
+                                        .get(&key)
+                                        .filter(|latest| {
+                                            newer(current, latest, &sha1, &self.game, self.loader)
+                                        })
+                                        .map(Arc::clone);
+                                    Ok(Some(ModVersionCheck {
+                                        current: Arc::clone(current),
+                                        available,
+                                        sha1,
+                                    }))
+                                }
+                            }
+                        }
+                    }
+                };
+                (filename.clone(), fp, checked)
+            })
+            .collect()
+    }
+}
+
+fn validate_identified(current: Version, sha1: &str) -> Result<Version> {
+    checked_id(&current.project_id)?;
+    checked_id(&current.id)?;
+    ensure!(
+        current
+            .files
+            .iter()
+            .any(|file| file.hashes.sha1.eq_ignore_ascii_case(sha1)),
+        tr!("Modrinth 返回的模组文件哈希不匹配")
+    );
+    Ok(current)
 }
 
 // Project identification only requires the installed bytes, including for disabled
@@ -222,19 +432,23 @@ impl VersionClient {
         else {
             return Ok(None);
         };
-        checked_id(&current.project_id)?;
-        checked_id(&current.id)?;
-        ensure!(
-            current
-                .files
-                .iter()
-                .any(|file| file.hashes.sha1.eq_ignore_ascii_case(sha1)),
-            tr!("Modrinth 返回的模组文件哈希不匹配")
-        );
-        Ok(Some(current))
+        validate_identified(current, sha1).map(Some)
+    }
+
+    fn post_json<T: DeserializeOwned>(&mut self, endpoint: &str, body: &[u8]) -> Result<T> {
+        self.request(endpoint, Some(body))?
+            .context(tr!("请求 Modrinth"))
     }
 
     fn version(&mut self, endpoint: &str, body: Option<&[u8]>) -> Result<Option<Version>> {
+        self.request(endpoint, body)
+    }
+
+    fn request<T: DeserializeOwned>(
+        &mut self,
+        endpoint: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Option<T>> {
         let url = format!("{API}/{endpoint}");
         let mut can_retry = true;
         loop {

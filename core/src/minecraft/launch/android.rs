@@ -330,7 +330,7 @@ impl Game<'_> {
         let id = NEXT_GAME.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = mpsc::channel();
         {
-            let mut active = GAME.lock().unwrap();
+            let mut active = GAME.lock().unwrap_or_else(|error| error.into_inner());
             ensure!(active.is_none(), tr!("请先关闭正在运行的 Android 游戏。"));
             *active = Some((id, send));
         }
@@ -381,14 +381,14 @@ struct Session;
 
 impl Drop for Session {
     fn drop(&mut self) {
-        *GAME.lock().unwrap() = None;
+        *GAME.lock().unwrap_or_else(|error| error.into_inner()) = None;
     }
 }
 
 pub(crate) fn game_result(id: i64, code: i32) {
     if let Some((_, sender)) = GAME
         .lock()
-        .unwrap()
+        .unwrap_or_else(|error| error.into_inner())
         .as_ref()
         .filter(|(active, _)| *active == id)
     {

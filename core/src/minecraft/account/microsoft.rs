@@ -1,5 +1,8 @@
 use std::{
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::{
+        LazyLock,
+        mpsc::{Receiver, RecvTimeoutError},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -139,15 +142,20 @@ fn client_id() -> Result<Uuid> {
     id.trim().parse().context(tr!("微软登录的应用 ID 无效。"))
 }
 
-fn agent() -> ureq::Agent {
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(15)))
+        .max_idle_connections_per_host(4)
         .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
+});
+
+fn agent() -> ureq::Agent {
+    AGENT.clone()
 }
 
 fn json_body<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T> {

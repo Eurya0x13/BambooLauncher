@@ -4,6 +4,7 @@ use std::{
     io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
+    thread,
     time::SystemTime,
 };
 
@@ -177,7 +178,7 @@ impl ExportPlan {
             }
             entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
             let mut paths = HashSet::new();
-            let mut candidates = Vec::new();
+            let mut to_hash = Vec::new();
             for (index, entry) in entries.iter().enumerate() {
                 ensure!(
                     paths.insert(entry.path.to_lowercase()),
@@ -186,12 +187,63 @@ impl ExportPlan {
                     entry.path
                 );
                 if downloadable(entry) {
+                    to_hash.push(index);
+                }
+            }
+            let workers = thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(1)
+                .clamp(1, 8)
+                .min(to_hash.len().max(1));
+            let candidates = if workers <= 1 || to_hash.len() <= 1 {
+                let mut candidates = Vec::with_capacity(to_hash.len());
+                for index in to_hash {
+                    let entry = &entries[index];
                     let mut file = source_file(root, entry)?;
                     let hashes = hash_file(&mut file, entry.size)?;
                     entry.unchanged(&file.metadata()?)?;
                     candidates.push((index, hashes));
                 }
-            }
+                candidates
+            } else {
+                let next = AtomicUsize::new(0);
+                let entries_ref = &entries;
+                let to_hash_ref = &to_hash;
+                let chunks: Vec<Result<Vec<(usize, FileHashes)>>> = thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(workers);
+                    for _ in 0..workers {
+                        handles.push(scope.spawn(|| -> Result<Vec<(usize, FileHashes)>> {
+                            let mut local = Vec::new();
+                            loop {
+                                let slot = next.fetch_add(1, Ordering::Relaxed);
+                                let Some(&index) = to_hash_ref.get(slot) else {
+                                    break;
+                                };
+                                let entry = &entries_ref[index];
+                                let mut file = source_file(root, entry)?;
+                                let hashes = hash_file(&mut file, entry.size)?;
+                                entry.unchanged(&file.metadata()?)?;
+                                local.push((index, hashes));
+                            }
+                            Ok(local)
+                        }));
+                    }
+                    handles
+                        .into_iter()
+                        .map(|handle| {
+                            handle
+                                .join()
+                                .unwrap_or_else(|_| Err(anyhow::anyhow!("导出哈希线程异常退出")))
+                        })
+                        .collect()
+                });
+                let mut candidates = Vec::with_capacity(to_hash.len());
+                for chunk in chunks {
+                    candidates.extend(chunk?);
+                }
+                candidates.sort_unstable_by_key(|(index, _)| *index);
+                candidates
+            };
             Ok((entries, candidates, skipped_links))
         })?;
 

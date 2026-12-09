@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
+    sync::{LazyLock, Mutex},
 };
 
 use anyhow::{Context as _, Result, ensure};
@@ -291,9 +292,7 @@ impl Rule {
                     continue;
                 }
                 if let Some(version) = &os.version
-                    && !regex::Regex::new(version)
-                        .context("无法解析版本清单的系统规则")?
-                        .is_match(os_version)
+                    && !matches_os_version(version, os_version)?
                 {
                     continue;
                 }
@@ -302,6 +301,32 @@ impl Rule {
         }
         Ok(allowed)
     }
+}
+
+static OS_VERSION_REGEXES: LazyLock<Mutex<HashMap<String, regex::Regex>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn matches_os_version(pattern: &str, os_version: &str) -> Result<bool> {
+    {
+        let cache = OS_VERSION_REGEXES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(regex) = cache.get(pattern) {
+            return Ok(regex.is_match(os_version));
+        }
+    }
+    let regex = regex::RegexBuilder::new(pattern)
+        .size_limit(1 << 20)
+        .build()
+        .context("无法解析版本清单的系统规则")?;
+    let matched = regex.is_match(os_version);
+    let mut cache = OS_VERSION_REGEXES
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if cache.len() < 64 {
+        cache.insert(pattern.to_owned(), regex);
+    }
+    Ok(matched)
 }
 
 pub(super) fn safe_name(name: &str) -> Result<&str> {

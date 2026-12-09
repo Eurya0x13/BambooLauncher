@@ -8,6 +8,8 @@ use std::{
     fs::{self, File},
     io::{self, BufReader},
     path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
 };
 
 use anyhow::{Context as _, Result, ensure};
@@ -611,14 +613,50 @@ pub(super) fn prepare(
             let profile = LaunchProfile::parse(&bytes, game)?;
             Ok((bytes, profile))
         })?;
-        let mut resolved = BTreeMap::new();
-        for library in profile
+        let libraries: Vec<_> = profile
             .libraries
             .iter()
             .filter(|library| library.supports(platform))
-        {
-            let spec = legacy_library(agent, library, MOJANG_MAVEN, control)?;
-            resolved.insert(spec.path.clone(), spec);
+            .collect();
+        let workers = libraries.len().min(6);
+        let mut resolved = BTreeMap::new();
+        if workers <= 1 {
+            for library in libraries {
+                let spec = legacy_library(agent, library, MOJANG_MAVEN, control)?;
+                resolved.insert(spec.path.clone(), spec);
+            }
+        } else {
+            let next = AtomicUsize::new(0);
+            let libraries_ref = &libraries;
+            let chunks: Vec<Result<Vec<FileSpec>>> = thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
+                for _ in 0..workers {
+                    handles.push(scope.spawn(|| -> Result<Vec<FileSpec>> {
+                        let mut local = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(&library) = libraries_ref.get(index) else {
+                                break;
+                            };
+                            local.push(legacy_library(agent, library, MOJANG_MAVEN, control)?);
+                        }
+                        Ok(local)
+                    }));
+                }
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle
+                            .join()
+                            .unwrap_or_else(|_| Err(anyhow::anyhow!("加载器依赖解析线程异常退出")))
+                    })
+                    .collect()
+            });
+            for chunk in chunks {
+                for spec in chunk? {
+                    resolved.insert(spec.path.clone(), spec);
+                }
+            }
         }
         return Ok(Plan {
             id: profile.id,

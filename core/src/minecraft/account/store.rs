@@ -4,6 +4,8 @@ use std::{
     io::{self, BufReader, Write},
     path::Path,
     sync::{Arc, LazyLock, Mutex},
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, ensure};
@@ -168,7 +170,16 @@ fn update<T>(
         .write(true)
         .truncate(false)
         .open(directory.join("offline-accounts.lock"))?;
-    lock.try_lock().context(tr!("另一个进程正在修改相关数据"))?;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error).context(tr!("另一个进程正在修改相关数据")),
+        }
+    }
     let path = directory.join(FILE);
     let mut accounts = read_accounts(directory)?;
     let result = edit(&mut accounts)?;
