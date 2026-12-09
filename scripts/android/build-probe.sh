@@ -196,7 +196,7 @@ verify() {
 fetch() {
     local url="$1" file="$2" digest="$3"
     if ! verify "$file" "$digest" 2>/dev/null; then
-        curl -fsSL --retry 2 --connect-timeout 15 --max-time 180 "$url" -o "$file.part"
+        curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 "$url" -o "$file.part"
         verify "$file.part" "$digest"
         mv -- "$file.part" "$file"
     fi
@@ -302,7 +302,8 @@ fi
     -DBAMBOO_ANDROID_FRAME_TIMELINE="$frame_timeline" \
     -DBAMBOO_ANDROID_PERFORMANCE_TUNER="$performance_tuner" \
     "-DBAMBOO_ANDROID_FRAME_BASELINE=\"$frame_baseline\"" \
-    '-D_GLFW_OPENGL_LIBRARY="libMobileGL.so"' -O2 -Wall -Wextra -Wno-unused-parameter \
+    '-D_GLFW_OPENGL_LIBRARY="libMobileGL.so"' -O3 -flto=thin -ffunction-sections -fdata-sections \
+    -Wall -Wextra -Wno-unused-parameter \
     "-ffile-prefix-map=$glfw=glfw-3.4" \
     -fPIC -shared -I "$glue" -I "$glfw/src" -I "$glfw/include" \
     -I "$staging" -I "$host_dir" -I "$present_dir" -I "$frame_context_dir" -I "$tuner_dir" \
@@ -313,8 +314,9 @@ fi
     "$frame_context_dir/frame_timeline.c" "$host_dir/touch.c" "$host_dir/input_dispatch.c" "$host_dir/event_wait.c" \
     "$glue/android_native_app_glue.c" \
     "${swappy_sources[@]}" "${performance_tuner_sources[@]}" "${vulkan_sources[@]}" \
-    "${glfw_sources[@]}" -Wl,--no-undefined,-soname,libbamboo_game.so -landroid -llog -ldl -lm -lEGL \
+    "${glfw_sources[@]}" -Wl,--gc-sections,--no-undefined,-soname,libbamboo_game.so -landroid -llog -ldl -lm -lEGL \
     "${legacy_objects[@]}" "${render_libraries[@]}" -o "$native/libbamboo_game.so"
+"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$native/libbamboo_game.so"
 if [[ "$variant" == surface ]]; then
     fetch https://repo.maven.apache.org/maven2/org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1.jar \
         "$output/lwjgl/lwjgl-3.4.1.jar" 9b1c3a3a078c2377219ecb8a2662730b3dece07c10592cf1d12f957286037b69

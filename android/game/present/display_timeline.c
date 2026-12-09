@@ -70,7 +70,7 @@ int64_t bamboo_monotonic_ns(void) {
 }
 
 size_t bamboo_display_slots(BambooDisplaySlot slots[BAMBOO_DISPLAY_SLOTS]) {
-    if (pthread_mutex_trylock(&candidates.lock) != 0) return 0;
+    if (pthread_mutex_lock(&candidates.lock) != 0) return 0;
     size_t count = 0;
     for (size_t i = 0; i < DISPLAY_SNAPSHOTS; ++i) {
         const DisplaySnapshot *batch = &candidates.recent[i];

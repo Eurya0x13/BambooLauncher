@@ -178,6 +178,7 @@ void bamboo_pacing_bind(BambooPacingWindow *window, struct ANativeWindow *surfac
 
 void bamboo_pacing_reapplied(BambooPacingWindow *window, bool accepted) {
     window->binding_confirmed = accepted;
+    if (!window->requested && accepted) window->accepted = true;
 }
 
 void bamboo_pacing_interval(BambooPacingWindow *window, int interval, bool accepted) {
@@ -359,10 +360,10 @@ bool bamboo_pacing_confirm_slot(unsigned binding, int64_t *timestamp) {
         return true;
     }
     // SurfaceFlinger defers explicit timestamps at or after its expected present.
-    // For fractional cadence, place the threshold inside the selected interval
-    // so small differences between the Choreographer and SF predictions stay on it.
+    // Place the threshold inside the selected interval so small differences between
+    // the Choreographer and SF predictions stay on the intended refresh.
     const int64_t present = schedule.slot.present_ns;
-    *timestamp = schedule.vblanks ? present : present - schedule.panel_ns / 2;
+    *timestamp = present - schedule.panel_ns / 2;
     return true;
 }
 

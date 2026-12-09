@@ -102,6 +102,11 @@ int bamboo_event_wait(BambooEventWait *wait, pthread_mutex_t *lock,
     // lifecycle and postEmptyEvent can all interrupt this last short interval.
     pthread_mutex_unlock(lock);
     while (!atomic_load_explicit(&wait->pending, memory_order_relaxed) && now < deadline_ns) {
+#if defined(__aarch64__) || defined(__arm__)
+        __asm__ __volatile__("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+        __asm__ __volatile__("pause" ::: "memory");
+#endif
         now = monotonic_ns();
         if (now < 0) {
             break;

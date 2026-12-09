@@ -320,8 +320,14 @@ static bool restore_pending_timestamp(void) {
     presenter.timestamp_needs_reset = false;
     // A rejected new target can disable further targeting on this binding.
     // Resolve the setter independently so the preceding timestamp can still be cleared.
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    const PFNEGLPRESENTATIONTIMEANDROIDPROC set_target = presenter.set_target
+        ? presenter.set_target
+        : (PFNEGLPRESENTATIONTIMEANDROIDPROC)eglGetProcAddress("eglPresentationTimeANDROID");
+#else
     const PFNEGLPRESENTATIONTIMEANDROIDPROC set_target =
         (PFNEGLPRESENTATIONTIMEANDROIDPROC)eglGetProcAddress("eglPresentationTimeANDROID");
+#endif
     const TimestampRestore restore = restore_presentation_time(presenter.native_display,
         presenter.native_surface, set_target);
     if (restore == TIMESTAMP_RESTORE_FAILED) {

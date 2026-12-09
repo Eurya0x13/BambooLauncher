@@ -672,14 +672,14 @@ static void test_composition_deadline(void) {
     const int64_t cutoff = now_ns + INT64_C(2000000);
     publish_slots(cutoff);
     system_swap(60000);
-    assert(stamp_calls == 1 && target_ns == cutoff + tick_ns && native_interval == 1);
+    assert(stamp_calls == 1 && target_ns == cutoff + tick_ns - tick_ns / 2 && native_interval == 1);
     assert(mock.system_submits == 1 && mock.order == 0);
 
     // One missed 60 FPS cutoff moves the target by three panel periods.
     now_ns = cutoff + 2 * tick_ns;
     publish_slots(now_ns);
     system_swap(60000);
-    assert(stamp_calls == 2 && target_ns == cutoff + 4 * tick_ns);
+    assert(stamp_calls == 2 && target_ns == cutoff + 4 * tick_ns - tick_ns / 2);
 
     // The system swap can use every beat when Swappy is unavailable.
     now_ns += tick_ns;

@@ -63,7 +63,7 @@ fetch_source() {
     if [[ -f "$file" && "$(source_digest "$file" 2>/dev/null)" == "$digest" ]]; then
         return
     fi
-    curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 \
+    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 120 \
         "$upstream/+archive/$commit/$path.tar.gz" -o "$file.part"
     if [[ "$(source_digest "$file.part")" != "$digest" ]]; then
         printf 'Unexpected source archive contents for %s\n' "$path" >&2
@@ -80,7 +80,7 @@ fetch_source src/common src-common.tar.gz 7aad1cf0a7ec66a2fca56b61e4c499b2979c8c
 license="$upstream/+/$commit/LICENSE"
 license_sha=00f7f4e6f379ec182639009fb3f5e84e683a0f0357c3ec67a89732a77ec15397
 if ! printf '%s  %s\n' "$license_sha" "$cache/notices/LICENSE" | sha256sum --check --status; then
-    curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 "$license?format=TEXT" | base64 -d \
+    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 120 "$license?format=TEXT" | base64 -d \
         > "$cache/notices/LICENSE.part"
     printf '%s  %s\n' "$license_sha" "$cache/notices/LICENSE.part" | sha256sum --check --status
     mv -- "$cache/notices/LICENSE.part" "$cache/notices/LICENSE"
@@ -142,6 +142,7 @@ cmake -S "$source" -B "$staging/build" -G Ninja \
 cmake --build "$staging/build" --parallel 6 --target swappy
 
 install -D -m 644 "$staging/build/libswappy.so" "$output/libswappy.so"
+"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$output/libswappy.so"
 mkdir -p "$cache/include"
 cp -a "$staging/include/." "$cache/include/"
 install -D -m 644 "$cache/notices/LICENSE" "$notices/LICENSE"
