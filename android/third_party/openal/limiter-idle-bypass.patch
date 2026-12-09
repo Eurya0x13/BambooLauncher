@@ -1,0 +1,43 @@
+--- a/core/mastering.h
++++ b/core/mastering.h
+@@ -63,6 +63,7 @@ class SIMDALIGN Compressor {
+     float mLastRelease{0.0f};
+     float mLastAttack{0.0f};
+     float mLastGainDev{0.0f};
++    uint mSilentSamples{0};
+ 
+     Compressor() = default;
+ 
+--- a/core/mastering.cpp
++++ b/core/mastering.cpp
+@@ -385,6 +385,30 @@ void Compressor::process(const uint SamplesToDo, const al::span<FloatBufferLine>
+     ASSUME(SamplesToDo > 0);
+     ASSUME(SamplesToDo <= BufferLineSize);
+ 
++    bool silent{true};
++    for(const FloatBufferLine &input : InOut)
++    {
++        const auto samples = al::span{input}.first(SamplesToDo);
++        if(std::any_of(samples.cbegin(), samples.cend(), [](const float s) noexcept { return s != 0.0f; }))
++        {
++            silent = false;
++            break;
++        }
++    }
++    if(silent)
++    {
++        const uint settleLimit{std::max(mLookAhead, mHold ? mHold->mLength : 0u) + 1u};
++        if(mSilentSamples >= settleLimit && mLastAttack <= 1e-6f && mLastRelease <= 1e-6f &&
++           mLastPeakSq <= 2e-6f && mLastRmsSq <= 2e-6f &&
++           std::fabs(mLastGainDev + mGainEstimate) <= 1e-4f)
++            return;
++        mSilentSamples = std::min(settleLimit, mSilentSamples + SamplesToDo);
++    }
++    else
++    {
++        mSilentSamples = 0;
++    }
++
+     const float preGain{mPreGain};
+     if(preGain != 1.0f)
+     {

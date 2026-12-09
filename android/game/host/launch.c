@@ -140,6 +140,33 @@ static void save_cached_graphics(const char *data_dir, const char *fingerprint, 
     }
 }
 
+static void configure_openal(const char *data_dir) {
+    if (!data_dir || !data_dir[0] || getenv("ALSOFT_CONF")) {
+        return;
+    }
+    char path[PATH_MAX], tmp[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/alsoft.conf", data_dir) >= (int)sizeof(path) ||
+        snprintf(tmp, sizeof(tmp), "%s/alsoft.conf.tmp", data_dir) >= (int)sizeof(tmp)) {
+        return;
+    }
+    FILE *file = fopen(tmp, "w");
+    if (!file) {
+        return;
+    }
+    // Disable OpenAL Soft's per-sample logf/expf output limiter and spline resampler
+    // so idle and active audio mixing does not burn CPU on mobile cores.
+    static const char config[] =
+        "[general]\n"
+        "output-limiter = false\n"
+        "resampler = linear\n";
+    const bool wrote = fwrite(config, 1, sizeof(config) - 1, file) == sizeof(config) - 1;
+    if (fclose(file) == 0 && wrote && rename(tmp, path) == 0) {
+        setenv("ALSOFT_CONF", path, 0);
+    } else {
+        unlink(tmp);
+    }
+}
+
 static GraphicsInfo graphics_info(const char *data_dir) {
     GraphicsInfo info = {0};
     char fingerprint[PROP_VALUE_MAX] = {0};
@@ -322,6 +349,7 @@ int bamboo_launch(ANativeActivity *activity) {
         >= (int)sizeof(renderer_library) || !bamboo_configure_mobilegl(activity->internalDataPath)) {
         goto finish;
     }
+    configure_openal(activity->internalDataPath);
 
     char window_library[PATH_MAX + 40], opengl[PATH_MAX + 55], openal[PATH_MAX + 50];
     char natives[PATH_MAX + 35], jna[PATH_MAX + 35], freetype[PATH_MAX + 50];

@@ -18,12 +18,14 @@ if ! verify "$archive" 2>/dev/null; then
 fi
 patch_file="$root/android/third_party/openal/capture-permission.patch"
 oboe_patch="$root/android/third_party/openal/oboe-playback.patch"
+limiter_patch="$root/android/third_party/openal/limiter-idle-bypass.patch"
 # Re-extract pristine sources when the patch changes, including incremental builds.
-patch_hash="$(cat "$patch_file" "$oboe_patch" | sha256sum | cut -d' ' -f1)"
+patch_hash="$(cat "$patch_file" "$oboe_patch" "$limiter_patch" | sha256sum | cut -d' ' -f1)"
 if [[ ! -f "$source/.bamboo-patch" || "$(<"$source/.bamboo-patch")" != "$patch_hash" ]]; then
     tar -xf "$archive" -C "$cache"
     patch -d "$source" -p1 --forward --batch < "$patch_file"
     patch -d "$source" -p1 --forward --batch < "$oboe_patch"
+    patch -d "$source" -p1 --forward --batch < "$limiter_patch"
     printf '%s\n' "$patch_hash" > "$source/.bamboo-patch"
 fi
 oboe_version=1.11.2
@@ -52,5 +54,5 @@ install -m 644 -t "$native/openal-notices" "$source/COPYING" "$source/BSD-3Claus
     "$source/LICENSE-pffft" "$patch_file" "$root/android/game/openal/"{microphone.c,output_defaults.cpp}
 install -m 644 "$source/fmt-11.1.1/LICENSE" "$native/openal-notices/FMT-LICENSE"
 install -m 644 "$oboe_source/LICENSE" "$native/openal-notices/OBOE-LICENSE"
-install -m 644 -t "$native/openal-notices" "$oboe_patch" "$root/android/game/openal/oboe_playback.h"
+install -m 644 -t "$native/openal-notices" "$oboe_patch" "$limiter_patch" "$root/android/game/openal/oboe_playback.h"
 printf '%s\n' "$url" "$oboe_url" > "$native/openal-notices/SOURCE.txt"

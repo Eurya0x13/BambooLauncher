@@ -3,6 +3,7 @@
 #include "event_wait.h"
 #include "frame_timeline.h"
 #include "frame_rates.h"
+#include "adpf.h"
 #include "controller.h"
 #include "startup.h"
 #include "surface_lifecycle.h"
@@ -546,6 +547,7 @@ bool bamboo_reset_window_session(void) {
 #endif
 
 void bamboo_stop_window(void) {
+    bamboo_adpf_shutdown();
     pthread_mutex_lock(&host.lock);
     stop_window_locked();
     pthread_mutex_unlock(&host.lock);
@@ -980,6 +982,15 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     const BambooSwapResult result = bamboo_pacing_end(accepted, outer_error);
     bamboo_frame_rates_after_swap(admitted && result.status == BAMBOO_SWAP_OK);
     bamboo_startup_swap(drawn_revision, admitted && result.status == BAMBOO_SWAP_OK);
+    if (admitted && result.status == BAMBOO_SWAP_OK) {
+        const BambooDisplayTiming timing = bamboo_pacing_display_timing();
+        const int64_t panel_ns = timing.physical_millihz > 0
+            ? INT64_C(1000000000000) / timing.physical_millihz
+            : INT64_C(8333333);
+        bamboo_adpf_frame_complete(panel_ns, window_focused(window));
+    } else {
+        bamboo_adpf_reset_frame();
+    }
     if (!admitted) {
         bamboo_pacing_context_changed();
         prepare_surface(window);
@@ -1518,10 +1529,15 @@ static void wait_for_events(int64_t deadline_ns) {
     }
 
     const bool tracing = bamboo_frame_scope_begin("BAMBOO_FHOST_WAIT");
+    const int64_t wait_start_ns = monotonic_ns();
     pthread_mutex_lock(&input_queue.lock);
     int error = bamboo_event_wait(&input_queue.wait, &input_queue.lock, deadline_ns,
                                   precise_timeout && input_queue.enabled);
     pthread_mutex_unlock(&input_queue.lock);
+    const int64_t wait_end_ns = monotonic_ns();
+    if (wait_start_ns > 0 && wait_end_ns > wait_start_ns) {
+        bamboo_adpf_note_sleep(wait_end_ns - wait_start_ns);
+    }
     bamboo_frame_scope_end(tracing);
 
     if (error && error != ETIMEDOUT) {

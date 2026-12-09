@@ -7,7 +7,7 @@ ndk="${2:?pass the Android NDK directory}"
 output="${3:?pass the APK native library directory}"
 source="$(bash "$here/checkout-mobilegl.sh" "$cache")"
 commit="$(git -C "$source" rev-parse HEAD)"
-build="$cache/build-${commit:0:12}-arm64"
+build="$cache/build-${commit:0:12}-arm64-api29-monolith"
 
 export GIT_LFS_SKIP_SMUDGE=1
 if [[ ! -f "$source/3rdparty/glslang/External/spirv-tools/external/spirv-headers/CMakeLists.txt" ]]; then
@@ -22,16 +22,15 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$source" show -s --form
 export TZ=UTC
 cmake -S "$source" -B "$build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release -DMOBILEGL_BUILD_TEST=OFF -DMOBILEGL_BUILD_BENCHMARK=OFF \
-    -DMOBILEGL_BUILD_DISAGGREGATED=ON -DMOBILEGL_BUILD_DISAGGREGATED_INPROC=ON \
+    -DMOBILEGL_BUILD_DISAGGREGATED=OFF -DMOBILEGL_BUILD_DISAGGREGATED_INPROC=OFF \
     -DMOBILEGL_ENABLE_LTO=ON -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--thinlto-jobs=4
-cmake --build "$build" --parallel 6 --target MobileGL MobileGLServer
+cmake --build "$build" --parallel 6 --target MobileGL
 
-for library in MobileGL MobileGLServer; do
-    install -m 644 "$build/lib$library.so" "$output/lib$library.so"
-    "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$output/lib$library.so"
-done
+rm -f "$output/libMobileGLServer.so"
+install -m 644 "$build/libMobileGL.so" "$output/libMobileGL.so"
+"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$output/libMobileGL.so"
 
 notices="$cache/notices"
 mkdir -p "$notices"
