@@ -161,8 +161,7 @@ impl AppShell {
         )
         .id("java-columns")
         .role(Role::Row)
-        .min_h(BUTTON_SMALL)
-        .bg(self.appearance.workspace_surface(cx));
+        .min_h(BUTTON_SMALL);
         let jobs = self.java_downloads().map(|(id, release, label, tone)| {
             let package = release.clone();
             java_columns(
@@ -206,6 +205,7 @@ impl AppShell {
                     .role(Role::Table)
                     .aria_label(tr!("Java 运行时列表"))
                     .gap_0()
+                    .bg(self.appearance.workspace_surface(cx))
                     .border(STROKE_DIVIDER)
                     .border_color(colors.border)
                     .child(heading)

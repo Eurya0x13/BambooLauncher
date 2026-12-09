@@ -23,7 +23,7 @@ use super::{
     settings::game::GameSettings,
     widgets::{
         InstanceForm, column, empty, focus_text_on_desktop, input, muted, picture, row,
-        runtime_summary, version_tag,
+        runtime_summary, version_tag, version_text_tag,
     },
 };
 
@@ -943,19 +943,20 @@ impl AppShell {
                     let parent = parent.clone();
                     let content = row()
                         .w_full()
-                        .child(choice_mark(active, cx))
+                        .child(picture(kind.icon(), ICON_MEDIUM))
                         .child(
                             div()
                                 .w(SPACE_S12 * 4.)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(release.id.clone()),
                         )
-                        .child(div().flex_1().child(div().flex().child(version_tag(
+                        .child(div().flex_1().child(div().flex().child(version_text_tag(
                             kind,
                             kind.label(),
                             cx,
                         ))))
-                        .child(TEXT_LABEL.apply(muted(date.to_owned(), cx)));
+                        .child(TEXT_LABEL.apply(muted(date.to_owned(), cx)))
+                        .child(choice_mark(active, cx));
                     div()
                         .h(BUTTON_LIST_ROW)
                         .border_b(STROKE_DIVIDER)
@@ -1021,10 +1022,11 @@ impl AppShell {
                     .min_h(BUTTON_SMALL)
                     .px(LIST_ACTION_PADDING)
                     .text_color(colors.text_muted)
-                    .child(div().w(ICON_SMALL))
+                    .child(div().w(ICON_MEDIUM))
                     .child(div().w(SPACE_S12 * 4.).child(tr!("版本号")))
                     .child(div().flex_1().child(tr!("类型")))
-                    .child(tr!("发布时间")),
+                    .child(tr!("发布时间"))
+                    .child(div().w(ICON_SMALL)),
             ),
         )
         .body(list_scrollbar(list, &wizard.game_scroll).flex_1())

@@ -168,18 +168,39 @@ pub(super) fn loader_tag(loader: Loader, cx: &App) -> impl IntoElement {
 }
 
 pub(super) fn version_tag(kind: VersionKind, label: &'static str, cx: &App) -> impl IntoElement {
+    version_tag_with_icon(kind, label, true, cx)
+}
+
+pub(super) fn version_text_tag(
+    kind: VersionKind,
+    label: &'static str,
+    cx: &App,
+) -> impl IntoElement {
+    version_tag_with_icon(kind, label, false, cx)
+}
+
+fn version_tag_with_icon(
+    kind: VersionKind,
+    label: &'static str,
+    show_icon: bool,
+    cx: &App,
+) -> impl IntoElement {
     let colors = palette(cx);
     let foreground = if kind == VersionKind::Release {
         colors.accent
     } else {
         colors.text_muted
     };
-    tag(label, Some(picture(kind.icon(), ICON_SMALL)), cx)
-        .bg(transparent_black())
-        .text_color(foreground)
-        .border(STROKE_DIVIDER)
-        .border_color(colors.border_control)
-        .whitespace_nowrap()
+    tag(
+        label,
+        show_icon.then(|| picture(kind.icon(), ICON_SMALL)),
+        cx,
+    )
+    .bg(transparent_black())
+    .text_color(foreground)
+    .border(STROKE_DIVIDER)
+    .border_color(colors.border_control)
+    .whitespace_nowrap()
 }
 
 pub(super) fn instance_meta(instance: &Instance, cx: &App) -> Div {
