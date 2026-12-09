@@ -1,12 +1,10 @@
 #include "host.h"
 
 #include <android/log.h>
-#include <android/api-level.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <jni.h>
 #include <limits.h>
-#include <malloc.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -147,10 +145,6 @@ static int run_java(const char *home, const char *library_dir, const char *class
     }
     const bool java8 = access(rt_jar, R_OK) == 0;
     const char *boot = java8 ? java8_lib : lib;
-    // The Android port of HotSpot can lose pointer tags. This process only hosts the game.
-    if (!embedded && android_get_device_api_level() >= 30) {
-        mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE);
-    }
     JavaVM *vm = NULL;
     JNIEnv *env = NULL;
     int result = 1;

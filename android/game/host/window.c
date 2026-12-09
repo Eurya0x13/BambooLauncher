@@ -443,6 +443,10 @@ void bamboo_set_window(ANativeWindow *window) {
     }
     // NativeActivity sends TERM_WINDOW before publishing a replacement.
     assert(!host.pending && !host.claimed_generation);
+    if (host.pending) {
+        ANativeWindow_release(host.pending);
+        host.pending = NULL;
+    }
     ANativeWindow_acquire(window);
     host.pending = window;
     read_window_size(window);

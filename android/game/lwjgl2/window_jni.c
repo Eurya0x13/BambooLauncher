@@ -32,6 +32,9 @@ static jlong event_time(void) {
 }
 
 static JNIEnv *event_env(void) {
+    if (!input.vm || !input.type) {
+        return NULL;
+    }
     JNIEnv *env = NULL;
     if ((*input.vm)->GetEnv(input.vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK ||
         (*env)->ExceptionCheck(env)) {
@@ -115,6 +118,10 @@ static bool attach_input(JNIEnv *env, jclass type, GLFWwindow *window) {
     if ((*env)->GetJavaVM(env, &input.vm) != JNI_OK) {
         return false;
     }
+    if (input.type) {
+        (*env)->DeleteGlobalRef(env, input.type);
+        input.type = NULL;
+    }
     input.type = (*env)->NewGlobalRef(env, type);
     if (!input.type) {
         return false;
@@ -134,8 +141,11 @@ static void glfw_error(int code, const char *description) {
 
 JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getWindowSize(JNIEnv *env, jclass type) {
     (void)type;
-    int width, height;
-    bamboo_surface_size(&width, &height);
+    int width = 0, height = 0;
+    if (!bamboo_surface_size(&width, &height)) {
+        width = 0;
+        height = 0;
+    }
     const jint size[] = {width, height};
     jintArray result = (*env)->NewIntArray(env, 2);
     if (result) {
@@ -234,8 +244,11 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_destroyWindow(JNIEnv *
     (void)type;
     glfwDestroyWindow(window_from(handle));
     glfwTerminate();
-    (*env)->DeleteGlobalRef(env, input.type);
-    input.type = NULL;
+    if (input.type) {
+        (*env)->DeleteGlobalRef(env, input.type);
+        input.type = NULL;
+    }
+    input.vm = NULL;
 }
 
 JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_pollEvents(JNIEnv *env, jclass type, jlong handle) {

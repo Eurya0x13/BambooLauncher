@@ -8,6 +8,7 @@
 #include <GLES2/gl2.h>
 #include <android/log.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
@@ -76,8 +77,76 @@ static void copy_gl_string(GLenum field, char *destination, size_t size) {
     }
 }
 
-static GraphicsInfo graphics_info(void) {
+static void strip_newline(char *line) {
+    size_t len = strlen(line);
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+        line[--len] = '\0';
+    }
+}
+
+static bool load_cached_graphics(const char *data_dir, const char *fingerprint, GraphicsInfo *info) {
+    if (!data_dir || !data_dir[0] || !fingerprint[0]) {
+        return false;
+    }
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/gl_identity.cache", data_dir) >= (int)sizeof(path)) {
+        return false;
+    }
+    FILE *file = fopen(path, "r");
+    if (!file) {
+        return false;
+    }
+    char cached_fp[PROP_VALUE_MAX + 2];
+    bool ok = fgets(cached_fp, sizeof(cached_fp), file) &&
+              fgets(info->renderer, sizeof(info->renderer), file) &&
+              fgets(info->vendor, sizeof(info->vendor), file) &&
+              fgets(info->version, sizeof(info->version), file);
+    fclose(file);
+    if (!ok) {
+        memset(info, 0, sizeof(*info));
+        return false;
+    }
+    strip_newline(cached_fp);
+    strip_newline(info->renderer);
+    strip_newline(info->vendor);
+    strip_newline(info->version);
+    if (strcmp(cached_fp, fingerprint) != 0 || !info->renderer[0]) {
+        memset(info, 0, sizeof(*info));
+        return false;
+    }
+    return true;
+}
+
+static void save_cached_graphics(const char *data_dir, const char *fingerprint, const GraphicsInfo *info) {
+    if (!data_dir || !data_dir[0] || !fingerprint[0] || !info->renderer[0]) {
+        return;
+    }
+    char path[PATH_MAX], tmp[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/gl_identity.cache", data_dir) >= (int)sizeof(path) ||
+        snprintf(tmp, sizeof(tmp), "%s/gl_identity.cache.tmp", data_dir) >= (int)sizeof(tmp)) {
+        return;
+    }
+    FILE *file = fopen(tmp, "w");
+    if (!file) {
+        return;
+    }
+    int written = fprintf(file, "%s\n%s\n%s\n%s\n", fingerprint, info->renderer, info->vendor, info->version);
+    if (fclose(file) == 0 && written > 0) {
+        if (rename(tmp, path) != 0) {
+            unlink(tmp);
+        }
+    } else {
+        unlink(tmp);
+    }
+}
+
+static GraphicsInfo graphics_info(const char *data_dir) {
     GraphicsInfo info = {0};
+    char fingerprint[PROP_VALUE_MAX] = {0};
+    __system_property_get("ro.build.fingerprint", fingerprint);
+    if (load_cached_graphics(data_dir, fingerprint, &info)) {
+        return info;
+    }
     EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (display == EGL_NO_DISPLAY || !eglInitialize(display, NULL, NULL)) {
         return info;
@@ -109,6 +178,7 @@ static GraphicsInfo graphics_info(void) {
     }
     eglTerminate(display);
     eglReleaseThread();
+    save_cached_graphics(data_dir, fingerprint, &info);
     return info;
 }
 
@@ -276,7 +346,8 @@ int bamboo_launch(ANativeActivity *activity) {
         if (strchr(fields[JNA_DISPATCH], '/') ||
             snprintf(installed, sizeof(installed), "%s/%s", libraries, fields[JNA_DISPATCH]) >= (int)sizeof(installed) ||
             snprintf(alias, sizeof(alias), "%s/libjnidispatch.so", jna_directory) >= (int)sizeof(alias) ||
-            access(installed, R_OK) != 0 || symlink(installed, alias) != 0) {
+            access(installed, R_OK) != 0 || (unlink(alias) != 0 && errno != ENOENT) ||
+            symlink(installed, alias) != 0) {
             __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to stage JNA dispatch %s", fields[JNA_DISPATCH]);
             goto finish;
         }
@@ -297,7 +368,7 @@ int bamboo_launch(ANativeActivity *activity) {
         __system_property_get("ro.board.platform", model);
     }
     __system_property_get("ro.soc.manufacturer", manufacturer);
-    GraphicsInfo graphics = graphics_info();
+    GraphicsInfo graphics = graphics_info(activity->internalDataPath);
     if (legacy) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "LWJGL 2 renderer: MobileGL with Bamboo GL compatibility");
         bamboo_legacy_renderer(renderer_library);

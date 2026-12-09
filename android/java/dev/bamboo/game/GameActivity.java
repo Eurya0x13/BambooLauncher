@@ -394,8 +394,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         } else {
             window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        getWindowManager().addView(panel, window);
-        startupPanel = panel;
+        try {
+            getWindowManager().addView(panel, window);
+            startupPanel = panel;
+        } catch (WindowManager.BadTokenException ignored) {
+        }
     }
 
     private void cancelFade() {
@@ -544,7 +547,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         controls.addView(debug, size, size);
         debugButton = new PopupWindow(controls, size * controls.getChildCount(), size, false);
         debugButton.setAnimationStyle(0);
-        debugButton.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, inset, inset);
+        try {
+            debugButton.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, inset, inset);
+        } catch (WindowManager.BadTokenException ignored) {
+            debugButton = null;
+        }
     }
 
     private Button gameButton(String label, String description) {

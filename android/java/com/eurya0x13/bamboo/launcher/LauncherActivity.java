@@ -90,7 +90,7 @@ public final class LauncherActivity extends GpuiInputActivity {
         }
 
         ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
-        Network active = connectivity.getActiveNetwork();
+        Network active = connectivity == null ? null : connectivity.getActiveNetwork();
         NetworkCapabilities capabilities = active == null ? null : connectivity.getNetworkCapabilities(active);
         boolean validated = capabilities != null
                 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
