@@ -4,8 +4,13 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/../../../android/third_party/mobilegl" && pwd)"
 source="${1:?pass the pinned MobileGL checkout}"
 trace="${2:?pass 0 or 1 for renderer tracing}"
-base=("$here/mobilegl-native-swap.patch" "$here/mobilegl-swap-result.patch" "$here/mobilegl-swap-interval.patch")
-observers=("$here/mobilegl-frame-observer.patch" "$here/mobilegl-present-trace.patch" "$here/mobilegl-work-trace.patch")
+present_suffix=-mali-g
+# The existing pin presents before the window discard and fence refactor.
+if [[ "$(git -C "$source" rev-parse HEAD)" == 8120eb01ad7527dc7cd99779584b49e66a9484b9 ]]; then
+    present_suffix=
+fi
+base=("$here/mobilegl-native-swap${present_suffix}.patch" "$here/mobilegl-swap-result.patch" "$here/mobilegl-swap-interval.patch")
+observers=("$here/mobilegl-frame-observer.patch" "$here/mobilegl-present-trace${present_suffix}.patch" "$here/mobilegl-work-trace.patch")
 active=("${base[@]}")
 case "$trace" in
     0) ;;

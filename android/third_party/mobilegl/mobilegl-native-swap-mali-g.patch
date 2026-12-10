@@ -1,0 +1,62 @@
+diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+index e17d86e..733d8da 100644
+--- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+@@ -10,6 +10,15 @@
+ #include "BackendObject_DirectGLES.h"
+
+ namespace MobileGL::MG_Backend::DirectGLES {
++#if defined(__ANDROID__)
++    using WindowSwapHook = bool (*)(EGLDisplay, EGLSurface, NativeWindowType, bool, EGLBoolean*);
++    static std::atomic<WindowSwapHook> g_windowSwapHook{nullptr};
++
++    extern "C" __attribute__((visibility("default"))) void MobileGL_SetAndroidWindowSwapHook(WindowSwapHook hook) {
++        g_windowSwapHook.store(hook, std::memory_order_release);
++    }
++#endif
++
+     namespace {
+         // A native fence belongs to the native share group that created it.
+         struct GLESSyncObject {
+@@ -655,13 +664,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
+         // Damage rectangles are supported only on window surfaces.
+         NativeSessionState& session = ActiveNativeSession();
+         const EGLSurface drawSurface = CurrentContextDrawSurface();
+-        Bool windowSurface = false;
++        NativeWindowType window{};
+         if (drawSurface != EGL_NO_SURFACE) {
+             const std::lock_guard<std::mutex> lock(g_nativeRegistryMutex);
+             if (const auto* entry = FindSessionSurfaceLocked(session, drawSurface)) {
+-                windowSurface = entry->Window != static_cast<NativeWindowType>(0);
++                window = entry->Window;
+             }
+         }
++        const Bool windowSurface = window != static_cast<NativeWindowType>(0);
+         const Bool contextCurrent = IsBackendContextCurrentOnThisThread();
+         if (g_GLESCapabilities.MaliGDiscardWindowDepthStencil && windowSurface && contextCurrent &&
+             FramebufferImpl::HasBoundDefaultDrawFramebuffer() && IsCurrentWindowBackBuffered()) {
+@@ -703,7 +713,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
+         // coordinates, which is what the native call takes. Whole surface = no rectangles.
+         //
+         EGLBoolean mglSwapped = EGL_FALSE;
+-        if (g_EGLFuncs.eglSwapBuffersWithDamageEXT != nullptr) {
++        Bool handled = false;
++#if defined(__ANDROID__)
++        // A host may perform the native swap while the registry and fence bookkeeping stay here.
++        if (const auto hook = g_windowSwapHook.load(std::memory_order_acquire); hook && windowSurface) {
++            handled = hook(g_Display, drawSurface, window, MG_Backend::CurrentPresentDamage().IsFull(), &mglSwapped);
++        }
++#endif
++        if (!handled && g_EGLFuncs.eglSwapBuffersWithDamageEXT != nullptr) {
+             const MG_Util::Damage::Region& damage = MG_Backend::CurrentPresentDamage();
+             EGLint rects[MG_Util::Damage::kMaxRects * 4] = {};
+             const EGLint count = static_cast<EGLint>(MG_Util::Damage::NativeSwapRects(windowSurface, damage, rects));
+@@ -720,7 +737,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
+                              "surface; presenting through eglSwapBuffers for the rest of the process");
+                 mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
+             }
+-        } else if (g_EGLFuncs.eglSwapBuffers != nullptr) {
++        } else if (!handled && g_EGLFuncs.eglSwapBuffers != nullptr) {
+             mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
+         }
+         if (mglSwapped == EGL_TRUE) {

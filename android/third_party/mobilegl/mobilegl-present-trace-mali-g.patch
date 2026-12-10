@@ -1,0 +1,24 @@
+diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+index e9590c2..d009266 100644
+--- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
++++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
+@@ -687,6 +687,19 @@ namespace MobileGL::MG_Backend::DirectGLES {
+     void Present() {
+ #if MOBILEGL_BUILD_DISAGGREGATED
+         if (LatchIfDeviceLost("present", /*debugKnob=*/false)) return;
++#endif
++#if defined(__ANDROID__)
++        // Phases 4/5 bracket MobileGL's backend present on its owning thread.
++        const auto observer = g_windowSwapObserver.load(std::memory_order_acquire);
++        struct ScopedBackendPresent {
++            WindowSwapObserver observer;
++            ~ScopedBackendPresent() {
++                if (observer) observer(nullptr, nullptr, nullptr, 5, 0);
++            }
++        };
++        const ScopedBackendPresent trace{
++            observer && observer(nullptr, nullptr, nullptr, 4, 0) ? observer : nullptr
++        };
+ #endif
+         // Damage rectangles are supported only on window surfaces.
+         NativeSessionState& session = ActiveNativeSession();
