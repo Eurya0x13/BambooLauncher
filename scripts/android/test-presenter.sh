@@ -13,16 +13,17 @@ trap 'rm -rf -- "$scratch"' EXIT
 cache="${BAMBOO_PACING_TEST_CACHE:-$root/target/pacing-checks}/mobilegl"
 mkdir -p "$cache"
 archive="$cache/source-$MOBILEGL_COMMIT.tar.gz"
+archive_root="${MOBILEGL_REPOSITORY##*/}-$MOBILEGL_COMMIT"
 if ! printf '%s  %s\n' "$MOBILEGL_ARCHIVE_SHA256" "$archive" | sha256sum --check --status 2>/dev/null; then
     curl -fsSL --retry 3 --retry-all-errors \
-        "https://codeload.github.com/Eurya0x13/MobileGL/tar.gz/$MOBILEGL_COMMIT" -o "$scratch/source.tar.gz"
+        "https://codeload.github.com/$MOBILEGL_REPOSITORY/tar.gz/$MOBILEGL_COMMIT" -o "$scratch/source.tar.gz"
     printf '%s  %s\n' "$MOBILEGL_ARCHIVE_SHA256" "$scratch/source.tar.gz" | sha256sum --check --status
     mv "$scratch/source.tar.gz" "$archive"
 fi
 tar -xzf "$archive" -C "$scratch" --strip-components=4 \
-    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Backend/DirectGLES/DrawTextureReads.h" \
-    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Util/Texture/PackedTextureUpload.h" \
-    "MobileGL-$MOBILEGL_COMMIT/MobileGL/MG_Util/Texture/TextureUploadBoxes.h"
+    "$archive_root/MobileGL/MG_Backend/DirectGLES/DrawTextureReads.h" \
+    "$archive_root/MobileGL/MG_Util/Texture/PackedTextureUpload.h" \
+    "$archive_root/MobileGL/MG_Util/Texture/TextureUploadBoxes.h"
 mobilegl_gles="$scratch"
 cc_flags=(-std=c11 -O2 -Wall -Wextra -Werror -I "$game")
 rates_source="$game/present/frame_rates.c"

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 cache="${1:?pass the MobileGL cache directory}"
-repository=https://github.com/Eurya0x13/MobileGL
 source "$(dirname -- "$0")/revision.sh"
+repository="https://github.com/$MOBILEGL_REPOSITORY"
 commit=$MOBILEGL_COMMIT
 source="$cache/source-${commit:0:12}"
 
