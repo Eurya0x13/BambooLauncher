@@ -1,9 +1,8 @@
 diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-index feb9542..5afefd6 100644
+index a61ac6e..ff42118 100644
 --- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-@@ -9,7 +9,8 @@
- #include "DirectGLESInternal.h"
+@@ -11,6 +11,7 @@
  #include "BackendObject_DirectGLES.h"
  #if defined(__ANDROID__)
  #include "AndroidWindowSwap.h"
@@ -11,7 +10,7 @@ index feb9542..5afefd6 100644
  #endif
  
  namespace MobileGL::MG_Backend::DirectGLES {
-@@ -19,13 +20,25 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -21,13 +22,25 @@ namespace MobileGL::MG_Backend::DirectGLES {
      extern "C" __attribute__((visibility("default"))) void MobileGL_SetAndroidWindowSwapHook(WindowSwapHook hook) {
          g_windowSwapHook.store(hook, std::memory_order_release);
      }

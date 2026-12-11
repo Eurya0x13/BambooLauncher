@@ -7,7 +7,7 @@ ndk="${2:?pass the Android NDK directory}"
 output="${3:?pass the APK native library directory}"
 source="$(bash "$here/checkout-mobilegl.sh" "$cache")"
 commit="$(git -C "$source" rev-parse HEAD)"
-build="$cache/build-${commit:0:12}-arm64-api29-monolith"
+build="$cache/build-${commit:0:12}-arm64-api29-gles-monolith"
 
 export GIT_LFS_SKIP_SMUDGE=1
 if [[ ! -f "$source/3rdparty/glslang/External/spirv-tools/external/spirv-headers/CMakeLists.txt" ]]; then
@@ -23,8 +23,8 @@ export TZ=UTC
 cmake -S "$source" -B "$build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
+    -DMOBILEGL_BACKEND=GLES \
     -DCMAKE_BUILD_TYPE=Release -DMOBILEGL_BUILD_TEST=OFF -DMOBILEGL_BUILD_BENCHMARK=OFF \
-    -DMOBILEGL_BUILD_DISAGGREGATED=OFF -DMOBILEGL_BUILD_DISAGGREGATED_INPROC=OFF \
     -DMOBILEGL_ENABLE_LTO=ON -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--thinlto-jobs=4
 cmake --build "$build" --parallel 6 --target MobileGL
 

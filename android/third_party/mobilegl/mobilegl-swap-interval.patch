@@ -1,8 +1,9 @@
 diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESContext.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESContext.cpp
+index 8537aea..5ea49b9 100644
 --- a/MobileGL/MG_Backend/DirectGLES/DirectGLESContext.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESContext.cpp
-@@ -1228,6 +1228,17 @@
-         if (t_native.boundDraw == surface && session.Draw == EGL_NO_SURFACE) t_native.boundDraw = EGL_NO_SURFACE;
+@@ -1262,6 +1262,17 @@ namespace MobileGL::MG_Backend::DirectGLES {
+             DirectGLESHotTls().native.boundDraw = EGL_NO_SURFACE;
      }
  
 +#if defined(__ANDROID__)
@@ -19,13 +20,13 @@ diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESContext.cpp b/MobileGL/MG_
      namespace {
          // Last swap interval the app requested through eglSwapInterval; -1 = never
          // requested (keep the EGL default of 1). Re-applied when the window surface
-@@ -1296,6 +1307,12 @@
+@@ -1273,6 +1284,12 @@ namespace MobileGL::MG_Backend::DirectGLES {
              const EGLSurface surface = CurrentContextDrawSurface();
              if (!g_EGLFuncs.eglSwapInterval || g_Display == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE) return;
              const EGLBoolean ok = g_EGLFuncs.eglSwapInterval(g_Display, g_requestedSwapInterval);
 +#if defined(__ANDROID__)
 +            if (const auto observer = g_swapIntervalObserver.load(std::memory_order_acquire)) {
-+                observer(g_Display, surface == t_native.boundDraw ? surface : EGL_NO_SURFACE,
++                observer(g_Display, surface == DirectGLESHotTls().native.boundDraw ? surface : EGL_NO_SURFACE,
 +                         g_requestedSwapInterval, ok);
 +            }
 +#endif

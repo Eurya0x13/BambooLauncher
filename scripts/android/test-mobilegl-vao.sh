@@ -12,10 +12,10 @@ if [[ ! -f "$source/3rdparty/glslang/External/spirv-tools/external/spirv-headers
 fi
 bash scripts/android/mobilegl/prepare-mobilegl.sh "$source" 0
 cmake -S "$source" -B "$cache/build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DMOBILEGL_BUILD_TEST=OFF \
+    -DCMAKE_BUILD_TYPE=Release -DMOBILEGL_BACKEND=GLES -DMOBILEGL_BUILD_TEST=OFF \
     -DMOBILEGL_BUILD_BENCHMARK=OFF -DMOBILEGL_ENABLE_LTO=OFF
 cmake --build "$cache/build" --parallel "${BAMBOO_MOBILEGL_TEST_JOBS:-2}" --target MobileGL
 c++ -std=c++17 -O2 -Wall -Wextra -Werror test/android/native/cpp/mobilegl_vao_memo_test.cpp \
-    -L "$cache/build" -Wl,-rpath,"$cache/build" -lMobileGL -Wl,--no-as-needed -lvulkan \
+    -L "$cache/build" -Wl,-rpath,"$cache/build" -lMobileGL \
     -o "$cache/mobilegl-vao-test"
 EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 "$cache/mobilegl-vao-test"

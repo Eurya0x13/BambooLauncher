@@ -1,9 +1,8 @@
 diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-index 1300d8d..83bca7d 100644
+index db26fc3..eaf52c6 100644
 --- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-@@ -9,7 +9,16 @@
- #include "DirectGLESInternal.h"
+@@ -11,6 +11,15 @@
  #include "BackendObject_DirectGLES.h"
  
  namespace MobileGL::MG_Backend::DirectGLES {
@@ -19,19 +18,26 @@ index 1300d8d..83bca7d 100644
      namespace {
          // A native fence belongs to the native share group that created it.
          struct GLESSyncObject {
-@@ -622,14 +631,22 @@ namespace MobileGL::MG_Backend::DirectGLES {
-         // surface's native window, and a pbuffer has none (Android's dereferences it regardless).
-         NativeSessionState& session = ActiveNativeSession(); // before the lock: it takes it too
+@@ -656,13 +665,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
+         // Damage rectangles are supported only on window surfaces.
+         NativeSessionState& session = ActiveNativeSession();
          const EGLSurface drawSurface = CurrentContextDrawSurface();
 -        Bool windowSurface = false;
 +        NativeWindowType window{};
          if (drawSurface != EGL_NO_SURFACE) {
              const std::lock_guard<std::mutex> lock(g_nativeRegistryMutex);
-             if (const auto* entry = FindSessionSurfaceLocked(session, drawSurface))
+             if (const auto* entry = FindSessionSurfaceLocked(session, drawSurface)) {
 -                windowSurface = entry->Window != static_cast<NativeWindowType>(0);
 +                window = entry->Window;
+             }
          }
 +        const Bool windowSurface = window != static_cast<NativeWindowType>(0);
+         const Bool contextCurrent = IsBackendContextCurrentOnThisThread();
+         // A present orders all GPU work up to this point for frame pacing and ring reuse.
+         const Bool canFence = contextCurrent && g_GLESFuncs.glFenceSync;
+@@ -696,7 +706,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
+         // coordinates, which is what the native call takes. Whole surface = no rectangles.
+         //
          EGLBoolean mglSwapped = EGL_FALSE;
 -        if (g_EGLFuncs.eglSwapBuffersWithDamageEXT != nullptr) {
 +        Bool handled = false;
@@ -45,7 +51,7 @@ index 1300d8d..83bca7d 100644
              const MG_Util::Damage::Region& damage = MG_Backend::CurrentPresentDamage();
              EGLint rects[MG_Util::Damage::kMaxRects * 4] = {};
              const EGLint count = static_cast<EGLint>(MG_Util::Damage::NativeSwapRects(windowSurface, damage, rects));
-@@ -646,7 +663,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -713,7 +730,7 @@ namespace MobileGL::MG_Backend::DirectGLES {
                               "surface; presenting through eglSwapBuffers for the rest of the process");
                  mglSwapped = g_EGLFuncs.eglSwapBuffers(g_Display, drawSurface);
              }

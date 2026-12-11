@@ -52,10 +52,10 @@ index 0000000..76c8fa9
 +    };
 +}
 diff --git a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-index 83bca7d..e779d5c 100644
+index eaf52c6..a61ac6e 100644
 --- a/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/DirectGLESSync.cpp
-@@ -8,6 +8,9 @@
+@@ -9,6 +9,9 @@
  
  #include "DirectGLESInternal.h"
  #include "BackendObject_DirectGLES.h"
@@ -65,7 +65,7 @@ index 83bca7d..e779d5c 100644
  
  namespace MobileGL::MG_Backend::DirectGLES {
  #if defined(__ANDROID__)
-@@ -19,6 +22,17 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -20,6 +23,17 @@ namespace MobileGL::MG_Backend::DirectGLES {
      }
  #endif
  
@@ -83,7 +83,7 @@ index 83bca7d..e779d5c 100644
      namespace {
          // A native fence belongs to the native share group that created it.
          struct GLESSyncObject {
-@@ -642,8 +656,9 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -717,8 +731,9 @@ namespace MobileGL::MG_Backend::DirectGLES {
              const MG_Util::Damage::Region& damage = MG_Backend::CurrentPresentDamage();
              EGLint rects[MG_Util::Damage::kMaxRects * 4] = {};
              const EGLint count = static_cast<EGLint>(MG_Util::Damage::NativeSwapRects(windowSurface, damage, rects));
@@ -95,7 +95,7 @@ index 83bca7d..e779d5c 100644
              // A DRIVER THAT NAMES THE ENTRY POINT AND THEN REFUSES THE SWAP. Some vendor EGLs
              // export eglSwapBuffersWithDamageEXT and answer EGL_FALSE on a window surface without
              // setting an error (measured on a 4.14 vendor kernel with an Adreno driver; the plain
-@@ -653,10 +668,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -728,10 +743,14 @@ namespace MobileGL::MG_Backend::DirectGLES {
              if (mglSwapped == EGL_FALSE && g_EGLFuncs.eglSwapBuffers != nullptr) {
                  MGLOG_W_ONCE("DirectGLES: this driver's eglSwapBuffersWithDamageEXT refused a window "
                               "surface; presenting through eglSwapBuffers for the rest of the process");
@@ -113,10 +113,10 @@ index 83bca7d..e779d5c 100644
          if (mglSwapped == EGL_TRUE) {
              TextureImpl::EndDrawTextureBatch();
 diff --git a/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp b/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp
-index cf45d2c..98e8256 100644
+index 5c58a0d..2a3f823 100644
 --- a/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp
 +++ b/MobileGL/MG_Impl/EGLImpl/EGLImpl.cpp
-@@ -52,6 +52,7 @@
+@@ -54,6 +54,7 @@
  #include <unordered_set>
  #if defined(__ANDROID__)
  #include <sys/system_properties.h>
@@ -124,7 +124,7 @@ index cf45d2c..98e8256 100644
  #endif
  #if defined(__unix__) || defined(__linux__) || defined(__ANDROID__)
  #include <time.h>
-@@ -815,12 +816,19 @@ namespace MobileGL::MG_Impl::EGLImpl {
+@@ -913,12 +914,19 @@ namespace MobileGL::MG_Impl::EGLImpl {
              }
          }
  #endif

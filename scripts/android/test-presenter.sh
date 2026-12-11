@@ -71,7 +71,7 @@ rates_source="$game/present/frame_rates.c"
     -I "$mobilegl_gles" "$cpp_tests/mobilegl_packed_upload_test.cpp" \
     -o "$scratch/mobilegl_packed_upload_test"
 "$scratch/mobilegl_packed_upload_test"
-"${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror \
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror \
     -I "$mobilegl_gles" "$cpp_tests/mobilegl_sampled_texture_upload_test.cpp" \
     -o "$scratch/mobilegl_sampled_texture_upload_test"
 "$scratch/mobilegl_sampled_texture_upload_test"
