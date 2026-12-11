@@ -64,8 +64,12 @@ if [[ ! -f "$sdk/source-commit.txt" || $(< "$sdk/source-commit.txt") != "$revisi
     package_cxx=0
     if [[ "$probe" != 1 ]]; then
         package_cxx=1
-        provider="$cache/glibc-worker-provider-$revision-$abi"
+        # The domain source is derived from the matched glibc build, which is
+        # absent on a clean CI runner. The SDK build below reuses that build.
+        GW_ABI="$abi" bash "$source_dir/core/scripts/build-glibc.sh"
         domain=$(python3 "$source_dir/core/scripts/build-domain-runtime.py" --abi "$abi")
+        provider=$(mktemp -d "$cache/.glibc-worker-provider-$revision-$abi.XXXXXX")
+        trap 'rm -rf -- "$provider"' EXIT
         provider_options=(--abi "$abi" --carrier-compat)
         if [[ "$abi" == arm64-v8a ]]; then
             provider_options+=(--sdk-runtime)

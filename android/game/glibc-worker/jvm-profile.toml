@@ -1,5 +1,5 @@
 # The Activity and standalone probe use matching packages from this SDK.
-sdk_revision = "5698602be78f306dd38bc6abe6dfd58669dc4e7f"
+sdk_revision = "baa0a893c214cd2ff70b93ecb3ead51115260383"
 
 [[profiles]]
 profile = "bamboojdk-8-arm64"

@@ -16,7 +16,7 @@
 
 ## glibc 模组兼容
 
-游戏宿主在模组加载前用 HotSpot 的 `JNIEnv` 启动 glibc-worker 借用线程运行时。GNU owner 负责打开和关闭库，JNI 调用和回调运行在原调用线程。SDK 串行执行多个调用线程的 GNU 调用，有两个普通调用线程槽位，另有一个槽位用于类加载器卸载。Android 原生库继续由 bionic 装载。ARM64 先完成 HotSpot 的网络、NIO 和 `SIGCHLD` 注册，再启用 SDK 的 x18 保护。 [JNI 桥](../game/glibc-worker/bridge.c) · [上游运行时契约](https://github.com/Eurya0x13/glibc-worker/blob/5698602be78f306dd38bc6abe6dfd58669dc4e7f/android-jni/docs/en/RUNTIME.md#borrowed-carriers-in-an-existing-art-process)
+游戏宿主在模组加载前用 HotSpot 的 `JNIEnv` 启动 glibc-worker 借用线程运行时。GNU owner 负责打开和关闭库。普通 JNI 调用可以在各自的调用线程上并发执行，每个线程拥有独立的 GNU 栈和逻辑 TLS。库的加载和卸载需要独占访问。Android 原生库继续由 bionic 装载。ARM64 先完成 HotSpot 的网络、NIO 和 `SIGCHLD` 注册，再启用 SDK 的 x18 保护。 [JNI 桥](../game/glibc-worker/bridge.c) · [上游运行时契约](https://github.com/Eurya0x13/glibc-worker/blob/baa0a893c214cd2ff70b93ecb3ead51115260383/android-jni/docs/en/RUNTIME.md#borrowed-carriers-in-an-existing-art-process)
 
 游戏入口正常返回后，由游戏线程释放自己的 SDK 上下文，生命周期线程尝试关闭 SDK。仍有活跃库或调用时，SDK 保留资源直到 `:game` 进程退出。 [原生入口](../game/host/launch.c) · [宿主生命周期](../java/dev/bamboo/game/GlibcWorker.java)
 
