@@ -4,12 +4,14 @@ on:
     paths:
       - 'android/**'
       - 'scripts/android/**'
+      - 'scripts/ci/install-ubuntu-deps.sh'
       - 'test/android/**'
       - '.github/workflows/android-pacing.yml'
   push:
     paths:
       - 'android/**'
       - 'scripts/android/**'
+      - 'scripts/ci/install-ubuntu-deps.sh'
       - 'test/android/**'
       - '.github/workflows/android-pacing.yml'
   workflow_dispatch:
@@ -29,7 +31,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: sudo apt-get update && sudo apt-get install -y libegl-dev libegl1-mesa-dev libgl1-mesa-dri
+      - run: bash scripts/ci/install-ubuntu-deps.sh libegl-dev libegl1-mesa-dev libgl1-mesa-dri
       - run: bash scripts/android/check-pacing.sh
   android:
     if: github.event_name == 'workflow_dispatch' && inputs.device

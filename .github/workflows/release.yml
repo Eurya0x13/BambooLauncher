@@ -32,8 +32,7 @@ jobs:
       - if: runner.os == 'Linux'
         name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Verify stable release version
         shell: bash
         run: |

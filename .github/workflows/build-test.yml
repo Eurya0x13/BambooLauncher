@@ -26,8 +26,7 @@ jobs:
           java-version: '17'
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Check theme
         run: python3 scripts/ui/check_theme.py
       - name: Prepare desktop agent dependencies
@@ -56,8 +55,7 @@ jobs:
         run: |
           set -o pipefail
           if ! {
-            sudo apt-get update &&
-            sudo apt-get install -y clang mold cmake ninja-build ripgrep bison gawk texinfo libgmp-dev libmpfr-dev libmpc-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross &&
+            bash scripts/ci/install-ubuntu-deps.sh clang mold cmake ninja-build ripgrep bison gawk texinfo libgmp-dev libmpfr-dev libmpc-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross &&
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;30.0.16138531"
           } 2>&1 | tee "$RUNNER_TEMP/android-dependencies.log"; then
             tail -n 6 "$RUNNER_TEMP/android-dependencies.log" | while IFS= read -r line; do echo "::error::$line"; done

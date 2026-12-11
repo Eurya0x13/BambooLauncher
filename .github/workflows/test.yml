@@ -23,8 +23,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - run: cargo test --workspace --locked
 
   host:
@@ -56,8 +55,7 @@ jobs:
         run: bash scripts/android/ci-install-zig.sh
       - name: Install host dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build fonts-dejavu-core libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxfixes-dev libxrender-dev libxinerama-dev libxcursor-dev xvfb xauth
+          bash scripts/ci/install-ubuntu-deps.sh build-essential cmake ninja-build fonts-dejavu-core libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxext-dev libxrandr-dev libxfixes-dev libxrender-dev libxinerama-dev libxcursor-dev xvfb xauth
       - if: matrix.suite == 'android-pacing'
         run: bash scripts/android/check-pacing.sh
       - if: matrix.suite == 'android-startup'
