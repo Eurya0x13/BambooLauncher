@@ -25,7 +25,18 @@ static NETWORK: Semaphore = Semaphore::const_new(NETWORK_LIMIT);
 pub(in crate::minecraft) struct JobHosts(Mutex<HashMap<String, Weak<Semaphore>>>);
 
 fn client(local: bool) -> Result<Client> {
+    // Keep the bundled WebPKI roots on every platform, including Android,
+    // where the platform verifier otherwise needs additional Java setup.
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let mut builder = Client::builder()
+        .tls_backend_preconfigured(tls)
         .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(HOST_LIMIT)
@@ -40,6 +51,10 @@ fn client(local: bool) -> Result<Client> {
 
 static CLIENT: LazyLock<Result<Client>> = LazyLock::new(|| client(false));
 static LOCAL: LazyLock<Result<Client>> = LazyLock::new(|| client(true));
+
+#[cfg(test)]
+#[path = "../../../../test/core/minecraft/transfer_tls.rs"]
+mod tls_tests;
 
 #[derive(Clone, Copy)]
 pub(in crate::minecraft) enum Policy<'a> {

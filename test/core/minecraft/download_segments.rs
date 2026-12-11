@@ -88,7 +88,7 @@ impl Fixture {
         }
     }
     fn fetch(&self, path: &Path) -> Result<u64> {
-        let digest = format!("{:x}", Sha1::digest(self.data.as_slice()));
+        let digest = hex::encode(Sha1::digest(self.data.as_slice()));
         let object = Object {
             size: Some(LENGTH as u64),
             limit: LENGTH as u64,
@@ -234,7 +234,7 @@ fn interrupted_parallel_download_reuses_completed_noncontiguous_ranges() -> Resu
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
     assert!(fixture.fetch(&path).is_err());
-    let digest = format!("{:x}", Sha1::digest(fixture.data.as_slice()));
+    let digest = hex::encode(Sha1::digest(fixture.data.as_slice()));
     let verified = run(range_state::State::load(
         &path,
         Expected::Sha1(&digest, None),
@@ -437,7 +437,7 @@ fn process_exit_reuses_only_ranges_that_reached_disk() -> Result<()> {
     let fixture = Fixture::new(Behavior::Stall);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
-    let digest = format!("{:x}", Sha1::digest(fixture.data.as_slice()));
+    let digest = hex::encode(Sha1::digest(fixture.data.as_slice()));
     let mut child = Command::new(std::env::current_exe()?)
         .args([
             "minecraft::transfer::segments::tests::archive_crash_worker",

@@ -245,7 +245,7 @@ pub struct MemoryInfo {
 impl MemoryInfo {
     #[cfg(not(target_os = "android"))]
     pub fn read() -> Option<Self> {
-        let mut system = sysinfo::System::new();
+        let mut system = sysinfo::System::new().ok()?;
         system.refresh_memory();
         let mib = |value: u64| (value / (1024 * 1024)).min(u64::from(u32::MAX)) as u32;
         let total_mib = mib(system.total_memory());

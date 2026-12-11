@@ -92,14 +92,14 @@ impl Expected<'_> {
     fn matches(self, hash: Hash) -> bool {
         match (self, hash) {
             (Self::Sha1(sha1, sha512), Hash::Sha1(first, second)) => {
-                sha1.eq_ignore_ascii_case(&format!("{:x}", first.finalize()))
+                sha1.eq_ignore_ascii_case(&hex::encode(first.finalize()))
                     && sha512.zip(second).is_none_or(|(expected, hash)| {
-                        expected.eq_ignore_ascii_case(&format!("{:x}", hash.finalize()))
+                        expected.eq_ignore_ascii_case(&hex::encode(hash.finalize()))
                     })
             }
             #[cfg(not(target_os = "android"))]
             (Self::Sha256(expected), Hash::Sha256(hash)) => {
-                expected.eq_ignore_ascii_case(&format!("{:x}", hash.finalize()))
+                expected.eq_ignore_ascii_case(&hex::encode(hash.finalize()))
             }
             #[cfg(not(target_os = "android"))]
             _ => false,

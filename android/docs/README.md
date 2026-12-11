@@ -20,7 +20,7 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 指定工具链目录。
 
 验证目录提供 `gpui-mobile/` 的 `7548ebc4b24f00494af9976af8852c7163ded9ce`
-检出与 `apk/validation.jks`。构建脚本会应用 GPUI 0.3.12 适配和 Android 平台补丁。
+检出与 `apk/validation.jks`。构建脚本会应用 GPUI 0.3.14 适配和 Android 平台补丁。
 从仓库根目录执行以下命令，将 `PATH_TO_VALIDATION` 替换为验证目录。
 
 ```sh

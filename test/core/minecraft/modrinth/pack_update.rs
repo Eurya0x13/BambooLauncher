@@ -3,7 +3,7 @@ use std::io::Write as _;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha1::digest(bytes))
+    hex::encode(Sha1::digest(bytes))
 }
 
 fn contents(files: &[(&str, &str)]) -> Manifest {

@@ -10,9 +10,9 @@ name = "bamboo_ui"
 anyhow = "1"
 bamboo-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-dirs = "6"
+dirs = "7"
 futures-util = "0.3"
-gpui-kit = "0.10"
+gpui-kit = "0.11"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 log = "0.4"
 mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
@@ -27,7 +27,8 @@ uuid = { version = "1", features = ["serde"] }
 async-channel = "2"
 
 [dev-dependencies]
-sha1 = "0.10"
+hex = "0.4"
+sha1 = "0.11"
 
 [build-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

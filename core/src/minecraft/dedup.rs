@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
-    io,
+    io::{self, Read},
     os::{
         fd::AsRawFd,
         unix::fs::{MetadataExt as _, OpenOptionsExt as _},
@@ -56,7 +56,17 @@ pub fn share_mod_data(instances: &[PathBuf]) -> Result<Report> {
         for (instance, path) in &group {
             let mut source = open_mod(path, false)?;
             let mut hash = Sha256::new();
-            if io::copy(&mut source, &mut hash)? != size {
+            let mut read_total = 0;
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                let read = source.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                hash.update(&buffer[..read]);
+                read_total += read as u64;
+            }
+            if read_total != size {
                 continue;
             }
             let (prior_instance, prior_path) =

@@ -69,8 +69,7 @@ pub(super) fn prepare(
     let path = Path::new("libraries").join(coordinate_path(&name)?);
     control.stage(Stage::Metadata, Some(release.file.clone()));
     let bytes = files::fetch_metadata(agent, &url)?;
-    let listed_md5_matches =
-        format!("{:x}", Md5::digest(&bytes)).eq_ignore_ascii_case(&release.md5);
+    let listed_md5_matches = hex::encode(Md5::digest(&bytes)).eq_ignore_ascii_case(&release.md5);
     let sha1 = if release.snapshot && !listed_md5_matches {
         // The old catalog can lag behind the timestamped releases in the upstream repository.
         let spec = FileSpec::for_maven(agent, path.clone(), url.clone(), control)

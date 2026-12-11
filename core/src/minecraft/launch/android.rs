@@ -69,8 +69,15 @@ fn hardware_compatibility(
         return Ok(None);
     }
     let mut digest = Sha256::new();
-    io::copy(&mut source, &mut digest)?;
-    if format!("{:x}", digest.finalize()) != fingerprint {
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = source.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    if hex::encode(digest.finalize()) != fingerprint {
         return Ok(None);
     }
     let jar = unpack_jar(asset, directory)?.context(tr!("APK 缺少 Android 硬件兼容组件。"))?;

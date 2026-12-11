@@ -49,7 +49,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
     processor.start_file("test/Processor.class", options)?;
     processor.write_all(&[0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 61])?;
     let processor = processor.finish()?.into_inner();
-    let sha = |data: &[u8]| format!("{:x}", Sha1::digest(data));
+    let sha = |data: &[u8]| hex::encode(Sha1::digest(data));
     let output = b"verified";
     let processor_path = "fixture/processor/1/processor-1.jar";
     let generated_path = Path::new("libraries/fixture/generated/1/generated-1.jar");

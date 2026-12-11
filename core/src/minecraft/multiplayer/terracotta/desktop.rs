@@ -350,9 +350,8 @@ fn read_public_peers(cli: &Path, port: u16) -> Result<Vec<String>> {
 }
 
 fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
-    let verified = |bytes: &[u8]| {
-        bytes.len() as u64 == length && format!("{:x}", Sha256::digest(bytes)) == digest
-    };
+    let verified =
+        |bytes: &[u8]| bytes.len() as u64 == length && hex::encode(Sha256::digest(bytes)) == digest;
     let mut bytes = Vec::with_capacity(length as usize + 1);
     match File::open(path) {
         Ok(file) => {

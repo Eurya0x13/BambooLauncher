@@ -312,7 +312,7 @@ fn java_archive_retries_with_the_same_verified_prefix() {
     let cache = tempfile::tempdir().unwrap();
     let path = cache.path().join("java.part");
     std::fs::write(&path, b"abcd").unwrap();
-    let sum = format!("{:x}", Sha256::digest(b"abcdefgh"));
+    let sum = hex::encode(Sha256::digest(b"abcdefgh"));
     let archive = Object {
         size: Some(8),
         limit: 100,
@@ -365,7 +365,7 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
             FileSpec::verified_url(
                 format!("duplicate-{i}"),
                 cold.clone(),
-                format!("{:x}", Sha1::digest(b"abc")),
+                hex::encode(Sha1::digest(b"abc")),
                 3,
             )
         })
@@ -373,7 +373,7 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
     files.push(FileSpec::verified_url(
         "healthy".into(),
         healthy,
-        format!("{:x}", Sha1::digest(b"xyz")),
+        hex::encode(Sha1::digest(b"xyz")),
         3,
     ));
     let control = Control::default();

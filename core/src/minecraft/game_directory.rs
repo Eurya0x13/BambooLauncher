@@ -82,10 +82,11 @@ pub fn check_game_processes(directory: &Path) -> Result<()> {
         return Ok(());
     }
     let resolved_game = game.canonicalize()?;
-    let mut system = System::new();
+    let mut system = System::new()?;
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
-        ProcessRefreshKind::new().with_cwd(UpdateKind::Always),
+        true,
+        ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always),
     );
     anyhow::ensure!(
         !system

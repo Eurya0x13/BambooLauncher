@@ -6,23 +6,26 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-dirs = "6"
+dirs = "7"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
-md-5 = "0.10"
+md-5 = "0.11"
 mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
 bytes = "1"
 futures-util = "0.3"
 httpdate = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "system-proxy"] }
+hex = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }
 regex = "1"
 roxmltree = "0.21"
 semver = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
-sha1 = "0.10"
-sha2 = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
 shlex = "2"
 sys-locale = "0.3"
 tempfile = "3"
@@ -34,7 +37,7 @@ uuid = { version = "1", features = ["serde"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
 libc = "0.2"
@@ -43,10 +46,10 @@ libc = "0.2"
 ash = { version = "0.38", default-features = false, features = ["loaded"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = "0.13"
+x11rb = "0.14"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",

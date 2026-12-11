@@ -1,0 +1,18 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -69,2 +69,2 @@
+ # ── GPUI core crate (provides Platform trait, event types, geometry, etc.) ───
+-gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
++gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
+@@ -92,2 +92,2 @@
+ # wgpu renderer (Metal backend on iOS/Android)
+-gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.12", features = ["font-kit"] }
++gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.14", features = ["font-kit"] }
+@@ -123,2 +123,2 @@
+ # Android uses Cosmic Text and system fonts; font-kit pulls in desktop Fontconfig.
+-gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.12" }
++gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.14" }
+@@ -135,2 +135,2 @@
+ [dev-dependencies]
+-gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false, features = ["test-support"] }
++gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false, features = ["test-support"] }

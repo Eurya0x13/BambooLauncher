@@ -159,8 +159,7 @@ fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result
     let path = Path::new("libraries/fixture/patch.jar");
     fs::create_dir_all(cache.join(path).parent().unwrap())?;
     let output = b"verified";
-    let digest =
-        |data: &[u8]| json!({"size": data.len(), "sha1": format!("{:x}", Sha1::digest(data))});
+    let digest = |data: &[u8]| json!({"size": data.len(), "sha1": hex::encode(Sha1::digest(data))});
     fs::write(
         profile_path.with_file_name("fixture-loader.bamboo-integrity.json"),
         serde_json::to_vec(&json!({
@@ -225,7 +224,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     )?;
 
     let version = "test-launch";
-    let sha1 = |data: &[u8]| format!("{:x}", Sha1::digest(data));
+    let sha1 = |data: &[u8]| hex::encode(Sha1::digest(data));
     let asset = b"test.language=present";
     let hash = sha1(asset);
     let name = "minecraft/lang/zh_CN.lang";

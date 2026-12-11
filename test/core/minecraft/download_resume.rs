@@ -57,7 +57,7 @@ fn download(url: &str, path: &Path) -> Result<u64> {
 
 fn download_content(url: &str, path: &Path, expected: &[u8]) -> Result<u64> {
     let control = Control::default();
-    let sum = format!("{:x}", Sha1::digest(expected));
+    let sum = hex::encode(Sha1::digest(expected));
     let object = Object {
         size: Some(expected.len() as u64),
         limit: 1024,

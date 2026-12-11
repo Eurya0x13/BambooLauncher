@@ -26,7 +26,7 @@ pub(super) struct State {
 }
 
 fn source_key(url: &str) -> String {
-    format!("{:x}", Sha1::digest(url.as_bytes()))
+    hex::encode(Sha1::digest(url.as_bytes()))
 }
 
 fn object_key(expected: Expected<'_>) -> String {

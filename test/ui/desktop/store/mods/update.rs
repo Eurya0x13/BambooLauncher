@@ -19,8 +19,8 @@ fn change(name: &str, enabled: bool, same_name: bool) -> ModReplacement {
         before,
         after,
         enabled,
-        original_sha1: format!("{:x}", Sha1::digest(b"old version")),
-        sha1: format!("{:x}", Sha1::digest(b"new version")),
+        original_sha1: hex::encode(Sha1::digest(b"old version")),
+        sha1: hex::encode(Sha1::digest(b"new version")),
     }
 }
 

@@ -530,8 +530,8 @@ fn hash_file(file: &mut File, size: u64) -> Result<FileHashes> {
     }
     ensure!(bytes == size, tr!("文件已变更，请重新核对导出清单"));
     Ok(FileHashes {
-        sha1: format!("{:x}", sha1.finalize()),
-        sha512: format!("{:x}", sha512.finalize()),
+        sha1: hex::encode(sha1.finalize()),
+        sha512: hex::encode(sha512.finalize()),
     })
 }
 

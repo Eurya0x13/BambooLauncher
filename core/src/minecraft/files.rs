@@ -956,8 +956,8 @@ fn copy_and_hash(
     }
     Ok(CopiedFile {
         size,
-        sha1: format!("{:x}", hash.finalize()),
-        sha512: sha512.map(|hash| format!("{:x}", hash.finalize())),
+        sha1: hex::encode(hash.finalize()),
+        sha512: sha512.map(|hash| hex::encode(hash.finalize())),
     })
 }
 

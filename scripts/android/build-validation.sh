@@ -42,11 +42,13 @@ case "$frame_baseline" in
     *) printf 'Unknown Android frame baseline: %s\n' "$frame_baseline" >&2; exit 2 ;;
 esac
 gpui_version_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-gpui-0.3.12.patch"
+gpui_upgrade_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-gpui-0.3.14.patch"
 keyboard_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-keyboard-editor.patch"
 hint_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-editor-hint.patch"
 first_present_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-first-present.patch"
 document_tree_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-document-tree.patch"
-if ! git -C "$mobile" apply --reverse --check "$gpui_version_patch" 2>/dev/null; then
+if ! git -C "$mobile" apply --unidiff-zero --reverse --check "$gpui_upgrade_patch" 2>/dev/null && \
+   ! git -C "$mobile" apply --reverse --check "$gpui_version_patch" 2>/dev/null; then
     git -C "$mobile" apply "$gpui_version_patch"
 fi
 if ! git -C "$mobile" apply --reverse --check "$hint_patch" 2>/dev/null; then
@@ -60,6 +62,9 @@ if ! git -C "$mobile" apply --reverse --check "$first_present_patch" 2>/dev/null
 fi
 if ! git -C "$mobile" apply --reverse --check "$document_tree_patch" 2>/dev/null; then
     git -C "$mobile" apply "$document_tree_patch"
+fi
+if ! git -C "$mobile" apply --unidiff-zero --reverse --check "$gpui_upgrade_patch" 2>/dev/null; then
+    git -C "$mobile" apply --unidiff-zero "$gpui_upgrade_patch"
 fi
 launcher="$probe_dir/launcher"
 mkdir -p -- "$launcher"

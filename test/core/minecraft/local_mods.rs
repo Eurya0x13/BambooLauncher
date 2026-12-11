@@ -20,7 +20,7 @@ fn modrinth_reuses_a_disabled_mod_by_content_with_an_independent_copy() -> Resul
         "canonical.jar".into(),
         "canonical.jar".into(),
         String::new(), // A cache miss must fail before making a network request.
-        format!("{:x}", Sha1::digest(contents)),
+        hex::encode(Sha1::digest(contents)),
         Some(contents.len() as u64),
     );
     let control = Control::default();

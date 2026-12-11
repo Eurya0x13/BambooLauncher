@@ -91,7 +91,7 @@ fn native_download_binding_tracks_a_real_transfer_without_a_view() {
 
     let root = tempfile::tempdir().unwrap();
     let data = vec![0x6a_u8; 256 * 1024];
-    let sha1 = format!("{:x}", Sha1::digest(&data));
+    let sha1 = hex::encode(Sha1::digest(&data));
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/artifact", server.local_addr().unwrap());
     let (release, ready) = mpsc::channel();

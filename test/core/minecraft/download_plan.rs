@@ -61,7 +61,7 @@ fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Re
         Ok(FileSpec::verified_url(
             name.to_owned(),
             Url::parse(&format!("http://{address}/{name}"))?,
-            format!("{:x}", Sha1::digest(bytes)),
+            hex::encode(Sha1::digest(bytes)),
             bytes.len() as u64,
         ))
     };
@@ -202,7 +202,7 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
         Ok(FileSpec::verified_url(
             name.to_owned(),
             Url::parse(&format!("http://{address}/{name}"))?,
-            format!("{:x}", Sha1::digest(bytes)),
+            hex::encode(Sha1::digest(bytes)),
             bytes.len() as u64,
         ))
     };

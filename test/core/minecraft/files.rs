@@ -8,7 +8,7 @@ fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
         "client.jar".into(),
         "client.jar".into(),
         String::new(),
-        format!("{:x}", Sha1::digest(b"cache-ok")),
+        hex::encode(Sha1::digest(b"cache-ok")),
         Some(8),
     );
     let control = Control::default();
@@ -36,8 +36,8 @@ fn batch_verification_ignores_bytes_left_by_a_previous_file() -> Result<()> {
             "object".into(),
             "object".into(),
             vec!["https://cdn.modrinth.com/data/object".into()],
-            format!("{:x}", Sha1::digest(bytes)),
-            format!("{:x}", Sha512::digest(bytes)),
+            hex::encode(Sha1::digest(bytes)),
+            hex::encode(Sha512::digest(bytes)),
             bytes.len() as u64,
         )?;
         assert_eq!(
@@ -64,7 +64,7 @@ fn modpack_reuse_preserves_the_manifest_checksums() -> Result<()> {
         "mods/target.jar".into(),
         "target.jar".into(),
         vec!["https://cdn.modrinth.com/data/file".into()],
-        format!("{:x}", Sha1::digest(bytes)),
+        hex::encode(Sha1::digest(bytes)),
         "0".repeat(128),
         bytes.len() as u64,
     )?;
@@ -80,7 +80,7 @@ fn modpack_reuse_preserves_the_manifest_checksums() -> Result<()> {
     let DownloadSource::Pack { sha512, .. } = &mut spec.source else {
         unreachable!()
     };
-    *sha512 = format!("{:x}", Sha512::digest(bytes));
+    *sha512 = hex::encode(Sha512::digest(bytes));
     spec.fetch(&agent(), staged.path(), &control, None)?;
     assert_eq!(fs::read(target)?, bytes);
     Ok(())
@@ -104,7 +104,7 @@ fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
             "client.jar".into(),
             "client.jar".into(),
             origin.join("file")?.to_string(),
-            format!("{:x}", Sha1::digest(b"verified")),
+            hex::encode(Sha1::digest(b"verified")),
             8,
             CurseForgeAccess::Preview(origin),
         )?;
@@ -171,8 +171,8 @@ fn modpack_checks_both_hashes_and_limits_redirect_hosts() -> Result<()> {
         "file".into(),
         "file".into(),
         vec!["https://cdn.modrinth.com/data/file".into()],
-        format!("{:x}", Sha1::digest(bytes)),
-        format!("{:x}", Sha512::digest(bytes)),
+        hex::encode(Sha1::digest(bytes)),
+        hex::encode(Sha512::digest(bytes)),
         bytes.len() as u64,
     )?;
     let control = Control::default();
@@ -224,7 +224,7 @@ fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Re
     let root = tempfile::tempdir()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let origin = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
-    let digest = format!("{:x}", Sha1::digest(b"shared-value"));
+    let digest = hex::encode(Sha1::digest(b"shared-value"));
     let spec = FileSpec::curseforge(
         "mod.jar".into(),
         "mod.jar".into(),
@@ -290,7 +290,7 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
             name.clone().into(),
             name.clone(),
             origin.join(&name)?.into(),
-            format!("{:x}", Sha1::digest(data.as_bytes())),
+            hex::encode(Sha1::digest(data.as_bytes())),
             data.len() as u64,
             CurseForgeAccess::Preview(origin.clone()),
         )?);

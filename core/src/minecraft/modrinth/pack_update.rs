@@ -276,7 +276,7 @@ fn archive_manifest(
         files.insert(
             path.to_owned(),
             PackFile {
-                hash: format!("{:x}", hasher.finalize()),
+                hash: hex::encode(hasher.finalize()),
                 project: None,
             },
         );
