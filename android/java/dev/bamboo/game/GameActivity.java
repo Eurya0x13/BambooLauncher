@@ -58,6 +58,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native void nativePadInput(long session, int binding, boolean pressed);
     private static native void nativeShowFrameRates(boolean visible);
     private static native long nativeFrameRates();
+    private static native int nativeDisplayVoteMilliHz();
     private static native void nativeSurfacePaused();
     private static native void nativeBeginStartup();
     private static native int[] nativeStartupSnapshot();
@@ -87,6 +88,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private int publishedRefreshMilliHz;
     private int publishedActiveModeId;
     private int[] publishedModes = NO_DISPLAY_MODES;
+    private int appliedPreferredModeId;
+    private float appliedPreferredRefreshRate;
 
     public String bambooLaunchFile() {
         return getIntent().getStringExtra(LAUNCH_REQUEST);
@@ -199,6 +202,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         publishDisplayModes();
         super.onResume();
         resumed = true;
+        syncWindowRefreshRate();
         refreshStartup();
     }
 
@@ -206,11 +210,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         publishDisplayModes();
         super.surfaceCreated(holder);
         surfaceLive = true;
+        syncWindowRefreshRate();
         refreshStartup();
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceLive = false;
+        syncWindowRefreshRate();
         if (textInput != null) textInput.cancel();
         stopMovementPad();
         stopFrameRates();
@@ -235,6 +241,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        syncWindowRefreshRate();
         if (focused) {
             publishDisplayModes();
             hideSystemBars();
@@ -249,6 +256,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @Override protected void onPause() {
         resumed = false;
+        syncWindowRefreshRate();
         clearOverlays();
         nativeSurfacePaused();
         super.onPause();
@@ -317,6 +325,57 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         // Android may apply a different cadence to this Activity than the physical mode.
         publishDisplayModes(display.getDisplayId(), display.getRotation(),
                 Math.round(display.getRefreshRate() * 1000f), packed, active.getModeId());
+        syncWindowRefreshRate();
+    }
+
+    private void syncWindowRefreshRate() {
+        if (!getIntent().hasExtra(LAUNCH_REQUEST)) return;
+        int targetModeId = 0;
+        float targetRate = 0f;
+        if (resumed && surfaceLive && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
+            Display display = gameDisplay();
+            Display.Mode active = display != null && display.isValid() ? display.getMode() : null;
+            if (active != null) {
+                int voteMilliHz = nativeDisplayVoteMilliHz();
+                float wantedHz = voteMilliHz > 0 ? voteMilliHz / 1000f : 0f;
+                Display.Mode best = active;
+                Display.Mode highest = active;
+                Display.Mode lowestAbove = null;
+                Display.Mode exact = null;
+                for (Display.Mode mode : display.getSupportedModes()) {
+                    if (mode.getPhysicalWidth() != active.getPhysicalWidth() ||
+                            mode.getPhysicalHeight() != active.getPhysicalHeight()) {
+                        continue;
+                    }
+                    float rate = mode.getRefreshRate();
+                    if (rate > highest.getRefreshRate()) highest = mode;
+                    if (wantedHz > 0f) {
+                        if (Math.abs(rate - wantedHz) <= 0.5f) {
+                            exact = mode;
+                        } else if (rate >= wantedHz &&
+                                (lowestAbove == null || rate < lowestAbove.getRefreshRate())) {
+                            lowestAbove = mode;
+                        }
+                    }
+                }
+                if (wantedHz > 0f) {
+                    best = exact != null ? exact : (lowestAbove != null ? lowestAbove : highest);
+                } else {
+                    best = highest;
+                }
+                targetModeId = best.getModeId();
+                targetRate = best.getRefreshRate();
+            }
+        }
+        if (targetModeId == appliedPreferredModeId && Math.abs(targetRate - appliedPreferredRefreshRate) < 0.01f) {
+            return;
+        }
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.preferredDisplayModeId = targetModeId;
+        attributes.preferredRefreshRate = targetRate;
+        getWindow().setAttributes(attributes);
+        appliedPreferredModeId = targetModeId;
+        appliedPreferredRefreshRate = targetRate;
     }
 
     private void publishDisplayModes(
@@ -513,6 +572,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         } else {
             frameRateHud.update(nativeFrameRates());
         }
+        syncWindowRefreshRate();
         uiHandler.removeCallbacks(pollFrameRates);
         uiHandler.postDelayed(pollFrameRates, FRAME_RATE_POLL_MS);
     }

@@ -8,6 +8,7 @@
 #include <android/log.h>
 #include <android/native_window.h>
 #include <dlfcn.h>
+#include <stdatomic.h>
 #include <string.h>
 #endif
 
@@ -63,6 +64,7 @@ static struct {
     int64_t retry_after_ns;
     bool resolved;
 } display_vote;
+static atomic_uint published_display_vote;
 
 static bool send_display_vote(const BambooPacingWindow *window, unsigned rate) {
     if (!display_vote.resolved) {
@@ -97,6 +99,7 @@ static unsigned desired_display_vote(const BambooPacingWindow *window, BambooDis
 }
 
 static void update_display_vote(const BambooPacingWindow *window, unsigned rate) {
+    atomic_store_explicit(&published_display_vote, rate, memory_order_release);
     if (display_vote.requested != rate) {
         display_vote.requested = rate;
         display_vote.retry_after_ns = 0;
@@ -157,6 +160,7 @@ void bamboo_pacing_stop(void) {
 #if BAMBOO_ANDROID_DEADLINE_PACING
     if (display_vote.library) dlclose(display_vote.library);
     memset(&display_vote, 0, sizeof(display_vote));
+    atomic_store_explicit(&published_display_vote, 0, memory_order_release);
 #endif
 #if BAMBOO_ANDROID_FRAME_TIMELINE
     bamboo_present_stop_frame_observers();
@@ -216,6 +220,14 @@ void bamboo_pacing_offer(BambooPacingWindow *window, unsigned target_millihz, bo
 BambooDisplayTiming bamboo_pacing_display_timing(void) {
     if (bamboo_display_revision() != display.revision) display = bamboo_display_timing();
     return display;
+}
+
+unsigned bamboo_pacing_display_vote(void) {
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    return atomic_load_explicit(&published_display_vote, memory_order_acquire);
+#else
+    return 0;
+#endif
 }
 
 #if BAMBOO_ANDROID_DRAW_PACING

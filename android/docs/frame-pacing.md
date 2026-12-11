@@ -10,7 +10,8 @@
 
 Controller 根据原生交换间隔、显示时序和当帧上限选择候选。交换间隔确认为 0 或 1 时，
 Controller 会把游戏目标帧率（上限高于屏幕峰值刷新率时钳位到峰值，无上限或未上报上限时取屏幕峰值刷新率）
-作为无缝刷新率切换的提示交给 Android；目标变化时更新，解绑 Surface 或时序不可用时清除。
+作为无缝刷新率切换的提示交给 Android，并同步到 `GameActivity` 窗口的
+`preferredDisplayModeId` / `preferredRefreshRate`；目标变化时更新，解绑 Surface、失焦或时序不可用时清除。
 选拍使用当前实际刷新率，切档或更换绑定时清除旧相位。
 
 整除时使用固定间隔，120 Hz 下 60 FPS 每两拍上屏一次。其余情况按游戏目标周期

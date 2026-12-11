@@ -25,6 +25,7 @@ void bamboo_pacing_reapplied(BambooPacingWindow *window, bool accepted);
 void bamboo_pacing_interval(BambooPacingWindow *window, int interval, bool accepted);
 void bamboo_pacing_context_changed(void);
 BambooDisplayTiming bamboo_pacing_display_timing(void);
+unsigned bamboo_pacing_display_vote(void);
 // The requested cap is valid for this swap even when a pre-draw wait owns pacing.
 // Zero selects the display cadence. Only a handoff allows the swap to wait.
 void bamboo_pacing_offer(BambooPacingWindow *window, unsigned target_millihz, bool handoff);

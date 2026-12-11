@@ -424,6 +424,12 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEn
                    ((uint64_t)metrics.present_fps << 16) | metrics.present_interval_tenths_ms);
 }
 
+JNIEXPORT jint JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayVoteMilliHz(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    return (jint)bamboo_pacing_display_vote();
+}
+
 // The size belongs to host.pending and is published with it under host.lock.
 static void read_window_size(ANativeWindow *window) {
     int width = ANativeWindow_getWidth(window);
