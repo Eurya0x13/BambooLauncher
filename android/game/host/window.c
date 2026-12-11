@@ -505,6 +505,7 @@ void bamboo_set_resumed(bool resumed) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "Activity %s", resumed ? "resumed" : "paused");
         pthread_cond_broadcast(&host.changed);
     }
+    bamboo_adpf_set_foreground(host.focused && host.surface.resumed && !host.stopped);
     pthread_mutex_unlock(&host.lock);
 }
 
@@ -519,6 +520,7 @@ void bamboo_set_focus(bool focused) {
     host.focused = focused;
     sync_input(!focused);
     __android_log_print(ANDROID_LOG_INFO, TAG, "Window focus %s", focused ? "gained" : "lost");
+    bamboo_adpf_set_foreground(host.focused && host.surface.resumed && !host.stopped);
     pthread_mutex_unlock(&host.lock);
 }
 

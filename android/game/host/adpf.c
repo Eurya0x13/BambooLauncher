@@ -1,8 +1,10 @@
 #include "adpf.h"
+#include "thread_sched.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -15,7 +17,8 @@ typedef struct APerformanceHintSession APerformanceHintSession;
 
 typedef APerformanceHintManager *(*GetManagerFn)(void);
 typedef APerformanceHintSession *(*CreateSessionFn)(
-    APerformanceHintManager *, const int32_t *, size_t, int64_t);
+    APerformanceHintManager *, const pid_t *, size_t, int64_t);
+typedef int (*SetThreadsFn)(APerformanceHintSession *, const pid_t *, size_t);
 typedef int (*UpdateTargetFn)(APerformanceHintSession *, int64_t);
 typedef int (*ReportActualFn)(APerformanceHintSession *, int64_t);
 typedef void (*CloseSessionFn)(APerformanceHintSession *);
@@ -26,16 +29,18 @@ static struct {
     bool available;
     GetManagerFn get_manager;
     CreateSessionFn create_session;
+    SetThreadsFn set_threads;
     UpdateTargetFn update_target;
     ReportActualFn report_actual;
     CloseSessionFn close_session;
     APerformanceHintManager *manager;
     APerformanceHintSession *session;
-    int32_t render_tid;
+    pid_t render_tid;
+    unsigned thread_revision;
+    bool foreground;
     int64_t target_ns;
     int64_t frame_start_ns;
     int64_t sleep_ns;
-    bool priority_applied;
 } adpf = {
     .lock = PTHREAD_MUTEX_INITIALIZER,
 };
@@ -48,8 +53,8 @@ static int64_t monotonic_ns(void) {
     return (int64_t)now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 }
 
-static int32_t current_tid(void) {
-    return (int32_t)syscall(SYS_gettid);
+static pid_t current_tid(void) {
+    return (pid_t)syscall(SYS_gettid);
 }
 
 static int64_t clamp_target_ns(int64_t target_ns) {
@@ -78,6 +83,7 @@ static void load_api_locked(void) {
     }
     adpf.get_manager = (GetManagerFn)dlsym(lib, "APerformanceHint_getManager");
     adpf.create_session = (CreateSessionFn)dlsym(lib, "APerformanceHint_createSession");
+    adpf.set_threads = (SetThreadsFn)dlsym(lib, "APerformanceHint_setThreads");
     adpf.update_target = (UpdateTargetFn)dlsym(lib, "APerformanceHint_updateTargetWorkDuration");
     adpf.report_actual = (ReportActualFn)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
     adpf.close_session = (CloseSessionFn)dlsym(lib, "APerformanceHint_closeSession");
@@ -90,6 +96,7 @@ static void load_api_locked(void) {
 }
 
 static void close_session_locked(void) {
+    bamboo_thread_sched_stop();
     if (adpf.session && adpf.close_session) {
         adpf.close_session(adpf.session);
     }
@@ -98,55 +105,79 @@ static void close_session_locked(void) {
     adpf.target_ns = 0;
     adpf.frame_start_ns = 0;
     adpf.sleep_ns = 0;
-    adpf.priority_applied = false;
+    adpf.thread_revision = 0;
+}
+
+static void apply_hint_threads_locked(pid_t tid, int64_t target_ns) {
+    pid_t tids[BAMBOO_ADPF_MAX_THREADS] = {tid};
+    const size_t count = 1 + bamboo_thread_sched_submitters(tids + 1, BAMBOO_ADPF_MAX_THREADS - 1);
+    const char *action = "setThreads";
+    if (!adpf.session || !adpf.set_threads || adpf.set_threads(adpf.session, tids, count) != 0) {
+        APerformanceHintSession *replacement = adpf.create_session(adpf.manager, tids, count, target_ns);
+        if (!replacement) {
+            __android_log_print(ANDROID_LOG_INFO, TAG,
+                                "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu active_session=%d",
+                                (int)tid, count, adpf.session != NULL);
+            return;
+        }
+        if (adpf.session) adpf.close_session(adpf.session);
+        adpf.session = replacement;
+        adpf.target_ns = target_ns;
+        action = "createSession";
+    }
+    char members[BAMBOO_ADPF_MAX_THREADS * 12] = {0};
+    size_t used = 0;
+    for (size_t i = 0; i < count && used < sizeof(members) - 1; ++i) {
+        const size_t remaining = sizeof(members) - used;
+        const int wrote = snprintf(members + used, remaining, "%s%d", i ? "," : "", (int)tids[i]);
+        if (wrote < 0) break;
+        used += (size_t)wrote < remaining ? (size_t)wrote : remaining - 1;
+    }
+    __android_log_print(ANDROID_LOG_INFO, TAG,
+                        "BAMBOO_ADPF_SESSION render_tid=%d adpf_tids=%s action=%s target_ns=%lld",
+                        (int)tid, members, action, (long long)target_ns);
+}
+
+void bamboo_adpf_set_foreground(bool foreground) {
+    pthread_mutex_lock(&adpf.lock);
+    adpf.foreground = foreground;
+    if (!foreground && adpf.render_tid) close_session_locked();
+    pthread_mutex_unlock(&adpf.lock);
 }
 
 void bamboo_adpf_frame_complete(int64_t target_ns, bool focused) {
     const int64_t now = monotonic_ns();
-    if (now <= 0) {
-        return;
-    }
-    const int32_t tid = current_tid();
+    if (now <= 0) return;
+    const pid_t tid = current_tid();
     const int64_t clamped_target = clamp_target_ns(target_ns);
 
     pthread_mutex_lock(&adpf.lock);
-    if (!focused) {
+    if (!focused || !adpf.foreground) {
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
-    if (!adpf.priority_applied || adpf.render_tid != tid) {
-        // Elevate the Minecraft render thread to Android THREAD_PRIORITY_URGENT_DISPLAY (-8).
-        (void)setpriority(PRIO_PROCESS, 0, -8);
-        adpf.priority_applied = true;
-    }
-    load_api_locked();
-    if (!adpf.available) {
+    const bool new_render_thread = adpf.render_tid != tid;
+    if (new_render_thread) {
+        close_session_locked();
         adpf.render_tid = tid;
+        if (!bamboo_thread_sched_start(tid)) {
+            // Keep the original display priority when the A/B switch is off.
+            (void)setpriority(PRIO_PROCESS, 0, -8);
+        }
+        load_api_locked();
+    }
+    if (!adpf.available) {
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
-    if (adpf.session && adpf.render_tid != tid) {
-        close_session_locked();
-        adpf.priority_applied = true;
+    const unsigned revision = bamboo_thread_sched_revision();
+    if (new_render_thread || revision != adpf.thread_revision) {
+        adpf.thread_revision = revision;
+        apply_hint_threads_locked(tid, clamped_target);
     }
     if (!adpf.session) {
-        const int32_t tids[1] = {tid};
-        adpf.session = adpf.create_session(adpf.manager, tids, 1, clamped_target);
-        adpf.render_tid = tid;
-        adpf.target_ns = clamped_target;
-        adpf.frame_start_ns = now;
-        adpf.sleep_ns = 0;
-        if (adpf.session) {
-            __android_log_print(ANDROID_LOG_INFO, TAG,
-                                "BAMBOO_ADPF_SESSION tid=%d target_ns=%lld",
-                                tid, (long long)clamped_target);
-        } else {
-            adpf.available = false;
-            __android_log_print(ANDROID_LOG_INFO, TAG,
-                                "BAMBOO_ADPF_UNAVAILABLE tid=%d", tid);
-        }
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
@@ -189,5 +220,6 @@ void bamboo_adpf_reset_frame(void) {
 void bamboo_adpf_shutdown(void) {
     pthread_mutex_lock(&adpf.lock);
     close_session_locked();
+    adpf.foreground = false;
     pthread_mutex_unlock(&adpf.lock);
 }

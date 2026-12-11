@@ -27,6 +27,9 @@ tar -xzf "$archive" -C "$scratch" --strip-components=4 \
 mobilegl_gles="$scratch"
 cc_flags=(-std=c11 -O2 -Wall -Wextra -Werror -I "$game")
 rates_source="$game/present/frame_rates.c"
+"${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
+    "$game/host/thread_sched.c" "$game/host/jvm_tuning.c" "$c_tests/thread_sched_test.c" -o "$scratch/thread_sched_test"
+"$scratch/thread_sched_test"
 "${CC:-cc}" "${cc_flags[@]}" -D_POSIX_C_SOURCE=200809L -pthread \
     "$game/host/event_wait.c" "$c_tests/event_wait_test.c" -o "$scratch/event_wait_test"
 "${CC:-cc}" "${cc_flags[@]}" "$c_tests/surface_lifecycle_test.c" -o "$scratch/surface_lifecycle_test"

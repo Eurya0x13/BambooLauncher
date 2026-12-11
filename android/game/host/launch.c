@@ -3,6 +3,7 @@
 #include "performance_tuner.h"
 #include "controller.h"
 #include "lwjgl_native.h"
+#include "jvm_tuning.h"
 
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
@@ -436,6 +437,28 @@ int bamboo_launch(ANativeActivity *activity) {
         options[java_count + host_count++] = "-Dbamboo.android.vulkanQa=true";
         __android_log_print(ANDROID_LOG_INFO, TAG, "Requested PanVK renderer for the SDL3 Vulkan validation");
     }
+    size_t options_count = java_count + host_count;
+    BambooJvmTuning tuning;
+    if (!legacy) {
+        const BambooCpuPools *pools = bamboo_cpu_pools();
+        if (bamboo_game_switch("BAMBOO_DISABLE_JVM_TUNING", "debug.bamboo.disable_jvm_tuning", false)) {
+            __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_JVM_TUNING disabled=1");
+        } else {
+            const size_t initial_count = options_count;
+            options_count = bamboo_jvm_append_defaults(options, java_count, options_count,
+                                                       ARRAY_LENGTH(options), pools, &tuning);
+            char applied[384] = {0};
+            size_t used = 0;
+            for (size_t i = initial_count; i < options_count && used < sizeof(applied) - 1; ++i) {
+                const size_t remaining = sizeof(applied) - used;
+                const int wrote = snprintf(applied + used, remaining, " %s", options[i]);
+                if (wrote < 0) break;
+                used += (size_t)wrote < remaining ? (size_t)wrote : remaining - 1;
+            }
+            __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_JVM_TUNING defaults=%zu%s",
+                                options_count - initial_count, applied);
+        }
+    }
     const char *const *game_args = fields + FIRST_ARG + java_count;
     size_t game_count = count - FIRST_ARG - java_count;
     const char *legacy_args[BAMBOO_MAX_GAME_ARGS];
@@ -475,7 +498,7 @@ int bamboo_launch(ANativeActivity *activity) {
 #endif
     bamboo_startup_enter_jvm();
     result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY], fields[LOG],
-                             fields[MAIN], options, java_count + host_count,
+                             fields[MAIN], options, options_count,
                              game_args, game_count, before_main, finish_game, true, exit_status_fd);
 
 finish:
