@@ -416,7 +416,7 @@ static void test_wait_owner(void) {
     assert(mobilegl_swap(true));
     assert(!bamboo_pacing_end(true, EGL_SUCCESS).paced);
     start_case();
-    mock.timing = (BambooDisplayTiming){2, 90000, 90000};
+    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 90000, .effective_millihz = 90000};
     bamboo_pacing_offer(&state, 60000, true);
     bamboo_pacing_begin(&state);
     assert(mobilegl_swap(true));
@@ -761,17 +761,29 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     system_swap(30000);
     assert(mock.votes == 4 && mock.requested_rate == 30.0f);
     system_swap(0);
-    assert(mock.votes == 5 && mock.requested_rate == 0);
+    assert(mock.votes == 5 && mock.requested_rate == 90.0f);
     system_swap(30000);
     assert(mock.votes == 6 && mock.requested_rate == 30.0f);
+
+    // An idle 60 Hz active mode still votes the panel's peak refresh rate when uncapped or VSync is off.
+    mock.timing = (BambooDisplayTiming){
+        .revision = 3, .physical_millihz = 60000, .effective_millihz = 60000, .max_millihz = 120000};
+    bamboo_pacing_interval(&state, 0, true);
+    system_swap(0);
+    assert(mock.votes == 7 && mock.requested_rate == 120.0f);
+    // Caps above the peak refresh rate clamp to the peak display mode.
+    system_swap(144000);
+    assert(mock.votes == 7 && mock.requested_rate == 120.0f);
+    bamboo_pacing_interval(&state, 1, true);
     bamboo_pacing_unbind(&state);
-    assert(mock.votes == 7 && mock.requested_rate == 0);
+    assert(mock.votes == 8 && mock.requested_rate == 0);
 }
 
 static void test_failed_vote_clear_retries(void) {
     start_case();
     now_ns = INT64_C(100000000);
     system_swap(90000);
+    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 0, .effective_millihz = 0};
     mock.reject_clear = true;
     system_swap(0);
     assert(mock.votes == 2 && mock.requested_rate == 90.0f);

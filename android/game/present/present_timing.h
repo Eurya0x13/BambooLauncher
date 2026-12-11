@@ -8,6 +8,7 @@ typedef struct {
     unsigned revision;
     int physical_millihz;
     int effective_millihz;
+    int max_millihz;
 } BambooDisplayTiming;
 
 typedef struct {

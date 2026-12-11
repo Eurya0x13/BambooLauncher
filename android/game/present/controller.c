@@ -85,6 +85,17 @@ static bool send_display_vote(const BambooPacingWindow *window, unsigned rate) {
     return result == 0;
 }
 
+static unsigned desired_display_vote(const BambooPacingWindow *window, BambooDisplayTiming timing,
+                                     bool offered, unsigned cap_millihz) {
+    if (!window || !window->accepted || !window->binding_confirmed) return 0;
+    if (window->interval != 0 && window->interval != 1) return 0;
+    const int peak = timing.max_millihz > 0 ? timing.max_millihz : timing.physical_millihz;
+    if (offered && cap_millihz != BAMBOO_FRAME_RATE_UNKNOWN && cap_millihz > 0) {
+        return peak > 0 && cap_millihz > (unsigned)peak ? (unsigned)peak : cap_millihz;
+    }
+    return peak > 0 ? (unsigned)peak : 0;
+}
+
 static void update_display_vote(const BambooPacingWindow *window, unsigned rate) {
     if (display_vote.requested != rate) {
         display_vote.requested = rate;
@@ -276,9 +287,7 @@ void bamboo_pacing_begin(BambooPacingWindow *window) {
 #endif
 #if BAMBOO_ANDROID_DEADLINE_PACING
     if (active == window) {
-        const unsigned rate = offered && confirmed && window->interval == 1 &&
-                              ceiling != BAMBOO_FRAME_RATE_UNKNOWN ? ceiling : 0;
-        update_display_vote(window, rate);
+        update_display_vote(window, desired_display_vote(window, display, offered, ceiling));
     }
 #endif
     BambooPresentTiming target = {0};

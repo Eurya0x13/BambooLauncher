@@ -129,14 +129,14 @@ static void test_phase_change_can_reanchor(void) {
 static void test_unsupported_cadence_leaves_the_game_in_control(void) {
     BambooFrameSchedule state = {0};
     const BambooDisplaySlot candidate = slot(5, MS(22), MS(30));
-    const BambooDisplayTiming limited = {display.revision, 120000, 60000};
+    const BambooDisplayTiming limited = {.revision = display.revision, .physical_millihz = 120000, .effective_millihz = 60000};
     assert(bamboo_frame_schedule_choose(&state, surface, limited, 1, 90000, MS(23), MS(1),
                                        &FORECAST(MS(21), MS(30)), &candidate, 1) == BAMBOO_PLAN_CADENCE_UNSUPPORTED);
 }
 
 static void test_fractional_cadence(int refresh_millihz, unsigned cap, unsigned frames, unsigned refreshes) {
     BambooFrameSchedule state = {0};
-    const BambooDisplayTiming mode = {4, refresh_millihz, refresh_millihz};
+    const BambooDisplayTiming mode = {.revision = 4, .physical_millihz = refresh_millihz, .effective_millihz = refresh_millihz};
     const int64_t panel = INT64_C(1000000000000) / refresh_millihz;
     const int64_t period = INT64_C(1000000000000) / cap;
     const int64_t anchor = MS(100);
@@ -191,7 +191,7 @@ static void test_high_refresh(void) {
         {165000, 165000, 1}, {165000, 55000, 3},
     };
     for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
-        const BambooDisplayTiming mode = {i + 10, modes[i].millihz, modes[i].millihz};
+        const BambooDisplayTiming mode = {.revision = i + 10, .physical_millihz = modes[i].millihz, .effective_millihz = modes[i].millihz};
         BambooDisplaySlot candidate = slot(5, MS(22), MS(26));
         candidate.present_ns = candidate.deadline_ns + INT64_C(1000000000000) / modes[i].millihz;
         candidate.revision = mode.revision;

@@ -14,7 +14,7 @@ static struct {
     BambooDisplayMode *modes;
     size_t count;
     BambooDisplayMode active;
-    int id, rotation, refresh_millihz;
+    int id, rotation, refresh_millihz, max_millihz;
     atomic_uint revision;
 } display = {.lock = PTHREAD_MUTEX_INITIALIZER, .id = -1};
 
@@ -28,6 +28,7 @@ BambooDisplayTiming bamboo_display_timing(void) {
         .revision = atomic_load_explicit(&display.revision, memory_order_relaxed),
         .physical_millihz = display.active.refresh_millihz,
         .effective_millihz = display.refresh_millihz,
+        .max_millihz = display.max_millihz,
     };
     pthread_mutex_unlock(&display.lock);
     return timing;
@@ -58,6 +59,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayModes(
         display.id = -1;
         display.rotation = 0;
         display.refresh_millihz = 0;
+        display.max_millihz = 0;
         if (old) {
             atomic_fetch_add_explicit(&display.revision, 1, memory_order_release);
         }
@@ -106,11 +108,19 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayModes(
         free(modes);
         return;
     }
+    int max_millihz = active.refresh_millihz;
+    for (size_t i = 0; i < valid; i++) {
+        if (modes[i].width == active.width && modes[i].height == active.height &&
+            modes[i].refresh_millihz > max_millihz) {
+            max_millihz = modes[i].refresh_millihz;
+        }
+    }
 
     pthread_mutex_lock(&display.lock);
     if (display.id == id && display.rotation == rotation &&
-        display.refresh_millihz == refresh_millihz && display.active.id == active.id &&
-        display.count == valid && !memcmp(display.modes, modes, valid * sizeof(*modes))) {
+        display.refresh_millihz == refresh_millihz && display.max_millihz == max_millihz &&
+        display.active.id == active.id && display.count == valid &&
+        !memcmp(display.modes, modes, valid * sizeof(*modes))) {
         pthread_mutex_unlock(&display.lock);
         free(modes);
         return;
@@ -122,6 +132,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayModes(
     display.id = id;
     display.rotation = rotation;
     display.refresh_millihz = refresh_millihz;
+    display.max_millihz = max_millihz;
     atomic_fetch_add_explicit(&display.revision, 1, memory_order_release);
     pthread_mutex_unlock(&display.lock);
     free(old);
