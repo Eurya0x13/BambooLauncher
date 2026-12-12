@@ -19,6 +19,7 @@ mod lwjgl;
 mod options;
 #[cfg(not(target_os = "android"))]
 pub mod process;
+pub mod safe;
 #[cfg(any(target_os = "linux", windows))]
 mod scheduler;
 #[cfg(target_os = "linux")]
@@ -170,6 +171,13 @@ impl LaunchControl {
 }
 
 pub fn start(request: Request) -> Result<(LaunchControl, Receiver<Event>)> {
+    start_session(request, None)
+}
+
+pub fn start_session(
+    request: Request,
+    isolated: Option<Arc<safe::Session>>,
+) -> Result<(LaunchControl, Receiver<Event>)> {
     let (send, receive) = mpsc::channel();
     let control = LaunchControl(Arc::new(StartupControl {
         control: Control::with_source(request.download_source),
@@ -182,7 +190,11 @@ pub fn start(request: Request) -> Result<(LaunchControl, Receiver<Event>)> {
             let report = |event| {
                 let _ = send.send(event);
             };
-            let result = run(&request, &job, &report, Purpose::Launch);
+            let purpose = isolated
+                .as_deref()
+                .map_or(Purpose::Launch, Purpose::Isolated);
+            let result = run(&request, &job, &report, purpose);
+            drop(isolated);
             report(if job.0.control.check_cancelled().is_err() {
                 Event::Cancelled
             } else {
@@ -265,8 +277,9 @@ enum ArgumentValue {
     Multiple(Vec<String>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Purpose {
+#[derive(Clone, Copy)]
+enum Purpose<'a> {
+    Isolated(&'a safe::Session),
     Launch,
     Repair,
 }
@@ -275,7 +288,7 @@ fn run(
     request: &Request,
     job: &LaunchControl,
     report: &impl Fn(Event),
-    purpose: Purpose,
+    purpose: Purpose<'_>,
 ) -> Result<()> {
     let control = &job.0.control;
     control.check_cancelled()?;
@@ -286,8 +299,7 @@ fn run(
     ensure!(request.instance.is_dir(), tr!("实例还未安装完成"));
     #[cfg(target_os = "windows")]
     game_directory::check_game_processes(&request.content)?;
-    let game = request.content.join("game");
-    fs::create_dir_all(&game).context("打开实例的游戏目录")?;
+    fs::create_dir_all(&request.content).context("打开实例的游戏目录")?;
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -297,8 +309,20 @@ fn run(
     lock.try_lock()
         .context("游戏目录正在使用，请关闭对应游戏或等待整合包安装完成")?;
 
+    let game = if let Purpose::Isolated(session) = purpose {
+        ensure!(
+            session.root().parent() == Some(&request.instance),
+            tr!("安全启动目录与实例不匹配")
+        );
+        session.prepare(&request.content, control)?;
+        session.root().join("game")
+    } else {
+        let game = request.content.join("game");
+        fs::create_dir_all(&game).context("打开实例的游戏目录")?;
+        game
+    };
     let log_path = log_path(&request.instance);
-    let mut log = if purpose == Purpose::Launch {
+    let mut log = if !matches!(purpose, Purpose::Repair) {
         fs::create_dir_all(log_path.parent().unwrap())?;
         File::create(&log_path).context("创建启动日志")?
     } else {
@@ -502,7 +526,7 @@ fn run(
         let assets = game_assets(&cache, &game, &official, &mut checker)?;
         checker.finish_files(Phase::Assets);
         // Maintenance must never request a session, write options, or start a game.
-        if purpose == Purpose::Repair {
+        if matches!(purpose, Purpose::Repair) {
             return Ok(());
         }
         let mut variables = HashMap::new();
@@ -575,6 +599,12 @@ fn run(
                 &os,
                 features,
             )?;
+        }
+        if matches!(purpose, Purpose::Isolated(_)) {
+            safe::check_directory(&mut args, &game)?;
+            report(Event::Warning(
+                tr!("本次安全启动使用独立目录，不载入原存档。").into(),
+            ));
         }
         if let Some(server) = &request.server
             && !args.iter().any(|arg| arg == "--quickPlayMultiplayer")
@@ -913,7 +943,7 @@ fn run(
         let _directory_locks = (&instance_lock, &content_lock);
         run(&mut log)
     })();
-    if purpose == Purpose::Repair {
+    if matches!(purpose, Purpose::Repair) {
         return result;
     }
     if let Err(error) = &result {

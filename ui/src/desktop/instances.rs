@@ -3,6 +3,7 @@ pub(super) mod export;
 mod health;
 mod mods;
 mod recovery;
+mod safe;
 mod transfer;
 
 use std::collections::{HashMap, HashSet};
@@ -207,6 +208,7 @@ pub(super) struct InstanceDetail {
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
     health: Option<health::State>,
+    safe_launch: Option<crate::minecraft::launch::safe::Exclusions>,
     recovery: Option<recovery::Page>,
     content: ContentPage,
     pub(super) logs: HistoryPage,
@@ -229,6 +231,7 @@ impl InstanceDetail {
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
             health: None,
+            safe_launch: None,
             recovery: None,
             content: ContentPage::new(window, cx),
             logs: HistoryPage::default(),
@@ -737,6 +740,7 @@ impl AppShell {
         self.detail.tab = tab;
         self.detail.mods.reset(window, cx);
         self.detail.health = None;
+        self.detail.safe_launch = None;
         self.detail.recovery = None;
         self.detail.content.reset(instance, window, cx);
         reset_scroll(&self.detail.scroll);
@@ -816,6 +820,7 @@ impl AppShell {
         }
         self.close_mod_audit();
         self.detail.health = None;
+        self.detail.safe_launch = None;
         self.detail.recovery = None;
         self.detail.tab = tab;
         if let Route::Detail(id) = self.route {
@@ -1060,6 +1065,7 @@ impl AppShell {
                             .child(runtime_summary(instance, Some(&self.game_settings), cx)),
                     )
                     .child(self.health_panel(instance.id, cx))
+                    .child(self.safe_launch_panel(instance.id, cx))
                     .child(self.recovery_panel(instance.id, cx)),
             )
             .child(

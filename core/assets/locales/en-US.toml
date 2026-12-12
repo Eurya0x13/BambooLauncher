@@ -1397,6 +1397,16 @@
 "强制结束" = "Force stop"
 "强制结束游戏" = "Force stop game"
 
+"安全启动" = "Safe launch"
+"请选择要临时停用的内容" = "Select what to disable for this launch"
+"游戏目录层级过深" = "Game directory nesting is too deep"
+"安全启动目录与实例不匹配" = "The safe launch directory does not match this instance"
+"版本参数指定了其他游戏目录，安全启动已取消" = "The version requests another game directory. Safe launch cancelled."
+"本次安全启动使用独立目录，不载入原存档。" = "This launch uses a separate game directory without the original worlds."
+"临时停用" = "Disable temporarily"
+"资源包" = "Resource packs"
+"仅本次停用勾选项。使用独立目录，不载入原存档，不修改原实例的设置。" = "Disable the selected content for this run only. Use a separate directory without the original worlds or changes to the instance settings."
+
 [formats]
 "请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."
 "新增 {} {} - {}" = "Add {} {} - {}"
@@ -1638,3 +1648,4 @@
 "启动 {} 次" = "{} launches"
 "累计游玩 {}" = "Play time {}"
 "最近游玩 {}" = "Last played {}"
+"安全启动创建了存档或截图，已保留在 {}" = "New worlds or screenshots from safe launch were kept in {}"

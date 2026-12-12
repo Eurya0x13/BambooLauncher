@@ -172,7 +172,7 @@ impl AppShell {
             (
                 "live-game-log",
                 tr!("游戏日志"),
-                session.directory.join("game/logs/latest.log"),
+                session.game_dir.join("logs/latest.log"),
             ),
         ];
         let buttons = row()

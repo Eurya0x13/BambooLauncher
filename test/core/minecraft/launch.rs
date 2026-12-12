@@ -317,6 +317,28 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             assert_eq!(fs::read_to_string(&options)?, "lang:en_us\nvolume:0.5\n");
             fs::write(&virtual_asset, vec![0; asset.len()])?;
         }
+        if valid && !crash && language.is_none() {
+            let safe = safe::Session::new(&instance, safe::Exclusions::default())?;
+            let game = safe.root().join("game");
+            let original = fs::read(&options)?;
+            let started = std::cell::Cell::new(false);
+            run(
+                &req,
+                &LaunchControl::default(),
+                &|e| {
+                    if matches!(e, Event::Started) {
+                        started.set(true);
+                    }
+                },
+                Purpose::Isolated(&safe),
+            )?;
+            assert!(started.get());
+            let args = fs::read_to_string(game.join("launch-args"))?;
+            assert!(args.contains(&format!("--gameDir\n{}\n", game.display())));
+            assert_eq!(fs::read(&options)?, original);
+            drop(safe);
+            assert!(!game.exists());
+        }
         let (_, events) = start(req)?;
         let mut phases = Vec::new();
         let mut started = false;

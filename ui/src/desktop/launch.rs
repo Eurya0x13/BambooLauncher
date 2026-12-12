@@ -137,6 +137,8 @@ struct LaunchSession {
     origin: Route,
     server: Option<minecraft::multiplayer::ServerAddress>,
     directory: PathBuf,
+    game_dir: PathBuf,
+    exclusions: Option<launch::safe::Exclusions>,
     java: String,
     java_progress: Option<Progress>,
     integrity: bool,
@@ -397,6 +399,18 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.launch_with_exclusions(id, origin, server, None, window, cx);
+    }
+
+    pub(super) fn launch_with_exclusions(
+        &mut self,
+        id: ItemId,
+        origin: Route,
+        server: Option<minecraft::multiplayer::ServerAddress>,
+        exclusions: Option<launch::safe::Exclusions>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.launch_blocked(id) {
             return;
         }
@@ -426,12 +440,25 @@ impl AppShell {
         let global = &self.game_settings.saved;
         let game = instance.options.resolve(&global.game);
         let instance_dir = instance.directory.clone().expect("installed instance");
-        let capture = Arc::new(history::Capture::new(&instance_dir, &content));
+        let isolated = match exclusions
+            .map(|skip| launch::safe::Session::new(&instance_dir, skip))
+            .transpose()
+        {
+            Ok(session) => session.map(Arc::new),
+            Err(error) => {
+                self.notify_error(error.to_string(), cx);
+                return;
+            }
+        };
+        let source = isolated.as_ref().map_or(content.as_path(), |s| s.root());
+        let capture = Arc::new(history::Capture::new(&instance_dir, source));
         let mut session = LaunchSession {
             record_id: capture.id,
             origin,
             server: server.clone(),
             directory: content.clone(),
+            game_dir: source.join("game"),
+            exclusions,
             java: self
                 .game_settings
                 .java_label(&game.java, instance.required_java()),
@@ -455,28 +482,31 @@ impl AppShell {
             error: None,
         };
         let task = (|| -> anyhow::Result<_> {
-            launch::start(Request {
-                root: minecraft::data_dir()?,
-                instance: instance_dir,
-                content,
-                version: instance.version.clone(),
-                launch_version: instance
-                    .launch_version
-                    .clone()
-                    .unwrap_or_else(|| instance.version.clone()),
-                loader: instance.loader,
-                loader_build: instance.build.clone(),
-                game,
-                #[cfg(not(target_os = "android"))]
-                window_mode: global.window_mode,
-                check_integrity: global.check_integrity,
-                download_source: global.download_source,
-                language: global.sync_game_language.then(crate::i18n::Locale::current),
-                player: account.name.clone(),
-                uuid: account.uuid,
-                microsoft: account.kind == AccountKind::Microsoft,
-                server,
-            })
+            launch::start_session(
+                Request {
+                    root: minecraft::data_dir()?,
+                    instance: instance_dir,
+                    content,
+                    version: instance.version.clone(),
+                    launch_version: instance
+                        .launch_version
+                        .clone()
+                        .unwrap_or_else(|| instance.version.clone()),
+                    loader: instance.loader,
+                    loader_build: instance.build.clone(),
+                    game,
+                    #[cfg(not(target_os = "android"))]
+                    window_mode: global.window_mode,
+                    check_integrity: global.check_integrity,
+                    download_source: global.download_source,
+                    language: global.sync_game_language.then(crate::i18n::Locale::current),
+                    player: account.name.clone(),
+                    uuid: account.uuid,
+                    microsoft: account.kind == AccountKind::Microsoft,
+                    server,
+                },
+                isolated.clone(),
+            )
         })();
         let events = match task {
             Ok((control, events)) => {
@@ -576,7 +606,27 @@ impl AppShell {
                 } else {
                     None
                 };
+                let kept = if finished && let Some(session) = isolated.as_ref() {
+                    let session = session.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            session
+                                .has_player_data()
+                                .then(|| session.root().join("game"))
+                        })
+                        .await
+                } else {
+                    None
+                };
                 let Ok(report) = view.update_in(cx, |view, window, cx| {
+                    if let Some(dir) = kept {
+                        let message =
+                            tr_format!("安全启动创建了存档或截图，已保留在 {}", dir.display());
+                        if let Some(session) = view.game_launch.sessions.get_mut(&id) {
+                            session.warnings.push(message.clone());
+                        }
+                        view.notify_message(message, cx);
+                    }
                     view.apply_launch_event(id, event, window, cx);
                     if let Some(error) = log_error {
                         view.notify_error(error, cx);
@@ -601,6 +651,11 @@ impl AppShell {
                 if finished {
                     break;
                 }
+            }
+            if let Some(session) = isolated {
+                cx.background_executor()
+                    .spawn(async move { drop(session) })
+                    .detach();
             }
         })
         .detach();
@@ -725,6 +780,7 @@ impl AppShell {
             Event::Finished(result) => {
                 let started = session.state == LaunchState::Running;
                 let successful = result.is_ok();
+                let isolated = session.exclusions.is_some();
                 session.control = None;
                 #[cfg(not(target_os = "android"))]
                 let stopped = session
@@ -752,7 +808,7 @@ impl AppShell {
                         self.notify_success(tr!("Minecraft 已正常退出"), cx);
                     }
                 }
-                if started && successful && stopped.is_none() {
+                if started && successful && stopped.is_none() && !isolated {
                     self.backup_after_exit(id, cx);
                 }
                 if started {
@@ -833,13 +889,21 @@ impl AppShell {
             }))
             .children(can_retry.then(|| {
                 let server = session.server.clone();
+                let exclusions = session.exclusions;
                 let origin = session.origin;
                 Button::new("retry-launch", tr!("重试"))
                     .tile()
                     .variant(ButtonVariant::Primary)
                     .state(ButtonState::disabled_if(self.launch_blocked(id)))
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.launch_from(id, origin, server.clone(), window, cx)
+                        view.launch_with_exclusions(
+                            id,
+                            origin,
+                            server.clone(),
+                            exclusions,
+                            window,
+                            cx,
+                        )
                     }))
             }));
         let config = self
@@ -1262,10 +1326,7 @@ impl AppShell {
             )),
             Phase::Graphics | Phase::Language => {}
             Phase::Start => {
-                fields.push((
-                    tr!("游戏目录"),
-                    session.directory.join("game").display().to_string(),
-                ));
+                fields.push((tr!("游戏目录"), session.game_dir.display().to_string()));
                 if let Some(directory) = self
                     .library
                     .instance(id)
