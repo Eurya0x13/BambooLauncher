@@ -89,7 +89,6 @@ pub(super) fn archive_path(raw: &str) -> Result<PathBuf> {
 
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(false, 12, 20));
 static PREVIEW_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(true, 12, 20));
-static MIRROR_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(false, 5, 8));
 
 pub(super) fn agent() -> ureq::Agent {
     AGENT.clone()
@@ -97,10 +96,6 @@ pub(super) fn agent() -> ureq::Agent {
 
 pub(super) fn preview_agent() -> ureq::Agent {
     PREVIEW_AGENT.clone()
-}
-
-pub(super) fn mirror_agent() -> ureq::Agent {
-    MIRROR_AGENT.clone()
 }
 
 fn configured_agent(preview: bool, connect_seconds: u64, response_seconds: u64) -> ureq::Agent {
@@ -117,16 +112,6 @@ fn configured_agent(preview: bool, connect_seconds: u64, response_seconds: u64) 
         .max_idle_connections_per_host(8)
         .build()
         .into()
-}
-
-fn response(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
-    ensure!(official_url(url), "下载目录包含未识别的地址 {url}");
-    let response = agent
-        .get(url)
-        .header("accept-encoding", "identity")
-        .call()?;
-    ensure!(response.status().is_success(), "HTTP {}", response.status());
-    Ok(response)
 }
 
 pub(super) fn official_url(url: &str) -> bool {
@@ -214,26 +199,44 @@ pub(super) fn pack_host(url: &Url, redirect: bool) -> bool {
         })
 }
 
-pub(super) fn fetch_metadata(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
-    limited_bytes(response(agent, url)?, METADATA_LIMIT)
+#[cfg(not(target_os = "android"))]
+pub(super) fn fetch_metadata(control: &Control, url: &str) -> Result<Vec<u8>> {
+    transfer::run(official_metadata(url, control))
+}
+
+pub(super) async fn official_metadata(url: &str, control: &Control) -> Result<Vec<u8>> {
+    transfer::metadata(
+        url,
+        transfer::Policy::Source(&Repository::Official),
+        METADATA_LIMIT,
+        false,
+        control,
+    )
+    .await
 }
 
 pub(super) fn game_metadata<T>(
-    agent: &ureq::Agent,
     url: &str,
     control: &Control,
     decode: impl Fn(Vec<u8>) -> Result<T>,
 ) -> Result<T> {
-    mirror::download(
+    transfer::run(mirror::download(
         url,
         control,
-        |response| decode(limited_bytes(response, METADATA_LIMIT)?),
-        || decode(fetch_metadata(agent, url)?),
-    )
+        METADATA_LIMIT,
+        &decode,
+        async || decode(official_metadata(url, control).await?),
+    ))
 }
 
-pub(super) fn fetch_bytes(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>> {
-    limited_bytes(response(agent, url)?, limit)
+pub(super) fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
+    transfer::run(transfer::metadata(
+        url,
+        transfer::Policy::Source(&Repository::Official),
+        limit,
+        false,
+        &Control::default(),
+    ))
 }
 
 pub(super) fn limited_bytes(
@@ -249,6 +252,52 @@ pub(super) fn limited_bytes(
         .reader()
         .read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+pub(super) enum Repository {
+    Official,
+    Mirror,
+    Pack,
+    #[cfg(not(target_os = "android"))]
+    Java,
+}
+impl transfer::SourcePolicy for Repository {
+    fn allows(&self, url: &Url, redirected: bool) -> bool {
+        match self {
+            Self::Official => !redirected && official_url(url.as_str()),
+            Self::Pack => pack_host(url, redirected),
+            Self::Mirror => mirror::secure_node(url),
+            #[cfg(not(target_os = "android"))]
+            Self::Java => {
+                secure_url(url)
+                    && (!redirected
+                        || matches!(
+                            url.host_str(),
+                            Some(
+                                "release-assets.githubusercontent.com"
+                                    | "objects.githubusercontent.com"
+                            )
+                        ))
+            }
+        }
+    }
+    fn probe_ranges(&self, url: &str) -> bool {
+        // The direct Mojang binary CDN has an expensive first response.
+        !(matches!(self, Self::Official) && url.starts_with("https://piston-data.mojang.com/"))
+    }
+}
+
+impl transfer::SourcePolicy for CurseForgeAccess {
+    fn allows(&self, url: &Url, _: bool) -> bool {
+        self.allows_download(url)
+    }
+    fn local(&self) -> bool {
+        matches!(self, Self::Preview(_))
+    }
+    fn header(&self) -> Option<(reqwest::header::HeaderName, &HeaderValue)> {
+        self.key()
+            .map(|value| (reqwest::header::HeaderName::from_static("x-api-key"), value))
+    }
 }
 
 #[derive(Clone)]
@@ -276,6 +325,18 @@ pub(super) struct FileSpec {
 }
 
 impl FileSpec {
+    // Do not call mirror::choices until a file is actually dispatched. Merely
+    // inspecting the queue must not advance adaptive source sampling.
+    pub(super) fn origin(&self) -> Option<url::Origin> {
+        let raw = match &self.source {
+            DownloadSource::Official(url)
+            | DownloadSource::VerifiedUrl(url)
+            | DownloadSource::CurseForge { url, .. } => url,
+            DownloadSource::Pack { urls, .. } => urls.first()?,
+        };
+        Url::parse(raw).ok().map(|url| url.origin())
+    }
+
     pub(super) fn official_url(&self) -> Option<&str> {
         match &self.source {
             DownloadSource::Official(url) => Some(url),
@@ -361,16 +422,14 @@ impl FileSpec {
         })
     }
 
-    pub fn for_maven(
-        agent: &ureq::Agent,
-        path: PathBuf,
-        url: String,
-        control: &Control,
-    ) -> Result<Self> {
+    pub fn for_maven(path: PathBuf, url: String, control: &Control) -> Result<Self> {
+        transfer::run(Self::maven(path, url, control))
+    }
+
+    pub(super) async fn maven(path: PathBuf, url: String, control: &Control) -> Result<Self> {
         let file = path.file_name().context("依赖文件名为空")?;
         let label = file.to_string_lossy().into_owned();
-        let checksum = |response| {
-            let bytes = limited_bytes(response, 4096)?;
+        let checksum = |bytes: Vec<u8>| {
             let sha1 = std::str::from_utf8(&bytes)?
                 .split_whitespace()
                 .next()
@@ -379,9 +438,19 @@ impl FileSpec {
             Ok(sha1.to_owned())
         };
         let checksum_url = format!("{url}.sha1");
-        let sha1 = mirror::download(&checksum_url, control, checksum, || {
-            checksum(response(agent, &checksum_url)?)
+        let sha1 = mirror::download(&checksum_url, control, 4096, checksum, async || {
+            checksum(
+                transfer::metadata(
+                    &checksum_url,
+                    transfer::Policy::Source(&Repository::Official),
+                    4096,
+                    false,
+                    control,
+                )
+                .await?,
+            )
         })
+        .await
         .with_context(|| format!("获取 {label} 的 SHA-1"))?;
         Ok(Self::new(path, label, url, sha1, None))
     }
@@ -396,13 +465,7 @@ impl FileSpec {
         )
     }
 
-    pub fn fetch(
-        &self,
-        _agent: &ureq::Agent,
-        root: &Path,
-        control: &Control,
-        worker: Option<usize>,
-    ) -> Result<()> {
+    pub fn fetch(&self, root: &Path, control: &Control, worker: Option<usize>) -> Result<()> {
         transfer::run(self.fetch_with(
             root,
             control,
@@ -446,7 +509,6 @@ impl FileSpec {
 
     pub(super) fn repair(
         &self,
-        _agent: &ureq::Agent,
         root: &Path,
         control: &Control,
         report: &dyn Fn(TransferEvent),
@@ -490,7 +552,7 @@ impl FileSpec {
                 let spec = self.clone();
                 let target = path.clone();
                 let local = Control {
-                    cancelled: control.cancelled.clone(),
+                    transport: control.disk_control(),
                     ..Control::default()
                 };
                 match transfer::check_cache(move || spec.cached(&target, &local)).await {
@@ -575,7 +637,7 @@ impl FileSpec {
             let spec = self.clone();
             let target = path.to_owned();
             let local = Control {
-                cancelled: control.cancelled.clone(),
+                transport: control.disk_control(),
                 ..Control::default()
             };
             let reused = transfer::disk(move || {
@@ -623,7 +685,7 @@ impl FileSpec {
         transfer::trace::phase("file.ticket_lock", file_trace, lock_wait, None);
         let queued = transfer::trace::now();
         let mut admission =
-            transfer::FileAdmission::acquire(control, stage, self.size, candidate).await?;
+            transfer::FileAdmission::acquire(control, stage.into(), self.size, candidate).await?;
         transfer::trace::phase("file.admission", file_trace, queued, self.size);
         let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
         let object = transfer::Object {
@@ -698,11 +760,11 @@ impl FileSpec {
             DownloadSource::Official(url) => mirror::choices(url, self.size, control),
             DownloadSource::VerifiedUrl(url) => vec![(url.clone(), Policy::Verified, 3, None)],
             DownloadSource::CurseForge { url, access } => {
-                vec![(url.clone(), Policy::CurseForge(access), 3, None)]
+                vec![(url.clone(), Policy::Source(access), 3, None)]
             }
             DownloadSource::Pack { urls, .. } => urls
                 .iter()
-                .map(|url| (url.clone(), Policy::Pack, 3, None))
+                .map(|url| (url.clone(), Policy::Source(&Repository::Pack), 3, None))
                 .collect(),
         }
     }

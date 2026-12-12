@@ -19,8 +19,9 @@ pub mod multiplayer;
 mod pack;
 pub mod pack_games;
 pub mod settings;
-mod transfer;
 pub mod world;
+
+use crate::download as transfer;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -28,11 +29,9 @@ use std::{
     io::{BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
         mpsc::{self, Receiver, TryRecvError},
     },
-    thread,
 };
 
 use anyhow::{Context as _, Result, anyhow, ensure};
@@ -45,9 +44,6 @@ pub use loaders::{Loader, LoaderBuild, LoaderCatalog, LoaderSelection};
 pub use manifest::Version;
 
 const VERSION_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-const WORKERS: usize = 12;
-// Keep a bounded lookahead when running files yield their execution permits.
-const TRACKED_DOWNLOADS: usize = 2 * WORKERS;
 const RUNTIME_WORKER: usize = usize::MAX;
 
 #[cfg(target_os = "android")]
@@ -120,7 +116,7 @@ fn version_catalog(control: &Control) -> Result<Vec<Version>> {
         .ok()
         .map(|dir| dir.join("minecraft-version-catalog.json"));
     with_version_cache(cache.as_deref(), control, || {
-        files::game_metadata(&files::agent(), VERSION_MANIFEST, control, |bytes| {
+        files::game_metadata(VERSION_MANIFEST, control, |bytes| {
             let versions = parse_version_catalog(&bytes)?;
             Ok((bytes, versions))
         })
@@ -199,12 +195,7 @@ pub fn is_april_version(id: &str) -> bool {
 
 pub fn required_java_for(version: &Version, source: GameDownloadSource) -> Result<Option<u8>> {
     let root = data_dir()?.join("minecraft");
-    let profile = read_profile(
-        version,
-        &files::agent(),
-        &root,
-        &Control::with_source(source),
-    )?;
+    let profile = read_profile(version, &root, &Control::with_source(source))?;
     #[cfg(target_os = "android")]
     launch::check_android_profile(&profile, None)?;
     Ok(java_requirement(&profile))
@@ -238,6 +229,21 @@ pub enum Stage {
     PackFiles,
     PackOverrides,
     Save,
+}
+
+impl From<Stage> for transfer::Priority {
+    fn from(stage: Stage) -> Self {
+        use transfer::Priority;
+        match stage {
+            Stage::Metadata | Stage::PackArchive => Priority::Metadata,
+            Stage::JavaCheck
+            | Stage::JavaFiles
+            | Stage::Client
+            | Stage::Libraries
+            | Stage::Loader => Priority::Launch,
+            _ => Priority::Content,
+        }
+    }
 }
 
 impl Stage {
@@ -344,16 +350,18 @@ impl ProgressState {
 
 #[derive(Default)]
 struct Control {
-    http_hosts: transfer::JobHosts,
-    admission: transfer::Admission,
+    transport: transfer::Control,
     mirror: Option<Arc<mirror::Mirror>>,
     download_cache: Option<PathBuf>,
     runtime_cache: Option<PathBuf>,
     progress: Mutex<ProgressState>,
-    cancelled: Arc<AtomicBool>,
-    paused: Mutex<bool>,
-    resume: Condvar,
-    changed: tokio::sync::watch::Sender<u64>,
+}
+
+impl std::ops::Deref for Control {
+    type Target = transfer::Control;
+    fn deref(&self) -> &Self::Target {
+        &self.transport
+    }
 }
 
 impl Control {
@@ -418,11 +426,6 @@ impl Control {
         }
     }
 
-    fn wake(&self) {
-        self.changed
-            .send_modify(|generation| *generation = generation.wrapping_add(1));
-    }
-
     fn phase_finished(&self, stage: Stage) {
         self.progress.lock().unwrap().complete_phase(Some(stage), 1);
         self.wake();
@@ -458,56 +461,6 @@ impl Control {
         }
         snapshot.bytes += active.map(|file| file.bytes).sum::<u64>();
         snapshot
-    }
-
-    fn check_cancelled(&self) -> Result<()> {
-        ensure!(!self.cancelled.load(Ordering::Relaxed), tr!("已取消下载"));
-        Ok(())
-    }
-
-    fn checkpoint(&self) -> Result<()> {
-        let mut paused = self.paused.lock().unwrap();
-        while *paused && !self.cancelled.load(Ordering::Relaxed) {
-            paused = self.resume.wait(paused).unwrap();
-        }
-        self.check_cancelled()
-    }
-
-    async fn ready(&self) -> Result<()> {
-        let mut changes = self.changed.subscribe();
-        loop {
-            self.check_cancelled()?;
-            if !*self.paused.lock().unwrap() {
-                return Ok(());
-            }
-            changes.changed().await?;
-        }
-    }
-
-    async fn until_interrupted<F: std::future::Future>(&self, work: F) -> Result<F::Output> {
-        let mut changes = self.changed.subscribe();
-        tokio::pin!(work);
-        loop {
-            self.check_cancelled()?;
-            if *self.paused.lock().unwrap() {
-                return Err(transfer::Paused.into());
-            }
-            tokio::select! {
-                result = &mut work => return Ok(result),
-                change = changes.changed() => change?,
-            }
-        }
-    }
-
-    fn set_paused(&self, paused: bool) {
-        *self.paused.lock().unwrap() = paused;
-        self.wake();
-        self.resume.notify_all();
-    }
-
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
-        self.set_paused(false);
     }
 }
 
@@ -730,12 +683,31 @@ impl<T: Send + 'static> Job<T> {
         let control = Arc::new(control);
         let worker = control.clone();
         let (sender, result) = mpsc::channel();
-        thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(move || {
-                let _ = sender.send(worker.checkpoint().and_then(|()| run(&worker)));
-            })
-            .context(tr!("启动下载任务"))?;
+        let name = name.to_owned();
+        transfer::spawn(async move {
+            // Paused jobs consume no blocking thread. Bound synchronous install
+            // plans independently of the filesystem and HTTP permits they use.
+            static PLANS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+            let outcome = async {
+                let permit = loop {
+                    worker.ready().await?;
+                    match worker.until_interrupted(PLANS.acquire()).await {
+                        Err(e) if e.is::<transfer::Paused>() => continue,
+                        result => break result??,
+                    }
+                };
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    worker.checkpoint()?;
+                    run(&worker)
+                })
+                .await
+                .context(name)?
+            }
+            .await;
+            let _ = sender.send(outcome);
+        })
+        .context(tr!("启动下载任务"))?;
         Ok(Self { control, result })
     }
 
@@ -770,12 +742,7 @@ impl<T> Drop for Job<T> {
     }
 }
 
-fn read_profile(
-    version: &Version,
-    agent: &ureq::Agent,
-    root: &Path,
-    control: &Control,
-) -> Result<Profile> {
+fn read_profile(version: &Version, root: &Path, control: &Control) -> Result<Profile> {
     let version_id = safe_name(&version.id)?;
     let version_dir = Path::new("versions").join(version_id);
     let label = format!("{version_id}.json");
@@ -787,7 +754,7 @@ fn read_profile(
         None,
     );
     control.stage(Stage::Metadata, Some(profile_file.label.clone()));
-    profile_file.fetch(agent, root, control, None)?;
+    profile_file.fetch(root, control, None)?;
     let profile: Profile =
         serde_json::from_reader(BufReader::new(File::open(root.join(&profile_file.path))?))
             .context("解析 Minecraft 版本资料")?;
@@ -805,8 +772,7 @@ fn install(
     control: &Control,
 ) -> Result<InstalledVersion> {
     let platform = Platform::current()?;
-    let agent = files::agent();
-    let mut profile = read_profile(version, &agent, root, control)?;
+    let mut profile = read_profile(version, root, control)?;
     let version_id = version.id.as_str();
     let version_dir = Path::new("versions").join(version_id);
     let required_java = java_requirement(&profile);
@@ -889,9 +855,8 @@ fn install(
                         drop(dependencies);
                         return Ok::<_, anyhow::Error>(None);
                     };
-                    let plan =
-                        loaders::prepare(&agent, root, version_id, selection, &platform, control)
-                            .with_context(|| {
+                    let plan = loaders::prepare(root, version_id, selection, &platform, control)
+                        .with_context(|| {
                             format!(
                                 "准备 {} {} 的安装配置",
                                 selection.loader.label(),
@@ -1047,15 +1012,4 @@ fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
         ));
     }
     Ok(files)
-}
-
-// Adjacent music files in an asset index can exceed 100 MiB per 32 entries.
-// Bound both hashing work and dispatch overhead so one scanner cannot hold the tail.
-fn fetch_batch(
-    _agent: &ureq::Agent,
-    root: &Path,
-    control: &Control,
-    files: &[FileSpec],
-) -> Result<()> {
-    download::batch(root, control, files)
 }

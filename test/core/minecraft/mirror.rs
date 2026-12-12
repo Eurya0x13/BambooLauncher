@@ -80,24 +80,24 @@ fn leaves_other_providers_and_untrusted_urls_outside_the_mirror() {
 #[test]
 fn invalid_mirror_payload_falls_back_and_keeps_both_failures() -> Result<()> {
     assert_eq!(
-        fallback(Ok(42), Source::Bmclapi, || panic!(
+        transfer::run(fallback(Ok(42), Source::Bmclapi, async || panic!(
             "official source was called"
-        ))?,
+        )))?,
         42
     );
     assert_eq!(
-        fallback(
+        transfer::run(fallback(
             Err(anyhow::anyhow!("invalid checksum")),
             Source::Bmclapi,
-            || Ok(73)
-        )?,
+            async || Ok(73)
+        ))?,
         73
     );
-    let error = fallback::<()>(
+    let error = transfer::run(fallback::<()>(
         Err(anyhow::anyhow!("invalid checksum")),
         Source::Bmclapi,
-        || anyhow::bail!("official timed out"),
-    )
+        async || anyhow::bail!("official timed out"),
+    ))
     .unwrap_err();
     let report = format!("{error:#}");
     assert!(report.contains("invalid checksum"));
@@ -131,11 +131,11 @@ fn automatic_selection_fails_over_and_reconsiders_a_recovered_source() {
     route.record(Source::Official, now, None);
     assert_eq!(route.preferred(now), Source::Bmclapi);
     assert_eq!(route.preferred(now + FAILURE_COOLDOWN), Source::Official);
-    let result = fallback(
+    let result = transfer::run(fallback(
         Err(anyhow::anyhow!("official timed out")),
         Source::Official,
-        || Ok(73),
-    );
+        async || Ok(73),
+    ));
     assert_eq!(result.unwrap(), 73);
 }
 
@@ -170,7 +170,7 @@ fn loader_catalogs_use_current_mirror_indexes_and_official_mode_bypasses_them() 
     let result = Catalog::NeoForge("26.3").fetch(
         &Control::with_source(GameDownloadSource::Official),
         |_| panic!("unexpected mirror request"),
-        || Ok(42),
+        async || Ok(42),
     )?;
     assert_eq!(result, 42);
     Ok(())

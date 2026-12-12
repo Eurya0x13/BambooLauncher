@@ -168,7 +168,7 @@ struct Source {
     ready_at: Instant,
 }
 
-pub(in crate::minecraft) async fn retry<'a, T>(
+pub(crate) async fn retry<'a, T>(
     control: &'a Control,
     mut limits: impl ExactSizeIterator<Item = usize>,
     mut admission: Option<&mut FileAdmission<'a>>,
@@ -240,5 +240,5 @@ pub(in crate::minecraft) async fn retry<'a, T>(
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/download_backoff.rs"]
-mod tests;
+#[path = "../../../test/core/download/download_backoff.rs"]
+pub(super) mod tests;

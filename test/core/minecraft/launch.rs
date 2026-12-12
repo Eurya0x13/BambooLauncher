@@ -167,11 +167,9 @@ fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result
         }))?,
     )?;
     let control = Control::default();
-    let agent = files::agent();
     let platform = Platform::current()?;
     let mut checker = ArtifactChecker {
         cache,
-        agent: &agent,
         control: &control,
         report: &|_| {},
         integrity: true,

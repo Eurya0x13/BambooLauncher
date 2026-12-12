@@ -8,8 +8,6 @@ use std::{
     fs::{self, File},
     io::{self, BufReader},
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
-    thread,
 };
 
 use anyhow::{Context as _, Result, ensure};
@@ -22,6 +20,7 @@ use super::{
     manifest::{Artifact, Library, Platform, safe_name},
     mirror::Catalog,
     settings::GameDownloadSource,
+    transfer,
 };
 
 const FABRIC: &str = "https://meta.fabricmc.net/v2/versions/loader";
@@ -101,7 +100,6 @@ pub struct LoaderSelection {
 
 pub struct LoaderCatalog {
     game: String,
-    agent: ureq::Agent,
     control: Control,
 }
 
@@ -109,7 +107,6 @@ impl LoaderCatalog {
     pub fn new(game: String, source: GameDownloadSource) -> Self {
         Self {
             game,
-            agent: files::agent(),
             control: Control::with_source(source),
         }
     }
@@ -127,7 +124,7 @@ impl LoaderCatalog {
 
     /// Return installable versions without waiting for optional Forge promotions.
     pub fn available_builds(&self, loader: Loader) -> Result<Vec<LoaderBuild>> {
-        fetch_builds(&self.agent, loader, &self.game, &self.control)
+        fetch_builds(loader, &self.game, &self.control)
     }
 
     pub fn forge_recommendation(&self) -> Option<String> {
@@ -140,11 +137,14 @@ impl LoaderCatalog {
             .fetch(
                 &self.control,
                 |bytes| mirror_recommendation(bytes, &key),
-                || {
-                    let mut value: Promotions = serde_json::from_slice(&files::fetch_metadata(
-                        &self.agent,
-                        &format!("{FORGE_META}/promotions_slim.json"),
-                    )?)?;
+                async || {
+                    let mut value: Promotions = serde_json::from_slice(
+                        &files::official_metadata(
+                            &format!("{FORGE_META}/promotions_slim.json"),
+                            &self.control,
+                        )
+                        .await?,
+                    )?;
                     Ok(value.promos.remove(&key))
                 },
             )
@@ -165,16 +165,11 @@ impl LoaderBuild {
     }
 }
 
-fn fetch_builds(
-    agent: &ureq::Agent,
-    loader: Loader,
-    game: &str,
-    control: &Control,
-) -> Result<Vec<LoaderBuild>> {
+fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<LoaderBuild>> {
     safe_name(game)?;
     #[cfg(not(target_os = "android"))]
     if matches!(loader, Loader::OptiFine | Loader::LiteLoader) {
-        return standalone::builds(agent, loader, game);
+        return standalone::builds(control, loader, game);
     }
     if let Some(meta) = loader.meta() {
         #[derive(Deserialize)]
@@ -187,15 +182,14 @@ fn fetch_builds(
             loader: MetaBuild,
         }
         let url = endpoint(meta, &[game])?;
-        let pairs: Vec<Pair> = match files::game_metadata(agent, &url, control, |bytes| {
+        let pairs: Vec<Pair> = match files::game_metadata(&url, control, |bytes| {
             Ok(serde_json::from_slice(&bytes)?)
         }) {
             Ok(pairs) => pairs,
             Err(error)
                 if matches!(
-                    error.downcast_ref::<ureq::Error>(),
-                    Some(ureq::Error::StatusCode(code))
-                        if *code == 404 || (loader == Loader::Fabric && *code == 400)
+                    error.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status),
+                    Some(code) if code == 404 || (loader == Loader::Fabric && code == 400)
                 ) =>
             {
                 return Ok(Vec::new());
@@ -231,9 +225,13 @@ fn fetch_builds(
         return Catalog::Forge(game).fetch(
             control,
             |bytes| mirror_builds(bytes, game, None),
-            || {
+            async || {
                 let index: HashMap<String, Vec<String>> = serde_json::from_slice(
-                    &files::fetch_metadata(agent, &format!("{FORGE_META}/maven-metadata.json"))?,
+                    &files::official_metadata(
+                        &format!("{FORGE_META}/maven-metadata.json"),
+                        control,
+                    )
+                    .await?,
                 )?;
                 Ok(build_list(
                     index
@@ -259,11 +257,12 @@ fn fetch_builds(
         return Catalog::NeoForge(game).fetch(
             control,
             |bytes| mirror_builds(bytes, game, Some((&prefix, legacy))),
-            || {
-                let bytes = files::fetch_metadata(
-                    agent,
+            async || {
+                let bytes = files::official_metadata(
                     &format!("{NEO_MAVEN}net/neoforged/{artifact}/maven-metadata.xml"),
-                )?;
+                    control,
+                )
+                .await?;
                 let index = roxmltree::Document::parse(std::str::from_utf8(&bytes)?)?;
                 ensure!(
                     index.root_element().has_tag_name("metadata"),
@@ -438,69 +437,44 @@ fn maven_url(base: &str, path: &Path) -> Result<String> {
 // request. Resolve them concurrently, retaining declaration order for overrides.
 fn resolve_libraries(
     libraries: &[&Library],
-    agent: &ureq::Agent,
     fallback: &str,
     control: &Control,
 ) -> Result<Vec<FileSpec>> {
-    let resolve = |library: &&Library| {
-        control.checkpoint()?;
-        legacy_library(agent, library, fallback, control)
-    };
-    let workers = libraries
-        .iter()
-        .filter(|l| !l.checksums.first().is_some_and(|s| files::valid_hash(s)))
-        .take(6)
-        .count();
-    resolve_in_order(libraries, workers, resolve)
+    transfer::run(resolve_in_order(libraries, 6, async |library| {
+        resolve_library(library, fallback, control).await
+    }))
 }
 
-fn resolve_in_order<T: Sync, U: Send>(
+// Consume by completion so a slow checksum can't hold the next request.
+// Reassemble in declaration order only after all checks have succeeded.
+async fn resolve_in_order<T, U>(
     items: &[T],
     workers: usize,
-    resolve: impl Fn(&T) -> Result<U> + Sync,
+    resolve: impl AsyncFn(&T) -> Result<U>,
 ) -> Result<Vec<U>> {
-    if workers < 2 {
-        return items.iter().map(resolve).collect();
-    }
-    let next = AtomicUsize::new(0);
-    thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for _ in 0..workers {
-            handles.push(scope.spawn(|| {
-                let mut local = Vec::new();
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(index) else {
-                        break;
-                    };
-                    let result = resolve(item);
-                    if result.is_err() {
-                        next.store(items.len(), Ordering::Relaxed);
-                    }
-                    local.push((index, result));
-                }
-                local
-            }));
-        }
-        let mut results = Vec::with_capacity(items.len());
-        for handle in handles {
-            results.extend(
-                handle
-                    .join()
-                    .map_err(|_| anyhow::anyhow!("加载器依赖解析线程异常退出"))?,
-            );
-        }
-        results.sort_unstable_by_key(|(index, _)| *index);
-        results.into_iter().map(|(_, result)| result).collect()
-    })
+    use futures_util::{StreamExt as _, TryStreamExt as _, stream};
+    let mut results: Vec<_> = stream::iter(items.iter().enumerate())
+        .map(|(index, item)| {
+            let task = resolve(item);
+            async move { Ok::<_, anyhow::Error>((index, task.await?)) }
+        })
+        .buffer_unordered(workers)
+        .try_collect()
+        .await?;
+    results.sort_unstable_by_key(|(index, _)| *index);
+    Ok(results.into_iter().map(|(_, item)| item).collect())
 }
 
 pub(super) fn legacy_library(
-    agent: &ureq::Agent,
     library: &Library,
     fallback: &str,
     control: &Control,
 ) -> Result<FileSpec> {
+    transfer::run(resolve_library(library, fallback, control))
+}
+
+async fn resolve_library(library: &Library, fallback: &str, control: &Control) -> Result<FileSpec> {
+    control.ready().await?;
     let path = coordinate_path(&library.name)?;
     let base = library
         .url
@@ -522,13 +496,12 @@ pub(super) fn legacy_library(
             None,
         ));
     }
-    FileSpec::for_maven(agent, relative.clone(), url, control).or_else(|error| {
-        if library.url.is_none() && fallback != MOJANG_MAVEN {
-            FileSpec::for_maven(agent, relative, maven_url(fallback, &path)?, control)
-        } else {
-            Err(error)
+    match FileSpec::maven(relative.clone(), url, control).await {
+        Err(_) if library.url.is_none() && fallback != MOJANG_MAVEN => {
+            FileSpec::maven(relative, maven_url(fallback, &path)?, control).await
         }
-    })
+        result => result,
+    }
 }
 
 #[derive(Deserialize)]
@@ -749,7 +722,6 @@ pub(super) fn client_mappings(game: &str, artifact: &Artifact) -> FileSpec {
 }
 
 pub(super) fn prepare(
-    agent: &ureq::Agent,
     root: &Path,
     game: &str,
     selection: &LoaderSelection,
@@ -761,19 +733,11 @@ pub(super) fn prepare(
         #[cfg(target_os = "android")]
         anyhow::bail!(tr!("此独立加载器尚未支持 Android"));
         #[cfg(not(target_os = "android"))]
-        return standalone::prepare(
-            agent,
-            root,
-            game,
-            selection.loader,
-            build,
-            platform,
-            control,
-        );
+        return standalone::prepare(root, game, selection.loader, build, platform, control);
     }
     if let Some(meta) = selection.loader.meta() {
         let url = endpoint(meta, &[game, build, "profile", "json"])?;
-        let (bytes, profile) = files::game_metadata(agent, &url, control, |bytes| {
+        let (bytes, profile) = files::game_metadata(&url, control, |bytes| {
             let profile = LaunchProfile::parse(&bytes, game)?;
             Ok((bytes, profile))
         })?;
@@ -783,7 +747,7 @@ pub(super) fn prepare(
             .filter(|library| library.supports(platform))
             .collect();
         let mut resolved = BTreeMap::new();
-        for spec in resolve_libraries(&libraries, agent, MOJANG_MAVEN, control)? {
+        for spec in resolve_libraries(&libraries, MOJANG_MAVEN, control)? {
             resolved.insert(spec.path.clone(), spec);
         }
         return Ok(Plan {
@@ -813,10 +777,9 @@ pub(super) fn prepare(
     };
     let path = coordinate_path(&format!("{group}:{artifact}:{build}:installer"))?;
     let url = maven_url(base, &path)?;
-    let installer = FileSpec::for_maven(agent, Path::new("installers").join(path), url, control)?;
-    installer.fetch(agent, root, control, None)?;
+    let installer = FileSpec::for_maven(Path::new("installers").join(path), url, control)?;
+    installer.fetch(root, control, None)?;
     forge::prepare(
-        agent,
         root,
         game,
         root.join(&installer.path),

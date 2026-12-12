@@ -26,9 +26,9 @@ const LITE_RELEASE: &str = "https://dl.liteloader.com/versions";
 const LITE_SNAPSHOT: &str = "https://repo.mumfrey.com/content/repositories/snapshots";
 const LITE_TWEAKER: &str = "com.mumfrey.liteloader.launch.LiteLoaderTweaker";
 
-pub(super) fn builds(agent: &ureq::Agent, loader: Loader, game: &str) -> Result<Vec<LoaderBuild>> {
+pub(super) fn builds(control: &Control, loader: Loader, game: &str) -> Result<Vec<LoaderBuild>> {
     match loader {
-        Loader::OptiFine => Ok(optifine::releases(agent, game)?
+        Loader::OptiFine => Ok(optifine::releases(control, game)?
             .into_iter()
             .map(|release| LoaderBuild {
                 version: release.build,
@@ -36,7 +36,7 @@ pub(super) fn builds(agent: &ureq::Agent, loader: Loader, game: &str) -> Result<
                 recommended: false,
             })
             .collect()),
-        Loader::LiteLoader => Ok(lite_releases(agent, game)?
+        Loader::LiteLoader => Ok(lite_releases(control, game)?
             .into_iter()
             .map(|release| LoaderBuild {
                 version: release.version,
@@ -49,7 +49,6 @@ pub(super) fn builds(agent: &ureq::Agent, loader: Loader, game: &str) -> Result<
 }
 
 pub(super) fn prepare(
-    agent: &ureq::Agent,
     root: &Path,
     game: &str,
     loader: Loader,
@@ -58,21 +57,21 @@ pub(super) fn prepare(
     control: &Control,
 ) -> Result<Plan> {
     if loader == Loader::OptiFine {
-        return optifine::prepare(agent, root, game, build, control);
+        return optifine::prepare(root, game, build, control);
     }
-    let release = lite_releases(agent, game)?
+    let release = lite_releases(control, game)?
         .into_iter()
         .find(|release| release.version == build)
         .context(tr!("所选加载器版本与 Minecraft 版本不兼容"))?;
-    let url = lite_url(agent, game, &release)?;
+    let url = lite_url(control, game, &release)?;
     let name = format!("com.mumfrey:liteloader:{build}");
     let path = Path::new("libraries").join(coordinate_path(&name)?);
     control.stage(Stage::Metadata, Some(release.file.clone()));
-    let bytes = files::fetch_metadata(agent, &url)?;
+    let bytes = files::fetch_metadata(control, &url)?;
     let listed_md5_matches = hex::encode(Md5::digest(&bytes)).eq_ignore_ascii_case(&release.md5);
     let sha1 = if release.snapshot && !listed_md5_matches {
         // The old catalog can lag behind the timestamped releases in the upstream repository.
-        let spec = FileSpec::for_maven(agent, path.clone(), url.clone(), control)
+        let spec = FileSpec::for_maven(path.clone(), url.clone(), control)
             .context(tr!("LiteLoader 文件校验失败"))?;
         Some(spec.sha1)
     } else {
@@ -104,7 +103,7 @@ pub(super) fn prepare(
     for entry in release.libraries {
         let library: Library = serde_json::from_value(entry.clone())?;
         if library.supports(platform) {
-            files.push(legacy_library(agent, &library, CENTRAL, control)?);
+            files.push(legacy_library(&library, CENTRAL, control)?);
             libraries.push(entry);
         }
     }
@@ -176,11 +175,11 @@ fn lite_game(game: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn lite_releases(agent: &ureq::Agent, game: &str) -> Result<Vec<LiteRelease>> {
+fn lite_releases(control: &Control, game: &str) -> Result<Vec<LiteRelease>> {
     if !lite_game(game) {
         return Ok(Vec::new());
     }
-    let bytes = files::fetch_metadata(agent, &format!("{LITE_RELEASE}/versions.json"))?;
+    let bytes = files::fetch_metadata(control, &format!("{LITE_RELEASE}/versions.json"))?;
     parse_lite_releases(&bytes, game)
 }
 
@@ -214,7 +213,7 @@ fn parse_lite_releases(bytes: &[u8], game: &str) -> Result<Vec<LiteRelease>> {
     Ok(releases)
 }
 
-fn lite_url(agent: &ureq::Agent, game: &str, release: &LiteRelease) -> Result<String> {
+fn lite_url(control: &Control, game: &str, release: &LiteRelease) -> Result<String> {
     if !release.snapshot {
         return Ok(format!(
             "{LITE_RELEASE}/com/mumfrey/liteloader/{game}/{}",
@@ -222,7 +221,7 @@ fn lite_url(agent: &ureq::Agent, game: &str, release: &LiteRelease) -> Result<St
         ));
     }
     let parent = format!("{LITE_SNAPSHOT}/com/mumfrey/liteloader/{game}-SNAPSHOT");
-    let bytes = files::fetch_metadata(agent, &format!("{parent}/maven-metadata.xml"))?;
+    let bytes = files::fetch_metadata(control, &format!("{parent}/maven-metadata.xml"))?;
     let metadata = roxmltree::Document::parse(std::str::from_utf8(&bytes)?)?;
     let snapshot = metadata
         .descendants()

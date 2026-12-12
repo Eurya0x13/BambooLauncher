@@ -1,16 +1,14 @@
 use std::{
-    cell::RefCell,
     fs::{self, File},
     io::BufReader,
     path::Path,
-    sync::Arc,
     time::Duration,
 };
 
 use anyhow::{Context as _, Result};
 use futures_util::{Stream, StreamExt as _, stream};
 
-use super::{Control, FileSpec, Progress, Stage, TRACKED_DOWNLOADS, asset_files, files, transfer};
+use super::{Control, FileSpec, Progress, Stage, asset_files, files, transfer};
 
 pub(super) struct Group<'a> {
     pub root: &'a Path,
@@ -342,22 +340,13 @@ async fn fetch<'a>(
     } else {
         *transfer::CACHE_CHECK_LIMIT
     };
-    let error = RefCell::new(None);
-    let fail = |cause| {
-        let mut error = error.borrow_mut();
-        if error.is_none() {
-            *error = Some(cause);
-            control.cancel();
-        }
-    };
     let scanned = batches
-        .take_while(|_| std::future::ready(error.borrow().is_none()))
         .map(|batch| async {
             control.ready().await?;
             let Batch { root, stage, specs } = batch?;
             let path = root.to_owned();
             let local = Control {
-                cancelled: control.cancelled.clone(),
+                transport: control.disk_control(),
                 ..Control::default()
             };
             let checking = transfer::trace::now();
@@ -400,66 +389,19 @@ async fn fetch<'a>(
                     control.wake();
                 }
             }
-            Ok::<_, anyhow::Error>((root, stage, misses))
+            Ok::<_, anyhow::Error>(misses.into_iter().map(move |spec| (root, stage, spec)))
         })
         .buffer_unordered(checks);
-    let window = Arc::new(tokio::sync::Semaphore::new(TRACKED_DOWNLOADS));
-    let ready = scanned
-        .flat_map(|result| {
-            stream::iter(
-                match result {
-                    Ok(batch) => Some(batch),
-                    Err(e) => {
-                        fail(e);
-                        None
-                    }
-                }
-                .into_iter()
-                .flat_map(|(root, stage, specs)| {
-                    specs.into_iter().map(move |spec| (root, stage, spec))
-                }),
-            )
-        })
-        .map(|(root, stage, spec)| {
-            let window = window.clone();
-            async move {
-                let candidate = transfer::Candidate::take(window, control).await?;
-                Ok::<_, anyhow::Error>((root, stage, spec, candidate))
-            }
-        })
-        .buffered(1);
-    futures_util::pin_mut!(ready);
-    let mut running = stream::FuturesUnordered::new();
-    let mut next_worker = 0;
-    let mut exhausted = false;
-    while !exhausted || !running.is_empty() {
-        tokio::select! {
-            item = ready.next(), if !exhausted => match item {
-                Some(Ok((root, stage, spec, candidate))) => {
-                    let worker = next_worker;
-                    next_worker += 1;
-                    running.push(async move {
-                        spec.fetch_ready(root, control, worker, stage, Some(&candidate)).await
-                    });
-                }
-                Some(Err(e)) => {
-                    fail(e);
-                    exhausted = true;
-                }
-                None => exhausted = true,
-            },
-            Some(result) = running.next(), if !running.is_empty() => {
-                if let Err(e) = result {
-                    fail(e);
-                }
-            }
-        }
-    }
-    if let Some(error) = error.borrow_mut().take() {
-        Err(error)
-    } else {
-        control.check_cancelled()
-    }
+    transfer::dispatch(
+        control,
+        scanned,
+        |(_, _, spec)| spec.origin(),
+        |worker, (root, stage, spec), candidate| async move {
+            spec.fetch_ready(root, control, worker, stage, Some(&candidate))
+                .await
+        },
+    )
+    .await
 }
 
 #[cfg(test)]

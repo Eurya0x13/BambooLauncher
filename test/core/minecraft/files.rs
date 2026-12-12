@@ -14,11 +14,11 @@ fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
     let control = Control::default();
     fs::write(&path, b"tampered")?;
     assert_eq!(spec.cached(&path, &control)?, None);
-    assert!(spec.fetch(&agent(), root.path(), &control, None).is_err());
+    assert!(spec.fetch(root.path(), &control, None).is_err());
     assert_eq!(fs::read(&path)?, b"tampered");
 
     fs::write(&path, b"cache-ok")?;
-    spec.fetch(&agent(), root.path(), &control, None)?;
+    spec.fetch(root.path(), &control, None)?;
     Ok(())
 }
 
@@ -74,14 +74,14 @@ fn modpack_reuse_preserves_the_manifest_checksums() -> Result<()> {
     };
     urls.clear();
     LocalModFiles::attach(root.path(), None, [&mut spec], &control)?;
-    assert!(spec.fetch(&agent(), staged.path(), &control, None).is_err());
+    assert!(spec.fetch(staged.path(), &control, None).is_err());
     assert!(!target.exists());
 
     let DownloadSource::Pack { sha512, .. } = &mut spec.source else {
         unreachable!()
     };
     *sha512 = hex::encode(Sha512::digest(bytes));
-    spec.fetch(&agent(), staged.path(), &control, None)?;
+    spec.fetch(staged.path(), &control, None)?;
     assert_eq!(fs::read(target)?, bytes);
     Ok(())
 }
@@ -139,16 +139,11 @@ fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
             }
         });
         let before_replace = Cell::new(false);
-        let result = spec.repair(
-            &preview_agent(),
-            root.path(),
-            &Control::default(),
-            &|event| {
-                if matches!(event, TransferEvent::Verifying) {
-                    before_replace.set(fs::read(&target).is_ok_and(|bytes| bytes == b"tampered"));
-                }
-            },
-        );
+        let result = spec.repair(root.path(), &Control::default(), &|event| {
+            if matches!(event, TransferEvent::Verifying) {
+                before_replace.set(fs::read(&target).is_ok_and(|bytes| bytes == b"tampered"));
+            }
+        });
         worker.join().expect("local download fixture panicked")?;
         assert!(before_replace.get());
         assert_eq!(result.is_ok(), verified, "{result:?}");
@@ -339,7 +334,7 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
         Ok(paths)
     });
     let control = Control::default();
-    super::super::fetch_batch(&preview_agent(), root.path(), &control, &specs)?;
+    super::super::download::batch(root.path(), &control, &specs)?;
     assert_eq!(server.join().unwrap()?, ["/45.jar", "/9.jar"]);
     assert_eq!(
         (control.snapshot().files, control.snapshot().bytes),
@@ -347,4 +342,36 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
     );
     assert_eq!(fs::read(root.path().join("9.jar"))?, b"file-09");
     Ok(())
+}
+
+#[test]
+fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
+    use crate::download::{Endpoint, Policy};
+    for (url, policy, probe) in [
+        (
+            "https://piston-data.mojang.com/v1/objects/digest/client.jar",
+            Policy::Source(&Repository::Official),
+            false,
+        ),
+        (
+            "https://bmclapi2.bangbang93.com/v1/objects/digest/client.jar",
+            Policy::Source(&Repository::Mirror),
+            true,
+        ),
+        (
+            "https://libraries.minecraft.net/example.jar",
+            Policy::Source(&Repository::Official),
+            true,
+        ),
+    ] {
+        assert_eq!(
+            Endpoint {
+                url,
+                policy,
+                sample: Default::default()
+            }
+            .probe_ranges(),
+            probe
+        );
+    }
 }

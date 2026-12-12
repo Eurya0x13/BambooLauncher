@@ -407,5 +407,5 @@ impl Object<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/download_segments.rs"]
+#[path = "../../../test/core/download/download_segments.rs"]
 mod tests;

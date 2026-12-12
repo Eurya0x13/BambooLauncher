@@ -254,10 +254,9 @@ fn fetch_pack_archive(
         file.size,
     )?;
     let directory = staging_dir(root)?;
-    let agent = files::agent();
     control.stage(Stage::PackArchive, Some(file.filename.clone()));
     control.totals(1, file.size);
-    archive_file.fetch(&agent, directory.path(), control, Some(0))?;
+    archive_file.fetch(directory.path(), control, Some(0))?;
 
     control.stage(Stage::Metadata, Some(INDEX_NAME.into()));
     let archive = ZipArchive::new(File::open(directory.path().join(&archive_file.path))?)
@@ -302,7 +301,6 @@ fn stage_archive(
         &client_files,
         #[cfg(not(target_os = "android"))]
         &target.java,
-        &agent,
         control,
     )?;
 

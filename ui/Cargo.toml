@@ -8,8 +8,6 @@ name = "bamboo_ui"
 
 [dependencies]
 anyhow = "1"
-async-lock = "3"
-blocking = "1"
 bamboo-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7"

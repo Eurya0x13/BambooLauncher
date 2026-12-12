@@ -628,7 +628,7 @@ impl Release {
             tokio::fs::create_dir_all(path.parent().context("下载目录无效")?).await?;
             let endpoint = transfer::Endpoint {
                 url: &self.url,
-                policy: transfer::Policy::Java,
+                policy: transfer::Policy::Source(&files::Repository::Java),
                 sample: transfer::Sample {
                     file: trace,
                     ..Default::default()
@@ -640,7 +640,7 @@ impl Release {
                     let _lock = transfer::lock(path, control, None).await?;
                     let mut admission = transfer::FileAdmission::acquire(
                         control,
-                        Stage::JavaFiles,
+                        Stage::JavaFiles.into(),
                         self.size,
                         None,
                     )

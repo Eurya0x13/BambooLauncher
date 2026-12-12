@@ -1,14 +1,20 @@
 //! Shared file-transfer runtime. Installation jobs retain their own publication and recovery state.
 mod admission;
 mod backoff;
+#[cfg(test)]
+pub(crate) use backoff::tests::{OK, note, serve};
 mod http;
 mod range_state;
+mod scheduler;
 mod segments;
-pub(in crate::minecraft) mod trace;
+#[cfg(test)]
+pub(crate) use scheduler::WINDOW;
+pub(crate) use scheduler::dispatch;
+pub(crate) mod trace;
 
 pub(super) use admission::{Admission, Candidate, FileAdmission};
 pub(super) use backoff::retry;
-pub(super) use http::{Endpoint, JobHosts, Policy, Sample};
+pub(super) use http::{Endpoint, JobHosts, Policy, Sample, SourcePolicy, metadata};
 
 use anyhow::{Result, ensure};
 use reqwest::{StatusCode, header};
@@ -26,7 +32,10 @@ use std::{
 };
 use tokio::{fs::File, io::AsyncWriteExt as _, sync::Semaphore};
 
-use super::Control;
+mod control;
+pub(crate) use admission::Priority;
+pub(crate) use control::Control;
+pub(crate) const WORKERS: usize = 12;
 
 const BUFFER: usize = 128 * 1024;
 pub(super) const BASE_CACHE_LIMIT: usize = 8;
@@ -41,7 +50,7 @@ pub(super) static CACHE_CHECK_LIMIT: LazyLock<usize> = LazyLock::new(|| {
 // budgets are shared across installations.
 static CACHE_CHECKS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(*CACHE_CHECK_LIMIT));
 static DISK: Semaphore = Semaphore::const_new(8);
-static SYNC: Semaphore = Semaphore::const_new(super::WORKERS);
+static SYNC: Semaphore = Semaphore::const_new(WORKERS);
 static RUNTIME: LazyLock<io::Result<tokio::runtime::Runtime>> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -50,11 +59,36 @@ static RUNTIME: LazyLock<io::Result<tokio::runtime::Runtime>> = LazyLock::new(||
         .build()
 });
 
-pub(super) fn run<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+fn runtime() -> Result<&'static tokio::runtime::Runtime> {
     RUNTIME
         .as_ref()
-        .map_err(|e| anyhow::anyhow!("启动异步下载运行时: {e}"))?
-        .block_on(f)
+        .map_err(|e| anyhow::anyhow!("启动异步下载运行时: {e}"))
+}
+
+// Only enter from synchronous callers or Tokio's blocking pool. Network futures
+// may borrow the installation plan, so they don't have to be 'static.
+pub(crate) fn run<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+    runtime()?.block_on(f)
+}
+
+pub(crate) fn spawn(task: impl Future<Output = ()> + Send + 'static) -> Result<()> {
+    runtime()?.spawn(task);
+    Ok(())
+}
+
+/// Allow an executor such as GPUI to await a synchronous catalog API without
+/// running filesystem access, parsing or a nested block_on on its worker pool.
+pub async fn catalog_request<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    static SLOTS: Semaphore = Semaphore::const_new(8);
+    let permit = SLOTS.acquire().await?;
+    runtime()?
+        .spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        })
+        .await?
 }
 
 #[derive(Debug)]
@@ -538,5 +572,5 @@ pub(super) async fn lock(
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/download_resume.rs"]
+#[path = "../../../test/core/download/download_resume.rs"]
 mod tests;

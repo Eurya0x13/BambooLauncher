@@ -46,7 +46,7 @@ pub fn pack_update_catalog(pack: &PackRecord) -> Result<PackUpdateCatalog> {
         tr!("此实例没有 Modrinth 发行版本记录")
     );
     let url = Url::parse(&format!("{API}/version/{}", pack.version_id))?;
-    let current: Version = api(&files::agent(), &url).context(tr!("无法读取当前整合包版本"))?;
+    let current: Version = api(&url).context(tr!("无法读取当前整合包版本"))?;
     ensure!(
         current.id == pack.version_id && current.project_id == pack.project_id,
         tr!("整合包版本与实例记录不匹配")

@@ -10,21 +10,17 @@ use reqwest::{Client, StatusCode, header};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 use url::Url;
 
-use crate::minecraft::{
-    Control,
-    files::{self, CurseForgeAccess},
-    mirror,
-};
+use super::Control;
 
 const NETWORK_LIMIT: usize = 32;
-const HOST_LIMIT: usize = 8;
+pub(super) const HOST_LIMIT: usize = 8;
 static NETWORK: Semaphore = Semaphore::const_new(NETWORK_LIMIT);
 // Independent installations share the process budget but may each use eight
 // requests to an origin. A single installation cannot consume the whole budget.
 #[derive(Default)]
-pub(in crate::minecraft) struct JobHosts(Mutex<HashMap<String, Weak<Semaphore>>>);
+pub(crate) struct JobHosts(Mutex<HashMap<url::Origin, Weak<Semaphore>>>);
 
-fn client(local: bool) -> Result<Client> {
+fn client(local: bool, fast_connect: bool) -> Result<Client> {
     // Keep the bundled WebPKI roots on every platform, including Android,
     // where the platform verifier otherwise needs additional Java setup.
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -40,7 +36,7 @@ fn client(local: bool) -> Result<Client> {
         .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .pool_max_idle_per_host(HOST_LIMIT)
-        .connect_timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(if fast_connect { 5 } else { 12 }))
         .read_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(120));
     if local {
@@ -49,24 +45,34 @@ fn client(local: bool) -> Result<Client> {
     Ok(builder.build()?)
 }
 
-static CLIENT: LazyLock<Result<Client>> = LazyLock::new(|| client(false));
-static LOCAL: LazyLock<Result<Client>> = LazyLock::new(|| client(true));
+static CLIENT: LazyLock<Result<Client>> = LazyLock::new(|| client(false, false));
+static FAST: LazyLock<Result<Client>> = LazyLock::new(|| client(false, true));
+static LOCAL: LazyLock<Result<Client>> = LazyLock::new(|| client(true, false));
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/transfer_tls.rs"]
+#[path = "../../../test/core/download/transfer_tls.rs"]
 mod tls_tests;
 
+/// Checked on the original URL and again before every redirect hop.
+pub(crate) trait SourcePolicy: Sync {
+    fn allows(&self, url: &Url, redirected: bool) -> bool;
+    fn probe_ranges(&self, _url: &str) -> bool {
+        true
+    }
+    fn local(&self) -> bool {
+        false
+    }
+    fn header(&self) -> Option<(header::HeaderName, &header::HeaderValue)> {
+        None
+    }
+}
+
 #[derive(Clone, Copy)]
-pub(in crate::minecraft) enum Policy<'a> {
-    Official,
+pub(crate) enum Policy<'a> {
     #[cfg(test)]
     Loopback,
     Verified,
-    Pack,
-    CurseForge(&'a CurseForgeAccess),
-    Mirror,
-    #[cfg(not(target_os = "android"))]
-    Java,
+    Source(&'a dyn SourcePolicy),
 }
 
 impl Policy<'_> {
@@ -74,7 +80,6 @@ impl Policy<'_> {
         match self {
             #[cfg(test)]
             Self::Loopback => url.scheme() == "http" && url.host_str() == Some("127.0.0.1"),
-            Self::Official => !redirected && files::official_url(url.as_str()),
             Self::Verified => {
                 !redirected
                     && (url.scheme() == "https"
@@ -82,27 +87,13 @@ impl Policy<'_> {
                             && url.scheme() == "http"
                             && url.host_str() == Some("127.0.0.1")))
             }
-            Self::Pack => files::pack_host(url, redirected),
-            Self::CurseForge(access) => access.allows_download(url),
-            Self::Mirror => mirror::secure_node(url),
-            #[cfg(not(target_os = "android"))]
-            Self::Java => {
-                files::secure_url(url)
-                    && (!redirected
-                        || matches!(
-                            url.host_str(),
-                            Some(
-                                "release-assets.githubusercontent.com"
-                                    | "objects.githubusercontent.com"
-                            )
-                        ))
-            }
+            Self::Source(policy) => policy.allows(url, redirected),
         }
     }
 }
 
 #[derive(Default)]
-pub(in crate::minecraft) struct Sample {
+pub(crate) struct Sample {
     pub bytes: Cell<u64>,
     pub elapsed: Cell<Duration>,
     pub file: Option<u64>,
@@ -115,18 +106,15 @@ pub(super) struct Body {
     trace: Option<super::trace::Http>,
 }
 
-pub(in crate::minecraft) struct Endpoint<'a> {
+pub(crate) struct Endpoint<'a> {
     pub url: &'a str,
     pub policy: Policy<'a>,
     pub sample: Sample,
 }
 
 impl Endpoint<'_> {
-    pub(super) fn probe_ranges(&self) -> bool {
-        // The direct Mojang binary CDN commonly has an expensive first response.
-        // A cold file can use a single GET and an interrupted file an open-ended Range.
-        !(matches!(self.policy, Policy::Official)
-            && self.url.starts_with("https://piston-data.mojang.com/"))
+    pub(crate) fn probe_ranges(&self) -> bool {
+        !matches!(self.policy, Policy::Source(policy) if !policy.probe_ranges(self.url))
     }
 
     pub(super) async fn get(
@@ -134,6 +122,16 @@ impl Endpoint<'_> {
         range: Option<(u64, Option<u64>)>,
         validator: Option<&header::HeaderValue>,
         control: &Control,
+    ) -> Result<Body> {
+        self.open(range, validator, control, false).await
+    }
+
+    async fn open(
+        &self,
+        range: Option<(u64, Option<u64>)>,
+        validator: Option<&header::HeaderValue>,
+        control: &Control,
+        fast: bool,
     ) -> Result<Body> {
         let mut url = Url::parse(self.url)?;
         for hop in 0..=3 {
@@ -146,12 +144,13 @@ impl Endpoint<'_> {
             let mut trace = super::trace::Http::new(self.sample.file, host, range);
             let pool = {
                 let mut hosts = control.http_hosts.0.lock().unwrap();
-                if let Some(pool) = hosts.get(host).and_then(Weak::upgrade) {
+                let origin = url.origin();
+                if let Some(pool) = hosts.get(&origin).and_then(Weak::upgrade) {
                     pool
                 } else {
                     hosts.retain(|_, entry| entry.strong_count() != 0);
                     let pool = Arc::new(Semaphore::new(HOST_LIMIT));
-                    hosts.insert(host.to_owned(), Arc::downgrade(&pool));
+                    hosts.insert(origin, Arc::downgrade(&pool));
                     pool
                 }
             };
@@ -162,11 +161,15 @@ impl Endpoint<'_> {
             }
             // A sibling request may have received a cooldown while we queued.
             super::backoff::check(&url)?;
-            let local = matches!(
-                self.policy,
-                Policy::CurseForge(CurseForgeAccess::Preview(_))
-            ) || (cfg!(test) && url.scheme() == "http");
-            let client = if local { &*LOCAL } else { &*CLIENT };
+            let local = matches!(self.policy, Policy::Source(policy) if policy.local())
+                || (cfg!(test) && url.scheme() == "http");
+            let client = if local {
+                &*LOCAL
+            } else if fast {
+                &*FAST
+            } else {
+                &*CLIENT
+            };
             let mut request = client
                 .as_ref()
                 .map_err(|e| anyhow::anyhow!("{e:#}"))?
@@ -182,13 +185,19 @@ impl Endpoint<'_> {
                     request = request.header(header::IF_RANGE, tag.clone());
                 }
             }
-            if let Policy::CurseForge(access) = self.policy
-                && let Some(key) = access.key()
+            if let Policy::Source(access) = self.policy
+                && let Some((name, value)) = access.header()
             {
-                request = request.header("x-api-key", key.clone());
+                request = request.header(name, value.clone());
             }
             let start = Instant::now();
-            let response = control.until_interrupted(request.send()).await?;
+            let response = if fast {
+                control
+                    .until_interrupted(tokio::time::timeout(Duration::from_secs(8), request.send()))
+                    .await??
+            } else {
+                control.until_interrupted(request.send()).await?
+            };
             self.sample
                 .elapsed
                 .set(self.sample.elapsed.get() + start.elapsed());
@@ -260,7 +269,7 @@ impl Body {
     }
 }
 
-pub(in crate::minecraft) fn retryable(error: &anyhow::Error) -> bool {
+pub(crate) fn retryable(error: &anyhow::Error) -> bool {
     if let Some(e) = error.downcast_ref::<reqwest::Error>() {
         return e.status().map_or_else(
             || e.is_connect() || e.is_timeout() || e.is_body() || e.is_decode() || e.is_request(),
@@ -270,4 +279,51 @@ pub(in crate::minecraft) fn retryable(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<std::io::Error>()
         .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
+}
+
+/// Short metadata requests share URL validation, admission, cancellation and
+/// Retry-After with file streams. Never trust Content-Length as the only bound.
+pub(crate) async fn metadata(
+    url: &str,
+    policy: Policy<'_>,
+    limit: u64,
+    fast: bool,
+    control: &Control,
+) -> Result<Vec<u8>> {
+    let endpoint = Endpoint {
+        url,
+        policy,
+        sample: Sample::default(),
+    };
+    loop {
+        control.ready().await?;
+        let result: Result<_> = async {
+            let mut body = endpoint.open(None, None, control, fast).await?;
+            ensure!(
+                body.response.status().is_success(),
+                "HTTP {}",
+                body.response.status()
+            );
+            ensure!(
+                body.response
+                    .content_length()
+                    .is_none_or(|size| size <= limit),
+                "元数据超过大小限制"
+            );
+            let mut bytes = Vec::new();
+            while let Some(chunk) = body.chunk(&endpoint.sample, control).await? {
+                ensure!(
+                    chunk.len() as u64 <= limit - bytes.len() as u64,
+                    "元数据超过大小限制"
+                );
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(bytes)
+        }
+        .await;
+        match result {
+            Err(e) if e.is::<super::Paused>() => continue,
+            other => return other,
+        }
+    }
 }

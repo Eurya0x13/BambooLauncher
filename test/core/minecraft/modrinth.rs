@@ -153,3 +153,12 @@ fn resolves_installed_mod_pages_from_platform_ids_and_file_matches() {
         assert_eq!(record.project_url(None), None);
     }
 }
+
+#[test]
+#[ignore = "requires access to the public Modrinth search endpoint"]
+fn pack_catalog_resolves_requested_releases_without_initial_suggestions() -> Result<()> {
+    let games = ["1.21.4".to_owned(), "1.20.1".to_owned()];
+    let available = pack_game_versions(None, &games, false)?;
+    assert!(games.iter().all(|game| available.contains(game)));
+    Ok(())
+}

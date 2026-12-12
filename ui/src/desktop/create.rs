@@ -1,3 +1,4 @@
+use bamboo_core::download::catalog_request;
 use std::{
     collections::HashMap,
     sync::{Arc, Weak},
@@ -185,18 +186,6 @@ pub(super) struct Wizard {
     loader_change: Option<LoaderChange>,
 }
 
-// These requests use blocking HTTP. Keep them off GPUI's shared worker pool,
-// including on phones where the pool may only have two threads.
-async fn catalog_request<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    static SLOTS: async_lock::Semaphore = async_lock::Semaphore::new(8);
-    let permit = SLOTS.acquire().await;
-    blocking::unblock(move || {
-        let _permit = permit;
-        work()
-    })
-    .await
-}
-
 impl Wizard {
     fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
         let query = input("搜索版本号，如 1.21.1", window, cx, |view, _| {
@@ -375,7 +364,7 @@ impl AppShell {
         // Refresh in parallel. A late disk read must never overwrite a network result.
         let cached_request = request.clone();
         cx.spawn(async move |view, cx| {
-            if let Some(versions) = blocking::unblock(minecraft::cached_versions).await {
+            if let Ok(Some(versions)) = catalog_request(|| Ok(minecraft::cached_versions())).await {
                 let _ = view.update(cx, |view, cx| {
                     if view.game_versions.preview(cached_request, versions) {
                         cx.notify();
@@ -476,11 +465,13 @@ impl AppShell {
             let requested = Arc::downgrade(&catalog);
             cx.spawn(async move |view, cx| {
                 let worker = requested.clone();
-                let Some(result) =
-                    catalog_request(move || Some(worker.upgrade()?.available_builds(loader))).await
-                else {
-                    return;
-                };
+                let result = catalog_request(move || {
+                    let catalog = worker
+                        .upgrade()
+                        .ok_or_else(|| anyhow::anyhow!("加载器目录已关闭"))?;
+                    catalog.available_builds(loader)
+                })
+                .await;
                 let pending = view
                     .update(cx, |view, cx| {
                         let state = view.wizard.as_mut()?.loader_versions.get_mut(&loader)?;
@@ -494,8 +485,8 @@ impl AppShell {
                 // Only decorate the list we just published. The user may already
                 // have chosen a build, changed game versions, or left the wizard.
                 if let Some((catalog, builds)) = pending
-                    && let Some(version) =
-                        catalog_request(move || catalog.forge_recommendation()).await
+                    && let Ok(Some(version)) =
+                        catalog_request(move || Ok(catalog.forge_recommendation())).await
                 {
                     let _ = view.update(cx, |view, cx| {
                         if let Some(state) = view

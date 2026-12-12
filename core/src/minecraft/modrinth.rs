@@ -34,8 +34,10 @@ use tempfile::TempDir;
 use url::Url;
 
 use super::{
-    Control, Loader, Stage, fetch_batch,
+    Control, Loader, Stage,
+    download::batch as fetch_batch,
     files::{self, FileSpec},
+    transfer,
 };
 
 const API: &str = "https://api.modrinth.com/v2";
@@ -259,8 +261,14 @@ fn checked_id(id: &str) -> Result<&str> {
     Ok(id)
 }
 
-fn api<T: DeserializeOwned>(agent: &ureq::Agent, url: &Url) -> Result<T> {
-    let bytes = files::fetch_metadata(agent, url.as_str()).context("请求 Modrinth")?;
+fn api<T: DeserializeOwned>(url: &Url) -> Result<T> {
+    transfer::run(api_get(url, &Control::default()))
+}
+
+async fn api_get<T: DeserializeOwned>(url: &Url, control: &Control) -> Result<T> {
+    let bytes = files::official_metadata(url.as_str(), control)
+        .await
+        .context("请求 Modrinth")?;
     serde_json::from_slice(&bytes).context("解析 Modrinth 返回的数据")
 }
 
@@ -281,11 +289,11 @@ fn post<T: DeserializeOwned>(
 
 pub fn search(args: &Search<'_>) -> Result<Page> {
     let games = args.game.as_deref().into_iter().collect::<Vec<_>>();
-    search_page(&files::agent(), args, &games, PAGE_SIZE)
+    transfer::run(search_page(&Control::default(), args, &games, PAGE_SIZE))
 }
 
-fn search_page(
-    agent: &ureq::Agent,
+async fn search_page(
+    control: &Control,
     args: &Search<'_>,
     games: &[&str],
     limit: usize,
@@ -315,7 +323,7 @@ fn search_page(
         .append_pair("index", args.sort)
         .append_pair("limit", &limit.to_string())
         .append_pair("offset", &args.offset.to_string());
-    api(agent, &url)
+    api_get(&url, control).await
 }
 
 pub fn pack_game_versions(
@@ -335,9 +343,9 @@ pub fn pack_game_versions(
         sort: "downloads",
         offset: 0,
     };
-    let agent = files::agent();
+    let control = Control::default();
     let mut available: HashSet<_> = if initial {
-        search_page(&agent, &args, &[], 100)?
+        transfer::run(search_page(&control, &args, &[], 100))?
             .hits
             .into_iter()
             .flat_map(|project| project.game_versions)
@@ -350,29 +358,18 @@ pub fn pack_game_versions(
         .filter(|name| !available.contains(*name))
         .map(String::as_str)
         .collect();
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = remaining
-            .chunks(remaining.len().div_ceil(4).max(64))
-            .map(|portion| {
-                let args = &args;
-                let agent = &agent;
-                scope.spawn(move || discover_pack_games(agent, args, portion))
-            })
-            .collect();
-        for worker in workers {
-            available.extend(
-                worker
-                    .join()
-                    .map_err(|_| anyhow::anyhow!("整合包版本查询中断"))??,
-            );
-        }
-        Ok::<_, anyhow::Error>(())
-    })?;
+    // Split into at most four independent searches, sharing one host budget.
+    let searches = remaining
+        .chunks(remaining.len().div_ceil(4).max(64))
+        .map(|portion| discover_pack_games(&control, &args, portion));
+    for found in transfer::run(futures_util::future::try_join_all(searches))? {
+        available.extend(found);
+    }
     Ok(available)
 }
 
-fn discover_pack_games(
-    agent: &ureq::Agent,
+async fn discover_pack_games(
+    control: &Control,
     args: &Search<'_>,
     catalog: &[&str],
 ) -> Result<HashSet<String>> {
@@ -385,7 +382,7 @@ fn discover_pack_games(
             .collect();
         while !remaining.is_empty() {
             let limit = if remaining.len() == 1 { 1 } else { PAGE_SIZE };
-            let page = search_page(agent, args, &remaining, limit)?;
+            let page = search_page(control, args, &remaining, limit).await?;
             if page.hits.is_empty() {
                 break;
             }
@@ -539,10 +536,7 @@ pub fn game_versions() -> Result<GameVersions> {
         #[serde(default)]
         date: String,
     }
-    let mut tags: Vec<Tag> = api(
-        &files::agent(),
-        &Url::parse(&format!("{API}/tag/game_version"))?,
-    )?;
+    let mut tags: Vec<Tag> = api(&Url::parse(&format!("{API}/tag/game_version"))?)?;
     ensure!(!tags.is_empty(), "Modrinth 游戏版本目录为空");
     tags.sort_by(|a, b| b.date.cmp(&a.date));
     let mut seen = HashSet::new();
@@ -573,11 +567,7 @@ pub fn game_versions() -> Result<GameVersions> {
 
 pub fn mod_icon_url(project_id: &str) -> Option<String> {
     let id = checked_id(project_id).ok()?;
-    let details: DependencyProject = api(
-        &files::agent(),
-        &Url::parse(&format!("{API}/project/{id}")).ok()?,
-    )
-    .ok()?;
+    let details: DependencyProject = api(&Url::parse(&format!("{API}/project/{id}")).ok()?).ok()?;
     if details.id != id || details.project_type != "mod" {
         return None;
     }
@@ -586,7 +576,7 @@ pub fn mod_icon_url(project_id: &str) -> Option<String> {
 
 fn fetch_icon(url: &str) -> Result<Vec<u8>> {
     ensure!(files::modrinth_cdn(url), "Modrinth 图标地址无效");
-    files::fetch_bytes(&files::agent(), url, 8 * 1024 * 1024)
+    files::fetch_bytes(url, 8 * 1024 * 1024)
 }
 
 pub fn icon_png(url: &str) -> Result<Vec<u8>> {
@@ -617,16 +607,6 @@ pub fn versions(
     game: Option<&str>,
     loader: Option<Loader>,
 ) -> Result<Vec<Arc<Version>>> {
-    project_versions(&files::agent(), kind, project, game, loader)
-}
-
-fn project_versions(
-    agent: &ureq::Agent,
-    kind: ProjectType,
-    project: &str,
-    game: Option<&str>,
-    loader: Option<Loader>,
-) -> Result<Vec<Arc<Version>>> {
     let project = checked_id(project)?;
     let loader = match kind {
         ProjectType::Content(ContentKind::DataPack) => Some("datapack"),
@@ -643,7 +623,7 @@ fn project_versions(
             query.append_pair("loaders", &serde_json::to_string(&[loader])?);
         }
     }
-    let mut versions: Vec<Version> = api(agent, &url)?;
+    let mut versions: Vec<Version> = api(&url)?;
     versions.retain(|version| {
         version.project_id == project
             && version.matches(game, loader)
@@ -719,7 +699,6 @@ pub struct StagedMods {
 struct InstallPlan<'a> {
     request: &'a InstallRequest,
     installed: HashMap<&'a str, &'a InstalledMod>,
-    agent: &'a ureq::Agent,
     control: &'a Control,
     resolved: HashMap<String, String>,
     files: Vec<FileSpec>,
@@ -812,7 +791,7 @@ impl InstallPlan<'_> {
         }
         let version = if let Some(id) = dependency.version_id.as_deref() {
             let id = checked_id(id)?;
-            let version: Version = api(self.agent, &Url::parse(&format!("{API}/version/{id}"))?)?;
+            let version: Version = api(&Url::parse(&format!("{API}/version/{id}"))?)?;
             ensure!(
                 version.id == id
                     && dependency
@@ -823,8 +802,7 @@ impl InstallPlan<'_> {
             );
             Arc::new(version)
         } else if let Some(project) = dependency.project_id.as_deref() {
-            project_versions(
-                self.agent,
+            versions(
                 ProjectType::Mod,
                 project,
                 Some(&self.request.game),
@@ -840,10 +818,7 @@ impl InstallPlan<'_> {
             );
         };
         let project = checked_id(&version.project_id)?;
-        let details: DependencyProject = api(
-            self.agent,
-            &Url::parse(&format!("{API}/project/{project}"))?,
-        )?;
+        let details: DependencyProject = api(&Url::parse(&format!("{API}/project/{project}"))?)?;
         ensure!(
             details.id == project
                 && details.project_type == "mod"
@@ -887,7 +862,6 @@ impl InstallPlan<'_> {
 
 pub(super) fn stage_install(request: InstallRequest, control: &Control) -> Result<StagedMods> {
     control.stage(Stage::Metadata, None);
-    let agent = files::agent();
     let mut plan = InstallPlan {
         request: &request,
         installed: request
@@ -896,7 +870,6 @@ pub(super) fn stage_install(request: InstallRequest, control: &Control) -> Resul
             .rev()
             .map(|item| (item.record.project_id.as_str(), item))
             .collect(),
-        agent: &agent,
         control,
         resolved: HashMap::new(),
         files: Vec::new(),
@@ -914,20 +887,13 @@ pub(super) fn stage_install(request: InstallRequest, control: &Control) -> Resul
             control,
         )?;
     }
-    stage_mod_files(
-        &request.directory,
-        &plan.files,
-        plan.records,
-        &agent,
-        control,
-    )
+    stage_mod_files(&request.directory, &plan.files, plan.records, control)
 }
 
 pub(super) fn stage_mod_files(
     instance: &Path,
     files: &[FileSpec],
     records: Vec<ModRecord>,
-    agent: &ureq::Agent,
     control: &Control,
 ) -> Result<StagedMods> {
     ensure!(!files.is_empty(), "所选模组已安装");
@@ -945,7 +911,7 @@ pub(super) fn stage_mod_files(
         .context("创建模组下载临时目录")?;
     control.totals(files.len(), files.iter().filter_map(|file| file.size).sum());
     control.stage(Stage::ModFiles, None);
-    fetch_batch(agent, directory.path(), control, files)?;
+    fetch_batch(directory.path(), control, files)?;
     control.stage(Stage::Save, None);
     control.checkpoint()?;
     Ok(StagedMods { directory, records })

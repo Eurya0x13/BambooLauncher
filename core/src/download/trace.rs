@@ -11,8 +11,6 @@ use std::{
 use reqwest::Response;
 use serde_json::{Value, json};
 
-use crate::minecraft::Stage;
-
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 static OUTPUT: LazyLock<Option<Mutex<File>>> = LazyLock::new(|| {
     let path = std::env::var_os("BAMBOO_DOWNLOAD_TRACE")?;
@@ -26,7 +24,7 @@ static OUTPUT: LazyLock<Option<Mutex<File>>> = LazyLock::new(|| {
 });
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-pub(in crate::minecraft) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     OUTPUT.is_some()
 }
 
@@ -43,16 +41,11 @@ fn emit(kind: &str, file: Option<u64>, data: Value) {
     }
 }
 
-pub(in crate::minecraft) fn now() -> Option<Instant> {
+pub(crate) fn now() -> Option<Instant> {
     enabled().then(Instant::now)
 }
 
-pub(in crate::minecraft) fn phase(
-    kind: &str,
-    file: Option<u64>,
-    start: Option<Instant>,
-    bytes: Option<u64>,
-) {
+pub(crate) fn phase(kind: &str, file: Option<u64>, start: Option<Instant>, bytes: Option<u64>) {
     if let Some(start) = start {
         emit(
             kind,
@@ -62,7 +55,7 @@ pub(in crate::minecraft) fn phase(
     }
 }
 
-pub(in crate::minecraft) fn begin(stage: Stage, size: Option<u64>) -> Option<u64> {
+pub(crate) fn begin(stage: impl serde::Serialize, size: Option<u64>) -> Option<u64> {
     if !enabled() {
         return None;
     }
@@ -75,7 +68,7 @@ pub(in crate::minecraft) fn begin(stage: Stage, size: Option<u64>) -> Option<u64
     Some(id)
 }
 
-pub(in crate::minecraft) fn end(file: Option<u64>, bytes: Option<u64>) {
+pub(crate) fn end(file: Option<u64>, bytes: Option<u64>) {
     if let Some(id) = file {
         emit(
             "file.end",
@@ -85,7 +78,7 @@ pub(in crate::minecraft) fn end(file: Option<u64>, bytes: Option<u64>) {
     }
 }
 
-pub(in crate::minecraft) fn scan(start: Option<Instant>, hits: usize, bytes: u64, misses: usize) {
+pub(crate) fn scan(start: Option<Instant>, hits: usize, bytes: u64, misses: usize) {
     if let Some(start) = start {
         emit(
             "cache.scan",

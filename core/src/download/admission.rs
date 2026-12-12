@@ -9,7 +9,7 @@ use anyhow::Result;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::Control;
-use crate::minecraft::{Stage, WORKERS};
+use super::WORKERS;
 
 const MIB: u64 = 1024 * 1024;
 pub(super) const LARGE_FILE: u64 = 64 * MIB;
@@ -17,7 +17,7 @@ const BYTE_BUDGET: u64 = 160 * MIB;
 const LARGE_SLOTS: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Priority {
+pub(crate) enum Priority {
     Metadata,
     Launch,
     Content,
@@ -31,16 +31,7 @@ struct Request {
 }
 
 impl Request {
-    fn new(stage: Stage, size: Option<u64>) -> Self {
-        let priority = match stage {
-            Stage::Metadata | Stage::PackArchive => Priority::Metadata,
-            Stage::JavaCheck
-            | Stage::JavaFiles
-            | Stage::Client
-            | Stage::Libraries
-            | Stage::Loader => Priority::Launch,
-            _ => Priority::Content,
-        };
+    fn new(priority: Priority, size: Option<u64>) -> Self {
         Self {
             priority,
             // Budget outstanding work, not allocated memory. Unknown sizes use an
@@ -77,7 +68,7 @@ impl State {
 }
 
 #[derive(Default)]
-pub(in crate::minecraft) struct Admission {
+pub(crate) struct Admission {
     state: Mutex<State>,
     changed: watch::Sender<()>,
 }
@@ -158,22 +149,19 @@ impl Drop for Permit<'_> {
     }
 }
 
-pub(in crate::minecraft) struct FileAdmission<'a> {
+pub(crate) struct FileAdmission<'a> {
     request: Request,
     active: Option<Permit<'a>>,
     candidate: Option<&'a Candidate>,
 }
 
-pub(in crate::minecraft) struct Candidate {
+pub(crate) struct Candidate {
     window: Arc<Semaphore>,
     permit: RefCell<Option<OwnedSemaphorePermit>>,
 }
 
 impl Candidate {
-    pub(in crate::minecraft) async fn take(
-        window: Arc<Semaphore>,
-        control: &Control,
-    ) -> Result<Self> {
+    pub(crate) async fn take(window: Arc<Semaphore>, control: &Control) -> Result<Self> {
         let candidate = Self {
             window,
             permit: RefCell::new(None),
@@ -182,11 +170,11 @@ impl Candidate {
         Ok(candidate)
     }
 
-    pub(in crate::minecraft) fn park(&self) {
+    pub(crate) fn park(&self) {
         self.permit.borrow_mut().take();
     }
 
-    pub(in crate::minecraft) async fn enter(&self, control: &Control) -> Result<()> {
+    pub(crate) async fn enter(&self, control: &Control) -> Result<()> {
         if self.permit.borrow().is_some() {
             return Ok(());
         }
@@ -208,13 +196,13 @@ impl Candidate {
 }
 
 impl<'a> FileAdmission<'a> {
-    pub(in crate::minecraft) async fn acquire(
+    pub(crate) async fn acquire(
         control: &'a Control,
-        stage: Stage,
+        priority: Priority,
         size: Option<u64>,
         candidate: Option<&'a Candidate>,
     ) -> Result<Self> {
-        let request = Request::new(stage, size);
+        let request = Request::new(priority, size);
         let active = control
             .until_interrupted(control.admission.acquire(request))
             .await?;
@@ -244,5 +232,5 @@ impl<'a> FileAdmission<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/download_admission.rs"]
+#[path = "../../../test/core/download/download_admission.rs"]
 mod tests;

@@ -18,7 +18,6 @@ pub(crate) struct Request {
 #[derive(Clone)]
 pub(crate) struct Downloader {
     root: PathBuf,
-    agent: ureq::Agent,
     #[cfg(test)]
     loopback_fixture: bool,
 }
@@ -27,7 +26,6 @@ impl Downloader {
     pub(crate) fn new(root: PathBuf) -> Self {
         Self {
             root,
-            agent: files::agent(),
             #[cfg(test)]
             loopback_fixture: false,
         }
@@ -37,7 +35,6 @@ impl Downloader {
     pub(crate) fn fixture(root: PathBuf) -> Self {
         Self {
             root,
-            agent: files::preview_agent(),
             loopback_fixture: true,
         }
     }
@@ -64,7 +61,6 @@ impl Downloader {
         );
 
         let root = self.root.clone();
-        let agent = self.agent.clone();
         let label = request.filename.clone();
         let file = files::FileSpec::verified_url(request.filename, url, request.sha1, request.size);
         Job::spawn(DownloadOptions::default(), "lua-download", move |control| {
@@ -74,7 +70,7 @@ impl Downloader {
             let directory = tempfile::Builder::new()
                 .prefix("download-")
                 .tempdir_in(root)?;
-            file.fetch(&agent, directory.path(), control, Some(0))?;
+            file.fetch(directory.path(), control, Some(0))?;
             Ok(directory.keep().join(file.path))
         })
     }

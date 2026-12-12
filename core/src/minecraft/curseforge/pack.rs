@@ -272,7 +272,7 @@ pub(in crate::minecraft) fn stage_pack(
     let directory = staging_dir(root)?;
     let spec = request.client.file_spec(release, "pack.zip".into())?;
     control.totals(1, spec.size.unwrap_or_default());
-    spec.fetch(&request.client.agent, directory.path(), control, Some(0))?;
+    spec.fetch(directory.path(), control, Some(0))?;
 
     control.stage(Stage::Metadata, Some("manifest.json".into()));
     let mut archive = ZipArchive::new(File::open(directory.path().join("pack.zip"))?)
@@ -341,8 +341,6 @@ fn stage_archive(
         |client| manifest.client_files(client, control),
     )?;
     let overrides = Overrides::read(&mut archive, &manifest.overrides, None)?;
-    let default_agent = files::agent();
-    let agent = client.map_or(&default_agent, |client| &client.agent);
     let (game, runtime, game_dir) = stage_game(
         root,
         directory.path(),
@@ -351,7 +349,6 @@ fn stage_archive(
         &files,
         #[cfg(not(target_os = "android"))]
         &target.java,
-        agent,
         control,
     )?;
     let mut installed_hashes = files

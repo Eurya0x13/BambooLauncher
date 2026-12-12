@@ -75,7 +75,6 @@ pub(in crate::minecraft) struct Script {
 }
 
 pub(super) fn prepare(
-    agent: &ureq::Agent,
     root: &Path,
     game: &str,
     installer: PathBuf,
@@ -206,7 +205,7 @@ pub(super) fn prepare(
         }
     }
     let pending: Vec<_> = legacy.into_values().collect();
-    for spec in resolve_libraries(&pending, agent, repository, control)? {
+    for spec in resolve_libraries(&pending, repository, control)? {
         downloads.insert(spec.path.clone(), spec);
     }
     generated.retain(|path, _| !inputs.contains(path));

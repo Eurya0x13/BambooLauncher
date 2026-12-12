@@ -31,12 +31,7 @@ fn modrinth_reuses_a_disabled_mod_by_content_with_an_independent_copy() -> Resul
     );
 
     let staged = tempfile::tempdir_in(&target)?;
-    file.fetch(
-        &super::super::files::agent(),
-        staged.path(),
-        &control,
-        Some(0),
-    )?;
+    file.fetch(staged.path(), &control, Some(0))?;
     assert_eq!(control.snapshot().files, 1);
     assert_eq!(control.snapshot().bytes, contents.len() as u64);
     let installed = staged.path().join("canonical.jar");

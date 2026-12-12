@@ -168,7 +168,6 @@ pub(in crate::minecraft) fn stage_content(
         record,
         request.cached_file.as_deref(),
         &spec,
-        &files::agent(),
         control,
     )
 }
@@ -178,7 +177,6 @@ pub(in crate::minecraft) fn stage_content_file(
     record: ContentRecord,
     cached_file: Option<&Path>,
     spec: &FileSpec,
-    agent: &ureq::Agent,
     control: &Control,
 ) -> Result<StagedContent> {
     let directory = tempfile::Builder::new()
@@ -195,7 +193,7 @@ pub(in crate::minecraft) fn stage_content_file(
     }) {
         let _ = fs::copy(cached, &path);
     }
-    spec.fetch(agent, directory.path(), control, Some(0))?;
+    spec.fetch(directory.path(), control, Some(0))?;
     let mut archive =
         ZipArchive::new(File::open(&path)?).context(tr!("下载的内容不是有效的 ZIP 存档"))?;
     if record.kind == ContentKind::DataPack {

@@ -146,7 +146,6 @@ pub(super) fn stage_game(
     loader: Option<&LoaderSelection>,
     client_files: &[FileSpec],
     #[cfg(not(target_os = "android"))] java: &super::settings::JavaChoice,
-    _agent: &ureq::Agent,
     control: &Control,
 ) -> Result<(Version, InstalledVersion, PathBuf)> {
     control.pack_runtime(game, loader);

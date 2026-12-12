@@ -32,8 +32,8 @@ pub(super) struct Release {
     file: String,
 }
 
-pub(super) fn releases(agent: &ureq::Agent, game: &str) -> Result<Vec<Release>> {
-    let bytes = files::fetch_metadata(agent, &format!("{SITE}/downloads"))?;
+pub(super) fn releases(control: &Control, game: &str) -> Result<Vec<Release>> {
+    let bytes = files::fetch_metadata(control, &format!("{SITE}/downloads"))?;
     catalog(std::str::from_utf8(&bytes)?, game)
 }
 
@@ -79,23 +79,17 @@ pub(in crate::minecraft) struct OptiFine {
     library: PathBuf,
 }
 
-pub(super) fn prepare(
-    agent: &ureq::Agent,
-    root: &Path,
-    game: &str,
-    build: &str,
-    control: &Control,
-) -> Result<Plan> {
-    let release = releases(agent, game)?
+pub(super) fn prepare(root: &Path, game: &str, build: &str, control: &Control) -> Result<Plan> {
+    let release = releases(control, game)?
         .into_iter()
         .find(|release| release.build == build)
         .context(tr!("所选加载器版本与 Minecraft 版本不兼容"))?;
     control.stage(Stage::Metadata, Some(release.file.clone()));
-    let bytes = files::fetch_metadata(agent, &format!("{SITE}/adloadx?f={}", release.file))?;
+    let bytes = files::fetch_metadata(control, &format!("{SITE}/adloadx?f={}", release.file))?;
     let token = download_token(std::str::from_utf8(&bytes)?, &release.file)?;
     control.checkpoint()?;
     let installer = files::fetch_metadata(
-        agent,
+        control,
         &format!("{SITE}/downloadx?f={}&x={token}", release.file),
     )?;
     let mut jar = ZipArchive::new(Cursor::new(&installer))?;
@@ -138,7 +132,6 @@ pub(super) fn prepare(
     } else {
         let wrapper = json!({"name": "net.minecraft:launchwrapper:1.12"});
         files.push(legacy_library(
-            agent,
             &serde_json::from_value(wrapper.clone())?,
             MOJANG_MAVEN,
             control,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::minecraft::transfer::{Endpoint, Paused, Policy, run};
+use crate::download::{Endpoint, Paused, Policy, run};
 use std::{
     cell::Cell,
     io::{BufRead, BufReader, Write},
@@ -7,7 +7,7 @@ use std::{
     thread,
 };
 
-fn note(url: &Url, status: StatusCode, delay: &'static str) -> anyhow::Error {
+pub(crate) fn note(url: &Url, status: StatusCode, delay: &'static str) -> anyhow::Error {
     let mut headers = header::HeaderMap::new();
     headers.insert(header::RETRY_AFTER, header::HeaderValue::from_static(delay));
     observe(url, status, &headers).unwrap_err()
@@ -110,12 +110,12 @@ fn cooldown_wait_yields_to_pause_and_cancel() {
     }
 }
 
-struct Request {
-    at: Instant,
+pub(crate) struct Request {
+    pub(crate) at: Instant,
     range: Option<String>,
 }
 
-fn serve(
+pub(crate) fn serve(
     responses: Vec<impl AsRef<str> + Send + 'static>,
 ) -> (String, thread::JoinHandle<Vec<Request>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -158,7 +158,7 @@ fn serve(
     (url, handle)
 }
 
-const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc";
+pub(crate) const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc";
 const BUSY: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const MISSING: &str = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
@@ -307,7 +307,7 @@ fn a_redirect_throttles_only_its_actual_target_origin() {
 #[test]
 #[cfg(not(target_os = "android"))]
 fn java_archive_retries_with_the_same_verified_prefix() {
-    use crate::minecraft::transfer::{Expected, Object};
+    use crate::download::{Expected, Object};
     use sha2::{Digest, Sha256};
     let cache = tempfile::tempdir().unwrap();
     let path = cache.path().join("java.part");
@@ -347,62 +347,6 @@ fn java_archive_retries_with_the_same_verified_prefix() {
 }
 
 #[test]
-fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()> {
-    use crate::minecraft::{TRACKED_DOWNLOADS, fetch_batch, files::FileSpec};
-    use sha1::{Digest as _, Sha1};
-
-    const HEALTHY: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz";
-    let (cold, cold_server) = serve(vec![OK]);
-    let (healthy, healthy_server) = serve(vec![HEALTHY]);
-    let cold = Url::parse(&cold)?;
-    let healthy = Url::parse(&healthy)?;
-    note(&cold, StatusCode::TOO_MANY_REQUESTS, "1");
-
-    let root = tempfile::tempdir()?;
-    const COOLING: usize = TRACKED_DOWNLOADS + 8;
-    let mut files = (0..COOLING)
-        .map(|i| {
-            FileSpec::verified_url(
-                format!("duplicate-{i}"),
-                cold.clone(),
-                hex::encode(Sha1::digest(b"abc")),
-                3,
-            )
-        })
-        .collect::<Vec<_>>();
-    files.push(FileSpec::verified_url(
-        "healthy".into(),
-        healthy,
-        hex::encode(Sha1::digest(b"xyz")),
-        3,
-    ));
-    let control = Control::default();
-    fetch_batch(
-        &ureq::Agent::new_with_defaults(),
-        root.path(),
-        &control,
-        &files,
-    )?;
-    let snapshot = control.snapshot();
-    assert_eq!(snapshot.files, COOLING + 1);
-    assert_eq!(snapshot.bytes, 3 * (COOLING as u64 + 1));
-    for i in 0..COOLING {
-        assert_eq!(
-            std::fs::read(root.path().join(format!("duplicate-{i}")))?,
-            b"abc"
-        );
-    }
-    assert_eq!(std::fs::read(root.path().join("healthy"))?, b"xyz");
-
-    // Only the owner of the content lock sends a request. The copies consume
-    // its validated file after the deadline.
-    let cold = cold_server.join().unwrap();
-    let healthy = healthy_server.join().unwrap();
-    assert!(healthy[0].at < cold[0].at);
-    Ok(())
-}
-
-#[test]
 fn successful_mirror_never_waits_for_the_official_endpoint() {
     run(async {
         let control = Control::default();
@@ -415,4 +359,42 @@ fn successful_mirror_never_waits_for_the_official_endpoint() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn catalog_bridge_follows_checked_redirects_and_bounds_the_stream() -> anyhow::Result<()> {
+    use crate::download::{catalog_request, metadata};
+    let (target, origin) = serve(vec![OK]);
+    let (url, redirect) = serve(vec![format!(
+        "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )]);
+    let bytes = run(catalog_request(move || {
+        run(metadata(
+            &url,
+            Policy::Loopback,
+            3,
+            true,
+            &Control::default(),
+        ))
+    }))?;
+    assert_eq!(bytes, b"abc");
+    assert_eq!(redirect.join().unwrap().len(), 1);
+    assert_eq!(origin.join().unwrap().len(), 1);
+    for response in [
+        OK,
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+    ] {
+        let (url, server) = serve(vec![response]);
+        let error = run(metadata(
+            &url,
+            Policy::Loopback,
+            2,
+            false,
+            &Control::default(),
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("超过大小限制"), "{error:#}");
+        server.join().unwrap();
+    }
+    Ok(())
 }

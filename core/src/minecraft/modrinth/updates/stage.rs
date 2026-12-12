@@ -8,10 +8,7 @@ use tempfile::TempDir;
 
 use super::super::{Dependency, InstalledMod, ModRecord, Version};
 use super::{ModFingerprint, ModVersionCheck, fingerprint, installed_file, newer};
-use crate::minecraft::{
-    Control, Loader, Stage, fetch_batch,
-    files::{self, FileSpec},
-};
+use crate::minecraft::{Control, Loader, Stage, download::batch as fetch_batch, files::FileSpec};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct ModUpdateInput {
@@ -206,7 +203,7 @@ pub(in crate::minecraft) fn stage_mod_updates(
         .context(tr!("创建模组更新目录"))?;
     control.totals(files.len(), files.iter().filter_map(|file| file.size).sum());
     control.stage(Stage::ModFiles, None);
-    fetch_batch(&files::agent(), directory.path(), control, &files)?;
+    fetch_batch(directory.path(), control, &files)?;
 
     let mods = request.directory.join("game/mods");
     let mut updates = Vec::new();

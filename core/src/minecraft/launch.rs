@@ -292,10 +292,8 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
     )?;
 
     let cache = request.root.join("minecraft");
-    let agent = files::agent();
     let mut checker = ArtifactChecker {
         cache: &cache,
-        agent: &agent,
         control,
         report,
         integrity: request.check_integrity,
@@ -397,7 +395,6 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                         request.loader.label()
                     )));
                     let mut plan = loaders::prepare(
-                        &agent,
                         &cache,
                         game_id,
                         &super::LoaderSelection {
@@ -1075,7 +1072,6 @@ fn path_text(path: &Path) -> Result<String> {
 
 struct ArtifactChecker<'a> {
     cache: &'a Path,
-    agent: &'a ureq::Agent,
     control: &'a Control,
     report: &'a dyn Fn(Event),
     integrity: bool,
@@ -1230,7 +1226,7 @@ impl ArtifactChecker<'_> {
             total: spec.size,
         });
         let last_update = Cell::new(Instant::now());
-        spec.repair(self.agent, self.cache, self.control, &|event| match event {
+        spec.repair(self.cache, self.control, &|event| match event {
             files::TransferEvent::Bytes(bytes) => {
                 if bytes == 0 || last_update.get().elapsed() >= Duration::from_millis(100) {
                     last_update.set(Instant::now());
@@ -1352,7 +1348,6 @@ impl ArtifactChecker<'_> {
                 path.display()
             );
             self.repair(&loaders::legacy_library(
-                self.agent,
                 library,
                 loaders::MOJANG_MAVEN,
                 self.control,

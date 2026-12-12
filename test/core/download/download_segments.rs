@@ -1,5 +1,5 @@
 use super::*;
-use crate::minecraft::transfer::{Expected, Policy, run};
+use crate::download::{Expected, Policy, run};
 use sha1::{Digest as _, Sha1};
 use std::{
     fs,
@@ -336,37 +336,6 @@ fn independent_install_can_request_the_same_host_when_first_install_is_full() ->
 }
 
 #[test]
-fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
-    for (url, policy, probe) in [
-        (
-            "https://piston-data.mojang.com/v1/objects/digest/client.jar",
-            Policy::Official,
-            false,
-        ),
-        (
-            "https://bmclapi2.bangbang93.com/v1/objects/digest/client.jar",
-            Policy::Mirror,
-            true,
-        ),
-        (
-            "https://libraries.minecraft.net/example.jar",
-            Policy::Official,
-            true,
-        ),
-    ] {
-        assert_eq!(
-            Endpoint {
-                url,
-                policy,
-                sample: Default::default()
-            }
-            .probe_ranges(),
-            probe
-        );
-    }
-}
-
-#[test]
 fn incomplete_range_request_is_not_counted_as_a_full_get() -> Result<()> {
     let fixture = Fixture::new(Behavior::Ignore);
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -440,7 +409,7 @@ fn process_exit_reuses_only_ranges_that_reached_disk() -> Result<()> {
     let digest = hex::encode(Sha1::digest(fixture.data.as_slice()));
     let mut child = Command::new(std::env::current_exe()?)
         .args([
-            "minecraft::transfer::segments::tests::archive_crash_worker",
+            "download::segments::tests::archive_crash_worker",
             "--exact",
             "--ignored",
         ])

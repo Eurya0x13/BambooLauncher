@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context as _, Result, ensure};
-use ureq::{Body, http::Response};
+use crate::download as transfer;
+use anyhow::{Context as _, Result};
 use url::{Host, Url};
 
 use super::{Control, files, settings::GameDownloadSource};
@@ -126,43 +126,14 @@ impl RouteTimings {
 }
 
 pub(super) struct Mirror {
-    agent: ureq::Agent,
     auto: bool,
 }
 
 impl Mirror {
     pub(super) fn new(source: GameDownloadSource) -> Self {
         Self {
-            agent: files::mirror_agent(),
             auto: source == GameDownloadSource::Auto,
         }
-    }
-
-    fn response(&self, url: &Url, control: &Control) -> Result<Response<Body>> {
-        let mut url = url.clone();
-        for _ in 0..=3 {
-            control.checkpoint()?;
-            let response = self
-                .agent
-                .get(url.as_str())
-                .header("accept-encoding", "identity")
-                .call()?;
-            if response.status().is_success() {
-                return Ok(response);
-            }
-            ensure!(
-                response.status().is_redirection(),
-                "HTTP {}",
-                response.status()
-            );
-            let location = response
-                .headers()
-                .get("location")
-                .context("缺少镜像重定向地址")?;
-            url = url.join(location.to_str()?)?;
-            ensure!(secure_node(&url), "镜像返回了无效的 HTTPS 节点地址");
-        }
-        anyhow::bail!("镜像重定向次数过多")
     }
 }
 
@@ -189,43 +160,54 @@ impl Catalog<'_> {
         self,
         control: &Control,
         decode: impl Fn(&[u8]) -> Result<T>,
-        official: impl Fn() -> Result<T>,
+        official: impl AsyncFn() -> Result<T>,
     ) -> Result<T> {
-        request(
+        transfer::run(request(
             control,
             Some(self.target()),
-            |response| decode(&files::limited_bytes(response, files::METADATA_LIMIT)?),
+            files::METADATA_LIMIT,
+            |bytes| decode(&bytes),
             official,
-        )
+        ))
     }
 }
 
-pub(super) fn download<T>(
+pub(super) async fn download<T>(
     raw_url: &str,
     control: &Control,
-    consume: impl Fn(Response<Body>) -> Result<T>,
-    official: impl Fn() -> Result<T>,
+    limit: u64,
+    consume: impl Fn(Vec<u8>) -> Result<T>,
+    official: impl AsyncFn() -> Result<T>,
 ) -> Result<T> {
-    request(control, mirror_url(raw_url), consume, official)
+    request(control, mirror_url(raw_url), limit, consume, official).await
 }
 
-fn request<T>(
+async fn request<T>(
     control: &Control,
     target: Option<(Url, Route)>,
-    consume: impl Fn(Response<Body>) -> Result<T>,
-    official: impl Fn() -> Result<T>,
+    limit: u64,
+    consume: impl Fn(Vec<u8>) -> Result<T>,
+    official: impl AsyncFn() -> Result<T>,
 ) -> Result<T> {
-    control.checkpoint()?;
+    control.ready().await?;
     let (Some(mirror), Some((url, route))) = (&control.mirror, target) else {
-        return official();
+        return official().await;
     };
     let choice = Choice::preferred(mirror, (route, false));
-    let fetch = |source| {
-        control.checkpoint()?;
+    let fetch = async |source| {
+        control.ready().await?;
         let start = Instant::now();
         let outcome = match source {
-            Source::Bmclapi => mirror.response(&url, control).and_then(&consume),
-            Source::Official => official(),
+            Source::Bmclapi => transfer::metadata(
+                url.as_str(),
+                transfer::Policy::Source(&files::Repository::Mirror),
+                limit,
+                true,
+                control,
+            )
+            .await
+            .and_then(&consume),
+            Source::Official => official().await,
         };
         if choice.auto && control.check_cancelled().is_ok() {
             TIMINGS
@@ -241,9 +223,10 @@ fn request<T>(
         }
         outcome
     };
-    fallback(fetch(choice.source), choice.source, || {
+    fallback(fetch(choice.source).await, choice.source, || {
         fetch(choice.source.other())
     })
+    .await
 }
 
 #[derive(Clone, Copy)]
@@ -303,10 +286,20 @@ pub(super) fn choices(
 )> {
     use super::transfer::Policy;
     let Some(mirror) = &control.mirror else {
-        return vec![(raw_url.to_owned(), Policy::Official, 3, None)];
+        return vec![(
+            raw_url.to_owned(),
+            Policy::Source(&files::Repository::Official),
+            3,
+            None,
+        )];
     };
     let Some((url, route)) = mirror_url(raw_url) else {
-        return vec![(raw_url.to_owned(), Policy::Official, 3, None)];
+        return vec![(
+            raw_url.to_owned(),
+            Policy::Source(&files::Repository::Official),
+            3,
+            None,
+        )];
     };
     let large = size.filter(|&bytes| bytes >= LARGE_FILE_BYTES);
     let key = (route, large.is_some());
@@ -318,10 +311,14 @@ pub(super) fn choices(
             let (url, policy, attempts) = match source {
                 Source::Official => (
                     raw_url.to_owned(),
-                    Policy::Official,
+                    Policy::Source(&files::Repository::Official),
                     if i == 0 { 1 } else { 3 },
                 ),
-                Source::Bmclapi => (url.to_string(), Policy::Mirror, 1),
+                Source::Bmclapi => (
+                    url.to_string(),
+                    Policy::Source(&files::Repository::Mirror),
+                    1,
+                ),
             };
             (
                 url,
@@ -337,10 +334,16 @@ pub(super) fn choices(
         .collect()
 }
 
-fn fallback<T>(first: Result<T>, source: Source, second: impl FnOnce() -> Result<T>) -> Result<T> {
+async fn fallback<T>(
+    first: Result<T>,
+    source: Source,
+    second: impl AsyncFnOnce() -> Result<T>,
+) -> Result<T> {
     match first {
         Ok(value) => Ok(value),
-        Err(error) => second().with_context(|| format!("{} - {error:#}", source.failure())),
+        Err(error) => second()
+            .await
+            .with_context(|| format!("{} - {error:#}", source.failure())),
     }
 }
 

@@ -255,3 +255,173 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
     assert!(control.progress.lock().unwrap().pending.is_empty());
     Ok(())
 }
+
+// Exercise the real cache, scheduler, HTTP client, integrity checks and publication.
+// Keep both origins local. Only the first one withholds its first response.
+#[test]
+#[ignore = "loopback performance comparison, run alone with --nocapture"]
+fn download_pipeline_benchmark() -> Result<()> {
+    use std::time::Instant;
+    for slow in [false, true] {
+        let root = tempfile::tempdir()?;
+        let primary = TcpListener::bind("127.0.0.1:0")?;
+        let secondary = TcpListener::bind("127.0.0.1:0")?;
+        let mut files = Vec::new();
+        let count = if slow { 48 } else { 256 };
+        for i in 0..=count {
+            let addr = if i == count {
+                secondary.local_addr()?
+            } else {
+                primary.local_addr()?
+            };
+            files.push(FileSpec::verified_url(
+                format!("{i}"),
+                Url::parse(&format!("http://{addr}/{i}"))?,
+                hex::encode(Sha1::digest(i.to_string())),
+                i.to_string().len() as u64,
+            ));
+        }
+        let serve = |listener: TcpListener, n, delay| {
+            std::thread::spawn(move || -> Result<Instant> {
+                let mut first = None;
+                for _ in 0..n {
+                    let (stream, _) = listener.accept()?;
+                    let mut lines = BufReader::new(stream);
+                    let mut request = String::new();
+                    lines.read_line(&mut request)?;
+                    let body = request
+                        .split_ascii_whitespace()
+                        .nth(1)
+                        .unwrap()
+                        .trim_start_matches('/');
+                    for line in (&mut lines).lines() {
+                        if line?.is_empty() {
+                            break;
+                        }
+                    }
+                    if first.is_none() {
+                        first = Some(Instant::now());
+                        if delay {
+                            std::thread::sleep(Duration::from_millis(150));
+                        }
+                    }
+                    write!(
+                        lines.into_inner(),
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )?;
+                }
+                Ok(first.unwrap())
+            })
+        };
+        let a = serve(primary, count, slow);
+        let b = serve(secondary, 1, false);
+        let start = Instant::now();
+        batch(root.path(), &Control::default(), &files)?;
+        let elapsed = start.elapsed();
+        let first = a.join().unwrap()?;
+        let other = b.join().unwrap()?;
+        let warm_start = Instant::now();
+        batch(root.path(), &Control::default(), &files)?;
+        let warm = warm_start.elapsed();
+        for (i, spec) in files.iter().enumerate() {
+            assert_eq!(
+                std::fs::read(root.path().join(&spec.path))?,
+                i.to_string().as_bytes()
+            );
+        }
+        eprintln!(
+            "pipeline slow={slow} total_us={} other_us={} warm_us={}",
+            elapsed.as_micros(),
+            other.saturating_duration_since(first).as_micros(),
+            warm.as_micros()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()> {
+    use crate::download::{OK, note, serve};
+    use reqwest::StatusCode;
+    use sha1::{Digest as _, Sha1};
+
+    const HEALTHY: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxyz";
+    let (cold, cold_server) = serve(vec![OK]);
+    let (healthy, healthy_server) = serve(vec![HEALTHY]);
+    let cold = Url::parse(&cold)?;
+    let healthy = Url::parse(&healthy)?;
+    note(&cold, StatusCode::TOO_MANY_REQUESTS, "1");
+
+    let root = tempfile::tempdir()?;
+    const COOLING: usize = transfer::WINDOW + 8;
+    let mut files = (0..COOLING)
+        .map(|i| {
+            FileSpec::verified_url(
+                format!("duplicate-{i}"),
+                cold.clone(),
+                hex::encode(Sha1::digest(b"abc")),
+                3,
+            )
+        })
+        .collect::<Vec<_>>();
+    files.push(FileSpec::verified_url(
+        "healthy".into(),
+        healthy,
+        hex::encode(Sha1::digest(b"xyz")),
+        3,
+    ));
+    let control = Control::default();
+    batch(root.path(), &control, &files)?;
+    let snapshot = control.snapshot();
+    assert_eq!(snapshot.files, COOLING + 1);
+    assert_eq!(snapshot.bytes, 3 * (COOLING as u64 + 1));
+    for i in 0..COOLING {
+        assert_eq!(
+            std::fs::read(root.path().join(format!("duplicate-{i}")))?,
+            b"abc"
+        );
+    }
+    assert_eq!(std::fs::read(root.path().join("healthy"))?, b"xyz");
+
+    // Only the owner of the content lock sends a request. The copies consume
+    // its validated file after the deadline.
+    let cold = cold_server.join().unwrap();
+    let healthy = healthy_server.join().unwrap();
+    assert!(healthy[0].at < cold[0].at);
+    Ok(())
+}
+
+#[test]
+fn paused_installations_leave_capacity_for_new_jobs_and_cancel_without_running() -> Result<()> {
+    use crate::minecraft::{DownloadOptions, Job};
+    let queued = (0..24)
+        .map(|_| {
+            Job::spawn(
+                DownloadOptions {
+                    paused: true,
+                    ..Default::default()
+                },
+                "paused",
+                |_| Ok(1),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let active = Job::spawn(DownloadOptions::default(), "active", |_| {
+        transfer::run(async {
+            tokio::task::yield_now().await;
+            Ok(2)
+        })
+    })?;
+    assert_eq!(active.result.recv_timeout(Duration::from_secs(3))??, 2);
+    for (i, job) in queued.into_iter().enumerate() {
+        if i == 0 {
+            job.set_paused(false);
+            assert_eq!(job.result.recv_timeout(Duration::from_secs(3))??, 1);
+        } else {
+            job.cancel();
+            assert!(job.result.recv_timeout(Duration::from_secs(3))?.is_err());
+        }
+    }
+    Ok(())
+}

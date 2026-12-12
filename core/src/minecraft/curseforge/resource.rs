@@ -100,7 +100,6 @@ pub(in crate::minecraft) fn stage_resource(
                 record,
                 cached_file.as_deref(),
                 &spec,
-                &request.client.agent,
                 control,
             )
             .map(InstallResult::Content)
@@ -115,7 +114,7 @@ pub(in crate::minecraft) fn stage_resource(
                 .file_spec(file, PathBuf::from(&file.filename))?;
             control.totals(1, file.size);
             control.stage(Stage::ContentFile, Some(file.filename.clone()));
-            spec.fetch(&request.client.agent, directory.path(), control, Some(0))?;
+            spec.fetch(directory.path(), control, Some(0))?;
             stage_world(
                 WorldRequest {
                     instance: request.directory,
@@ -219,11 +218,5 @@ fn stage_mods(
             filename: file.filename.clone(),
         });
     }
-    stage_mod_files(
-        &request.directory,
-        &downloads,
-        records,
-        &client.agent,
-        control,
-    )
+    stage_mod_files(&request.directory, &downloads, records, control)
 }

@@ -77,7 +77,6 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
 
     let control = Control::default();
     let mut plan = forge::prepare(
-        &files::agent(),
         &cache,
         game,
         installer,
@@ -168,12 +167,13 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
 
     let control = Control::with_source(GameDownloadSource::Bmclapi);
     let fetch = |url: &str| {
-        mirror::download(
+        transfer::run(mirror::download(
             url,
             &control,
-            |response| files::limited_bytes(response, files::METADATA_LIMIT),
-            || anyhow::bail!("unexpected fallback for {url}"),
-        )
+            files::METADATA_LIMIT,
+            Ok,
+            async || anyhow::bail!("unexpected fallback for {url}"),
+        ))
     };
     let catalog = parse_version_catalog(&fetch(VERSION_MANIFEST)?)?;
     let game = "1.21.4";
@@ -186,18 +186,18 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
     let forge = Catalog::Forge(game).fetch(
         &control,
         |bytes| mirror_builds(bytes, game, None),
-        || anyhow::bail!("unexpected Forge fallback"),
+        async || anyhow::bail!("unexpected Forge fallback"),
     )?;
     let recommended = Catalog::ForgePromos.fetch(
         &control,
         |bytes| mirror_recommendation(bytes, &format!("{game}-recommended")),
-        || anyhow::bail!("unexpected promotions fallback"),
+        async || anyhow::bail!("unexpected promotions fallback"),
     )?;
     let prefix = neo_prefix(game).unwrap();
     let neo = Catalog::NeoForge(game).fetch(
         &control,
         |bytes| mirror_builds(bytes, game, Some((&prefix, false))),
-        || anyhow::bail!("unexpected NeoForge fallback"),
+        async || anyhow::bail!("unexpected NeoForge fallback"),
     )?;
     eprintln!(
         "{game}: SHA-1 OK, Forge {} ({recommended:?}), NeoForge {}",
@@ -209,30 +209,26 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
 
 #[test]
 fn slow_checksum_does_not_block_later_libraries_or_reorder_results() -> Result<()> {
-    use std::{
-        sync::{Mutex, mpsc},
-        time::Duration,
-    };
-    let (sent, received) = mpsc::channel();
-    let received = Mutex::new(received);
-    let resolved = resolve_in_order(&[0, 1, 2, 3], 2, |&index| {
-        if index == 0 {
-            received
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(3))?;
-        } else if index == 3 {
-            sent.send(())?;
-        }
-        Ok(index)
-    })?;
-    assert_eq!(resolved, [0, 1, 2, 3]);
-    assert!(
-        resolve_in_order(&[0, 1, 2], 2, |&i| {
-            ensure!(i != 1, "checksum unavailable");
-            Ok(i)
+    transfer::run(async {
+        let ready = tokio::sync::Notify::new();
+        let resolved = resolve_in_order(&[0, 1, 2, 3], 2, async |&index| {
+            if index == 0 {
+                tokio::time::timeout(std::time::Duration::from_secs(3), ready.notified()).await?;
+            } else if index == 3 {
+                ready.notify_one();
+            }
+            Ok(index)
         })
-        .is_err()
-    );
-    Ok(())
+        .await?;
+        assert_eq!(resolved, [0, 1, 2, 3]);
+        assert!(
+            resolve_in_order(&[0, 1, 2], 2, async |&i| {
+                ensure!(i != 1, "checksum unavailable");
+                Ok(i)
+            })
+            .await
+            .is_err()
+        );
+        Ok(())
+    })
 }
