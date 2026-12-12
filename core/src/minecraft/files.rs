@@ -226,10 +226,9 @@ pub(super) fn game_metadata<T>(
 ) -> Result<T> {
     mirror::download(
         url,
-        None,
         control,
         |response| decode(limited_bytes(response, METADATA_LIMIT)?),
-        |_| decode(fetch_metadata(agent, url)?),
+        || decode(fetch_metadata(agent, url)?),
     )
 }
 
@@ -380,7 +379,7 @@ impl FileSpec {
             Ok(sha1.to_owned())
         };
         let checksum_url = format!("{url}.sha1");
-        let sha1 = mirror::download(&checksum_url, None, control, checksum, |_| {
+        let sha1 = mirror::download(&checksum_url, control, checksum, || {
             checksum(response(agent, &checksum_url)?)
         })
         .with_context(|| format!("获取 {label} 的 SHA-1"))?;

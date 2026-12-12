@@ -233,6 +233,8 @@ pub struct GlobalSettings {
     pub sync_game_language: bool,
     pub isolation: Isolation,
     pub check_integrity: bool,
+    // Configurations written before source selection used the official servers.
+    #[serde(default)]
     pub download_source: GameDownloadSource,
     pub window_mode: WindowMode,
     pub game: GameOptions,
@@ -245,7 +247,7 @@ impl Default for GlobalSettings {
             sync_game_language: true,
             isolation: Isolation::Modded,
             check_integrity: true,
-            download_source: GameDownloadSource::Official,
+            download_source: GameDownloadSource::Auto,
             window_mode: WindowMode::FollowGame,
             game: GameOptions::default(),
         }

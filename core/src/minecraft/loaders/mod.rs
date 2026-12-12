@@ -20,6 +20,7 @@ use super::{
     Control,
     files::{self, FileDigest, FileSpec},
     manifest::{Artifact, Library, Platform, safe_name},
+    mirror::Catalog,
     settings::GameDownloadSource,
 };
 
@@ -184,25 +185,52 @@ fn fetch_builds(
         struct Promotions {
             promos: HashMap<String, String>,
         }
-        let index: HashMap<String, Vec<String>> = serde_json::from_slice(&files::fetch_metadata(
-            agent,
-            &format!("{FORGE_META}/maven-metadata.json"),
-        )?)?;
-        let recommended =
-            files::fetch_metadata(agent, &format!("{FORGE_META}/promotions_slim.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Promotions>(&bytes).ok())
-                .and_then(|mut value| value.promos.remove(&format!("{game}-recommended")));
         let prefix = format!("{game}-");
-        return Ok(build_list(
-            index
-                .get(game)
-                .into_iter()
-                .flatten()
-                .rev()
-                .filter_map(|value| value.strip_prefix(&prefix)),
-            recommended.as_deref(),
-        ));
+        let mut builds = Catalog::Forge(game).fetch(
+            control,
+            |bytes| mirror_builds(bytes, game, None),
+            || {
+                let index: HashMap<String, Vec<String>> = serde_json::from_slice(
+                    &files::fetch_metadata(agent, &format!("{FORGE_META}/maven-metadata.json"))?,
+                )?;
+                Ok(build_list(
+                    index
+                        .get(game)
+                        .into_iter()
+                        .flatten()
+                        .rev()
+                        .filter_map(|value| value.strip_prefix(&prefix)),
+                ))
+            },
+        )?;
+        if !builds.is_empty() {
+            let key = format!("{game}-recommended");
+            let recommended = Catalog::ForgePromos
+                .fetch(
+                    control,
+                    |bytes| mirror_recommendation(bytes, &key),
+                    || {
+                        let mut value: Promotions =
+                            serde_json::from_slice(&files::fetch_metadata(
+                                agent,
+                                &format!("{FORGE_META}/promotions_slim.json"),
+                            )?)?;
+                        Ok(value.promos.remove(&key))
+                    },
+                )
+                .ok()
+                .flatten();
+            if let Some(version) = recommended {
+                for build in &mut builds {
+                    build.recommended = build.version == version
+                        || build
+                            .version
+                            .strip_prefix(&version)
+                            .is_some_and(|rest| rest.starts_with('-'));
+                }
+            }
+        }
+        return Ok(builds);
     }
     if loader == Loader::NeoForge {
         let legacy = game == "1.20.1";
@@ -214,11 +242,14 @@ fn fetch_builds(
             return Ok(Vec::new());
         };
         let artifact = if legacy { "forge" } else { "neoforge" };
-        return files::game_metadata(
-            agent,
-            &format!("{NEO_MAVEN}net/neoforged/{artifact}/maven-metadata.xml"),
+        return Catalog::NeoForge(game).fetch(
             control,
-            |bytes| {
+            |bytes| mirror_builds(bytes, game, Some((&prefix, legacy))),
+            || {
+                let bytes = files::fetch_metadata(
+                    agent,
+                    &format!("{NEO_MAVEN}net/neoforged/{artifact}/maven-metadata.xml"),
+                )?;
                 let index = roxmltree::Document::parse(std::str::from_utf8(&bytes)?)?;
                 ensure!(
                     index.root_element().has_tag_name("metadata"),
@@ -229,17 +260,78 @@ fn fetch_builds(
                     .filter(|node| node.has_tag_name("version"))
                     .filter_map(|node| node.text())
                     .collect();
-                Ok(build_list(
-                    versions.into_iter().rev().filter_map(|value| {
-                        let suffix = value.strip_prefix(&prefix)?;
-                        (!suffix.is_empty()).then_some(if legacy { suffix } else { value })
-                    }),
-                    None,
-                ))
+                Ok(build_list(versions.into_iter().rev().filter_map(|value| {
+                    let suffix = value.strip_prefix(&prefix)?;
+                    (!suffix.is_empty()).then_some(if legacy { suffix } else { value })
+                })))
             },
         );
     }
     Ok(Vec::new())
+}
+
+fn mirror_recommendation(bytes: &[u8], key: &str) -> Result<Option<String>> {
+    #[derive(Deserialize)]
+    struct Promotion {
+        name: String,
+        build: Option<Build>,
+    }
+    #[derive(Deserialize)]
+    struct Build {
+        version: String,
+    }
+    let promos: Vec<Promotion> = serde_json::from_slice(bytes)?;
+    Ok(promos
+        .into_iter()
+        .find(|item| item.name == key)
+        .and_then(|item| item.build)
+        .map(|build| build.version))
+}
+
+fn mirror_builds(bytes: &[u8], game: &str, neo: Option<(&str, bool)>) -> Result<Vec<LoaderBuild>> {
+    #[derive(Deserialize)]
+    struct Entry {
+        mcversion: String,
+        version: String,
+        branch: Option<String>,
+    }
+    let entries: Vec<Entry> = serde_json::from_slice(bytes)?;
+    let mut versions = Vec::new();
+    for entry in entries {
+        if entry.mcversion != game {
+            continue;
+        }
+        let mut version = entry.version;
+        match neo {
+            // Legacy NeoForge entries can include the Minecraft version in the coordinate.
+            Some((prefix, true)) => {
+                version = version.strip_prefix(prefix).unwrap_or(&version).to_owned()
+            }
+            Some((prefix, false)) if !version.starts_with(prefix) => continue,
+            Some(_) => {}
+            None => {
+                if let Some(branch) = entry.branch.filter(|s| !s.is_empty()) {
+                    version.push('-');
+                    version.push_str(&branch);
+                }
+            }
+        }
+        if version.starts_with(|c: char| c.is_ascii_digit()) && safe_name(&version).is_ok() {
+            versions.push(version);
+        }
+    }
+    // BMCLAPI can return builds in ingestion order, including older backfills.
+    versions.sort_by_cached_key(|v| {
+        Reverse((
+            v.split(['.', '-'])
+                .map_while(|n| n.parse::<u32>().ok())
+                .collect::<Vec<_>>(),
+            v.clone(),
+        ))
+    });
+    versions.dedup();
+    ensure!(!versions.is_empty(), "BMCLAPI 缺少 {game} 的加载器版本");
+    Ok(build_list(versions.iter().map(String::as_str)))
 }
 
 fn stable(version: &str) -> bool {
@@ -259,16 +351,13 @@ fn stable(version: &str) -> bool {
     })
 }
 
-fn build_list<'a>(
-    items: impl Iterator<Item = &'a str>,
-    recommended: Option<&str>,
-) -> Vec<LoaderBuild> {
+fn build_list<'a>(items: impl Iterator<Item = &'a str>) -> Vec<LoaderBuild> {
     items
         .filter(|value| safe_name(value).is_ok())
         .map(|version| LoaderBuild {
             version: version.to_owned(),
             stable: stable(version),
-            recommended: recommended == Some(version),
+            recommended: false,
         })
         .collect()
 }

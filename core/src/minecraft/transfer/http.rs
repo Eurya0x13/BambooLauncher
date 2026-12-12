@@ -192,15 +192,7 @@ impl Endpoint<'_> {
             self.sample
                 .elapsed
                 .set(self.sample.elapsed.get() + start.elapsed());
-            let mirror_failure = |error: &reqwest::Error| {
-                if hop == 0
-                    && matches!(self.policy, Policy::Mirror)
-                    && let Some(mirror) = &control.mirror
-                {
-                    mirror.record_request_failure(error);
-                }
-            };
-            let response = response.inspect_err(mirror_failure)?;
+            let response = response?;
             if let Some(trace) = &mut trace {
                 trace.headers(&response);
             }
@@ -218,7 +210,7 @@ impl Endpoint<'_> {
             let response = if response.status() == StatusCode::RANGE_NOT_SATISFIABLE {
                 response
             } else {
-                response.error_for_status().inspect_err(mirror_failure)?
+                response.error_for_status()?
             };
             return Ok(Body {
                 response,

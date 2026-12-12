@@ -109,8 +109,8 @@ fn invalid_mirror_payload_falls_back_and_keeps_both_failures() -> Result<()> {
 fn automatic_selection_uses_recent_transfers_and_resamples_the_slower_source() {
     let now = Instant::now();
     let mut route = RouteTimings::default();
-    assert_eq!(route.preferred(now), Source::Official);
     assert_eq!(route.preferred(now), Source::Bmclapi);
+    assert_eq!(route.preferred(now), Source::Official);
     route.record(Source::Official, now, Some(0.8));
     route.record(Source::Bmclapi, now, Some(0.2));
     for _ in 2..RESAMPLE_EVERY - 1 {
@@ -118,8 +118,8 @@ fn automatic_selection_uses_recent_transfers_and_resamples_the_slower_source() {
     }
     assert_eq!(route.preferred(now), Source::Official);
     assert_eq!(route.preferred(now), Source::Bmclapi);
-    assert_eq!(route.preferred(now + SAMPLE_LIFETIME), Source::Bmclapi);
     assert_eq!(route.preferred(now + SAMPLE_LIFETIME), Source::Official);
+    assert_eq!(route.preferred(now + SAMPLE_LIFETIME), Source::Bmclapi);
 }
 
 #[test]
@@ -143,11 +143,54 @@ fn automatic_selection_fails_over_and_reconsiders_a_recovered_source() {
 fn download_source_is_persisted_and_defaults_for_existing_settings() -> Result<()> {
     let old: GlobalSettings = serde_json::from_str("{}")?;
     assert_eq!(old.download_source, GameDownloadSource::Official);
-    let selected = GlobalSettings {
-        download_source: GameDownloadSource::Auto,
-        ..old
-    };
-    let round_trip: GlobalSettings = serde_json::from_slice(&serde_json::to_vec(&selected)?)?;
-    assert_eq!(round_trip, selected);
+    assert_eq!(
+        GlobalSettings::default().download_source,
+        GameDownloadSource::Auto
+    );
+    for (download_source, _) in GameDownloadSource::OPTIONS {
+        let selected = GlobalSettings {
+            download_source,
+            ..GlobalSettings::default()
+        };
+        let round_trip: GlobalSettings = serde_json::from_slice(&serde_json::to_vec(&selected)?)?;
+        assert_eq!(round_trip, selected);
+    }
     Ok(())
+}
+
+#[test]
+fn loader_catalogs_use_current_mirror_indexes_and_official_mode_bypasses_them() -> Result<()> {
+    for (catalog, path) in [
+        (Catalog::Forge("1.21.4"), "/forge/minecraft/1.21.4"),
+        (Catalog::ForgePromos, "/forge/promos"),
+        (Catalog::NeoForge("26.3"), "/neoforge/list/26.3"),
+    ] {
+        assert_eq!(catalog.target().0.as_str(), format!("{BMCLAPI}{path}"));
+    }
+    let result = Catalog::NeoForge("26.3").fetch(
+        &Control::with_source(GameDownloadSource::Official),
+        |_| panic!("unexpected mirror request"),
+        || Ok(42),
+    )?;
+    assert_eq!(result, 42);
+    Ok(())
+}
+
+#[test]
+fn metadata_and_installer_routes_do_not_share_failed_sidecars() {
+    let jar = "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.4.161/neoforge-21.4.161-installer.jar";
+    let sidecar = format!("{jar}.sha1");
+    assert!(mirror_url(&sidecar).unwrap().1 != mirror_url(jar).unwrap().1);
+    let control = Control::with_source(GameDownloadSource::Bmclapi);
+    for url in [
+        super::super::VERSION_MANIFEST,
+        "https://piston-meta.mojang.com/v1/packages/abc/26.3.json",
+        "https://maven.neoforged.net/releases/net/neoforged/bus/8.0.2/bus-8.0.2.jar",
+        jar,
+    ] {
+        let endpoints = choices(url, None, &control);
+        assert!(endpoints[0].0.starts_with(BMCLAPI));
+        assert_eq!(endpoints[1].0, url);
+        assert_eq!(choices(url, None, &Control::default()).len(), 1);
+    }
 }

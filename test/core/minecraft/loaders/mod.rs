@@ -116,3 +116,93 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
     );
     Ok(())
 }
+
+#[test]
+fn bmcl_catalogs_preserve_installer_coordinates_and_reject_missing_games() -> Result<()> {
+    let entries = br#"[
+        {"mcversion":"1.7.10","version":"10.13.4.1614","branch":"1.7.10"},
+        {"mcversion":"1.7.10","version":"10.13.4.999"},
+        {"mcversion":"1.7.10","version":"10.13.4.999"},
+        {"mcversion":"1.7.10","version":"10.13.4.2000","branch":"../invalid"},
+        {"mcversion":"1.8","version":"11.0.0"}
+    ]"#;
+    let builds = mirror_builds(entries, "1.7.10", None)?;
+    assert_eq!(builds.len(), 2);
+    assert_eq!(builds[0].version, "10.13.4.1614-1.7.10");
+    assert!(mirror_builds(entries, "1.21.4", None).is_err());
+    let promos = br#"[{"name":"other","build":null},{"name":"1.7.10-recommended","build":{"version":"10.13.4.1614"}}]"#;
+    assert_eq!(
+        mirror_recommendation(promos, "1.7.10-recommended")?.as_deref(),
+        Some("10.13.4.1614")
+    );
+    let legacy = mirror_builds(
+        br#"[
+        {"mcversion":"1.20.1","version":"1.20.1-47.1.105"},
+        {"mcversion":"1.20.1","version":"47.1.8"}
+    ]"#,
+        "1.20.1",
+        Some(("1.20.1-", true)),
+    )?;
+    assert_eq!(legacy[0].version, "47.1.105");
+    assert_eq!(legacy[1].version, "47.1.8");
+    let modern = mirror_builds(
+        br#"[
+        {"mcversion":"26.3","version":"26.3.0.120-beta"},
+        {"mcversion":"26.3","version":"26.3.0.99"},
+        {"mcversion":"26.3","version":"26.4.0.1"}
+    ]"#,
+        "26.3",
+        Some(("26.3.0.", false)),
+    )?;
+    assert_eq!(modern.len(), 2);
+    assert!(!modern[0].stable);
+    assert!(modern[1].stable);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires access to the public BMCLAPI mirror"]
+fn bmcl_metadata_without_official_fallback() -> Result<()> {
+    use crate::minecraft::{VERSION_MANIFEST, mirror, parse_version_catalog};
+    use sha1::{Digest, Sha1};
+
+    let control = Control::with_source(GameDownloadSource::Bmclapi);
+    let fetch = |url: &str| {
+        mirror::download(
+            url,
+            &control,
+            |response| files::limited_bytes(response, files::METADATA_LIMIT),
+            || anyhow::bail!("unexpected fallback for {url}"),
+        )
+    };
+    let catalog = parse_version_catalog(&fetch(VERSION_MANIFEST)?)?;
+    let game = "1.21.4";
+    let version = catalog
+        .iter()
+        .find(|item| item.id == game)
+        .context("missing version")?;
+    let profile = fetch(&version.url)?;
+    assert_eq!(hex::encode(Sha1::digest(&profile)), version.sha1);
+    let forge = Catalog::Forge(game).fetch(
+        &control,
+        |bytes| mirror_builds(bytes, game, None),
+        || anyhow::bail!("unexpected Forge fallback"),
+    )?;
+    let recommended = Catalog::ForgePromos.fetch(
+        &control,
+        |bytes| mirror_recommendation(bytes, &format!("{game}-recommended")),
+        || anyhow::bail!("unexpected promotions fallback"),
+    )?;
+    let prefix = neo_prefix(game).unwrap();
+    let neo = Catalog::NeoForge(game).fetch(
+        &control,
+        |bytes| mirror_builds(bytes, game, Some((&prefix, false))),
+        || anyhow::bail!("unexpected NeoForge fallback"),
+    )?;
+    eprintln!(
+        "{game}: SHA-1 OK, Forge {} ({recommended:?}), NeoForge {}",
+        forge.len(),
+        neo.len()
+    );
+    Ok(())
+}

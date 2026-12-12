@@ -1,9 +1,6 @@
 use std::{
     collections::HashMap,
-    sync::{
-        LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -46,7 +43,12 @@ impl Source {
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 enum Route {
+    VersionCatalog,
     Metadata,
+    ForgeCatalog,
+    ForgePromos,
+    NeoForgeCatalog,
+    MavenChecksum,
     Client,
     Assets,
     MojangMaven,
@@ -91,7 +93,7 @@ impl RouteTimings {
             };
         }
         match (official.recent_average(now), mirror.recent_average(now)) {
-            (None, None) if self.requests % 2 == 0 => Source::Bmclapi,
+            (None, None) if self.requests % 2 == 1 => Source::Bmclapi,
             (None, _) => Source::Official,
             (_, None) => Source::Bmclapi,
             (Some(official), Some(mirror)) => {
@@ -125,7 +127,6 @@ impl RouteTimings {
 
 pub(super) struct Mirror {
     agent: ureq::Agent,
-    unavailable: AtomicBool,
     auto: bool,
 }
 
@@ -133,34 +134,19 @@ impl Mirror {
     pub(super) fn new(source: GameDownloadSource) -> Self {
         Self {
             agent: files::mirror_agent(),
-            unavailable: AtomicBool::new(false),
             auto: source == GameDownloadSource::Auto,
-        }
-    }
-
-    pub(super) fn record_request_failure(&self, error: &reqwest::Error) {
-        if error
-            .status()
-            .is_none_or(|status| matches!(status.as_u16(), 403 | 429 | 500..=599))
-        {
-            self.unavailable.store(true, Ordering::Relaxed);
         }
     }
 
     fn response(&self, url: &Url, control: &Control) -> Result<Response<Body>> {
         let mut url = url.clone();
-        for redirects in 0..=3 {
+        for _ in 0..=3 {
             control.checkpoint()?;
             let response = self
                 .agent
                 .get(url.as_str())
                 .header("accept-encoding", "identity")
-                .call()
-                .inspect_err(|error| {
-                    if redirects == 0 && mirror_unavailable(error) {
-                        self.unavailable.store(true, Ordering::Relaxed);
-                    }
-                })?;
+                .call()?;
             if response.status().is_success() {
                 return Ok(response);
             }
@@ -180,51 +166,84 @@ impl Mirror {
     }
 }
 
+pub(super) enum Catalog<'a> {
+    Forge(&'a str),
+    ForgePromos,
+    NeoForge(&'a str),
+}
+
+impl Catalog<'_> {
+    fn target(self) -> (Url, Route) {
+        let mut url = Url::parse(BMCLAPI).expect("valid mirror origin");
+        let (path, route) = match self {
+            Self::Forge(game) => (format!("/forge/minecraft/{game}"), Route::ForgeCatalog),
+            Self::ForgePromos => ("/forge/promos".to_owned(), Route::ForgePromos),
+            Self::NeoForge(game) => (format!("/neoforge/list/{game}"), Route::NeoForgeCatalog),
+        };
+        url.set_path(&path);
+        (url, route)
+    }
+
+    // BMCLAPI's per-game indexes use a different schema than upstream Maven.
+    pub(super) fn fetch<T>(
+        self,
+        control: &Control,
+        decode: impl Fn(&[u8]) -> Result<T>,
+        official: impl Fn() -> Result<T>,
+    ) -> Result<T> {
+        request(
+            control,
+            Some(self.target()),
+            |response| decode(&files::limited_bytes(response, files::METADATA_LIMIT)?),
+            official,
+        )
+    }
+}
+
 pub(super) fn download<T>(
     raw_url: &str,
-    size: Option<u64>,
     control: &Control,
     consume: impl Fn(Response<Body>) -> Result<T>,
-    official: impl Fn(u64) -> Result<T>,
+    official: impl Fn() -> Result<T>,
 ) -> Result<T> {
-    let choices = choices(raw_url, size, control);
-    let fetch = |url: &str, choice: Option<Choice>, attempts: usize| {
+    request(control, mirror_url(raw_url), consume, official)
+}
+
+fn request<T>(
+    control: &Control,
+    target: Option<(Url, Route)>,
+    consume: impl Fn(Response<Body>) -> Result<T>,
+    official: impl Fn() -> Result<T>,
+) -> Result<T> {
+    control.checkpoint()?;
+    let (Some(mirror), Some((url, route))) = (&control.mirror, target) else {
+        return official();
+    };
+    let choice = Choice::preferred(mirror, (route, false));
+    let fetch = |source| {
         control.checkpoint()?;
         let start = Instant::now();
-        let result = if choice.is_some_and(|c| matches!(c.source, Source::Bmclapi)) {
-            control
-                .mirror
-                .as_ref()
-                .unwrap()
-                .response(&Url::parse(url)?, control)
-                .and_then(&consume)
-        } else {
-            official(attempts as u64)
+        let outcome = match source {
+            Source::Bmclapi => mirror.response(&url, control).and_then(&consume),
+            Source::Official => official(),
         };
-        if let Some(c) = choice
-            && c.auto
-            && control.check_cancelled().is_ok()
-        {
-            TIMINGS.lock().unwrap().entry(c.key).or_default().record(
-                c.source,
-                Instant::now(),
-                result.as_ref().ok().map(|_| {
-                    start.elapsed().as_secs_f64()
-                        / size.filter(|n| *n >= LARGE_FILE_BYTES).unwrap_or(1) as f64
-                }),
-            );
+        if choice.auto && control.check_cancelled().is_ok() {
+            TIMINGS
+                .lock()
+                .unwrap()
+                .entry(choice.key)
+                .or_default()
+                .record(
+                    source,
+                    Instant::now(),
+                    outcome.as_ref().ok().map(|_| start.elapsed().as_secs_f64()),
+                );
         }
-        result
+        outcome
     };
-    let (url, _, attempts, choice) = &choices[0];
-    let first = fetch(url, *choice, *attempts);
-    if let Some((url, _, attempts, other)) = choices.get(1) {
-        fallback(first, choice.unwrap().source, || {
-            fetch(url, *other, *attempts)
-        })
-    } else {
-        first
-    }
+    fallback(fetch(choice.source), choice.source, || {
+        fetch(choice.source.other())
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -234,6 +253,24 @@ pub(super) struct Choice {
     auto: bool,
 }
 impl Choice {
+    fn preferred(mirror: &Mirror, key: (Route, bool)) -> Self {
+        let source = if mirror.auto {
+            TIMINGS
+                .lock()
+                .unwrap()
+                .entry(key)
+                .or_default()
+                .preferred(Instant::now())
+        } else {
+            Source::Bmclapi
+        };
+        Self {
+            source,
+            key,
+            auto: mirror.auto,
+        }
+    }
+
     pub fn record(self, sample: &super::transfer::Sample, ok: bool) {
         if !self.auto || sample.elapsed.get().is_zero() {
             return;
@@ -265,11 +302,7 @@ pub(super) fn choices(
     Option<Choice>,
 )> {
     use super::transfer::Policy;
-    let Some(mirror) = control
-        .mirror
-        .as_ref()
-        .filter(|mirror| !mirror.unavailable.load(Ordering::Relaxed))
-    else {
+    let Some(mirror) = &control.mirror else {
         return vec![(raw_url.to_owned(), Policy::Official, 3, None)];
     };
     let Some((url, route)) = mirror_url(raw_url) else {
@@ -277,16 +310,7 @@ pub(super) fn choices(
     };
     let large = size.filter(|&bytes| bytes >= LARGE_FILE_BYTES);
     let key = (route, large.is_some());
-    let preferred = if mirror.auto {
-        TIMINGS
-            .lock()
-            .unwrap()
-            .entry(key)
-            .or_default()
-            .preferred(Instant::now())
-    } else {
-        Source::Bmclapi
-    };
+    let preferred = Choice::preferred(mirror, key).source;
     [preferred, preferred.other()]
         .into_iter()
         .enumerate()
@@ -320,13 +344,6 @@ fn fallback<T>(first: Result<T>, source: Source, second: impl FnOnce() -> Result
     }
 }
 
-fn mirror_unavailable(error: &ureq::Error) -> bool {
-    match error {
-        ureq::Error::StatusCode(status) => matches!(status, 403 | 429 | 500..=599),
-        _ => true,
-    }
-}
-
 pub(super) fn secure_node(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
@@ -339,6 +356,11 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
     let url = Url::parse(raw).ok().filter(files::secure_url)?;
     let path = url.path();
     let (prefix, suffix, route) = match url.host_str()? {
+        "piston-meta.mojang.com" | "launchermeta.mojang.com"
+            if path == "/mc/game/version_manifest_v2.json" =>
+        {
+            ("", path, Route::VersionCatalog)
+        }
         "piston-meta.mojang.com" | "launchermeta.mojang.com" => ("", path, Route::Metadata),
         "piston-data.mojang.com" | "launcher.mojang.com" => ("", path, Route::Client),
         "resources.download.minecraft.net" => ("/assets", path, Route::Assets),
@@ -347,9 +369,7 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
         "maven.fabricmc.net" => ("/maven", path, Route::FabricMaven),
         "maven.neoforged.net" => {
             let relative = path.strip_prefix("/releases/")?;
-            if !relative.starts_with("net/neoforged/forge/")
-                && !relative.starts_with("net/neoforged/neoforge/")
-            {
+            if !relative.starts_with("net/neoforged/") {
                 return None;
             }
             ("/maven/", relative, Route::NeoForgeMaven)
@@ -359,6 +379,13 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
     };
     let mut mapped = Url::parse(&format!("{BMCLAPI}{prefix}{suffix}")).ok()?;
     mapped.set_query(url.query());
+    // A missing sidecar must not make the installer or all its dependencies
+    // lose their mirror preference.
+    let route = if prefix.starts_with("/maven") && path.ends_with(".sha1") {
+        Route::MavenChecksum
+    } else {
+        route
+    };
     Some((mapped, route))
 }
 
