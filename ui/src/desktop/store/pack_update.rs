@@ -49,7 +49,7 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
-fn game_path(game: &Path, relative: &Path, create: bool) -> Result<PathBuf> {
+pub(super) fn game_path(game: &Path, relative: &Path, create: bool) -> Result<PathBuf> {
     safe_pack_update_path(relative)?;
     ensure!(real_directory(game)?, tr!("找不到实例游戏目录"));
     let mut current = game.to_owned();
@@ -68,7 +68,7 @@ fn game_path(game: &Path, relative: &Path, create: bool) -> Result<PathBuf> {
     Ok(current)
 }
 
-fn current_hash(path: &Path) -> Result<Option<String>> {
+pub(super) fn current_hash(path: &Path) -> Result<Option<String>> {
     metadata(path)?
         .map(|meta| {
             ensure!(meta.is_file(), tr!("整合包更新路径已更改"));
@@ -216,6 +216,7 @@ pub(in crate::desktop) fn commit_pack_update(
     let path = directory.join(CONFIG_FILE);
     let mut config: serde_json::Value =
         serde_json::from_reader(BufReader::new(File::open(&path)?))?;
+    let previous_config = config.clone();
     let saved = Record::deserialize(&config)?;
     let pack = saved
         .pack
@@ -316,6 +317,16 @@ pub(in crate::desktop) fn commit_pack_update(
     config["pack"]["version"] = serde_json::to_value(&staged.pack.version)?;
     config["pack"]["version_id"] = serde_json::to_value(&staged.pack.version_id)?;
 
+    let point = super::restore::capture(
+        directory,
+        super::restore::Operation::Pack,
+        journal
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.before.clone(), f.after.clone())),
+        journal.mods_before.as_deref().zip(mods_after.as_deref()),
+        Some((&previous_config, &config)),
+    )?;
     let pending = directory.join(PENDING);
     fs::rename(transaction.path(), &pending)?;
     let _ = transaction.keep();
@@ -341,6 +352,9 @@ pub(in crate::desktop) fn commit_pack_update(
         }
         write(&path, &config)
     })();
+    if committed.is_ok() {
+        point.complete();
+    }
     match (committed, recover_pending(directory)) {
         (Ok(()), Ok(())) => Ok(()),
         (Ok(()), Err(error)) => {

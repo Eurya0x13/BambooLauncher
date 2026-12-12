@@ -237,7 +237,11 @@ impl DownloadKind {
             #[cfg(target_os = "android")]
             Self::Java(major) => Job::start_java(options, *major)?,
             Self::Mod { request, .. } => Job::start_mod(options, request.clone())?,
-            Self::ModUpdates { request, .. } => Job::start_mod_updates(options, request.clone())?,
+            Self::ModUpdates { request, .. } => Job::start_mod_updates_with_commit(
+                options,
+                request.clone(),
+                store::commit_mod_updates,
+            )?,
             Self::Pack(request) => {
                 Job::start_pack(options, request.clone(), minecraft::data_dir()?, source)?
             }
@@ -1108,7 +1112,10 @@ impl AppShell {
         download.progress = job.progress();
         if *cancelling
             && (!(download.kind.is_java_extract()
-                || matches!(download.kind, DownloadKind::PackUpdate { .. }))
+                || matches!(
+                    download.kind,
+                    DownloadKind::PackUpdate { .. } | DownloadKind::ModUpdates { .. }
+                ))
                 || result.is_err())
         {
             self.discard_download(index, window, cx);
@@ -1405,18 +1412,14 @@ impl AppShell {
                     .library
                     .instance_mut(id)
                     .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
-                let directory = instance
-                    .content_directory()
-                    .ok_or_else(|| anyhow::anyhow!(tr!("目标实例目录不存在")))?;
-                let changes = store::commit_mod_updates(directory, staged)?;
-                for change in changes {
+                for change in staged.updates {
                     if let Some(item) = instance
                         .mods
                         .iter_mut()
-                        .find(|item| item.record == change.before)
+                        .find(|item| item.record == change.before.record)
                     {
                         item.record = change.after;
-                        item.enabled = change.enabled;
+                        item.enabled = change.before.enabled;
                     }
                 }
                 instance.mod_updates.invalidate();

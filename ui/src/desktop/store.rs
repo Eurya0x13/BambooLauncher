@@ -1,6 +1,7 @@
 mod content;
 mod mods;
 mod pack_update;
+pub(super) mod restore;
 mod shared_game;
 mod transfer;
 mod worlds;
@@ -203,6 +204,7 @@ impl Record {
 
 pub(super) fn load_library() -> Result<(Library, usize)> {
     let mut library = Library::default();
+    restore::recover(&shared_directory()?)?;
     let private = minecraft::private_data_dir()?;
     let home = private.join(HOME_INSTANCE_FILE);
     #[cfg(target_os = "android")]
@@ -233,6 +235,11 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
             if !entry.file_type().is_ok_and(|kind| kind.is_dir())
                 || !entry.file_name().to_string_lossy().starts_with("instance-")
             {
+                continue;
+            }
+            if let Err(error) = restore::recover(&entry.path()) {
+                log::warn!("Rollback recovery: {error:#}");
+                failed += 1;
                 continue;
             }
             if let Err(error) = pack_update::recover_pack_update(&entry.path()) {
@@ -467,12 +474,22 @@ pub(super) fn save_loader_change(
     minecraft::game_directory::check_game_processes(content)?;
     let file = directory.join(CONFIG_FILE);
     let mut config = load_matching_config(&file, instance)?;
+    let original = config.clone();
     config["loader"] =
         serde_json::to_value(loader.map_or(Loader::Vanilla, |loader| loader.loader))?;
     config["build"] = serde_json::to_value(loader.map(|loader| loader.build.as_str()))?;
     config["launch_version"] = serde_json::to_value(&installed.launch_version)?;
     config["required_java"] = serde_json::to_value(installed.required_java)?;
-    write(&file, &config)
+    let point = restore::capture(
+        directory,
+        restore::Operation::Loader,
+        [],
+        None,
+        Some((&original, &config)),
+    )?;
+    write(&file, &config)?;
+    point.complete();
+    Ok(())
 }
 
 fn load_matching_config(file: &Path, instance: &Instance) -> Result<serde_json::Value> {

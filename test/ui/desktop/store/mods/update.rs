@@ -120,7 +120,7 @@ fn repair_commits_replacement_and_dependency_together_or_rolls_back() -> Result<
             replacements: vec![replacement],
             additions,
         };
-        let result = publish(root, staged, &journal, before.clone(), &records);
+        let result = publish(root, &staged, &journal, before.clone(), &records);
         assert!(!pending_update(root).exists());
         assert_eq!(fs::read(mods.join("third.jar"))?, b"new version");
         if collision {

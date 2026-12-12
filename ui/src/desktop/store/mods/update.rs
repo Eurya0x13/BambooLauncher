@@ -215,8 +215,10 @@ pub(super) fn recover_update(directory: &Path) -> Result<()> {
 
 pub(in crate::desktop) fn commit_mod_updates(
     directory: &Path,
-    staged: StagedModUpdates,
-) -> Result<Vec<ModReplacement>> {
+    staged: &StagedModUpdates,
+) -> Result<()> {
+    let _game = crate::minecraft::game_directory::lock(directory)?;
+    let _running = crate::minecraft::game_directory::lock_if_present(directory)?;
     let _lock = lock(directory)?;
     recover_update(directory)?;
     let game = directory.join("game");
@@ -227,7 +229,7 @@ pub(in crate::desktop) fn commit_mod_updates(
     let before_manifest = read_manifest(directory)?;
     let mut records = records_with_local(directory)?;
     let mut installed = installed_from_records(directory, records.clone())?;
-    let mut expected = staged.installed;
+    let mut expected = staged.installed.clone();
     installed.sort_unstable_by(|a, b| a.record.filename.cmp(&b.record.filename));
     expected.sort_unstable_by(|a, b| a.record.filename.cmp(&b.record.filename));
     ensure!(
@@ -235,9 +237,9 @@ pub(in crate::desktop) fn commit_mod_updates(
         tr!("实例模组已被修改，请重新打开启动器并检查更新")
     );
     let mut changes = Vec::new();
-    for update in staged.updates {
-        let before = update.before.record;
-        let after = update.after;
+    for update in &staged.updates {
+        let before = update.before.record.clone();
+        let after = update.after.clone();
         let enabled = update.before.enabled;
         let original = active_path(directory, &before, enabled)?;
         ensure!(
@@ -271,7 +273,7 @@ pub(in crate::desktop) fn commit_mod_updates(
             after,
             enabled,
             original_sha1: update.original.sha1().to_owned(),
-            sha1: update.sha1,
+            sha1: update.sha1.clone(),
         });
     }
     ensure!(!changes.is_empty(), tr!("没有已校验的模组更新"));
@@ -279,15 +281,12 @@ pub(in crate::desktop) fn commit_mod_updates(
     let journal = Journal::Updates(changes);
     publish(
         directory,
-        staged.directory,
+        &staged.directory,
         &journal,
         before_manifest,
         &records,
     )?;
-    let Journal::Updates(changes) = journal else {
-        unreachable!()
-    };
-    Ok(changes)
+    Ok(())
 }
 
 pub(in crate::desktop) fn commit_mod_repair(directory: &Path, plan: PreparedRepair) -> Result<()> {
@@ -349,7 +348,7 @@ pub(in crate::desktop) fn commit_mod_repair(directory: &Path, plan: PreparedRepa
     }
     publish(
         directory,
-        staged,
+        &staged,
         &Journal::Repair {
             replacements,
             additions,
@@ -361,12 +360,47 @@ pub(in crate::desktop) fn commit_mod_repair(directory: &Path, plan: PreparedRepa
 
 fn publish(
     directory: &Path,
-    staged: TempDir,
+    staged: &TempDir,
     journal: &Journal,
     before_manifest: Vec<ModRecord>,
     records: &[ModRecord],
 ) -> Result<()> {
     let (changes, additions) = journal.parts();
+    use super::super::restore::{self, Operation};
+    let mut paths = Vec::new();
+    let path = |m: &ModRecord, enabled: bool| {
+        Path::new("mods").join(if enabled {
+            m.filename.clone()
+        } else {
+            format!("{}.disabled", m.filename)
+        })
+    };
+    for change in changes {
+        let old = path(&change.before, change.enabled);
+        let new = path(&change.after, change.enabled);
+        let sha = Some(change.original_sha1.clone());
+        if old == new {
+            paths.push((old, sha, Some(change.sha1.clone())));
+        } else {
+            paths.push((old, sha, None));
+            paths.push((new, None, Some(change.sha1.clone())));
+        }
+    }
+    for item in additions {
+        paths.push((path(&item.record, true), None, Some(item.sha1.clone())));
+    }
+    let operation = if matches!(journal, Journal::Repair { .. }) {
+        Operation::Repair
+    } else {
+        Operation::Mods
+    };
+    let point = restore::capture(
+        directory,
+        operation,
+        paths,
+        Some((&before_manifest, records)),
+        None,
+    )?;
     // Publish the journal and all verified downloads together before moving any originals.
     let missing: Vec<_> = changes
         .iter()
@@ -383,7 +417,6 @@ fn publish(
     fs::create_dir(staged.path().join(ORIGINALS))?;
     super::super::write(&staged.path().join(JOURNAL), journal)?;
     fs::rename(staged.path(), &pending).context(tr!("准备替换模组文件"))?;
-    let _ = staged.keep();
 
     let commit = (|| -> Result<()> {
         for change in changes {
@@ -410,6 +443,7 @@ fn publish(
             Err(recovery) => Err(error.context(format!("{recovery:#}"))),
         };
     }
+    point.complete();
     // A successful manifest write commits the batch. A later read can finish cleanup.
     let _ = clean_pending(&pending);
     Ok(())

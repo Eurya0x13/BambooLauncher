@@ -20,7 +20,7 @@ pub mod multiplayer;
 mod pack;
 pub mod pack_games;
 pub mod settings;
-mod snapshots;
+pub mod snapshots;
 pub mod world;
 
 use crate::download as transfer;
@@ -566,8 +566,22 @@ impl Job {
         options: DownloadOptions,
         request: modrinth::ModUpdateRequest,
     ) -> Result<Self> {
+        Self::start_mod_updates_with_commit(options, request, |_, _| Ok(()))
+    }
+
+    pub fn start_mod_updates_with_commit(
+        options: DownloadOptions,
+        request: modrinth::ModUpdateRequest,
+        commit: impl FnOnce(&std::path::Path, &modrinth::StagedModUpdates) -> Result<()>
+        + Send
+        + 'static,
+    ) -> Result<Self> {
         Self::spawn(options, "modrinth-update", move |control| {
-            modrinth::stage_mod_updates(request, control).map(InstallResult::ModUpdates)
+            let destination = request.directory.clone();
+            let staged = modrinth::stage_mod_updates(request, control)?;
+            control.checkpoint()?;
+            commit(&destination, &staged)?;
+            Ok(InstallResult::ModUpdates(staged))
         })
     }
 

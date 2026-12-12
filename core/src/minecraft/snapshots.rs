@@ -10,7 +10,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub(super) fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+pub fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -28,7 +28,7 @@ pub(super) fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
     Ok(Some(meta))
 }
 
-pub(super) fn directory(path: &Path, create: bool) -> Result<bool> {
+pub fn directory(path: &Path, create: bool) -> Result<bool> {
     if let Some(m) = metadata(path)? {
         ensure!(m.is_dir(), tr!("备份目录无效"));
         Ok(true)
@@ -40,7 +40,7 @@ pub(super) fn directory(path: &Path, create: bool) -> Result<bool> {
     }
 }
 
-pub(super) fn file(path: &Path) -> Result<File> {
+pub fn file(path: &Path) -> Result<File> {
     ensure!(
         metadata(path)?.is_some_and(|m| m.is_file()),
         tr!("备份文件无效或缺失")
@@ -48,7 +48,7 @@ pub(super) fn file(path: &Path) -> Result<File> {
     Ok(File::open(path)?)
 }
 
-pub(super) fn atomic_json(path: &Path, data: &impl Serialize) -> Result<()> {
+pub fn atomic_json(path: &Path, data: &impl Serialize) -> Result<()> {
     let mut output = NamedTempFile::new_in(path.parent().context("missing parent")?)?;
     serde_json::to_writer(&mut output, data)?;
     output.as_file().sync_all()?;
@@ -56,10 +56,10 @@ pub(super) fn atomic_json(path: &Path, data: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn hash(input: &[u8]) -> String {
+pub fn hash(input: &[u8]) -> String {
     hex::encode(Sha256::digest(input))
 }
-pub(super) fn valid_hash(key: &str) -> bool {
+pub fn valid_hash(key: &str) -> bool {
     key.len() == 64
         && key
             .bytes()
@@ -67,7 +67,7 @@ pub(super) fn valid_hash(key: &str) -> bool {
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
-pub(super) struct Blob {
+pub struct Blob {
     pub size: u64,
     pub hash: String,
 }
@@ -97,7 +97,7 @@ impl Blob {
     }
 }
 
-pub(super) struct Objects(PathBuf);
+pub struct Objects(PathBuf);
 impl Objects {
     pub fn open(root: &Path) -> Result<Self> {
         let dir = root.join("objects");

@@ -1,0 +1,138 @@
+use super::*;
+use serde_json::json;
+use sha1::{Digest as _, Sha1};
+
+fn sha(bytes: &[u8]) -> Option<String> {
+    Some(hex::encode(Sha1::digest(bytes)))
+}
+
+#[test]
+fn pack_rollback_preserves_saves_later_additions_and_custom_settings() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let game = dir.join("game");
+    for name in ["config", "mods", "saves/My world"] {
+        fs::create_dir_all(game.join(name))?;
+    }
+    let before =
+        json!({"name":"Initial","icon":"bamboo","version":"1.20.4","loader":"Fabric","build":"1"});
+    let mut after = before.clone();
+    after["version"] = json!("1.21.4");
+    after["build"] = json!("2");
+    let cfg = game.join("config/pack.json");
+    fs::write(&cfg, b"old")?;
+    let old = ModRecord::local("old.jar");
+    let new = ModRecord::local("new.jar");
+    let extra = ModRecord::local("custom.jar");
+    fs::write(game.join("mods/old.jar.disabled"), b"old jar")?;
+    let paths = [
+        ("config/pack.json".into(), sha(b"old"), sha(b"new")),
+        ("mods/old.jar.disabled".into(), sha(b"old jar"), None),
+        ("mods/new.jar.disabled".into(), None, sha(b"new jar")),
+    ];
+    let point = capture(
+        dir,
+        Operation::Pack,
+        paths,
+        Some((&[old.clone()], &[new.clone()])),
+        Some((&before, &after)),
+    )?;
+    fs::write(&cfg, b"new")?;
+    fs::remove_file(game.join("mods/old.jar.disabled"))?;
+    fs::write(game.join("mods/new.jar.disabled"), b"new jar")?;
+    after["name"] = json!("My new name");
+    write(&dir.join(CONFIG_FILE), &after)?;
+    point.complete();
+    mods::write_manifest(dir, &[new, extra.clone()])?;
+    fs::write(game.join("mods/custom.jar"), b"added")?;
+    fs::write(game.join("saves/My world/level.dat"), b"new progress")?;
+    let points = list(dir, dir)?;
+    assert_eq!(points.len(), 1);
+    let id = &points[0].id;
+    fs::write(&cfg, b"user change")?;
+    assert!(apply(dir, dir, id, false).is_err());
+    assert_eq!(fs::read(&cfg)?, b"user change");
+    assert!(game.join("mods/new.jar.disabled").exists());
+    fs::write(&cfg, b"new")?;
+    let restored = apply(dir, dir, id, false)?.unwrap();
+    assert_eq!(restored.name, "My new name");
+    assert_eq!(restored.version, "1.20.4");
+    assert_eq!(restored.build.as_deref(), Some("1"));
+    assert_eq!(fs::read(&cfg)?, b"old");
+    assert_eq!(fs::read(game.join("mods/old.jar.disabled"))?, b"old jar");
+    assert!(!game.join("mods/new.jar.disabled").exists());
+    assert_eq!(fs::read(game.join("mods/custom.jar"))?, b"added");
+    assert_eq!(
+        fs::read(game.join("saves/My world/level.dat"))?,
+        b"new progress"
+    );
+    assert_eq!(mods::read_manifest(dir)?, vec![extra, old]);
+    assert!(list(dir, dir)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn interrupted_rollback_recovers_or_preserves_conflicts() -> Result<()> {
+    for edited in [false, true] {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let pending = dir.join(PENDING);
+        fs::create_dir(&pending)?;
+        fs::create_dir(dir.join("game"))?;
+        let file = dir.join("game/options.txt");
+        let prior = pending.join("old-0");
+        fs::write(&prior, b"updated")?;
+        fs::write(&file, b"restored")?;
+        write(
+            &pending.join("plan.json"),
+            &[Replacement {
+                target: Target::Game("options.txt".into()),
+                current: inspect(&prior)?,
+                restored: inspect(&file)?,
+            }],
+        )?;
+        if edited {
+            fs::write(&file, b"external edit")?;
+            assert!(recover(dir).is_err());
+            assert_eq!(fs::read(&file)?, b"external edit");
+            assert_eq!(fs::read(prior)?, b"updated");
+        } else {
+            recover(dir)?;
+            assert_eq!(fs::read(&file)?, b"updated");
+            assert!(!pending.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn no_snapshot_for_failure_and_no_game_data_outside_the_allowed_tree() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    fs::create_dir(dir.join("game"))?;
+    for invalid in [
+        "saves/world/level.dat",
+        "../instance.json",
+        "logs/latest.log",
+    ] {
+        assert!(
+            capture(
+                dir,
+                Operation::Pack,
+                [(invalid.into(), None, sha(b"data"))],
+                None,
+                None
+            )
+            .is_err()
+        );
+    }
+    drop(capture(
+        dir,
+        Operation::Loader,
+        [],
+        None,
+        Some((&json!({"build":"1"}), &json!({"build":"2"}))),
+    )?);
+    assert!(list(dir, dir)?.is_empty());
+    Ok(())
+}
