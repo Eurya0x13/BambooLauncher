@@ -80,16 +80,18 @@ final class StartupPatch implements Opcodes {
                     if (redefining != null || name == null) return null;
                     boolean matched = false;
                     for (StartupNames table : possible) {
-                        if (!target(table, name)) continue;
+                        boolean gui = frames != null && frames.gui() != null && name.equals(frames.gui().owner());
+                        if (!gui && !target(table, name)) continue;
                         matched = true;
                         try {
                             if (!LauncherAgent.isGameLoader(mode, loader, module, system)) {
                                 unsupported(name + " in an unrecognized game loader");
                                 return null;
                             }
-                            if (name.equals(table.client()) && !table.completionCallback()
-                                    && clientGetters(read(bytes), table, frames)) return null;
                             byte[] patched = patch(table, name, bytes, mode.equals("neoforge"), frames);
+                            // Optional scene observation must not invalidate a verified startup path.
+                            if (patched == null && (gui || name.equals(table.client()) && !table.completionCallback()
+                                    && clientGetters(read(bytes), table, frames))) return null;
                             if (patched == null) continue;
                             if (module != null && module.isNamed() && !module.canRead(helper)) {
                                 instrumentation.redefineModule(module, Set.of(helper), java.util.Map.of(),
@@ -277,7 +279,15 @@ final class StartupPatch implements Opcodes {
         reader.accept(type, 0);
         if (!type.name.equals(owner)) return null;
         boolean ok;
-        if (owner.equals(n.client())) ok = patchClient(type, n, frames);
+        GuiFrames gui = frames == null ? null : frames.gui();
+        if (owner.equals(n.client())) {
+            if (!clientGetters(type, n, frames)) return null;
+            if (n.completionCallback() && !patchClient(type, n, frames)) return null;
+            ok = observeLevel(type, n) | n.completionCallback();
+            if (gui == null) ok |= observeOverlay(type, n, n.getOverlay(), neoForge);
+        } else if (gui != null && owner.equals(gui.owner())) {
+            ok = observeOverlay(type, n, gui.overlayGetter(), neoForge);
+        }
         else if (owner.equals(n.renderer())) ok = patchRenderer(type, n, neoForge, frames);
         else if (owner.equals(n.simple())) ok = patchProgress(type, n);
         else if (owner.equals(n.reload())) ok = patchFailure(type, n);
@@ -286,6 +296,70 @@ final class StartupPatch implements Opcodes {
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         type.accept(writer);
         return writer.toByteArray();
+    }
+
+    // Modern clients own a single ClientLevel field. Menu screens and mouse
+    // capture do not tell us whether a level is attached. Missing mappings or
+    // ambiguous modded layouts leave this signal unknown.
+    private static boolean observeLevel(ClassNode type, StartupNames n) {
+        if (n.level() == null) return false;
+        String desc = "L" + n.level() + ";";
+        List<FieldNode> fields = type.fields.stream()
+                .filter(f -> (f.access & ACC_STATIC) == 0 && f.desc.equals(desc)).toList();
+        if (fields.size() != 1) return false;
+        String field = fields.get(0).name;
+        if (!observeWrites(type, field, desc, null, false)) return false;
+        for (MethodNode m : type.methods) {
+            if (!m.name.equals("<init>")) continue;
+            for (AbstractInsnNode insn : m.instructions.toArray()) {
+                if (insn.getOpcode() != RETURN) continue;
+                // A constructor's final stack map can have no live locals.
+                // Never reload "this" here, even on a normal return.
+                m.instructions.insertBefore(insn, call("levelTrackingReady", "()V"));
+            }
+        }
+        return true;
+    }
+
+    // The overlay moved from the client to Gui in split extraction/rendering.
+    // Follow the actual getter instead of assuming every overlay means a reload.
+    private static boolean observeOverlay(ClassNode type, StartupNames n, String getter, boolean forge) {
+        String desc = "L" + n.overlay() + ";";
+        MethodNode read = method(type, getter, "()" + desc);
+        if (read == null) return false;
+        String field = null;
+        for (AbstractInsnNode insn : read.instructions) {
+            if (insn instanceof FieldInsnNode f && f.getOpcode() == GETFIELD
+                    && f.owner.equals(type.name) && f.desc.equals(desc)) {
+                if (field != null && !field.equals(f.name)) return false;
+                field = f.name;
+            }
+        }
+        return field != null && observeWrites(type, field, desc, n.loadingOverlay(), forge);
+    }
+
+    private static boolean observeWrites(ClassNode type, String field, String desc, String overlay, boolean forge) {
+        boolean changed = false;
+        for (MethodNode m : type.methods) {
+            for (AbstractInsnNode insn : m.instructions.toArray()) {
+                if (!(insn instanceof FieldInsnNode f) || f.getOpcode() != PUTFIELD
+                        || !f.owner.equals(type.name) || !f.name.equals(field) || !f.desc.equals(desc)) continue;
+                // Keep the assigned reference below the receiver/value pair. Only
+                // publish once the store succeeds, without touching the render loop.
+                m.instructions.insertBefore(f, new InsnNode(DUP_X1));
+                InsnList signal = new InsnList();
+                if (overlay == null) {
+                    signal.add(call("levelChanged", "(Ljava/lang/Object;)V"));
+                } else {
+                    signal.add(new LdcInsnNode(Type.getObjectType(overlay)));
+                    signal.add(new InsnNode(forge ? ICONST_1 : ICONST_0));
+                    signal.add(call("overlayChanged", "(Ljava/lang/Object;Ljava/lang/Class;Z)V"));
+                }
+                m.instructions.insert(f, signal);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static boolean patchClient(ClassNode type, StartupNames n, SplitFrames frames) {

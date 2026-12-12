@@ -445,6 +445,7 @@ fi
 javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
     "$java_dir/dev/bamboo/game/GameActivity.java" "$java_dir/dev/bamboo/game/StartupPanel.java" \
+    "$java_dir/dev/bamboo/game/GamePerformanceManager.java" \
     "$java_dir/dev/bamboo/game/CapturePermission.java" \
     "$java_dir/dev/bamboo/game/OpenALOutput.java" \
     "$java_dir/dev/bamboo/game/GameTextInput.java" \

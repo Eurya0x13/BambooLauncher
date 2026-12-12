@@ -1,6 +1,8 @@
 package dev.bamboo.game;
 
 import android.Manifest;
+import android.app.GameManager;
+import android.app.GameState;
 import android.app.NativeActivity;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -13,6 +15,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
@@ -70,6 +74,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native int nativeDisplayVoteMilliHz();
     private static native void nativeSurfacePaused();
     private static native void nativeBeginStartup();
+    private static native int nativeGameScene();
     private static native int[] nativeStartupSnapshot();
     private static native boolean nativeCompleteStartup(int stage);
     private static native void nativeDisplayModes(
@@ -88,6 +93,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private FrameRateHud frameRateHud;
     private Runnable removeBackCallback;
     private StartupPanel startupPanel;
+    private GamePerformanceManager performance;
+    private ThermalMonitor thermal;
     private boolean resumed, surfaceLive, startupFinished;
     private View fadingPanel;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -113,6 +120,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     public void bambooFinishGame(int result) {
         runOnUiThread(() -> {
             startupFinished = true;
+            if (thermal != null) thermal.stop();
+            if (performance != null) performance.pause();
             clearOverlays();
             setResult(result == 0 ? RESULT_OK : RESULT_FIRST_USER);
             finish();
@@ -154,6 +163,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             nativeBindOpenAL();
             activeMicrophone = microphone;
             nativeBeginStartup();
+            performance = new GamePerformanceManager(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    ? new AndroidGameHints() : new NoGameHints());
+            thermal = new ThermalMonitor();
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SPLIT_TOUCH);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -211,7 +223,107 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         super.onDetachedFromWindow();
     }
 
+    private static final class NoGameHints implements GamePerformanceManager.Platform {
+        @Override public void readMode() {}
+        @Override public boolean reportState(boolean loading, int scene) { return false; }
+    }
+
+    // Android 10 exposes status callbacks. Android 11 adds the normalized severe
+    // threshold estimate. Neither signal changes the game cap or CPU policy.
+    private final class ThermalMonitor implements PowerManager.OnThermalStatusChangedListener, Runnable {
+        private final PowerManager power = getSystemService(PowerManager.class);
+        private boolean registered;
+        private int lastStatus = -1;
+        private float lastHeadroom = Float.NaN;
+        private boolean sampled;
+
+        void start() {
+            if (power == null) return;
+            if (!registered) {
+                try {
+                    power.addThermalStatusListener(getMainExecutor(), this);
+                    registered = true;
+                } catch (RuntimeException error) {
+                    Log.w("BambooGame", "Cannot observe thermal status", error);
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) run();
+        }
+
+        void stop() {
+            uiHandler.removeCallbacks(this);
+            if (!registered) return;
+            try {
+                power.removeThermalStatusListener(this);
+                registered = false;
+            } catch (RuntimeException error) {
+                Log.w("BambooGame", "Cannot remove thermal listener", error);
+            }
+        }
+
+        @Override public void onThermalStatusChanged(int status) {
+            if (!resumed || !registered || status == lastStatus) return;
+            lastStatus = status;
+            Log.i("BambooGame", "BAMBOO_THERMAL status=" + status);
+        }
+
+        @Override public void run() {
+            uiHandler.removeCallbacks(this);
+            long delay = performance.sampleDelayMs(SystemClock.elapsedRealtime());
+            if (delay < 0) return;
+            if (delay == 0) {
+                float value;
+                try {
+                    value = power.getThermalHeadroom(0);
+                } catch (RuntimeException error) {
+                    value = Float.NaN;
+                }
+                if (!sampled || Float.compare(value, lastHeadroom) != 0) {
+                    sampled = true;
+                    lastHeadroom = value;
+                    Log.i("BambooGame", "BAMBOO_THERMAL headroom=" +
+                            (Float.isFinite(value) ? Float.toString(value) : "unavailable"));
+                }
+                delay = GamePerformanceManager.THERMAL_INTERVAL_MS;
+            }
+            uiHandler.postDelayed(this, delay);
+        }
+    }
+
+    // Keep GameManager references out of the API 29/30 activity's fields. Reading
+    // the user mode does not opt into replacing the OEM's Game Mode interventions.
+    private final class AndroidGameHints implements GamePerformanceManager.Platform {
+        private GameManager manager;
+
+        @Override public void readMode() {
+            try {
+                manager = getSystemService(GameManager.class);
+                if (manager != null) {
+                    Log.i("BambooGame", "BAMBOO_GAME_MODE mode=" + manager.getGameMode());
+                }
+            } catch (RuntimeException error) {
+                Log.w("BambooGame", "Cannot query Android game mode", error);
+            }
+        }
+
+        @Override public boolean reportState(boolean loading, int scene) {
+            if (manager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false;
+            try {
+                int mode = scene == GamePerformanceManager.WORLD ? GameState.MODE_GAMEPLAY_INTERRUPTIBLE
+                        : scene == GamePerformanceManager.MENU ? GameState.MODE_NONE : GameState.MODE_UNKNOWN;
+                manager.setGameState(new GameState(loading, mode));
+                Log.i("BambooGame", "BAMBOO_GAME_STATE loading=" + loading + " mode=" + mode);
+                return true;
+            } catch (RuntimeException error) {
+                Log.w("BambooGame", "Cannot report Android game state", error);
+                return false;
+            }
+        }
+    }
+
     @Override protected void onDestroy() {
+        if (thermal != null) thermal.stop();
+        if (performance != null) performance.pause();
         if (activeMicrophone == microphone) activeMicrophone = null;
         microphone.close();
         clearOverlays();
@@ -224,6 +336,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         publishDisplayModes();
         super.onResume();
         resumed = true;
+        if (performance != null) performance.resume(nativeGameScene());
+        if (thermal != null) thermal.start();
         syncWindowRefreshRate();
         refreshStartup();
     }
@@ -278,6 +392,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @Override protected void onPause() {
         resumed = false;
+        if (thermal != null) thermal.stop();
+        if (performance != null) performance.pause();
         syncWindowRefreshRate();
         clearOverlays();
         nativeSurfacePaused();
@@ -527,6 +643,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void finishStartup() {
         startupFinished = true;
+        if (performance != null) performance.startupFinished(nativeGameScene());
         dismissStartup();
         if (resumed && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
             refreshControlOverlay();
@@ -557,6 +674,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             dismissControlOverlay();
             return;
         }
+        // Reuse the existing UI tick. Reading the latest snapshot also covers
+        // scene changes made while the Surface or the Activity was paused.
+        if (performance != null) performance.sceneChanged(nativeGameScene());
         long session = nativePadSession();
         boolean captured = session != 0;
         if (textInput != null) textInput.cursorChanged(captured);

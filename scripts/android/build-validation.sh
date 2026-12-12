@@ -127,6 +127,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java" \
     "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java" \
     "$java_sources/dev/bamboo/game/GameActivity.java" \
+    "$java_sources/dev/bamboo/game/GamePerformanceManager.java" \
     "$java_sources/dev/bamboo/game/CapturePermission.java" \
     "$java_sources/dev/bamboo/game/OpenALOutput.java" \
     "$java_sources/dev/bamboo/game/StartupPanel.java" \

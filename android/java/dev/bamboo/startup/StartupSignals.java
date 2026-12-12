@@ -7,6 +7,34 @@ public final class StartupSignals {
     private static final int RESOURCE_SCALE = 1000;
 
     private static volatile boolean connected;
+    // Startup progress stops at the first frame. Scene changes stay connected
+    // for the rest of the JVM lifetime, including later resource reloads.
+    private static boolean hostReady;
+    private static int scene;
+    private static final int MENU = 1, WORLD = 2, RELOADING = 4;
+    private static native void gameScene0(int snapshot);
+
+    private static void publishScene(int next) {
+        if (next == scene) return;
+        scene = next;
+        if (hostReady) gameScene0(next);
+    }
+
+    public static synchronized void levelTrackingReady() {
+        // Java initializes references to null. Keep any earlier assignment
+        // from a delegating constructor or Quick Play.
+        if ((scene & ~RELOADING) == 0) publishScene(scene | MENU);
+    }
+
+    public static synchronized void levelChanged(Object level) {
+        publishScene((scene & RELOADING) | (level == null ? MENU : WORLD));
+    }
+
+    public static synchronized void overlayChanged(Object overlay, Class<?> vanilla, boolean forge) {
+        boolean loading = overlay != null && isLoadingOverlay(overlay.getClass(), vanilla, forge);
+        publishScene(loading ? scene | RELOADING : scene & ~RELOADING);
+    }
+
     private static volatile boolean observingFrames;
     private static volatile boolean completedLoad;
     private static volatile int lastResourceProgress = -1;
@@ -35,6 +63,8 @@ public final class StartupSignals {
     private static synchronized void connected() {
         setLifecycle(observingFrames);
         connected = true;
+        hostReady = true;
+        if (scene != 0) gameScene0(scene);
     }
 
     public static synchronized void expectGameLifecycle() {

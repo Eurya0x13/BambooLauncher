@@ -15,6 +15,21 @@
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool active;
+// HotSpot and ART share only this value. No cross-VM references or render waits.
+static atomic_int game_scene;
+
+static void game_scene_changed(JNIEnv *env, jclass cls, jint scene) {
+    (void)env;
+    (void)cls;
+    atomic_store_explicit(&game_scene, scene, memory_order_relaxed);
+}
+
+JNIEXPORT jint JNICALL Java_dev_bamboo_game_GameActivity_nativeGameScene(JNIEnv *env, jclass cls) {
+    (void)env;
+    (void)cls;
+    return atomic_load_explicit(&game_scene, memory_order_relaxed);
+}
+
 static BambooStartupState startup;
 static _Thread_local BambooStartupDraw draw;
 
@@ -185,6 +200,7 @@ bool bamboo_startup_register(JNIEnv *env) {
             {"beginFrame0", "()Z", (void *)begin_frame},
             {"frameDrawn0", "()V", (void *)frame_drawn},
             {"progress", "(III)Z", (void *)progress},
+            {"gameScene0", "(I)V", (void *)game_scene_changed},
             {"textInputClicked0", "()V", (void *)text_input_clicked},
 #if BAMBOO_ANDROID_VULKAN_QA
             {"vulkanSurfaceStale", "()Z", (void *)vulkan_surface_stale},
@@ -224,6 +240,7 @@ void bamboo_startup_swap(unsigned revision, bool accepted) {
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBeginStartup(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
+    atomic_store_explicit(&game_scene, 0, memory_order_relaxed);
     reset_startup();
 }
 

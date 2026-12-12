@@ -101,3 +101,6 @@ rates_source="$game/present/frame_rates.c"
 javac --release 17 -d "$scratch" "$root/android/java/dev/bamboo/terrain/FrameLimiter.java" "$tests/java/FrameLimiterTest.java"
 java -cp "$scratch" dev.bamboo.terrain.FrameLimiterTest
 printf 'GLFW event wait, presentation timing and backend tests passed\n'
+javac --release 8 -d "$scratch" "$root/android/java/dev/bamboo/game/GamePerformanceManager.java" \
+    "$tests/java/GamePerformanceManagerTest.java"
+java -ea -cp "$scratch" dev.bamboo.game.GamePerformanceManagerTest

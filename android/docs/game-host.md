@@ -40,6 +40,16 @@ Activity 暂停时撤销当前窗口的提交资格，失焦时释放按键和�
 
 `BAMBOO_SURFACE_FIRST_SWAP` 标记该绑定首次成功交换。实际上屏时间取自游戏图层的呈现时间戳。 [帧同步与观测](frame-pacing.md) · [启动画面交接](startup-progress.md)
 
+## 游戏模式与性能提示
+
+[GamePerformanceManager](../java/dev/bamboo/game/GamePerformanceManager.java) 只跟踪真实游戏会话。Android 12 起在恢复前台时读取系统游戏模式，保留系统的 [Game Mode 干预](https://developer.android.com/games/optimize/adpf/gamemode/gamemode-api)。Android 13 起通过 [GameState](https://developer.android.com/reference/android/app/GameState) 分别报告游戏场景和加载状态。初次加载持续到启动交接，暂停或退出时清除提示，返回前台后读取最新状态。
+
+现代客户端沿用 [启动映射](../java/dev/bamboo/terrain/StartupPatch.java)，根据唯一的 ClientLevel 字段赋值判断世界是否挂载。世界内按可中断游戏上报，卸载后回到菜单。客户端或 Gui 的加载遮罩单独标记资源重载。宿主复用前台控件刷新读取最新快照，短于采样周期的变化可能合并。缺少可信结构时保留未知状态，不根据鼠标捕获推测世界。
+
+Android 10 起在前台监听热状态，Android 11 起最多每 10 秒读取一次[当前热余量](https://developer.android.com/reference/android/os/PowerManager#getThermalHeadroom(int))。1.0 表示达到严重节流阈值，读数不可用时记为 unavailable。这些信号只用于诊断，不改变限帧、刷新率或调度策略。
+
+GLFW 和 SDL3 的 EGL 路径共用 [ADPF](../game/host/adpf.c) 工作时间提示。目标取当帧可确认的游戏上限和有效显示节奏中更慢的一项，不对非整数比取整。没有游戏上限信号时按显示节奏估算。实际工作区间从上次交换返回到本次交换入口，扣除 GLFW 事件等待，排除交换内的提交与阻塞。该数值不代表 GPU 时间。设备不支持性能提示会话时继续使用原有呈现路径。
+
 ## 触控
 
 Android 游戏界面使用单层全屏叠加视图 `ControlOverlayView` 统一接管多指触摸，按 `pointerId` 独立维护每根手指的归属角色（虚拟摇杆、普通按键、拖动转视角按键、主/备视角手指、菜单直传），并处理 `ACTION_POINTER_DOWN` 与 Android 13+ 单指 `FLAG_CANCELED` 隔离。游戏内支持固定/浮动虚拟摇杆与上推疾跑锁定、滑切十字键、按住动作键同步拖动转视角（`drag_look`）、左半屏防误抢视角与多指视角无缝接力；菜单界面可叠加 Shift、右键拆分、Esc 等辅助层，其余触点直传菜单路由。失焦、系统取消、鼠标模式切换或 Surface 更换时释放按键和鼠标按钮。Android 返回键映射为 Esc。 [触控模型](../../core/src/touch_controls.rs) - [多指叠加层](../java/dev/bamboo/game/ControlOverlayView.java) - [触控路由](../game/host/touch.c)

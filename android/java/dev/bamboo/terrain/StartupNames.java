@@ -11,13 +11,14 @@ import java.util.Map;
 /** Symbols shared by the verified client and the class definitions supplied by its loader. */
 record StartupNames(String client, String renderer, String overlay, String loadingOverlay, String reload, String simple,
                     String gameLoaded, String getOverlay, String progress, String render, String renderDesc,
-                    boolean completionCallback) {
+                    boolean completionCallback, String level) {
     static final StartupNames NAMED = new StartupNames("net/minecraft/client/Minecraft",
             "net/minecraft/client/renderer/GameRenderer", "net/minecraft/client/gui/screens/Overlay",
             "net/minecraft/client/gui/screens/LoadingOverlay",
             "net/minecraft/server/packs/resources/ReloadInstance",
             "net/minecraft/server/packs/resources/SimpleReloadInstance",
-            "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Lnet/minecraft/client/DeltaTracker;Z)V", false);
+            "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Lnet/minecraft/client/DeltaTracker;Z)V", false,
+            "net/minecraft/client/multiplayer/ClientLevel");
 
     String completionDescriptor() {
         return completionCallback ? "()V" : "()Z";
@@ -27,7 +28,7 @@ record StartupNames(String client, String renderer, String overlay, String loadi
         return new StartupNames(NAMED.client, NAMED.renderer, NAMED.overlay, NAMED.loadingOverlay,
                 NAMED.reload, NAMED.simple, completionCallback ? "onGameLoadFinished" : NAMED.gameLoaded,
                 NAMED.getOverlay, NAMED.progress, NAMED.render,
-                renderArgument(renderDesc) == null ? renderDesc : NAMED.renderDesc, completionCallback);
+                renderArgument(renderDesc) == null ? renderDesc : NAMED.renderDesc, completionCallback, NAMED.level);
     }
 
     private static final class Translation {
@@ -36,7 +37,7 @@ record StartupNames(String client, String renderer, String overlay, String loadi
         boolean completionCallback;
 
         boolean relevant(StartupNames src, String owner) {
-            return owner.equals(src.client) || owner.equals(src.renderer) || owner.equals(src.overlay) || owner.equals(src.loadingOverlay)
+            return owner.equals(src.level) || owner.equals(src.client) || owner.equals(src.renderer) || owner.equals(src.overlay) || owner.equals(src.loadingOverlay)
                     || owner.equals(src.reload) || owner.equals(src.simple) || owner.equals(renderArgument(src.renderDesc));
         }
 
@@ -59,7 +60,7 @@ record StartupNames(String client, String renderer, String overlay, String loadi
             }
             return new StartupNames(classes.get(src.client), classes.get(src.renderer), classes.get(src.overlay),
                     classes.get(src.loadingOverlay), classes.get(src.reload), classes.get(src.simple),
-                    loaded, overlayGetter, progress, render, descriptor, completionCallback);
+                    loaded, overlayGetter, progress, render, descriptor, completionCallback, classes.get(src.level));
         }
     }
 

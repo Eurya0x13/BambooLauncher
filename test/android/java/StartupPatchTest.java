@@ -14,7 +14,11 @@ import org.objectweb.asm.tree.*;
 
 /** Exercises the injected control flow with real JVM verification and an observable host. */
 public final class StartupPatchTest {
+    public static class Level {}
     public static class Client {
+        public Level level;
+        public void setLevel(Level value) { level = value; }
+        public void setOverlay(Overlay value) { overlay = value; }
         public boolean ready;
         public Overlay overlay;
         public Gui gui = new Gui();
@@ -53,6 +57,7 @@ public final class StartupPatchTest {
     public static class Gui {
         public Overlay overlay;
         public Overlay overlay() { return overlay; }
+        public void setOverlay(Overlay value) { overlay = value; }
         public void extractRenderState(boolean draw, boolean ready) {}
     }
 
@@ -94,6 +99,12 @@ public final class StartupPatchTest {
 
     public static class Signals {
         public static boolean active = true;
+        public static String scenes = "";
+        public static void levelTrackingReady() { scenes += "M"; }
+        public static void levelChanged(Object value) { scenes += value == null ? "M" : "W"; }
+        public static void overlayChanged(Object overlay, Class<?> vanilla, boolean forge) {
+            scenes += overlay != null && isLoadingOverlay(overlay.getClass(), vanilla, forge) ? "+" : "-";
+        }
         public static int began, drawn, fallbacks;
         public static float progress;
         private static boolean candidate;
@@ -124,7 +135,8 @@ public final class StartupPatchTest {
         try (InputStream in = source.getResourceAsStream("/" + owner + ".class")) {
             input = in.readAllBytes();
         }
-        if (source == Renderer.class) input = discardRenderLocalsAtReturn(input);
+        if (source == Renderer.class) input = discardLocalsAtReturn(input, "render");
+        if (source == Client.class) input = discardLocalsAtReturn(input, "<init>");
         byte[] patched = StartupPatch.patch(names, owner, input, neoForge, frames);
         if (patched == null) throw new AssertionError(owner + " was not patched");
         ClassNode type = new ClassNode();
@@ -141,10 +153,10 @@ public final class StartupPatchTest {
         return define(writer.toByteArray());
     }
 
-    private static byte[] discardRenderLocalsAtReturn(byte[] bytes) {
+    private static byte[] discardLocalsAtReturn(byte[] bytes, String target) {
         ClassNode type = new ClassNode();
         new ClassReader(bytes).accept(type, ClassReader.EXPAND_FRAMES);
-        MethodNode render = type.methods.stream().filter(method -> method.name.equals("render")).findFirst().orElseThrow();
+        MethodNode render = type.methods.stream().filter(method -> method.name.equals(target)).findFirst().orElseThrow();
         AbstractInsnNode last = render.instructions.getLast();
         while (last.getOpcode() < 0) last = last.getPrevious();
         for (AbstractInsnNode before = last.getPrevious(); before != null && before.getOpcode() < 0;) {
@@ -153,6 +165,7 @@ public final class StartupPatchTest {
             before = previous;
         }
         // The original renderer can discard this and every argument at a void return.
+        render.instructions.insertBefore(last, new LabelNode());
         render.instructions.insertBefore(last, new FrameNode(Opcodes.F_NEW, 0, null, 0, null));
         ClassWriter writer = new ClassWriter(0);
         type.accept(writer);
@@ -182,7 +195,8 @@ public final class StartupPatchTest {
     public static void main(String[] args) throws Exception {
         StartupNames n = new StartupNames(name(Client.class), name(Renderer.class), name(Overlay.class),
                 name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
-                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", false);
+                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", false, name(Level.class));
+        verifyScenes(n);
         verifyDraws(n, false);
         verifyDraws(n, true);
         verifyCompletionCallback();
@@ -197,12 +211,32 @@ public final class StartupPatchTest {
         }
     }
 
+    private static void verifyScenes(StartupNames n) throws Exception {
+        Signals.active = false; // the startup overlay has already handed off
+        Class<?> client = transformed(Client.class, n, false);
+        Object game = client.getConstructor().newInstance();
+        Level level = new Level();
+        client.getMethod("setLevel", Level.class).invoke(game, level);
+        if (client.getField("level").get(game) != level) throw new AssertionError("lost level assignment");
+        var set = client.getMethod("setOverlay", Overlay.class);
+        set.invoke(game, new LoadingOverlay());
+        set.invoke(game, new InteractionPrompt());
+        client.getMethod("setLevel", Level.class).invoke(game, (Object)null);
+        var frames = new StartupPatch.SplitFrames("()V", new StartupPatch.GuiFrames(name(Gui.class), "gui", "overlay"));
+        Class<?> gui = transformed(Gui.class, n, false, frames);
+        Object instance = gui.getConstructor().newInstance();
+        gui.getMethod("setOverlay", Overlay.class).invoke(instance, new LoadingOverlay());
+        gui.getMethod("setOverlay", Overlay.class).invoke(instance, (Object)null);
+        if (!Signals.scenes.equals("MW+-M+-")) throw new AssertionError(Signals.scenes);
+        Signals.active = true;
+    }
+
     private static void verifySplitDraws(Class<?> source, StartupPatch.SplitFrames frames) throws Exception {
         Signals.active = true;
         Signals.began = Signals.drawn = Signals.fallbacks = 0;
         StartupNames n = new StartupNames(name(Client.class), name(source), name(Overlay.class),
                 name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
-                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", false);
+                "isGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", false, name(Level.class));
         Class<?> renderer = transformed(source, n, false, frames);
         Object instance = renderer.getConstructor().newInstance();
         Client client = (Client)renderer.getField("client").get(instance);
@@ -272,7 +306,7 @@ public final class StartupPatchTest {
         Signals.began = Signals.drawn = Signals.fallbacks = 0;
         StartupNames n = new StartupNames(name(Client.class), name(Renderer.class), name(Overlay.class),
                 name(LoadingOverlay.class), name(Reload.class), name(Simple.class),
-                "onGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", true);
+                "onGameLoadFinished", "getOverlay", "getActualProgress", "render", "(Z)V", true, name(Level.class));
         Class<?> renderer = transformed(Renderer.class, n, false);
         Object instance = renderer.getConstructor().newInstance();
         var render = renderer.getMethod("render", boolean.class);
