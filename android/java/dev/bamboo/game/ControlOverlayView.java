@@ -38,6 +38,7 @@ public final class ControlOverlayView extends View {
         void onPadKey(int binding, boolean pressed, boolean menuLayer);
         void onPadLook(double dx, double dy);
         void onMenuTouch(int phase, int pointerId, float x, float y, long timeNs);
+        boolean onWheel(MotionEvent event);
         void onMenuMouse(int kind, float x, float y, int buttons);
     }
 
@@ -443,6 +444,7 @@ public final class ControlOverlayView extends View {
 
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
         if (mode == MODE_PLAY && sink != null && event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) return sink.onWheel(event);
             if (event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) {
                 sink.onMenuMouse(0, event.getX(), event.getY(), event.getButtonState());
                 return true;

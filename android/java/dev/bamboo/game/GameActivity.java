@@ -91,6 +91,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private FrameRateHud.Options hudOptions;
     private ControlOverlayView controlOverlay;
     private ControlProfile.Profile controlProfile;
+    private ExternalInput external;
     private long controlSession;
     private GameTextInput textInput;
     private FrameRateHud frameRateHud;
@@ -186,6 +187,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             controlProfile = ControlProfile.parseProfile(getIntent().getStringExtra(TOUCH_LAYOUT), zh);
             hudOptions = new FrameRateHud.Options(this);
             textInput = new GameTextInput(this);
+            external = new ExternalInput(textInput);
             int scale = getIntent().getIntExtra(RENDER_PERCENT, 100);
             if (scale >= 50 && scale < 100) {
                 textInput.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
@@ -347,6 +349,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         publishDisplayModes();
         super.onResume();
         resumed = true;
+        if (external != null) external.resume();
         if (performance != null) performance.resume(nativeGameScene());
         if (thermal != null) thermal.start();
         syncWindowRefreshRate();
@@ -408,6 +411,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @Override protected void onPause() {
         resumed = false;
+        if (external != null) external.pause();
         if (thermal != null) thermal.stop();
         if (performance != null) performance.pause();
         syncWindowRefreshRate();
@@ -710,6 +714,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (controlOverlay != null && controlSession != session) {
             controlOverlay.releaseAllInputs();
         }
+        external.session(session);
         controlSession = session;
         ensureControlOverlay(decor);
         if (controlOverlay != null) {
@@ -754,6 +759,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 nativeMenuTouch(controlSession, phase, pointerId, x, y, timeNs);
             }
 
+            @Override public boolean onWheel(android.view.MotionEvent event) {
+                return external.mouse(event);
+            }
+
             @Override public void onMenuMouse(int kind, float x, float y, int buttons) {
                 nativeMenuMouse(controlSession, kind, x, y, buttons);
             }
@@ -777,6 +786,17 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return (external != null && external.button(event)) || super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (external != null && (external.joystick(event)
+                || (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+                && event.getActionMasked() == android.view.MotionEvent.ACTION_SCROLL && external.mouse(event)))) return true;
+        return super.dispatchGenericMotionEvent(event);
+    }
+
     private void stopControlOverlay() {
         uiHandler.removeCallbacks(pollControlOverlay);
         dismissControlOverlay();
@@ -787,6 +807,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             controlOverlay.setSink(null);
             controlOverlay = null;
         }
+        if (external != null) external.session(0);
         controlSession = 0;
         if (controlOverlayWindow != null) {
             controlOverlayWindow.dismiss();

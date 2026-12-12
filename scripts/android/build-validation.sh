@@ -135,6 +135,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_sources/dev/bamboo/game/StartupPanel.java" \
     "$java_sources/dev/bamboo/game/GameTextInput.java" \
     "$java_sources/dev/bamboo/game/GameEditConnection.java" \
+    "$java_sources/dev/bamboo/game/ExternalInput.java" \
     "$java_sources/dev/bamboo/game/GameInputKeys.java" \
     "$java_sources/dev/bamboo/game/ControlProfile.java" \
     "$java_sources/dev/bamboo/game/ControlOverlayView.java" \

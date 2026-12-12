@@ -114,6 +114,7 @@ final class GameSettingsPanel extends ControlSurface {
         vertical = new SensitivityRow(look, R.string.game_sensitivity_y, false);
         updateProfile(profile);
         look.setMotionEventSplittingEnabled(false);
+        addExternalInputs();
         addDisplayOptions(options);
         addTools();
         select(0);
@@ -195,6 +196,55 @@ final class GameSettingsPanel extends ControlSurface {
     void commitSensitivity() {
         horizontal.commit();
         vertical.commit();
+    }
+
+    private void addExternalInputs() {
+        android.content.SharedPreferences prefs = strings.getSharedPreferences(ExternalInput.PREFS, Context.MODE_PRIVATE);
+        LinearLayout group = section(pages[0], R.string.pad_title, null);
+        Button configure = barButton(strings.getString(R.string.game_edit), false);
+        configure.setOnClickListener(anchor -> {
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(strings, anchor);
+            for (int physical : GameInputKeys.BUTTONS) {
+                String name = android.view.KeyEvent.keyCodeToString(physical)
+                        .replace("KEYCODE_", "").replace("BUTTON_", "");
+                String pref = "button." + physical;
+                int selected = prefs.getInt(pref, GameInputKeys.pad(physical));
+                android.view.SubMenu choices = menu.getMenu().addSubMenu(
+                        name + " · " + ControlProfile.bindingName(selected, zh));
+                for (ControlProfile.BindingChoice binding : ControlProfile.BINDING_CHOICES) {
+                    choices.add(binding.display(zh)).setCheckable(true).setChecked(binding.code == selected)
+                            .setOnMenuItemClickListener(item -> {
+                                prefs.edit().putInt(pref, binding.code).apply();
+                                return true;
+                            });
+                }
+            }
+            menu.show();
+        });
+        addRow(group, R.string.pad_buttons, R.string.pad_mapping, configure);
+        addInputSlider(group, prefs, R.string.pad_deadzone, "deadzone", 18, 0, 50);
+        addInputSlider(group, prefs, R.string.pad_speed, "speed", 100, 20, 300);
+    }
+
+    private void addInputSlider(LinearLayout group, android.content.SharedPreferences prefs, int title,
+            String key, int initial, int min, int max) {
+        int current = prefs.getInt(key, initial);
+        LinearLayout line = row();
+        line.setPadding(dp(12), 0, dp(12), 0);
+        line.addView(settingText(strings.getString(title), 13, false), weighted());
+        SeekBar bar = slider(strings.getString(title), min, max, current);
+        line.addView(bar, new LinearLayout.LayoutParams(0, dp(48), 1.5f));
+        TextView value = settingText(current + "%", 13, true);
+        line.addView(value, dp(52), WRAP);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar seek) {}
+            public void onStopTrackingTouch(SeekBar seek) {}
+            public void onProgressChanged(SeekBar seek, int v, boolean user) {
+                value.setText(v + "%");
+                if (user) prefs.edit().putInt(key, v).apply();
+            }
+        });
+        append(group, line);
     }
 
     private void addTools() {

@@ -40,7 +40,8 @@ static void move(void *w, bool relative, double x, double y) {
 }
 static void character(void *w, unsigned cp) { record(w, 'C', (int)cp, 0); }
 static void editor_tap(void *w, int y) { record(w, 'T', y, 0); }
-static const InputSink sink = {key, button, move, character, editor_tap};
+static void scroll(void *w, double x, double y) { record(w, 'S', (int)y, x); }
+static const InputSink sink = {key, button, move, character, editor_tap, scroll};
 
 static void dispatch(Fixture *f, InputEvent *events, size_t count) {
     InputQueue queue = {.events = events, .count = count};
@@ -217,7 +218,26 @@ static void background_and_resume(void) {
     assert(f.count == released && !f.state.gesture.active);
 }
 
+static void external_input(void) {
+    Fixture f = {0};
+    InputEvent events[] = {
+        {.type = INPUT_EXTERNAL_DOWN, .key = {'W', 2}},
+        {.type = INPUT_MENU_PAD_PRESS, .key.binding = 'W'},
+        {.type = INPUT_EXTERNAL_UP, .key.binding = 'W'},
+        {.type = INPUT_SCROLL, .look = {0.5, -1}},
+        {.type = INPUT_MENU_PAD_RELEASE, .key.binding = 'W'},
+        {.type = INPUT_SCROLL, .generation = 1},
+    };
+    dispatch(&f, events, 6);
+    assert(f.count == 3);
+    expect(&f, 0, 'K', 'W');
+    assert(f.calls[0].x == 2);
+    expect(&f, 1, 'S', -1);
+    expect(&f, 2, 'k', 'W');
+}
+
 int main(void) {
+    external_input();
     ordered_burst();
     simultaneous_sources();
     cursor_change_inside_callback();

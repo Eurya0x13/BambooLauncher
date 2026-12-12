@@ -324,6 +324,40 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePadLook(
     pthread_mutex_unlock(&input_queue.lock);
 }
 
+JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_motion(
+        JNIEnv *env, jclass cls, jlong session, jdouble dx, jdouble dy) {
+    Java_dev_bamboo_game_GameActivity_nativePadLook(env, cls, session, dx, dy);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_key(
+        JNIEnv *env, jclass cls, jint code, jboolean down, jint mods, jint cp) {
+    (void)env;
+    (void)cls;
+    if (code < -3 || code > GLFW_KEY_LAST || !code) return;
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled) {
+        enqueue_input((InputEvent){.type = down ? INPUT_EXTERNAL_DOWN : INPUT_EXTERNAL_UP,
+                                   .key = {.binding = code, .mods = mods}});
+        if (down && cp > 0 && cp <= 0x10ffff && !input_queue.movement_available)
+            enqueue_input((InputEvent){.type = INPUT_CHARACTER, .codepoint = (unsigned)cp});
+        bamboo_event_wake(&input_queue.wait);
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_wheel(
+        JNIEnv *env, jclass cls, jdouble dx, jdouble dy) {
+    (void)env;
+    (void)cls;
+    if (!isfinite(dx) || !isfinite(dy)) return;
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled) {
+        enqueue_input((InputEvent){.type = INPUT_SCROLL, .look = {.dx = dx, .dy = dy}});
+        bamboo_event_wake(&input_queue.wait);
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuTouch(
         JNIEnv *env, jclass cls, jlong session, jint phase, jint id, jfloat x, jfloat y, jlong time_ns) {
     (void)env;
@@ -1577,7 +1611,12 @@ static void input_editor_tap(void *target, int y) {
     pthread_mutex_unlock(&input_queue.lock);
 }
 
+static void input_scroll(void *target, double x, double y) {
+    _glfwInputScroll(target, x, y);
+}
+
 static const InputSink glfw_input = {
+    .scroll = input_scroll,
     .key = input_key, .button = input_button, .move = input_move,
     .character = input_character, .editor_tap = input_editor_tap,
 };

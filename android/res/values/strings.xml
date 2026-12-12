@@ -69,4 +69,9 @@
     <string name="downloads_paused">Downloads paused (%1$d)</string>
     <string name="downloads_pause">Pause all</string>
     <string name="downloads_resume">Resume all</string>
+    <string name="pad_title">Controller</string>
+    <string name="pad_buttons">Button mapping</string>
+    <string name="pad_mapping">Choose a controller button, then a game action.</string>
+    <string name="pad_deadzone">Stick dead zone</string>
+    <string name="pad_speed">Look sensitivity</string>
 </resources>

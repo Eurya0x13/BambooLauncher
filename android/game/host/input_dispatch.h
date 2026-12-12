@@ -9,7 +9,7 @@ typedef enum {
     INPUT_KEY_PRESS, INPUT_KEY_RELEASE, INPUT_KEY_TAP, INPUT_OPEN_CHAT,
     INPUT_PAD_PRESS, INPUT_PAD_RELEASE, INPUT_PAD_LOOK,
     INPUT_MENU_PAD_PRESS, INPUT_MENU_PAD_RELEASE,
-    INPUT_EDITOR_KEY, INPUT_CHARACTER,
+    INPUT_EDITOR_KEY, INPUT_CHARACTER, INPUT_EXTERNAL_DOWN, INPUT_EXTERNAL_UP, INPUT_SCROLL,
 } InputType;
 
 typedef struct {
@@ -36,6 +36,7 @@ typedef struct {
     void (*move)(void *window, bool relative, double x, double y);
     void (*character)(void *window, unsigned codepoint);
     void (*editor_tap)(void *window, int y);
+    void (*scroll)(void *window, double x, double y);
 } InputSink;
 
 typedef struct {

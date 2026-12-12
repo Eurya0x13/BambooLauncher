@@ -463,6 +463,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_dir/dev/bamboo/game/OpenALOutput.java" \
     "$java_dir/dev/bamboo/game/GameTextInput.java" \
     "$java_dir/dev/bamboo/game/GameEditConnection.java" \
+    "$java_dir/dev/bamboo/game/ExternalInput.java" \
     "$java_dir/dev/bamboo/game/GameInputKeys.java" \
     "$java_dir/dev/bamboo/game/ControlProfile.java" \
     "$java_dir/dev/bamboo/game/ControlOverlayView.java" \

@@ -60,4 +60,9 @@
     <string name="downloads_paused">已暂停 %1$d 个下载任务</string>
     <string name="downloads_pause">全部暂停</string>
     <string name="downloads_resume">全部继续</string>
+    <string name="pad_title">外接手柄</string>
+    <string name="pad_buttons">按键映射</string>
+    <string name="pad_mapping">先选择手柄按键，再选择游戏动作。</string>
+    <string name="pad_deadzone">摇杆死区</string>
+    <string name="pad_speed">视角灵敏度</string>
 </resources>

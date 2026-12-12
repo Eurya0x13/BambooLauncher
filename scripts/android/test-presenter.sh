@@ -108,6 +108,14 @@ printf 'GLFW event wait, presentation timing and backend tests passed\n'
 javac --release 8 -d "$scratch" "$root/android/java/dev/bamboo/game/GamePerformanceManager.java" \
     "$tests/java/GamePerformanceManagerTest.java"
 java -ea -cp "$scratch" dev.bamboo.game.GamePerformanceManagerTest
+
+# Key codes are compile-time constants. Only javac needs the SDK stubs.
+platform="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}/platforms/android-34/android.jar"
+if [[ -f "$platform" ]]; then
+    javac --release 8 -cp "$platform" -d "$scratch" "$root/android/java/dev/bamboo/game/GameInputKeys.java" \
+        "$tests/java/GameInputKeysTest.java"
+    java -ea -cp "$scratch" dev.bamboo.game.GameInputKeysTest
+fi
 javac --release 8 -d "$scratch" "$root/android/java/com/eurya0x13/bamboo/launcher/DownloadLifecycle.java" \
     "$tests/java/DownloadLifecycleTest.java"
 java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.DownloadLifecycleTest

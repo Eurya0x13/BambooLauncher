@@ -22,7 +22,7 @@ bool bamboo_input_push(InputQueue *queue, InputEvent event) {
 
 // A GLFW button/key stays down until the last source lets go. Negative bindings
 // denote mouse buttons (-1 = left). Update ownership before invoking client code.
-enum { PAD = 1, DEVICE = 2, GESTURE = 4, SYNTHETIC = 8 };
+enum { PAD = 1, DEVICE = 2, GESTURE = 4, SYNTHETIC = 8, EXTERNAL = 16 };
 
 static void binding(InputState *state, const InputSink *sink, void *window, int code, uint8_t source,
                     bool down, int mods) {
@@ -30,7 +30,7 @@ static void binding(InputState *state, const InputSink *sink, void *window, int 
     uint8_t *owners = code < 0 ? &state->buttons[-1 - code] : &state->keys[code];
     uint8_t before = *owners;
     *owners = down ? before | source : before & ~source;
-    bool repeat = code >= 0 && source == DEVICE && down && (before & source);
+    bool repeat = code >= 0 && (source == DEVICE || source == EXTERNAL) && down && (before & source);
     if ((before != 0) == (*owners != 0) && !repeat) return;
     if (code < 0) sink->button(window, -1 - code, down);
     else sink->key(window, code, down, mods);
@@ -149,6 +149,15 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
             break;
         case INPUT_MOUSE_CANCEL:
             mouse_buttons(state, sink, window, 0);
+            break;
+        case INPUT_EXTERNAL_DOWN:
+        case INPUT_EXTERNAL_UP:
+            binding(state, sink, window, event->key.binding, EXTERNAL,
+                    event->type == INPUT_EXTERNAL_DOWN, event->key.mods);
+            break;
+        case INPUT_SCROLL:
+            if (event->generation == state->generation)
+                sink->scroll(window, event->look.dx, event->look.dy);
             break;
         case INPUT_KEY_PRESS:
         case INPUT_KEY_RELEASE:
