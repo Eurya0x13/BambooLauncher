@@ -5,7 +5,6 @@ from hashlib import sha256
 from pathlib import Path
 import struct
 import subprocess
-from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 
@@ -49,18 +48,8 @@ IMAGES = (
 
 def read_archive(cache, path, digest):
     jar = cache / Path(path).name
-    if jar.is_file() and sha256(jar.read_bytes()).hexdigest() == digest:
-        return jar
-    with TemporaryDirectory(dir=cache) as directory:
-        download = Path(directory) / jar.name
-        subprocess.run(
-            ["curl", "-fsSL", "--retry", "2", "--connect-timeout", "15", "--max-time", "90",
-             f"https://repo.maven.apache.org/maven2/{path}", "-o", download],
-            check=True,
-        )
-        if sha256(download.read_bytes()).hexdigest() != digest:
-            raise ValueError(f"Unexpected archive digest: {jar.name}")
-        download.replace(jar)
+    fetch = Path(__file__).resolve().parents[1] / "fetch-maven.sh"
+    subprocess.run(["bash", fetch, path, jar, digest], check=True)
     return jar
 
 

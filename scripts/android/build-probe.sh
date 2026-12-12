@@ -236,7 +236,7 @@ if [[ "$variant" == launcher ]]; then
     # Use the upstream Android binaries for the newer ABIs.
     while read -r version packaged digest; do
         aar="$output/jna/jna-$version.aar"
-        fetch "https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/$version/jna-$version.aar" "$aar" "$digest"
+        bash "$script_dir/fetch-maven.sh" "net/java/dev/jna/jna/$version/jna-$version.aar" "$aar" "$digest"
         unzip -p "$aar" jni/arm64-v8a/libjnidispatch.so > "$native/$packaged"
     done <<'JNA_NATIVE'
 4.4.0 libbamboo_jnidispatch_5_1.so 63d01d07a0c43fedbd2da7fede418c00bae613a85966c7ab30aa892db8664c4d
@@ -319,9 +319,9 @@ fi
     "${legacy_objects[@]}" "${render_libraries[@]}" -o "$native/libbamboo_game.so"
 "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$native/libbamboo_game.so"
 if [[ "$variant" == surface ]]; then
-    fetch https://repo.maven.apache.org/maven2/org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1.jar \
+    bash "$script_dir/fetch-maven.sh" org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1.jar \
         "$output/lwjgl/lwjgl-3.4.1.jar" 9b1c3a3a078c2377219ecb8a2662730b3dece07c10592cf1d12f957286037b69
-    fetch https://repo.maven.apache.org/maven2/org/lwjgl/lwjgl-glfw/3.4.1/lwjgl-glfw-3.4.1.jar \
+    bash "$script_dir/fetch-maven.sh" org/lwjgl/lwjgl-glfw/3.4.1/lwjgl-glfw-3.4.1.jar \
         "$output/lwjgl/lwjgl-glfw-3.4.1.jar" c2d93964f0a8b2a846708c7fb1b0a095e7d79dce8ea4c543969ffef508027190
     classpath="$output/lwjgl/lwjgl-3.4.1.jar:$output/lwjgl/lwjgl-glfw-3.4.1.jar"
     javac --release 17 -cp "$classpath" -d "$output/classes" "$project_dir/test/android/java/SurfaceProbe.java"
