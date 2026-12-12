@@ -25,6 +25,7 @@ pub(super) struct PageScaffold {
     header_bottom: Pixels,
     title_companion: Option<AnyElement>,
     topbar_back: Option<Button>,
+    activities: Vec<PageActivity>,
     leading: Option<AnyElement>,
     image: Option<AnyElement>,
     subtitle: Option<AnyElement>,
@@ -39,6 +40,27 @@ pub(super) struct PageScaffold {
     scroll: Option<ScrollHandle>,
     fixed_body: bool,
     separated: bool,
+}
+
+pub(super) struct PageActivity {
+    pub id: ElementId,
+    pub message: SharedString,
+    pub meter: Option<(&'static str, f32)>,
+}
+
+impl PageActivity {
+    pub(super) fn new(id: impl Into<ElementId>, message: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            message: message.into(),
+            meter: None,
+        }
+    }
+
+    pub(super) fn with_progress(mut self, label: &'static str, done: usize, total: usize) -> Self {
+        self.meter = (total > 0).then(|| (label, done.min(total) as f32 / total as f32));
+        self
+    }
 }
 
 struct PageFooter {
@@ -95,6 +117,7 @@ impl PageScaffold {
             header_bottom: SPACE_S4,
             title_companion: None,
             topbar_back: None,
+            activities: Vec::new(),
             leading: None,
             image: None,
             subtitle: None,
@@ -139,6 +162,16 @@ impl PageScaffold {
 
     pub(super) fn take_topbar_back(&mut self) -> Option<Button> {
         self.topbar_back.take()
+    }
+
+    // Only the current page contributes work indicators. The shell lays them out
+    // outside the scroll container, independently of timed notifications.
+    pub(super) fn add_activity(&mut self, activity: PageActivity) {
+        self.activities.push(activity);
+    }
+
+    pub(super) fn take_activities(&mut self) -> Vec<PageActivity> {
+        std::mem::take(&mut self.activities)
     }
 
     pub(super) fn leading(mut self, leading: impl IntoElement) -> Self {
@@ -420,3 +453,7 @@ impl RenderOnce for PageScaffold {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../../../test/ui/desktop/page_scaffold.rs"]
+mod tests;

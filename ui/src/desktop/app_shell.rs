@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Appearance, Button, ButtonVariant, IconName, StatusTone, menu_open_up, palette,
-    scaled_bamboo_mark, scaled_icon, state_feedback, tokens::*,
+    Appearance, Button, ButtonVariant, IconName, StatusTone, loading_spinner, menu_open_up,
+    palette, progress, scaled_bamboo_mark, scaled_icon, state_feedback, tokens::*,
 };
 
 use super::{
@@ -899,6 +899,7 @@ impl Render for AppShell {
             Route::Accounts => self.accounts_page(cx),
         };
         let back = page.take_topbar_back();
+        let activities = page.take_activities();
         let page = page.in_workspace(
             self.page_motion,
             self.appearance.workspace_surface_opacity(),
@@ -945,44 +946,78 @@ impl Render for AppShell {
                         ),
                     ),
             )
-            .when_some(self.notice.as_ref(), |shell, notice| {
-                shell.child(
+            .when(!activities.is_empty() || self.notice.is_some(), |shell| {
+                let panel = || {
                     TEXT_BODY.apply(
                         div()
-                            .id("operation-status")
-                            .role(if matches!(notice.tone, StatusTone::Danger) {
-                                Role::Alert
-                            } else {
-                                Role::Status
-                            })
-                            .absolute()
-                            .bottom(SPACE_S12 + SPACE_S6 + safe.bottom)
-                            .right(DESKTOP_MAIN_PADDING + safe.right)
+                            .block_mouse_except_scroll()
                             .max_w(DESKTOP_INSPECTOR_WIDTH)
                             .px(SPACE_S4)
                             .py(SPACE_S3)
                             .bg(colors.surface_raised)
                             .border(STROKE_DIVIDER)
-                            .border_color(colors.accent)
-                            .child(
-                                row()
-                                    .gap(SPACE_S2)
-                                    .child(state_feedback(
-                                        matches!(notice.tone, StatusTone::Success)
-                                            .then_some(notice.shown_at),
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .flex_shrink_0()
-                                            .text_color(notice.tone.color(colors))
-                                            .child(scaled_icon(
-                                                notice.tone.marker().unwrap_or(IconName::Info),
-                                                1.,
-                                            )),
+                            .border_color(colors.accent),
+                    )
+                };
+                shell.child(
+                    column()
+                        .absolute()
+                        .bottom(SPACE_S12 + SPACE_S6 + safe.bottom)
+                        .right(DESKTOP_MAIN_PADDING + safe.right)
+                        .items_end()
+                        .gap(SPACE_S2)
+                        .children(self.notice.as_ref().map(|notice| {
+                            panel()
+                                .id("operation-status")
+                                .role(if matches!(notice.tone, StatusTone::Danger) {
+                                    Role::Alert
+                                } else {
+                                    Role::Status
+                                })
+                                .child(
+                                    row()
+                                        .gap(SPACE_S2)
+                                        .child(state_feedback(
+                                            matches!(notice.tone, StatusTone::Success)
+                                                .then_some(notice.shown_at),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .flex_shrink_0()
+                                                .text_color(notice.tone.color(colors))
+                                                .child(scaled_icon(
+                                                    notice.tone.marker().unwrap_or(IconName::Info),
+                                                    1.,
+                                                )),
+                                        ))
+                                        .child(div().min_w_0().child(notice.message.clone())),
+                                )
+                        }))
+                        .children(activities.into_iter().map(|activity| {
+                            panel()
+                                .id(activity.id)
+                                .role(Role::Status)
+                                .flex()
+                                .flex_col()
+                                .gap(SPACE_S2)
+                                .child(
+                                    row()
+                                        .gap(SPACE_S2)
+                                        .child(loading_spinner(ICON_SMALL, cx))
+                                        .child(
+                                            TEXT_LABEL
+                                                .apply(div().min_w_0().child(activity.message)),
+                                        ),
+                                )
+                                .when_some(activity.meter, |panel, (label, fraction)| {
+                                    panel.w(DESKTOP_INSPECTOR_WIDTH).child(progress(
+                                        "activity-progress",
+                                        label,
+                                        fraction,
+                                        cx,
                                     ))
-                                    .child(div().min_w_0().child(notice.message.clone())),
-                            ),
-                    ),
+                                })
+                        })),
                 )
             });
 

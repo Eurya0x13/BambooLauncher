@@ -20,6 +20,7 @@ use super::{
     super::{
         assets::{ModrinthIcon, resource_mark},
         model::{Instance, WorldSave},
+        page_scaffold::{PageActivity, PageScaffold},
         widgets::{column, empty, field_row, labels, muted, reset_scroll, row},
     },
     AppShell, Loader, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE, SearchAction,
@@ -363,7 +364,11 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn pack_game_feedback(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn pack_game_feedback(
+        &self,
+        page: &mut PageScaffold,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         if self.resources.kind != ResourceKind::Pack {
             return None;
         }
@@ -388,10 +393,14 @@ impl AppShell {
                     )
                     .into_any_element(),
             ),
-            _ => Some(
-                loading_indicator("pack-games-loading", tr!("正在读取整合包支持的版本…"), cx)
-                    .into_any_element(),
-            ),
+            Some(Remote::Loading) => {
+                page.add_activity(PageActivity::new(
+                    "pack-games-loading",
+                    tr!("正在读取整合包支持的版本…"),
+                ));
+                None
+            }
+            Some(Remote::Idle) | None => None,
         }
     }
 

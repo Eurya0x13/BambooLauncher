@@ -923,7 +923,7 @@ impl AppShell {
                 strip.max_w(category_width).overflow_x_scroll()
             })
             .child(categories);
-        let page = page.actions(category_strip);
+        let mut page = page.actions(category_strip);
         let half_span = columns.div_ceil(2);
         let mod_search = state.kind == ResourceKind::Mod;
         let search_span = if mod_search && columns == 2 {
@@ -973,7 +973,7 @@ impl AppShell {
             .children(if curseforge || !show_filters {
                 None
             } else {
-                self.pack_game_feedback(cx)
+                self.pack_game_feedback(&mut page, cx)
             });
         let (header, body) = if curseforge {
             self.curseforge_results(compact, cx)

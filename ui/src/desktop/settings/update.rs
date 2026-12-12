@@ -44,8 +44,7 @@ impl AppShell {
 
     pub(super) fn update_panel(&self, cx: &Context<Self>) -> Div {
         let feedback = match &self.updates {
-            State::Idle => None,
-            State::Checking => Some(status(tr!("正在检查启动器更新"), StatusTone::Active, cx)),
+            State::Idle | State::Checking => None,
             State::Current => Some(status(tr!("没有可用的新版本"), StatusTone::Success, cx)),
             State::Available(update) => Some(status(
                 format!("{} - {}", tr!("发现新版本"), update.version),

@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, StatusTone,
-        checkbox, loading_spinner, palette, search_field_on, status, toggle, tokens::*,
+        checkbox, palette, search_field_on, status, toggle, tokens::*,
     },
     minecraft::modrinth,
 };
@@ -20,7 +20,7 @@ use crate::desktop::{
     assets::installed_mod_mark,
     catalog::ResourceKind,
     model::{InstalledMod, Instance, ItemId, ModCheckResult, ModCheckState, ModUpdates},
-    page_scaffold::PageScaffold,
+    page_scaffold::{PageActivity, PageScaffold},
     store,
     widgets::{column, empty, input, muted, reset_scroll, row},
 };
@@ -262,7 +262,7 @@ impl AppShell {
 
     pub(super) fn mods_page(
         &self,
-        page: PageScaffold,
+        mut page: PageScaffold,
         instance: &Instance,
         short: bool,
         cx: &Context<Self>,
@@ -295,27 +295,29 @@ impl AppShell {
             .collect();
         let all_selected = !chosen.is_empty() && chosen.len() == visible.len();
 
-        let feedback = (install.is_some() || checking || checked || failed != 0).then(|| {
+        if let Some((mod_id, _)) = &state.source_lookup {
+            page.add_activity(PageActivity::new(
+                ("mod-source-loading", *mod_id),
+                tr!("正在识别模组来源…"),
+            ));
+        }
+        if checking {
+            let done = updates.results.len();
+            let total = instance.mods.len();
+            page.add_activity(
+                PageActivity::new(
+                    ("mod-check-loading", id),
+                    tr_format!("正在检查模组更新 - {}/{}", done, total),
+                )
+                .with_progress(tr!("检查更新"), done, total),
+            );
+        }
+
+        let feedback = (install.is_some() || checked || failed != 0).then(|| {
             row()
-                .flex_wrap()
+                .min_w_0()
                 .gap(SPACE_S2)
                 .children(install.map(|(stage, tone)| status(stage, tone, cx)))
-                .children(checking.then(|| {
-                    row()
-                        .id("mod-check-loading")
-                        .role(Role::Status)
-                        .gap(SPACE_S2)
-                        .child(loading_spinner(ICON_SMALL, cx))
-                        .child(status(
-                            tr_format!(
-                                "正在检查模组更新 - {}/{}",
-                                updates.results.len(),
-                                instance.mods.len()
-                            ),
-                            StatusTone::Active,
-                            cx,
-                        ))
-                }))
                 .children(checked.then(|| {
                     let available = instance.available_mod_updates();
                     let missing = updates
@@ -329,20 +331,22 @@ impl AppShell {
                     } else {
                         tr_format!(" - {missing} 个未识别", missing = missing)
                     };
-                    status(
-                        tr_format!(
-                            "已识别 {identified} 个 - {available} 个可更新{unidentified}",
-                            identified = identified,
-                            available = available,
-                            unidentified = unidentified
-                        ),
-                        if available == 0 {
-                            StatusTone::Neutral
-                        } else {
-                            StatusTone::Active
-                        },
-                        cx,
-                    )
+                    let summary = tr_format!(
+                        "已识别 {identified} 个 - {available} 个可更新{unidentified}",
+                        identified = identified,
+                        available = available,
+                        unidentified = unidentified
+                    );
+                    let tone = if available == 0 {
+                        StatusTone::Neutral
+                    } else {
+                        StatusTone::Active
+                    };
+                    status(summary.clone(), tone, cx)
+                        .id("mod-check-summary")
+                        .min_w_0()
+                        .truncate()
+                        .tooltip(move |window, cx| Tooltip::new(summary.clone()).build(window, cx))
                 }))
                 .children((failed != 0).then(|| {
                     status(
@@ -352,11 +356,6 @@ impl AppShell {
                     )
                 }))
         });
-        let (compact_feedback, feedback) = if short {
-            (feedback, None)
-        } else {
-            (None, feedback)
-        };
 
         let header = (!visible.is_empty()).then(|| {
             let header = row()
@@ -485,8 +484,8 @@ impl AppShell {
             .child(
                 row()
                     .justify_between()
-                    .child(row().gap(SPACE_S2).children(ModFilter::ALL.into_iter().map(
-                        |(filter, label)| {
+                    .child(row().flex_shrink_0().gap(SPACE_S2).children(
+                        ModFilter::ALL.into_iter().map(|(filter, label)| {
                             Button::new(("mod-filter", filter as u32), tr!(label))
                                 .tile()
                                 .size(ControlSize::Small)
@@ -502,15 +501,16 @@ impl AppShell {
                                     reset_scroll(&view.detail.scroll);
                                     cx.notify();
                                 }))
-                        },
-                    )))
-                    .when(short, |filters| filters.flex_wrap().gap(SPACE_S1))
-                    .children(compact_feedback)
+                        }),
+                    ))
+                    .when(short, |filters| filters.gap(SPACE_S1))
+                    .children(feedback)
                     .child(
-                        TEXT_CAPTION.apply(muted(tr_format!("共 {} 个模组", visible.len()), cx)),
+                        TEXT_CAPTION
+                            .apply(muted(tr_format!("共 {} 个模组", visible.len()), cx))
+                            .flex_shrink_0(),
                     ),
             )
-            .children(feedback)
             .children(header);
 
         let empty_state = (visible.is_empty() && !(checking && state.filter == ModFilter::Updates))
@@ -703,6 +703,7 @@ impl AppShell {
                 .map(|check| check.current.project_id.as_str()),
         ) {
             self.cancel_mod_source_lookup();
+            cx.notify();
             cx.open_url(&url);
             return;
         }
@@ -731,7 +732,6 @@ impl AppShell {
         };
         let record = item.record.clone();
         let fingerprint = updates.fingerprints.get(&record.filename).cloned();
-        self.notify_message(tr!("正在识别模组来源…"), cx);
         let task = cx.spawn(async move |view, cx| {
             let filename = record.filename.clone();
             let result = cx
@@ -742,6 +742,7 @@ impl AppShell {
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.cancel_mod_source_lookup();
+                cx.notify();
                 if view.route != Route::Detail(id)
                     || view.detail.tab != super::DetailTab::Mods
                     || !view.library.instance(id).is_some_and(|instance| {
@@ -765,6 +766,7 @@ impl AppShell {
             });
         });
         self.detail.mods.source_lookup = Some((mod_id, task));
+        cx.notify();
     }
 
     fn set_mods_enabled(

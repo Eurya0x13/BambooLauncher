@@ -6,8 +6,8 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, ControlSize, IconName, StatusTone, loading_indicator,
-        palette, status, tokens::*,
+        Button, ButtonState, ButtonVariant, ControlSize, IconName, StatusTone, palette, status,
+        tokens::*,
     },
     minecraft::java::{self, BundledRuntime},
 };
@@ -26,6 +26,10 @@ pub(super) struct JavaSettings {
 }
 
 impl JavaSettings {
+    pub(super) fn activity(&self) -> Option<&'static str> {
+        self.work.as_ref().map(|(activity, _)| *activity)
+    }
+
     pub(super) fn new(_: &Context<AppShell>) -> Self {
         Self {
             scroll: ScrollHandle::new(),
@@ -139,12 +143,6 @@ impl AppShell {
         column()
             .w_full()
             .gap(SPACE_S2)
-            .children(
-                settings
-                    .work
-                    .as_ref()
-                    .map(|(activity, _)| loading_indicator("android-java-work", activity, cx)),
-            )
             .children(settings.error.as_ref().map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
                     .id("java-operation-error")

@@ -7,7 +7,7 @@ use crate::design_system::{Appearance, tokens::*};
 
 use super::{
     app_shell::{AppShell, Route},
-    page_scaffold::{PageMotion, PageScaffold},
+    page_scaffold::{PageActivity, PageMotion, PageScaffold},
     widgets::reset_scroll,
 };
 
@@ -122,7 +122,7 @@ impl AppShell {
             .unwrap_or(0);
         let tab_labels: Vec<_> = tabs_vec.iter().map(|(_, label)| *label).collect();
         let tab_keys: Vec<_> = tabs_vec.iter().map(|(tab, _)| *tab).collect();
-        let page = PageScaffold::new("settings-page", tr!("设置"), DESKTOP_MAIN_PADDING)
+        let mut page = PageScaffold::new("settings-page", tr!("设置"), DESKTOP_MAIN_PADDING)
             .separated()
             .toolbar(crate::design_system::tabs(
                 "settings-tabs",
@@ -149,14 +149,23 @@ impl AppShell {
                 .body(self.controls_page(width, cx));
         }
         if self.settings_tab == SettingsTab::Java {
+            if let Some(activity) = self.java_settings.activity() {
+                page.add_activity(PageActivity::new("java-work", activity));
+            }
             return page
                 .actions(self.java_actions(cx))
                 .track_scroll(&self.java_settings.scroll)
                 .body(self.java_panel(cx));
         }
 
-        let page = page.track_scroll(&self.settings_scroll);
+        let mut page = page.track_scroll(&self.settings_scroll);
         if self.settings_tab == SettingsTab::About {
+            if matches!(self.updates, update::State::Checking) {
+                page.add_activity(PageActivity::new(
+                    "launcher-update-check",
+                    tr!("正在检查启动器更新"),
+                ));
+            }
             return page.body(self.update_panel(cx));
         }
         page.body(self.appearance_page(width, cx))
