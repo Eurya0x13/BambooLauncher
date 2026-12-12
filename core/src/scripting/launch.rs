@@ -100,6 +100,8 @@ fn view(lua: &Lua, event: Event) -> mlua::Result<Table> {
             "loader_repair_started"
         }
         Event::LoaderRepairFinished => "loader_repair_finished",
+        Event::BeforeCommand => "before_command",
+        Event::AfterCommand => "after_command",
         Event::ProcessSpawned => "process_spawned",
         Event::Started => "started",
         Event::Warning(message) => {

@@ -245,6 +245,8 @@ impl InstanceOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GlobalSettings {
+    #[cfg(not(target_os = "android"))]
+    pub commands: LaunchCommands,
     pub language: crate::i18n::LanguagePreference,
     pub sync_game_language: bool,
     pub isolation: Isolation,
@@ -256,9 +258,19 @@ pub struct GlobalSettings {
     pub game: GameOptions,
 }
 
+#[cfg(not(target_os = "android"))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LaunchCommands {
+    pub before: String,
+    pub after: String,
+}
+
 impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_os = "android"))]
+            commands: LaunchCommands::default(),
             language: crate::i18n::LanguagePreference::Auto,
             sync_game_language: true,
             isolation: Isolation::Modded,

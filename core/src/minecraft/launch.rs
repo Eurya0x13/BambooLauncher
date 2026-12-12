@@ -6,6 +6,10 @@ pub mod android_advice;
 pub mod android_vulkan;
 #[cfg(target_os = "android")]
 pub(crate) use android::game_result as android_game_result;
+#[cfg(not(target_os = "android"))]
+mod automation;
+#[cfg(not(target_os = "android"))]
+use super::settings::LaunchCommands;
 mod game_agent;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod graphics;
@@ -109,6 +113,8 @@ pub enum Event {
     RepairFinished,
     LoaderRepairStarted(String),
     LoaderRepairFinished,
+    BeforeCommand,
+    AfterCommand,
     ProcessSpawned,
     Started,
     Warning(String),
@@ -136,9 +142,16 @@ struct StartupControl {
     starting: Mutex<bool>,
     #[cfg(not(target_os = "android"))]
     process: process::Controller,
+    #[cfg(not(target_os = "android"))]
+    commands: LaunchCommands,
 }
 
 impl LaunchControl {
+    #[cfg(not(target_os = "android"))]
+    pub fn has_exit_command(&self) -> bool {
+        !self.0.commands.after.trim().is_empty()
+    }
+
     pub fn loader_processor(&self) -> Option<String> {
         let progress = self.0.control.snapshot();
         (progress.stage == Stage::Processors)
@@ -180,8 +193,30 @@ pub fn start_session(
     request: Request,
     isolated: Option<Arc<safe::Session>>,
 ) -> Result<(LaunchControl, Receiver<Event>)> {
+    start_with_commands(
+        request,
+        isolated,
+        #[cfg(not(target_os = "android"))]
+        LaunchCommands::default(),
+    )
+}
+
+pub fn start_with_commands(
+    request: Request,
+    isolated: Option<Arc<safe::Session>>,
+    #[cfg(not(target_os = "android"))] commands: LaunchCommands,
+) -> Result<(LaunchControl, Receiver<Event>)> {
+    #[cfg(not(target_os = "android"))]
+    let commands = if isolated.is_some() {
+        LaunchCommands::default()
+    } else {
+        commands.validate()?;
+        commands
+    };
     let (send, receive) = mpsc::channel();
     let control = LaunchControl(Arc::new(StartupControl {
+        #[cfg(not(target_os = "android"))]
+        commands,
         control: Control::with_source(request.download_source),
         ..StartupControl::default()
     }));
@@ -874,7 +909,7 @@ fn run(
                 let _directory_locks = (instance_lock, content_lock);
                 let _natives = natives;
                 spawn_and_wait(
-                    &job.0.process,
+                    job,
                     command,
                     game,
                     mode,
@@ -940,8 +975,15 @@ fn run(
             let _ = writeln!(log, "{warning}");
             report(Event::Warning(warning));
         }
-        job.begin_launch()?;
         report(Event::PhaseStarted(Phase::Start));
+        #[cfg(not(target_os = "android"))]
+        if !job.0.commands.before.trim().is_empty() {
+            report(Event::BeforeCommand);
+            let _ = writeln!(log, "{}", tr!("正在执行启动前命令"));
+            automation::execute(&job.0.commands.before, request, &game, control)
+                .context(tr!("启动前命令失败"))?;
+        }
+        job.begin_launch()?;
         #[cfg(target_os = "android")]
         let _directory_locks = (&instance_lock, &content_lock);
         run(&mut log)
@@ -959,7 +1001,7 @@ fn run(
 
 #[cfg(not(target_os = "android"))]
 fn spawn_and_wait(
-    process: &process::Controller,
+    job: &LaunchControl,
     mut command: Command,
     game: &Path,
     mode: WindowMode,
@@ -968,6 +1010,8 @@ fn spawn_and_wait(
     #[cfg(any(target_os = "linux", windows))] policy: Option<scheduler::Policy>,
     report: &impl Fn(Event),
 ) -> Result<()> {
+    let process = &job.0.process;
+    let mut spawned = false;
     let fullscreen = host::FullscreenOption::apply(game, mode)?;
     let result = (|| {
         let mut startup_output = File::open(log_path(&request.instance))?;
@@ -983,6 +1027,7 @@ fn spawn_and_wait(
             })
             .flatten();
         let mut child = command.spawn().context("创建 Minecraft 进程")?;
+        spawned = true;
         let _attached = process.attach(child.id());
         report(Event::ProcessSpawned);
         if let Some(warning) = host::apply_child_priority(&child, request.game.priority) {
@@ -1038,6 +1083,17 @@ fn spawn_and_wait(
         let warning = tr_format!("恢复游戏全屏选项失败 - {error:#}", error = error);
         let _ = writeln!(log, "{warning}");
         report(Event::Warning(warning));
+    }
+    if spawned && job.has_exit_command() {
+        report(Event::AfterCommand);
+        let _ = writeln!(log, "{}", tr!("正在执行退出后命令"));
+        if let Err(error) =
+            automation::execute(&job.0.commands.after, request, game, &job.0.control)
+        {
+            let warning = tr_format!("退出后命令失败 - {error:#}", error = error);
+            let _ = writeln!(log, "{warning}");
+            report(Event::Warning(warning));
+        }
     }
     result
 }

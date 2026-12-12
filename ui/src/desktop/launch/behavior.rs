@@ -146,6 +146,14 @@ impl AppShell {
         match mode.supported(window) {
             Action::Keep => {}
             Action::Exit => {
+                if session
+                    .process
+                    .as_ref()
+                    .is_some_and(LaunchControl::has_exit_command)
+                {
+                    self.notify_warning(tr!("已设置退出后命令，启动器将保持打开。"), cx);
+                    return;
+                }
                 let automatic = session.directory.join("world-backups/automatic.json");
                 let backup = match std::fs::read_to_string(automatic) {
                     Ok(s) => s.trim() != "0",

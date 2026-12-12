@@ -339,7 +339,19 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             drop(safe);
             assert!(!game.exists());
         }
-        let (_, events) = start(req)?;
+        let hooks = instance.join("hooks");
+        if hooks.exists() {
+            fs::remove_file(&hooks)?;
+        }
+        let commands = LaunchCommands {
+            before:
+                r#"/bin/sh -c 'echo "before $BAMBOO_GAME_VERSION" > "$BAMBOO_INSTANCE_DIR/hooks"'"#
+                    .into(),
+            after: r#"/bin/sh -c 'echo after >> "$BAMBOO_INSTANCE_DIR/hooks"; exit 3'"#.into(),
+        };
+        let (_, events) = start_with_commands(req, None, commands)?;
+        let mut command_events = Vec::new();
+        let mut warned = false;
         let mut phases = Vec::new();
         let mut started = false;
         let mut spawned = false;
@@ -354,7 +366,13 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
                     file: None,
                 } => checked_assets = true,
                 Event::PhaseSkipped(Phase::Language, _) => skipped_language = true,
-                Event::ProcessSpawned => spawned = true,
+                Event::BeforeCommand => command_events.push("before"),
+                Event::AfterCommand => command_events.push("after"),
+                Event::Warning(w) if w.contains("退出后命令") => warned = true,
+                Event::ProcessSpawned => {
+                    command_events.push("spawn");
+                    spawned = true;
+                }
                 Event::Started => {
                     assert!(spawned);
                     started = true;
@@ -376,6 +394,13 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
                 }
                 _ => {}
             }
+        }
+        assert_eq!(warned, valid);
+        if valid {
+            assert_eq!(command_events, ["before", "spawn", "after"]);
+            assert_eq!(fs::read_to_string(&hooks)?, "before test-launch\nafter\n");
+        } else {
+            assert!(command_events.is_empty() && !hooks.exists());
         }
         assert_eq!(spawned, valid);
         assert_eq!(started, valid && !crash);

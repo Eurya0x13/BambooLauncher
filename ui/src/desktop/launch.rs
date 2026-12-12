@@ -152,6 +152,7 @@ struct LaunchSession {
     integrity: bool,
     state: LaunchState,
     process_spawned: bool,
+    command: Option<&'static str>,
     #[cfg(not(target_os = "android"))]
     process: Option<LaunchControl>,
     control: Option<LaunchControl>,
@@ -194,6 +195,11 @@ impl LaunchSession {
     }
 
     fn label(&self) -> &'static str {
+        if self.state.is_active()
+            && let Some(label) = self.command
+        {
+            return label;
+        }
         if self.state != LaunchState::Preparing {
             return self.state.label();
         }
@@ -489,6 +495,7 @@ impl AppShell {
             integrity: global.check_integrity,
             state: LaunchState::Preparing,
             process_spawned: false,
+            command: None,
             #[cfg(not(target_os = "android"))]
             process: None,
             control: None,
@@ -505,7 +512,7 @@ impl AppShell {
             error: None,
         };
         let task = (|| -> anyhow::Result<_> {
-            launch::start_session(
+            launch::start_with_commands(
                 Request {
                     root: minecraft::data_dir()?,
                     instance: instance_dir,
@@ -529,6 +536,8 @@ impl AppShell {
                     server: overrides.server,
                 },
                 isolated.clone(),
+                #[cfg(not(target_os = "android"))]
+                global.commands.clone(),
             )
         })();
         let events = match task {
@@ -606,7 +615,7 @@ impl AppShell {
                 if started {
                     capture.clock.started();
                 }
-                if finished {
+                if finished || matches!(event, Event::AfterCommand) {
                     capture.clock.stopped();
                 }
                 game_spawned |= started || matches!(event, Event::ProcessSpawned);
@@ -786,7 +795,12 @@ impl AppShell {
                     repair.finished = true;
                 }
             }
-            Event::ProcessSpawned => session.process_spawned = true,
+            Event::BeforeCommand => session.command = Some(tr!("正在执行启动前命令")),
+            Event::AfterCommand => session.command = Some(tr!("正在执行退出后命令")),
+            Event::ProcessSpawned => {
+                session.command = None;
+                session.process_spawned = true;
+            }
             Event::Started => {
                 session.state = LaunchState::Running;
                 session.completed[Phase::Start as usize] =

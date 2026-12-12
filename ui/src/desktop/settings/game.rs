@@ -197,7 +197,12 @@ fn options<T: Clone + PartialEq>(
         .collect()
 }
 
+#[cfg(not(target_os = "android"))]
+mod automation;
+
 struct GlobalForm {
+    #[cfg(not(target_os = "android"))]
+    commands: automation::Form,
     language: Entity<SelectFieldState<LanguagePreference>>,
     sync_game_language: Entity<bool>,
     isolation: Entity<SelectFieldState<Isolation>>,
@@ -296,6 +301,8 @@ impl GlobalForm {
                 cx,
                 |_, _, _| {},
             ),
+            #[cfg(not(target_os = "android"))]
+            commands: automation::Form::new(&saved.commands, window, cx),
             directories: cx.new(|_| false),
             game: AdvancedForm::with_options(
                 settings,
@@ -321,6 +328,8 @@ impl GlobalForm {
 
     fn value(&self, saved: &GlobalSettings, cx: &App) -> GlobalSettings {
         GlobalSettings {
+            #[cfg(not(target_os = "android"))]
+            commands: self.commands.value(cx),
             language: self
                 .language
                 .read(cx)
@@ -1255,6 +1264,34 @@ impl AppShell {
             return;
         };
         let value = form.value(&self.game_settings.saved, cx);
+        #[cfg(not(target_os = "android"))]
+        if value.commands != self.game_settings.saved.commands && !value.commands.is_empty() {
+            if let Err(error) = value.commands.validate() {
+                self.notify_error(format!("{error:#}"), cx);
+                return;
+            }
+            self.confirm(
+                tr!("允许执行本机命令？"),
+                tr!("所有常规启动都会运行以下程序。请只使用你信任的程序，安全启动会跳过这些命令。")
+                    .into(),
+                automation::summary(&value.commands),
+                tr!("确认并保存"),
+                ButtonVariant::Primary,
+                window,
+                cx,
+                move |view, window, cx| view.persist_game_settings(value, window, cx),
+            );
+            return;
+        }
+        self.persist_game_settings(value, window, cx);
+    }
+
+    fn persist_game_settings(
+        &mut self,
+        value: GlobalSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Err(error) =
             jvm_arguments(&value.game.jvm_args).and_then(|_| store::save_global_settings(&value))
         {
@@ -1325,6 +1362,9 @@ impl AppShell {
                     cx,
                 ))
         });
+        let advanced = card(surface, cx).child(form.game.rows(settings, surface, cx));
+        #[cfg(not(target_os = "android"))]
+        let advanced = advanced.child(form.commands.render(cx));
         let window: AnyElement = if cfg!(target_os = "android") {
             TEXT_LABEL.apply(muted(tr!("全屏"), cx)).into_any_element()
         } else {
@@ -1409,7 +1449,7 @@ impl AppShell {
                         )),
                 )
                 .child(TEXT_H3.apply(div().child(tr!("全局游戏设置"))))
-                .child(card(surface, cx).child(form.game.rows(settings, surface, cx)))
+                .child(advanced)
                 .child(
                     card(surface, cx)
                         .child(disclosure(
