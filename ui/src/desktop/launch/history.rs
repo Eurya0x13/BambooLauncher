@@ -364,6 +364,13 @@ fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
+pub(in crate::desktop) fn last_failure(instance: &Path) -> io::Result<Option<(Uuid, String)>> {
+    Ok(read_history(instance)?
+        .into_iter()
+        .find(|e| matches!(e.report.outcome, Outcome::Failed))
+        .map(|e| (e.report.id, e.time())))
+}
+
 // Only remove known launcher-owned files from the confirmed set of records.
 // Never recursively delete an instance directory or follow redirected history paths.
 fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
@@ -458,7 +465,7 @@ pub(in crate::desktop) struct HistoryPage {
 }
 
 impl HistoryPage {
-    pub(super) fn select_record(&mut self, id: Uuid) {
+    pub(in crate::desktop) fn select_record(&mut self, id: Uuid) {
         self.selected = Some(id);
         self.preview = None;
     }

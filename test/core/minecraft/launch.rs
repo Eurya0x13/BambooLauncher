@@ -173,6 +173,7 @@ fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result
         control: &control,
         report: &|_| {},
         integrity: true,
+        inspect_only: false,
         checked: 0,
         total: None,
         last_update: None,
@@ -278,7 +279,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             fs::write(options.with_file_name("crash"), [])?;
         }
         fs::write(&options, "lang:en_us\nvolume:0.5\n")?;
-        let (_, events) = start(Request {
+        let mut req = Request {
             root: root.to_owned(),
             instance: instance.clone(),
             content: instance.clone(),
@@ -299,7 +300,24 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             uuid: uuid::Uuid::nil(),
             microsoft: false,
             server,
-        })?;
+        };
+        if !valid {
+            let result = health::inspect(&req)?;
+            assert!(result.java.is_ok());
+            assert!(result.files.is_err() && result.assets.is_err());
+            assert_eq!(fs::read(&virtual_asset)?, vec![0; asset.len()]);
+            assert!(!log_path(&instance).exists());
+        } else if language.is_some() {
+            let saved = fs::read(log_path(&instance))?;
+            let result = health::repair(&mut req)?;
+            assert_eq!(result.assets?, 3);
+            assert_eq!(result.files?, 2);
+            assert_eq!(fs::read(log_path(&instance))?, saved);
+            assert!(!options.with_file_name("launch-args").exists());
+            assert_eq!(fs::read_to_string(&options)?, "lang:en_us\nvolume:0.5\n");
+            fs::write(&virtual_asset, vec![0; asset.len()])?;
+        }
+        let (_, events) = start(req)?;
         let mut phases = Vec::new();
         let mut started = false;
         let mut spawned = false;

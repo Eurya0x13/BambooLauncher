@@ -7,6 +7,7 @@ pub(crate) use android::game_result as android_game_result;
 mod game_agent;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod graphics;
+pub mod health;
 #[cfg(not(target_os = "android"))]
 mod host;
 #[cfg(any(target_os = "android", test))]
@@ -177,7 +178,7 @@ pub fn start(request: Request) -> Result<(LaunchControl, Receiver<Event>)> {
             let report = |event| {
                 let _ = send.send(event);
             };
-            let result = run(request, &job, &report);
+            let result = run(&request, &job, &report, Purpose::Launch);
             report(if job.0.control.check_cancelled().is_err() {
                 Event::Cancelled
             } else {
@@ -260,7 +261,18 @@ enum ArgumentValue {
     Multiple(Vec<String>),
 }
 
-fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Launch,
+    Repair,
+}
+
+fn run(
+    request: &Request,
+    job: &LaunchControl,
+    report: &impl Fn(Event),
+    purpose: Purpose,
+) -> Result<()> {
     let control = &job.0.control;
     control.check_cancelled()?;
     let instance_lock = game_directory::lock(&request.instance)?;
@@ -282,8 +294,12 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         .context("游戏目录正在使用，请关闭对应游戏或等待整合包安装完成")?;
 
     let log_path = log_path(&request.instance);
-    fs::create_dir_all(log_path.parent().unwrap())?;
-    let mut log = File::create(&log_path).context("创建启动日志")?;
+    let mut log = if purpose == Purpose::Launch {
+        fs::create_dir_all(log_path.parent().unwrap())?;
+        File::create(&log_path).context("创建启动日志")?
+    } else {
+        tempfile::tempfile_in(&request.instance)?
+    };
     writeln!(
         log,
         "BambooLauncher {} - Minecraft {}",
@@ -297,6 +313,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         control,
         report,
         integrity: request.check_integrity,
+        inspect_only: false,
         checked: 0,
         total: None,
         last_update: None,
@@ -306,24 +323,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         let game_id = safe_name(&request.version)?;
         let launch_id = safe_name(&request.launch_version)?;
         let base_json = version_file(&cache, game_id, "json");
-        let read_base = || -> Result<(Profile, Layer)> {
-            if let Some(record) = loaders::ProfileIntegrity::read(&cache, game_id)? {
-                checker.verify_recorded_file(&base_json, &record.profile)?;
-            }
-            let official: Profile = read_json(&base_json)?;
-            let base: Layer = read_json(&base_json)?;
-            ensure!(
-                official.id == game_id
-                    && base.id == game_id
-                    && base.inherits_from.is_none()
-                    && base
-                        .main_class
-                        .as_ref()
-                        .is_some_and(|value| !value.trim().is_empty() && !value.starts_with('-')),
-                "原版启动资料与 Minecraft {game_id} 不符，或缺少入口类"
-            );
-            Ok((official, base))
-        };
+        let read_base = || read_base(&cache, game_id, &base_json, &checker);
         let (official, base) = match read_base() {
             Ok(base) => base,
             Err(error) => {
@@ -497,6 +497,10 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         report(Event::PhaseStarted(Phase::Assets));
         let assets = game_assets(&cache, &game, &official, &mut checker)?;
         checker.finish_files(Phase::Assets);
+        // Maintenance must never request a session, write options, or start a game.
+        if purpose == Purpose::Repair {
+            return Ok(());
+        }
         let mut variables = HashMap::new();
         control.check_cancelled()?;
         let session = request
@@ -757,7 +761,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                 &host,
                 &mut command,
                 &mut args,
-                &request,
+                request,
                 &runtime.arch,
                 control,
                 &mut warnings,
@@ -828,7 +832,6 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                 mode, request.game.priority
             )?;
             let game = &game;
-            let request = &request;
             let run = move |log: &mut File| {
                 let _runtime_lock = runtime_lock;
                 let _directory_locks = (instance_lock, content_lock);
@@ -905,6 +908,9 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
         let _directory_locks = (&instance_lock, &content_lock);
         run(&mut log)
     })();
+    if purpose == Purpose::Repair {
+        return result;
+    }
     if let Err(error) = &result {
         if let Ok(mut log) = OpenOptions::new().append(true).open(&log_path) {
             let _ = writeln!(log, "启动退出 - {error:#}");
@@ -1070,11 +1076,36 @@ fn path_text(path: &Path) -> Result<String> {
         .with_context(|| format!("路径无法传给 Java：{}", path.display()))
 }
 
+fn read_base(
+    cache: &Path,
+    game_id: &str,
+    base_json: &Path,
+    checker: &ArtifactChecker,
+) -> Result<(Profile, Layer)> {
+    if let Some(record) = loaders::ProfileIntegrity::read(cache, game_id)? {
+        checker.verify_recorded_file(base_json, &record.profile)?;
+    }
+    let official: Profile = read_json(base_json)?;
+    let base: Layer = read_json(base_json)?;
+    ensure!(
+        official.id == game_id
+            && base.id == game_id
+            && base.inherits_from.is_none()
+            && base
+                .main_class
+                .as_ref()
+                .is_some_and(|value| !value.trim().is_empty() && !value.starts_with('-')),
+        "原版启动资料与 Minecraft {game_id} 不符，或缺少入口类"
+    );
+    Ok((official, base))
+}
+
 struct ArtifactChecker<'a> {
     cache: &'a Path,
     control: &'a Control,
     report: &'a dyn Fn(Event),
     integrity: bool,
+    inspect_only: bool,
     checked: usize,
     total: Option<usize>,
     last_update: Option<Instant>,
@@ -1187,6 +1218,23 @@ impl ArtifactChecker<'_> {
         if specs.is_empty() {
             return Ok(());
         }
+        if self.inspect_only {
+            let mut buffer = [0; files::BUFFER_SIZE];
+            for spec in specs {
+                self.control.checkpoint()?;
+                ensure!(
+                    spec.cached_with_buffer(
+                        &self.cache.join(&spec.path),
+                        self.control,
+                        Some(&mut buffer)
+                    )?
+                    .is_some(),
+                    tr_format!("文件缺失或损坏 - {}", spec.label)
+                );
+                self.checked += 1;
+            }
+            return Ok(());
+        }
         download::repair_batch(
             self.cache,
             self.control,
@@ -1220,6 +1268,10 @@ impl ArtifactChecker<'_> {
         Ok(())
     }
     fn repair(&self, spec: &files::FileSpec) -> Result<()> {
+        ensure!(
+            !self.inspect_only,
+            tr_format!("文件缺失或损坏 - {}", spec.label)
+        );
         self.control.checkpoint()?;
         (self.report)(Event::RepairStarted {
             file: spec.label.clone(),
@@ -1346,6 +1398,10 @@ impl ArtifactChecker<'_> {
                 library.url.as_ref().is_some_and(|url| !url.is_empty()) || hash.is_some(),
                 "游戏依赖缺失或损坏且没有可验证的下载地址：{}。请重新安装对应加载器。",
                 path.display()
+            );
+            ensure!(
+                !self.inspect_only,
+                tr_format!("文件缺失或损坏 - {}", library.name)
             );
             self.repair(&loaders::legacy_library(
                 library,
@@ -1566,6 +1622,9 @@ fn classpath(
     checker.check_batch(Stage::Libraries, &pending.into_values().collect::<Vec<_>>())?;
     #[cfg(not(target_os = "android"))]
     for (path, excludes) in native_jars {
+        if checker.inspect_only {
+            continue;
+        }
         extract_natives(&path, natives, excludes, checker.control)
             .with_context(|| format!("解压本机依赖 {}", path.display()))?;
     }
@@ -1670,6 +1729,10 @@ fn game_assets(
                     && checker.integrity
                     && files::verify(&path, &hash, Some(object.size), checker.control).is_err())
             {
+                ensure!(
+                    !checker.inspect_only,
+                    tr_format!("文件缺失或损坏 - {}", name)
+                );
                 let source = assets.join("objects").join(&hash[..2]).join(&hash);
                 let mut source =
                     File::open(&source).with_context(|| format!("缺少旧版游戏资源 {name}"))?;

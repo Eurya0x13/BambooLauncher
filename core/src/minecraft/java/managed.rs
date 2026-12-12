@@ -412,14 +412,23 @@ pub(in crate::minecraft) fn resolve_runtime(
     required: u8,
     control: &Control,
 ) -> Result<Runtime> {
+    select_runtime(root, choice, required, control, true)
+}
+pub(in crate::minecraft) fn select_runtime(
+    root: &Path,
+    choice: &JavaChoice,
+    required: u8,
+    control: &Control,
+    allow_install: bool,
+) -> Result<Runtime> {
     let runtime = match choice {
-        JavaChoice::Auto => ensure_runtime(root, required, control)?,
+        JavaChoice::Auto => ensure_runtime(root, required, control, allow_install)?,
         JavaChoice::Major(major) => {
             ensure!(
                 *major >= required,
                 "游戏需要 Java {required} 或更高版本，当前选择为 Java {major}"
             );
-            ensure_runtime(root, *major, control)?
+            ensure_runtime(root, *major, control, allow_install)?
         }
         JavaChoice::Runtime(path) => {
             control.stage(Stage::JavaCheck, Some(path.display().to_string()));
@@ -445,11 +454,17 @@ pub(in crate::minecraft) fn resolve_runtime(
     Ok(runtime)
 }
 
-fn ensure_runtime(root: &Path, major: u8, control: &Control) -> Result<Runtime> {
+fn ensure_runtime(
+    root: &Path,
+    major: u8,
+    control: &Control,
+    allow_install: bool,
+) -> Result<Runtime> {
     control.stage(Stage::JavaCheck, Some(format!("Java {major}")));
     if let Some(runtime) = find_runtime(root, |version| version == major, control)? {
         return Ok(runtime);
     }
+    ensure!(allow_install, tr_format!("未找到可用的 Java {}", major));
     let release = releases(Distribution::Zulu, major)?
         .into_iter()
         .next()

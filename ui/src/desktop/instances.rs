@@ -1,5 +1,6 @@
 mod content;
 pub(super) mod export;
+mod health;
 mod mods;
 mod transfer;
 
@@ -204,6 +205,7 @@ pub(super) struct InstanceDetail {
     pub(super) tab: DetailTab,
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
+    health: Option<health::State>,
     content: ContentPage,
     pub(super) logs: HistoryPage,
     pub(super) settings: HashMap<ItemId, InstanceForm>,
@@ -224,6 +226,7 @@ impl InstanceDetail {
             tab: DetailTab::Overview,
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
+            health: None,
             content: ContentPage::new(window, cx),
             logs: HistoryPage::default(),
             settings: HashMap::new(),
@@ -730,6 +733,7 @@ impl AppShell {
             .flatten();
         self.detail.tab = tab;
         self.detail.mods.reset(window, cx);
+        self.detail.health = None;
         self.detail.content.reset(instance, window, cx);
         reset_scroll(&self.detail.scroll);
         self.navigate(Route::Detail(id), window, cx);
@@ -807,6 +811,7 @@ impl AppShell {
             ));
         }
         self.close_mod_audit();
+        self.detail.health = None;
         self.detail.tab = tab;
         if let Route::Detail(id) = self.route {
             if tab == DetailTab::Settings {
@@ -1033,19 +1038,23 @@ impl AppShell {
             .items_start()
             .gap(if compact_header { SPACE_S3 } else { SPACE_S6 })
             .child(
-                self.workspace_panel(cx)
+                column()
                     .flex_1()
                     .min_w_0()
+                    .gap(if compact_header { SPACE_S3 } else { SPACE_S6 })
                     .child(
-                        row()
-                            .justify_between()
-                            .child(TEXT_H3.apply(div().child(tr!("运行配置"))))
-                            .children(
-                                (!compact_header)
-                                    .then(|| self.instance_configuration_actions(instance, cx)),
-                            ),
+                        self.workspace_panel(cx)
+                            .child(
+                                row()
+                                    .justify_between()
+                                    .child(TEXT_H3.apply(div().child(tr!("运行配置"))))
+                                    .children((!compact_header).then(|| {
+                                        self.instance_configuration_actions(instance, cx)
+                                    })),
+                            )
+                            .child(runtime_summary(instance, Some(&self.game_settings), cx)),
                     )
-                    .child(runtime_summary(instance, Some(&self.game_settings), cx)),
+                    .child(self.health_panel(instance.id, cx)),
             )
             .child(
                 column()

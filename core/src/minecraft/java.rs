@@ -40,7 +40,9 @@ pub use managed::{
     Runtime, RuntimeEntry, RuntimeOrigin, add_custom, discover, remove_runtime, set_runtime_enabled,
 };
 #[cfg(not(target_os = "android"))]
-pub(super) use managed::{hold_runtime, install_release, processor_java, resolve_runtime};
+pub(super) use managed::{
+    hold_runtime, install_release, processor_java, resolve_runtime, select_runtime,
+};
 
 #[cfg(not(target_os = "android"))]
 const JAVA_EXECUTABLE: &str = if cfg!(windows) { "java.exe" } else { "java" };
