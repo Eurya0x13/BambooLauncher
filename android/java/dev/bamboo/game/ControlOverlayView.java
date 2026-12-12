@@ -66,6 +66,7 @@ public final class ControlOverlayView extends View {
 
     private ControlProfile.Profile profile;
     private Sink sink;
+    private boolean mousePressed;
     private EditorListener editorListener;
     private Runnable settingsAction, inputAction;
     private final Path gear = new Path();
@@ -182,6 +183,12 @@ public final class ControlOverlayView extends View {
     }
 
     public void setSink(Sink sink) {
+        if (this.sink == sink) return;
+        if (this.sink != null) {
+            releaseAllInputs();
+            if (mousePressed) this.sink.onMenuMouse(2, 0, 0, 0);
+        }
+        mousePressed = false;
         this.sink = sink;
     }
 
@@ -461,12 +468,14 @@ public final class ControlOverlayView extends View {
     private boolean handlePhysicalMouse(MotionEvent event) {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {
+            mousePressed = false;
             sink.onMenuMouse(2, event.getX(), event.getY(), 0);
             return true;
         }
         int buttons = event.getButtonState();
         if (action == MotionEvent.ACTION_UP) buttons = 0;
         if (buttons == 0 && action == MotionEvent.ACTION_DOWN) buttons = MotionEvent.BUTTON_PRIMARY;
+        mousePressed = buttons != 0;
         sink.onMenuMouse(1, event.getX(), event.getY(), buttons);
         return true;
     }
@@ -478,6 +487,15 @@ public final class ControlOverlayView extends View {
         long timeNs = event.getEventTime() * 1_000_000L;
         switch (action) {
             case MotionEvent.ACTION_DOWN:
+                // A new stream can reuse an ID if the previous window lost
+                // its final UP/CANCEL. Preserve deliberate toggles between taps.
+                for (int id : pId) {
+                    if (id != MotionEvent.INVALID_POINTER_ID) {
+                        releaseAllInputs();
+                        break;
+                    }
+                }
+                // fall through
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int index = event.getActionIndex();
                 handlePointerDown(event.getPointerId(index), event.getX(index), event.getY(index), timeNs);

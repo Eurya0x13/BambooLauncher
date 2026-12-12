@@ -64,11 +64,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native void requestDebugHud();
     private static native void nativeGameBack();
     private static native long nativePadSession();
-    private static native void nativePadInput(long session, int binding, boolean pressed);
+    private static native void nativePadInput(long session, int binding, boolean pressed, boolean menuLayer);
     private static native void nativePadLook(long session, double dx, double dy);
-    private static native void nativeMenuPadInput(int binding, boolean pressed);
-    private static native void nativeMenuTouch(int phase, int id, float x, float y, long timeNs);
-    private static native void nativeMenuMouse(int kind, float x, float y, int buttons);
+    private static native void nativeMenuTouch(long session, int phase, int id, float x, float y, long timeNs);
+    private static native void nativeMenuMouse(long session, int kind, float x, float y, int buttons);
     private static native void nativeShowFrameRates(boolean visible);
     private static native long nativeFrameRates();
     private static native int nativeDisplayVoteMilliHz();
@@ -678,7 +677,12 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         // scene changes made while the Surface or the Activity was paused.
         if (performance != null) performance.sceneChanged(nativeGameScene());
         long session = nativePadSession();
-        boolean captured = session != 0;
+        if (session == 0) {
+            dismissControlOverlay();
+            uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
+            return;
+        }
+        boolean captured = (session & 1L) != 0;
         if (textInput != null) textInput.cursorChanged(captured);
         boolean hideForImeOrEditor = (textInput != null && textInput.isOpen()) || settingsWindow != null;
         if (hideForImeOrEditor) {
@@ -720,11 +724,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         });
         view.setSink(new ControlOverlayView.Sink() {
             @Override public void onPadKey(int binding, boolean pressed, boolean menuLayer) {
-                if (menuLayer) {
-                    nativeMenuPadInput(binding, pressed);
-                } else if (controlSession != 0) {
-                    nativePadInput(controlSession, binding, pressed);
-                }
+                nativePadInput(controlSession, binding, pressed, menuLayer);
             }
 
             @Override public void onPadLook(double dx, double dy) {
@@ -734,11 +734,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             }
 
             @Override public void onMenuTouch(int phase, int pointerId, float x, float y, long timeNs) {
-                nativeMenuTouch(phase, pointerId, x, y, timeNs);
+                nativeMenuTouch(controlSession, phase, pointerId, x, y, timeNs);
             }
 
             @Override public void onMenuMouse(int kind, float x, float y, int buttons) {
-                nativeMenuMouse(kind, x, y, buttons);
+                nativeMenuMouse(controlSession, kind, x, y, buttons);
             }
         });
         PopupWindow window = new PopupWindow(view,
@@ -767,9 +767,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void dismissControlOverlay() {
         if (controlOverlay != null) {
-            controlOverlay.releaseAllInputs();
+            controlOverlay.setSink(null);
             controlOverlay = null;
         }
+        controlSession = 0;
         if (controlOverlayWindow != null) {
             controlOverlayWindow.dismiss();
             controlOverlayWindow = null;

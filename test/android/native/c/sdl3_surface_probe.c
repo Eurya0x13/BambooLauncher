@@ -4,11 +4,34 @@
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 #include <android/log.h>
 #include <limits.h>
 #include <stdio.h>
 
 #define TAG "BambooGame"
+
+// Exercise the installed callback with SDL's real focus state machine.
+// The game may clear its grab while unfocused when opening the pause menu.
+static bool check_cursor_resume(SDL_Window *window) {
+    GLFWwindow *native = glfwGetCurrentContext();
+    if (!native || glfwGetWindowUserPointer(native) != window) return false;
+    GLFWwindowfocusfun focus = glfwSetWindowFocusCallback(native, NULL);
+    if (!focus) return false;
+    glfwSetWindowFocusCallback(native, focus);
+    focus(native, GLFW_TRUE);
+    if (!SDL_SetWindowRelativeMouseMode(window, true) ||
+        glfwGetInputMode(native, GLFW_CURSOR) != GLFW_CURSOR_DISABLED) return false;
+    focus(native, GLFW_FALSE);
+    if (glfwGetInputMode(native, GLFW_CURSOR) != GLFW_CURSOR_NORMAL) return false;
+    focus(native, GLFW_TRUE);
+    if (glfwGetInputMode(native, GLFW_CURSOR) != GLFW_CURSOR_DISABLED) return false;
+    focus(native, GLFW_FALSE);
+    if (!SDL_SetWindowRelativeMouseMode(window, false)) return false;
+    focus(native, glfwGetWindowAttrib(native, GLFW_FOCUSED));
+    return glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_NORMAL;
+}
 
 int bamboo_launch(ANativeActivity *activity) {
     if (!bamboo_configure_mobilegl(activity->internalDataPath)) return 1;
@@ -70,6 +93,10 @@ int bamboo_launch(ANativeActivity *activity) {
         goto finish;
     if (!SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0)
         goto finish;
+    if (!check_cursor_resume(window)) {
+        fprintf(report, "SDL focus and GLFW cursor mode diverged\n");
+        goto finish;
+    }
     if (!SDL_SetWindowFullscreen(window, true) || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
         goto finish;
 

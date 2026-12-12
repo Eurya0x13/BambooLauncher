@@ -178,11 +178,51 @@ static void pad_look_and_menu_assist(void) {
     expect(&f, 5, 'k', GLFW_KEY_LEFT_SHIFT);
 }
 
+static void background_and_resume(void) {
+    uint64_t menu = bamboo_pad_session(true, 0, 0, false);
+    uint64_t play = bamboo_pad_session(true, 0, 1, true);
+    assert(menu && !(menu & 1) && (play & 1));
+    assert(!bamboo_pad_session(false, 0, 1, true));
+    assert(!bamboo_pad_session(false, 1, 2, false));
+    assert(bamboo_pad_session(true, 0, 2, false) != menu);
+    assert(bamboo_pad_session(true, 1, 0, false) != menu);
+    assert(bamboo_pad_session(true, 1, 1, true) != play);
+
+    Fixture f = {0};
+    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    InputEvent held[] = {
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = 'W'},
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = -1},
+    };
+    dispatch(&f, held, 2);
+    bamboo_input_cursor(&f.state, &sink, &f, false, 2);
+    bamboo_input_release(&f.state, &sink, &f);
+    assert(f.count == 4);
+    expect(&f, 2, 'k', 'W');
+    expect(&f, 3, 'b', 0);
+
+    InputEvent menu_events[] = {
+        {.type = INPUT_MENU_PAD_PRESS, .generation = 2, .key.binding = GLFW_KEY_LEFT_SHIFT},
+        finger(TOUCH_DOWN, 10, 2),
+    };
+    dispatch(&f, menu_events, 2);
+    assert(f.state.gesture.active);
+    bamboo_input_release(&f.state, &sink, &f);
+    assert(!f.state.gesture.active);
+    expect(&f, f.count - 1, 'k', GLFW_KEY_LEFT_SHIFT);
+    size_t released = f.count;
+    bamboo_input_cursor(&f.state, &sink, &f, true, 3);
+    bamboo_input_cursor(&f.state, &sink, &f, false, 4);
+    dispatch(&f, menu_events, 2);
+    assert(f.count == released && !f.state.gesture.active);
+}
+
 int main(void) {
     ordered_burst();
     simultaneous_sources();
     cursor_change_inside_callback();
     editor_shortcut_and_repeat();
     pad_look_and_menu_assist();
+    background_and_resume();
     puts("GLFW input dispatch passed");
 }

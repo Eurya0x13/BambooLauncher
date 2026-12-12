@@ -62,6 +62,7 @@ static struct {
     InputQueue pending;
     unsigned epoch;
     bool enabled;
+    bool controls_ready;
     bool movement_available;
     bool text_window;
     unsigned editor_epoch;
@@ -232,6 +233,7 @@ static void reset_input(void) {
     input_queue.pending.count = 0;
     input_queue.wait.wake_delay_ns = 0;
     input_queue.epoch++;
+    input_queue.controls_ready = false;
     input_queue.editor_epoch++;
     input_queue.text_request = 0;
     input_queue.last_editor_tap_ns = 0;
@@ -270,8 +272,8 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_requestDebugHud(JNIEnv 
 
 // Both the cursor grab and Surface/focus epoch identify the visible pad.
 static jlong pad_session_locked(void) {
-    if (!input_queue.enabled || !input_queue.movement_available) return 0;
-    return (jlong)(((uint64_t)input_queue.epoch << 32) | movement_generation);
+    return (jlong)bamboo_pad_session(input_queue.enabled && input_queue.controls_ready,
+                                     input_queue.epoch, movement_generation, input_queue.movement_available);
 }
 
 JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativePadSession(JNIEnv *env, jclass cls) {
@@ -295,13 +297,14 @@ static bool allowed_pad_binding(jint binding) {
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePadInput(
-        JNIEnv *env, jclass cls, jlong session, jint binding, jboolean pressed) {
+        JNIEnv *env, jclass cls, jlong session, jint binding, jboolean pressed, jboolean menu) {
     (void)env;
     (void)cls;
     if (!allowed_pad_binding(binding)) return;
     pthread_mutex_lock(&input_queue.lock);
-    if (session && session == pad_session_locked()) {
-        enqueue_key(binding, pressed ? INPUT_PAD_PRESS : INPUT_PAD_RELEASE);
+    if (session && session == pad_session_locked() && menu != input_queue.movement_available) {
+        if (menu) enqueue_key(binding, pressed ? INPUT_MENU_PAD_PRESS : INPUT_MENU_PAD_RELEASE);
+        else enqueue_key(binding, pressed ? INPUT_PAD_PRESS : INPUT_PAD_RELEASE);
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
@@ -312,31 +315,19 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePadLook(
     (void)cls;
     if (!isfinite(dx) || !isfinite(dy) || (dx == 0.0 && dy == 0.0)) return;
     pthread_mutex_lock(&input_queue.lock);
-    if (session && session == pad_session_locked()) {
+    if (session && session == pad_session_locked() && input_queue.movement_available) {
         enqueue_input((InputEvent){.type = INPUT_PAD_LOOK, .look = {.dx = dx, .dy = dy}});
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuPadInput(
-        JNIEnv *env, jclass cls, jint binding, jboolean pressed) {
-    (void)env;
-    (void)cls;
-    if (!allowed_pad_binding(binding)) return;
-    pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.enabled && !input_queue.movement_available) {
-        enqueue_key(binding, pressed ? INPUT_MENU_PAD_PRESS : INPUT_MENU_PAD_RELEASE);
-    }
-    pthread_mutex_unlock(&input_queue.lock);
-}
-
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuTouch(
-        JNIEnv *env, jclass cls, jint phase, jint id, jfloat x, jfloat y, jlong time_ns) {
+        JNIEnv *env, jclass cls, jlong session, jint phase, jint id, jfloat x, jfloat y, jlong time_ns) {
     (void)env;
     (void)cls;
     if (phase < TOUCH_DOWN || phase > TOUCH_CANCEL) return;
     pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.enabled && !input_queue.movement_available) {
+    if (session && session == pad_session_locked() && !input_queue.movement_available) {
         enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch = {
             .phase = (TouchPhase)phase,
             .id = id,
@@ -349,11 +340,13 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuTouch(
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuMouse(
-        JNIEnv *env, jclass cls, jint kind, jfloat x, jfloat y, jint buttons) {
+        JNIEnv *env, jclass cls, jlong session, jint kind, jfloat x, jfloat y, jint buttons) {
     (void)env;
     (void)cls;
     pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.enabled) {
+    // A physical mouse can be released after the cursor changes modes.
+    // Only a change of window/focus invalidates its button stream.
+    if (session && input_queue.enabled && (uint32_t)((uint64_t)session >> 32) == input_queue.epoch) {
         if (kind == 0) {
             enqueue_input((InputEvent){.type = INPUT_HOVER, .mouse = {
                 .x = x, .y = y + input_queue.keyboard_offset_y,
@@ -1576,6 +1569,7 @@ static void poll_events_inner(void) {
     unsigned epoch = input_queue.epoch;
     double density_scale = input_queue.density_scale;
     bool focused = input_queue.enabled;
+    bool publish_controls = focused && !input_queue.controls_ready;
     // Consume the wakeup with the queue snapshot. Events arriving during
     // callbacks remain pending. After stop, any further wait returns immediately.
     atomic_store_explicit(&input_queue.wait.pending, stopped, memory_order_relaxed);
@@ -1606,6 +1600,13 @@ static void poll_events_inner(void) {
     if (focused) {
         int64_t now_ns = have_time ? now.tv_sec * NS_PER_SECOND + now.tv_nsec : -1;
         bamboo_input_dispatch(&input_state, &glfw_input, window, &events, density_scale, now_ns);
+        // Publish only after focus callbacks and old key releases have run.
+        // A second pause during those callbacks invalidates this snapshot.
+        if (publish_controls) {
+            pthread_mutex_lock(&input_queue.lock);
+            if (epoch == input_queue.epoch) input_queue.controls_ready = true;
+            pthread_mutex_unlock(&input_queue.lock);
+        }
     }
     if (surface_changed) {
         const unsigned previous = egl_binding.revision;

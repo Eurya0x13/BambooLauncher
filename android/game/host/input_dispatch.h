@@ -45,6 +45,13 @@ typedef struct {
     uint8_t keys[GLFW_KEY_LAST + 1], buttons[GLFW_MOUSE_BUTTON_LAST + 1];
 } InputState;
 
+// A popup can outlive its Surface or a complete menu -> game -> menu
+// transition. Zero means unavailable. Bit 0 identifies the displayed layout.
+static inline uint64_t bamboo_pad_session(bool ready, unsigned epoch, unsigned generation, bool captured) {
+    if (!ready) return 0;
+    return ((uint64_t)epoch << 32) | ((generation & 0x3fffffffu) << 2) | 2u | captured;
+}
+
 bool bamboo_input_push(InputQueue *queue, InputEvent event);
 void bamboo_input_cursor(InputState *state, const InputSink *sink, void *window, bool captured,
                          unsigned generation);

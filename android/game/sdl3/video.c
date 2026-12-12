@@ -146,7 +146,9 @@ static void set_window_callbacks(GLFWwindow *native) {
 }
 
 static bool relative_mouse(bool enabled) {
-    SDL_Window *window = SDL_GetMouseFocus();
+    // SDL drives relative mode from keyboard focus. On focus loss mouse
+    // focus is already NULL while SDL releases the old keyboard window.
+    SDL_Window *window = SDL_GetKeyboardFocus();
     struct SDL_VideoData *video = SDL_GetVideoDevice()->internal;
     if (!window || window != video->presented) return true;
     GLFWwindow *native = video->context;
