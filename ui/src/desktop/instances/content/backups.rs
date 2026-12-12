@@ -156,36 +156,36 @@ impl AppShell {
                 .gap(SPACE_S2)
                 .flex_wrap()
                 .children([0usize, 3, 5, 10, 20].into_iter().map(|count| {
-                Button::new(
-                    ("backup-count", count),
-                    if count == 0 {
-                        tr!("关闭").into()
-                    } else {
-                        tr_format!("保留 {} 份", count)
-                    },
-                )
-                .tile()
-                .size(ControlSize::Small)
-                .variant(ButtonVariant::Secondary)
-                .selected(catalog.automatic == count)
-                .state(ButtonState::disabled_if(busy))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if count > 0
-                        && let Some(Page::Ready(data, _)) = &view.detail.content.backups
-                    {
-                        let mut per_world = std::collections::HashMap::new();
-                        let mut remove = 0;
-                        for b in &data.backups {
-                            if b.kind == Kind::Automatic {
-                                let n = per_world.entry(&b.folder).or_insert(0usize);
-                                *n += 1;
-                                if *n > count {
-                                    remove += 1
+                    Button::new(
+                        ("backup-count", count),
+                        if count == 0 {
+                            tr!("关闭").into()
+                        } else {
+                            tr_format!("保留 {} 份", count)
+                        },
+                    )
+                    .tile()
+                    .size(ControlSize::Small)
+                    .variant(ButtonVariant::Secondary)
+                    .selected(catalog.automatic == count)
+                    .state(ButtonState::disabled_if(busy))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if count > 0
+                            && let Some(Page::Ready(data, _)) = &view.detail.content.backups
+                        {
+                            let mut per_world = std::collections::HashMap::new();
+                            let mut remove = 0;
+                            for b in &data.backups {
+                                if b.kind == Kind::Automatic {
+                                    let n = per_world.entry(&b.folder).or_insert(0usize);
+                                    *n += 1;
+                                    if *n > count {
+                                        remove += 1
+                                    }
                                 }
                             }
-                        }
-                        if remove > 0 {
-                            view.confirm(
+                            if remove > 0 {
+                                view.confirm(
                                 tr!("更新保留策略"),
                                 tr_format!(
                                     "将清理 {} 份较早的自动备份，手动备份和覆盖前备份不受影响。",
@@ -200,12 +200,12 @@ impl AppShell {
                                     view.run_backup(id, Action::SetAutomatic(count), window, cx)
                                 },
                             );
-                            return;
+                                return;
+                            }
                         }
-                    }
-                    view.run_backup(id, Action::SetAutomatic(count), window, cx);
-                }))
-            }));
+                        view.run_backup(id, Action::SetAutomatic(count), window, cx);
+                    }))
+                }));
         let settings = self
             .workspace_panel(cx)
             .gap(SPACE_S2)
