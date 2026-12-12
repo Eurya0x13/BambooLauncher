@@ -127,6 +127,26 @@ static void check_jvm_defaults(void) {
     assert(bamboo_jvm_append_defaults(bounded, 2, 2, 3, &pools, &storage) == 3);
     assert(strcmp(bounded[3], "sentinel") == 0);
     assert(bamboo_jvm_append_defaults(bounded, 3, 3, 3, &pools, &storage) == 3);
+
+    const char *custom[16] = {"-XX:ConcGCThreads=6", "-XX:InitialCodeCacheSize=150m"};
+    count = bamboo_jvm_append_defaults(custom, 2, 2, LENGTH(custom), &pools, &storage);
+    assert(contains(custom, count, "-XX:ParallelGCThreads=6"));
+    assert(contains(custom, count, "-XX:ReservedCodeCacheSize=157286400"));
+    const char *small[16] = {"-XX:InitialCodeCacheSize=150M", "-XX:InitialCodeCacheSize=65536k"};
+    count = bamboo_jvm_append_defaults(small, 2, 2, LENGTH(small), &pools, &storage);
+    assert(contains(small, count, "-XX:ReservedCodeCacheSize=128m"));
+    const char *pinned[16] = {"-XX:InitialCodeCacheSize=150M", "-XX:ReservedCodeCacheSize=256m"};
+    count = bamboo_jvm_append_defaults(pinned, 2, 2, LENGTH(pinned), &pools, &storage);
+    assert(contains(pinned, count, "-XX:ReservedCodeCacheSize=256m"));
+    assert(!contains(pinned, count, "-XX:ReservedCodeCacheSize=157286400"));
+    const char *overrides[16] = {"-XX:ConcGCThreads=6", "-XX:ConcGCThreads=2", "-XX:ProfiledCodeHeapSize=96m"};
+    count = bamboo_jvm_append_defaults(overrides, 3, 3, LENGTH(overrides), &pools, &storage);
+    assert(contains(overrides, count, "-XX:ParallelGCThreads=4"));
+    assert(!contains(overrides, count, "-XX:ReservedCodeCacheSize=128m"));
+    const char *explicit_pools[16] = {"-XX:ConcGCThreads=6", "-XX:ParallelGCThreads=8"};
+    count = bamboo_jvm_append_defaults(explicit_pools, 2, 2, LENGTH(explicit_pools), &pools, &storage);
+    assert(contains(explicit_pools, count, "-XX:ParallelGCThreads=8"));
+    assert(!contains(explicit_pools, count, "-XX:ParallelGCThreads=6"));
 }
 
 int main(void) {

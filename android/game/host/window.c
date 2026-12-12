@@ -48,6 +48,7 @@ static struct {
     bool focused;
     bool stopped;
     bool graphics_failed;
+    uint64_t scheduling_revision;
     unsigned generation;
     unsigned claimed_generation;
 } host = {
@@ -518,6 +519,19 @@ static void read_window_size(ANativeWindow *window) {
     }
 }
 
+static bool foreground_locked(void) {
+    return host.focused && host.surface.resumed && host.pending && !host.stopped;
+}
+
+// Joining the scheduler and closing a platform hint session can block. Release
+// the window lock first so the render thread can always retire its surface.
+static void unlock_and_update_scheduling(void) {
+    const bool foreground = foreground_locked();
+    const uint64_t revision = ++host.scheduling_revision;
+    pthread_mutex_unlock(&host.lock);
+    bamboo_adpf_set_foreground(foreground, revision);
+}
+
 void bamboo_set_window(ANativeWindow *window) {
     pthread_mutex_lock(&host.lock);
     if (!window || host.pending == window) {
@@ -538,7 +552,7 @@ void bamboo_set_window(ANativeWindow *window) {
     sync_input(true);
     __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_PUBLISHED generation=%u", host.generation);
     pthread_cond_broadcast(&host.changed);
-    pthread_mutex_unlock(&host.lock);
+    unlock_and_update_scheduling();
 }
 
 void bamboo_resize_window(ANativeWindow *window) {
@@ -564,6 +578,8 @@ void bamboo_retire_window(void) {
     sync_input(true);
     __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_RETIRING generation=%u", retired);
     pthread_cond_broadcast(&host.changed);
+    unlock_and_update_scheduling();
+    pthread_mutex_lock(&host.lock);
     // NativeActivity has not finished TERM_WINDOW while this handler is waiting.
     // The render thread can finish its existing work but cannot claim this window again.
     while (host.claimed_generation == retired) {
@@ -581,8 +597,7 @@ void bamboo_set_resumed(bool resumed) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "Activity %s", resumed ? "resumed" : "paused");
         pthread_cond_broadcast(&host.changed);
     }
-    bamboo_adpf_set_foreground(host.focused && host.surface.resumed && !host.stopped);
-    pthread_mutex_unlock(&host.lock);
+    unlock_and_update_scheduling();
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeSurfacePaused(JNIEnv *env, jclass cls) {
@@ -596,8 +611,7 @@ void bamboo_set_focus(bool focused) {
     host.focused = focused;
     sync_input(!focused);
     __android_log_print(ANDROID_LOG_INFO, TAG, "Window focus %s", focused ? "gained" : "lost");
-    bamboo_adpf_set_foreground(host.focused && host.surface.resumed && !host.stopped);
-    pthread_mutex_unlock(&host.lock);
+    unlock_and_update_scheduling();
 }
 
 void bamboo_set_touch_density(int density) {
@@ -631,10 +645,9 @@ bool bamboo_reset_window_session(void) {
 #endif
 
 void bamboo_stop_window(void) {
-    bamboo_adpf_shutdown();
     pthread_mutex_lock(&host.lock);
     stop_window_locked();
-    pthread_mutex_unlock(&host.lock);
+    unlock_and_update_scheduling();
 }
 
 static void enqueue_pointer(AInputEvent *event, size_t index, TouchPhase phase) {
@@ -867,7 +880,7 @@ static void report_focus(_GLFWwindow *window, bool focused) {
 static GLFWbool window_focused(_GLFWwindow *window) {
     (void)window;
     pthread_mutex_lock(&host.lock);
-    bool focused = host.focused && host.surface.resumed && host.pending && !host.stopped;
+    bool focused = foreground_locked();
     pthread_mutex_unlock(&host.lock);
     return focused ? GLFW_TRUE : GLFW_FALSE;
 }
@@ -944,7 +957,7 @@ static void fail_surface(unsigned failed_generation, EGLint error, const char *o
     pthread_mutex_lock(&host.lock);
     host.graphics_failed = true;
     stop_window_locked();
-    pthread_mutex_unlock(&host.lock);
+    unlock_and_update_scheduling();
 }
 
 static EGLint reattach_surface(_GLFWwindow *window) {
@@ -1418,6 +1431,7 @@ bool bamboo_finish_window(void) {
 
 static void destroy_window(_GLFWwindow *window) {
     if (window == game_window && window->context.client != GLFW_NO_API) {
+        bamboo_adpf_reset_session();
 #if BAMBOO_ANDROID_LEGACY_GL
         if (legacy_zig_gl) bambooLegacyGlDestroy(window->context.egl.handle);
 #endif

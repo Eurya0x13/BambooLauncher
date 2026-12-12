@@ -30,6 +30,16 @@ rates_source="$game/present/frame_rates.c"
 "${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
     "$game/host/thread_sched.c" "$game/host/jvm_tuning.c" "$c_tests/thread_sched_test.c" -o "$scratch/thread_sched_test"
 "$scratch/thread_sched_test"
+"${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
+    "$game/host/thread_sched.c" "$c_tests/thread_sched_lifecycle_test.c" \
+    -Wl,--wrap=openat,--wrap=getpriority,--wrap=setpriority,--wrap=sched_setaffinity,--wrap=pthread_cond_timedwait \
+    -o "$scratch/thread_sched_lifecycle_test"
+"$scratch/thread_sched_lifecycle_test"
+"${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread -I "$tests/native/support" \
+    -Dclock_gettime=test_clock_gettime -Ddlopen=test_dlopen -Ddlsym=test_dlsym \
+    "$game/host/adpf.c" "$c_tests/adpf_test.c" \
+    -o "$scratch/adpf_test"
+"$scratch/adpf_test"
 "${CC:-cc}" "${cc_flags[@]}" -D_POSIX_C_SOURCE=200809L -pthread \
     "$game/host/event_wait.c" "$c_tests/event_wait_test.c" -o "$scratch/event_wait_test"
 "${CC:-cc}" "${cc_flags[@]}" "$c_tests/surface_lifecycle_test.c" -o "$scratch/surface_lifecycle_test"

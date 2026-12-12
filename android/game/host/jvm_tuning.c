@@ -1,6 +1,9 @@
 #include "jvm_tuning.h"
 
+#include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static unsigned clamp_threads(unsigned count) {
@@ -30,21 +33,65 @@ static bool has_option(const char *const *options, size_t count, const char *val
     return false;
 }
 
+// Follow HotSpot's last-value rule. Leave malformed options for the VM to diagnose.
+static uint64_t numeric_option(const char *const *options, size_t count, const char *prefix, bool bytes) {
+    const size_t length = strlen(prefix);
+    for (size_t i = count; i > 0; --i) {
+        if (strncmp(options[i - 1], prefix, length) != 0) continue;
+        const char *value = options[i - 1] + length;
+        if (*value < '0' || *value > '9') return 0;
+        char *end;
+        errno = 0;
+        const uint64_t number = strtoull(value, &end, 10);
+        if (errno) return 0;
+        if (!*end) return number;
+        if (!bytes || end[1]) return 0;
+        unsigned shift;
+        switch (*end) {
+            case 'k': case 'K': shift = 10; break;
+            case 'm': case 'M': shift = 20; break;
+            case 'g': case 'G': shift = 30; break;
+            default: return 0;
+        }
+        return number <= (UINT64_MAX >> shift) ? number << shift : 0;
+    }
+    return 0;
+}
+
 size_t bamboo_jvm_append_defaults(const char **options, size_t user_count, size_t count, size_t capacity,
                                  const BambooCpuPools *pools, BambooJvmTuning *storage) {
     const unsigned high = pools->split ? pools->high_count : pools->count;
     const unsigned background = pools->split ? pools->background_count : pools->count / 2;
-    snprintf(storage->parallel_gc, sizeof(storage->parallel_gc), "-XX:ParallelGCThreads=%u", clamp_threads(high));
+    // G1 requires ParallelGCThreads >= ConcGCThreads.
+    const uint64_t concurrent = numeric_option(options, user_count, "-XX:ConcGCThreads=", false);
+    unsigned parallel = clamp_threads(high);
+    if (concurrent > parallel && concurrent <= UINT32_MAX) parallel = (unsigned)concurrent;
+    snprintf(storage->parallel_gc, sizeof(storage->parallel_gc), "-XX:ParallelGCThreads=%u", parallel);
     snprintf(storage->background_threads, sizeof(storage->background_threads), "-Dmax.bg.threads=%u",
              clamp_threads(background));
+    const bool use_g1_defaults = !has_gc_choice(options, user_count);
+    // Let the VM size individually configured heaps. Otherwise even its own
+    // default reservation can be smaller than the requested initial cache.
+    const bool custom_heaps = has_option(options, user_count, "-XX:NonNMethodCodeHeapSize") ||
+                              has_option(options, user_count, "-XX:ProfiledCodeHeapSize") ||
+                              has_option(options, user_count, "-XX:NonProfiledCodeHeapSize");
+    const uint64_t initial = numeric_option(options, user_count, "-XX:InitialCodeCacheSize=", true);
+    const char *reservation = "-XX:ReservedCodeCacheSize=128m";
+    if (initial > (128u << 20)) {
+        snprintf(storage->reserved_cache, sizeof(storage->reserved_cache), "-XX:ReservedCodeCacheSize=%" PRIu64, initial);
+        reservation = storage->reserved_cache;
+    }
     const char *const defaults[] = {
-        "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=15", storage->parallel_gc, "-XX:ConcGCThreads=1",
-        "-XX:InitiatingHeapOccupancyPercent=35", "-XX:G1ReservePercent=15",
-        "-XX:CICompilerCount=2", "-XX:ReservedCodeCacheSize=128m", storage->background_threads,
+        use_g1_defaults ? "-XX:+UseG1GC" : NULL,
+        use_g1_defaults ? "-XX:MaxGCPauseMillis=15" : NULL,
+        use_g1_defaults ? storage->parallel_gc : NULL,
+        use_g1_defaults ? "-XX:ConcGCThreads=1" : NULL,
+        use_g1_defaults ? "-XX:InitiatingHeapOccupancyPercent=35" : NULL,
+        use_g1_defaults ? "-XX:G1ReservePercent=15" : NULL,
+        "-XX:CICompilerCount=2", custom_heaps ? NULL : reservation, storage->background_threads,
     };
-    const size_t first = has_gc_choice(options, user_count) ? 6 : 0;
-    for (size_t i = first; i < sizeof(defaults) / sizeof(defaults[0]) && count < capacity; ++i) {
-        if (!has_option(options, user_count, defaults[i])) options[count++] = defaults[i];
+    for (size_t i = 0; i < sizeof(defaults) / sizeof(defaults[0]) && count < capacity; ++i) {
+        if (defaults[i] && !has_option(options, user_count, defaults[i])) options[count++] = defaults[i];
     }
     return count;
 }

@@ -148,9 +148,15 @@ static struct {
 static bool read_task(int task_directory, pid_t tid, Task *task) {
     char path[32], stat[1024];
     snprintf(path, sizeof(path), "%d/stat", (int)tid);
-    const int fd = openat(task_directory, path, O_RDONLY | O_CLOEXEC);
+    int fd;
+    do {
+        fd = openat(task_directory, path, O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
     if (fd < 0) return false;
-    const ssize_t size = read(fd, stat, sizeof(stat) - 1);
+    ssize_t size;
+    do {
+        size = read(fd, stat, sizeof(stat) - 1);
+    } while (size < 0 && errno == EINTR);
     close(fd);
     if (size <= 0) return false;
     stat[size] = 0;
@@ -250,19 +256,30 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
     if (!tasks) return SIZE_MAX;
     for (size_t i = 0; i < *tracked_count; ++i) (*tracked)[i].seen = false;
     size_t submitter_count = 0;
-    struct dirent *item;
-    while ((item = readdir(tasks))) {
+    bool complete = true;
+    for (;;) {
+        errno = 0;
+        struct dirent *item = readdir(tasks);
+        if (!item) {
+            if (errno) complete = false;
+            break;
+        }
         char *end;
         const long id = strtol(item->d_name, &end, 10);
         if (*end || id <= 0 || id > INT_MAX) continue;
+        size_t index = 0;
+        while (index < *tracked_count && (*tracked)[index].task.tid != id) ++index;
         Task task;
-        if (!read_task(dirfd(tasks), (pid_t)id, &task)) continue;
+        // A failed stat is not evidence of thread exit. Keep the original
+        // affinity and priority so a later scan or shutdown can restore them.
+        if (!read_task(dirfd(tasks), (pid_t)id, &task)) {
+            if (index < *tracked_count) complete = false;
+            continue;
+        }
         const BambooThreadRole role = bamboo_thread_role(task.name, task.tid == monitor.render_tid);
         if (role == BAMBOO_THREAD_SUBMIT && submitter_count < BAMBOO_ADPF_MAX_THREADS - 1) {
             submitters[submitter_count++] = task.tid;
         }
-        size_t index = 0;
-        while (index < *tracked_count && (*tracked)[index].task.tid != task.tid) ++index;
         if (index < *tracked_count) {
             ManagedTask *entry = &(*tracked)[index];
             if (entry->task.start == task.start) {
@@ -286,11 +303,12 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
         *entry = (ManagedTask){.task = task, .seen = true};
         apply_policy(entry, role, pools, compiler_non_prime);
     }
+    closedir(tasks);
+    if (!complete) return SIZE_MAX;
     for (size_t i = 0; i < *tracked_count;) {
         if ((*tracked)[i].seen) ++i;
         else (*tracked)[i] = (*tracked)[--*tracked_count];
     }
-    closedir(tasks);
     qsort(submitters, submitter_count, sizeof(*submitters), compare_tid);
     return submitter_count;
 }
@@ -322,6 +340,8 @@ static void *watch_tasks(void *unused) {
             }
             memcpy(previous, submitters, count * sizeof(*submitters));
             previous_count = count;
+        } else {
+            previous_count = SIZE_MAX;
         }
         pthread_mutex_lock(&monitor.lock);
         struct timespec until;

@@ -6,6 +6,7 @@
 typedef struct {
     char parallel_gc[48];
     char background_threads[32];
+    char reserved_cache[48];
 } BambooJvmTuning;
 
 // Generated option strings remain in storage until JNI_CreateJavaVM returns.
