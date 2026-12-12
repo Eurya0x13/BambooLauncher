@@ -57,6 +57,10 @@ final class GameTextInput extends SurfaceView {
         if (session == 0) openAt(-1, true);
     }
 
+    boolean isOpen() {
+        return session != 0;
+    }
+
     private void openAt(int anchor, boolean openChat) {
         bottom = anchor;
         if (session != 0) {

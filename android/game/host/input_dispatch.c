@@ -118,7 +118,8 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
     TouchUpdate move = {0};
     for (size_t i = 0; i < queue->count; i++) {
         const InputEvent *event = &queue->events[i];
-        if (event->type != INPUT_TOUCH || event->touch.phase != TOUCH_MOVE)
+        if ((event->type != INPUT_TOUCH || event->touch.phase != TOUCH_MOVE) &&
+            event->type != INPUT_PAD_LOOK)
             flush_move(state, sink, window, &move);
         release_old_controls(state, sink, window);
         switch (event->type) {
@@ -163,6 +164,21 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
         case INPUT_PAD_RELEASE:
             if (state->captured && event->generation == state->generation)
                 binding(state, sink, window, event->key.binding, PAD, event->type == INPUT_PAD_PRESS, 0);
+            break;
+        case INPUT_PAD_LOOK:
+            if (state->captured && event->generation == state->generation &&
+                (event->look.dx != 0.0 || event->look.dy != 0.0)) {
+                TouchUpdate delta = {.moved = true, .relative = true, .x = event->look.dx, .y = event->look.dy};
+                if (!bamboo_touch_coalesce_move(&move, delta)) {
+                    flush_move(state, sink, window, &move);
+                    if (event->generation == state->generation) apply_touch(state, sink, window, delta);
+                }
+            }
+            break;
+        case INPUT_MENU_PAD_PRESS:
+        case INPUT_MENU_PAD_RELEASE:
+            if (!state->captured && event->generation == state->generation)
+                binding(state, sink, window, event->key.binding, PAD, event->type == INPUT_MENU_PAD_PRESS, 0);
             break;
         case INPUT_EDITOR_KEY:
             if (!state->captured && event->generation == state->generation)

@@ -14,9 +14,10 @@ use crate::{
 pub use crate::android_insets::update_cutout;
 
 pub struct StartupAppearance {
-    pub colors: [i32; 8],
+    pub colors: [i32; 13],
     pub page_padding_dp: f32,
     pub track_height_dp: f32,
+    pub reduce_motion: bool,
 }
 
 struct NativeAppearance(fn([i32; 4], StartupAppearance));

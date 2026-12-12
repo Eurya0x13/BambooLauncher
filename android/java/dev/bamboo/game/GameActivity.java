@@ -5,7 +5,9 @@ import android.app.NativeActivity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.ColorDrawable;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,21 +22,24 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.PopupWindow;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.PopupWindow;
 
 import com.eurya0x13.bamboo.launcher.R;
 
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
 
 public final class GameActivity extends NativeActivity implements DisplayManager.DisplayListener {
     public static final String LAUNCH_REQUEST = "dev.bamboo.game.LAUNCH_REQUEST";
+    public static final String REDUCE_MOTION = "dev.bamboo.game.REDUCE_MOTION";
     public static final String TOUCH_LAYOUT = "dev.bamboo.game.TOUCH_LAYOUT";
+    public static final String TOUCH_CONTROLS_FILE = "dev.bamboo.game.TOUCH_CONTROLS_FILE";
     public static final String STARTUP_READY_FILE = "dev.bamboo.game.STARTUP_READY_FILE";
     public static final String STARTUP_LANGUAGE = "dev.bamboo.game.STARTUP_LANGUAGE";
     public static final String STARTUP_COLORS = "dev.bamboo.game.STARTUP_COLORS";
@@ -43,7 +48,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static final int MICROPHONE_REQUEST = 0xba7;
     private static volatile CapturePermission activeMicrophone;
     private static final long STARTUP_POLL_MS = 80;
-    private static final long MOVEMENT_PAD_POLL_MS = 100;
+    private static final long CONTROL_OVERLAY_POLL_MS = 100;
     private static final long FRAME_RATE_POLL_MS = 1000;
     private static final int[] NO_DISPLAY_MODES = new int[0];
 
@@ -56,6 +61,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native void nativeGameBack();
     private static native long nativePadSession();
     private static native void nativePadInput(long session, int binding, boolean pressed);
+    private static native void nativePadLook(long session, double dx, double dy);
+    private static native void nativeMenuPadInput(int binding, boolean pressed);
+    private static native void nativeMenuTouch(int phase, int id, float x, float y, long timeNs);
+    private static native void nativeMenuMouse(int kind, float x, float y, int buttons);
     private static native void nativeShowFrameRates(boolean visible);
     private static native long nativeFrameRates();
     private static native int nativeDisplayVoteMilliHz();
@@ -67,8 +76,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             int displayId, int rotation, int refreshMilliHz, int[] modes, int activeModeId);
 
     private PopupWindow debugButton;
-    private MovementPad movementPad;
-    private MovementPad.Spec[] controls;
+    private PopupWindow controlOverlayWindow;
+    private PopupWindow settingsWindow;
+    private GameSettingsPanel settingsPanel;
+    private ControlEditorPanel layoutEditor;
+    private FrameRateHud.Options hudOptions;
+    private ControlOverlayView controlOverlay;
+    private ControlProfile.Profile controlProfile;
+    private long controlSession;
     private GameTextInput textInput;
     private FrameRateHud frameRateHud;
     private Runnable removeBackCallback;
@@ -80,7 +95,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             () -> checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
             task -> uiHandler.post(task), this::requestMicrophone);
     private final Runnable pollStartup = this::refreshStartup;
-    private final Runnable pollMovementPad = this::refreshMovementPad;
+    private final Runnable pollControlOverlay = this::refreshControlOverlay;
     private final Runnable pollFrameRates = this::refreshFrameRates;
     private DisplayManager displayManager;
     private int publishedDisplayId = Display.INVALID_DISPLAY;
@@ -151,7 +166,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (getIntent().hasExtra(LAUNCH_REQUEST)) {
             getWindow().takeSurface(null);
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
-            controls = MovementPad.parse(getIntent().getStringExtra(TOUCH_LAYOUT));
+            String lang = getIntent().getStringExtra(STARTUP_LANGUAGE);
+            boolean zh = lang == null || lang.startsWith("zh");
+            controlProfile = ControlProfile.parseProfile(getIntent().getStringExtra(TOUCH_LAYOUT), zh);
+            hudOptions = new FrameRateHud.Options(this);
             textInput = new GameTextInput(this);
             textInput.getHolder().addCallback(this);
             addContentView(textInput, new ViewGroup.LayoutParams(
@@ -171,6 +189,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
+        if (settingsWindow != null) {
+            settingsWindow.dismiss();
+            return;
+        }
         if (textInput == null || !textInput.cancel()) nativeGameBack();
     }
 
@@ -218,7 +240,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         surfaceLive = false;
         syncWindowRefreshRate();
         if (textInput != null) textInput.cancel();
-        stopMovementPad();
+        stopControlOverlay();
         stopFrameRates();
         cancelFade();
         super.surfaceDestroyed(holder);
@@ -234,7 +256,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         super.onConfigurationChanged(configuration);
         if (textInput != null) textInput.cancel();
         dismissStartup();
-        stopMovementPad();
+        stopControlOverlay();
         stopFrameRates();
         refreshStartup();
     }
@@ -249,7 +271,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         } else {
             uiHandler.removeCallbacks(pollStartup);
             cancelFade();
-            stopMovementPad();
+            stopControlOverlay();
             stopFrameRates();
         }
     }
@@ -398,8 +420,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         View decor = getWindow().getDecorView();
         if (!resumed || !hasWindowFocus() || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) return;
         if (startupFinished || !getIntent().hasExtra(LAUNCH_REQUEST)) {
-            showDebugButton();
-            refreshMovementPad();
+            showProbeDebugButton();
+            refreshControlOverlay();
             if (frameRateHud == null) refreshFrameRates();
             return;
         }
@@ -507,8 +529,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         startupFinished = true;
         dismissStartup();
         if (resumed && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
-            showDebugButton();
-            refreshMovementPad();
+            refreshControlOverlay();
+            showProbeDebugButton();
             refreshFrameRates();
         }
     }
@@ -517,7 +539,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (textInput != null) textInput.cancel();
         uiHandler.removeCallbacks(pollStartup);
         dismissStartup();
-        stopMovementPad();
+        layoutEditor = null;
+        if (settingsWindow != null) settingsWindow.dismiss();
+        stopControlOverlay();
         stopFrameRates();
         if (debugButton != null) {
             debugButton.dismiss();
@@ -525,52 +549,228 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
-    private void refreshMovementPad() {
-        uiHandler.removeCallbacks(pollMovementPad);
+    private void refreshControlOverlay() {
+        uiHandler.removeCallbacks(pollControlOverlay);
         View decor = getWindow().getDecorView();
         if (!getIntent().hasExtra(LAUNCH_REQUEST) || !startupFinished || !surfaceLive ||
                 !resumed || !hasWindowFocus() || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) {
-            dismissMovementPad();
+            dismissControlOverlay();
             return;
         }
         long session = nativePadSession();
         boolean captured = session != 0;
         if (textInput != null) textInput.cursorChanged(captured);
-        if (movementPad != null && movementPad.session != session) dismissMovementPad();
-        if (captured) {
-            if (movementPad == null) {
-                movementPad = new MovementPad(this, decor, controls, session, GameActivity::nativePadInput);
+        boolean hideForImeOrEditor = (textInput != null && textInput.isOpen()) || settingsWindow != null;
+        if (hideForImeOrEditor) {
+            dismissControlOverlay();
+            uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
+            return;
+        }
+        if (controlOverlay != null && controlSession != session) {
+            controlOverlay.releaseAllInputs();
+        }
+        controlSession = session;
+        ensureControlOverlay(decor);
+        if (controlOverlay != null) {
+            controlOverlay.setCaptured(captured);
+        }
+        uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
+    }
+
+    private void ensureControlOverlay(View decor) {
+        if (controlOverlayWindow != null && controlOverlayWindow.isShowing()) return;
+        String lang = getIntent().getStringExtra(STARTUP_LANGUAGE);
+        boolean zh = lang == null || lang.startsWith("zh");
+        if (controlProfile == null) {
+            controlProfile = ControlProfile.defaultStore(zh).active();
+        }
+        ControlOverlayView view = new ControlOverlayView(this);
+        view.setLanguage(zh);
+        view.setProfile(controlProfile);
+        view.setMode(ControlOverlayView.MODE_PLAY);
+        view.setSettingsAction(() -> {
+            if (controlOverlay == view) openGameSettings();
+        });
+        view.setInputAction(() -> {
+            if (controlOverlay != view || settingsWindow != null || textInput == null
+                    || !resumed || !hasWindowFocus() || !surfaceLive) return;
+            view.releaseAllInputs();
+            textInput.open();
+            refreshControlOverlay();
+        });
+        view.setSink(new ControlOverlayView.Sink() {
+            @Override public void onPadKey(int binding, boolean pressed, boolean menuLayer) {
+                if (menuLayer) {
+                    nativeMenuPadInput(binding, pressed);
+                } else if (controlSession != 0) {
+                    nativePadInput(controlSession, binding, pressed);
+                }
             }
-        } else {
-            dismissMovementPad();
+
+            @Override public void onPadLook(double dx, double dy) {
+                if (controlSession != 0) {
+                    nativePadLook(controlSession, dx, dy);
+                }
+            }
+
+            @Override public void onMenuTouch(int phase, int pointerId, float x, float y, long timeNs) {
+                nativeMenuTouch(phase, pointerId, x, y, timeNs);
+            }
+
+            @Override public void onMenuMouse(int kind, float x, float y, int buttons) {
+                nativeMenuMouse(kind, x, y, buttons);
+            }
+        });
+        PopupWindow window = new PopupWindow(view,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                false);
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setAnimationStyle(0);
+        window.setClippingEnabled(false);
+        window.setTouchModal(false);
+        window.setSplitTouchEnabled(true);
+        try {
+            window.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, 0);
+            controlOverlay = view;
+            controlOverlayWindow = window;
+        } catch (WindowManager.BadTokenException ignored) {
+            controlOverlay = null;
+            controlOverlayWindow = null;
         }
-        uiHandler.postDelayed(pollMovementPad, MOVEMENT_PAD_POLL_MS);
     }
 
-    private void stopMovementPad() {
-        uiHandler.removeCallbacks(pollMovementPad);
-        dismissMovementPad();
+    private void stopControlOverlay() {
+        uiHandler.removeCallbacks(pollControlOverlay);
+        dismissControlOverlay();
     }
 
-    private void dismissMovementPad() {
-        if (movementPad != null) {
-            movementPad.dismiss();
-            movementPad = null;
+    private void dismissControlOverlay() {
+        if (controlOverlay != null) {
+            controlOverlay.releaseAllInputs();
+            controlOverlay = null;
         }
+        if (controlOverlayWindow != null) {
+            controlOverlayWindow.dismiss();
+            controlOverlayWindow = null;
+        }
+    }
+
+    private void openGameSettings() {
+        View decor = getWindow().getDecorView();
+        if (settingsWindow != null || !resumed || !surfaceLive || !hasWindowFocus()
+                || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) return;
+        FrameLayout root = new FrameLayout(this);
+        root.setMotionEventSplittingEnabled(false);
+        settingsPanel = new GameSettingsPanel(StartupPanel.localizedContext(this, getIntent()),
+                getIntent().getIntArrayExtra(STARTUP_COLORS), controlProfile, hudOptions,
+                this::onBackPressed, this::openInGameLayoutEditor,
+                getIntent().getBooleanExtra(REDUCE_MOTION, false), controlsFile());
+        root.addView(settingsPanel);
+        PopupWindow window = new PopupWindow(root, ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT, true) {
+            // PopupDecorView handles Back itself. Keep the editor's discard guard in that path.
+            @Override public void dismiss() {
+                if (layoutEditor != null && resumed && !isFinishing() && !isDestroyed()) {
+                    layoutEditor.handleBack();
+                } else {
+                    super.dismiss();
+                }
+            }
+        };
+        window.setAnimationStyle(0);
+        window.setClippingEnabled(false);
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setOnDismissListener(() -> {
+            if (settingsPanel != null) settingsPanel.commitSensitivity();
+            settingsWindow = null;
+            settingsPanel = null;
+            layoutEditor = null;
+            refreshStartup();
+        });
+        try {
+            window.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, 0);
+            settingsWindow = window;
+            settingsPanel.enter(settingsPanel, 1);
+            stopControlOverlay();
+            stopFrameRates();
+        } catch (WindowManager.BadTokenException ignored) {
+            settingsPanel = null;
+        }
+    }
+
+    private File controlsFile() {
+        String path = getIntent().getStringExtra(TOUCH_CONTROLS_FILE);
+        return path == null || path.isEmpty() ? null : new File(path);
+    }
+
+    private void openInGameLayoutEditor() {
+        if (layoutEditor != null || settingsWindow == null || !resumed || isFinishing() || isDestroyed()) return;
+        String lang = getIntent().getStringExtra(STARTUP_LANGUAGE);
+        boolean zh = lang == null || lang.startsWith("zh");
+        settingsPanel.commitSensitivity();
+        File file = controlsFile();
+        ControlProfile.Store store = ControlProfile.loadStoreFile(file, zh);
+        if (controlProfile != null) {
+            // A profile migrated from the old Lua layout may only exist in memory.
+            boolean matched = false;
+            for (int i = 0; i < store.profiles.size(); i++) {
+                if (store.profiles.get(i).id.equals(controlProfile.id)) {
+                    store.activeProfileId = controlProfile.id;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched && store.profiles.size() < ControlProfile.MAX_PROFILES) {
+                store.profiles.add(controlProfile.copy());
+                store.activeProfileId = controlProfile.id;
+            }
+        }
+        int[] colors = getIntent().getIntArrayExtra(STARTUP_COLORS);
+        ControlEditorPanel panel = new ControlEditorPanel(this, store, zh, colors, new ControlEditorPanel.Callbacks() {
+            @Override public boolean onSave(ControlProfile.Store updated) {
+                if (!ControlProfile.saveStoreFile(file, updated, zh)) return false;
+                controlProfile = updated.active().copy();
+                dismissInGameLayoutEditor();
+                return true;
+            }
+
+            @Override public void onCancel() {
+                dismissInGameLayoutEditor();
+            }
+        });
+        layoutEditor = panel;
+        settingsPanel.setVisibility(View.GONE);
+        FrameLayout root = (FrameLayout) settingsWindow.getContentView();
+        root.setBackgroundColor(0x66000000);
+        root.addView(panel);
+        settingsPanel.enter(panel, 1);
+        panel.requestApplyInsets();
+    }
+
+    private void dismissInGameLayoutEditor() {
+        if (layoutEditor == null || settingsWindow == null) return;
+        FrameLayout root = (FrameLayout) settingsWindow.getContentView();
+        root.removeView(layoutEditor);
+        layoutEditor = null;
+        root.setBackgroundColor(Color.TRANSPARENT);
+        settingsPanel.updateProfile(controlProfile);
+        settingsPanel.setVisibility(View.VISIBLE);
+        settingsPanel.enter(settingsPanel, -1);
     }
 
     private void refreshFrameRates() {
         View decor = getWindow().getDecorView();
-        if (!getIntent().hasExtra(LAUNCH_REQUEST) || !startupFinished || !surfaceLive ||
+        if (hudOptions == null || !hudOptions.enabled || settingsWindow != null || !startupFinished || !surfaceLive ||
                 !resumed || !hasWindowFocus() || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) {
             stopFrameRates();
             return;
         }
         if (frameRateHud == null) {
-            frameRateHud = new FrameRateHud(this, decor);
-            nativeShowFrameRates(true);
+            frameRateHud = new FrameRateHud(this, decor, hudOptions, controlProfile);
+            nativeShowFrameRates(hudOptions.needsFrames());
         } else {
-            frameRateHud.update(nativeFrameRates());
+            frameRateHud.update(hudOptions.needsFrames() ? nativeFrameRates() : -1L);
         }
         syncWindowRefreshRate();
         uiHandler.removeCallbacks(pollFrameRates);
@@ -586,26 +786,18 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
-    private void showDebugButton() {
-        if (debugButton != null || isFinishing() ||
+    private void showProbeDebugButton() {
+        if (getIntent().hasExtra(LAUNCH_REQUEST) || debugButton != null || isFinishing() ||
                 getPackageName().equals("com.eurya0x13.bamboo.launcher.ballgame")) {
             return;
         }
         Context strings = StartupPanel.localizedContext(this, getIntent());
         int size = Math.round(48 * getResources().getDisplayMetrics().density);
         int inset = Math.round(12 * getResources().getDisplayMetrics().density);
-        LinearLayout controls = new LinearLayout(this);
-        if (getIntent().hasExtra(LAUNCH_REQUEST)) {
-            Button keyboard = gameButton(strings.getString(R.string.game_keyboard),
-                    strings.getString(R.string.game_text_input));
-            keyboard.setOnClickListener(v -> textInput.open());
-            controls.addView(keyboard, size, size);
-        }
         Button debug = gameButton(strings.getString(R.string.game_debug_key),
                 strings.getString(R.string.game_debug_hud));
         debug.setOnClickListener(v -> requestDebugHud());
-        controls.addView(debug, size, size);
-        debugButton = new PopupWindow(controls, size * controls.getChildCount(), size, false);
+        debugButton = new PopupWindow(debug, size, size, false);
         debugButton.setAnimationStyle(0);
         try {
             debugButton.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, inset, inset);

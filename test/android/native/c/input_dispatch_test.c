@@ -145,10 +145,44 @@ static void editor_shortcut_and_repeat(void) {
     expect(&f, 7, 'k', ESC);
 }
 
+static void pad_look_and_menu_assist(void) {
+    Fixture f = {0};
+    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    InputEvent look_events[] = {
+        {.type = INPUT_PAD_LOOK, .generation = 1, .look = {3.5, -1.0}},
+        {.type = INPUT_PAD_LOOK, .generation = 1, .look = {6.5, 2.0}},
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = GLFW_KEY_LEFT_SHIFT},
+        {.type = INPUT_PAD_LOOK, .generation = 1, .look = {4.0, 0.0}},
+        {.type = INPUT_MENU_PAD_PRESS, .generation = 1, .key.binding = ESC},
+    };
+    dispatch(&f, look_events, sizeof(look_events) / sizeof(*look_events));
+    assert(f.count == 3);
+    expect(&f, 0, 'R', 0);
+    assert(f.calls[0].x == 10.0);
+    expect(&f, 1, 'K', GLFW_KEY_LEFT_SHIFT);
+    expect(&f, 2, 'R', 0);
+    assert(f.calls[2].x == 4.0);
+
+    // Switching to menu auto-releases captured pad keys and allows menu assist bindings.
+    bamboo_input_cursor(&f.state, &sink, &f, false, 2);
+    assert(f.count == 4);
+    expect(&f, 3, 'k', GLFW_KEY_LEFT_SHIFT);
+    InputEvent menu_events[] = {
+        {.type = INPUT_MENU_PAD_PRESS, .generation = 2, .key.binding = GLFW_KEY_LEFT_SHIFT},
+        {.type = INPUT_PAD_LOOK, .generation = 2, .look = {9.0, 0.0}},
+        {.type = INPUT_MENU_PAD_RELEASE, .generation = 2, .key.binding = GLFW_KEY_LEFT_SHIFT},
+    };
+    dispatch(&f, menu_events, sizeof(menu_events) / sizeof(*menu_events));
+    assert(f.count == 6);
+    expect(&f, 4, 'K', GLFW_KEY_LEFT_SHIFT);
+    expect(&f, 5, 'k', GLFW_KEY_LEFT_SHIFT);
+}
+
 int main(void) {
     ordered_burst();
     simultaneous_sources();
     cursor_change_inside_callback();
     editor_shortcut_and_repeat();
+    pad_look_and_menu_assist();
     puts("GLFW input dispatch passed");
 }

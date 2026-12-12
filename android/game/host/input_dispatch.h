@@ -7,7 +7,9 @@
 typedef enum {
     INPUT_TOUCH, INPUT_HOVER, INPUT_MOUSE, INPUT_MOUSE_CANCEL,
     INPUT_KEY_PRESS, INPUT_KEY_RELEASE, INPUT_KEY_TAP, INPUT_OPEN_CHAT,
-    INPUT_PAD_PRESS, INPUT_PAD_RELEASE, INPUT_EDITOR_KEY, INPUT_CHARACTER,
+    INPUT_PAD_PRESS, INPUT_PAD_RELEASE, INPUT_PAD_LOOK,
+    INPUT_MENU_PAD_PRESS, INPUT_MENU_PAD_RELEASE,
+    INPUT_EDITOR_KEY, INPUT_CHARACTER,
 } InputType;
 
 typedef struct {
@@ -16,6 +18,7 @@ typedef struct {
     union {
         TouchEvent touch;
         struct { double x, y; unsigned buttons; } mouse;
+        struct { double dx, dy; } look;
         struct { int binding, mods; } key;
         unsigned codepoint;
     };

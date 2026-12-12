@@ -83,7 +83,7 @@ final class StartupPanel extends FrameLayout {
         super(context);
         strings = localizedContext(context, launch);
         int[] palette = launch.getIntArrayExtra(GameActivity.STARTUP_COLORS);
-        if (palette == null || palette.length != FALLBACK.length) palette = FALLBACK;
+        if (palette == null || palette.length < FALLBACK.length) palette = FALLBACK;
         pagePadding = dp(launch.getFloatExtra(GameActivity.STARTUP_PADDING, 12f));
         trackHeight = dp(launch.getFloatExtra(GameActivity.STARTUP_TRACK_HEIGHT, 8f));
         font = loadFont(context, "GoogleSans-Regular.ttf", Typeface.DEFAULT);

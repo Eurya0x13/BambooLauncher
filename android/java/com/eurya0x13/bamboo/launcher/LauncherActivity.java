@@ -34,6 +34,7 @@ import java.io.OutputStream;
 
 import dev.gpui.mobile.GpuiInputActivity;
 import dev.bamboo.game.GameActivity;
+import dev.bamboo.game.LayoutEditorActivity;
 
 public final class LauncherActivity extends GpuiInputActivity {
     private static final int EDITOR_CLOSED = 6;
@@ -52,6 +53,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     private long gameId;
     private int[] editorColors = {0xff282828, 0xffe3e3e3, 0xffc6c6c6, 0xff8bd6b6};
     private int[] startupColors;
+    private boolean reduceMotion;
     private float startupPadding;
     private float startupTrackHeight;
 
@@ -248,9 +250,10 @@ public final class LauncherActivity extends GpuiInputActivity {
         }
     }
 
-    public void bambooSetStartupAppearance(int[] colors, float padding, float trackHeight) {
+    public void bambooSetStartupAppearance(int[] colors, float padding, float trackHeight, boolean reduced) {
         runOnUiThread(() -> {
             startupColors = colors;
+            reduceMotion = reduced;
             startupPadding = padding;
             startupTrackHeight = trackHeight;
         });
@@ -263,7 +266,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     @SuppressWarnings("deprecation")
-    public void bambooStartGame(long id, String request, String ready, String language, String layout) {
+    public void bambooStartGame(long id, String request, String ready, String language, String layout, String controlsFile) {
         runOnUiThread(() -> {
             if (gameId != 0 || isFinishing() || isDestroyed()) {
                 nativeGameResult(id, RESULT_FIRST_USER + 1);
@@ -276,6 +279,10 @@ public final class LauncherActivity extends GpuiInputActivity {
                 intent.putExtra(GameActivity.STARTUP_READY_FILE, ready);
                 intent.putExtra(GameActivity.STARTUP_LANGUAGE, language);
                 intent.putExtra(GameActivity.TOUCH_LAYOUT, layout);
+                intent.putExtra(GameActivity.REDUCE_MOTION, reduceMotion);
+                if (controlsFile != null && !controlsFile.isEmpty()) {
+                    intent.putExtra(GameActivity.TOUCH_CONTROLS_FILE, controlsFile);
+                }
                 if (startupColors != null) {
                     intent.putExtra(GameActivity.STARTUP_COLORS, startupColors);
                     intent.putExtra(GameActivity.STARTUP_PADDING, startupPadding);
@@ -286,6 +293,21 @@ public final class LauncherActivity extends GpuiInputActivity {
                 Log.e("BambooLauncher", "Unable to open the game activity", error);
                 gameId = 0;
                 nativeGameResult(id, RESULT_FIRST_USER + 1);
+            }
+        });
+    }
+
+    public void bambooOpenLayoutEditor(String controlsFile, String language) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            try {
+                Intent intent = new Intent(this, LayoutEditorActivity.class);
+                intent.putExtra(LayoutEditorActivity.EXTRA_CONTROLS_FILE, controlsFile);
+                intent.putExtra(LayoutEditorActivity.EXTRA_LANGUAGE, language);
+                intent.putExtra(GameActivity.STARTUP_COLORS, startupColors);
+                startActivity(intent);
+            } catch (RuntimeException error) {
+                Log.e("BambooLauncher", "Unable to open the touch layout editor", error);
             }
         });
     }

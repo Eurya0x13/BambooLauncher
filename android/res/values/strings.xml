@@ -17,9 +17,15 @@
     <string name="startup_window_ready">Game frame ready</string>
     <string name="game_debug_key" translatable="false">F3</string>
     <string name="game_debug_hud">Minecraft debug screen (F3)</string>
+    <string name="game_cpu" translatable="false">CPU</string>
+    <string name="game_rss">RSS</string>
+    <string name="game_battery_temperature">Battery</string>
+    <string name="game_percent" translatable="false">%1$d%%</string>
+    <string name="game_rss_gib" translatable="false">%1$.2f GiB</string>
+    <string name="game_temperature_celsius" translatable="false">%1$.1f°C</string>
     <string name="game_fps_submit">Submit FPS</string>
     <string name="game_fps_present">Display FPS</string>
-    <string name="game_frame_time_present">Display frame time</string>
+    <string name="game_frame_time_present">Frame</string>
     <string name="game_frame_time_ms" translatable="false">%1$s ms</string>
     <string name="game_fps_unavailable" translatable="false">—</string>
     <string name="game_fps_estimated" translatable="false">≈%1$s</string>
@@ -28,6 +34,34 @@
     <string name="game_move_back">Move backward (S)</string>
     <string name="game_move_right">Move right (D)</string>
     <string name="game_keyboard">Input</string>
-    <string name="game_text_input">Game text input</string>
     <string name="terracotta_room">Terracotta multiplayer</string>
+    <string name="game_settings_title">Game settings</string>
+    <string name="game_resume">Return to game</string>
+    <string name="game_controls">Controls</string>
+    <string name="game_display">Display</string>
+    <string name="game_tools">Tools</string>
+    <string name="game_layout">Touch layout</string>
+    <string name="game_edit">Edit layout</string>
+    <string name="game_edit_layout">Customize layout</string>
+    <string name="game_look_speed">Look sensitivity</string>
+    <string name="game_performance">Show performance overlay</string>
+    <string name="game_metrics">Displayed metrics</string>
+    <string name="game_metric_count">%1$d of %2$d selected</string>
+    <string name="game_battery_label">Battery temperature</string>
+    <string name="game_memory_label">Game memory (RSS)</string>
+    <string name="game_cpu_label">Game CPU usage</string>
+    <string name="game_time_label">Display frame time</string>
+    <string name="game_current_layout">Active layout</string>
+    <string name="game_sensitivity_x">Horizontal sensitivity</string>
+    <string name="game_sensitivity_y">Vertical sensitivity</string>
+    <string name="game_layout_hint">Adjust the position, size and bindings of touch controls.</string>
+    <string name="game_sensitivity_failed">Could not save sensitivity. Restored the previous value.</string>
+    <string name="game_device_info">Device information</string>
+    <string name="game_device">Device model</string>
+    <string name="game_system">System and architecture</string>
+    <string name="game_screen">Game window</string>
+    <string name="game_screen_mode">%1$d × %2$d - %3$d Hz</string>
+    <string name="game_copy_info">Copy device information</string>
+    <string name="game_copy">Copy</string>
+    <string name="game_copied">Device information copied</string>
 </resources>

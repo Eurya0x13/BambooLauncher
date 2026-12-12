@@ -133,7 +133,12 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_sources/dev/bamboo/game/GameTextInput.java" \
     "$java_sources/dev/bamboo/game/GameEditConnection.java" \
     "$java_sources/dev/bamboo/game/GameInputKeys.java" \
-    "$java_sources/dev/bamboo/game/MovementPad.java" \
+    "$java_sources/dev/bamboo/game/ControlProfile.java" \
+    "$java_sources/dev/bamboo/game/ControlOverlayView.java" \
+    "$java_sources/dev/bamboo/game/ControlSurface.java" \
+    "$java_sources/dev/bamboo/game/GameSettingsPanel.java" \
+    "$java_sources/dev/bamboo/game/ControlEditorPanel.java" \
+    "$java_sources/dev/bamboo/game/LayoutEditorActivity.java" \
     "$java_sources/dev/bamboo/game/FrameRateHud.java" \
     "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)

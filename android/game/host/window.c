@@ -27,6 +27,7 @@
 #include <errno.h>
 #include <jni.h>
 #include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -273,15 +274,90 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativePadSession(JNIEn
     return session;
 }
 
+static bool allowed_pad_binding(jint binding) {
+    if (binding == -1 || binding == -2 || binding == -3) return true;
+    if (binding == GLFW_KEY_SPACE || binding == GLFW_KEY_ESCAPE ||
+        binding == GLFW_KEY_ENTER || binding == GLFW_KEY_TAB || binding == GLFW_KEY_BACKSPACE ||
+        binding == GLFW_KEY_LEFT_SHIFT || binding == GLFW_KEY_LEFT_CONTROL || binding == GLFW_KEY_LEFT_ALT) {
+        return true;
+    }
+    if (binding >= GLFW_KEY_A && binding <= GLFW_KEY_Z) return true;
+    if (binding >= GLFW_KEY_0 && binding <= GLFW_KEY_9) return true;
+    if (binding >= GLFW_KEY_F1 && binding <= GLFW_KEY_F12) return true;
+    return false;
+}
+
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePadInput(
         JNIEnv *env, jclass cls, jlong session, jint binding, jboolean pressed) {
-    bool mouse = binding == -1 || binding == -2;
-    if (!mouse && binding != GLFW_KEY_SPACE &&
-        !(binding >= GLFW_KEY_A && binding <= GLFW_KEY_Z) &&
-        !(binding >= GLFW_KEY_0 && binding <= GLFW_KEY_9)) return;
+    (void)env;
+    (void)cls;
+    if (!allowed_pad_binding(binding)) return;
     pthread_mutex_lock(&input_queue.lock);
     if (session && session == pad_session_locked()) {
         enqueue_key(binding, pressed ? INPUT_PAD_PRESS : INPUT_PAD_RELEASE);
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePadLook(
+        JNIEnv *env, jclass cls, jlong session, jdouble dx, jdouble dy) {
+    (void)env;
+    (void)cls;
+    if (!isfinite(dx) || !isfinite(dy) || (dx == 0.0 && dy == 0.0)) return;
+    pthread_mutex_lock(&input_queue.lock);
+    if (session && session == pad_session_locked()) {
+        enqueue_input((InputEvent){.type = INPUT_PAD_LOOK, .look = {.dx = dx, .dy = dy}});
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuPadInput(
+        JNIEnv *env, jclass cls, jint binding, jboolean pressed) {
+    (void)env;
+    (void)cls;
+    if (!allowed_pad_binding(binding)) return;
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled && !input_queue.movement_available) {
+        enqueue_key(binding, pressed ? INPUT_MENU_PAD_PRESS : INPUT_MENU_PAD_RELEASE);
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuTouch(
+        JNIEnv *env, jclass cls, jint phase, jint id, jfloat x, jfloat y, jlong time_ns) {
+    (void)env;
+    (void)cls;
+    if (phase < TOUCH_DOWN || phase > TOUCH_CANCEL) return;
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled && !input_queue.movement_available) {
+        enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch = {
+            .phase = (TouchPhase)phase,
+            .id = id,
+            .x = x,
+            .y = y + input_queue.keyboard_offset_y,
+            .time_ns = time_ns,
+        }});
+    }
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuMouse(
+        JNIEnv *env, jclass cls, jint kind, jfloat x, jfloat y, jint buttons) {
+    (void)env;
+    (void)cls;
+    pthread_mutex_lock(&input_queue.lock);
+    if (input_queue.enabled) {
+        if (kind == 0) {
+            enqueue_input((InputEvent){.type = INPUT_HOVER, .mouse = {
+                .x = x, .y = y + input_queue.keyboard_offset_y,
+            }});
+        } else if (kind == 1) {
+            enqueue_input((InputEvent){.type = INPUT_MOUSE, .mouse = {
+                .x = x, .y = y + input_queue.keyboard_offset_y, .buttons = (unsigned)buttons,
+            }});
+        } else if (kind == 2) {
+            enqueue_input((InputEvent){.type = INPUT_MOUSE_CANCEL});
+        }
     }
     pthread_mutex_unlock(&input_queue.lock);
 }

@@ -12,6 +12,7 @@ use super::{
 };
 
 pub(super) mod appearance;
+pub(super) mod controls;
 pub(super) mod game;
 pub(super) mod update;
 mod wallpaper;
@@ -20,6 +21,7 @@ mod wallpaper;
 pub(super) enum SettingsTab {
     #[default]
     Game,
+    Controls,
     Java,
     Appearance,
     About,
@@ -100,39 +102,51 @@ impl AppShell {
     pub(super) fn open_settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.settings_tab {
             SettingsTab::Game => self.prepare_game_settings(window, cx),
+            SettingsTab::Controls => self.reload_touch_controls(window, cx),
             SettingsTab::Java => self.refresh_java(window, cx),
             _ => {}
         }
     }
 
     pub(super) fn settings_page(&self, width: Pixels, cx: &Context<Self>) -> PageScaffold {
-        let tabs = [
-            (SettingsTab::Game, tr!("游戏管理")),
-            (SettingsTab::Java, tr!("Java 运行时")),
-            (SettingsTab::Appearance, tr!("外观")),
-            (SettingsTab::About, tr!("关于")),
-        ];
-        let active = tabs
+        let mut tabs_vec = vec![(SettingsTab::Game, tr!("游戏管理"))];
+        if controls::show_controls_tab() {
+            tabs_vec.push((SettingsTab::Controls, tr!("操作与布局")));
+        }
+        tabs_vec.push((SettingsTab::Java, tr!("Java 运行时")));
+        tabs_vec.push((SettingsTab::Appearance, tr!("外观")));
+        tabs_vec.push((SettingsTab::About, tr!("关于")));
+        let active = tabs_vec
             .iter()
             .position(|(tab, _)| *tab == self.settings_tab)
             .unwrap_or(0);
+        let tab_labels: Vec<_> = tabs_vec.iter().map(|(_, label)| *label).collect();
+        let tab_keys: Vec<_> = tabs_vec.iter().map(|(tab, _)| *tab).collect();
         let page = PageScaffold::new("settings-page", tr!("设置"), DESKTOP_MAIN_PADDING)
             .separated()
             .toolbar(crate::design_system::tabs(
                 "settings-tabs",
-                &tabs.map(|(_, label)| label),
+                &tab_labels,
                 active,
                 self.appearance.workspace_surface_opacity(),
                 cx.listener(move |view, tab: &usize, window, cx| {
-                    if view.settings_tab != tabs[*tab].0 {
+                    if let Some(&target) = tab_keys.get(*tab)
+                        && view.settings_tab != target
+                    {
                         reset_scroll(&view.settings_scroll);
-                        view.select_settings_tab(tabs[*tab].0, window, cx);
+                        view.select_settings_tab(target, window, cx);
                     }
                 }),
                 cx,
             ));
         if self.settings_tab == SettingsTab::Game {
             return self.game_settings_page(page.track_scroll(&self.settings_scroll), cx);
+        }
+        if self.settings_tab == SettingsTab::Controls && controls::show_controls_tab() {
+            return page
+                .actions(self.controls_actions(cx))
+                .track_scroll(&self.settings_scroll)
+                .body(self.controls_page(width, cx));
         }
         if self.settings_tab == SettingsTab::Java {
             return page

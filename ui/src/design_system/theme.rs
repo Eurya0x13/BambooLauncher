@@ -51,13 +51,9 @@ impl Appearance {
         self.apply_palette(self.default_palette(), cx);
     }
 
-    pub(crate) fn apply_palette(self, colors: Palette, cx: &mut App) {
-        let mode = match self {
-            Self::Dark => ThemeMode::Dark,
-            Self::Light => ThemeMode::Light,
-        };
-        cx.set_global(colors);
-        #[cfg(target_os = "android")]
+    #[cfg(target_os = "android")]
+    pub(crate) fn sync_native(cx: &App) {
+        let colors = palette(cx);
         crate::android::set_native_appearance(
             cx,
             [
@@ -77,12 +73,28 @@ impl Appearance {
                     colors.text_muted,
                     colors.accent,
                     colors.surface_pressed,
+                    colors.surface_selected,
+                    colors.on_selected,
+                    colors.on_accent,
+                    colors.danger,
+                    colors.surface_raised,
                 ]
                 .map(android_argb),
                 page_padding_dp: DESKTOP_MAIN_PADDING.into(),
                 track_height_dp: LINEAR_TRACK_HEIGHT.into(),
+                reduce_motion: cx.reduce_motion(),
             },
         );
+    }
+
+    pub(crate) fn apply_palette(self, colors: Palette, cx: &mut App) {
+        let mode = match self {
+            Self::Dark => ThemeMode::Dark,
+            Self::Light => ThemeMode::Light,
+        };
+        cx.set_global(colors);
+        #[cfg(target_os = "android")]
+        Self::sync_native(cx);
         Theme::change(mode, None, cx);
         Theme::update(cx, |theme| {
             theme.font_family = UI_FONT.into();

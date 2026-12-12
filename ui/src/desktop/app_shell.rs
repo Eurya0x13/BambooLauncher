@@ -27,7 +27,10 @@ use super::{
     pack_update::PackUpdatePage,
     page_scaffold::PageMotion,
     resources::ResourceBrowser,
-    settings::{SettingsTab, ThemePreference, appearance::AppearanceSettings, game::GameSettings},
+    settings::{
+        SettingsTab, ThemePreference, appearance::AppearanceSettings, controls::ControlSettings,
+        game::GameSettings,
+    },
     store,
     widgets::{column, muted, row},
 };
@@ -115,6 +118,7 @@ pub(crate) struct AppShell {
     pub(super) settings_tab: SettingsTab,
     pub(super) settings_scroll: ScrollHandle,
     pub(super) game_settings: GameSettings,
+    pub(super) controls: ControlSettings,
     pub(super) game_launch: super::launch::GameLaunch,
     pub(super) home_create_focus: FocusHandle,
     pub(super) home_details_focus: FocusHandle,
@@ -193,6 +197,16 @@ impl AppShell {
             cx.notify();
         })
         .detach();
+        #[cfg(target_os = "android")]
+        cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active()
+                && view.route == Route::Settings
+                && view.settings_tab == SettingsTab::Controls
+            {
+                view.open_settings_tab(window, cx);
+            }
+        })
+        .detach();
 
         let mut view = Self {
             route: Route::Home,
@@ -217,6 +231,7 @@ impl AppShell {
             settings_tab: SettingsTab::default(),
             settings_scroll: ScrollHandle::new(),
             game_settings: GameSettings::new(game_settings),
+            controls: ControlSettings::new(window, cx),
             game_launch: super::launch::GameLaunch::default(),
             resources: ResourceBrowser::new(window, cx),
             multiplayer: Multiplayer::new(window, cx),

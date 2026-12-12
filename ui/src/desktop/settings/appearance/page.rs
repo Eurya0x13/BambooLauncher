@@ -216,6 +216,8 @@ impl AppShell {
                     cx.listener(|view, checked, _, cx| {
                         view.appearance.saved.reduce_motion = Some(*checked);
                         view.appearance.saved.apply_motion(cx);
+                        #[cfg(target_os = "android")]
+                        crate::design_system::Appearance::sync_native(cx);
                         view.save_appearance(cx);
                     }),
                 ),

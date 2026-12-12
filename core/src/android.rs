@@ -10,6 +10,7 @@ type RoomCommand = fn(&str, &str, &str) -> Result<String>;
 type StartGame = fn(i64, &str, &str) -> Result<()>;
 type ProcessorExecutable = fn() -> Result<PathBuf>;
 type PublishPackExport = fn(&Path) -> Result<String>;
+type OpenLayoutEditor = fn(&Path, &str) -> Result<()>;
 
 struct Host {
     app: AndroidApp,
@@ -17,6 +18,7 @@ struct Host {
     processor_executable: ProcessorExecutable,
     publish_pack_export: PublishPackExport,
     room_command: RoomCommand,
+    open_layout_editor: OpenLayoutEditor,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -29,6 +31,7 @@ pub fn init(
     processor_executable: ProcessorExecutable,
     publish_pack_export: PublishPackExport,
     room_command: RoomCommand,
+    open_layout_editor: OpenLayoutEditor,
 ) {
     if let Some(path) = app.internal_data_path().filter(|path| path.is_absolute()) {
         PRIVATE_FILES.get_or_init(|| path);
@@ -42,6 +45,7 @@ pub fn init(
         processor_executable,
         publish_pack_export,
         room_command,
+        open_layout_editor,
     });
 }
 
@@ -55,6 +59,17 @@ pub(crate) fn app() -> Result<&'static AndroidApp> {
 
 pub fn touch_layout_path() -> Option<PathBuf> {
     EXTERNAL_FILES.get().map(|dir| dir.join("touch-layout.lua"))
+}
+
+pub fn touch_controls_path() -> Option<PathBuf> {
+    EXTERNAL_FILES
+        .get()
+        .or_else(|| PRIVATE_FILES.get())
+        .map(|dir| dir.join("touch-controls.json"))
+}
+
+pub fn open_layout_editor(path: &Path, language: &str) -> Result<()> {
+    (host()?.open_layout_editor)(path, language)
 }
 
 pub(crate) fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
