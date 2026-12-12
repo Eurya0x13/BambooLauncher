@@ -376,3 +376,63 @@ fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
         );
     }
 }
+
+#[test]
+fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()> {
+    use crate::minecraft::settings::GameDownloadSource;
+    let size = Some(64 * 1024 * 1024);
+    let file = FileSpec::new(
+        "large.jar".into(),
+        "test".into(),
+        "https://libraries.minecraft.net/test/large.jar".into(),
+        "1".repeat(40),
+        size,
+    );
+    assert!(transfer::archive(&file.path, size, true));
+    assert!(!transfer::archive(&file.path, size, false));
+    assert!(!transfer::archive(&file.path, Some(1024), true));
+    for mode in [
+        GameDownloadSource::Official,
+        GameDownloadSource::Bmclapi,
+        GameDownloadSource::Auto,
+    ] {
+        let control = Control::with_source(mode);
+        assert_eq!(
+            range_peer(&file.endpoints(&control), &control).is_some(),
+            mode == GameDownloadSource::Auto
+        );
+    }
+    let control = Control::with_source(GameDownloadSource::Auto);
+    let mut urls = vec![
+        (
+            "https://cdn.modrinth.com/a".to_owned(),
+            transfer::Policy::Verified,
+            1,
+            None,
+        ),
+        (
+            "https://cdn.modrinth.com/b".to_owned(),
+            transfer::Policy::Verified,
+            1,
+            None,
+        ),
+        (
+            "https://piston-data.mojang.com/object".to_owned(),
+            transfer::Policy::Source(&Repository::Official),
+            1,
+            None,
+        ),
+    ];
+    assert!(range_peer(&urls, &control).is_none());
+    urls.push((
+        "https://github.com/data".to_owned(),
+        transfer::Policy::Verified,
+        1,
+        None,
+    ));
+    assert_eq!(
+        range_peer(&urls, &control).unwrap().0,
+        "https://github.com/data"
+    );
+    Ok(())
+}

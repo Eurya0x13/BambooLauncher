@@ -32,6 +32,11 @@ const CHECKPOINT_BYTES: u64 = 16 * MIB;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(1);
 static WINDOWS: Semaphore = Semaphore::const_new(3);
 
+pub(super) struct Sources<'a> {
+    pub primary: &'a Endpoint<'a>,
+    pub peer: Option<&'a Endpoint<'a>>,
+}
+
 pub(super) enum Outcome {
     Complete(u64),
     Single(Option<Body>),
@@ -47,6 +52,9 @@ enum RangeBody {
 
 fn validator(headers: &header::HeaderMap) -> Option<&header::HeaderValue> {
     if let Some(tag) = headers.get(header::ETAG) {
+        if headers.get_all(header::ETAG).iter().count() != 1 {
+            return None;
+        }
         return tag
             .to_str()
             .ok()
@@ -78,13 +86,31 @@ fn validator_changed(expected: &header::HeaderValue, headers: &header::HeaderMap
     headers.get(name).is_some_and(|actual| actual != expected)
 }
 
+enum Condition<'a> {
+    Probe,
+    Primary(&'a header::HeaderValue),
+    // Do not send an opaque validator to another origin until that origin
+    // has independently supplied it. Require an explicit match on every 206.
+    Peer {
+        expected: &'a header::HeaderValue,
+        confirmed: bool,
+    },
+}
+
 async fn range(
     endpoint: &Endpoint<'_>,
     range: Range<u64>,
     total: Option<u64>,
-    tag: Option<&header::HeaderValue>,
+    condition: Condition<'_>,
     control: &Control,
 ) -> Result<(RangeBody, Duration, Duration, u64)> {
+    let tag = match condition {
+        Condition::Probe
+        | Condition::Peer {
+            confirmed: false, ..
+        } => None,
+        Condition::Primary(tag) | Condition::Peer { expected: tag, .. } => Some(tag),
+    };
     let start = Instant::now();
     let mut body = endpoint
         .get(Some((range.start, Some(range.end - 1))), tag, control)
@@ -100,12 +126,18 @@ async fn range(
         || first != range.start
         || last != (range.end.min(length) - 1)
         || total.is_some_and(|total| total != length)
-        || tag.is_some_and(|expected| validator_changed(expected, body.response.headers()))
+        || match condition {
+            Condition::Probe => false,
+            Condition::Primary(expected) => validator_changed(expected, body.response.headers()),
+            Condition::Peer { expected, .. } => {
+                validator(body.response.headers()) != Some(expected)
+            }
+        }
     {
         return Ok((RangeBody::Changed, headers, Duration::ZERO, 0));
     }
-    let received_tag = tag
-        .is_none()
+    let probe = matches!(condition, Condition::Probe);
+    let received_tag = probe
         .then(|| validator(body.response.headers()).cloned())
         .flatten();
     let size = (last - first + 1) as usize;
@@ -121,7 +153,7 @@ async fn range(
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "分块下载不完整").into());
     }
     // A probe needs the origin's validator. A resumed range already carries it.
-    if tag.is_none() {
+    if probe {
         return Ok((
             RangeBody::Probe(data, received_tag),
             headers,
@@ -208,19 +240,20 @@ impl Checkpoint {
 impl Object<'_> {
     pub(super) async fn segmented(
         &self,
-        endpoint: &Endpoint<'_>,
+        sources: Sources<'_>,
         path: &Path,
         (offset, mut hash): (u64, Hash),
         control: &Control,
         progress: &dyn Fn(u64, Option<u64>),
         verifying: &dyn Fn(),
     ) -> Result<Outcome> {
+        let endpoint = sources.primary;
         let _window = control.until_interrupted(WINDOWS.acquire()).await??;
         if let Some(state) =
             range_state::State::load(path, self.digest, endpoint.url, self.size, self.limit).await?
         {
             return self
-                .download_holes(endpoint, path, state, true, control, progress, verifying)
+                .download_holes(sources, path, state, true, control, progress, verifying)
                 .await;
         }
         // Loading an invalid journal may truncate the previous sparse file. The
@@ -230,7 +263,7 @@ impl Object<'_> {
             endpoint,
             offset..(offset + PROBE).min(length),
             self.size,
-            None,
+            Condition::Probe,
             control,
         )
         .await?;
@@ -263,7 +296,7 @@ impl Object<'_> {
         {
             let state = range_state::State::new(self.digest, endpoint.url, total, &tag, next)?;
             drop(file);
-            self.download_holes(endpoint, path, state, false, control, progress, verifying)
+            self.download_holes(sources, path, state, false, control, progress, verifying)
                 .await
         } else {
             Ok(Outcome::Tail(next, hash))
@@ -272,7 +305,7 @@ impl Object<'_> {
 
     async fn download_holes(
         &self,
-        endpoint: &Endpoint<'_>,
+        sources: Sources<'_>,
         path: &Path,
         mut state: range_state::State,
         mut confirm_validator: bool,
@@ -280,8 +313,17 @@ impl Object<'_> {
         progress: &dyn Fn(u64, Option<u64>),
         verifying: &dyn Fn(),
     ) -> Result<Outcome> {
+        let endpoint = sources.primary;
         let total = state.total;
         let tag = state.validator();
+        // The journal remains pinned to the primary. Dates and weak tags
+        // cannot authorize mixing. Only the manifest digest permits publication.
+        let mut peer = sources
+            .peer
+            .filter(|_| tag.to_str().is_ok_and(|s| s.len() > 2 && strong_etag(s)));
+        let mut peer_span = None;
+        let mut peer_block = PROBE;
+        let mut peer_confirmed = false;
         let mut holes = VecDeque::from(state.holes());
         let mut writing = File::options().write(true).open(path).await?;
         let mut in_flight = FuturesUnordered::new();
@@ -303,25 +345,83 @@ impl Object<'_> {
             Some(completed),
         );
         progress(completed, Some(total));
-        let fetch = |span: Range<u64>| {
+        let fetch = async |span: Range<u64>, alternate: Option<&Endpoint<'_>>, confirmed: bool| {
             let tag = &tag;
-            async move {
-                let read = range(endpoint, span.clone(), Some(total), Some(tag), control).await;
-                (span, read)
-            }
+            let (source, condition) = match alternate {
+                Some(other) => (
+                    other,
+                    Condition::Peer {
+                        expected: tag,
+                        confirmed,
+                    },
+                ),
+                None => (endpoint, Condition::Primary(tag)),
+            };
+            let read = range(source, span.clone(), Some(total), condition, control).await;
+            (span, alternate.is_some(), read)
         };
         let transfer: Result<Option<Outcome>> = async {
             loop {
                 let lanes = if confirm_validator { 1 } else { LANES };
                 while in_flight.len() < lanes {
-                    let Some(span) = next_range(&mut holes, block_size) else {
+                    // Borrow one existing lane, never another window. Its
+                    // first small request covers real, previously missing data.
+                    let alternate = peer.filter(|_| {
+                        !confirm_validator
+                            && peer_span.is_none()
+                            && in_flight.len() == LANES - 1
+                            && holes
+                                .front()
+                                .is_some_and(|span| span.end - span.start >= MIN_BLOCK)
+                    });
+                    let size = if alternate.is_some() {
+                        peer_block
+                    } else {
+                        block_size
+                    };
+                    let Some(span) = next_range(&mut holes, size) else {
                         break;
                     };
-                    in_flight.push(fetch(span));
+                    if alternate.is_some() {
+                        peer_span = Some(span.clone());
+                    }
+                    in_flight.push(fetch(span, alternate, peer_confirmed));
                 }
-                let Some((span, result)) = in_flight.next().await else {
+
+                // A stalled peer must not hold the entire file until its HTTP
+                // timeout. Once only that lane remains, reclaim its range.
+                let next = if let (Some(span), 1) = (&peer_span, in_flight.len()) {
+                    match tokio::time::timeout(Duration::from_millis(500), in_flight.next()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            in_flight.clear();
+                            holes.push_front(span.clone());
+                            peer_span = None;
+                            peer = None;
+                            continue;
+                        }
+                    }
+                } else {
+                    in_flight.next().await
+                };
+                let Some((span, from_peer, result)) = next else {
                     break Ok(None);
                 };
+                if from_peer {
+                    peer_span = None;
+                    if !matches!(result, Ok((RangeBody::Data(_), ..))) {
+                        if let Err(error) = result
+                            && error.is::<super::Paused>()
+                        {
+                            return Err(error);
+                        }
+                        control.check_cancelled()?;
+                        peer = None;
+                        holes.push_front(span);
+                        continue;
+                    }
+                    peer_confirmed = true;
+                }
                 let (body, _, elapsed, _) = result?;
                 let data = match body {
                     RangeBody::Data(data) => data,
@@ -353,7 +453,12 @@ impl Object<'_> {
                 state.add(span);
                 progress(completed, Some(total));
                 confirm_validator = false;
-                block_size = (block_size + next_block(data.len() as u64, elapsed)) / 2;
+                let target = next_block(data.len() as u64, elapsed);
+                if from_peer {
+                    peer_block = (peer_block + target) / 2;
+                } else {
+                    block_size = (block_size + target) / 2;
+                }
                 checkpoint
                     .after_range(&state, path, &mut writing, completed, endpoint.sample.file)
                     .await?;

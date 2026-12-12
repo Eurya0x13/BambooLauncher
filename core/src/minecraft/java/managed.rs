@@ -647,7 +647,7 @@ impl Release {
                     .await?;
                     let verified =
                         transfer::retry(control, [3].into_iter(), Some(&mut admission), |_| {
-                            object.fetch_verified(&endpoint, path, control, &progress, &|| {})
+                            object.fetch_verified(&endpoint, None, path, control, &progress, &|| {})
                         })
                         .await?;
                     let size = verified.bytes;

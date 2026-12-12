@@ -263,12 +263,13 @@ impl Verified {
     }
 }
 
-pub(super) fn archive(path: &Path, size: Option<u64>) -> bool {
+pub(super) fn archive(path: &Path, size: Option<u64>, multi: bool) -> bool {
     size.is_some_and(|size| size >= segments::THRESHOLD)
         && path.extension().is_some_and(|ext| {
-            ["zip", "mrpack", "gz", "xz", "tar", "7z"]
-                .iter()
-                .any(|format| ext.eq_ignore_ascii_case(format))
+            (multi && ext.eq_ignore_ascii_case("jar"))
+                || ["zip", "mrpack", "gz", "xz", "tar", "7z"]
+                    .iter()
+                    .any(|format| ext.eq_ignore_ascii_case(format))
         })
 }
 
@@ -323,7 +324,7 @@ impl Object<'_> {
         verifying: &dyn Fn(),
     ) -> Result<u64> {
         Ok(self
-            .fetch_verified(endpoint, path, control, progress, verifying)
+            .fetch_verified(endpoint, None, path, control, progress, verifying)
             .await?
             .bytes)
     }
@@ -331,6 +332,7 @@ impl Object<'_> {
     pub async fn fetch_verified(
         &self,
         endpoint: &Endpoint<'_>,
+        peer: Option<&Endpoint<'_>>,
         path: &Path,
         control: &Control,
         progress: &dyn Fn(u64, Option<u64>),
@@ -338,7 +340,17 @@ impl Object<'_> {
     ) -> Result<Verified> {
         let mut io = trace::Io::default();
         let result = self
-            .transfer(endpoint, path, control, progress, verifying, &mut io)
+            .transfer(
+                segments::Sources {
+                    primary: endpoint,
+                    peer,
+                },
+                path,
+                control,
+                progress,
+                verifying,
+                &mut io,
+            )
             .await;
         io.finish(endpoint.sample.file);
         result
@@ -346,7 +358,7 @@ impl Object<'_> {
 
     async fn transfer(
         &self,
-        endpoint: &Endpoint<'_>,
+        sources: segments::Sources<'_>,
         path: &Path,
         control: &Control,
         progress: &dyn Fn(u64, Option<u64>),
@@ -357,6 +369,7 @@ impl Object<'_> {
             self.size.is_none_or(|n| n <= self.limit),
             "下载文件超过大小限制"
         );
+        let endpoint = sources.primary;
         let large = self.size.is_some_and(|size| size >= segments::THRESHOLD);
         let split = large && self.split && endpoint.probe_ranges();
         let sparse = large && tokio::fs::try_exists(range_state::sidecar(path)).await?;
@@ -392,7 +405,7 @@ impl Object<'_> {
         let mut full_response = None;
         if split && offset < self.size.unwrap_or(self.limit) {
             match self
-                .segmented(endpoint, path, (offset, hash), control, progress, verifying)
+                .segmented(sources, path, (offset, hash), control, progress, verifying)
                 .await?
             {
                 segments::Outcome::Complete(size) => {

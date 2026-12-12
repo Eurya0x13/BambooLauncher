@@ -148,6 +148,10 @@ pub(super) struct Mirror {
 }
 
 impl Mirror {
+    pub(super) fn automatic(&self) -> bool {
+        self.auto
+    }
+
     pub(super) fn new(source: GameDownloadSource) -> Self {
         Self {
             auto: source == GameDownloadSource::Auto,

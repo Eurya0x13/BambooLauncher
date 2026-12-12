@@ -282,6 +282,31 @@ pub(super) struct FileSpec {
     pub(super) local_mod_files: Option<Arc<LocalModFiles>>,
 }
 
+type DownloadEndpoint<'a> = (String, transfer::Policy<'a>, usize, Option<mirror::Choice>);
+
+// Only use alternatives already declared for this object. Never synthesize a
+// URL from another provider or override the user's manual source preference.
+fn range_peer<'a>(
+    endpoints: &'a [DownloadEndpoint<'a>],
+    control: &Control,
+) -> Option<(&'a str, transfer::Policy<'a>)> {
+    if !control
+        .mirror
+        .as_ref()
+        .is_some_and(|mirror| mirror.automatic())
+        || endpoints.len() < 2
+    {
+        return None;
+    }
+    let primary = Url::parse(&endpoints[0].0).ok()?.origin();
+    endpoints[1..].iter().find_map(|(url, policy, _, _)| {
+        let origin = Url::parse(url).ok()?.origin();
+        (primary != origin
+            && !matches!(policy, transfer::Policy::Source(access) if !access.probe_ranges(url)))
+        .then_some((url.as_str(), *policy))
+    })
+}
+
 impl FileSpec {
     // Do not call mirror::choices until a file is actually dispatched. Merely
     // inspecting the queue must not advance adaptive source sampling.
@@ -545,7 +570,7 @@ impl FileSpec {
         }
         transfer::trace::end(file_trace, result.as_ref().ok().copied());
         if let Some(temporary) = &temporary
-            && transfer::archive(&self.path, self.size)
+            && transfer::archive(&self.path, self.size, true)
         {
             transfer::discard_temporary_ranges(temporary).await;
         }
@@ -669,11 +694,17 @@ impl FileSpec {
         let mut admission =
             transfer::FileAdmission::acquire(control, stage.into(), self.size, candidate).await?;
         transfer::trace::phase("file.admission", file_trace, queued, self.size);
+        let endpoints = self.endpoints(control);
+        let peer = if transfer::archive(&self.path, self.size, true) {
+            range_peer(&endpoints, control)
+        } else {
+            None
+        };
         let object = transfer::Object {
             size: self.size,
             limit: ARTIFACT_LIMIT,
             digest,
-            split: transfer::archive(&self.path, self.size),
+            split: transfer::archive(&self.path, self.size, peer.is_some()),
         };
         let progress = |n, _| transfer.received(n, control);
         let verifying = || {
@@ -681,7 +712,8 @@ impl FileSpec {
                 f(TransferEvent::Verifying);
             }
         };
-        let endpoints = self.endpoints(control);
+        // Retries must not keep borrowing a source that already failed.
+        let mut peer = peer;
         let verified = transfer::retry(
             control,
             endpoints.iter().map(|e| e.2),
@@ -696,8 +728,23 @@ impl FileSpec {
                         ..Default::default()
                     },
                 };
+                let alternate = peer.take().map(|(url, policy)| transfer::Endpoint {
+                    url,
+                    policy,
+                    sample: transfer::Sample {
+                        file: file_trace,
+                        ..Default::default()
+                    },
+                });
                 let result = object
-                    .fetch_verified(&endpoint, &partial, control, &progress, &verifying)
+                    .fetch_verified(
+                        &endpoint,
+                        alternate.as_ref(),
+                        &partial,
+                        control,
+                        &progress,
+                        &verifying,
+                    )
                     .await;
                 if let Some(route) = route
                     && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
@@ -730,10 +777,7 @@ impl FileSpec {
         Ok(size)
     }
 
-    fn endpoints(
-        &self,
-        control: &Control,
-    ) -> Vec<(String, transfer::Policy<'_>, usize, Option<mirror::Choice>)> {
+    fn endpoints(&self, control: &Control) -> Vec<DownloadEndpoint<'_>> {
         use transfer::Policy;
         match &self.source {
             DownloadSource::Official(url) => mirror::choices(url, self.size, control),

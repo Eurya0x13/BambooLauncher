@@ -17,8 +17,6 @@
 
 ## 下载和资源
 
-[下载器重构与验收](../core/docs/download-todo.md)
-
 CurseForge 正式 API Key 仍在申请中。正式接口及联调待取得 Key 后推进。
 
 - [x] 新装 Modrinth 模组及整合包时，在 Windows、Linux 和 Android 按大小和哈希复用已安装的模组文件。校验命中时向目标实例复制，未命中时下载。
