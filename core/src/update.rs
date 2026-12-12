@@ -4,6 +4,11 @@ use anyhow::{Context as _, Result, ensure};
 use semver::Version;
 use serde::Deserialize;
 
+#[cfg(any(windows, target_os = "linux"))]
+mod artifact;
+#[cfg(any(windows, target_os = "linux"))]
+pub mod desktop;
+
 const API: &str = "https://api.github.com/repos/Eurya0x13/BambooLauncher/releases/latest";
 pub const RELEASES: &str = "https://github.com/Eurya0x13/BambooLauncher/releases";
 
@@ -12,6 +17,8 @@ pub struct Update {
     pub version: Version,
     pub page: String,
     pub download: Option<String>,
+    #[cfg(any(windows, target_os = "linux"))]
+    pub desktop: Option<desktop::Package>,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +33,10 @@ struct Release {
 struct Asset {
     name: String,
     state: String,
+    #[cfg(any(windows, target_os = "linux"))]
+    size: Option<u64>,
+    #[cfg(any(windows, target_os = "linux"))]
+    digest: Option<String>,
 }
 
 static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
@@ -93,6 +104,8 @@ fn select(bytes: &[u8], current: &str, platform: Option<&str>) -> Result<Option<
             .then(|| format!("{RELEASES}/download/{tag_name}/{file}"))
     });
     Ok(Some(Update {
+        #[cfg(any(windows, target_os = "linux"))]
+        desktop: platform.and_then(|p| desktop::Package::select(&assets, &version, p)),
         version,
         page: format!("{RELEASES}/tag/{tag_name}"),
         download,

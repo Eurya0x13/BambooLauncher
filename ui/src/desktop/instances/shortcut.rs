@@ -110,6 +110,14 @@ impl Request {
 impl AppShell {
     pub(crate) fn schedule_desktop_request(&self, window: &mut Window, cx: &mut Context<Self>) {
         let mut args = std::env::args_os().skip(1).peekable();
+        #[cfg(any(windows, target_os = "linux"))]
+        if args
+            .peek()
+            .is_some_and(|s| s == bamboo_core::update::desktop::READY_ARGUMENT)
+        {
+            window.on_next_frame(|_, _| bamboo_core::update::desktop::announce_ready());
+            return;
+        }
         if args.peek().is_none() {
             return;
         }

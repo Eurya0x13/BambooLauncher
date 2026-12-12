@@ -1,3 +1,6 @@
+#[cfg(any(windows, target_os = "linux"))]
+mod desktop;
+
 use bamboo_core::update::{self, Update};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _, div};
 
@@ -15,12 +18,23 @@ pub(in crate::desktop) enum State {
     Checking,
     Current,
     Available(Update),
+    #[cfg(any(windows, target_os = "linux"))]
+    Desktop(desktop::Phase),
     Failed(String),
 }
 
 impl AppShell {
+    fn update_busy(&self) -> bool {
+        match self.updates {
+            State::Checking => true,
+            #[cfg(any(windows, target_os = "linux"))]
+            State::Desktop(ref phase) => phase.busy(),
+            _ => false,
+        }
+    }
+
     fn check_for_update(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.updates, State::Checking) {
+        if self.update_busy() {
             return;
         }
         self.updates = State::Checking;
@@ -45,6 +59,8 @@ impl AppShell {
     pub(super) fn update_panel(&self, cx: &Context<Self>) -> Div {
         let feedback = match &self.updates {
             State::Idle | State::Checking => None,
+            #[cfg(any(windows, target_os = "linux"))]
+            State::Desktop(phase) => Some(phase.feedback(cx)),
             State::Current => Some(status(tr!("没有可用的新版本"), StatusTone::Success, cx)),
             State::Available(update) => Some(status(
                 format!("{} - {}", tr!("发现新版本"), update.version),
@@ -59,45 +75,49 @@ impl AppShell {
         };
         let release_page = match &self.updates {
             State::Available(update) => update.page.clone(),
+            #[cfg(any(windows, target_os = "linux"))]
+            State::Desktop(phase) => format!("{}/tag/v{}", update::RELEASES, phase.version()),
             _ => update::RELEASES.to_owned(),
         };
+        #[cfg(any(windows, target_os = "linux"))]
+        let download = self.desktop_update_button(cx);
+        #[cfg(not(any(windows, target_os = "linux")))]
         let download = match &self.updates {
-            State::Available(update) => update.download.clone(),
+            State::Available(update) => update.download.clone().map(|url| {
+                Button::new("download-update", tr!("下载新版本"))
+                    .tile()
+                    .variant(ButtonVariant::Primary)
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            }),
             _ => None,
         };
-        panel_on(self.appearance.workspace_surface(cx), cx)
+        let panel = panel_on(self.appearance.workspace_surface(cx), cx)
             .w_full()
             .child(TEXT_H3.apply(div().child(tr!("启动器更新"))))
             .child(muted(
                 format!("Bamboo Launcher {}", update::current_version()),
                 cx,
             ))
-            .children(feedback)
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(
-                        Button::new("update-check", tr!("检查更新"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(matches!(
-                                self.updates,
-                                State::Checking
-                            )))
-                            .on_click(cx.listener(|view, _, _, cx| view.check_for_update(cx))),
-                    )
-                    .child(
-                        Button::new("open-releases", tr!("查看发行版"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(move |_, _, cx| cx.open_url(&release_page)),
-                    )
-                    .children(download.map(|url| {
-                        Button::new("download-update", tr!("下载新版本"))
-                            .tile()
-                            .variant(ButtonVariant::Primary)
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                    })),
-            )
+            .children(feedback);
+        #[cfg(any(windows, target_os = "linux"))]
+        let panel = panel.children(self.desktop_update_progress(cx));
+        panel.child(
+            row()
+                .flex_wrap()
+                .child(
+                    Button::new("update-check", tr!("检查更新"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::disabled_if(self.update_busy()))
+                        .on_click(cx.listener(|view, _, _, cx| view.check_for_update(cx))),
+                )
+                .child(
+                    Button::new("open-releases", tr!("查看发行版"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(move |_, _, cx| cx.open_url(&release_page)),
+                )
+                .children(download),
+        )
     }
 }

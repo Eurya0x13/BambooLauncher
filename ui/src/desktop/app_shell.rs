@@ -885,6 +885,20 @@ impl AppShell {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(px(16.) * self.appearance.ui_scale());
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.installing_launcher() {
+            let colors = palette(cx);
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(SPACE_S3)
+                .bg(colors.canvas)
+                .text_color(colors.text)
+                .child(loading_spinner(ICON_SMALL, cx))
+                .child(TEXT_LABEL.apply(div().child(tr!("正在安装并等待新版窗口就绪"))));
+        }
         let backdrop = self.appearance.backdrop();
         let colors = palette(cx);
         #[cfg(target_os = "android")]

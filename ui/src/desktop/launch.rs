@@ -247,7 +247,7 @@ impl GameLaunch {
         })
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     pub(super) fn is_active(&self) -> bool {
         self.sessions
             .values()
