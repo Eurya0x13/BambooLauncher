@@ -30,7 +30,7 @@ pub(super) fn read_manifest(directory: &Path) -> Result<Vec<ModRecord>> {
     serde_json::from_reader(BufReader::new(file)).context(tr!("解析模组记录"))
 }
 
-pub(super) fn lock(directory: &Path) -> Result<File> {
+pub(super) fn lock(directory: &Path) -> Result<super::MetadataLock> {
     super::lock(&directory.join("mods.lock"))
 }
 

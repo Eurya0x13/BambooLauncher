@@ -154,3 +154,18 @@ fn loader_change_reuses_the_instance_and_preserves_existing_config() -> Result<(
     assert_eq!(fs::read(&mod_file)?, b"mod data");
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn metadata_lock_ends_at_scope_exit_even_with_an_inherited_descriptor() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("organization.lock");
+    let guard = super::lock(&path)?;
+    let duplicate = guard.0.try_clone()?;
+    assert!(super::lock(&path).is_err());
+    drop(guard);
+    let _next = super::lock(&path)?;
+    drop(duplicate);
+    assert!(super::lock(&path).is_err());
+    Ok(())
+}

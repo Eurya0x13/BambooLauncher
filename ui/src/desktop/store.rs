@@ -545,7 +545,16 @@ pub(super) fn write(path: &Path, record: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn lock(path: &Path) -> Result<File> {
+// Private, short-lived metadata locks. Unlike the game directory lock these
+// must never be retained by a concurrently spawned child until exec.
+pub(super) struct MetadataLock(File);
+impl Drop for MetadataLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn lock(path: &Path) -> Result<MetadataLock> {
     let file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -553,7 +562,7 @@ pub(super) fn lock(path: &Path) -> Result<File> {
         .open(path)
         .context(tr!("打开数据文件锁"))?;
     file.try_lock().context(tr!("另一个进程正在修改相关数据"))?;
-    Ok(file)
+    Ok(MetadataLock(file))
 }
 
 fn real_directory(path: &Path) -> Result<bool> {
