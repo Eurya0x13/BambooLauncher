@@ -44,7 +44,8 @@ jobs:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android
+          # Do not restore legacy caches containing target/android-validation.
+          key: android-cargo
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -63,25 +64,27 @@ jobs:
           fi
       - name: Prepare Android validation directory
         run: |
-          mkdir -p target/android-validation/apk
-          git clone https://github.com/longbridge/gpui-mobile.git target/android-validation/gpui-mobile
-          git -C target/android-validation/gpui-mobile checkout 7548ebc4b24f00494af9976af8852c7163ded9ce
-          keytool -genkeypair -keystore target/android-validation/apk/validation.jks -storepass android -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BambooLauncher CI"
+          validation_dir=$(mktemp -d "$RUNNER_TEMP/android-validation.XXXXXX")
+          mkdir "$validation_dir/apk"
+          git clone https://github.com/longbridge/gpui-mobile.git "$validation_dir/gpui-mobile"
+          git -C "$validation_dir/gpui-mobile" checkout 7548ebc4b24f00494af9976af8852c7163ded9ce
+          keytool -genkeypair -keystore "$validation_dir/apk/validation.jks" -storepass android -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BambooLauncher CI"
+          echo "VALIDATION_DIR=$validation_dir" >> "$GITHUB_ENV"
+          echo "VALIDATION_APK=$validation_dir/apk/BambooLauncher-android-arm64-validation.apk" >> "$GITHUB_ENV"
       - name: Build validation APK
         run: |
-          bash scripts/core/prepare-agent-deps.sh target/android-validation/game-assets
-          cargo build-platform android target/android-validation
+          bash scripts/core/prepare-agent-deps.sh "$VALIDATION_DIR/game-assets"
+          cargo build-platform android "$VALIDATION_DIR"
       - name: Verify APK
         run: |
-          apk=target/android-validation/apk/BambooLauncher-android-arm64-validation.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
-          unzip -tq "$apk" assets/game/glibc-worker-native.jar \
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$VALIDATION_APK"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$VALIDATION_APK"
+          unzip -tq "$VALIDATION_APK" assets/game/glibc-worker-native.jar \
             lib/arm64-v8a/libbamboo_glibc.so lib/arm64-v8a/libguest_service.so \
             lib/arm64-v8a/libguest_dispatch.so lib/arm64-v8a/libguest_stdcpp.so \
             lib/arm64-v8a/libbamboo_guest_{lz4,snappy,zstd_1_5_7_4,zstd}.so
       - uses: actions/upload-artifact@v7
         with:
           name: bamboo-android-arm64-validation
-          path: target/android-validation/apk/BambooLauncher-android-arm64-validation.apk
+          path: ${{ env.VALIDATION_APK }}
           if-no-files-found: error
