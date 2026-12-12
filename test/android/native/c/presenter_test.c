@@ -809,6 +809,72 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     assert(mock.votes == 8 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
 }
 
+static void test_surplus_submissions(void) {
+    const unsigned caps[] = {130000, 140000, 0};
+    for (unsigned c = 0; c < sizeof caps / sizeof caps[0]; ++c) {
+        start_case();
+        const unsigned cap = caps[c];
+        const int64_t step = INT64_C(1000000000000) / (cap ? cap : 135000);
+        const unsigned stamps = stamp_calls, resets = reset_calls;
+        now_ns = INT64_C(100000000);
+        stamp_ok = true;
+        slot_count = 0;
+#if BAMBOO_ANDROID_DRAW_PACING
+        draw_waits = 0;
+#endif
+        for (unsigned i = 0; i < 8; ++i) {
+            system_swap(cap);
+            assert(!timeline_requested);
+            now_ns += step;
+        }
+        // The first frame can reach the next refresh. Only a second
+        // submission before the same cutoff needs a presentation hint.
+        const int64_t cutoff = now_ns + tick_ns - 100000;
+        publish_slots(cutoff);
+        system_swap(cap);
+        assert(timeline_requested && stamp_calls == stamps && mock.requested_rate == 120.0f);
+        now_ns += step;
+        system_swap(cap);
+        assert(stamp_calls == stamps + 1 && target_ns == cutoff + 2 * tick_ns - tick_ns / 2);
+        assert(mock.system_submits == 10 && !mock.swappy_submits && native_interval == 1);
+        now_ns += step;
+        publish_slots(cutoff + tick_ns);
+        system_swap(cap);
+        assert(reset_calls == resets + 1 && stamp_calls == stamps + 1);
+        assert(target_ns == INT64_MIN && !state.paced);
+        if (c == 0) {
+            ++mock.timing.revision;
+        } else if (c == 1) {
+            now_ns += 2 * tick_ns;
+        } else {
+            now_ns += step;
+            bamboo_pacing_begin(&state);
+            assert(timeline_requested);
+            assert(bamboo_pacing_end(false, EGL_BAD_SURFACE).status == BAMBOO_SWAP_ERROR);
+        }
+        now_ns += step;
+        system_swap(cap);
+        assert(!timeline_requested);
+        bamboo_pacing_interval(&state, 0, true);
+        for (unsigned i = 0; i < 20; ++i) {
+            now_ns += step;
+            publish_slots(now_ns + 1000000);
+            system_swap(cap);
+            assert(!timeline_requested && stamp_calls == stamps + 1 && !state.paced);
+        }
+        bamboo_pacing_interval(&state, 1, true);
+        for (unsigned i = 0; i < 20; ++i) {
+            now_ns += 2 * tick_ns;
+            system_swap(cap);
+            assert(!timeline_requested);
+        }
+#if BAMBOO_ANDROID_DRAW_PACING
+        assert(draw_waits == 0);
+#endif
+        bamboo_pacing_unbind(&state);
+    }
+}
+
 static void test_failed_vote_clear_retries(void) {
     start_case();
     now_ns = INT64_C(100000000);
@@ -958,6 +1024,7 @@ int main(void) {
     test_native_interval_confirmation_and_replay();
 #endif
     test_fractional_swap_and_vote_lifecycle();
+    test_surplus_submissions();
     test_failed_vote_clear_retries();
 #if BAMBOO_ANDROID_DRAW_PACING
     test_draw_pacing_and_fallback();

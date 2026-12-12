@@ -813,7 +813,8 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
     if (presenter.mode == BAMBOO_PRESENT_DEADLINE) {
         if (use_composition_slot(display, surface)) {
             frame.slot_selected = true;
-            report_route("system-egl", presenter.target.vblanks ? "composition_deadline" : "fractional_deadline");
+            report_route("system-egl", presenter.target.vblanks == 1 ? "single_refresh" :
+                presenter.target.vblanks ? "composition_deadline" : "fractional_deadline");
             return false;
         }
         if (!presenter.reported_backend || presenter.policy_changed) fallback = "deadline_unavailable";

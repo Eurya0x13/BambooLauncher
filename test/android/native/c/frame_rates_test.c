@@ -12,6 +12,8 @@
 static int display_token, surface_token, replacement_surface_token;
 static pthread_t render;
 static atomic_uint last_query, waited_after_query, reader_signals, pending_queries;
+static atomic_uint submitted_id, late_queries;
+static enum { NORMAL, DELAYED, SHORT_HISTORY, DROPPED } stream;
 static atomic_uint held_query, detach_waiting;
 static unsigned seconds = 1;
 static EGLuint64KHR next_frame = 1;
@@ -119,6 +121,28 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
     }
     assert(count == 2 && fields[0] == EGL_DISPLAY_PRESENT_TIME_ANDROID);
     assert(fields[1] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
+    if (stream != NORMAL) {
+        // Nine swaps for every eight display opportunities. A replaced buffer
+        // has no timestamp. Every tenth displayed frame has a delayed receipt.
+        const unsigned slot = (unsigned)id * 8 / 9;
+        const unsigned age = atomic_load(&submitted_id) - (unsigned)id;
+        const int64_t present = (int64_t)slot * 1000000000 / 120;
+        bool ok = true;
+        if (slot == (id - 1) * 8 / 9 || (stream == DROPPED && slot % 10 == 0)) {
+            values[0] = values[1] = EGL_TIMESTAMP_INVALID_ANDROID;
+        } else if (slot % 10 == 0 && age < 8) {
+            values[0] = values[1] = EGL_TIMESTAMP_PENDING_ANDROID;
+        } else {
+            if (age >= 8) {
+                atomic_fetch_add(&late_queries, 1);
+                ok = stream != SHORT_HISTORY;
+            }
+            values[0] = present;
+            values[1] = present - 1000000;
+        }
+        atomic_store(&last_query, (unsigned)id);
+        return ok;
+    }
     if (hold_query) {
         atomic_store(&held_query, 1);
         wait_for_value(&detach_waiting, 1);
@@ -171,7 +195,37 @@ static void reset_queries(void) {
     atomic_store(&last_query, 0);
     atomic_store(&waited_after_query, 0);
     atomic_store(&pending_queries, 0);
+    atomic_store(&late_queries, 0);
     next_frame = 1;
+}
+
+static void test_high_rate_receipts(void) {
+    const uint16_t estimate = BAMBOO_FRAME_METRIC_ESTIMATED;
+    for (int scenario = DELAYED; scenario <= DROPPED; ++scenario) {
+        bamboo_frame_rates_detach();
+        reset_queries();
+        stream = scenario;
+        for (unsigned second = 1; second <= 2; ++second) {
+            for (; next_frame <= 135 * second; ++next_frame) {
+                atomic_store(&submitted_id, (unsigned)next_frame);
+                submit_frame(&surface_token, true);
+                if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+            }
+            seconds++;
+            if (stream == DELAYED) assert_metrics(135, 120, 83);
+            else {
+                // The first snapshot covers slots 1..117. The second includes
+                // the cross-snapshot interval and all 120 refresh opportunities.
+                const uint16_t flag = stream == SHORT_HISTORY ? estimate : 0;
+                assert_metrics(135, flag | (second == 1 ? 109 : 108), flag | (second == 1 ? 92 : 93));
+            }
+        }
+        if (stream == SHORT_HISTORY) assert(atomic_load(&late_queries) == 1);
+        if (stream == DELAYED) assert(atomic_load(&late_queries) > 1);
+        if (stream == DROPPED) assert(atomic_load(&late_queries) == 0);
+    }
+    bamboo_frame_rates_detach();
+    stream = NORMAL;
 }
 
 static void submit_draw_through(EGLuint64KHR last_frame) {
@@ -253,20 +307,22 @@ int main(void) {
     assert_metrics(unavailable, unavailable, unavailable);
     submit_frame(&surface_token, false);
     submit_through(&surface_token, 5);
-    // Frame 2 was first queried at age 3 and will be dropped.
+    // Later timestamps can be read even while frame 2 is unresolved.
     wait_for_value(&waited_after_query, 2);
     assert(atomic_load(&pending_queries) == 1);
     const unsigned signals_before_retry = atomic_load(&reader_signals);
     submit_through(&surface_token, 8);
-    assert(atomic_load(&reader_signals) == signals_before_retry);
+    wait_for_value(&waited_after_query, 5);
+    assert(atomic_load(&reader_signals) > signals_before_retry);
     assert(atomic_load(&pending_queries) == 1);
     submit_through(&surface_token, 9);
-    assert(atomic_load(&reader_signals) == signals_before_retry + 1);
-    // Once query 6 begins, timestamps through frame 5 have been accounted for.
-    wait_for_value(&last_query, 6);
+    wait_for_value(&waited_after_query, 6);
     assert(atomic_load(&pending_queries) == 2);
+    submit_through(&surface_token, 10);
+    wait_for_value(&waited_after_query, 7);
+    assert(atomic_load(&pending_queries) == 3);
     seconds++;
-    assert_metrics(9, 3, 125);
+    assert_metrics(10, estimated | 3, estimated | 125);
     seconds++;
     assert_metrics(0, 0, unavailable);
 
@@ -288,6 +344,7 @@ int main(void) {
     assert_metrics(9, 4, 83);
 
     test_shared_draw_samples();
+    test_high_rate_receipts();
 
     bamboo_frame_rates_detach();
     reset_queries();

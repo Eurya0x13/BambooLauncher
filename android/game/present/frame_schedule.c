@@ -80,6 +80,7 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
         return BAMBOO_PLAN_MODE_CHANGED;
     }
     const int64_t slack = tolerance(panel);
+    const bool single = !forecast && !ceiling_millihz && cadence.vblanks == 1;
     const bool fractional = cadence.vblanks == 0;
     const int64_t refresh = forecast ? forecast->period_ns : panel;
     const int64_t target_period = fractional ? (int64_t)cadence.period_ns : refresh * cadence.vblanks;
@@ -105,7 +106,7 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
         }
         if (slot.present_ns < first_ready) first_ready = slot.present_ns;
         int64_t error = 0;
-        if (state->last_present_ns > 0) {
+        if (!single && state->last_present_ns > 0) {
             const int64_t gap = slot.present_ns - state->last_present_ns;
             if (gap <= slack || gap < min_gap - slack) {
                 continue;
@@ -132,6 +133,31 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
         }
     }
     if (state->pending != BAMBOO_PLAN_SELECTED) return BAMBOO_PLAN_NO_SLOT;
+    if (single) {
+        // Keep the earliest frame on automatic timing. Only separate two
+        // submissions competing for that same open slot. Never build up a
+        // chain of future timestamps from a previously deferred frame.
+        const bool collision = state->automatic_timestamp && state->last_present_ns > 0 &&
+            llabs(first_ready - state->last_present_ns) <= slack;
+        state->automatic_timestamp = true;
+        if (!collision) return state->pending;
+        const BambooDisplaySlot first = state->slot;
+        for (size_t i = 0; i < count; ++i) {
+            const BambooDisplaySlot next = slots[i];
+            if (next.revision != mode.revision || next.observed_ns != first.observed_ns ||
+                next.token < 0 || next.token == first.token || next.present_ns <= next.deadline_ns ||
+                next.deadline_ns <= first.deadline_ns ||
+                llabs(next.deadline_ns - first.deadline_ns - panel) > slack ||
+                llabs(next.present_ns - first.present_ns - panel) > slack ||
+                next.present_ns - panel / 2 - now > 2 * panel) continue;
+            // Verify against the FIRST cutoff. Once it passes, an automatic
+            // submission already targets the next refresh.
+            state->slot = next;
+            state->automatic_timestamp = false;
+            break;
+        }
+        return state->pending;
+    }
     // For the first reachable refresh, keep normal compositor queue behavior.
     state->automatic_timestamp = fractional && state->slot.present_ns - first_ready < panel / 2;
     return state->pending;

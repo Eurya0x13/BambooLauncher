@@ -25,12 +25,18 @@ Controller 会把游戏目标帧率（上限高于屏幕峰值刷新率时钳位
 Presenter 在 MobileGL 的真实 EGL Display、Draw Surface 和 Context 上复核候选。
 默认构建在 120 Hz 单拍交接满足条件时可选 Swappy。多拍和交替拍数走系统 EGL
 截止调度。Presenter 只写入呈现时间戳，游戏仍执行自己的限帧等待。写入前再次检查
-Surface 代际、绑定、显示模式版本和时效。呈现目标最多提前安排两拍。错过目标时，
+Surface 代际、绑定、显示模式版本和时效。写入 EGL 的最早呈现时间最多领先当前时刻两拍。错过目标时，
 系统 EGL 按游戏请求的交换间隔提交，下一次验证成功后重新对齐。交替拍数时，
 能赶上最近一拍的帧沿用 EGL 的自动时间戳。需要跨过一拍时，EGL 的最早呈现时间
 设在目标拍与前一拍之间，给合成器的刷新预测留出余量。
 [Presenter](../game/present/presenter.c)  - 
 [截止调度](../game/present/frame_schedule.c)
+
+VSync 开启且提交持续快于面板刷新时，系统 EGL 可以按单拍调度（`single_refresh`）。
+该路径适用于没有上报上限、不限帧或交接上限高于面板刷新率的情况。连续八个提交间隔
+短于七拍半时启用，长于八拍半或单次间隔达到两拍时退出。若两次提交都赶得上同一个
+合成截止，第一帧沿用自动时间戳，第二帧才提示下一拍。没有相邻拍、截止已过或上帧
+已被推迟时使用自动时间戳。此路径不接管限帧等待，VSync 关闭时保持直接提交。
 
 Swappy 接管要求 Android 12 或以上、后端可用、完整帧可提交，且原生 Surface 支持并接受零交换间隔。
 进入系统 EGL 路径时还原游戏的间隔并清理遗留的呈现时间戳，普通提交沿用
@@ -69,6 +75,12 @@ bash scripts/android/check-pacing.sh "$ANDROID_SERIAL" target/bfp-probe/bamboo-p
 ```
 
 ## 采集与复算
+
+EGL 上屏统计在后台读取回执，按提交顺序计入 HUD。常规 HUD 查询在后续第 3 次提交
+时开始，尚未返回的时间戳在第 7 次提交时重查。仍待返回时，若 Surface 保留了足够的
+历史记录，可在第 8 次提交时再查一次。历史已过期时停止这次额外重试，直到 Surface
+换代。统计窗口覆盖完整时使用实际上屏时间间隔，保留跨窗口的漏拍。回执不完整时
+用 `≈` 标记估算值，不用屏幕刷新率填补缺失的回执。
 
 使用 `BAMBOO_ANDROID_FRAME_BASELINE` 选择 `system-egl`、`swappy-upstream`
 或 `swappy-bamboo` 构建对照 APK。构建将基线与原生库摘要写入

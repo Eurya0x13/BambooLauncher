@@ -184,6 +184,43 @@ static void test_fractional_miss_does_not_push_a_buffer_out(void) {
            == BAMBOO_PLAN_SELECTED);
 }
 
+static void test_single_refresh_collision(void) {
+    const int rates[] = {60000, 90000, 120000, 144000, 165000};
+    for (unsigned i = 0; i < sizeof rates / sizeof rates[0]; ++i) {
+        BambooDisplayTiming mode = display;
+        mode.physical_millihz = mode.effective_millihz = rates[i];
+        const int64_t panel = INT64_C(1000000000000) / rates[i];
+        const int64_t now = MS(50), cutoff = now + panel / 4;
+        BambooDisplaySlot slots[] = {slot(6, now, cutoff + panel), slot(5, now, cutoff)};
+        for (unsigned j = 0; j < 2; ++j) slots[j].present_ns = slots[j].deadline_ns + panel;
+        BambooFrameSchedule state = {0};
+        assert(bamboo_frame_schedule_choose(&state, surface, mode, 1, 0, now, 0, NULL, slots, 2)
+            == BAMBOO_PLAN_SELECTED);
+        assert(state.automatic_timestamp && state.slot.token == 5);
+        assert(bamboo_frame_schedule_verify(&state, surface, mode.revision, now, NULL) == BAMBOO_PLAN_VERIFIED);
+        bamboo_frame_schedule_finish(&state, true);
+        const BambooFrameSchedule submitted = state;
+        assert(bamboo_frame_schedule_choose(&state, surface, mode, 1, 0, now + 1, 0, NULL, slots, 2)
+            == BAMBOO_PLAN_SELECTED);
+        assert(!state.automatic_timestamp && state.slot.token == 6);
+        assert(bamboo_frame_schedule_verify(&state, surface, mode.revision, cutoff + 1, NULL) ==
+            BAMBOO_PLAN_TOO_LATE);
+        bamboo_frame_schedule_finish(&state, false);
+        assert(!state.last_present_ns);
+
+        state = submitted;
+        assert(bamboo_frame_schedule_choose(&state, (BambooFrameSurface){2, 4}, mode, 1, 0,
+            now + 1, 0, NULL, slots, 2) == BAMBOO_PLAN_SELECTED);
+        assert(state.automatic_timestamp);
+        state = submitted;
+        slots[0].deadline_ns += panel;
+        slots[0].present_ns += panel;
+        assert(bamboo_frame_schedule_choose(&state, surface, mode, 1, 0, now + 1, 0, NULL, slots, 2)
+            == BAMBOO_PLAN_SELECTED);
+        assert(state.automatic_timestamp && state.slot.token == 5);
+    }
+}
+
 static void test_high_refresh(void) {
     BambooFrameSchedule state = {0};
     const struct { int millihz; unsigned cap, vblanks; } modes[] = {
@@ -215,5 +252,6 @@ int main(void) {
     test_fractional_cadence(165000, 60000, 4, 11);
     test_fractional_cadence(120000, 90000, 3, 4);
     test_fractional_miss_does_not_push_a_buffer_out();
+    test_single_refresh_collision();
     test_high_refresh();
 }
