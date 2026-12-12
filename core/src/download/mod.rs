@@ -4,6 +4,7 @@ mod backoff;
 #[cfg(test)]
 pub(crate) use backoff::tests::{OK, note, serve};
 mod http;
+mod network;
 mod range_state;
 mod scheduler;
 mod segments;

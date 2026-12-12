@@ -1,32 +1,20 @@
-# 下载器重构
+# 下载器
 
-每项先跑对应的独立测试，再对照同一台主机、同一编译配置、相同文件和网络条件。分别记录冷下载、缓存命中和健康源首请求时间。总耗时改善不能抵消校验失败、状态丢失或重复请求。
+## 待办
 
-## 职责
+- [ ] 代理与元数据。验证冷连接、连接复用、认证和 POST 重试边界。
+- [ ] 关键元数据的延迟备用请求。对照首个有效结果、额外流量和请求数，遵守手动选源和 `Retry-After`。
+- [ ] 跨安装持久缓存。验证空间回收、摘要冲突、异常退出和原子发布。
+- [ ] 跨源分段。验证强校验器、内容一致性与直传回退。
 
-- [下载模块](../src/download/mod.rs)持有 Tokio 运行时。HTTP 请求、分段、重试和等待由异步任务执行。新建实例的目录查询与同步安装计划通过阻塞线程池接入，分别限制为 8 和 16 个。加载器处理和 Java 安装仍可使用独立的同步工作线程。
-- [Minecraft 安装计划](../src/minecraft/download.rs)负责资源清单、进度和安装依赖。[来源规则](../src/minecraft/mirror.rs)负责网址映射、手动选源和自动重采样。查询队列中的文件不会提前改变选源统计。
+## 已实现
 
-## 传输与调度
+| 模块 | 约束 |
+| --- | --- |
+| [传输](../src/download/mod.rs) | 共用 Tokio 运行时，支持分段、续传、校验和同内容复用 |
+| [选源](../src/minecraft/mirror.rs) | 手动选源优先，自动模式保留重采样 |
+| [文件调度](../src/download/scheduler.rs) | 每个安装最多 12 个文件同时执行，按声明来源轮转 |
+| [HTTP 调度](../src/download/network.rs) | 进程最多 32 个请求，每个安装每个实际来源最多 8 个。满载时按来源和安装分配，老请求保序 |
+| [安装依赖](../src/minecraft/download/graph.rs) | 处理器按需等待输入，全部成功后发布加载器配置 |
 
-- [x] 独立出 Core 下载模块。下载器不引用 Minecraft，来源授权、优先级和安装阶段由调用方提供。验证重定向、限流、断点恢复、取消与同内容复用。
-- [x] 统一 Tokio 执行入口。目录与依赖查询使用有界任务，阻塞的文件系统和解析工作离开异步执行线程。验证慢请求、暂停、取消和批次顺序。
-- [x] 按来源分发就绪文件。受限来源不能占满所有候选位置，保留全局、单源和内存上限。验证一批中慢源之后的健康文件与正常吞吐。
-- [x] 让版本目录、Forge 和 NeoForge 构建、Fabric 和 Quilt 配置、Maven 摘要复用异步 HTTP。验证响应大小、跳转、无效数据回退和独立镜像查询。
-- [x] 移除文件接口中未使用的旧 HTTP 客户端参数。独立加载器和 Modrinth 公开 GET 复用传输层，整合包版本查询最多并行四组。
-- [x] 按[文件依赖](../src/minecraft/download/graph.rs)调度安装处理器。客户端、资源、加载器和运行时可独立推进。处理器读取前等待相应文件就绪，全部成功后写入加载器配置。覆盖取消、准备失败传播、损坏输入修复和整合包重试。
-
-[本阶段性能对照](download-performance.md)包含测试命令和各项边界。文件调度按声明的来源分组，网络请求仍按实际连接的来源限流。
-
-## 后续独立验收
-
-- [ ] 补齐使用代理的元数据回归，比较冷连接和复用连接的首个可用结果。认证接口和 POST 请求另行核对授权及重试条件。
-- [ ] 多安装公平性与动态并发。先测多个实例共享慢源和健康源时的长尾，再评估调整并发。固定上限作为对照。
-- [ ] 仅对关键小型元数据评估延迟备用请求。比较首个有效结果、重复字节和请求量，遵守明确选源与 Retry-After。
-- [ ] 跨安装持久内容缓存、跨源分段分别立项。验证磁盘占用、摘要冲突、强验证器、掉电恢复和发布原子性。
-
-## 参考实现
-
-- [uv 的包准备](https://github.com/astral-sh/uv/blob/main/crates/uv-installer/src/preparer.rs) 通过进行中的下载共享结果，区分内容复用与目标安装。
-- [Chromium 的资源调度](https://github.com/chromium/chromium/blob/main/services/network/resource_scheduler/resource_scheduler.cc) 区分优先级、待发请求和主机容量。
-- [aria2 的来源选择](https://github.com/aria2/aria2/blob/master/src/AdaptiveURISelector.cc) 用历史速率选择来源，保留重新评估的机会。
+[性能验收](download-performance.md) · 参考 [uv](https://github.com/astral-sh/uv/blob/main/crates/uv-installer/src/preparer.rs)、[Chromium](https://github.com/chromium/chromium/blob/main/services/network/resource_scheduler/resource_scheduler.cc)、[aria2](https://github.com/aria2/aria2/blob/master/src/AdaptiveURISelector.cc)

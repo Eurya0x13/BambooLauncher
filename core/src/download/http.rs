@@ -7,18 +7,22 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 use reqwest::{Client, StatusCode, header};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use url::Url;
 
-use super::Control;
+use super::{
+    Control,
+    network::{Job, NETWORK, Slot},
+};
 
-const NETWORK_LIMIT: usize = 32;
 pub(super) const HOST_LIMIT: usize = 8;
-static NETWORK: Semaphore = Semaphore::const_new(NETWORK_LIMIT);
 // Independent installations share the process budget but may each use eight
 // requests to an origin. A single installation cannot consume the whole budget.
 #[derive(Default)]
-pub(crate) struct JobHosts(Mutex<HashMap<url::Origin, Weak<Semaphore>>>);
+pub(crate) struct JobHosts {
+    job: Job,
+    pools: Mutex<HashMap<url::Origin, Weak<Semaphore>>>,
+}
 
 fn client(local: bool, fast_connect: bool) -> Result<Client> {
     // Keep the bundled WebPKI roots on every platform, including Android,
@@ -102,7 +106,7 @@ pub(crate) struct Sample {
 pub(super) struct Body {
     pub response: reqwest::Response,
     _host: OwnedSemaphorePermit,
-    _network: SemaphorePermit<'static>,
+    _network: Slot<'static>,
     trace: Option<super::trace::Http>,
 }
 
@@ -142,20 +146,22 @@ impl Endpoint<'_> {
             super::backoff::check(&url)?;
             let host = url.host_str().context("下载地址缺少主机")?;
             let mut trace = super::trace::Http::new(self.sample.file, host, range);
+            let origin = url.origin();
             let pool = {
-                let mut hosts = control.http_hosts.0.lock().unwrap();
-                let origin = url.origin();
+                let mut hosts = control.http_hosts.pools.lock().unwrap();
                 if let Some(pool) = hosts.get(&origin).and_then(Weak::upgrade) {
                     pool
                 } else {
                     hosts.retain(|_, entry| entry.strong_count() != 0);
                     let pool = Arc::new(Semaphore::new(HOST_LIMIT));
-                    hosts.insert(origin, Arc::downgrade(&pool));
+                    hosts.insert(origin.clone(), Arc::downgrade(&pool));
                     pool
                 }
             };
             let host_slot = control.until_interrupted(pool.acquire_owned()).await??;
-            let net_slot = control.until_interrupted(NETWORK.acquire()).await??;
+            let net_slot = control
+                .until_interrupted(NETWORK.acquire(control.http_hosts.job, origin))
+                .await?;
             if let Some(trace) = &mut trace {
                 trace.admit();
             }
@@ -327,3 +333,7 @@ pub(crate) async fn metadata(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../test/core/download/network_benchmark.rs"]
+mod network_benchmark;
