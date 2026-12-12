@@ -10,15 +10,18 @@ use chrono::{Local, Utc};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     BackgroundExecutor, ClipboardItem, Context, Div, InteractiveElement as _, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, div,
+    Role, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 use crate::design_system::{
-    Button, ButtonVariant, ControlSize, StatusTone, loading_indicator, palette, status, tokens::*,
+    Button, ButtonState, ButtonVariant, ControlSize, StatusTone, loading_indicator, palette,
+    status, tokens::*,
 };
+
+use crate::minecraft::diagnostics::{self, Diagnosis};
 
 use super::{CheckResult, LaunchSession, LaunchState, PHASES, graphics_detail, phase_name};
 use crate::desktop::{
@@ -33,6 +36,7 @@ const PREVIEW_BYTES: u64 = 32 * 1024;
 const RECORD_PAGE_SIZE: usize = 20;
 const REPORT: &str = "report.json";
 const OUTPUT_LOG: &str = "launcher.log";
+const CRASH: &str = "crash.txt";
 const GAME_LOG: &str = "minecraft.log";
 
 #[derive(Serialize, Deserialize)]
@@ -107,7 +111,7 @@ struct Stamp {
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
-    let file = fs::metadata(path).ok()?;
+    let file = fs::symlink_metadata(path).ok()?;
     file.is_file().then(|| Stamp {
         length: file.len(),
         modified: file.modified().ok(),
@@ -148,9 +152,10 @@ impl SourceLog {
 
 pub(super) struct Capture {
     directory: PathBuf,
-    id: Uuid,
+    pub(super) id: Uuid,
     started: i64,
     logs: [SourceLog; 2],
+    crashes: PathBuf,
 }
 
 fn history_directory(instance: &Path) -> PathBuf {
@@ -164,6 +169,7 @@ impl Capture {
             directory: history_directory(instance).join(id.to_string()),
             id,
             started: Utc::now().timestamp_millis(),
+            crashes: content.join("game/crash-reports"),
             logs: [
                 SourceLog::new(crate::minecraft::launch::log_path(instance), OUTPUT_LOG),
                 SourceLog::new(
@@ -244,24 +250,68 @@ impl Capture {
             .map(|error| tr_format!("无法保存启动记录 - {error:#}", error = error))
     }
 
+    fn archive_crash(&self) -> io::Result<()> {
+        let files = match fs::read_dir(&self.crashes) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            files => files?,
+        };
+        let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(self.started as u64);
+        let end = SystemTime::now();
+        let mut latest = None;
+        for file in files {
+            let file = file?;
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("crash-")
+                || !name.ends_with(".txt")
+                || !file.file_type()?.is_file()
+            {
+                continue;
+            }
+            let modified = file.metadata()?.modified()?;
+            if (start..=end).contains(&modified)
+                && latest.as_ref().is_none_or(|(time, _)| *time < modified)
+            {
+                latest = Some((modified, file.path()));
+            }
+        }
+        if let Some((_, path)) = latest {
+            SourceLog {
+                path,
+                before: None,
+                destination: CRASH,
+            }
+            .archive(&self.directory)?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn copy_logs(
         self: &Arc<Self>,
-        game_started: bool,
+        game_spawned: bool,
+        failed: bool,
         executor: &BackgroundExecutor,
     ) -> Option<String> {
         let capture = Arc::clone(self);
         let errors = executor
             .spawn(async move {
-                capture
+                let mut errors = capture
                     .logs
                     .iter()
-                    .take(if game_started { capture.logs.len() } else { 1 })
+                    .take(if game_spawned { capture.logs.len() } else { 1 })
                     .filter_map(|log| {
                         log.archive(&capture.directory)
                             .err()
                             .map(|error| error.to_string())
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                if game_spawned
+                    && failed
+                    && let Err(error) = capture.archive_crash()
+                {
+                    errors.push(error.to_string());
+                }
+                errors
             })
             .await;
         (!errors.is_empty()).then(|| tr_format!("无法归档游戏日志 - {}", errors.join(" - ")))
@@ -272,6 +322,7 @@ struct Entry {
     report: Report,
     output: Option<PathBuf>,
     game: Option<PathBuf>,
+    crash: Option<PathBuf>,
 }
 
 fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
@@ -300,15 +351,68 @@ fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
         };
         let output = path.join(OUTPUT_LOG);
         let game = path.join(GAME_LOG);
+        let crash = path.join(CRASH);
         entries.push(Entry {
             report,
-            output: output.is_file().then_some(output),
-            game: game.is_file().then_some(game),
+            output: stamp(&output).map(|_| output),
+            game: stamp(&game).map(|_| game),
+            crash: stamp(&crash).map(|_| crash),
         });
     }
     entries
         .sort_unstable_by_key(|entry| std::cmp::Reverse((entry.report.started, entry.report.id)));
     Ok(entries)
+}
+
+// Only remove known launcher-owned files from the confirmed set of records.
+// Never recursively delete an instance directory or follow redirected history paths.
+fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
+    let mut path = instance.to_owned();
+    for component in ["logs", "history", &id.to_string()] {
+        path.push(component);
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_dir() || meta.is_symlink() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt as _;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+        }
+    }
+    let report: Report =
+        serde_json::from_reader(io::BufReader::new(File::open(path.join(REPORT))?))?;
+    if report.id != id {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let names = [OUTPUT_LOG, GAME_LOG, CRASH, REPORT];
+    for item in fs::read_dir(&path)? {
+        let item = item?;
+        if !item.file_type()?.is_file() || !names.iter().any(|name| item.file_name() == *name) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    for name in names {
+        match fs::remove_file(path.join(name)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            result => result?,
+        }
+    }
+    fs::remove_dir(path)
+}
+
+impl Entry {
+    fn time(&self) -> String {
+        chrono::DateTime::from_timestamp_millis(self.report.started)
+            .map(|date| {
+                date.with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    }
 }
 
 struct Preview {
@@ -317,11 +421,19 @@ struct Preview {
 }
 
 fn read_tail(path: &Path) -> io::Result<String> {
+    read_excerpt(path, PREVIEW_BYTES, false)
+}
+
+fn read_excerpt(path: &Path, limit: u64, head: bool) -> io::Result<String> {
     let mut file = File::open(path)?;
-    let start = file.metadata()?.len().saturating_sub(PREVIEW_BYTES);
+    let start = if head {
+        0
+    } else {
+        file.metadata()?.len().saturating_sub(limit)
+    };
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
-    file.take(PREVIEW_BYTES).read_to_end(&mut bytes)?;
+    file.take(limit).read_to_end(&mut bytes)?;
     let visible = if start == 0 {
         bytes.as_slice()
     } else {
@@ -341,6 +453,15 @@ pub(in crate::desktop) struct HistoryPage {
     preview: Option<Preview>,
     refresh: usize,
     visible: usize,
+    deleting: bool,
+    diagnosis: Option<(Uuid, Option<Diagnosis>)>,
+}
+
+impl HistoryPage {
+    pub(super) fn select_record(&mut self, id: Uuid) {
+        self.selected = Some(id);
+        self.preview = None;
+    }
 }
 
 impl AppShell {
@@ -371,6 +492,7 @@ impl AppShell {
                 let page = &mut view.detail.logs;
                 if page.instance == Some(id) && page.refresh == refresh {
                     page.data = Some(data);
+                    view.analyze_record(cx);
                     cx.notify();
                 }
             });
@@ -388,6 +510,145 @@ impl AppShell {
         }
     }
 
+    fn analyze_record(&mut self, cx: &mut Context<Self>) {
+        let page = &mut self.detail.logs;
+        let Some(Ok(entries)) = &page.data else {
+            return;
+        };
+        let Some(entry) = entries
+            .iter()
+            .find(|e| Some(e.report.id) == page.selected)
+            .or_else(|| entries.first())
+        else {
+            return;
+        };
+        let id = entry.report.id;
+        if !matches!(entry.report.outcome, Outcome::Failed)
+            || page.diagnosis.as_ref().is_some_and(|(key, _)| *key == id)
+        {
+            return;
+        }
+        page.diagnosis = None;
+        let sources = [
+            (CRASH, entry.crash.clone()),
+            (GAME_LOG, entry.game.clone()),
+            (OUTPUT_LOG, entry.output.clone()),
+        ];
+        let error = entry.report.error.clone().unwrap_or_default();
+        let task = cx.background_executor().spawn(async move {
+            let mut excerpts = Vec::new();
+            for (name, path) in sources {
+                if let Some(path) = path
+                    && let Ok(text) = read_excerpt(&path, 256 * 1024, name == CRASH)
+                {
+                    excerpts.push((name, text));
+                }
+            }
+            excerpts.push((REPORT, error));
+            diagnostics::diagnose(excerpts.iter().map(|(name, text)| (*name, text.as_str())))
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |view, cx| {
+                let page = &mut view.detail.logs;
+                if let Some(Ok(entries)) = &page.data
+                    && page
+                        .selected
+                        .or_else(|| entries.first().map(|e| e.report.id))
+                        == Some(id)
+                {
+                    page.diagnosis = Some((id, result));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_log_removal(
+        &mut self,
+        instance: ItemId,
+        selected: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = &self.detail.logs;
+        if self.instance_busy(instance) || page.deleting || page.instance != Some(instance) {
+            return;
+        }
+        let Some(Ok(entries)) = &page.data else {
+            return;
+        };
+        let ids: Vec<_> = entries
+            .iter()
+            .filter(|e| selected.is_none_or(|id| id == e.report.id))
+            .map(|e| e.report.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let title = if selected.is_some() {
+            tr!("删除本次记录")
+        } else {
+            tr!("清空历史")
+        };
+        let message = tr_format!(
+            "删除 {} 条启动记录及归档日志？游戏目录中的原始日志、崩溃报告和存档会保留。",
+            ids.len()
+        );
+        self.confirm(
+            title,
+            message,
+            vec![],
+            tr!("删除"),
+            ButtonVariant::Danger,
+            window,
+            cx,
+            move |view, _, cx| {
+                if view.instance_busy(instance)
+                    || view.detail.logs.instance != Some(instance)
+                    || view.detail.logs.deleting
+                {
+                    return;
+                }
+                let Some(root) = view
+                    .library
+                    .instance(instance)
+                    .and_then(|i| i.directory.clone())
+                else {
+                    return;
+                };
+                view.detail.logs.deleting = true;
+                cx.notify();
+                let job = cx.background_executor().spawn(async move {
+                    ids.into_iter().try_for_each(|id| delete_record(&root, id))
+                });
+                cx.spawn(async move |view, cx| {
+                    let result = job.await;
+                    let _ = view.update(cx, |view, cx| {
+                        if let Err(error) = result {
+                            view.notify_error(tr_format!("删除启动记录失败 - {}", error), cx);
+                        } else {
+                            view.notify_success(tr!("启动记录已删除"), cx);
+                        }
+                        if view.detail.logs.instance == Some(instance) {
+                            let page = &mut view.detail.logs;
+                            page.deleting = false;
+                            page.preview = None;
+                            page.selected = None;
+                            page.diagnosis = None;
+                            page.data = None;
+                            reset_scroll(&view.detail.scroll);
+                            view.load_instance_logs(instance, cx);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            },
+        );
+    }
+
     fn preview_log(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         reset_scroll(&self.detail.scroll);
         self.detail.logs.preview = Some(Preview {
@@ -396,7 +657,14 @@ impl AppShell {
         });
         let load = cx.background_executor().spawn({
             let path = path.clone();
-            async move { read_tail(&path).map_err(|error| error.to_string()) }
+            async move {
+                if path.ends_with(CRASH) {
+                    read_excerpt(&path, PREVIEW_BYTES, true)
+                } else {
+                    read_tail(&path)
+                }
+                .map_err(|error| error.to_string())
+            }
         });
         cx.spawn(async move |view, cx| {
             let content = load.await;
@@ -417,7 +685,12 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(in crate::desktop) fn instance_logs(&self, id: ItemId, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop) fn instance_logs(
+        &self,
+        id: ItemId,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         if self
             .library
             .instance(id)
@@ -457,65 +730,95 @@ impl AppShell {
         };
         let selected = entries
             .iter()
-            .find(|entry| Some(entry.report.id) == history.selected)
-            .unwrap_or_else(|| &entries[0]);
+            .find(|e| Some(e.report.id) == history.selected);
         let surface = self.appearance.workspace_surface(cx);
-        let history_list = self
-            .workspace_panel(cx)
-            .w(LAYOUT_DIALOG_WIDTH * 0.55)
-            .flex_shrink_0()
-            .gap(SPACE_S2)
-            .child(TEXT_H3.apply(div().child(tr!("启动记录"))))
-            .children(entries.iter().take(history.visible).map(|entry| {
-                let id = entry.report.id;
-                let time = chrono::DateTime::from_timestamp_millis(entry.report.started)
-                    .map(|date| {
-                        date.with_timezone(&Local)
-                            .format("%Y-%m-%d %H:%M:%S")
-                            .to_string()
-                    })
-                    .unwrap_or_default();
-                let (label, tone) = entry.report.outcome.display();
-                Button::with_content(
-                    id.to_string(),
-                    time.clone(),
-                    column()
-                        .gap_0()
-                        .child(div().child(time))
-                        .child(TEXT_CAPTION.apply(status(label, tone, cx))),
+        let locked = self.instance_busy(id) || history.deleting;
+        if !compact || selected.is_none() {
+            let current = selected.unwrap_or(&entries[0]);
+            let history_list = self
+                .workspace_panel(cx)
+                .when(!compact, |panel| {
+                    panel.w(LAYOUT_DIALOG_WIDTH * 0.60).flex_shrink_0()
+                })
+                .gap(SPACE_S2)
+                .child(
+                    row()
+                        .flex_wrap()
+                        .justify_between()
+                        .child(TEXT_H3.apply(div().child(tr!("启动记录"))))
+                        .child(
+                            Button::new("clear-history", tr!("清空历史"))
+                                .tile()
+                                .size(ControlSize::Small)
+                                .variant(ButtonVariant::DangerOutline)
+                                .state(ButtonState::disabled_if(locked))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.confirm_log_removal(id, None, window, cx)
+                                })),
+                        ),
                 )
-                .tile()
-                .full_width()
-                .variant(ButtonVariant::Outline)
-                .selected_on_panel(id == selected.report.id, surface)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.detail.logs.selected = Some(id);
-                    view.detail.logs.preview = None;
-                    reset_scroll(&view.detail.scroll);
-                    cx.notify();
-                }))
-            }))
-            .children((history.visible < entries.len()).then(|| {
-                Button::new("reveal-launch-history", tr!("显示更多"))
+                .children(entries.iter().take(history.visible).map(|entry| {
+                    let key = entry.report.id;
+                    let time = entry.time();
+                    let (label, tone) = entry.report.outcome.display();
+                    Button::with_content(
+                        key.to_string(),
+                        format!("{time} - {label}"),
+                        column()
+                            .gap_0()
+                            .child(TEXT_LABEL.apply(div().child(time)))
+                            .child(TEXT_CAPTION.apply(status(label, tone, cx))),
+                    )
                     .tile()
+                    .full_width()
                     .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.detail.logs.visible += RECORD_PAGE_SIZE;
+                    .selected_on_panel(!compact && key == current.report.id, surface)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.detail.logs.select_record(key);
+                        view.analyze_record(cx);
+                        reset_scroll(&view.detail.scroll);
                         cx.notify();
                     }))
-            }));
-        row()
-            .items_start()
-            .gap(SPACE_S4)
-            .child(history_list)
-            .child(self.launch_history_detail(selected, cx))
+                }))
+                .children((history.visible < entries.len()).then(|| {
+                    Button::new("reveal-launch-history", tr!("显示更多"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.detail.logs.visible += RECORD_PAGE_SIZE;
+                            cx.notify();
+                        }))
+                }));
+            if compact {
+                return history_list;
+            }
+            return row()
+                .items_start()
+                .gap(SPACE_S4)
+                .child(history_list)
+                .child(self.launch_history_detail(id, current, compact, locked, cx));
+        }
+        self.launch_history_detail(id, selected.unwrap_or(&entries[0]), compact, locked, cx)
     }
 
-    fn launch_history_detail(&self, entry: &Entry, cx: &Context<Self>) -> Div {
+    fn launch_history_detail(
+        &self,
+        instance: ItemId,
+        entry: &Entry,
+        compact: bool,
+        locked: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let report = &entry.report;
+        let id = report.id;
         let (label, tone) = report.outcome.display();
         let preview = self.detail.logs.preview.as_ref().filter(|item| {
-            entry.output.as_ref() == Some(&item.path) || entry.game.as_ref() == Some(&item.path)
+            [
+                entry.output.as_ref(),
+                entry.game.as_ref(),
+                entry.crash.as_ref(),
+            ]
+            .contains(&Some(&item.path))
         });
         let surface = self.appearance.workspace_surface(cx);
         let log_actions = row()
@@ -535,6 +838,7 @@ impl AppShell {
             )
             .children(
                 [
+                    ("view-crash", tr!("崩溃报告"), entry.crash.as_ref()),
                     ("view-launch-output", tr!("启动输出"), entry.output.as_ref()),
                     ("view-minecraft-log", tr!("游戏日志"), entry.game.as_ref()),
                 ]
@@ -552,14 +856,103 @@ impl AppShell {
                 }),
             );
         self.workspace_panel(cx)
-            .flex_1()
+            .when(!compact, |panel| panel.flex_1())
             .min_w_0()
             .child(
                 row()
                     .flex_wrap()
                     .justify_between()
-                    .child(log_actions)
-                    .child(TEXT_CAPTION.apply(status(label, tone, cx))),
+                    .child(
+                        row()
+                            .flex_wrap()
+                            .gap(SPACE_S2)
+                            .when(compact, |r| {
+                                r.child(
+                                    Button::back("history-back", tr!("返回记录"))
+                                        .size(ControlSize::Small)
+                                        .on_click(cx.listener(|view, _, _, cx| {
+                                            view.detail.logs.selected = None;
+                                            view.detail.logs.preview = None;
+                                            reset_scroll(&view.detail.scroll);
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .child(TEXT_LABEL.apply(div().child(entry.time())))
+                            .child(TEXT_CAPTION.apply(status(label, tone, cx))),
+                    )
+                    .child(
+                        Button::new("delete-launch-record", tr!("删除本次记录"))
+                            .tile()
+                            .size(ControlSize::Small)
+                            .variant(ButtonVariant::DangerOutline)
+                            .state(ButtonState::disabled_if(locked))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.confirm_log_removal(instance, Some(id), window, cx)
+                            })),
+                    ),
+            )
+            .child(log_actions)
+            .when(
+                matches!(report.outcome, Outcome::Failed) && preview.is_none(),
+                |panel| {
+                    let analysis = match self
+                        .detail
+                        .logs
+                        .diagnosis
+                        .as_ref()
+                        .filter(|(key, _)| *key == id)
+                    {
+                        Some((_, Some(result))) => {
+                            let (reason, advice) = result.cause.guidance();
+                            column()
+                                .gap(SPACE_S1)
+                                .child(status(
+                                    tr_format!("可能原因 - {}", reason),
+                                    StatusTone::Warning,
+                                    cx,
+                                ))
+                                .child(div().child(advice))
+                                .when(
+                                    matches!(
+                                        result.cause,
+                                        diagnostics::Cause::Mods | diagnostics::Cause::Mixin
+                                    ),
+                                    |area| {
+                                        area.child(
+                                            row().child(
+                                                Button::new("diagnose-mods", tr!("检查依赖"))
+                                                    .tile()
+                                                    .size(ControlSize::Small)
+                                                    .variant(ButtonVariant::Outline)
+                                                    .state(ButtonState::disabled_if(locked))
+                                                    .on_click(cx.listener(
+                                                        move |view, _, window, cx| {
+                                                            view.open_mod_audit(
+                                                                instance, window, cx,
+                                                            );
+                                                        },
+                                                    )),
+                                            ),
+                                        )
+                                    },
+                                )
+                                .child(TEXT_CAPTION.apply(muted(
+                                    format!("{} - {}", result.source, result.evidence),
+                                    cx,
+                                )))
+                        }
+                        Some((_, None)) => {
+                            muted(tr!("未找到明确的故障特征，请核对失败项和日志。"), cx)
+                        }
+                        None => div().child(loading_indicator(
+                            "diagnosing",
+                            tr!("正在分析启动失败原因"),
+                            cx,
+                        )),
+                    };
+                    panel.child(analysis)
+                },
             )
             .child(preview.map_or_else(
                 || self.history_checks(report, cx),
@@ -645,9 +1038,14 @@ impl AppShell {
                 row()
                     .justify_between()
                     .flex_wrap()
-                    .child(
-                        TEXT_CAPTION.apply(muted(tr!("预览日志末尾 - 完整日志保存在实例目录"), cx)),
-                    )
+                    .child(TEXT_CAPTION.apply(muted(
+                        if path.ends_with(CRASH) {
+                            tr!("预览崩溃报告开头")
+                        } else {
+                            tr!("预览日志末尾 - 完整日志保存在实例目录")
+                        },
+                        cx,
+                    )))
                     .child(
                         row()
                             .gap(SPACE_S2)

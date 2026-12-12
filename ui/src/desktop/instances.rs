@@ -806,6 +806,7 @@ impl AppShell {
                 tab as usize,
             ));
         }
+        self.close_mod_audit();
         self.detail.tab = tab;
         if let Route::Detail(id) = self.route {
             if tab == DetailTab::Settings {
@@ -968,7 +969,7 @@ impl AppShell {
                 self.mods_page(page, instance, short, cx)
             }
             DetailTab::Content => self.content_page(page, instance, cx),
-            DetailTab::Logs => page.body(self.instance_logs(id, cx)),
+            DetailTab::Logs => page.body(self.instance_logs(id, compact_header, cx)),
             DetailTab::Settings => page.body(div().w_full().children(settings.map(|form| {
                 let no_name = form.name.read(cx).value().trim().is_empty();
                 column()

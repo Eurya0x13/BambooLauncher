@@ -12,7 +12,10 @@ use crate::{
         Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, StatusTone,
         checkbox, palette, search_field_on, status, toggle, tokens::*,
     },
-    minecraft::modrinth,
+    minecraft::{
+        diagnostics::{self, Audit, Problem},
+        modrinth,
+    },
 };
 
 use crate::desktop::{
@@ -78,11 +81,17 @@ impl ModAction {
     }
 }
 
+enum AuditPage {
+    Scanning(Task<()>),
+    Ready(Result<Audit, String>),
+}
+
 pub(super) struct ModPage {
     pub(super) browse_focus: FocusHandle,
     query: Entity<InputState>,
     filter: ModFilter,
     selected: HashSet<ItemId>,
+    audit: Option<AuditPage>,
     source_lookup: Option<(ItemId, Task<()>)>,
 }
 
@@ -97,6 +106,7 @@ impl ModPage {
             query,
             filter: ModFilter::All,
             selected: HashSet::new(),
+            audit: None,
             source_lookup: None,
         }
     }
@@ -105,6 +115,7 @@ impl ModPage {
         self.query
             .update(cx, |query, cx| query.set_value("", window, cx));
         self.source_lookup = None;
+        self.audit = None;
         self.filter = ModFilter::All;
         self.selected.clear();
     }
@@ -260,6 +271,138 @@ impl AppShell {
         }
     }
 
+    pub(super) fn close_mod_audit(&mut self) {
+        self.detail.mods.audit = None;
+    }
+
+    pub(in crate::desktop) fn open_mod_audit(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_detail_tab(super::DetailTab::Mods, window, cx);
+        self.audit_mods(id, cx);
+    }
+
+    fn audit_mods(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        let Some(instance) = self.library.instance(id) else {
+            return;
+        };
+        let Some(dir) = instance.content_directory().map(|d| d.join("game/mods")) else {
+            return;
+        };
+        let (loader, version, build) = (
+            instance.loader,
+            instance.version.clone(),
+            instance.build.clone(),
+        );
+        let scan = cx.background_executor().spawn(async move {
+            diagnostics::audit(&dir, loader, &version, build.as_deref()).map_err(|e| e.to_string())
+        });
+        let task = cx.spawn(async move |view, cx| {
+            let report = scan.await;
+            let _ = view.update(cx, |view, cx| {
+                if view.detail.instance == Some(id)
+                    && matches!(view.detail.mods.audit, Some(AuditPage::Scanning(_)))
+                {
+                    view.detail.mods.audit = Some(AuditPage::Ready(report));
+                    cx.notify();
+                }
+            });
+        });
+        self.detail.mods.audit = Some(AuditPage::Scanning(task));
+        reset_scroll(&self.detail.scroll);
+        cx.notify();
+    }
+
+    fn mod_audit_page(
+        &self,
+        page: PageScaffold,
+        id: ItemId,
+        audit: &AuditPage,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
+        let header = row()
+            .justify_between()
+            .child(
+                Button::back("back-to-mods", tr!("返回模组管理")).on_click(cx.listener(
+                    |view, _, _, cx| {
+                        view.close_mod_audit();
+                        reset_scroll(&view.detail.scroll);
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                Button::new("rescan-mod-dependencies", tr!("重新检查"))
+                    .tile()
+                    .variant(ButtonVariant::Outline)
+                    .state(ButtonState::disabled_if(
+                        matches!(audit, AuditPage::Scanning(_)) || self.instance_busy(id),
+                    ))
+                    .on_click(cx.listener(move |view, _, _, cx| view.audit_mods(id, cx))),
+            );
+        let panel = self
+            .workspace_panel(cx)
+            .child(TEXT_H3.apply(div().child(tr!("模组依赖检查"))));
+        let body = match audit {
+            AuditPage::Scanning(_task) => panel.child(crate::design_system::loading_indicator(
+                "local-mod-audit",
+                tr!("正在检查已启用的模组"),
+                cx,
+            )),
+            AuditPage::Ready(Err(e)) => panel.child(status(e.clone(), StatusTone::Danger, cx)),
+            AuditPage::Ready(Ok(audit)) => {
+                let colors = palette(cx);
+                panel
+                    .child(status(
+                        tr_format!(
+                            "已检查 {} 个文件 - {} 条提示",
+                            audit.checked,
+                            audit.findings.len()
+                        ),
+                        if audit.findings.is_empty() {
+                            StatusTone::Success
+                        } else {
+                            StatusTone::Warning
+                        },
+                        cx,
+                    ))
+                    .child(TEXT_CAPTION.apply(muted(
+                        tr!("仅核对已启用的 JAR 声明。请按加载器日志确认，检查不会修改文件。"),
+                        cx,
+                    )))
+                    .children(audit.findings.iter().map(|finding| {
+                        let tone = match finding.problem {
+                            Problem::Unknown | Problem::ServerOnly | Problem::Unverified => {
+                                StatusTone::Warning
+                            }
+                            _ => StatusTone::Danger,
+                        };
+                        column()
+                            .gap(SPACE_S1)
+                            .pt(SPACE_S2)
+                            .border_t(STROKE_DIVIDER)
+                            .border_color(colors.border)
+                            .child(
+                                row()
+                                    .flex_wrap()
+                                    .child(status(finding.problem.label(), tone, cx))
+                                    .child(
+                                        TEXT_LABEL
+                                            .apply(div().min_w_0().child(finding.file.clone())),
+                                    ),
+                            )
+                            .when(!finding.detail.is_empty(), |line| {
+                                line.child(TEXT_CAPTION.apply(muted(finding.detail.clone(), cx)))
+                            })
+                    }))
+            }
+        };
+        page.body_header(Some(header)).body(body)
+    }
+
     pub(super) fn mods_page(
         &self,
         mut page: PageScaffold,
@@ -271,6 +414,9 @@ impl AppShell {
         let state = &self.detail.mods;
         let colors = palette(cx);
         let id = instance.id;
+        if let Some(audit) = &state.audit {
+            return self.mod_audit_page(page, id, audit, cx);
+        }
         let install = self.instance_install_state(id);
         let busy = self.instance_busy(id);
         let updates = &instance.mod_updates;
@@ -484,25 +630,40 @@ impl AppShell {
             .child(
                 row()
                     .justify_between()
-                    .child(row().flex_shrink_0().gap(SPACE_S2).children(
-                        ModFilter::ALL.into_iter().map(|(filter, label)| {
-                            Button::new(("mod-filter", filter as u32), tr!(label))
-                                .tile()
-                                .size(ControlSize::Small)
-                                .variant(ButtonVariant::Outline)
-                                .surface_opacity(field_surface.a)
-                                .selected(state.filter == filter)
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.detail.mods.filter = filter;
-                                    if filter == ModFilter::Updates {
-                                        view.check_mod_updates(id, false, cx);
-                                    }
-                                    view.prune_mod_selection(cx);
-                                    reset_scroll(&view.detail.scroll);
-                                    cx.notify();
-                                }))
-                        }),
-                    ))
+                    .child(
+                        row()
+                            .flex_shrink_0()
+                            .gap(SPACE_S2)
+                            .children(ModFilter::ALL.into_iter().map(|(filter, label)| {
+                                Button::new(("mod-filter", filter as u32), tr!(label))
+                                    .tile()
+                                    .size(ControlSize::Small)
+                                    .variant(ButtonVariant::Outline)
+                                    .surface_opacity(field_surface.a)
+                                    .selected(state.filter == filter)
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.detail.mods.filter = filter;
+                                        if filter == ModFilter::Updates {
+                                            view.check_mod_updates(id, false, cx);
+                                        }
+                                        view.prune_mod_selection(cx);
+                                        reset_scroll(&view.detail.scroll);
+                                        cx.notify();
+                                    }))
+                            }))
+                            .child(
+                                Button::new("check-mod-dependencies", tr!("检查依赖"))
+                                    .tile()
+                                    .size(ControlSize::Small)
+                                    .variant(ButtonVariant::Outline)
+                                    .state(ButtonState::disabled_if(
+                                        busy || instance.directory.is_none(),
+                                    ))
+                                    .on_click(
+                                        cx.listener(move |view, _, _, cx| view.audit_mods(id, cx)),
+                                    ),
+                            ),
+                    )
                     .when(short, |filters| filters.gap(SPACE_S1))
                     .children(feedback)
                     .child(

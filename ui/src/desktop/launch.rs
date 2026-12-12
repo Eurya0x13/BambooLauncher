@@ -131,6 +131,7 @@ impl CheckResult {
 }
 
 struct LaunchSession {
+    record_id: uuid::Uuid,
     origin: Route,
     server: Option<minecraft::multiplayer::ServerAddress>,
     directory: PathBuf,
@@ -423,6 +424,7 @@ impl AppShell {
         let instance_dir = instance.directory.clone().expect("installed instance");
         let capture = Arc::new(history::Capture::new(&instance_dir, &content));
         let mut session = LaunchSession {
+            record_id: capture.id,
             origin,
             server: server.clone(),
             directory: content.clone(),
@@ -494,7 +496,7 @@ impl AppShell {
                 let _ = view.update_in(cx, |view, _, cx| view.refresh_logs_if_visible(id, cx));
                 return;
             };
-            let mut game_started = false;
+            let mut game_spawned = false;
             loop {
                 let event = match events.try_recv() {
                     Ok(event) => event,
@@ -536,7 +538,7 @@ impl AppShell {
                 };
                 let finished = matches!(event, Event::Finished(_) | Event::Cancelled);
                 let started = matches!(event, Event::Started);
-                game_started |= started;
+                game_spawned |= started || matches!(event, Event::ProcessSpawned);
                 let checkpoint = finished
                     || started
                     || matches!(
@@ -547,7 +549,11 @@ impl AppShell {
                     );
                 let log_error = if finished || started {
                     capture
-                        .copy_logs(game_started, cx.background_executor())
+                        .copy_logs(
+                            game_spawned,
+                            matches!(event, Event::Finished(Err(_))),
+                            cx.background_executor(),
+                        )
                         .await
                 } else {
                     None
@@ -935,6 +941,27 @@ impl AppShell {
             .child(div().child(error.to_owned()))
             .child(
                 row()
+                    .flex_wrap()
+                    .children(self.game_launch.sessions.get(&id).map(|session| {
+                        let record = session.record_id;
+                        let origin = match session.origin {
+                            Route::Detail(_) => self.detail.origin,
+                            origin => origin,
+                        };
+                        Button::new("launch-diagnosis", tr!("查看故障分析"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.show_detail(
+                                    id,
+                                    origin,
+                                    super::instances::DetailTab::Logs,
+                                    window,
+                                    cx,
+                                );
+                                view.detail.logs.select_record(record);
+                            }))
+                    }))
                     .children(manage_account.then(|| {
                         Button::new("launch-manage-account", tr!("账户管理"))
                             .tile()

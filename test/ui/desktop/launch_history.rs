@@ -71,3 +71,61 @@ fn test_report(capture: &Capture, started: i64, outcome: Outcome) -> Report {
         error: None,
     }
 }
+
+#[test]
+fn crash_archive_is_scoped_to_one_launch_and_removal_preserves_originals() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let crashes = root.join("game/crash-reports");
+    fs::create_dir_all(&crashes)?;
+    let old = crashes.join("crash-old-client.txt");
+    fs::write(&old, "old")?;
+    File::open(&old)?.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1))?;
+    let first = Capture::new(root, root);
+    first.archive_crash()?;
+    assert!(!first.directory.join(CRASH).exists());
+    let crash = crashes.join("crash-new-client.txt");
+    fs::write(&crash, "java.lang.OutOfMemoryError: Java heap space")?;
+    File::open(&crash)?.set_modified(SystemTime::now())?;
+    first.archive_crash()?;
+    store::write(
+        &first.directory.join(REPORT),
+        &test_report(&first, 1, Outcome::Failed),
+    )?;
+    let second = Capture::new(root, root);
+    fs::create_dir_all(&second.directory)?;
+    store::write(
+        &second.directory.join(REPORT),
+        &test_report(&second, 2, Outcome::Exited),
+    )?;
+    let entries = read_history(root)?;
+    assert_eq!(
+        fs::read(entries[1].crash.as_ref().unwrap())?,
+        fs::read(&crash)?
+    );
+    delete_record(root, first.id)?;
+    assert!(old.is_file() && crash.is_file());
+    assert_eq!(read_history(root)?[0].report.id, second.id);
+    fs::write(second.directory.join("keep"), "custom")?;
+    assert!(delete_record(root, second.id).is_err());
+    assert!(second.directory.join(REPORT).exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_history_cannot_delete_another_instances_record() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let other = root.join("other");
+    let capture = Capture::new(&other, &other);
+    fs::create_dir_all(&capture.directory)?;
+    store::write(
+        &capture.directory.join(REPORT),
+        &test_report(&capture, 1, Outcome::Exited),
+    )?;
+    std::os::unix::fs::symlink(other.join("logs"), root.join("logs"))?;
+    assert!(delete_record(root, capture.id).is_err());
+    assert!(capture.directory.join(REPORT).is_file());
+    Ok(())
+}
