@@ -1,4 +1,5 @@
 //! Read-only diagnostics. A failed exit is a prerequisite, never evidence of a particular cause.
+pub mod bundle;
 mod mods;
 mod versions;
 pub(super) use mods::verify_repair;

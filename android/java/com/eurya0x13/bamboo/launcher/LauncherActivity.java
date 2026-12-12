@@ -149,7 +149,11 @@ public final class LauncherActivity extends GpuiInputActivity {
         String folder = Environment.DIRECTORY_DOWNLOADS + "/BambooLauncher/";
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
-        values.put(MediaStore.Downloads.MIME_TYPE, "application/x-modrinth-modpack+zip");
+        boolean zip = source.getName().endsWith(".zip");
+        String extension = zip ? ".zip" : ".mrpack";
+        if (!source.getName().endsWith(extension)) return null;
+        values.put(MediaStore.Downloads.MIME_TYPE,
+                zip ? "application/zip" : "application/x-modrinth-modpack+zip");
         values.put(MediaStore.Downloads.RELATIVE_PATH, folder);
         values.put(MediaStore.Downloads.IS_PENDING, 1);
         Uri target = null;
@@ -169,8 +173,8 @@ public final class LauncherActivity extends GpuiInputActivity {
                     null, null, null)) {
                 if (entry == null || !entry.moveToFirst()) throw new IOException("Cannot identify download entry");
                 filename = entry.getString(0);
-                if (filename == null || !filename.endsWith(".mrpack")) {
-                    throw new IOException("Download entry lost its .mrpack extension");
+                if (filename == null || !filename.endsWith(extension)) {
+                    throw new IOException("Download entry lost its extension");
                 }
             }
             values.clear();
@@ -180,12 +184,12 @@ public final class LauncherActivity extends GpuiInputActivity {
             }
             return folder + filename;
         } catch (IOException | RuntimeException error) {
-            Log.w("BambooLauncher", "Publishing exported modpack failed", error);
+            Log.w("BambooLauncher", "Publishing archive failed", error);
             if (target != null) {
                 try {
                     resolver.delete(target, null, null);
                 } catch (RuntimeException cleanup) {
-                    Log.w("BambooLauncher", "Removing incomplete modpack export failed", cleanup);
+                    Log.w("BambooLauncher", "Removing incomplete archive failed", cleanup);
                 }
             }
             return null;

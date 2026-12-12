@@ -1,3 +1,4 @@
+mod bundle;
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -373,7 +374,7 @@ pub(in crate::desktop) fn last_failure(instance: &Path) -> io::Result<Option<(Uu
 
 // Only remove known launcher-owned files from the confirmed set of records.
 // Never recursively delete an instance directory or follow redirected history paths.
-fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
+fn checked_record(instance: &Path, id: Uuid) -> io::Result<(PathBuf, Report)> {
     let mut path = instance.to_owned();
     for component in ["logs", "history", &id.to_string()] {
         path.push(component);
@@ -389,11 +390,20 @@ fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
             }
         }
     }
-    let report: Report =
-        serde_json::from_reader(io::BufReader::new(File::open(path.join(REPORT))?))?;
+    if stamp(&path.join(REPORT)).is_none() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let report: Report = serde_json::from_reader(io::BufReader::new(
+        File::open(path.join(REPORT))?.take(2 * 1024 * 1024),
+    ))?;
     if report.id != id {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    Ok((path, report))
+}
+
+fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
+    let (path, _) = checked_record(instance, id)?;
     let names = [OUTPUT_LOG, GAME_LOG, CRASH, REPORT];
     for item in fs::read_dir(&path)? {
         let item = item?;
@@ -461,11 +471,13 @@ pub(in crate::desktop) struct HistoryPage {
     refresh: usize,
     visible: usize,
     deleting: bool,
+    bundle: Option<bundle::PreviewPage>,
     diagnosis: Option<(Uuid, Option<Diagnosis>)>,
 }
 
 impl HistoryPage {
     pub(in crate::desktop) fn select_record(&mut self, id: Uuid) {
+        self.bundle = None;
         self.selected = Some(id);
         self.preview = None;
     }
@@ -735,6 +747,9 @@ impl AppShell {
             }
             Some(Ok(entries)) => entries,
         };
+        if let Some(page) = &history.bundle {
+            return self.bundle_page(page, cx);
+        }
         let selected = entries
             .iter()
             .find(|e| Some(e.report.id) == history.selected);
@@ -861,6 +876,16 @@ impl AppShell {
                             cx.listener(move |view, _, _, cx| view.preview_log(path.clone(), cx)),
                         )
                 }),
+            )
+            .child(
+                Button::new("export-diagnostics", tr!("导出诊断包"))
+                    .tile()
+                    .size(ControlSize::Small)
+                    .variant(ButtonVariant::Outline)
+                    .state(ButtonState::disabled_if(locked))
+                    .on_click(
+                        cx.listener(move |view, _, _, cx| view.prepare_bundle(instance, id, cx)),
+                    ),
             );
         self.workspace_panel(cx)
             .when(!compact, |panel| panel.flex_1())

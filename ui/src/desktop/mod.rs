@@ -1,5 +1,6 @@
 mod accounts;
 mod app_shell;
+mod archive;
 mod assets;
 mod catalog;
 mod create;

@@ -352,3 +352,50 @@ fn live_modrinth_repair() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn diagnostic_bundle_only_writes_the_selected_redacted_preview() -> anyhow::Result<()> {
+    use bundle::{Part, Section};
+    use std::io::Read;
+    let tmp = tempfile::tempdir()?;
+    let sections = [
+        Section::redact(
+            Part::Game,
+            concat!(
+                "java.lang.OutOfMemoryError: Java heap space\n",
+                "Authorization: Bearer do-not-send\n--accessToken do-not-send\n",
+                "[CHAT] do-not-send\nuser@private.org\n",
+                "C:\\Users\\First Last\\game.jar\n/home/First Last/.minecraft\n",
+                "session 99fb86d0-11ef-4314-9bee-593928ab3799\n",
+                "12345678123456781234567812345678 192.168.1.9:35565\n",
+                "https://private.org/abc\nmyPlayer joined\n"
+            ),
+            &["MYPLAYER".to_owned()],
+        ),
+        Section::redact(Part::Crash, "not included", &[]),
+    ];
+    let text = sections[0].text();
+    assert!(text.contains("Java heap space"));
+    for secret in [
+        "do-not-send",
+        "First",
+        "Last",
+        "private",
+        "myPlayer",
+        "99fb86d0",
+        "12345678",
+        "192.168",
+    ] {
+        assert!(!text.contains(secret), "{text}");
+    }
+    assert!(bundle::export(tmp.path(), &sections, &[]).is_err());
+    let path = bundle::export(tmp.path(), &sections, &[Part::Game])?;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path)?)?;
+    assert_eq!(archive.len(), 1);
+    let mut actual = String::new();
+    archive
+        .by_name("minecraft.log")?
+        .read_to_string(&mut actual)?;
+    assert_eq!(actual, text);
+    Ok(())
+}

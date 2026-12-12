@@ -1317,6 +1317,17 @@
 "实例复检完成" = "Recheck complete"
 "图形预检仅显示启动时的选择，实际驱动以游戏日志为准。" = "This is the launch configuration. Check the game log for the actual driver."
 
+"选择导出目录" = "Choose export folder"
+"导出诊断包" = "Export diagnostics"
+"诊断包预览" = "Diagnostics preview"
+"环境信息" = "Environment"
+"正在脱敏" = "Redacting sensitive data"
+"日志取末尾，崩溃报告取开头，各最多 32 KiB。已过滤常见敏感信息，分享前请逐项核对。" = "Includes the last 32 KiB of each log and the first 32 KiB of the crash report. Common private data is filtered. Review each section before sharing."
+"请选择要导出的内容" = "Select sections to export"
+"导出 ZIP" = "Export ZIP"
+"Android 导出路径无效" = "Invalid Android export path"
+"无法将文件保存到系统下载目录" = "Could not save the file to Downloads"
+
 [formats]
 "请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."
 "新增 {} {} - {}" = "Add {} {} - {}"
@@ -1540,3 +1551,5 @@
 "文件缺失或损坏 - {}" = "Missing or damaged file - {}"
 "无法验证 Minecraft {} 的启动资料" = "Could not verify the launch profile for Minecraft {}"
 "已核对 {} 个文件" = "Verified {} files"
+"已导出到 {}" = "Exported to {}"
+"导出失败 - {error:#}" = "Export failed - {error:#}"

@@ -99,7 +99,7 @@ fn room_command(operation: &str, code: &str, player: &str) -> Result<String> {
 }
 
 fn publish_pack_export(path: &Path) -> Result<String> {
-    let path = path.to_str().context(tr!("Android 整合包路径无效"))?;
+    let path = path.to_str().context(tr!("Android 导出路径无效"))?;
     let saved = activity::with_env(|env| {
         let activity = activity::activity(env)?;
         let path = env.new_string(path).map_err(|error| error.to_string())?;
@@ -121,7 +121,7 @@ fn publish_pack_export(path: &Path) -> Result<String> {
         }
     })
     .map_err(anyhow::Error::msg)?;
-    saved.context(tr!("无法将整合包保存到系统下载目录"))
+    saved.context(tr!("无法将文件保存到系统下载目录"))
 }
 
 fn processor_executable() -> Result<PathBuf> {
