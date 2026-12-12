@@ -68,6 +68,7 @@ impl RuntimeGraphics {
 pub(in crate::minecraft::launch) fn observe_runtime(
     child: &mut Child,
     output: Option<impl BufRead>,
+    mut poll: impl FnMut(&mut Child) -> std::io::Result<Option<std::process::ExitStatus>>,
 ) -> Vec<String> {
     let mut graphics = RuntimeGraphics::default();
     let Some(output) = output else {
@@ -79,7 +80,7 @@ pub(in crate::minecraft::launch) fn observe_runtime(
     while Instant::now() < deadline && output.limit() > 0 {
         match output.read_until(b'\n', &mut line) {
             Ok(0) => {
-                if !matches!(child.try_wait(), Ok(None)) {
+                if !matches!(poll(child), Ok(None)) {
                     // Drain the bytes written between reaching EOF and child exit.
                     while matches!(output.read_until(b'\n', &mut line), Ok(1..)) {
                         graphics.read_line(String::from_utf8_lossy(&line).trim());

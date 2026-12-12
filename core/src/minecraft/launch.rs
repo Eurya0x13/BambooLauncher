@@ -17,6 +17,8 @@ mod jvm;
 #[cfg(any(target_os = "android", test))]
 mod lwjgl;
 mod options;
+#[cfg(not(target_os = "android"))]
+pub mod process;
 #[cfg(any(target_os = "linux", windows))]
 mod scheduler;
 #[cfg(target_os = "linux")]
@@ -129,6 +131,8 @@ pub struct LaunchControl(Arc<StartupControl>);
 struct StartupControl {
     control: Control,
     starting: Mutex<bool>,
+    #[cfg(not(target_os = "android"))]
+    process: process::Controller,
 }
 
 impl LaunchControl {
@@ -837,6 +841,7 @@ fn run(
                 let _directory_locks = (instance_lock, content_lock);
                 let _natives = natives;
                 spawn_and_wait(
+                    &job.0.process,
                     command,
                     game,
                     mode,
@@ -921,6 +926,7 @@ fn run(
 
 #[cfg(not(target_os = "android"))]
 fn spawn_and_wait(
+    process: &process::Controller,
     mut command: Command,
     game: &Path,
     mode: WindowMode,
@@ -944,6 +950,7 @@ fn spawn_and_wait(
             })
             .flatten();
         let mut child = command.spawn().context("创建 Minecraft 进程")?;
+        let _attached = process.attach(child.id());
         report(Event::ProcessSpawned);
         if let Some(warning) = host::apply_child_priority(&child, request.game.priority) {
             let _ = writeln!(log, "{warning}");
@@ -970,7 +977,7 @@ fn spawn_and_wait(
             let _ = writeln!(log, "{warning}");
             report(Event::Warning(warning));
         }
-        wait_for_game_start(&mut child, BufReader::new(startup_output))?;
+        wait_for_game_start(&mut child, BufReader::new(startup_output), process, report)?;
         #[cfg(any(target_os = "linux", windows))]
         if let Some(monitor) = &monitor {
             monitor.game_ready();
@@ -978,13 +985,17 @@ fn spawn_and_wait(
         report(Event::Started);
         #[cfg(target_os = "linux")]
         if observe_graphics {
-            let details = vulkan::observe_runtime(&mut child, graphics_output);
+            let details = vulkan::observe_runtime(&mut child, graphics_output, |child| {
+                process.poll(child, report)
+            });
             for detail in &details {
                 let _ = writeln!(log, "Minecraft - {detail}");
             }
             report(Event::GraphicsRuntime(details));
         }
-        let exit = child.wait().context("获取 Minecraft 退出状态")?;
+        let exit = process
+            .wait(&mut child, report)
+            .context("获取 Minecraft 退出状态")?;
         ensure!(exit.success(), "Minecraft 异常退出（{exit}）");
         Ok(())
     })();
@@ -999,10 +1010,18 @@ fn spawn_and_wait(
 }
 
 #[cfg(not(target_os = "android"))]
-fn wait_for_game_start(child: &mut std::process::Child, mut output: impl BufRead) -> Result<()> {
+fn wait_for_game_start(
+    child: &mut std::process::Child,
+    mut output: impl BufRead,
+    process: &process::Controller,
+    report: &impl Fn(Event),
+) -> Result<()> {
     let mut line = Vec::new();
     loop {
-        if let Some(status) = child.try_wait().context("获取 Minecraft 退出状态")? {
+        if let Some(status) = process
+            .poll(child, report)
+            .context("获取 Minecraft 退出状态")?
+        {
             anyhow::bail!(tr_format!(
                 "Minecraft 在完成启动前退出（{status}）。",
                 status = status

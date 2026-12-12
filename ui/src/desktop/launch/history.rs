@@ -1,4 +1,7 @@
 mod bundle;
+#[cfg(not(target_os = "android"))]
+mod live;
+mod playtime;
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -62,6 +65,7 @@ enum Outcome {
     Preparing,
     Started,
     Exited,
+    Stopped,
     Cancelled,
     Failed,
 }
@@ -72,6 +76,7 @@ impl Outcome {
             Self::Preparing => (tr!("启动检查进行中"), StatusTone::Neutral),
             Self::Started => (tr!("Minecraft 已启动"), StatusTone::Success),
             Self::Exited => (tr!("Minecraft 已正常退出"), StatusTone::Success),
+            Self::Stopped => (tr!("已结束游戏"), StatusTone::Neutral),
             Self::Cancelled => (tr!("已取消启动"), StatusTone::Neutral),
             Self::Failed => (tr!("启动失败"), StatusTone::Danger),
         }
@@ -152,6 +157,8 @@ impl SourceLog {
 }
 
 pub(super) struct Capture {
+    pub(super) clock: playtime::Clock,
+    instance: PathBuf,
     directory: PathBuf,
     pub(super) id: Uuid,
     started: i64,
@@ -168,6 +175,8 @@ impl Capture {
         let id = Uuid::new_v4();
         Self {
             directory: history_directory(instance).join(id.to_string()),
+            instance: instance.to_owned(),
+            clock: playtime::Clock::default(),
             id,
             started: Utc::now().timestamp_millis(),
             crashes: content.join("game/crash-reports"),
@@ -186,6 +195,7 @@ impl Capture {
             LaunchState::Preparing | LaunchState::Cancelling => Outcome::Preparing,
             LaunchState::Running => Outcome::Started,
             LaunchState::Exited => Outcome::Exited,
+            LaunchState::Stopped => Outcome::Stopped,
             LaunchState::Cancelled => Outcome::Cancelled,
             LaunchState::Failed => Outcome::Failed,
         };
@@ -240,10 +250,12 @@ impl Capture {
         executor: &BackgroundExecutor,
     ) -> Option<String> {
         let directory = self.directory.clone();
+        let capture = self.clone();
         let result = executor
             .spawn(async move {
                 fs::create_dir_all(&directory)?;
-                store::write(&directory.join(REPORT), &report)
+                store::write(&directory.join(REPORT), &report)?;
+                capture.clock.save(&capture.instance, report.id)
             })
             .await;
         result
@@ -470,8 +482,11 @@ pub(in crate::desktop) struct HistoryPage {
     preview: Option<Preview>,
     refresh: usize,
     visible: usize,
+    stats: Option<playtime::Stats>,
     deleting: bool,
     bundle: Option<bundle::PreviewPage>,
+    #[cfg(not(target_os = "android"))]
+    live: Option<live::Tail>,
     diagnosis: Option<(Uuid, Option<Diagnosis>)>,
 }
 
@@ -502,15 +517,19 @@ impl AppShell {
             };
         }
         page.refresh = refresh;
-        let load = cx
-            .background_executor()
-            .spawn(async move { read_history(&instance).map_err(|error| error.to_string()) });
+        let load = cx.background_executor().spawn(async move {
+            (
+                read_history(&instance).map_err(|error| error.to_string()),
+                playtime::Stats::read(&instance).ok(),
+            )
+        });
         cx.spawn(async move |view, cx| {
-            let data = load.await;
+            let (data, stats) = load.await;
             let _ = view.update(cx, |view, cx| {
                 let page = &mut view.detail.logs;
                 if page.instance == Some(id) && page.refresh == refresh {
                     page.data = Some(data);
+                    page.stats = stats;
                     view.analyze_record(cx);
                     cx.notify();
                 }
@@ -710,6 +729,21 @@ impl AppShell {
         compact: bool,
         cx: &Context<Self>,
     ) -> Div {
+        let mut records = self.log_records(id, compact, cx);
+        if self.detail.logs.instance == Some(id)
+            && self.detail.logs.bundle.is_none()
+            && let Some(summary) = self.detail.logs.stats.as_ref().and_then(|s| s.display(cx))
+        {
+            records = column().gap(SPACE_S3).child(summary).child(records);
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Some(panel) = self.process_panel(id, cx) {
+            return column().gap(SPACE_S3).child(panel).child(records);
+        }
+        records
+    }
+
+    fn log_records(&self, id: ItemId, compact: bool, cx: &Context<Self>) -> Div {
         if self
             .library
             .instance(id)

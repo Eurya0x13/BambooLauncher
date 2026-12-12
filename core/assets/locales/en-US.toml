@@ -1384,6 +1384,19 @@
 "撤销这次变更并移除恢复点。若目标文件已被修改，将停止回滚。" = "Undo these changes and remove this restore point. Rollback stops if affected files have changed."
 "此恢复点属于共享游戏目录，会影响所有使用该目录的实例。" = "This restore point belongs to a shared game directory and affects all instances using it."
 
+"已结束游戏" = "Game stopped"
+"游戏进程已按请求退出" = "The game exited on request"
+"游戏进程已强制结束" = "The game was forcibly stopped"
+"等待游戏写入日志" = "Waiting for game log output"
+"已请求强制结束" = "Force stop requested"
+"已请求游戏退出" = "Exit requested"
+"游戏已退出或请求已发送" = "Game exited or request already sent"
+"运行中的游戏" = "Running games"
+"实时日志" = "Live logs"
+"请求退出" = "Request exit"
+"强制结束" = "Force stop"
+"强制结束游戏" = "Force stop game"
+
 [formats]
 "请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."
 "新增 {} {} - {}" = "Add {} {} - {}"
@@ -1620,3 +1633,8 @@
 "永久删除备份「{}」？原存档不会被删除。" = "Permanently delete backup “{}”? The original world will remain."
 "文件已被修改，未覆盖 {}" = "Changed file left untouched - {}"
 "{} 项变更" = "{} changes"
+"无法发送退出请求 - {}" = "Could not request game exit - {}"
+"强制结束「{}」可能丢失未保存的进度或损坏存档。" = "Force stopping “{}” may lose unsaved progress or damage the world."
+"启动 {} 次" = "{} launches"
+"累计游玩 {}" = "Play time {}"
+"最近游玩 {}" = "Last played {}"

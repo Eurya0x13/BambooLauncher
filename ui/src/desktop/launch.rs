@@ -60,6 +60,7 @@ enum LaunchState {
     Cancelling,
     Running,
     Exited,
+    Stopped,
     Cancelled,
     Failed,
 }
@@ -75,6 +76,7 @@ impl LaunchState {
             Self::Cancelling => tr!("正在取消启动"),
             Self::Running => tr!("游戏运行中"),
             Self::Exited => tr!("Minecraft 已正常退出"),
+            Self::Stopped => tr!("已结束游戏"),
             Self::Cancelled => tr!("已取消启动"),
             Self::Failed => tr!("启动失败"),
         }
@@ -140,6 +142,8 @@ struct LaunchSession {
     integrity: bool,
     state: LaunchState,
     process_spawned: bool,
+    #[cfg(not(target_os = "android"))]
+    process: Option<LaunchControl>,
     control: Option<LaunchControl>,
     phase: Option<Phase>,
     completed: [Option<CheckResult>; PHASES.len()],
@@ -435,6 +439,8 @@ impl AppShell {
             integrity: global.check_integrity,
             state: LaunchState::Preparing,
             process_spawned: false,
+            #[cfg(not(target_os = "android"))]
+            process: None,
             control: None,
             phase: None,
             completed: Default::default(),
@@ -474,6 +480,10 @@ impl AppShell {
         })();
         let events = match task {
             Ok((control, events)) => {
+                #[cfg(not(target_os = "android"))]
+                {
+                    session.process = Some(control.clone());
+                }
                 session.control = Some(control);
                 Some(events)
             }
@@ -503,6 +513,8 @@ impl AppShell {
                     Err(TryRecvError::Empty) => {
                         if view
                             .update_in(cx, |view, _, cx| {
+                                #[cfg(not(target_os = "android"))]
+                                view.refresh_live_log(id, cx);
                                 if let Some(session) = view.game_launch.sessions.get_mut(&id)
                                     && let Some(control) = session.control.as_ref()
                                 {
@@ -538,6 +550,12 @@ impl AppShell {
                 };
                 let finished = matches!(event, Event::Finished(_) | Event::Cancelled);
                 let started = matches!(event, Event::Started);
+                if started {
+                    capture.clock.started();
+                }
+                if finished {
+                    capture.clock.stopped();
+                }
                 game_spawned |= started || matches!(event, Event::ProcessSpawned);
                 let checkpoint = finished
                     || started
@@ -708,7 +726,22 @@ impl AppShell {
                 let started = session.state == LaunchState::Running;
                 let successful = result.is_ok();
                 session.control = None;
-                if let Err(error) = result {
+                #[cfg(not(target_os = "android"))]
+                let stopped = session
+                    .process
+                    .take()
+                    .and_then(|p| p.stop_sent())
+                    .map(|stop| match stop {
+                        launch::process::Stop::Request => tr!("游戏进程已按请求退出"),
+                        launch::process::Stop::Force => tr!("游戏进程已强制结束"),
+                    });
+                #[cfg(target_os = "android")]
+                let stopped: Option<&'static str> = None;
+                if let Some(message) = stopped {
+                    session.state = LaunchState::Stopped;
+                    session.warnings.push(message.into());
+                    self.notify_message(message, cx);
+                } else if let Err(error) = result {
                     session.fail(format!("{error:#}"));
                     if self.route != Route::Launch(id) {
                         self.notify_error(tr_format!("启动游戏失败 - {}", error.root_cause()), cx);
@@ -719,7 +752,7 @@ impl AppShell {
                         self.notify_success(tr!("Minecraft 已正常退出"), cx);
                     }
                 }
-                if started && successful {
+                if started && successful && stopped.is_none() {
                     self.backup_after_exit(id, cx);
                 }
                 if started {

@@ -9,8 +9,7 @@ use anyhow::{Context as _, Result, ensure};
 
 use super::super::settings::{OpenGlRenderer, Priority, WindowMode};
 
-#[derive(Clone, Default)]
-#[derive(serde::Serialize)]
+#[derive(Clone, Default, serde::Serialize)]
 pub struct HostOptions {
     pub borderless: bool,
     pub software_gl: bool,
@@ -352,6 +351,10 @@ mod x11 {
 }
 
 #[cfg(windows)]
+pub(super) fn close_window(pid: u32) -> std::io::Result<()> {
+    windows_window::request_close(pid)
+}
+#[cfg(windows)]
 mod windows_window {
     use anyhow::Result;
     use windows_sys::Win32::{
@@ -383,16 +386,32 @@ mod windows_window {
         1
     }
 
-    pub(super) fn fullscreen(pid: u32) -> Result<bool> {
+    fn find(pid: u32) -> HWND {
         let mut search = Search {
             pid,
             window: std::ptr::null_mut(),
         };
         unsafe { EnumWindows(Some(find_window), &mut search as *mut Search as LPARAM) };
-        if search.window.is_null() {
+        search.window
+    }
+
+    pub(super) fn request_close(pid: u32) -> std::io::Result<()> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+        let window = find(pid);
+        if window.is_null() {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn fullscreen(pid: u32) -> Result<bool> {
+        let window = find(pid);
+        if window.is_null() {
             return Ok(false);
         }
-        let window = search.window;
         let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
