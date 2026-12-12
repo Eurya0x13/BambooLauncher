@@ -125,6 +125,19 @@ impl Priority {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum JavaScheduling {
+    #[default]
+    System,
+    GameFirst,
+}
+
+impl JavaScheduling {
+    pub const OPTIONS: [(Self, &'static str); 2] =
+        [(Self::System, "系统默认"), (Self::GameFirst, "游戏优先")];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GraphicsApi {
     #[default]
     OpenGl,
@@ -159,6 +172,7 @@ pub struct GameOptions {
     pub java: JavaChoice,
     pub memory: MemorySetting,
     pub priority: Priority,
+    pub java_scheduling: JavaScheduling,
     pub api: GraphicsApi,
     pub opengl: OpenGlRenderer,
     pub vulkan: VulkanDriver,
@@ -175,6 +189,8 @@ pub struct InstanceOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<Priority>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub java_scheduling: Option<JavaScheduling>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub api: Option<GraphicsApi>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opengl: Option<OpenGlRenderer>,
@@ -190,6 +206,7 @@ impl InstanceOptions {
             java: self.java.clone().unwrap_or_else(|| global.java.clone()),
             memory: self.memory.unwrap_or(global.memory),
             priority: self.priority.unwrap_or(global.priority),
+            java_scheduling: self.java_scheduling.unwrap_or(global.java_scheduling),
             api: self.api.unwrap_or(global.api),
             opengl: self.opengl.unwrap_or(global.opengl),
             vulkan: self.vulkan.clone().unwrap_or_else(|| global.vulkan.clone()),

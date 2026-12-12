@@ -14,6 +14,8 @@ mod jvm;
 #[cfg(any(target_os = "android", test))]
 mod lwjgl;
 mod options;
+#[cfg(any(target_os = "linux", windows))]
+mod scheduler;
 #[cfg(target_os = "linux")]
 pub mod vulkan;
 
@@ -42,8 +44,6 @@ use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
 
 use crate::i18n::Locale;
-#[cfg(not(target_os = "android"))]
-use tempfile::TempDir;
 
 #[cfg(not(target_os = "android"))]
 use super::settings::WindowMode;
@@ -775,6 +775,9 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                 };
                 host.apply_opengl(&mut command, opengl, &mut warnings)
             };
+            #[cfg(any(target_os = "linux", windows))]
+            let policy =
+                scheduler::prepare(request.game.java_scheduling, &runtime, &mut jvm, &mut log);
             command
                 .current_dir(&game)
                 .args(&jvm)
@@ -823,7 +826,17 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
             let run = move |log: &mut File| {
                 let _runtime_lock = runtime_lock;
                 let _directory_locks = (instance_lock, content_lock);
-                spawn_and_wait(command, game, mode, request, log, natives, report)
+                let _natives = natives;
+                spawn_and_wait(
+                    command,
+                    game,
+                    mode,
+                    request,
+                    log,
+                    #[cfg(any(target_os = "linux", windows))]
+                    policy,
+                    report,
+                )
             };
             (run, warnings)
         };
@@ -901,7 +914,7 @@ fn spawn_and_wait(
     mode: WindowMode,
     request: &Request,
     log: &mut File,
-    _natives: TempDir,
+    #[cfg(any(target_os = "linux", windows))] policy: Option<scheduler::Policy>,
     report: &impl Fn(Event),
 ) -> Result<()> {
     let fullscreen = host::FullscreenOption::apply(game, mode)?;
@@ -924,6 +937,20 @@ fn spawn_and_wait(
             let _ = writeln!(log, "{warning}");
             report(Event::Warning(warning));
         }
+        #[cfg(any(target_os = "linux", windows))]
+        let _monitor =
+            policy.and_then(
+                |policy| match scheduler::Monitor::start(&child, policy, log) {
+                    Ok(monitor) => Some(monitor),
+                    Err(error) => {
+                        let _ = writeln!(
+                            log,
+                            "Java scheduling - thread monitoring unavailable ({error})"
+                        );
+                        None
+                    }
+                },
+            );
         if mode == WindowMode::Borderless
             && let Err(error) = host::apply_borderless(&mut child)
         {

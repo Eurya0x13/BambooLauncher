@@ -18,8 +18,8 @@ use crate::{
         self,
         settings::{
             GameDownloadSource, GameLocation, GameOptions, GlobalSettings, GraphicsApi,
-            InstanceOptions, Isolation, JavaChoice, MemoryInfo, MemoryMode, MemorySetting,
-            OpenGlRenderer, Priority, VulkanDriver, WindowMode, jvm_arguments,
+            InstanceOptions, Isolation, JavaChoice, JavaScheduling, MemoryInfo, MemoryMode,
+            MemorySetting, OpenGlRenderer, Priority, VulkanDriver, WindowMode, jvm_arguments,
         },
     },
 };
@@ -297,6 +297,7 @@ impl GlobalForm {
                     java: Some(game.java.clone()),
                     memory: Some(game.memory),
                     priority: Some(game.priority),
+                    java_scheduling: Some(game.java_scheduling),
                     api: Some(game.api),
                     opengl: Some(game.opengl),
                     vulkan: Some(game.vulkan.clone()),
@@ -353,6 +354,7 @@ pub(in crate::desktop) struct AdvancedForm {
     slider: Entity<SliderState>,
     slider_focus: FocusHandle,
     priority: Entity<SelectFieldState<Option<Priority>>>,
+    java_scheduling: Entity<SelectFieldState<Option<JavaScheduling>>>,
     api: Entity<SelectFieldState<Option<GraphicsApi>>>,
     opengl: Entity<SelectFieldState<Option<OpenGlRenderer>>>,
     vulkan: Entity<SelectFieldState<Option<VulkanDriver>>>,
@@ -491,6 +493,13 @@ impl AdvancedForm {
                 cx,
                 |_, _, _| {},
             ),
+            java_scheduling: select(
+                options(local, JavaScheduling::OPTIONS),
+                values.java_scheduling,
+                window,
+                cx,
+                |_, _, _| {},
+            ),
             api: select(api, values.api, window, cx, |_, _, _| {}),
             opengl: select(gl, values.opengl, window, cx, |_, _, _| {}),
             saved_vulkan: values.vulkan.clone(),
@@ -550,6 +559,12 @@ impl AdvancedForm {
             java: self.java.read(cx).selected_value().cloned().flatten(),
             memory: self.ui.read(cx).memory,
             priority: self.priority.read(cx).selected_value().copied().flatten(),
+            java_scheduling: self
+                .java_scheduling
+                .read(cx)
+                .selected_value()
+                .copied()
+                .flatten(),
             api: self.api.read(cx).selected_value().copied().flatten(),
             opengl: self.opengl.read(cx).selected_value().copied().flatten(),
             vulkan: self
@@ -577,6 +592,8 @@ impl AdvancedForm {
         self.java
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.priority
+            .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
+        self.java_scheduling
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.api
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
@@ -818,6 +835,19 @@ impl AdvancedForm {
                     )
                 }),
             )
+            .children(cfg!(any(windows, target_os = "linux")).then(|| {
+                setting_row(
+                    tr!("Java 线程调度"),
+                    tr!("游戏优先会减少后台线程对渲染和世界模拟的影响。下次启动时生效。"),
+                    menu(
+                        "game-java-scheduling",
+                        tr!("Java 线程调度"),
+                        &self.java_scheduling,
+                        cx,
+                    ),
+                    cx,
+                )
+            }))
             .child(self.fold(
                 "graphics-fold",
                 tr!("图形设置"),

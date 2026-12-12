@@ -26,6 +26,8 @@ pub struct Runtime {
     pub(crate) major: u8,
     pub(crate) version: String,
     pub(crate) vendor: String,
+    #[serde(skip)]
+    pub(crate) vm_name: String,
     pub arch: String,
 }
 
@@ -60,6 +62,7 @@ impl Runtime {
             executable: path,
             major,
             version: version.to_owned(),
+            vm_name: property("java.vm.name").unwrap_or_default().to_owned(),
             vendor: property("java.vendor").unwrap_or_default().to_owned(),
             arch: arch.to_owned(),
         })

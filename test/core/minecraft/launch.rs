@@ -258,11 +258,12 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
 
     let options = instance.join("game/options.txt");
     fs::create_dir_all(options.parent().unwrap())?;
-    for (bytes, valid, language, crash) in [
-        (b"damaged!", false, None, false),
-        (client, true, Some(Locale::Chinese), false),
-        (client, true, None, false),
-        (client, true, None, true),
+    use crate::minecraft::settings::JavaScheduling::{GameFirst, System};
+    for (bytes, valid, language, crash, java_scheduling) in [
+        (b"damaged!", false, None, false, System),
+        (client, true, Some(Locale::Chinese), false, GameFirst),
+        (client, true, None, false, System),
+        (client, true, None, true, GameFirst),
     ] {
         let server = valid.then(|| "[::1]:25566".parse()).transpose()?;
         let profile = version_file(&cache, version, "json");
@@ -289,6 +290,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             loader_build: None,
             game: GameOptions {
                 java: crate::minecraft::settings::JavaChoice::Runtime(java.clone()),
+                java_scheduling,
                 ..Default::default()
             },
             window_mode: WindowMode::FollowGame,
@@ -344,6 +346,18 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
         let mut expected = vec![Phase::Java, Phase::Files];
         if valid {
             let received = fs::read_to_string(options.with_file_name("launch-args"))?;
+            #[cfg(target_os = "linux")]
+            {
+                let scheduling = fs::read_to_string(log_path(&instance))?;
+                assert_eq!(
+                    scheduling.contains("Java scheduling -"),
+                    java_scheduling == GameFirst
+                );
+                assert_eq!(
+                    received.contains("-Dmax.bg.threads="),
+                    scheduling.contains("max.bg.threads=Some(")
+                );
+            }
             if crash {
                 assert!(received.contains("--quickPlayMultiplayer\n[::1]:25566\n"));
                 assert!(!received.contains("--server\n"));

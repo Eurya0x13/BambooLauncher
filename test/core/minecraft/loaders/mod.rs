@@ -40,6 +40,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
         major: 21,
         version: "21".into(),
         vendor: "fixture".into(),
+        vm_name: String::new(),
         arch: std::env::consts::ARCH.into(),
     };
     let mut processor = ZipWriter::new(Cursor::new(Vec::new()));
