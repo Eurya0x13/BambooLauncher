@@ -136,3 +136,47 @@ fn refuses_redirected_paths_and_ambiguous_folders() -> Result<()> {
     assert!(perform(root, Action::List)?.0.backups.is_empty());
     Ok(())
 }
+
+#[test]
+fn insufficient_staging_space_preserves_shared_and_isolated_worlds() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    for relative in ["instances/instance-1", "shared-game"] {
+        let root = tmp.path().join(relative);
+        let source = world(&root, "Lake")?;
+        perform(&root, Action::SetAutomatic(3))?;
+        assert_eq!(automatic(&root)?, 1);
+        let region = source.join("region/r.0.mca");
+        fs::write(&region, "local edits")?;
+        let mut store = Store::open(&root)?;
+        let id = store.records[0].0.clone();
+        // Exercise the real space check without allocating or filling the disk.
+        let file = "region/r.0.mca";
+        let original_size = store.records[0].1.files[file].size;
+        store.records[0].1.files.get_mut(file).unwrap().size = u64::MAX;
+        for replace in [false, true] {
+            let error = store.restore(&id, replace).unwrap_err();
+            assert_eq!(error.to_string(), tr!("目标存储空间不足。"));
+            assert_eq!(fs::read_to_string(&region)?, "local edits");
+            assert_eq!(store.records.len(), 1);
+            assert_eq!(fs::read_dir(&store.saves)?.count(), 1);
+        }
+        store.records[0].1.files.get_mut(file).unwrap().size = original_size;
+        store.restore(&id, true)?;
+        assert_eq!(fs::read_to_string(&region)?, "original");
+        let before = store
+            .catalog()
+            .backups
+            .into_iter()
+            .find(|record| record.kind == Kind::BeforeOverwrite)
+            .unwrap();
+        perform(
+            &root,
+            Action::Restore {
+                id: before.id,
+                replace: true,
+            },
+        )?;
+        assert_eq!(fs::read_to_string(&region)?, "local edits");
+    }
+    Ok(())
+}

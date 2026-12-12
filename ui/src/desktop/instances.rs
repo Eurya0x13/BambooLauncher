@@ -13,7 +13,7 @@ mod rows;
 mod safe;
 #[cfg(not(target_os = "android"))]
 mod shortcut;
-mod storage;
+pub(super) mod storage;
 mod transfer;
 
 use std::collections::{HashMap, HashSet};
@@ -853,10 +853,10 @@ impl AppShell {
             .get(&id)
             .filter(|_| detail.tab == DetailTab::Settings);
         let header_icon = settings.map_or(&instance.icon, |form| &form.icon.selected);
-        let back = if detail.origin == Route::Home {
-            tr!("返回首页")
-        } else {
-            tr!("返回实例")
+        let back = match detail.origin {
+            Route::Home => tr!("返回首页"),
+            Route::Settings => tr!("返回游戏目录"),
+            _ => tr!("返回实例"),
         };
         let busy = self.instance_busy(id);
         let labels = DetailTab::LABELS.map(crate::i18n::text);

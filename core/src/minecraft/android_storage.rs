@@ -3,24 +3,11 @@ use super::game_directory;
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::CString,
     fs::{self, File},
     io::{self, Read},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
-
-fn available(directory: &Path) -> Result<u64> {
-    let path = CString::new(directory.as_os_str().as_bytes())?;
-    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAF document URIs are only used for imports/exports. Minecraft and the
-    // JVM need a filesystem with real paths, locking and atomic renames.
-    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    let stats = unsafe { stats.assume_init() };
-    Ok((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
-}
 
 fn inventory(root: &Path) -> Result<Vec<(PathBuf, u64, bool)>> {
     let mut pending = vec![PathBuf::new()];
@@ -93,7 +80,7 @@ pub fn relocate(source: &Path, destination_root: &Path) -> Result<PathBuf> {
         .iter()
         .fold(0u64, |n, (_, bytes, _)| n.saturating_add(*bytes));
     ensure!(
-        available(&instances)? >= required,
+        super::storage::capacity(&instances)?.available >= required,
         tr!("目标存储空间不足。")
     );
     let staging = tempfile::tempdir_in(&instances)?;

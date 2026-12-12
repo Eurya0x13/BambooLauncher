@@ -24,6 +24,7 @@ mod pack;
 pub mod pack_games;
 pub mod settings;
 pub mod snapshots;
+pub mod storage;
 pub mod world;
 
 use crate::download as transfer;

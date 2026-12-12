@@ -13,6 +13,7 @@ use super::{
 
 pub(super) mod appearance;
 pub(super) mod controls;
+mod directories;
 pub(super) mod game;
 pub(super) mod update;
 mod wallpaper;
@@ -21,6 +22,7 @@ mod wallpaper;
 pub(super) enum SettingsTab {
     #[default]
     Game,
+    Directories,
     Controls,
     Java,
     Appearance,
@@ -102,6 +104,7 @@ impl AppShell {
     pub(super) fn open_settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.settings_tab {
             SettingsTab::Game => self.prepare_game_settings(window, cx),
+            SettingsTab::Directories => self.scan_directories(None, cx),
             SettingsTab::Controls => self.reload_touch_controls(window, cx),
             SettingsTab::Java => self.refresh_java(window, cx),
             _ => {}
@@ -110,6 +113,7 @@ impl AppShell {
 
     pub(super) fn settings_page(&self, width: Pixels, cx: &Context<Self>) -> PageScaffold {
         let mut tabs_vec = vec![(SettingsTab::Game, tr!("游戏管理"))];
+        tabs_vec.push((SettingsTab::Directories, tr!("游戏目录")));
         if controls::show_controls_tab() {
             tabs_vec.push((SettingsTab::Controls, tr!("操作与布局")));
         }
@@ -141,6 +145,9 @@ impl AppShell {
             ));
         if self.settings_tab == SettingsTab::Game {
             return self.game_settings_page(page.track_scroll(&self.settings_scroll), cx);
+        }
+        if self.settings_tab == SettingsTab::Directories {
+            return self.directories_page(page.track_scroll(&self.settings_scroll), cx);
         }
         if self.settings_tab == SettingsTab::Controls && controls::show_controls_tab() {
             return page

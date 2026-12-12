@@ -303,11 +303,13 @@ impl Store {
     fn restore(&mut self, id: &str, replace: bool) -> Result<String> {
         let record = self.record(id)?;
         let folder = record.folder.clone();
-        directory(self.saves.parent().unwrap(), true)?;
+        let parent = self.saves.parent().unwrap();
+        directory(parent, true)?;
+        crate::minecraft::storage::check_staging_space(parent, record.files.values())?;
         directory(&self.saves, true)?;
         let stage = tempfile::Builder::new()
             .prefix(".restore-")
-            .tempdir_in(self.saves.parent().unwrap())?;
+            .tempdir_in(parent)?;
         let new = stage.path().join("new");
         fs::create_dir(&new)?;
         for (key, blob) in &record.files {

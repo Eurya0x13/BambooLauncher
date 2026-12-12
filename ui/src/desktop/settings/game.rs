@@ -58,6 +58,7 @@ struct Platform {
 
 pub(in crate::desktop) struct GameSettings {
     pub saved: GlobalSettings,
+    pub(super) directories: super::directories::State,
     form: Option<GlobalForm>,
     platform: Option<Platform>,
     memory: Option<MemoryInfo>,
@@ -70,6 +71,7 @@ impl GameSettings {
     pub(in crate::desktop) fn new(saved: GlobalSettings) -> Self {
         Self {
             saved,
+            directories: Default::default(),
             form: None,
             platform: None,
             memory: None,
@@ -214,7 +216,6 @@ struct GlobalForm {
     window_mode: Entity<SelectFieldState<WindowMode>>,
     integrity: Entity<bool>,
     download_source: Entity<SelectFieldState<GameDownloadSource>>,
-    directories: Entity<bool>,
     game: AdvancedForm,
 }
 
@@ -307,7 +308,6 @@ impl GlobalForm {
             ),
             #[cfg(not(target_os = "android"))]
             commands: automation::Form::new(&saved.commands, window, cx),
-            directories: cx.new(|_| false),
             game: AdvancedForm::with_options(
                 settings,
                 false,
@@ -1388,35 +1388,6 @@ impl AppShell {
         let surface = self.appearance.workspace_surface(cx);
         let integrity = form.integrity.clone();
         let sync_game_language = form.sync_game_language.clone();
-        let directories = form.directories.clone();
-        let open = *directories.read(cx);
-        let paths = open.then(|| {
-            let path = |part: &str| {
-                minecraft::data_dir().map_or_else(
-                    |_| tr!("无法读取游戏目录").into(),
-                    |root| root.join(part).display().to_string(),
-                )
-            };
-            div()
-                .child(setting_row(
-                    tr!("共用游戏文件"),
-                    tr!("版本、依赖库、资源与 Java 运行时。"),
-                    muted(path("minecraft"), cx),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("实例目录"),
-                    tr!("独立实例的配置以及隔离的游戏文件。"),
-                    muted(path("instances"), cx),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("共享游戏目录"),
-                    tr!("未隔离的实例使用此目录。"),
-                    muted(path("shared-game/game"), cx),
-                    cx,
-                ))
-        });
         let advanced = card(surface, cx).child(form.game.rows(settings, surface, cx));
         #[cfg(not(target_os = "android"))]
         let advanced = advanced.child(form.commands.render(cx));
@@ -1504,23 +1475,7 @@ impl AppShell {
                         )),
                 )
                 .child(TEXT_H3.apply(div().child(tr!("全局游戏设置"))))
-                .child(advanced)
-                .child(
-                    card(surface, cx)
-                        .child(disclosure(
-                            "game-directories",
-                            tr!("游戏目录"),
-                            tr!("查看游戏文件和实例的位置。"),
-                            "",
-                            open,
-                            cx.listener(move |_, _, _, cx| {
-                                directories.update(cx, |open, _| *open = !*open);
-                                cx.notify();
-                            }),
-                            cx,
-                        ))
-                        .children(paths),
-                ),
+                .child(advanced),
         );
         if value != settings.saved {
             page =

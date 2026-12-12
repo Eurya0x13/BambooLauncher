@@ -421,6 +421,13 @@ pub(in crate::desktop) fn apply(
         prune(dir)?;
         return Ok(None);
     }
+    crate::minecraft::storage::check_staging_space(
+        dir,
+        point
+            .files
+            .iter()
+            .filter_map(|change| change.original.as_ref()),
+    )?;
     let objects = Objects::open(&root)?;
     let config = reverse_config(dir, &point)?;
     let current = reverse_mods(dir, &point)?;

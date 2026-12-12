@@ -1,0 +1,538 @@
+use super::{AppShell, PageScaffold, game::card};
+use crate::{
+    design_system::{
+        Button, ButtonState, ButtonVariant, IconName, StatusTone, disclosure_body,
+        loading_indicator, palette, progress, status, tokens::*,
+    },
+    desktop::{
+        app_shell::Route,
+        instances::{
+            DetailTab,
+            storage::{Copies, DownloadCache, size},
+        },
+        model::ItemId,
+        widgets::{column, muted, row},
+    },
+    minecraft::{
+        self,
+        storage::{self, Folder, Report, Usage},
+    },
+};
+use gpui_kit::{
+    App, ClipboardItem, Context, Div, FontWeight, ParentElement as _, Styled as _, div,
+};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+const PAGE: usize = 8;
+
+#[derive(Default)]
+pub(super) struct State {
+    working: bool,
+    result: Option<Summary>,
+    expanded: BTreeMap<PathBuf, usize>,
+}
+
+enum Location {
+    External,
+    Private,
+}
+
+#[derive(Default)]
+struct Summary {
+    reports: Vec<(Location, Report)>,
+    errors: Vec<String>,
+    cleanup: Option<Arc<Cleanup>>,
+    busy: bool,
+}
+
+pub(super) struct Cleanup {
+    data: PathBuf,
+    private: PathBuf,
+    files: Copies,
+    bytes: u64,
+}
+
+impl Summary {
+    fn read(approved: Option<Arc<Cleanup>>) -> Self {
+        let mut summary = Self::default();
+        let data = minecraft::data_dir();
+        let private = minecraft::private_data_dir();
+        if let (Ok(data), Ok(private)) = (&data, &private) {
+            let cache = DownloadCache { data, private };
+            if let Some(approved) = approved {
+                let result = if *data == approved.data && *private == approved.private {
+                    cache.clean(&approved.files)
+                } else {
+                    Err(anyhow::anyhow!(tr!("清理清单已变化，请重新扫描。")))
+                };
+                if let Err(e) = result {
+                    summary.errors.push(e.to_string());
+                }
+            }
+            match cache.inspect() {
+                Ok(None) => summary.busy = true,
+                Ok(Some(files)) if !files.is_empty() => {
+                    summary.cleanup = Some(Arc::new(Cleanup {
+                        data: data.clone(),
+                        private: private.clone(),
+                        bytes: files.values().map(|v| v.0).sum(),
+                        files,
+                    }))
+                }
+                Ok(Some(_)) => {}
+                Err(e) => summary.errors.push(e.to_string()),
+            }
+        }
+        for (location, path) in [(Location::External, data), (Location::Private, private)] {
+            match path {
+                Ok(path) if summary.reports.iter().any(|(_, v)| v.root == path) => {}
+                Ok(path) => match storage::scan(&path) {
+                    Ok(report) => summary.reports.push((location, report)),
+                    Err(e) => summary.errors.push(format!("{} - {e}", path.display())),
+                },
+                Err(e) => summary.errors.push(e.to_string()),
+            }
+        }
+        summary.errors.dedup();
+        summary
+    }
+}
+
+impl AppShell {
+    pub(super) fn scan_directories(
+        &mut self,
+        approved: Option<Arc<Cleanup>>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &mut self.game_settings.directories;
+        if state.working {
+            return;
+        }
+        state.working = true;
+        let cleaning = approved.is_some();
+        let work = cx
+            .background_executor()
+            .spawn(async move { Summary::read(approved) });
+        cx.spawn(async move |view, cx| {
+            let result = work.await;
+            let _ = view.update(cx, |view, cx| {
+                if cleaning {
+                    if let Some(error) = result.errors.first() {
+                        view.notify_error(error.clone(), cx);
+                    } else {
+                        view.notify_success(tr!("已清理所选缓存"), cx);
+                    }
+                }
+                let state = &mut view.game_settings.directories;
+                state.working = false;
+                state.result = Some(result);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn directories_page(&self, page: PageScaffold, cx: &Context<Self>) -> PageScaffold {
+        let state = &self.game_settings.directories;
+        let mut header = row()
+            .justify_between()
+            .child(TEXT_H3.apply(div().child(tr!("存储概览"))));
+        let mut actions = row().gap(SPACE_S2);
+        if state.working {
+            actions = actions.child(loading_indicator(
+                "directories-working",
+                tr!("正在检查存储空间"),
+                cx,
+            ));
+        }
+        actions = actions.child(
+            Button::labeled_icon("directories-scan", tr!("重新扫描"), IconName::RefreshCw)
+                .tile()
+                .variant(ButtonVariant::Outline)
+                .state(ButtonState::disabled_if(state.working))
+                .on_click(cx.listener(|v, _, _, cx| v.scan_directories(None, cx))),
+        );
+        header = header.child(actions);
+        let mut body = column().child(header);
+        let Some(summary) = &state.result else {
+            return page.body(body);
+        };
+        for error in &summary.errors {
+            body = body.child(status(error.clone(), StatusTone::Danger, cx));
+        }
+        for (location, r) in &summary.reports {
+            let id = match location {
+                Location::External => "volume-data",
+                Location::Private => "volume-private",
+            };
+            #[cfg(target_os = "android")]
+            {
+                let title = match location {
+                    Location::External => tr!("外部存储"),
+                    Location::Private => tr!("内部存储"),
+                };
+                body = body.child(TEXT_H3.apply(div().child(title)));
+            }
+            let mut overview = self.workspace_panel(cx).gap(SPACE_S2).child(
+                row()
+                    .justify_between()
+                    .child(
+                        TEXT_LABEL
+                            .apply(div().child(tr_format!("启动器占用 {}", size(r.usage.bytes)))),
+                    )
+                    .child(TEXT_DETAIL.apply(muted(tr_format!("共 {} 个文件", r.usage.files), cx))),
+            );
+            if let Some(disk) = &r.capacity {
+                let used = disk.total.saturating_sub(disk.available);
+                overview =
+                    overview
+                        .child(progress(
+                            id,
+                            tr!("磁盘已用空间"),
+                            used as f32 / disk.total as f32,
+                            cx,
+                        ))
+                        .child(
+                            row()
+                                .justify_between()
+                                .flex_wrap()
+                                .child(TEXT_CAPTION.apply(muted(
+                                    tr_format!("磁盘已用 {} / {}", size(used), size(disk.total)),
+                                    cx,
+                                )))
+                                .child(TEXT_CAPTION.apply(muted(
+                                    tr_format!("磁盘可用 {}", size(disk.available)),
+                                    cx,
+                                ))),
+                        );
+            }
+            overview = overview.child(path_row(id, &r.root, r.exists, cx));
+            if r.usage.skipped != 0 {
+                overview = overview.child(status(
+                    tr_format!(
+                        "已跳过 {} 个链接、特殊文件或不可读取的条目。",
+                        r.usage.skipped
+                    ),
+                    StatusTone::Warning,
+                    cx,
+                ));
+            }
+            body = body
+                .child(overview)
+                .child(TEXT_H3.apply(div().child(tr!("目录明细"))));
+            let mut group = card(self.appearance.workspace_surface(cx), cx);
+            for key in storage::CATEGORIES {
+                let path = r.root.join(key);
+                let entry = r.folders.iter().find(|f| f.path == path);
+                if entry.is_none()
+                    && (cfg!(target_os = "android")
+                        || !matches!(key, "instances" | "minecraft" | "shared-game"))
+                {
+                    continue;
+                }
+                group = group.child(self.directory_group(
+                    format!("{id}-{key}"),
+                    label(key),
+                    path,
+                    entry,
+                    cx,
+                ));
+            }
+            if r.other.files > 0 {
+                group = group.child(
+                    line(cx)
+                        .child(TEXT_BODY.apply(div().child(tr!("其他启动器数据"))))
+                        .child(amount(r.other, cx)),
+                );
+            }
+            body = body.child(group);
+        }
+        body = body.child(TEXT_CAPTION.apply(muted(
+            tr!("按文件大小统计。共享目录只计一次，已用空间包含磁盘上的其他文件。"),
+            cx,
+        )));
+        if summary.busy {
+            body = body.child(status(
+                tr!("尚有下载任务，已保留全部下载缓存和断点。"),
+                StatusTone::Warning,
+                cx,
+            ));
+        } else if let Some(plan) = &summary.cleanup {
+            body = body.child(self.cleanup_panel(plan.clone(), cx));
+        }
+        page.body(body)
+    }
+
+    fn cleanup_panel(&self, plan: Arc<Cleanup>, cx: &Context<Self>) -> Div {
+        let bytes = size(plan.bytes);
+        let label = TEXT_BODY.apply(div().child(tr_format!("可清理下载缓存 {}", bytes)));
+        let review = Button::new("directories-review", tr!("预览清理"))
+            .tile()
+            .variant(ButtonVariant::Outline)
+            .state(ButtonState::disabled_if(self.game_settings.directories.working))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                let approved = plan.clone();
+                let lines = vec![
+                    tr_format!("将清理 {} 个文件，合计 {}", approved.files.len(), bytes),
+                    approved.data.join("download-objects/v1").display().to_string(),
+                ];
+                view.confirm(
+                    tr!("清理缓存"),
+                    tr!("清理后重新下载相同内容可能需要联网。不会删除游戏文件、存档、备份记录或未完成的下载。").into(),
+                    lines,
+                    tr!("清理缓存"),
+                    ButtonVariant::Danger,
+                    window,
+                    cx,
+                    move |v, _, cx| v.scan_directories(Some(approved), cx),
+                );
+            }));
+        self.workspace_panel(cx)
+            .child(row().justify_between().child(label).child(review))
+    }
+
+    fn directory_group(
+        &self,
+        id: String,
+        title: &'static str,
+        path: PathBuf,
+        entry: Option<&Folder>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let page = self.game_settings.directories.expanded.get(&path).copied();
+        let count = entry.map(|f| f.usage).unwrap_or_default();
+        let toggle_path = path.clone();
+        let label = if page.is_some() {
+            tr!("收起")
+        } else {
+            tr!("展开")
+        };
+        let toggle = Button::with_content(
+            id.clone(),
+            format!("{label} - {title}"),
+            row()
+                .w_full()
+                .justify_between()
+                .child(TEXT_BODY.apply(div().font_weight(FontWeight::SEMIBOLD).child(title)))
+                .child(row().gap(SPACE_S2).child(amount(count, cx)).child(
+                    crate::design_system::inline_icon(if page.is_some() {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    }),
+                )),
+        )
+        .full_width()
+        .tile()
+        .variant(ButtonVariant::Ghost)
+        .on_click(cx.listener(move |v, _, _, cx| {
+            let pages = &mut v.game_settings.directories.expanded;
+            if pages.remove(&toggle_path).is_none() {
+                pages.insert(toggle_path.clone(), 0);
+            }
+            cx.notify();
+        }));
+        let detail = page.map(|page| {
+            let mut details = column()
+                .gap(SPACE_S2)
+                .px(SPACE_S4)
+                .pb(SPACE_S3)
+                .child(path_row(&id, &path, entry.is_some(), cx));
+            let Some(entry) = entry else {
+                return details.child(TEXT_CAPTION.apply(muted(tr!("该目录尚未创建。"), cx)));
+            };
+            let pages = entry.children.len().div_ceil(PAGE);
+            let page = page.min(pages.saturating_sub(1));
+            if pages > 1 {
+                details = details.child(self.folder_pager(&id, &path, page, pages, cx));
+            }
+            for (i, sub) in entry
+                .children
+                .iter()
+                .enumerate()
+                .skip(PAGE * page)
+                .take(PAGE)
+            {
+                let name = sub.path.file_name().unwrap_or_default().to_string_lossy();
+                let instance = self
+                    .library
+                    .instances
+                    .iter()
+                    .find(|item| item.directory.as_ref() == Some(&sub.path));
+                let name = instance.map_or_else(|| label_or_name(&name), |item| item.name.clone());
+                let mut item = line(cx)
+                    .child(TEXT_DETAIL.apply(div().min_w_0().flex_1().truncate().child(name)));
+                let mut controls = row().gap(SPACE_S2).child(amount(sub.usage, cx));
+                if let Some(instance) = instance {
+                    controls = controls.child(self.directory_instance(instance.id, cx));
+                } else {
+                    controls =
+                        controls.child(path_actions(&format!("{id}-{i}"), &sub.path, true, cx));
+                }
+                item = item.child(controls);
+                details = details.child(item);
+            }
+            details
+        });
+        column()
+            .gap_0()
+            .border_t(STROKE_DIVIDER)
+            .border_color(palette(cx).border)
+            .child(toggle)
+            .child(disclosure_body(format!("{id}-detail"), detail))
+    }
+
+    fn directory_instance(&self, id: ItemId, cx: &Context<Self>) -> Button {
+        Button::new(format!("directory-instance-{id}"), tr!("查看详情"))
+            .tile()
+            .variant(ButtonVariant::Outline)
+            .on_click(cx.listener(move |v, _, window, cx| {
+                v.show_detail(id, Route::Settings, DetailTab::Overview, window, cx)
+            }))
+    }
+
+    fn folder_pager(
+        &self,
+        id: &str,
+        path: &Path,
+        page: usize,
+        pages: usize,
+        cx: &Context<Self>,
+    ) -> Div {
+        let button = |next: bool| {
+            let path = path.to_owned();
+            Button::new(
+                format!("{id}-{next}"),
+                if next {
+                    tr!("下一页")
+                } else {
+                    tr!("上一页")
+                },
+            )
+            .tile()
+            .variant(ButtonVariant::Outline)
+            .state(ButtonState::disabled_if(if next {
+                page + 1 >= pages
+            } else {
+                page == 0
+            }))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                let index = if next {
+                    (page + 1).min(pages - 1)
+                } else {
+                    page.saturating_sub(1)
+                };
+                v.game_settings
+                    .directories
+                    .expanded
+                    .insert(path.clone(), index);
+                cx.notify();
+            }))
+        };
+        row()
+            .justify_end()
+            .child(button(false))
+            .child(muted(format!("{} / {pages}", page + 1), cx))
+            .child(button(true))
+    }
+}
+
+fn label(key: &str) -> &'static str {
+    match key {
+        "instances" => tr!("实例目录"),
+        "shared-game" => tr!("共享游戏目录"),
+        "minecraft" => tr!("共用游戏文件"),
+        "runtimes" => tr!("Java 运行时"),
+        "download-objects" => tr!("下载复用缓存"),
+        "download-parts" => tr!("未完成下载"),
+        _ => tr!("其他启动器数据"),
+    }
+}
+fn label_or_name(key: &str) -> String {
+    match key {
+        "game" => tr!("游戏目录").into(),
+        "assets" => tr!("游戏资源").into(),
+        "versions" => tr!("游戏版本").into(),
+        "libraries" => tr!("依赖库").into(),
+        "world-backups" => tr!("存档备份").into(),
+        _ => key.to_owned(),
+    }
+}
+
+fn amount(usage: Usage, cx: &App) -> Div {
+    row()
+        .gap(SPACE_S3)
+        .child(TEXT_CAPTION.apply(muted(tr_format!("共 {} 个文件", usage.files), cx)))
+        .child(
+            TEXT_DETAIL.apply(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(size(usage.bytes)),
+            ),
+        )
+}
+
+fn line(cx: &App) -> Div {
+    row()
+        .w_full()
+        .min_w_0()
+        .justify_between()
+        .px(SPACE_S4)
+        .py(SPACE_S2)
+        .border_t(STROKE_DIVIDER)
+        .border_color(palette(cx).border)
+}
+
+fn path_row(id: &str, path: &Path, exists: bool, cx: &Context<AppShell>) -> Div {
+    row()
+        .gap(SPACE_S2)
+        .child(
+            TEXT_CAPTION.apply(
+                muted(path.display().to_string(), cx)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            ),
+        )
+        .child(path_actions(id, path, exists, cx))
+}
+
+fn path_actions(id: &str, path: &Path, exists: bool, cx: &Context<AppShell>) -> Div {
+    let copy = path.display().to_string();
+    let actions = row().gap(SPACE_S1).child(
+        Button::icon_only(format!("{id}-copy"), tr!("复制路径"), IconName::Copy)
+            .variant(ButtonVariant::Ghost)
+            .tile()
+            .on_click(cx.listener(move |v, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                v.notify_success(tr!("已复制"), cx);
+            })),
+    );
+    #[cfg(not(target_os = "android"))]
+    {
+        let target = path.to_owned();
+        actions.child(
+            Button::icon_only(format!("{id}-open"), tr!("打开目录"), IconName::FolderOpen)
+                .tile()
+                .variant(ButtonVariant::Ghost)
+                .state(ButtonState::disabled_if(!exists))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if matches!(minecraft::snapshots::directory(&target, false), Ok(true)) {
+                        cx.open_with_system(&target);
+                    } else {
+                        v.notify_error(tr!("目录不可用，请重新扫描。"), cx);
+                    }
+                })),
+        )
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = exists;
+        actions
+    }
+}

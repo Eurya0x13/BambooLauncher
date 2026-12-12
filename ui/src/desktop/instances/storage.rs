@@ -28,7 +28,7 @@ struct Roots {
 struct Sweep {
     updates: Vec<(PathBuf, Unused)>,
     worlds: Unused,
-    copies: BTreeMap<String, (u64, SystemTime)>,
+    copies: Copies,
 }
 
 impl Sweep {
@@ -81,7 +81,7 @@ pub(super) struct Report {
     cache_busy: bool,
 }
 
-pub(super) fn size(bytes: u64) -> String {
+pub(in crate::desktop) fn size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -122,10 +122,20 @@ fn measure(path: &Path, skip: &[&str]) -> Result<u64> {
     Ok(bytes)
 }
 
-impl Roots {
-    fn cache(&self) -> Result<Option<PathBuf>> {
+pub(in crate::desktop) type Copies = BTreeMap<String, (u64, SystemTime)>;
+
+pub(in crate::desktop) struct DownloadCache<'a> {
+    pub data: &'a Path,
+    pub private: &'a Path,
+}
+
+impl DownloadCache<'_> {
+    pub(super) fn cache(&self) -> Result<Option<PathBuf>> {
         let root = self.data.join("download-objects");
-        if !snapshots::directory(&root, false)? || !snapshots::directory(&root.join("v1"), false)? {
+        if !snapshots::directory(self.data, false)?
+            || !snapshots::directory(&root, false)?
+            || !snapshots::directory(&root.join("v1"), false)?
+        {
             return Ok(None);
         }
         Ok(Some(root.join("v1")))
@@ -133,9 +143,11 @@ impl Roots {
     fn busy(&self) -> Result<bool> {
         // The ticket is created before any part or cache access. Protect even paused jobs.
         let queue = self.private.join("download-queue");
-        Ok(snapshots::directory(&queue, false)? && fs::read_dir(queue)?.next().is_some())
+        Ok(snapshots::directory(self.private, false)?
+            && snapshots::directory(&queue, false)?
+            && fs::read_dir(queue)?.next().is_some())
     }
-    fn copies(&self, dir: &Path) -> Result<BTreeMap<String, (u64, SystemTime)>> {
+    fn copies(&self, dir: &Path) -> Result<Copies> {
         let mut result = BTreeMap::new();
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
@@ -155,6 +167,40 @@ impl Roots {
         Ok(result)
     }
 
+    pub(in crate::desktop) fn inspect(&self) -> Result<Option<Copies>> {
+        if self.busy()? {
+            return Ok(None);
+        }
+        Ok(Some(match self.cache()? {
+            Some(dir) => self.copies(&dir)?,
+            None => Copies::new(),
+        }))
+    }
+
+    pub(in crate::desktop) fn clean(&self, approved: &Copies) -> Result<()> {
+        if !approved.is_empty() {
+            let dir = self.cache()?.context(tr!("清理清单已变化，请重新扫描。"))?;
+            let _guard = store::lock(&dir.join("gc.lock"))?;
+            ensure!(
+                !self.busy()? && self.copies(&dir)? == *approved,
+                tr!("清理清单已变化，请重新扫描。")
+            );
+            for name in approved.keys() {
+                ensure!(!self.busy()?, tr!("有下载任务，已停止清理。"));
+                fs::remove_file(dir.join(name))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Roots {
+    fn downloads(&self) -> DownloadCache<'_> {
+        DownloadCache {
+            data: &self.data,
+            private: &self.private,
+        }
+    }
     fn scan(self) -> Result<Report> {
         let mut plan = Sweep::default();
         let mut lines = vec![(
@@ -192,9 +238,10 @@ impl Roots {
         if partials != 0 {
             lines.push(("局域网传输断点", partials));
         }
-        let cache_busy = self.busy()?;
-        if let Some(cache) = self.cache()? {
-            let copies = self.copies(&cache)?;
+        let downloads = self.downloads();
+        let cache_busy = downloads.busy()?;
+        if let Some(cache) = downloads.cache()? {
+            let copies = downloads.copies(&cache)?;
             lines.push(("下载复用缓存", copies.values().map(|v| v.0).sum()));
             if !cache_busy {
                 plan.copies = copies;
@@ -214,18 +261,7 @@ impl Roots {
             self.clone().scan()?.plan == *approved,
             tr!("清理清单已变化，请重新扫描。")
         );
-        if !approved.copies.is_empty() {
-            let dir = self.cache()?.context(tr!("清理清单已变化，请重新扫描。"))?;
-            let _guard = store::lock(&dir.join("gc.lock"))?;
-            ensure!(
-                !self.busy()? && self.copies(&dir)? == approved.copies,
-                tr!("清理清单已变化，请重新扫描。")
-            );
-            for name in approved.copies.keys() {
-                ensure!(!self.busy()?, tr!("有下载任务，已停止清理。"));
-                fs::remove_file(dir.join(name))?;
-            }
-        }
+        self.downloads().clean(&approved.copies)?;
         if approved.worlds.count() > 0 {
             backup::unused(&self.content, Some(&approved.worlds))?;
         }

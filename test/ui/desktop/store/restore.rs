@@ -136,3 +136,43 @@ fn no_snapshot_for_failure_and_no_game_data_outside_the_allowed_tree() -> Result
     assert!(list(dir, dir)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn low_space_does_not_consume_the_point_or_change_shared_and_isolated_files() -> Result<()> {
+    for shared in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let instance = tmp.path().join("instances/instance-1");
+        fs::create_dir_all(&instance)?;
+        let content = if shared {
+            tmp.path().join("shared-game")
+        } else {
+            instance.clone()
+        };
+        let game = content.join("game");
+        fs::create_dir_all(game.join("mods"))?;
+        let file = game.join("mods/test.jar");
+        fs::write(&file, b"before")?;
+        let plan = [("mods/test.jar".into(), sha(b"before"), sha(b"after"))];
+        capture(&content, Operation::Mods, plan, None, None)?.complete();
+        fs::write(&file, b"after")?;
+        let point = list(&instance, &content)?.pop().unwrap();
+        assert_eq!(point.directory, content);
+        let root = content.join(ROOT);
+        let mut oversized = read(&root, &point.id)?;
+        oversized.files[0].original.as_mut().unwrap().size = u64::MAX;
+        let json = serde_json::to_vec(&oversized)?;
+        let key = snapshots::hash(&json);
+        let extra = root.join(format!("{key}.json"));
+        fs::write(&extra, json)?;
+        let err = apply(&content, &content, &key, false).err().unwrap();
+        assert_eq!(err.to_string(), tr!("目标存储空间不足。"));
+        assert_eq!(fs::read(&file)?, b"after");
+        assert!(!content.join(PENDING).exists());
+        assert_eq!(list(&instance, &content)?.len(), 2);
+        fs::remove_file(extra)?;
+        apply(&content, &content, &point.id, false)?;
+        assert_eq!(fs::read(&file)?, b"before");
+        assert!(list(&instance, &content)?.is_empty());
+    }
+    Ok(())
+}
