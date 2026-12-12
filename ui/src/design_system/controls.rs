@@ -51,9 +51,15 @@ pub(crate) fn tabs(
                         .border_b(STROKE_FOCUS)
                         .border_color(transparent_black())
                         .text_color(colors.text_muted)
-                        .hover(preview)
+                        .cursor_pointer()
+                        .when(cfg!(target_os = "android"), |tab| tab.hover(preview))
                         .focus_visible(move |style| {
-                            preview(style).shadow(vec![BoxShadow {
+                            let style = if cfg!(target_os = "android") {
+                                preview(style)
+                            } else {
+                                style
+                            };
+                            style.shadow(vec![BoxShadow {
                                 color: colors.focus_ring,
                                 offset: point(Pixels::ZERO, Pixels::ZERO),
                                 blur_radius: Pixels::ZERO,

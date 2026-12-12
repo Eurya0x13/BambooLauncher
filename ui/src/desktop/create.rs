@@ -34,6 +34,13 @@ enum Step {
     Settings,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StepAction {
+    Back,
+    Select,
+    Create,
+}
+
 #[derive(Default)]
 pub(super) enum VersionCatalog {
     #[default]
@@ -88,7 +95,7 @@ pub(super) struct Wizard {
     build: Option<String>,
     loader_versions: HashMap<Loader, LoaderVersionState>,
     java_requirement: Option<u8>,
-    java_loading: bool,
+    java_request: Option<Arc<Version>>,
     #[cfg(target_os = "android")]
     java_checked: bool,
     #[cfg(target_os = "android")]
@@ -120,7 +127,7 @@ impl Wizard {
             build: None,
             loader_versions: HashMap::new(),
             java_requirement: None,
-            java_loading: false,
+            java_request: None,
             #[cfg(target_os = "android")]
             java_checked: false,
             #[cfg(target_os = "android")]
@@ -157,7 +164,7 @@ impl Wizard {
             self.loader_versions.clear();
             self.choose_loader(Loader::Vanilla);
             self.java_requirement = None;
-            self.java_loading = false;
+            self.java_request = None;
             #[cfg(target_os = "android")]
             {
                 self.java_checked = false;
@@ -185,6 +192,10 @@ impl Wizard {
     }
 
     fn loader_available(&self, loader: Loader) -> bool {
+        #[cfg(target_os = "android")]
+        if self.loader_change.is_none() && !self.java_checked {
+            return false;
+        }
         loader == Loader::Vanilla || !self.builds(loader).is_empty()
     }
 
@@ -252,7 +263,7 @@ impl Wizard {
 
     fn can_advance(&self, settings: &GameSettings, cx: &gpui_kit::App) -> bool {
         #[cfg(target_os = "android")]
-        if self.step == Step::Game && !self.java_checked {
+        if self.step != Step::Game && !self.java_checked {
             return false;
         }
         self.game.is_some()
@@ -313,15 +324,16 @@ impl AppShell {
         if wizard.java_checked {
             return;
         }
-        if wizard.java_loading || wizard.java_requirement.is_some() {
+        if wizard.java_request.is_some() || wizard.java_requirement.is_some() {
             return;
         }
-        wizard.java_loading = true;
+        let requested = Arc::new(version);
+        wizard.java_request = Some(requested.clone());
         #[cfg(target_os = "android")]
         {
             wizard.java_error = None;
         }
-        let id = version.id.clone();
+        let version = requested.clone();
         let source = self.game_settings.saved.download_source;
         let request = cx
             .background_executor()
@@ -332,10 +344,15 @@ impl AppShell {
                 let Some(wizard) = &mut view.wizard else {
                     return;
                 };
-                if wizard.game.as_ref().is_none_or(|game| game.id != id) {
+                // Re-selecting the same version after navigating away can start a new check.
+                if !wizard
+                    .java_request
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &requested))
+                {
                     return;
                 }
-                wizard.java_loading = false;
+                wizard.java_request = None;
                 #[cfg(target_os = "android")]
                 {
                     wizard.java_checked = result.is_ok();
@@ -618,13 +635,27 @@ impl AppShell {
         );
     }
 
-    fn change_wizard_step(&mut self, advance: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if advance
-            && self
-                .wizard
-                .as_ref()
-                .is_some_and(|wizard| wizard.step == Step::Loader)
-        {
+    fn change_wizard_step(
+        &mut self,
+        from: Step,
+        action: StepAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(wizard) = &self.wizard else { return };
+        if wizard.step != from || wizard.loader_change.is_some() {
+            return;
+        }
+        let advance = match (from, action) {
+            (_, StepAction::Back) => false,
+            (Step::Game | Step::Loader, StepAction::Select)
+            | (Step::Settings, StepAction::Create) => true,
+            _ => return,
+        };
+        if advance && !wizard.can_advance(&self.game_settings, cx) {
+            return;
+        }
+        if advance && from == Step::Loader {
             self.game_settings.prepare();
             self.ensure_java_choices(window, cx);
             self.ensure_graphics_choices(window, cx);
@@ -632,9 +663,6 @@ impl AppShell {
         let Some(wizard) = &mut self.wizard else {
             return;
         };
-        if advance && !wizard.can_advance(&self.game_settings, cx) {
-            return;
-        }
         self.icon_picker = None;
         wizard.step = match (wizard.step, advance) {
             (Step::Game, true) | (Step::Settings, false) => Step::Loader,
@@ -654,7 +682,7 @@ impl AppShell {
                 self.install_instance(instance, version, window, cx);
                 return;
             }
-            (Step::Game, false) => return,
+            (Step::Game, false) => return self.cancel_create(window, cx),
         };
         wizard.step_focus.focus(window, cx);
         if wizard.step == Step::Loader {
@@ -672,13 +700,18 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn create_page(&self, window: &Window, cx: &Context<Self>) -> PageScaffold {
+    pub(super) fn create_page(
+        &self,
+        window: &Window,
+        compact_header: bool,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
         if let Some(wizard) = self.wizard.as_ref()
             && let Some(change) = &wizard.loader_change
         {
             return self.loader_change_page(wizard, change, cx);
         }
-        let base = PageScaffold::new("create-page", tr!("新建实例"), DESKTOP_MAIN_PADDING)
+        let mut base = PageScaffold::new("create-page", tr!("新建实例"), DESKTOP_MAIN_PADDING)
             .header_padding(SPACE_S4, SPACE_S2);
         let Some(wizard) = &self.wizard else {
             return base;
@@ -729,63 +762,79 @@ impl AppShell {
                         )
                     }),
             );
-        let footer = row()
-            .justify_between()
-            .child(
-                Button::new("cancel-create", tr!("取消"))
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(|view, _, window, cx| view.cancel_create(window, cx))),
-            )
-            .child(
-                row()
-                    .children(
-                        (wizard.step == Step::Game)
-                            .then(|| {
-                                wizard
-                                    .game
-                                    .as_ref()
-                                    .map(|game| muted(tr_format!("已选 {}", game.id), cx))
-                            })
-                            .flatten(),
-                    )
-                    .children((wizard.step != Step::Game).then(|| {
-                        Button::new("create-back", tr!("上一步"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.change_wizard_step(false, window, cx)
-                            }))
-                    }))
-                    .child(
-                        Button::new(
-                            "create-next",
-                            if wizard.step == Step::Settings {
-                                tr!("创建实例")
-                            } else {
-                                tr!("下一步")
-                            },
-                        )
-                        .tile()
-                        .variant(ButtonVariant::Primary)
-                        .state(ButtonState::disabled_if(
-                            !wizard.can_advance(&self.game_settings, cx),
-                        ))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.change_wizard_step(true, window, cx)
-                        })),
-                    ),
-            );
-        let base = base.footer(footer);
-        match wizard.step {
+        let step = wizard.step;
+        let label = match (step, self.create_origin) {
+            (Step::Game, Route::Home) => tr!("返回首页"),
+            (Step::Game, _) => tr!("返回实例"),
+            _ => tr!("上一步"),
+        };
+        let back =
+            Button::back("create-back", label).on_click(cx.listener(move |view, _, window, cx| {
+                view.change_wizard_step(step, StepAction::Back, window, cx)
+            }));
+        let back = base.place_back(back, compact_header);
+        let create = (step == Step::Settings).then(|| {
+            Button::new("create-instance", tr!("创建实例"))
+                .tile()
+                .variant(ButtonVariant::Primary)
+                .state(ButtonState::disabled_if(
+                    !wizard.can_advance(&self.game_settings, cx),
+                ))
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.change_wizard_step(Step::Settings, StepAction::Create, window, cx)
+                }))
+        });
+        if back.is_some() || create.is_some() {
+            base = base.actions(row().children(back).children(create));
+        }
+        match step {
             Step::Game => self.game_step(base, wizard, steps.into_any_element(), cx),
-            Step::Loader => base.toolbar(steps).body(self.loader_step(wizard, cx)),
+            Step::Loader => {
+                // Android checks the selected game and loads compatible builds in parallel.
+                #[cfg(target_os = "android")]
+                let base = self.version_check_status(base, wizard, cx);
+                base.toolbar(steps).body(self.loader_step(wizard, cx))
+            }
             Step::Settings => {
                 let compact = cfg!(target_os = "android")
                     && window.viewport_size().width < gpui_kit::px(1024.);
                 base.toolbar(steps)
                     .body(self.settings_step(wizard, compact, cx))
             }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn version_check_status(
+        &self,
+        base: PageScaffold,
+        wizard: &Wizard,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
+        if let Some(error) = &wizard.java_error {
+            base.body(
+                row()
+                    .child(
+                        crate::design_system::status(
+                            error.clone(),
+                            crate::design_system::StatusTone::Danger,
+                            cx,
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        Button::new("retry-version-profile", tr!("重试"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.load_required_java(window, cx)
+                            })),
+                    ),
+            )
+        } else if wizard.java_request.is_some() {
+            base.body(TEXT_LABEL.apply(muted(tr!("正在检查版本兼容性"), cx)))
+        } else {
+            base
         }
     }
 
@@ -973,14 +1022,19 @@ impl AppShell {
                             .variant(ButtonVariant::Ghost)
                             .surface_opacity(surface.a)
                             .selected_row(active)
-                            .on_click(move |_, _window, cx| {
+                            .on_click(move |_, window, cx| {
                                 let _ = parent.update(cx, |view, cx| {
-                                    if let Some(wizard) = &mut view.wizard {
+                                    if let Some(wizard) = &mut view.wizard
+                                        && wizard.step == Step::Game
+                                    {
                                         wizard.choose_game(&release);
-                                        cx.notify();
+                                        view.change_wizard_step(
+                                            Step::Game,
+                                            StepAction::Select,
+                                            window,
+                                            cx,
+                                        );
                                     }
-                                    #[cfg(target_os = "android")]
-                                    view.load_required_java(_window, cx);
                                 });
                             }),
                         )
@@ -989,32 +1043,6 @@ impl AppShell {
         })
         .flex_1()
         .min_h_0();
-        #[cfg(target_os = "android")]
-        let base = if let Some(error) = &wizard.java_error {
-            base.body(
-                row()
-                    .child(
-                        crate::design_system::status(
-                            error.clone(),
-                            crate::design_system::StatusTone::Danger,
-                            cx,
-                        )
-                        .flex_1(),
-                    )
-                    .child(
-                        Button::new("retry-version-profile", tr!("重试"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.load_required_java(window, cx)
-                            })),
-                    ),
-            )
-        } else if wizard.java_loading {
-            base.body(TEXT_LABEL.apply(muted(tr!("正在检查版本兼容性"), cx)))
-        } else {
-            base
-        };
         base.body(
             TEXT_LABEL.apply(
                 row()
@@ -1121,13 +1149,23 @@ impl AppShell {
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
                                 if let Some(wizard) = &mut view.wizard
+                                    && wizard.step == Step::Loader
                                     && wizard.loader_available(loader)
                                 {
                                     if wizard.loader != loader {
                                         wizard.choose_loader(loader);
                                     }
-                                    wizard.loader_focus.focus(window, cx);
-                                    cx.notify();
+                                    if wizard.loader_change.is_some() {
+                                        wizard.loader_focus.focus(window, cx);
+                                        cx.notify();
+                                    } else {
+                                        view.change_wizard_step(
+                                            Step::Loader,
+                                            StepAction::Select,
+                                            window,
+                                            cx,
+                                        );
+                                    }
                                 }
                             },
                         ));
@@ -1153,42 +1191,49 @@ impl AppShell {
                     )
             }))
             .children(
-                (wizard.loader != Loader::Vanilla && wizard.loader_available(wizard.loader)).then(
-                    || {
-                        let build = wizard.selected_build();
-                        let current = wizard
-                            .build
-                            .clone()
-                            .unwrap_or_else(|| tr!("请选择版本").to_owned());
-                        let content = row()
-                            .w_full()
-                            .children(
-                                loader_icon(wizard.loader).map(|path| picture(path, ICON_LARGE)),
-                            )
-                            .child(TEXT_LABEL.centered_label(div().flex_1(), current.clone(), 1.0))
-                            .children(build.map(|build| loader_build_tag(build, cx)))
-                            .child(TEXT_LABEL.centered_label(div(), tr!("选择版本"), 1.0))
-                            .child(inline_icon(IconName::ChevronRight));
-                        column()
-                            .gap(SPACE_S1)
-                            .child(TEXT_LABEL.apply(div().child(tr!("加载器版本"))))
-                            .child(
-                                Button::with_content(
-                                    "open-loader-picker",
-                                    tr_format!("选择加载器版本，当前 {}", current),
-                                    content,
-                                )
-                                .tile()
-                                .full_width()
-                                .variant(ButtonVariant::Outline)
-                                .track_focus(&wizard.build_focus)
-                                .on_click(cx.listener(
-                                    |view, _, window, cx| view.open_loader_picker(window, cx),
-                                )),
-                            )
-                    },
-                ),
+                wizard
+                    .loader_change
+                    .as_ref()
+                    .and_then(|_| self.loader_build_entry(wizard, cx)),
             )
+    }
+
+    fn loader_build_entry(&self, wizard: &Wizard, cx: &Context<Self>) -> Option<AnyElement> {
+        if wizard.loader == Loader::Vanilla || !wizard.loader_available(wizard.loader) {
+            return None;
+        }
+        let build = wizard.selected_build();
+        let current = wizard
+            .build
+            .clone()
+            .unwrap_or_else(|| tr!("请选择版本").to_owned());
+        let content = row()
+            .w_full()
+            .children(loader_icon(wizard.loader).map(|path| picture(path, ICON_LARGE)))
+            .child(TEXT_LABEL.centered_label(div().flex_1(), current.clone(), 1.0))
+            .children(build.map(|build| loader_build_tag(build, cx)))
+            .child(TEXT_LABEL.centered_label(div(), tr!("选择版本"), 1.0))
+            .child(inline_icon(IconName::ChevronRight));
+        Some(
+            column()
+                .gap(SPACE_S1)
+                .child(TEXT_LABEL.apply(div().child(tr!("加载器版本"))))
+                .child(
+                    Button::with_content(
+                        "open-loader-picker",
+                        tr_format!("选择加载器版本，当前 {}", current),
+                        content,
+                    )
+                    .tile()
+                    .full_width()
+                    .variant(ButtonVariant::Outline)
+                    .track_focus(&wizard.build_focus)
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.open_loader_picker(window, cx)),
+                    ),
+                )
+                .into_any_element(),
+        )
     }
 
     fn settings_step(
@@ -1205,6 +1250,7 @@ impl AppShell {
         };
         let summary = column()
             .gap(SPACE_S2)
+            .children(self.loader_build_entry(wizard, cx))
             .child(self.instance_icon_entry(&instance, &form.icon, IconTarget::Wizard, cx))
             .child(
                 self.workspace_panel(cx)

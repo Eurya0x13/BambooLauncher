@@ -888,7 +888,7 @@ impl Render for AppShell {
             Route::ExportInstances => self.instance_export_page(cx),
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
             Route::Detail(id) => self.instance_detail(id, compact_header, safe_height, cx),
-            Route::Create => self.create_page(window, cx),
+            Route::Create => self.create_page(window, compact_header, cx),
             Route::Resources => {
                 self.resources_page(workspace_width, compact_resources, compact_header, cx)
             }

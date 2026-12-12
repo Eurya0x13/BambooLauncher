@@ -640,9 +640,10 @@ impl RenderOnce for Button {
                     })
             })
             .when(ready, |button| button.cursor_pointer())
-            .when(ready && selectable && !compact_topbar, |button| {
-                button.hover(preview).focus_visible(preview)
-            })
+            .when(
+                cfg!(target_os = "android") && ready && selectable && !compact_topbar,
+                |button| button.hover(preview).focus_visible(preview),
+            )
             .when(ready && (!selected || content_selection), |button| {
                 let feedback = |style: StyleRefinement, background: Hsla| {
                     let style = style.bg(background.opacity(self.surface_opacity));
@@ -655,9 +656,11 @@ impl RenderOnce for Button {
                     }
                 };
                 button
-                    .when(!selectable, |button| {
-                        button.hover(|state| feedback(state, style.hover))
-                    })
+                    .when(
+                        self.selection.is_none()
+                            || (cfg!(target_os = "android") && content_selection),
+                        |button| button.hover(|state| feedback(state, style.hover)),
+                    )
                     .active(|state| feedback(state, style.pressed))
             })
             .when(loading, |button| button.aria_description(tr!("正在处理")))
