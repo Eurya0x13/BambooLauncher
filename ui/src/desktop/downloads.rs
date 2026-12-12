@@ -573,7 +573,9 @@ impl AppShell {
             .library
             .instance(id)
             .and_then(Instance::content_directory);
-        if self.game_launch.uses(id, directory) {
+        if directory.is_some_and(|dir| self.repairing.contains(dir))
+            || self.game_launch.uses(id, directory)
+        {
             return true;
         }
         self.downloads.iter().any(|job| {

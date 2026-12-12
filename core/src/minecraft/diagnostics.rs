@@ -1,7 +1,8 @@
 //! Read-only diagnostics. A failed exit is a prerequisite, never evidence of a particular cause.
 mod mods;
 mod versions;
-pub use mods::{Audit, Finding, Problem, audit};
+pub(super) use mods::verify_repair;
+pub use mods::{Audit, Finding, Problem, RepairTarget, audit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {

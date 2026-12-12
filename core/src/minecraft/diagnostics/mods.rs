@@ -39,11 +39,30 @@ impl Problem {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepairTarget {
+    pub(crate) requester: String,
+    pub(crate) dependency: String,
+    pub(crate) ranges: Vec<String>,
+    pub(crate) replace: Option<String>,
+}
+
+impl RepairTarget {
+    pub(crate) fn accepts(&self, version: &str) -> Option<bool> {
+        versions::any(
+            self.ranges
+                .iter()
+                .map(|req| versions::matches(version, req)),
+        )
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct Finding {
     pub file: String,
     pub problem: Problem,
     pub detail: String,
+    pub repair: Option<RepairTarget>,
 }
 
 #[derive(Default, Debug)]
@@ -330,6 +349,22 @@ pub fn audit(
     minecraft: &str,
     build: Option<&str>,
 ) -> io::Result<Audit> {
+    scan(directory, loader, minecraft, build, None)
+}
+
+struct Overlay<'a> {
+    omit: Option<&'a str>,
+    staged: &'a Path,
+    names: &'a [String],
+}
+
+fn scan(
+    directory: &Path,
+    loader: Loader,
+    minecraft: &str,
+    build: Option<&str>,
+    overlay: Option<Overlay<'_>>,
+) -> io::Result<Audit> {
     let mut audit = Audit::default();
     let mut mods = BTreeMap::new();
     let entries = match fs::read_dir(directory) {
@@ -340,7 +375,8 @@ pub fn audit(
         let entry = entry?;
         let path = entry.path();
         let file = entry.file_name().to_string_lossy().into_owned();
-        if file.starts_with('.')
+        if overlay.as_ref().and_then(|o| o.omit) == Some(file.as_str())
+            || file.starts_with('.')
             || !path
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("jar"))
@@ -366,7 +402,18 @@ pub fn audit(
                     String::new()
                 },
                 problem,
+                repair: None,
             }),
+        }
+    }
+    if let Some(overlay) = overlay {
+        for name in overlay.names {
+            let m = inspect(&overlay.staged.join(name), loader)
+                .map_err(|p| io::Error::other(p.label()))?;
+            if mods.insert(name.clone(), m).is_some() {
+                return Err(io::Error::other(tr!("模组文件名重复")));
+            }
+            audit.checked += 1;
         }
     }
     let bundled_loader = crate::minecraft::data_dir()
@@ -399,11 +446,12 @@ pub fn audit(
             primary.entry(id).or_default().push(file);
         }
     }
-    for (id, files) in primary {
+    for (&id, files) in &primary {
         if files.len() > 1 {
             audit.findings.push(Finding {
                 file: files.join(", "),
                 problem: Problem::Duplicate,
+                repair: None,
                 detail: id.into(),
             });
         }
@@ -413,6 +461,7 @@ pub fn audit(
             audit.findings.push(Finding {
                 file: file.clone(),
                 problem: Problem::Unverified,
+                repair: None,
                 detail: String::new(),
             });
         }
@@ -444,8 +493,26 @@ pub fn audit(
                     detail.push_str(&format!(" - {name} {version}"));
                 }
             }
+            let target = |replace| RepairTarget {
+                requester: file.clone(),
+                dependency: dep.id.clone(),
+                ranges: dep.ranges.clone(),
+                replace,
+            };
+            let repair = match problem {
+                Problem::Missing => Some(target(None)),
+                Problem::Version if dep.id == "minecraft" || dep.id == platform => {
+                    Some(target(Some(file.clone())))
+                }
+                Problem::Version => match primary.get(dep.id.as_str()).map(Vec::as_slice) {
+                    Some([provider]) if *provider != file => Some(target(Some((*provider).into()))),
+                    _ => None,
+                },
+                _ => None,
+            };
             audit.findings.push(Finding {
                 file: file.clone(),
+                repair,
                 problem,
                 detail,
             });
@@ -453,4 +520,71 @@ pub fn audit(
     }
     audit.findings.sort_by(|a, b| a.file.cmp(&b.file));
     Ok(audit)
+}
+
+/// Assess only the reviewed files, never arbitrary extra files in the staging directory.
+pub(in crate::minecraft) fn verify_repair(
+    directory: &Path,
+    loader: Loader,
+    minecraft: &str,
+    build: Option<&str>,
+    target: &RepairTarget,
+    staged: &Path,
+    names: &[String],
+) -> anyhow::Result<()> {
+    use anyhow::ensure;
+    let before = audit(directory, loader, minecraft, build)?;
+    ensure!(
+        before
+            .findings
+            .iter()
+            .any(|item| item.repair.as_ref() == Some(target)),
+        tr!("依赖检查结果已变化，请重新检查")
+    );
+    let root = names
+        .first()
+        .ok_or_else(|| anyhow::anyhow!(tr!("没有已校验的模组更新")))?;
+    let candidate = inspect(&staged.join(root), loader).map_err(|p| anyhow::anyhow!(p.label()))?;
+    if let Some(old) = &target.replace {
+        let original =
+            inspect(&directory.join(old), loader).map_err(|p| anyhow::anyhow!(p.label()))?;
+        ensure!(
+            original
+                .ids
+                .iter()
+                .all(|(id, _)| candidate.ids.iter().any(|(new, _)| new == id)),
+            tr!("候选文件的模组 ID 不匹配")
+        );
+    }
+    if target.replace.as_ref() != Some(&target.requester) {
+        ensure!(
+            candidate
+                .ids
+                .iter()
+                .chain(&candidate.aliases)
+                .any(|(id, v)| id == &target.dependency && target.accepts(v) == Some(true)),
+            tr!("候选文件未提供所需的模组或版本")
+        );
+    }
+    let after = scan(
+        directory,
+        loader,
+        minecraft,
+        build,
+        Some(Overlay {
+            omit: target.replace.as_deref(),
+            staged,
+            names,
+        }),
+    )?;
+    for issue in after.findings {
+        ensure!(
+            issue.repair.as_ref() != Some(target) && before.findings.contains(&issue),
+            "{} - {} - {}",
+            issue.file,
+            issue.problem.label(),
+            issue.detail
+        );
+    }
+    Ok(())
 }

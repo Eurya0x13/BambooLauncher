@@ -1278,7 +1278,32 @@
 
 "查看故障分析" = "View diagnosis"
 
+"候选文件过大，请在资源页手动选择版本" = "Candidate downloads exceed the size limit. Choose a version in Resources."
+"模组文件名重复" = "Duplicate mod filename"
+"依赖检查结果已变化，请重新检查" = "Dependencies have changed. Run the check again."
+"候选文件的模组 ID 不匹配" = "The candidate does not preserve the original mod IDs."
+"候选文件未提供所需的模组或版本" = "The candidate does not provide the required mod or version."
+"Modrinth 无法识别原文件，不能安全替换" = "Modrinth could not identify the original file. Replacement is unsafe."
+"未找到通过本地依赖检查的 Modrinth 版本" = "No Modrinth release passed local dependency checks."
+"查找修复" = "Find fix"
+"正在下载并核验候选文件" = "Downloading and verifying candidates"
+"正在应用修复" = "Applying fix"
+"修复模组依赖" = "Repair mod dependencies"
+"确认修复" = "Apply fix"
+"仍要修复" = "Repair anyway"
+"修复已应用，正在复检" = "Fix applied. Rechecking dependencies."
+"修复前请先结束实例的其他任务" = "Finish other tasks for this instance before repairing it."
+"查找修复会从 Modrinth 下载候选文件，确认后才会修改实例。" = "Find fix downloads candidates from Modrinth. Changes require confirmation."
+
+"修复已应用" = "Fix applied."
+
 [formats]
+"请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."
+"新增 {} {} - {}" = "Add {} {} - {}"
+"替换 {} {} → {} - {} → {}" = "Replace {} {} → {} - {} → {}"
+"将以下变更应用到「{}」并重新检查依赖？" = "Apply these changes to “{}” and recheck dependencies?"
+"修复「{}」会更改整合包中的模组，可能导致崩溃或存档加载异常。是否继续？" = "Repairing “{}” changes mods in a modpack and may cause crashes or world loading issues. Continue?"
+
 "无法连接{stage}。" = "Could not connect to {stage}."
 "{stage}请求失败（HTTP {status}）。" = "{stage} failed (HTTP {status})."
 "读取账户失败 - {error:#}" = "Could not read accounts - {error:#}"

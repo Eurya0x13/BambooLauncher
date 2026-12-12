@@ -1,6 +1,8 @@
 mod content;
 mod pack;
+mod repair;
 mod updates;
+pub use repair::{PreparedRepair, RepairFile, RepairRequest};
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -864,9 +866,17 @@ impl InstallPlan<'_> {
 }
 
 pub(super) fn stage_install(request: InstallRequest, control: &Control) -> Result<StagedMods> {
+    let (records, files) = plan_install(&request, control)?;
+    stage_mod_files(&request.directory, &files, records, control)
+}
+
+fn plan_install(
+    request: &InstallRequest,
+    control: &Control,
+) -> Result<(Vec<ModRecord>, Vec<FileSpec>)> {
     control.stage(Stage::Metadata, None);
     let mut plan = InstallPlan {
-        request: &request,
+        request,
         installed: request
             .installed
             .iter()
@@ -890,7 +900,7 @@ pub(super) fn stage_install(request: InstallRequest, control: &Control) -> Resul
             control,
         )?;
     }
-    stage_mod_files(&request.directory, &plan.files, plan.records, control)
+    Ok((plan.records, plan.files))
 }
 
 pub(super) fn stage_mod_files(

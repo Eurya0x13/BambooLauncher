@@ -87,3 +87,79 @@ fn recovery_cleans_the_backups_when_the_new_manifest_was_committed() -> Result<(
     assert!(!pending.exists());
     Ok(())
 }
+
+#[test]
+fn repair_commits_replacement_and_dependency_together_or_rolls_back() -> Result<()> {
+    for collision in [true, false] {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path();
+        let mods = root.join("game/mods");
+        fs::create_dir_all(&mods)?;
+        let replacement = change("first", true, false);
+        let before = vec![replacement.before.clone()];
+        write_manifest(root, &before)?;
+        fs::write(mods.join("first.jar"), b"old version")?;
+        let mut records = vec![replacement.after.clone()];
+        let staged = tempfile::tempdir_in(root)?;
+        fs::write(staged.path().join("first-new.jar"), b"new version")?;
+        let mut additions = Vec::new();
+        for name in ["second", "third"] {
+            let item = change(name, true, true);
+            fs::write(staged.path().join(&item.after.filename), b"new version")?;
+            records.push(item.after.clone());
+            additions.push(Addition {
+                record: item.after,
+                sha1: item.sha1,
+            });
+        }
+        if collision {
+            // Same bytes, but this file was not published by the transaction.
+            fs::write(mods.join("third.jar"), b"new version")?;
+        }
+        let journal = Journal::Repair {
+            replacements: vec![replacement],
+            additions,
+        };
+        let result = publish(root, staged, &journal, before.clone(), &records);
+        assert!(!pending_update(root).exists());
+        assert_eq!(fs::read(mods.join("third.jar"))?, b"new version");
+        if collision {
+            assert!(result.is_err());
+            assert_eq!(fs::read(mods.join("first.jar"))?, b"old version");
+            assert!(!mods.join("first-new.jar").exists());
+            assert!(!mods.join("second.jar").exists());
+            assert_eq!(read_manifest(root)?, before);
+        } else {
+            result?;
+            assert!(!mods.join("first.jar").exists());
+            assert_eq!(fs::read(mods.join("first-new.jar"))?, b"new version");
+            assert_eq!(fs::read(mods.join("second.jar"))?, b"new version");
+            assert_eq!(read_manifest(root)?, records);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_repair_preserves_changed_local_file() -> Result<()> {
+    let scratch = tempfile::tempdir()?;
+    let root = scratch.path();
+    let pending = pending_update(root);
+    fs::create_dir_all(pending.join(ORIGINALS))?;
+    fs::create_dir_all(root.join("game/mods"))?;
+    let item = change("added", true, true);
+    let journal = Journal::Repair {
+        replacements: vec![],
+        additions: vec![Addition {
+            record: item.after,
+            sha1: item.sha1,
+        }],
+    };
+    super::super::super::write(&pending.join(JOURNAL), &journal)?;
+    let path = root.join("game/mods/added.jar");
+    fs::write(&path, b"local edit")?;
+    assert!(recover_update(root).is_err());
+    assert_eq!(fs::read(&path)?, b"local edit");
+    assert!(pending.join(JOURNAL).is_file());
+    Ok(())
+}

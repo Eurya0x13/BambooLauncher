@@ -12,7 +12,7 @@ use crate::minecraft::modrinth::{InstalledMod, ModRecord, StagedMods, valid_mod_
 
 use super::super::model::Instance;
 
-pub(in crate::desktop) use update::commit_mod_updates;
+pub(in crate::desktop) use update::{commit_mod_repair, commit_mod_updates};
 use update::{pending_update, recover_update};
 
 const MANIFEST: &str = "mods.json";

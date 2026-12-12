@@ -33,7 +33,9 @@ use super::{
 pub(super) use content::{install_content, installed_content, remove_content};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) use mods::deduplicate;
-pub(super) use mods::{commit_mod_updates, install_mods, remove_mod, set_mod_enabled};
+pub(super) use mods::{
+    commit_mod_repair, commit_mod_updates, install_mods, remove_mod, set_mod_enabled,
+};
 pub(super) use pack_update::{commit_pack_update, pack_update_pending};
 pub(super) use transfer::{CopyOptions, copy_instance, finish_migration};
 pub(super) use worlds::{install_world, installed_worlds, rename_world};

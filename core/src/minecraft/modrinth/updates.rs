@@ -73,7 +73,7 @@ fn installed_file(mods: &Path, filename: &str) -> Result<PathBuf> {
     found.context(tr!("未找到已安装的模组文件"))
 }
 
-fn fingerprint(
+pub(super) fn fingerprint(
     path: &Path,
     cached: Option<&ModFingerprint>,
     control: &Control,

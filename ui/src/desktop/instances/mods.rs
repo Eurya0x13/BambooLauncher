@@ -1,3 +1,5 @@
+mod repair;
+
 use std::collections::HashSet;
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -92,6 +94,7 @@ pub(super) struct ModPage {
     filter: ModFilter,
     selected: HashSet<ItemId>,
     audit: Option<AuditPage>,
+    repair: Option<Task<()>>,
     source_lookup: Option<(ItemId, Task<()>)>,
 }
 
@@ -107,6 +110,7 @@ impl ModPage {
             filter: ModFilter::All,
             selected: HashSet::new(),
             audit: None,
+            repair: None,
             source_lookup: None,
         }
     }
@@ -116,6 +120,7 @@ impl ModPage {
             .update(cx, |query, cx| query.set_value("", window, cx));
         self.source_lookup = None;
         self.audit = None;
+        self.repair = None;
         self.filter = ModFilter::All;
         self.selected.clear();
     }
@@ -273,6 +278,7 @@ impl AppShell {
 
     pub(super) fn close_mod_audit(&mut self) {
         self.detail.mods.audit = None;
+        self.detail.mods.repair = None;
     }
 
     pub(in crate::desktop) fn open_mod_audit(
@@ -323,6 +329,13 @@ impl AppShell {
         audit: &AuditPage,
         cx: &Context<Self>,
     ) -> PageScaffold {
+        let checking = self.detail.mods.repair.is_some();
+        let applying = self
+            .library
+            .instance(id)
+            .and_then(Instance::content_directory)
+            .is_some_and(|path| self.repairing.contains(path));
+        let busy = checking || self.instance_busy(id);
         let header = row()
             .justify_between()
             .child(
@@ -339,7 +352,7 @@ impl AppShell {
                     .tile()
                     .variant(ButtonVariant::Outline)
                     .state(ButtonState::disabled_if(
-                        matches!(audit, AuditPage::Scanning(_)) || self.instance_busy(id),
+                        matches!(audit, AuditPage::Scanning(_)) || busy,
                     ))
                     .on_click(cx.listener(move |view, _, _, cx| view.audit_mods(id, cx))),
             );
@@ -373,7 +386,29 @@ impl AppShell {
                         tr!("仅核对已启用的 JAR 声明。请按加载器日志确认，检查不会修改文件。"),
                         cx,
                     )))
-                    .children(audit.findings.iter().map(|finding| {
+                    .when(checking || applying, |panel| {
+                        panel.child(crate::design_system::loading_indicator(
+                            "mod-repair",
+                            if applying {
+                                tr!("正在应用修复")
+                            } else {
+                                tr!("正在下载并核验候选文件")
+                            },
+                            cx,
+                        ))
+                    })
+                    .when(
+                        !checking
+                            && !applying
+                            && audit.findings.iter().any(|item| item.repair.is_some()),
+                        |panel| {
+                            panel.child(TEXT_CAPTION.apply(muted(
+                                tr!("查找修复会从 Modrinth 下载候选文件，确认后才会修改实例。"),
+                                cx,
+                            )))
+                        },
+                    )
+                    .children(audit.findings.iter().enumerate().map(|(index, finding)| {
                         let tone = match finding.problem {
                             Problem::Unknown | Problem::ServerOnly | Problem::Unverified => {
                                 StatusTone::Warning
@@ -389,10 +424,25 @@ impl AppShell {
                                 row()
                                     .flex_wrap()
                                     .child(status(finding.problem.label(), tone, cx))
-                                    .child(
-                                        TEXT_LABEL
-                                            .apply(div().min_w_0().child(finding.file.clone())),
-                                    ),
+                                    .child(TEXT_LABEL.apply(
+                                        div().flex_1().min_w_0().child(finding.file.clone()),
+                                    ))
+                                    .when_some(finding.repair.clone(), |line, target| {
+                                        line.child(
+                                            Button::new(
+                                                ("find-mod-repair", index as u32),
+                                                tr!("查找修复"),
+                                            )
+                                            .tile()
+                                            .variant(ButtonVariant::Outline)
+                                            .state(ButtonState::disabled_if(busy))
+                                            .on_click(
+                                                cx.listener(move |view, _, window, cx| {
+                                                    view.find_repair(id, target.clone(), window, cx)
+                                                }),
+                                            ),
+                                        )
+                                    }),
                             )
                             .when(!finding.detail.is_empty(), |line| {
                                 line.child(TEXT_CAPTION.apply(muted(finding.detail.clone(), cx)))

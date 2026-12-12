@@ -4,9 +4,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::minecraft::modrinth::PreparedRepair;
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
-use tempfile::TempPath;
+use tempfile::{TempDir, TempPath};
 
 use crate::minecraft::modrinth::{ModRecord, StagedModUpdates, verify_replacement};
 
@@ -25,6 +26,48 @@ pub(in crate::desktop) struct ModReplacement {
     pub enabled: bool,
     original_sha1: String,
     sha1: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Addition {
+    record: ModRecord,
+    sha1: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Journal {
+    Updates(Vec<ModReplacement>),
+    Repair {
+        replacements: Vec<ModReplacement>,
+        additions: Vec<Addition>,
+    },
+}
+impl Journal {
+    fn parts(&self) -> (&[ModReplacement], &[Addition]) {
+        match self {
+            Self::Updates(changes) => (changes, &[]),
+            Self::Repair {
+                replacements,
+                additions,
+            } => (replacements, additions),
+        }
+    }
+}
+
+fn rollback_addition(directory: &Path, pending: &Path, item: &Addition) -> Result<()> {
+    let path = active_path(directory, &item.record, true)?;
+    // If the staged file still exists, no-clobber publication never consumed it.
+    if path_exists(&pending.join(&item.record.filename))? || !path_exists(&path)? {
+        return Ok(());
+    }
+    ensure!(
+        fs::symlink_metadata(&path)?.is_file(),
+        tr!("新文件已被替换")
+    );
+    verify_replacement(&path, &item.sha1)?;
+    fs::remove_file(path)?;
+    Ok(())
 }
 
 pub(super) fn pending_update(directory: &Path) -> PathBuf {
@@ -114,15 +157,22 @@ pub(super) fn recover_update(directory: &Path) -> Result<()> {
         }
         Err(error) => return Err(error).context(tr!("读取模组更新记录")),
     };
-    let changes: Vec<ModReplacement> =
+    let journal: Journal =
         serde_json::from_reader(BufReader::new(file)).context(tr!("解析模组更新记录"))?;
-    ensure!(!changes.is_empty(), tr!("模组更新记录为空"));
+    let (changes, additions) = journal.parts();
+    ensure!(
+        !changes.is_empty() || !additions.is_empty(),
+        tr!("模组更新记录为空")
+    );
     let records = read_manifest(directory)?;
-    if !changes.iter().all(|change| records.contains(&change.after)) {
+    if !changes.iter().all(|change| records.contains(&change.after))
+        || !additions.iter().all(|item| records.contains(&item.record))
+    {
         ensure!(
             changes
                 .iter()
-                .all(|change| records.contains(&change.before)),
+                .all(|change| records.contains(&change.before))
+                && additions.iter().all(|item| !records.contains(&item.record)),
             tr_format!("模组记录已被修改，原文件保留在 {}", pending.display())
         );
         let originals = pending.join(ORIGINALS);
@@ -134,6 +184,11 @@ pub(super) fn recover_update(directory: &Path) -> Result<()> {
         );
         if super::super::real_directory(&originals)? {
             let mut failure = None;
+            for item in additions.iter().rev() {
+                if let Err(error) = rollback_addition(directory, &pending, item) {
+                    failure.get_or_insert(error);
+                }
+            }
             for change in changes.iter().rev() {
                 if let Err(error) = recover_files(directory, &originals, change) {
                     failure.get_or_insert(error);
@@ -146,7 +201,7 @@ pub(super) fn recover_update(directory: &Path) -> Result<()> {
                 )));
             }
         } else {
-            for change in &changes {
+            for change in changes {
                 verify_replacement(
                     &active_path(directory, &change.before, change.enabled)?,
                     &change.original_sha1,
@@ -221,6 +276,97 @@ pub(in crate::desktop) fn commit_mod_updates(
     }
     ensure!(!changes.is_empty(), tr!("没有已校验的模组更新"));
 
+    let journal = Journal::Updates(changes);
+    publish(
+        directory,
+        staged.directory,
+        &journal,
+        before_manifest,
+        &records,
+    )?;
+    let Journal::Updates(changes) = journal else {
+        unreachable!()
+    };
+    Ok(changes)
+}
+
+pub(in crate::desktop) fn commit_mod_repair(directory: &Path, plan: PreparedRepair) -> Result<()> {
+    use crate::minecraft::game_directory;
+    let _game = game_directory::lock(directory)?;
+    let _legacy = game_directory::lock_if_present(directory)?;
+    #[cfg(not(target_os = "android"))]
+    game_directory::check_game_processes(directory)?;
+    let _lock = lock(directory)?;
+    let game = directory.join("game");
+    ensure!(
+        super::super::real_directory(&game)? && super::super::real_directory(&game.join("mods"))?,
+        tr!("目标实例的模组目录不存在")
+    );
+    let installed = super::installed_with_lock_held(directory)?;
+    let (staged, files, mut original) = plan.verify(directory, installed)?;
+    let before_manifest = read_manifest(directory)?;
+    let mut records = records_with_local(directory)?;
+    let mut replacements = Vec::new();
+    let mut additions = Vec::new();
+    for file in files {
+        let after = file.record;
+        let (active, disabled) = mod_paths(directory, &after)?;
+        let same = original
+            .as_ref()
+            .is_some_and(|(before, _)| before.filename == after.filename);
+        ensure!(
+            !path_exists(&disabled)? && (same || !path_exists(&active)?),
+            tr_format!("目标实例已有文件 {}", active.display())
+        );
+        ensure!(
+            !records
+                .iter()
+                .any(|r| original.as_ref().is_none_or(|(old, _)| r != old)
+                    && (r.project_id == after.project_id
+                        || r.filename.eq_ignore_ascii_case(&after.filename))),
+            tr_format!("目标实例已有「{}」的模组或同名文件", after.name)
+        );
+        if let Some((before, original_sha1)) = original.take() {
+            let record = records
+                .iter_mut()
+                .find(|r| **r == before)
+                .context(tr!("模组记录已更改，请重新打开实例"))?;
+            *record = after.clone();
+            replacements.push(ModReplacement {
+                before,
+                after,
+                enabled: true,
+                original_sha1,
+                sha1: file.sha1,
+            });
+        } else {
+            records.push(after.clone());
+            additions.push(Addition {
+                record: after,
+                sha1: file.sha1,
+            });
+        }
+    }
+    publish(
+        directory,
+        staged,
+        &Journal::Repair {
+            replacements,
+            additions,
+        },
+        before_manifest,
+        &records,
+    )
+}
+
+fn publish(
+    directory: &Path,
+    staged: TempDir,
+    journal: &Journal,
+    before_manifest: Vec<ModRecord>,
+    records: &[ModRecord],
+) -> Result<()> {
+    let (changes, additions) = journal.parts();
     // Publish the journal and all verified downloads together before moving any originals.
     let missing: Vec<_> = changes
         .iter()
@@ -234,13 +380,13 @@ pub(in crate::desktop) fn commit_mod_updates(
     }
     let pending = pending_update(directory);
     let originals = pending.join(ORIGINALS);
-    fs::create_dir(staged.directory.path().join(ORIGINALS))?;
-    super::super::write(&staged.directory.path().join(JOURNAL), &changes)?;
-    fs::rename(staged.directory.path(), &pending).context(tr!("准备替换模组文件"))?;
-    let _ = staged.directory.keep();
+    fs::create_dir(staged.path().join(ORIGINALS))?;
+    super::super::write(&staged.path().join(JOURNAL), journal)?;
+    fs::rename(staged.path(), &pending).context(tr!("准备替换模组文件"))?;
+    let _ = staged.keep();
 
     let commit = (|| -> Result<()> {
-        for change in &changes {
+        for change in changes {
             let original = active_path(directory, &change.before, change.enabled)?;
             fs::rename(original, originals.join(&change.before.filename))
                 .with_context(|| tr_format!("备份「{}」", change.before.name))?;
@@ -249,7 +395,14 @@ pub(in crate::desktop) fn commit_mod_updates(
                 .persist_noclobber(replacement)
                 .with_context(|| tr_format!("替换「{}」", change.before.name))?;
         }
-        write_manifest(directory, &records)
+        for item in additions {
+            let destination = active_path(directory, &item.record, true)?;
+            let mut source = TempPath::try_from_path(pending.join(&item.record.filename))?;
+            // Recovery uses this file to distinguish failed publication from an installed addition.
+            source.disable_cleanup(true);
+            source.persist_noclobber(destination)?;
+        }
+        write_manifest(directory, records)
     })();
     if let Err(error) = commit {
         return match recover_update(directory) {
@@ -259,7 +412,7 @@ pub(in crate::desktop) fn commit_mod_updates(
     }
     // A successful manifest write commits the batch. A later read can finish cleanup.
     let _ = clean_pending(&pending);
-    Ok(changes)
+    Ok(())
 }
 
 #[cfg(test)]

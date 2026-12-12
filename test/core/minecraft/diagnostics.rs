@@ -201,3 +201,154 @@ fn quilt_all_conditions_and_loader_bundles() {
         Problem::Version
     );
 }
+
+#[test]
+fn repair_preview_checks_actual_providers_and_new_conflicts() -> anyhow::Result<()> {
+    use crate::minecraft::Loader::Fabric;
+    let dir = tempfile::tempdir()?;
+    let stage = tempfile::tempdir()?;
+    let write = |path: &std::path::Path, json: &str| {
+        std::fs::write(path, jar(&[("fabric.mod.json", json.as_bytes())]))
+    };
+    write(
+        &dir.path().join("consumer.jar"),
+        r#"{"id":"consumer","version":"1","depends":{"lib":">=2"}}"#,
+    )?;
+    let find = || {
+        audit(dir.path(), Fabric, "1.21.4", None)
+            .unwrap()
+            .findings
+            .remove(0)
+            .repair
+            .unwrap()
+    };
+    let missing = find();
+    let verify = |target: &RepairTarget| {
+        verify_repair(
+            dir.path(),
+            Fabric,
+            "1.21.4",
+            None,
+            target,
+            stage.path(),
+            &["candidate.jar".into()],
+        )
+    };
+    let file = stage.path().join("candidate.jar");
+    for json in [
+        r#"{"id":"wrong","version":"2"}"#,
+        r#"{"id":"lib","version":"1"}"#,
+        r#"{"id":"lib","version":"2","depends":{"missing":"*"}}"#,
+        r#"{"id":"lib","version":"2","breaks":{"consumer":"*"}}"#,
+    ] {
+        write(&file, json)?;
+        assert!(verify(&missing).is_err());
+    }
+    write(&file, r#"{"id":"lib","version":"2"}"#)?;
+    verify(&missing)?;
+    assert!(!dir.path().join("candidate.jar").exists());
+    write(&dir.path().join("old.jar"), r#"{"id":"lib","version":"1"}"#)?;
+    assert!(verify(&missing).is_err());
+    let replace = find();
+    assert_eq!(replace.replace.as_deref(), Some("old.jar"));
+    verify(&replace)?;
+    write(&file, r#"{"id":"other","version":"2","provides":["lib"]}"#)?;
+    assert!(verify(&replace).is_err());
+    Ok(())
+}
+
+#[test]
+fn repair_of_wrong_game_targets_requester_and_preserves_its_id() -> anyhow::Result<()> {
+    use crate::minecraft::Loader::Fabric;
+    let dir = tempfile::tempdir()?;
+    let stage = tempfile::tempdir()?;
+    std::fs::write(
+        dir.path().join("wrong.jar"),
+        jar(&[(
+            "fabric.mod.json",
+            br#"{"id":"demo","version":"1","depends":{"minecraft":"1.19.x"}}"#,
+        )]),
+    )?;
+    let target = audit(dir.path(), Fabric, "1.21.4", None)?
+        .findings
+        .remove(0)
+        .repair
+        .unwrap();
+    assert_eq!(target.replace.as_deref(), Some("wrong.jar"));
+    for (id, ok) in [("unrelated", false), ("demo", true)] {
+        let metadata =
+            format!(r#"{{"id":"{id}","version":"2","depends":{{"minecraft":"1.21.x"}}}}"#);
+        std::fs::write(
+            stage.path().join("new.jar"),
+            jar(&[("fabric.mod.json", metadata.as_bytes())]),
+        )?;
+        assert_eq!(
+            verify_repair(
+                dir.path(),
+                Fabric,
+                "1.21.4",
+                None,
+                &target,
+                stage.path(),
+                &["new.jar".into()]
+            )
+            .is_ok(),
+            ok
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses Modrinth and downloads one real client mod into a temporary directory"]
+fn live_modrinth_repair() -> anyhow::Result<()> {
+    use crate::minecraft::{
+        Job,
+        Loader::Fabric,
+        modrinth::{InstalledMod, ModRecord, RepairRequest},
+    };
+    let root = tempfile::tempdir()?;
+    let mods = root.path().join("game/mods");
+    std::fs::create_dir_all(&mods)?;
+    std::fs::write(
+        mods.join("consumer.jar"),
+        jar(&[(
+            "fabric.mod.json",
+            br#"{"id":"consumer","version":"1","depends":{"lithium":"*"}}"#,
+        )]),
+    )?;
+    let installed = vec![InstalledMod {
+        record: ModRecord::local("consumer.jar"),
+        enabled: true,
+    }];
+    let target = audit(&mods, Fabric, "1.21.4", Some("0.17.3"))?
+        .findings
+        .remove(0)
+        .repair
+        .unwrap();
+    let job = Job::start_repair(RepairRequest {
+        directory: root.path().into(),
+        game: "1.21.4".into(),
+        loader: Fabric,
+        build: Some("0.17.3".into()),
+        installed: installed.clone(),
+        target,
+    })?;
+    let plan = job.wait_result()?;
+    assert_eq!(plan.files()[0].record.project_id, "gvQqBUqZ");
+    assert_eq!(std::fs::read_dir(&mods)?.count(), 1);
+    let (stage, files, original) = plan.verify(root.path(), installed)?;
+    assert!(original.is_none());
+    for f in files {
+        std::fs::rename(
+            stage.path().join(&f.record.filename),
+            mods.join(f.record.filename),
+        )?;
+    }
+    assert!(
+        audit(&mods, Fabric, "1.21.4", Some("0.17.3"))?
+            .findings
+            .is_empty()
+    );
+    Ok(())
+}
