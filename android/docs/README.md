@@ -34,15 +34,48 @@ cargo build-platform android PATH_TO_VALIDATION
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
 界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。
 
-### 随包 PanVK
+### 随包 Vulkan 驱动
 
-脚本下载并校验固定的 JMVK 发行包，将预编译的 ARM64 驱动和加载器打包。
-游戏通过 SDL3 启动且显式请求 `--graphicsBackend vulkan` 时使用随包驱动。
+ARM64 启动器同时提供 Adreno 的 Mesa Turnip 和 Mali 的 Mesa PanVK。「设置 → 游戏管理 → 图形设置」里可选择图形 API、OpenGL 渲染器和 Vulkan 驱动。
+图形 API 的「自动」跟随游戏默认值，原版 26.4 起优先 Vulkan，之前优先 OpenGL。
+已有的显式设置保持不变。原版 26.3 可手动选「原生 Vulkan 优先」。
+Vulkan 驱动菜单按 GPU 显示对应的 Mesa 选项。原生 Vulkan 与 Zink 共用这一设置，实例也可以跟随全局。
+
+- **自动选择** 先检查系统驱动，缺少游戏所需的 Vulkan 版本、扩展、特性或队列时再尝试对应的 Mesa 驱动。
+- **系统 Vulkan** 只使用系统驱动。
+- **Turnip** 或 **PanVK** 直接选择对应的随包驱动，并核对厂商、驱动 ID 和游戏要求。设置按 Mesa 偏好保存，换设备时重新匹配 GPU。
+
+原生 Vulkan 入口限原版 SDL3 客户端。原生 Vulkan 不可用时，游戏走所选的 OpenGL 渲染器。
+OpenGL 默认使用 MobileGL。选用 Zink 时，游戏仍使用 OpenGL，Mesa 将绘制命令转换为 Vulkan。
+Zink 在游戏进程用离屏上下文检查驱动，不依赖游戏原生 Vulkan 的扩展清单。所有候选失败时回退到 MobileGL。
+启动日志记录探测结果和所选驱动。以下命令供单驱动验证包和独立探针使用。
+
+**Adreno / KGSL** 使用 [Mesa Turnip](https://docs.mesa3d.org/drivers/freedreno.html)。
+脚本校验 [Mesa 26.3.1 源码](https://docs.mesa3d.org/relnotes/26.3.1.html)。完整包从同一份源码构建 Turnip 和 Zink。构建机需 Meson 1.5+、Ninja、Bison、Flex、glslangValidator 12.2+
+及 Python 的 Mako、PyYAML、packaging 和 ply。NDK 目标为 API 29，Turnip 的 Mesa 平台配置为 35，以便枚举 Zink 需要的 `VK_KHR_maintenance5`。
 
 ```sh
-bash scripts/android/sdl3/build-vulkan-probe-driver.sh target/android-panvk
+bash scripts/android/sdl3/build-vulkan-probe-driver.sh target/android-turnip turnip
+BAMBOO_VULKAN_PROBE_DRIVER_DIR="$PWD/target/android-turnip/package-turnip" \
+    cargo build-platform android PATH_TO_VALIDATION
+```
+
+**Mali / PanVK** 使用固定版本的 JMVK 预编译包。
+
+```sh
+bash scripts/android/sdl3/build-vulkan-probe-driver.sh target/android-panvk panvk
 BAMBOO_VULKAN_PROBE_DRIVER_DIR="$PWD/target/android-panvk/package" \
     cargo build-platform android PATH_TO_VALIDATION
+```
+
+独立验证时将同一驱动目录传给 SDL3 探针。省略 `BAMBOO_VULKAN_PROBE_TEST_FEATURES`
+可单测交换链。功能探针会核对驱动 ID，执行动态渲染、推送描述符、实例除数和多次间接绘制。
+检查 Logcat 的 `BambooVulkanProbe`，切后台再返回后应出现新一代 Surface，四个三角形应换色。
+
+```sh
+BAMBOO_VULKAN_PROBE_DRIVER_DIR="$PWD/target/android-turnip/package-turnip" \
+    BAMBOO_VULKAN_PROBE_TEST_FEATURES=1 \
+    bash scripts/android/build-probe.sh target/android-turnip/probe sdl3-vulkan
 ```
 
 ## 回归

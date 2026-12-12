@@ -10,8 +10,8 @@
 
 | 接口 | 宿主如何提供 |
 | --- | --- |
-| LWJGL 2 | 随包的 Java 绑定和 ARM64 原生库通过 Bamboo 的 GLFW 与 Zig 兼容层调用 MobileGL。 [旧版 GL 接口](lwjgl2-compat.md) |
-| LWJGL 3 | GLFW 客户端的 3.1.6、3.2.x 和 3.3.1–3.3.2 共用 3.3.3 绑定。3.4.1 与 3.4.3 各用对应核心库，共用 FreeType。启动器校验 Java JAR，宿主提供 JVM 所需的原生库名。 [原生库清单](../../scripts/android/prepare-lwjgl-natives.py) |
+| LWJGL 2 | 随包的 Java 绑定和 ARM64 原生库通过 Bamboo 的 GLFW 与 Zig 兼容层调用所选的 OpenGL 渲染器。 [旧版 GL 接口](lwjgl2-compat.md) |
+| LWJGL 3 | GLFW 客户端的 3.1.6、3.2.x 和 3.3.1–3.3.2 共用 3.3.3 绑定。3.4.1 与 3.4.3 各用对应核心库，共用 FreeType。26.4 的 `3.4.3-mojang` 保留原版 Java 绑定，与 26.3 共用 3.4.3 的 SDL3 原生库。构建时按 LWJGL 绑定核验 Shaderc 中的 SPIRV-Tools 导出，确保游戏能校验着色器。 [原生库清单](../../scripts/android/prepare-lwjgl-natives.py) |
 | JNA 与硬件信息 | 保留游戏的 JNA JAR，按声明的 ABI 提供 Android dispatch。3.4.0 从源码构建并复用 ARM64 libffi。5.1、6.1、7.0 使用上游原生库。OSHI 适配校验目标 JAR，CPU 和图形信息分别取自 Android 系统与 EGL 驱动。 [硬件适配](../java/dev/bamboo/game/AndroidHardware.java) |
 
 ## glibc 模组兼容
@@ -34,7 +34,9 @@ Oboe 的 OpenSL ES 后端从 Android `AudioManager` 取得内置输出的默认�
 
 ## Surface 生命周期
 
-GLFW 和 SDL3 共用 Android 原生窗口。MobileGL 的 DirectGLES 通过 EGL 提交至 `ANativeWindow`。SDL3 的 Vulkan 路径通过 `vkCreateAndroidSurfaceKHR` 创建 Surface。启动页可显示系统 Vulkan 加载器枚举出的设备及游戏要求的扩展和功能，实际呈现能力在窗口上验证。SDL3 的随包 PanVK 选择与构建条件见 Android 构建说明。 [EGL 窗口](../game/host/window.c) · [SDL3 视频后端](../game/sdl3/video.c) · [Vulkan 能力要求](../../core/src/minecraft/launch/graphics.rs) · [随包 PanVK](README.md#随包-panvk)
+GLFW 和 SDL3 共用 Android 原生窗口。MobileGL 的 DirectGLES 通过 EGL 提交至 `ANativeWindow`。Zink 通过独立的 [Mesa EGL 平台](../third_party/zink/platform_bamboo.c) 将窗口交给 Kopper，后者管理 Vulkan 交换链。SDL3 的原生 Vulkan 路径通过 `vkCreateAndroidSurfaceKHR` 创建 Surface。驱动可自动选择或手动指定。自动模式在系统能力不足时，根据设备选择 Adreno 的 Turnip 或 Mali 的 PanVK。LWJGL 和 SDL3 共用选定的加载器，窗口和交换链仍由 Android 管理。 [EGL 窗口](../game/host/window.c) · [SDL3 视频后端](../game/sdl3/video.c) · [Vulkan 能力要求](../../core/src/minecraft/launch/graphics.rs) · [随包 Vulkan 驱动](README.md#随包-vulkan-驱动)
+
+Zink 保留 OpenGL 的窗口坐标，由 Android 合成器旋转画面。此时 [Android WSI](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/vulkan/libvulkan/swapchain.cpp#2572) 可能每帧返回 `VK_SUBOPTIMAL_KHR`。Kopper 对照[交换链创建时的方向和尺寸](../third_party/zink/bamboo_wsi.h)，仅在旋转条件未变、尺寸一致且仍支持恒等变换时复用。取图过期和窗口替换仍按原路径处理。
 
 Activity 暂停时撤销当前窗口的提交资格，失焦时释放按键和触控。渲染线程按 Surface 代际绑定 EGL，在帧边界解绑退役窗口。恢复后重新应用交换间隔，丢弃旧绑定的帧。当前绑定遇到 `EGL_BAD_SURFACE` 时尝试一次重绑，持续失败或上下文丢失会结束会话。
 
