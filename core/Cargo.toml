@@ -69,3 +69,6 @@ xz2 = { version = "0.1", features = ["static"] }
 # Keep Lua 5.5.1 pinned in the separate Android Cargo workspace as well.
 lua-src = "=551.1.1"
 toml = "1"
+
+[dev-dependencies]
+rcgen = { version = "0.12.1", default-features = false, features = ["ring"] }

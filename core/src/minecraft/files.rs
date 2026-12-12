@@ -2,15 +2,14 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek as _, Write},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
-    time::Duration,
+    sync::Arc,
 };
 
 use anyhow::{Context as _, Result, ensure};
+use reqwest::header::HeaderValue;
 use sha1::{Digest as _, Sha1};
 use sha2::Sha512;
 use tempfile::NamedTempFile;
-use ureq::http::HeaderValue;
 use url::Url;
 
 use super::{Control, Stage, local_mods::LocalModFiles, manifest::Artifact, mirror, transfer};
@@ -85,33 +84,6 @@ pub(super) fn archive_path(raw: &str) -> Result<PathBuf> {
         path.push(part);
     }
     Ok(path)
-}
-
-static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(false, 12, 20));
-static PREVIEW_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| configured_agent(true, 12, 20));
-
-pub(super) fn agent() -> ureq::Agent {
-    AGENT.clone()
-}
-
-pub(super) fn preview_agent() -> ureq::Agent {
-    PREVIEW_AGENT.clone()
-}
-
-fn configured_agent(preview: bool, connect_seconds: u64, response_seconds: u64) -> ureq::Agent {
-    let config = ureq::Agent::config_builder();
-    let config = if preview { config.proxy(None) } else { config };
-    config
-        .https_only(!preview)
-        .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
-        .max_redirects(0)
-        .timeout_connect(Some(Duration::from_secs(connect_seconds)))
-        .timeout_global(Some(Duration::from_secs(120)))
-        .timeout_recv_response(Some(Duration::from_secs(response_seconds)))
-        .timeout_per_read(Some(Duration::from_secs(20)))
-        .max_idle_connections_per_host(8)
-        .build()
-        .into()
 }
 
 pub(super) fn official_url(url: &str) -> bool {
@@ -201,16 +173,21 @@ pub(super) fn pack_host(url: &Url, redirect: bool) -> bool {
 
 #[cfg(not(target_os = "android"))]
 pub(super) fn fetch_metadata(control: &Control, url: &str) -> Result<Vec<u8>> {
-    transfer::run(official_metadata(url, control))
+    transfer::run(official_metadata(url, control, None))
 }
 
-pub(super) async fn official_metadata(url: &str, control: &Control) -> Result<Vec<u8>> {
-    transfer::metadata(
+pub(super) async fn official_metadata(
+    url: &str,
+    control: &Control,
+    activity: Option<&transfer::MetadataActivity>,
+) -> Result<Vec<u8>> {
+    transfer::tracked_metadata(
         url,
         transfer::Policy::Source(&Repository::Official),
         METADATA_LIMIT,
         false,
         control,
+        activity,
     )
     .await
 }
@@ -225,7 +202,7 @@ pub(super) fn game_metadata<T>(
         control,
         METADATA_LIMIT,
         &decode,
-        async || decode(official_metadata(url, control).await?),
+        async |activity| decode(official_metadata(url, control, activity).await?),
     ))
 }
 
@@ -237,21 +214,6 @@ pub(super) fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
         false,
         &Control::default(),
     ))
-}
-
-pub(super) fn limited_bytes(
-    mut response: ureq::http::Response<ureq::Body>,
-    limit: u64,
-) -> Result<Vec<u8>> {
-    ensure!(response.status().is_success(), "HTTP {}", response.status());
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .with_config()
-        .limit(limit)
-        .reader()
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 pub(super) enum Repository {
@@ -293,10 +255,6 @@ impl transfer::SourcePolicy for CurseForgeAccess {
     }
     fn local(&self) -> bool {
         matches!(self, Self::Preview(_))
-    }
-    fn header(&self) -> Option<(reqwest::header::HeaderName, &HeaderValue)> {
-        self.key()
-            .map(|value| (reqwest::header::HeaderName::from_static("x-api-key"), value))
     }
 }
 
@@ -438,7 +396,7 @@ impl FileSpec {
             Ok(sha1.to_owned())
         };
         let checksum_url = format!("{url}.sha1");
-        let sha1 = mirror::download(&checksum_url, control, 4096, checksum, async || {
+        let sha1 = mirror::download(&checksum_url, control, 4096, checksum, async |_| {
             checksum(
                 transfer::metadata(
                     &checksum_url,
@@ -631,21 +589,45 @@ impl FileSpec {
         // A cooling download can keep the content lock. Another copy waits for
         // that lock before taking a slot, so it cannot block the owner's retry.
         tokio::fs::create_dir_all(parent).await?;
+        let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
+        // Shared runtime files are already verified in their final location.
+        let consume = control.download_cache.is_none()
+            || control
+                .runtime_cache
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root));
+        let object_path = control
+            .objects
+            .as_ref()
+            .filter(|_| !consume)
+            .and_then(|cache| cache.path(digest));
         let prior = published.as_ref().map(File::try_clone).transpose()?;
         let sources = self.local_mod_files.as_ref();
-        if prior.is_some() || sources.is_some_and(|s| !s.candidates(self.size).is_empty()) {
+        if prior.is_some()
+            || object_path.is_some()
+            || sources.is_some_and(|s| !s.candidates(self.size).is_empty())
+        {
             let spec = self.clone();
             let target = path.to_owned();
             let local = Control {
                 transport: control.disk_control(),
                 ..Control::default()
             };
+            let cached = object_path.clone();
             let reused = transfer::disk(move || {
                 if let Some(mut file) = prior {
                     file.rewind()?;
                     if let Ok(n) = spec.store_reader(&mut file, &target, &local, Transfer::Silent) {
                         return Ok(Some(n));
                     }
+                }
+                if let Some(cached) = cached
+                    && fs::symlink_metadata(&cached)
+                        .is_ok_and(|m| m.is_file() && spec.size.is_none_or(|n| n == m.len()))
+                    && let Ok(mut file) = File::open(cached)
+                    && let Ok(n) = spec.store_reader(&mut file, &target, &local, Transfer::Silent)
+                {
+                    return Ok(Some(n));
                 }
                 if let Some(sources) = &spec.local_mod_files {
                     for source in sources.candidates(spec.size) {
@@ -687,7 +669,6 @@ impl FileSpec {
         let mut admission =
             transfer::FileAdmission::acquire(control, stage.into(), self.size, candidate).await?;
         transfer::trace::phase("file.admission", file_trace, queued, self.size);
-        let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
         let object = transfer::Object {
             size: self.size,
             limit: ARTIFACT_LIMIT,
@@ -739,13 +720,11 @@ impl FileSpec {
         }
         control.check_cancelled()?;
         let file = File::open(&partial)?;
-        let consume = control.download_cache.is_none()
-            || control
-                .runtime_cache
-                .as_ref()
-                .is_some_and(|root| path.starts_with(root));
         let publishing = transfer::trace::now();
         publish_download(&partial, path, size, consume, control).await?;
+        if let (Some(cache), Some(entry)) = (&control.objects, object_path) {
+            cache.retain(&partial, &entry, size).await;
+        }
         transfer::trace::phase("file.publish", file_trace, publishing, Some(size));
         *published = Some(file);
         Ok(size)
@@ -1058,3 +1037,7 @@ async fn publish_download(
 #[cfg(test)]
 #[path = "../../../test/core/minecraft/files.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/object_cache.rs"]
+mod object_cache;

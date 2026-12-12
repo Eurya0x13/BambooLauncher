@@ -172,7 +172,7 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
             &control,
             files::METADATA_LIMIT,
             Ok,
-            async || anyhow::bail!("unexpected fallback for {url}"),
+            async |_| anyhow::bail!("unexpected fallback for {url}"),
         ))
     };
     let catalog = parse_version_catalog(&fetch(VERSION_MANIFEST)?)?;
@@ -186,18 +186,18 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
     let forge = Catalog::Forge(game).fetch(
         &control,
         |bytes| mirror_builds(bytes, game, None),
-        async || anyhow::bail!("unexpected Forge fallback"),
+        async |_| anyhow::bail!("unexpected Forge fallback"),
     )?;
     let recommended = Catalog::ForgePromos.fetch(
         &control,
         |bytes| mirror_recommendation(bytes, &format!("{game}-recommended")),
-        async || anyhow::bail!("unexpected promotions fallback"),
+        async |_| anyhow::bail!("unexpected promotions fallback"),
     )?;
     let prefix = neo_prefix(game).unwrap();
     let neo = Catalog::NeoForge(game).fetch(
         &control,
         |bytes| mirror_builds(bytes, game, Some((&prefix, false))),
-        async || anyhow::bail!("unexpected NeoForge fallback"),
+        async |_| anyhow::bail!("unexpected NeoForge fallback"),
     )?;
     eprintln!(
         "{game}: SHA-1 OK, Forge {} ({recommended:?}), NeoForge {}",

@@ -170,7 +170,7 @@ fn loader_catalogs_use_current_mirror_indexes_and_official_mode_bypasses_them() 
     let result = Catalog::NeoForge("26.3").fetch(
         &Control::with_source(GameDownloadSource::Official),
         |_| panic!("unexpected mirror request"),
-        async || Ok(42),
+        async |_| Ok(42),
     )?;
     assert_eq!(result, 42);
     Ok(())

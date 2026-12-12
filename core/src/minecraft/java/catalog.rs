@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result};
 use serde::Deserialize;
 use url::Url;
 
-use crate::minecraft::files;
+use crate::minecraft::{Control, files, transfer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Distribution {
@@ -322,14 +322,18 @@ fn get<T: serde::de::DeserializeOwned>(
 ) -> Result<Vec<T>> {
     let mut url = Url::parse(endpoint)?;
     url.query_pairs_mut().extend_pairs(parameters);
-    let agent = files::agent();
-    let response = match agent.get(url.as_str()).call() {
-        Ok(response) => response,
-        Err(ureq::Error::StatusCode(404)) => return Ok(Vec::new()),
-        Err(error) => return Err(error).context("请求发行版 JRE 目录"),
-    };
-    let bytes =
-        files::limited_bytes(response, files::METADATA_LIMIT).context("读取 JRE 版本目录")?;
+    let reply = transfer::run(transfer::query(
+        url.as_str(),
+        transfer::Policy::Verified,
+        None,
+        files::METADATA_LIMIT,
+        &Control::default(),
+    ))
+    .context("请求发行版 JRE 目录")?;
+    if reply.status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    let bytes = reply.success().context("读取 JRE 版本目录")?;
     serde_json::from_slice(&bytes).context("解析 JRE 版本目录")
 }
 

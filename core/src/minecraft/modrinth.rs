@@ -266,24 +266,27 @@ fn api<T: DeserializeOwned>(url: &Url) -> Result<T> {
 }
 
 async fn api_get<T: DeserializeOwned>(url: &Url, control: &Control) -> Result<T> {
-    let bytes = files::official_metadata(url.as_str(), control)
+    let bytes = files::official_metadata(url.as_str(), control, None)
         .await
         .context("请求 Modrinth")?;
     serde_json::from_slice(&bytes).context("解析 Modrinth 返回的数据")
 }
 
 fn post<T: DeserializeOwned>(
-    agent: &ureq::Agent,
+    control: &Control,
     endpoint: &str,
     body: &impl Serialize,
 ) -> Result<T> {
     let request = serde_json::to_vec(body)?;
-    let response = agent
-        .post(format!("{API}/{endpoint}"))
-        .header("content-type", "application/json")
-        .send(request.as_slice())
-        .context("请求 Modrinth")?;
-    let bytes = files::limited_bytes(response, files::METADATA_LIMIT)?;
+    let bytes = transfer::run(transfer::query(
+        &format!("{API}/{endpoint}"),
+        transfer::Policy::Source(&files::Repository::Official),
+        Some(&request),
+        files::METADATA_LIMIT,
+        control,
+    ))
+    .context("请求 Modrinth")?
+    .success()?;
     serde_json::from_slice(&bytes).context("解析 Modrinth 返回的数据")
 }
 

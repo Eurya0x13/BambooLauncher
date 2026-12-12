@@ -354,6 +354,7 @@ struct Control {
     mirror: Option<Arc<mirror::Mirror>>,
     download_cache: Option<PathBuf>,
     runtime_cache: Option<PathBuf>,
+    objects: Option<transfer::ObjectCache>,
     progress: Mutex<ProgressState>,
 }
 
@@ -661,8 +662,11 @@ impl<T: Send + 'static> Job<T> {
         run: impl FnOnce(&Control) -> Result<T> + Send + 'static,
     ) -> Result<Self> {
         let mut control = Control::with_source(source);
-        if options.cache.is_some() {
-            control.runtime_cache = data_dir().ok().map(|path| path.join("minecraft"));
+        if options.cache.is_some()
+            && let Ok(root) = data_dir()
+        {
+            control.runtime_cache = Some(root.join("minecraft"));
+            control.objects = Some(transfer::ObjectCache::new(root.join("download-objects/v1")));
         }
         control.download_cache = options.cache;
         control.set_paused(options.paused);
@@ -685,7 +689,11 @@ impl<T: Send + 'static> Job<T> {
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
                     worker.checkpoint()?;
-                    run(&worker)
+                    let result = run(&worker);
+                    if let Some(cache) = &worker.objects {
+                        cache.finish();
+                    }
+                    result
                 })
                 .await
                 .context(name)?

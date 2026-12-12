@@ -83,7 +83,7 @@ fn applies_the_client_layer_after_shared_overrides_with_safe_paths() -> Result<(
     );
     assert!(!directory.path().join("config/server.txt").exists());
     assert!(hashes.is_empty());
-    let records = installed_mods(&files::agent(), directory.path(), &hashes, &control)?;
+    let records = installed_mods(directory.path(), &hashes, &control)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].filename, "附带.jar");
     assert!(

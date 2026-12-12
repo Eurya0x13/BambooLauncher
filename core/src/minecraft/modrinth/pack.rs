@@ -292,7 +292,6 @@ fn stage_archive(
         )?;
     }
     let overrides = Overrides::read(&mut archive, "overrides", Some("client-overrides"))?;
-    let agent = files::agent();
     let (game, runtime, game_dir) = stage_game(
         root,
         directory.path(),
@@ -311,7 +310,7 @@ fn stage_archive(
         .collect();
     control.stage(Stage::PackOverrides, None);
     overrides.apply(&mut archive, &game_dir, &mut mod_hashes, control)?;
-    let mods = installed_mods(&agent, &game_dir, &mod_hashes, control)?;
+    let mods = installed_mods(&game_dir, &mod_hashes, control)?;
     let icon = target
         .icon_url
         .as_deref()
@@ -343,16 +342,15 @@ struct VersionIdentity {
     version_number: String,
 }
 
-fn known_mods(agent: &ureq::Agent, hashes: &[&str]) -> Result<HashMap<String, VersionIdentity>> {
+fn known_mods(control: &Control, hashes: &[&str]) -> Result<HashMap<String, VersionIdentity>> {
     post(
-        agent,
+        control,
         "version_files",
         &serde_json::json!({ "hashes": hashes, "algorithm": "sha1" }),
     )
 }
 
 fn installed_mods(
-    agent: &ureq::Agent,
     game: &Path,
     hashes: &HashMap<PathBuf, String>,
     control: &Control,
@@ -369,7 +367,7 @@ fn installed_mods(
     values.dedup();
     for batch in values.chunks(64) {
         control.checkpoint()?;
-        let Ok(versions) = known_mods(agent, batch) else {
+        let Ok(versions) = known_mods(control, batch) else {
             break;
         };
         identified.extend(versions);

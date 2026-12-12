@@ -19,7 +19,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use super::{API, Loader, Version, checked_id, files, loader_code, valid_mod_filename};
-use crate::minecraft::Control;
+use crate::minecraft::{Control, transfer};
 
 pub(in crate::minecraft) use stage::stage_mod_updates;
 pub use stage::{ModUpdateInput, ModUpdateRequest, StagedModUpdates, verify_replacement};
@@ -145,8 +145,8 @@ pub struct ModUpdateChecker {
 }
 
 struct VersionClient {
-    agent: ureq::Agent,
-    retry_at: Option<Instant>,
+    control: Control,
+    cooldown: Option<(Instant, Duration)>,
 }
 
 impl ModUpdateChecker {
@@ -203,7 +203,11 @@ impl ModUpdateChecker {
     pub fn check_batch(
         &mut self,
         items: &[(String, Option<ModFingerprint>)],
-    ) -> Vec<(String, Option<ModFingerprint>, Result<Option<ModVersionCheck>>)> {
+    ) -> Vec<(
+        String,
+        Option<ModFingerprint>,
+        Result<Option<ModVersionCheck>>,
+    )> {
         if items.is_empty() {
             return Vec::new();
         }
@@ -239,9 +243,10 @@ impl ModUpdateChecker {
                                 let Some((filename, cached)) = items.get(index) else {
                                     break;
                                 };
-                                let result = installed_file(&self.mods, filename).and_then(|path| {
-                                    fingerprint(&path, cached.as_ref(), &Control::default())
-                                });
+                                let result =
+                                    installed_file(&self.mods, filename).and_then(|path| {
+                                        fingerprint(&path, cached.as_ref(), &Control::default())
+                                    });
                                 match result {
                                     Ok(identity) => {
                                         let sha1 = identity.sha1.clone();
@@ -422,8 +427,8 @@ pub fn identify_mod_file(
 impl VersionClient {
     fn new() -> Self {
         Self {
-            agent: files::agent(),
-            retry_at: None,
+            control: Control::default(),
+            cooldown: None,
         }
     }
 
@@ -450,50 +455,58 @@ impl VersionClient {
         body: Option<&[u8]>,
     ) -> Result<Option<T>> {
         let url = format!("{API}/{endpoint}");
-        let mut can_retry = true;
+        transfer::run(self.lookup(
+            &url,
+            transfer::Policy::Source(&files::Repository::Official),
+            body,
+        ))
+    }
+
+    // Only Modrinth's read-only version queries can repeat a POST, and only
+    // once after a definite 429. Transport failures are not replayed.
+    async fn lookup<T: DeserializeOwned>(
+        &mut self,
+        url: &str,
+        policy: transfer::Policy<'_>,
+        body: Option<&[u8]>,
+    ) -> Result<Option<T>> {
+        let mut retried = false;
         loop {
-            if let Some(retry_at) = self.retry_at.take() {
-                thread::sleep(retry_at.saturating_duration_since(Instant::now()));
+            if let Some((start, delay)) = self.cooldown {
+                let remaining = delay.saturating_sub(start.elapsed());
+                ensure!(
+                    remaining <= Duration::from_secs(60),
+                    "Modrinth HTTP 429 (Retry-After: {}s)",
+                    remaining.as_secs()
+                );
+                self.control
+                    .until_interrupted(tokio::time::sleep(remaining))
+                    .await?;
+                self.cooldown = None;
             }
-            let response = match body {
-                Some(body) => self
-                    .agent
-                    .post(url.as_str())
-                    .header("content-type", "application/json")
-                    .config()
-                    .http_status_as_error(false)
-                    .build()
-                    .send(body),
-                None => self
-                    .agent
-                    .get(url.as_str())
-                    .config()
-                    .http_status_as_error(false)
-                    .build()
-                    .call(),
-            }
-            .context(tr!("请求 Modrinth"))?;
-            let code = response.status().as_u16();
-            let seconds = |name: &str| {
-                response
-                    .headers()
-                    .get(name)
-                    .and_then(|header| header.to_str().ok())
-                    .and_then(|value| value.parse::<u64>().ok())
-            };
+            let reply = transfer::query(url, policy, body, files::METADATA_LIMIT, &self.control)
+                .await
+                .context(tr!("请求 Modrinth"))?;
+            let code = reply.status.as_u16();
+            let seconds = |name: &str| reply.headers.get(name)?.to_str().ok()?.parse::<u64>().ok();
             if code == 429 || seconds("x-ratelimit-remaining") == Some(0) {
-                let delay = seconds("retry-after")
-                    .or_else(|| seconds("x-ratelimit-reset"))
-                    .unwrap_or(60)
-                    .clamp(1, 60);
-                self.retry_at = Some(Instant::now() + Duration::from_secs(delay));
+                let delay = reply
+                    .headers
+                    .get("retry-after")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| transfer::retry_after(value, SystemTime::now()))
+                    .unwrap_or_else(|| {
+                        Duration::from_secs(seconds("x-ratelimit-reset").unwrap_or(60))
+                    })
+                    .max(Duration::from_secs(1));
+                self.cooldown = Some((Instant::now(), delay));
             }
             match code {
-                429 if can_retry => can_retry = false,
+                429 if !retried => retried = true,
                 404 => return Ok(None),
                 _ => {
-                    let bytes = files::limited_bytes(response, files::METADATA_LIMIT)?;
-                    return serde_json::from_slice(&bytes).context(tr!("解析 Modrinth 返回的数据"));
+                    return serde_json::from_slice(&reply.success()?)
+                        .context(tr!("解析 Modrinth 返回的数据"));
                 }
             }
         }

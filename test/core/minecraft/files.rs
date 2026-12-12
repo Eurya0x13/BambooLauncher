@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 #[test]
 fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {

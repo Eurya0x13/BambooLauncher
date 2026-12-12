@@ -1,8 +1,10 @@
 //! Shared file-transfer runtime. Installation jobs retain their own publication and recovery state.
 mod admission;
 mod backoff;
+mod cache;
 #[cfg(test)]
 pub(crate) use backoff::tests::{OK, note, serve};
+pub(crate) use cache::ObjectCache;
 mod http;
 mod network;
 mod range_state;
@@ -14,8 +16,11 @@ pub(crate) use scheduler::dispatch;
 pub(crate) mod trace;
 
 pub(super) use admission::{Admission, Candidate, FileAdmission};
-pub(super) use backoff::retry;
-pub(super) use http::{Endpoint, JobHosts, Policy, Sample, SourcePolicy, metadata};
+pub(super) use backoff::{retry, retry_after};
+pub(super) use http::{
+    Endpoint, JobHosts, MetadataActivity, Policy, Sample, SourcePolicy, metadata, query,
+    tracked_metadata,
+};
 
 use anyhow::{Result, ensure};
 use reqwest::{StatusCode, header};

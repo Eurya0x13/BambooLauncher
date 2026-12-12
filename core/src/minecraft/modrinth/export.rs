@@ -16,7 +16,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{FileHashes, INDEX_LIMIT, INDEX_NAME, Index, IndexFile};
 use crate::minecraft::{
-    Loader, files, game_directory,
+    Control, Loader, files, game_directory,
     manifest::safe_name,
     migration::{LOCAL_CONTENT, SAVES},
     modrinth::{VersionFile, post},
@@ -136,10 +136,10 @@ impl ExportSource {
 
 impl ExportPlan {
     pub fn scan(source: ExportSource) -> Result<Self> {
-        let agent = files::agent();
+        let control = Control::default();
         Self::scan_with(source, |hashes| {
             post(
-                &agent,
+                &control,
                 "version_files",
                 &serde_json::json!({
                     "hashes": hashes, "algorithm": "sha1",

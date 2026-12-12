@@ -4,14 +4,15 @@ mod resource;
 use std::{env, sync::Arc};
 
 use anyhow::{Context as _, Result, ensure};
+use reqwest::header::HeaderValue;
 use serde::{Deserialize, de::DeserializeOwned};
-use ureq::http::HeaderValue;
 use url::{Host, Url};
 
 use super::{
-    Loader,
+    Control, Loader,
     files::{self, CurseForgeAccess},
     modrinth::{ContentKind, valid_filename, valid_zip_name},
+    transfer,
 };
 pub use pack::PackRequest;
 pub(super) use pack::stage_pack;
@@ -28,7 +29,29 @@ const MAX_INDEX: usize = 10_000;
 pub struct Client {
     base: Url,
     access: CurseForgeAccess,
-    agent: ureq::Agent,
+}
+
+// API authorization is scoped to this base. CDN transfers use the
+// independent CurseForgeAccess policy and never inherit this header.
+impl transfer::SourcePolicy for Client {
+    fn allows(&self, url: &Url, redirected: bool) -> bool {
+        !redirected
+            && url.origin() == self.base.origin()
+            && url.path().starts_with(self.base.path())
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+    }
+
+    fn local(&self) -> bool {
+        self.preview()
+    }
+
+    fn header(&self) -> Option<(reqwest::header::HeaderName, &HeaderValue)> {
+        self.access
+            .key()
+            .map(|key| (reqwest::header::HeaderName::from_static("x-api-key"), key))
+    }
 }
 
 // The queue restores transport configuration from the current environment.
@@ -76,7 +99,6 @@ impl Client {
             return Ok(Some(Self {
                 base: origin.join("v1/")?,
                 access: CurseForgeAccess::Preview(origin),
-                agent: files::preview_agent(),
             }));
         }
         let mut key = match env::var("CURSEFORGE_API_KEY") {
@@ -91,7 +113,6 @@ impl Client {
         Ok(Some(Self {
             base: Url::parse(BASE)?,
             access: CurseForgeAccess::Official(key),
-            agent: files::agent(),
         }))
     }
 
@@ -115,27 +136,23 @@ impl Client {
         Ok(self.base.join(route)?)
     }
 
-    fn decode<T: DeserializeOwned>(
-        &self,
-        response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    ) -> Result<T> {
-        let response = match response {
-            Err(ureq::Error::StatusCode(401 | 403)) => anyhow::bail!("CurseForge 未授权此请求"),
-            response => response.context("请求 CurseForge")?,
-        };
-        let bytes = files::limited_bytes(response, files::METADATA_LIMIT)?;
-        serde_json::from_slice(&bytes).context("读取 CurseForge 返回的数据")
+    fn request<T: DeserializeOwned>(&self, url: Url, payload: Option<&[u8]>) -> Result<T> {
+        let reply = transfer::run(transfer::query(
+            url.as_str(),
+            transfer::Policy::Source(self),
+            payload,
+            files::METADATA_LIMIT,
+            &Control::default(),
+        ))
+        .context("请求 CurseForge")?;
+        if matches!(reply.status.as_u16(), 401 | 403) {
+            anyhow::bail!("CurseForge 未授权此请求");
+        }
+        serde_json::from_slice(&reply.success()?).context("读取 CurseForge 返回的数据")
     }
 
     fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T> {
-        let mut request = self
-            .agent
-            .get(url.as_str())
-            .header("accept", "application/json");
-        if let Some(key) = self.access.key() {
-            request = request.header("x-api-key", key.clone());
-        }
-        self.decode(request.call())
+        self.request(url, None)
     }
 
     pub fn categories(&self, kind: ProjectType) -> Result<Vec<Category>> {
@@ -235,15 +252,7 @@ impl Client {
     fn post<T: DeserializeOwned>(&self, route: &str, body: &impl serde::Serialize) -> Result<T> {
         let url = self.url(route)?;
         let payload = serde_json::to_vec(body)?;
-        let mut request = self
-            .agent
-            .post(url.as_str())
-            .header("accept", "application/json")
-            .header("content-type", "application/json");
-        if let Some(key) = self.access.key() {
-            request = request.header("x-api-key", key.clone());
-        }
-        self.decode(request.send(payload.as_slice()))
+        self.request(url, Some(&payload))
     }
 
     fn required_files(&self, ids: &[u32]) -> Result<Vec<Release>> {
@@ -529,3 +538,7 @@ struct RequiredProject {
     allow_mod_distribution: Option<bool>,
     is_available: Option<bool>,
 }
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/curseforge/api.rs"]
+mod api_tests;

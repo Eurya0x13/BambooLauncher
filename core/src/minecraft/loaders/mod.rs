@@ -137,11 +137,12 @@ impl LoaderCatalog {
             .fetch(
                 &self.control,
                 |bytes| mirror_recommendation(bytes, &key),
-                async || {
+                async |activity| {
                     let mut value: Promotions = serde_json::from_slice(
                         &files::official_metadata(
                             &format!("{FORGE_META}/promotions_slim.json"),
                             &self.control,
+                            activity,
                         )
                         .await?,
                     )?;
@@ -225,11 +226,12 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
         return Catalog::Forge(game).fetch(
             control,
             |bytes| mirror_builds(bytes, game, None),
-            async || {
+            async |activity| {
                 let index: HashMap<String, Vec<String>> = serde_json::from_slice(
                     &files::official_metadata(
                         &format!("{FORGE_META}/maven-metadata.json"),
                         control,
+                        activity,
                     )
                     .await?,
                 )?;
@@ -257,10 +259,11 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
         return Catalog::NeoForge(game).fetch(
             control,
             |bytes| mirror_builds(bytes, game, Some((&prefix, legacy))),
-            async || {
+            async |activity| {
                 let bytes = files::official_metadata(
                     &format!("{NEO_MAVEN}net/neoforged/{artifact}/maven-metadata.xml"),
                     control,
+                    activity,
                 )
                 .await?;
                 let index = roxmltree::Document::parse(std::str::from_utf8(&bytes)?)?;

@@ -113,6 +113,9 @@ fn cooldown_wait_yields_to_pause_and_cancel() {
 pub(crate) struct Request {
     pub(crate) at: Instant,
     range: Option<String>,
+    pub(crate) post: bool,
+    pub(crate) has_api_key: bool,
+    pub(crate) body: Vec<u8>,
 }
 
 pub(crate) fn serve(
@@ -140,17 +143,34 @@ pub(crate) fn serve(
                 .unwrap();
             let at = Instant::now();
             let mut range = None;
+            let mut post = false;
+            let mut has_api_key = false;
+            let mut length = 0;
             let mut reader = BufReader::new(&mut socket);
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                     break;
                 }
-                if let Some(value) = line.trim().to_ascii_lowercase().strip_prefix("range: ") {
+                let lower = line.trim().to_ascii_lowercase();
+                post |= line.starts_with("POST ");
+                has_api_key |= lower.starts_with("x-api-key:");
+                if let Some(value) = lower.strip_prefix("content-length: ") {
+                    length = value.parse().unwrap();
+                }
+                if let Some(value) = lower.strip_prefix("range: ") {
                     range = Some(value.to_owned());
                 }
             }
-            arrivals.push(Request { at, range });
+            let mut body = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut body).unwrap();
+            arrivals.push(Request {
+                at,
+                range,
+                post,
+                has_api_key,
+                body,
+            });
             socket.write_all(response.as_ref().as_bytes()).unwrap();
         }
         arrivals

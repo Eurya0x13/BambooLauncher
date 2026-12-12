@@ -11,6 +11,7 @@ use url::{Host, Url};
 use super::{Control, files, settings::GameDownloadSource};
 
 const BMCLAPI: &str = "https://bmclapi2.bangbang93.com";
+const METADATA_STALL: Duration = Duration::from_millis(350);
 const LARGE_FILE_BYTES: u64 = 1024 * 1024;
 const RESAMPLE_EVERY: usize = 16;
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
@@ -76,6 +77,9 @@ impl SourceTiming {
 struct RouteTimings {
     sources: [SourceTiming; 2],
     requests: usize,
+    // The unfinished primary has no duration sample. Without this hint an
+    // unmeasured source would be selected again on every catalog lookup.
+    outpaced: Option<Source>,
 }
 
 impl RouteTimings {
@@ -90,6 +94,17 @@ impl RouteTimings {
                 Source::Bmclapi
             } else {
                 Source::Official
+            };
+        }
+        if let Some(slow) = self.outpaced
+            && self.sources[slow.other() as usize]
+                .recent_average(now)
+                .is_some()
+        {
+            return if self.requests % RESAMPLE_EVERY == 0 {
+                slow
+            } else {
+                slow.other()
             };
         }
         match (official.recent_average(now), mirror.recent_average(now)) {
@@ -114,6 +129,9 @@ impl RouteTimings {
     fn record(&mut self, source: Source, now: Instant, seconds_per_unit: Option<f64>) {
         let timing = &mut self.sources[source as usize];
         if let Some(sample) = seconds_per_unit {
+            if self.outpaced == Some(source) {
+                self.outpaced = None;
+            }
             timing.retry_at = None;
             let average = timing
                 .recent_average(now)
@@ -160,7 +178,7 @@ impl Catalog<'_> {
         self,
         control: &Control,
         decode: impl Fn(&[u8]) -> Result<T>,
-        official: impl AsyncFn() -> Result<T>,
+        official: impl AsyncFn(Option<&transfer::MetadataActivity>) -> Result<T>,
     ) -> Result<T> {
         transfer::run(request(
             control,
@@ -177,7 +195,7 @@ pub(super) async fn download<T>(
     control: &Control,
     limit: u64,
     consume: impl Fn(Vec<u8>) -> Result<T>,
-    official: impl AsyncFn() -> Result<T>,
+    official: impl AsyncFn(Option<&transfer::MetadataActivity>) -> Result<T>,
 ) -> Result<T> {
     request(control, mirror_url(raw_url), limit, consume, official).await
 }
@@ -187,27 +205,28 @@ async fn request<T>(
     target: Option<(Url, Route)>,
     limit: u64,
     consume: impl Fn(Vec<u8>) -> Result<T>,
-    official: impl AsyncFn() -> Result<T>,
+    official: impl AsyncFn(Option<&transfer::MetadataActivity>) -> Result<T>,
 ) -> Result<T> {
     control.ready().await?;
     let (Some(mirror), Some((url, route))) = (&control.mirror, target) else {
-        return official().await;
+        return official(None).await;
     };
     let choice = Choice::preferred(mirror, (route, false));
-    let fetch = async |source| {
+    let fetch = async |source: Source, activity: Option<&transfer::MetadataActivity>| {
         control.ready().await?;
         let start = Instant::now();
         let outcome = match source {
-            Source::Bmclapi => transfer::metadata(
+            Source::Bmclapi => transfer::tracked_metadata(
                 url.as_str(),
                 transfer::Policy::Source(&files::Repository::Mirror),
                 limit,
                 true,
                 control,
+                activity,
             )
             .await
             .and_then(&consume),
-            Source::Official => official().await,
+            Source::Official => official(activity).await,
         };
         if choice.auto && control.check_cancelled().is_ok() {
             TIMINGS
@@ -223,10 +242,7 @@ async fn request<T>(
         }
         outcome
     };
-    fallback(fetch(choice.source).await, choice.source, || {
-        fetch(choice.source.other())
-    })
-    .await
+    choice.resolve(fetch).await
 }
 
 #[derive(Clone, Copy)]
@@ -251,6 +267,57 @@ impl Choice {
             source,
             key,
             auto: mirror.auto,
+        }
+    }
+
+    fn hedge(self) -> bool {
+        self.auto
+            && matches!(
+                self.key.0,
+                Route::VersionCatalog
+                    | Route::ForgeCatalog
+                    | Route::NeoForgeCatalog
+                    | Route::FabricMetadata
+            )
+    }
+
+    // The futures include decoding. Dropping the unfinished branch releases
+    // its HTTP permits, including when it is still queued for a connection.
+    async fn resolve<T>(
+        self,
+        fetch: impl AsyncFn(Source, Option<&transfer::MetadataActivity>) -> Result<T>,
+    ) -> Result<T> {
+        let first = self.source;
+        let next = first.other();
+        if !self.hedge() {
+            return fallback(fetch(first, None).await, first, async || {
+                fetch(next, None).await
+            })
+            .await;
+        }
+
+        let activity = transfer::MetadataActivity::default();
+        let primary = fetch(first, Some(&activity));
+        tokio::pin!(primary);
+        tokio::select! {
+            biased;
+            result = &mut primary => return fallback(result, first, async || fetch(next, None).await).await,
+            _ = activity.stalled(METADATA_STALL) => (),
+        }
+
+        let backup = fetch(next, None);
+        tokio::pin!(backup);
+        tokio::select! {
+            biased;
+            result = &mut primary => fallback(result, first, async || backup.await).await,
+            result = &mut backup => match result {
+                Ok(value) => {
+                    TIMINGS.lock().unwrap().entry(self.key).or_default().outpaced = Some(first);
+                    Ok(value)
+                }
+                // Preserve source order in the error chain (notably HTTP 404).
+                Err(error) => fallback(primary.await, first, async || Err(error)).await,
+            },
         }
     }
 
@@ -395,3 +462,7 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
 #[cfg(test)]
 #[path = "../../../test/core/minecraft/mirror.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/metadata_hedge.rs"]
+mod hedge_tests;

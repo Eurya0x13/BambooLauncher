@@ -103,7 +103,7 @@ impl Registry {
 
 static COOLDOWNS: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
 
-fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+pub(crate) fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
         // An overflowing decimal still means "later", never "retry now".
