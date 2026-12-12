@@ -250,18 +250,6 @@ fn menu_control<T: Clone + PartialEq + 'static>(
     )
 }
 
-pub(crate) fn fixed_field(value: &'static str, cx: &App) -> impl IntoElement {
-    single_line(
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .px(Size::Medium.input_px())
-            .child(value),
-        cx,
-    )
-}
-
 fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
     let colors = palette(cx);
     control

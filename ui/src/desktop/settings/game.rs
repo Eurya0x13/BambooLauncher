@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 
 use gpui_kit::base::slider::{SliderEvent, SliderState};
@@ -10,8 +11,8 @@ use gpui_kit::{
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputEvent, SelectEvent,
-        SelectFieldState, TextareaState, disclosure_body, fixed_field, inline_icon, menu_field,
-        new_select, palette, square_slider, technical_field, toggle, tokens::*,
+        SelectFieldState, TextareaState, disclosure_body, inline_icon, menu_field, new_select,
+        palette, square_slider, technical_field, toggle, tokens::*,
     },
     i18n::{LanguageChanged, LanguagePreference, Locale},
     minecraft::{
@@ -46,6 +47,9 @@ struct Platform {
     zink: bool,
     #[cfg(target_os = "linux")]
     vulkan_candidates: Vec<PathBuf>,
+    #[cfg(target_os = "android")]
+    mesa_driver: Option<&'static str>,
+    #[cfg(not(target_os = "android"))]
     vulkan_drivers: Vec<(PathBuf, String)>,
     vulkan_scanning: bool,
 }
@@ -56,7 +60,7 @@ pub(in crate::desktop) struct GameSettings {
     platform: Option<Platform>,
     memory: Option<MemoryInfo>,
     java: Vec<JavaEntry>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     vulkan_scan_started: bool,
 }
 
@@ -67,7 +71,7 @@ impl GameSettings {
             form: None,
             platform: None,
             memory: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             vulkan_scan_started: false,
             #[cfg(not(target_os = "android"))]
             java: Vec::new(),
@@ -100,7 +104,10 @@ impl GameSettings {
                 }
             }
             #[cfg(target_os = "android")]
-            Platform::default()
+            Platform {
+                vulkan_scanning: true,
+                ..Platform::default()
+            }
         });
         self.memory = MemoryInfo::read();
     }
@@ -419,8 +426,16 @@ impl AdvancedForm {
         .detach();
 
         let platform = settings.platform.as_ref();
-        let mut api = options(local, [(GraphicsApi::OpenGl, "OpenGL 优先")]);
-        if cfg!(target_os = "linux") || values.api == Some(GraphicsApi::Vulkan) {
+        let mut api = options(local, []);
+        if cfg!(any(target_os = "android", target_os = "linux"))
+            || values.api == Some(GraphicsApi::Auto)
+        {
+            api.push(Choice::localized(Some(GraphicsApi::Auto), "自动"));
+        }
+        api.push(Choice::localized(Some(GraphicsApi::OpenGl), "OpenGL 优先"));
+        if cfg!(any(target_os = "linux", target_os = "android"))
+            || values.api == Some(GraphicsApi::Vulkan)
+        {
             api.push(Choice::localized(
                 Some(GraphicsApi::Vulkan),
                 "原生 Vulkan 优先",
@@ -435,6 +450,7 @@ impl AdvancedForm {
         let mut gl = options(local, [(OpenGlRenderer::System, "系统默认")]);
         if cfg!(target_os = "android") {
             gl.push(Choice::new(Some(OpenGlRenderer::MobileGl), "MobileGL"));
+            gl.push(Choice::new(Some(OpenGlRenderer::Zink), "Zink"));
         } else {
             if platform.is_some_and(|host| host.software_gl)
                 || values.opengl == Some(OpenGlRenderer::LlvmPipe)
@@ -446,7 +462,7 @@ impl AdvancedForm {
                 gl.push(Choice::new(Some(OpenGlRenderer::Zink), "Mesa Zink"));
             }
         }
-        let vk = vulkan_choices(local, settings);
+        let vk = vulkan_choices(local, settings, values.vulkan.as_ref());
 
         let args = cx.new(|cx| {
             cx.observe_global_in::<LanguageChanged>(
@@ -531,14 +547,18 @@ impl AdvancedForm {
         });
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn sync_vulkan(&self, settings: &GameSettings, window: &mut Window, cx: &mut App) {
         self.vulkan.update(cx, |field, cx| {
             let value = field
                 .selected_value()
                 .cloned()
                 .unwrap_or_else(|| self.saved_vulkan.clone());
-            field.set_items(vulkan_choices(self.local, settings), window, cx);
+            field.set_items(
+                vulkan_choices(self.local, settings, value.as_ref()),
+                window,
+                cx,
+            );
             field.set_selected_value(&value, window, cx);
         });
     }
@@ -706,9 +726,7 @@ impl AdvancedForm {
             settings.java_label(&game.java, self.required)
         };
         let args_custom = !self.local || values.jvm_args.is_some();
-        let graphics = if cfg!(target_os = "android") {
-            tr!("OpenGL 优先")
-        } else if self.local
+        let graphics = if self.local
             && values.api.is_none()
             && values.opengl.is_none()
             && values.vulkan.is_none()
@@ -852,11 +870,7 @@ impl AdvancedForm {
             .child(self.fold(
                 "graphics-fold",
                 tr!("图形设置"),
-                if cfg!(target_os = "android") {
-                    tr!("查看当前的渲染器、驱动和图形 API。")
-                } else {
-                    tr!("选择渲染器和启动时优先使用的图形 API。")
-                },
+                tr!("选择渲染器和启动时优先使用的图形 API。"),
                 graphics,
                 ui.graphics_open,
                 |state| &mut state.graphics_open,
@@ -918,7 +932,7 @@ impl AdvancedForm {
             .child(setting_row(
                 tr!("OpenGL 渲染器"),
                 if android {
-                    tr!("默认使用 MobileGL，通过系统 OpenGL ES 渲染。")
+                    tr!("默认使用 MobileGL。Zink 沿用下方的 Vulkan 驱动设置。")
                 } else {
                     tr!("选择系统驱动、软件渲染或 Mesa Zink。")
                 },
@@ -927,39 +941,39 @@ impl AdvancedForm {
             ))
             .child(setting_row(
                 tr!("Vulkan 驱动"),
-                if android {
-                    tr!("默认使用 Android 提供的 Vulkan 驱动。")
-                } else if settings
+                if settings
                     .platform
                     .as_ref()
                     .is_some_and(|host| host.vulkan_scanning)
                 {
                     tr!("正在检查 Vulkan 驱动…")
+                } else if android {
+                    tr!("自动选择优先使用系统驱动。能力不足时尝试兼容的 Mesa 驱动。")
                 } else {
                     tr!("选择已通过探测的 Vulkan 驱动。")
                 },
-                fixed_menu(menu_field(
-                    "vulkan-renderer",
-                    tr!("Vulkan 驱动"),
-                    &self.vulkan,
-                    tr!("请选择"),
-                    (!android).then_some(SETTINGS_MENU_WIDTH * 2.),
-                    cx,
-                )),
+                if android {
+                    menu("vulkan-renderer", tr!("Vulkan 驱动"), &self.vulkan, cx)
+                } else {
+                    fixed_menu(menu_field(
+                        "vulkan-renderer",
+                        tr!("Vulkan 驱动"),
+                        &self.vulkan,
+                        tr!("请选择"),
+                        Some(SETTINGS_MENU_WIDTH * 2.),
+                        cx,
+                    ))
+                },
                 cx,
             ))
             .child(setting_row(
                 tr!("图形 API 优先级"),
                 if android {
-                    tr!("原生 Vulkan 目前仅用于兼容性检测。")
+                    tr!("自动跟随游戏默认设置。原版 26.4 起优先 Vulkan，不可用时使用所选 OpenGL 渲染器。")
                 } else {
                     tr!("支持的版本可选择原生 Vulkan。Mesa Zink 在 OpenGL 渲染器中设置。")
                 },
-                if android {
-                    fixed_menu(fixed_field(tr!("OpenGL 优先"), cx))
-                } else {
-                    menu("graphics-api", tr!("图形 API 优先级"), &self.api, cx)
-                },
+                menu("graphics-api", tr!("图形 API 优先级"), &self.api, cx),
                 cx,
             ))
     }
@@ -1082,16 +1096,23 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             if self.game_settings.vulkan_scan_started {
                 return;
             }
-            let Some(platform) = &self.game_settings.platform else {
+            let Some(_platform) = &self.game_settings.platform else {
                 return;
             };
             self.game_settings.vulkan_scan_started = true;
-            let paths = platform.vulkan_candidates.clone();
+            #[cfg(target_os = "android")]
+            let scan = {
+                cx.background_executor()
+                    .spawn(async { minecraft::launch::android_vulkan::mesa_driver_label() })
+            };
+            #[cfg(target_os = "linux")]
+            let paths = _platform.vulkan_candidates.clone();
+            #[cfg(target_os = "linux")]
             let scan = cx
                 .background_executor()
                 .spawn(async move { minecraft::launch::vulkan::menu_drivers(&paths) });
@@ -1099,7 +1120,14 @@ impl AppShell {
                 let drivers = scan.await;
                 let _ = view.update_in(cx, |view, window, cx| {
                     if let Some(host) = &mut view.game_settings.platform {
-                        host.vulkan_drivers = drivers;
+                        #[cfg(target_os = "linux")]
+                        {
+                            host.vulkan_drivers = drivers;
+                        }
+                        #[cfg(target_os = "android")]
+                        {
+                            host.mesa_driver = drivers;
+                        }
                         host.vulkan_scanning = false;
                     }
                     let settings = &view.game_settings;
@@ -1118,7 +1146,7 @@ impl AppShell {
             })
             .detach();
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let _ = (window, cx);
     }
 
@@ -1402,19 +1430,38 @@ fn gib(mib: u32) -> String {
     format!("{} GiB", value.trim_end_matches('0').trim_end_matches('.'))
 }
 
-fn vulkan_choices(local: bool, settings: &GameSettings) -> Vec<Choice<Option<VulkanDriver>>> {
-    let mut choices = options(local, [(VulkanDriver::System, "系统默认")]);
-    if cfg!(target_os = "android") {
-        choices.push(Choice::localized(
-            Some(VulkanDriver::AndroidSystem),
-            "系统 Vulkan",
-        ));
-    } else if let Some(host) = &settings.platform {
-        choices.extend(host.vulkan_drivers.iter().map(|(path, label)| {
-            Choice::new(Some(VulkanDriver::Manifest(path.clone())), label.clone())
-        }));
+fn vulkan_choices(
+    local: bool,
+    settings: &GameSettings,
+    _selected: Option<&VulkanDriver>,
+) -> Vec<Choice<Option<VulkanDriver>>> {
+    #[cfg(target_os = "android")]
+    {
+        let mut choices = options(
+            local,
+            [
+                (VulkanDriver::System, "自动选择"),
+                (VulkanDriver::AndroidSystem, "系统 Vulkan"),
+            ],
+        );
+        if let Some(name) = settings.platform.as_ref().and_then(|host| host.mesa_driver) {
+            choices.push(Choice::new(Some(VulkanDriver::AndroidMesa), name));
+        } else if _selected == Some(&VulkanDriver::AndroidMesa) {
+            // Keep the saved preference while the GPU scan is still pending.
+            choices.push(Choice::new(Some(VulkanDriver::AndroidMesa), "Mesa"));
+        }
+        choices
     }
-    choices
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut choices = options(local, [(VulkanDriver::System, "系统默认")]);
+        if let Some(host) = &settings.platform {
+            choices.extend(host.vulkan_drivers.iter().map(|(path, label)| {
+                Choice::new(Some(VulkanDriver::Manifest(path.clone())), label.clone())
+            }));
+        }
+        choices
+    }
 }
 
 fn menu<T: Clone + PartialEq + 'static>(
