@@ -1580,6 +1580,16 @@
 
 "显示启动器" = "Show launcher"
 
+"首选显卡当前不可用，本次沿用系统选择。" = "Preferred GPU unavailable. Using the system selection for this launch."
+"当前使用软件渲染，已跳过显卡偏好。" = "Software rendering is active. GPU preference was skipped."
+"X11 显卡提供程序仅适用于直接 OpenGL 渲染，本次跳过该偏好。" = "X11 providers only apply to native OpenGL. GPU preference was skipped."
+"已向驱动提交显卡偏好，实际设备以游戏日志为准。" = "GPU preference sent to the driver. The game log identifies the device actually used."
+"游戏日志未报告实际使用的显卡。" = "The game did not report which GPU it used."
+"首选显卡" = "Preferred GPU"
+"选择游戏优先使用的显卡。实际设备以游戏日志为准。" = "Request a GPU for the game. The game log identifies the actual device."
+"正在检测显卡…" = "Detecting GPUs…"
+"已保存的显卡不可用" = "Saved GPU unavailable"
+
 [formats]
 "可用内存 {} MiB - 建议上限 {} MiB" = "Available memory {} MiB - Suggested heap {} MiB"
 "建议比例 {}% - 视距 {} 区块" = "Suggested resolution {}% - View distance {} chunks"
@@ -1847,3 +1857,4 @@
 "将启动器更新到 {}，保留实例和设置。" = "Update the launcher to {} and keep your instances and settings."
 "程序退出异常 - {}" = "Program exited with an error - {}"
 "退出后命令失败 - {error:#}" = "Post-exit command failed - {error:#}"
+"请求显卡 - {}" = "Requested GPU - {}"

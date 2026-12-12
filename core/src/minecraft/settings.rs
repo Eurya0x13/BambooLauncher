@@ -184,6 +184,10 @@ pub struct GameOptions {
     pub api: GraphicsApi,
     pub opengl: OpenGlRenderer,
     pub vulkan: VulkanDriver,
+    /// Empty means system default. A key is resolved against local hardware before use.
+    #[cfg(target_os = "linux")]
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub gpu: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_percent: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +212,9 @@ pub struct InstanceOptions {
     pub opengl: Option<OpenGlRenderer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vulkan: Option<VulkanDriver>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_percent: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,6 +233,8 @@ impl InstanceOptions {
             api: self.api.unwrap_or(global.api),
             opengl: self.opengl.unwrap_or(global.opengl),
             vulkan: self.vulkan.clone().unwrap_or_else(|| global.vulkan.clone()),
+            #[cfg(target_os = "linux")]
+            gpu: self.gpu.clone().unwrap_or_else(|| global.gpu.clone()),
             render_percent: self
                 .render_percent
                 .or(global.render_percent)

@@ -16,6 +16,7 @@ use super::{
 };
 use crate::minecraft::settings::{GameOptions, GraphicsApi, OpenGlRenderer, VulkanDriver};
 
+pub mod gpu;
 mod runtime;
 pub(super) use runtime::observe_runtime;
 
@@ -303,6 +304,13 @@ fn configure_from_catalog(
         ));
         if native {
             set_backend(args, "vulkan");
+            gpu::configure(
+                command,
+                &game.gpu,
+                gpu::Backend::Vulkan,
+                &mut diagnostics,
+                warnings,
+            );
             return (tr!("原生 Vulkan 优先"), diagnostics);
         }
     }
@@ -324,7 +332,14 @@ fn configure_from_catalog(
     } else {
         opengl
     };
-    (host.apply_opengl(command, renderer, warnings), diagnostics)
+    let backend = match renderer {
+        OpenGlRenderer::LlvmPipe if host.software_gl => gpu::Backend::Software,
+        OpenGlRenderer::Zink if host.zink => gpu::Backend::Zink,
+        _ => gpu::Backend::OpenGl,
+    };
+    let label = host.apply_opengl(command, renderer, warnings);
+    gpu::configure(command, &game.gpu, backend, &mut diagnostics, warnings);
+    (label, diagnostics)
 }
 
 #[cfg(test)]

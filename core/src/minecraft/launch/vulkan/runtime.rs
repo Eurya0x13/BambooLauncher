@@ -34,6 +34,14 @@ impl RuntimeGraphics {
             self.driver = Some(driver.to_owned());
         } else if let Some(device) = message.strip_prefix("Using graphics device: ") {
             self.device = Some(device.to_owned());
+        } else if let Some(device) = message
+            .strip_prefix("OpenGL Renderer: ")
+            .or_else(|| message.strip_prefix("OpenGL renderer string: "))
+            .or_else(|| message.strip_prefix("OpenGL GPU: "))
+            .filter(|name| !name.trim().is_empty())
+        {
+            self.backend = Some("OpenGL".into());
+            self.device = Some(device.to_owned());
         } else if let Some(backend) = message.strip_prefix("Failed to create backend ")
             && !self.failures.iter().any(|name| name == backend)
             && self.failures.len() < 4
@@ -54,6 +62,8 @@ impl RuntimeGraphics {
         }
         if let Some(device) = self.device {
             result.push(tr_format!("显卡 - {}", device));
+        } else {
+            result.push(tr!("游戏日志未报告实际使用的显卡。").into());
         }
         result.extend(
             self.failures
@@ -107,6 +117,16 @@ pub(in crate::minecraft::launch) fn observe_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_requires_game_evidence_instead_of_requested_gpu() {
+        let mut graphics = RuntimeGraphics::default();
+        graphics.read_line("Requested GPU - Example");
+        assert_eq!(graphics.device, None);
+        graphics.read_line("[Render thread/INFO]: OpenGL Renderer: Mesa Intel UHD");
+        assert_eq!(graphics.device.as_deref(), Some("Mesa Intel UHD"));
+        assert_eq!(graphics.backend.as_deref(), Some("OpenGL"));
+    }
 
     #[test]
     fn reads_minecraft_backend_device_and_failed_attempt_from_console() {

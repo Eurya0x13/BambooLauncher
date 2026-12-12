@@ -1017,7 +1017,8 @@ fn spawn_and_wait(
         let mut startup_output = File::open(log_path(&request.instance))?;
         startup_output.seek(SeekFrom::End(0))?;
         #[cfg(target_os = "linux")]
-        let observe_graphics = graphics::accepts_graphics_backend(&request.version);
+        let observe_graphics =
+            graphics::accepts_graphics_backend(&request.version) || !request.game.gpu.is_empty();
         #[cfg(target_os = "linux")]
         let graphics_output = observe_graphics
             .then(|| {

@@ -47,6 +47,8 @@ struct Platform {
     zink: bool,
     #[cfg(target_os = "linux")]
     vulkan_candidates: Vec<PathBuf>,
+    #[cfg(target_os = "linux")]
+    adapters: Vec<minecraft::launch::vulkan::gpu::Adapter>,
     #[cfg(target_os = "android")]
     mesa_driver: Option<&'static str>,
     #[cfg(not(target_os = "android"))]
@@ -99,6 +101,8 @@ impl GameSettings {
                     zink: platform.zink,
                     #[cfg(target_os = "linux")]
                     vulkan_candidates: platform.vulkan_drivers,
+                    #[cfg(target_os = "linux")]
+                    adapters: Vec::new(),
                     vulkan_drivers: Vec::new(),
                     vulkan_scanning: cfg!(target_os = "linux"),
                 }
@@ -317,6 +321,8 @@ impl GlobalForm {
                     touch_profile: game.touch_profile.clone(),
                     opengl: Some(game.opengl),
                     vulkan: Some(game.vulkan.clone()),
+                    #[cfg(target_os = "linux")]
+                    gpu: Some(game.gpu.clone()),
                     jvm_args: Some(game.jvm_args.clone()),
                 },
                 None,
@@ -379,6 +385,8 @@ pub(in crate::desktop) struct AdvancedForm {
     opengl: Entity<SelectFieldState<Option<OpenGlRenderer>>>,
     vulkan: Entity<SelectFieldState<Option<VulkanDriver>>>,
     saved_vulkan: Option<VulkanDriver>,
+    #[cfg(target_os = "linux")]
+    gpu: Entity<SelectFieldState<Option<String>>>,
     custom_args: Entity<SelectFieldState<Option<bool>>>,
     args: Entity<TextareaState>,
 }
@@ -547,6 +555,14 @@ impl AdvancedForm {
             render_percent: select(scales, values.render_percent, window, cx, |_, _, _| {}),
             touch_profile: select(layouts, values.touch_profile, window, cx, |_, _, _| {}),
             opengl: select(gl, values.opengl, window, cx, |_, _, _| {}),
+            #[cfg(target_os = "linux")]
+            gpu: select(
+                gpu_choices(local, settings, values.gpu.as_ref()),
+                values.gpu,
+                window,
+                cx,
+                |_, _, _| {},
+            ),
             saved_vulkan: values.vulkan.clone(),
             vulkan: select(vk, values.vulkan, window, cx, |_, _, _| {}),
             custom_args: select(
@@ -578,6 +594,16 @@ impl AdvancedForm {
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     fn sync_vulkan(&self, settings: &GameSettings, window: &mut Window, cx: &mut App) {
+        #[cfg(target_os = "linux")]
+        self.gpu.update(cx, |field, cx| {
+            let value = field.selected_value().cloned().flatten();
+            field.set_items(
+                gpu_choices(self.local, settings, value.as_ref()),
+                window,
+                cx,
+            );
+            field.set_selected_value(&value, window, cx);
+        });
         self.vulkan.update(cx, |field, cx| {
             let value = field
                 .selected_value()
@@ -628,6 +654,8 @@ impl AdvancedForm {
                 .cloned()
                 .flatten(),
             opengl: self.opengl.read(cx).selected_value().copied().flatten(),
+            #[cfg(target_os = "linux")]
+            gpu: self.gpu.read(cx).selected_value().cloned().flatten(),
             vulkan: self
                 .vulkan
                 .read(cx)
@@ -665,6 +693,9 @@ impl AdvancedForm {
         self.opengl
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.vulkan
+            .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
+        #[cfg(target_os = "linux")]
+        self.gpu
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.custom_args
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
@@ -771,7 +802,12 @@ impl AdvancedForm {
             settings.java_label(&game.java, self.required)
         };
         let args_custom = !self.local || values.jvm_args.is_some();
+        #[cfg(target_os = "linux")]
+        let gpu_inherited = values.gpu.is_none();
+        #[cfg(not(target_os = "linux"))]
+        let gpu_inherited = true;
         let graphics = if self.local
+            && gpu_inherited
             && values.api.is_none()
             && values.render_percent.is_none()
             && values.touch_profile.is_none()
@@ -975,7 +1011,23 @@ impl AdvancedForm {
 
     fn graphics_rows(&self, settings: &GameSettings, cx: &App) -> Div {
         let android = cfg!(target_os = "android");
-        div()
+        let rows = div();
+        #[cfg(target_os = "linux")]
+        let rows = rows.child(setting_row(
+            tr!("首选显卡"),
+            if settings
+                .platform
+                .as_ref()
+                .is_some_and(|p| p.vulkan_scanning)
+            {
+                tr!("正在检测显卡…")
+            } else {
+                tr!("选择游戏优先使用的显卡。实际设备以游戏日志为准。")
+            },
+            menu("preferred-gpu", tr!("首选显卡"), &self.gpu, cx),
+            cx,
+        ));
+        rows
             .children((android && self.local).then(|| setting_row(
                 tr!("游戏分辨率"), tr!("按屏幕宽高缩放游戏画面，不影响启动器和触控布局。"),
                 menu("render-percent", tr!("游戏分辨率"), &self.render_percent, cx), cx,
@@ -1168,16 +1220,19 @@ impl AppShell {
             #[cfg(target_os = "linux")]
             let paths = _platform.vulkan_candidates.clone();
             #[cfg(target_os = "linux")]
-            let scan = cx
-                .background_executor()
-                .spawn(async move { minecraft::launch::vulkan::menu_drivers(&paths) });
+            let scan = cx.background_executor().spawn(async move {
+                (
+                    minecraft::launch::vulkan::menu_drivers(&paths),
+                    minecraft::launch::vulkan::gpu::adapters(),
+                )
+            });
             cx.spawn_in(window, async move |view, cx| {
                 let drivers = scan.await;
                 let _ = view.update_in(cx, |view, window, cx| {
                     if let Some(host) = &mut view.game_settings.platform {
                         #[cfg(target_os = "linux")]
                         {
-                            host.vulkan_drivers = drivers;
+                            (host.vulkan_drivers, host.adapters) = drivers;
                         }
                         #[cfg(target_os = "android")]
                         {
@@ -1514,6 +1569,34 @@ impl AppShell {
 fn gib(mib: u32) -> String {
     let value = format!("{:.2}", f64::from(mib) / 1024.);
     format!("{} GiB", value.trim_end_matches('0').trim_end_matches('.'))
+}
+
+#[cfg(target_os = "linux")]
+fn gpu_choices(
+    local: bool,
+    settings: &GameSettings,
+    selected: Option<&String>,
+) -> Vec<Choice<Option<String>>> {
+    let mut choices = options(local, [(String::new(), "系统默认")]);
+    let host = settings.platform.as_ref();
+    if let Some(host) = host {
+        choices.extend(
+            host.adapters
+                .iter()
+                .map(|gpu| Choice::new(Some(gpu.key.clone()), gpu.label.clone())),
+        );
+    }
+    if let Some(saved) = selected.filter(|k| !k.is_empty())
+        && !host.is_some_and(|p| p.adapters.iter().any(|gpu| &gpu.key == saved))
+    {
+        let label = if host.is_some_and(|p| p.vulkan_scanning) {
+            tr!("正在检测显卡…")
+        } else {
+            tr!("已保存的显卡不可用")
+        };
+        choices.push(Choice::new(Some(saved.clone()), label));
+    }
+    choices
 }
 
 fn vulkan_choices(
