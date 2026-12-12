@@ -116,12 +116,22 @@ final class VulkanSurfacePatch {
         MethodNode constructor = node.methods.stream().filter(m -> m.name.equals("<init>"))
                 .findFirst().orElseThrow();
         MethodInsnNode create = call(constructor, DEVICE, "createSurface");
-        if (!create.desc.equals("(JLjava/util/function/BooleanSupplier;)" + SURFACE)
-                || !(create.getPrevious() instanceof InvokeDynamicInsnNode supplier)
-                || !supplier.desc.equals("(" + WINDOW + ")Ljava/util/function/BooleanSupplier;"))
+        String supplierType = "Ljava/util/function/BooleanSupplier;";
+        boolean withDxgi = create.desc.equals("(J" + supplierType + "Z)" + SURFACE);
+        if (!withDxgi && !create.desc.equals("(J" + supplierType + ")" + SURFACE))
             throw new IllegalArgumentException("Unexpected Vulkan window surface factory");
+
+        // 26.3 passes a live window callback. 26.4 adds a computed DXGI flag.
+        // Preserve the actual arguments for surface recreation, including the
+        // callback itself, without reproducing the client's platform policy.
+        InsnList capture = new InsnList();
+        FieldNode dxgi = withDxgi ? saveArgument(node, capture, "bamboo$dxgi", "Z") : null;
+        FieldNode supplier = saveArgument(node, capture, "bamboo$windowCallback", supplierType);
+        get(capture, supplier);
+        if (dxgi != null) get(capture, dxgi);
+        constructor.instructions.insertBefore(create, capture);
         surface.access &= ~ACC_FINAL;
-        node.methods.add(prepareMethod(surface, window, reconfigure, create, supplier));
+        node.methods.add(prepareMethod(surface, window, reconfigure, create, supplier, dxgi));
 
         LabelNode ready = new LabelNode();
         InsnList enter = new InsnList();
@@ -139,8 +149,17 @@ final class VulkanSurfacePatch {
         node.methods.add(closeMethod());
     }
 
+    private static FieldNode saveArgument(ClassNode node, InsnList code, String name, String desc) {
+        FieldNode field = new FieldNode(ACC_PRIVATE | ACC_FINAL | ACC_SYNTHETIC, name, desc, null, null);
+        node.fields.add(field);
+        code.add(new VarInsnNode(ALOAD, 0));
+        code.add(new InsnNode(SWAP));
+        code.add(new FieldInsnNode(PUTFIELD, CLIENT, name, desc));
+        return field;
+    }
+
     private static MethodNode prepareMethod(FieldNode surface, FieldNode window, FieldNode reconfigure,
-            MethodInsnNode create, InvokeDynamicInsnNode supplier) {
+            MethodInsnNode create, FieldNode supplier, FieldNode dxgi) {
         MethodNode method = new MethodNode(ACC_PRIVATE | ACC_SYNTHETIC, PREPARE, "()Z", null, null);
         InsnList code = method.instructions;
         LabelNode ready = new LabelNode();
@@ -165,8 +184,8 @@ final class VulkanSurfacePatch {
                 "getDevice", "()L" + DEVICE + ";"));
         get(code, window);
         code.add(new MethodInsnNode(INVOKEVIRTUAL, "com/mojang/blaze3d/platform/Window", "handle", "()J"));
-        get(code, window);
-        code.add(supplier.clone(Map.of()));
+        get(code, supplier);
+        if (dxgi != null) get(code, dxgi);
         code.add(create.clone(Map.of()));
         code.add(new FieldInsnNode(PUTFIELD, CLIENT, surface.name, surface.desc));
         code.add(new VarInsnNode(ALOAD, 0));
