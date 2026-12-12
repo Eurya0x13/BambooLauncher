@@ -81,7 +81,7 @@ pub(super) struct Report {
     cache_busy: bool,
 }
 
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -159,7 +159,10 @@ impl Roots {
         let mut plan = Sweep::default();
         let mut lines = vec![(
             "实例独占文件",
-            measure(&self.instance, &["world-backups", "restore-points"])?,
+            measure(
+                &self.instance,
+                &["world-backups", "restore-points", "lan-partials"],
+            )?,
         )];
         let mut backups = 0;
         for dir in std::iter::once(&self.instance)
@@ -168,7 +171,7 @@ impl Roots {
             if dir != &self.instance {
                 lines.push((
                     "共享游戏目录",
-                    measure(dir, &["world-backups", "restore-points"])?,
+                    measure(dir, &["world-backups", "restore-points", "lan-partials"])?,
                 ));
             }
             backups += measure(&dir.join("restore-points"), &[])?;
@@ -185,6 +188,10 @@ impl Roots {
             "未完成下载",
             measure(&self.data.join("download-parts"), &[])?,
         ));
+        let partials = measure(&self.content.join("lan-partials"), &[])?;
+        if partials != 0 {
+            lines.push(("局域网传输断点", partials));
+        }
         let cache_busy = self.busy()?;
         if let Some(cache) = self.cache()? {
             let copies = self.copies(&cache)?;

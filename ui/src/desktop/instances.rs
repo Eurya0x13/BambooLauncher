@@ -3,6 +3,7 @@ pub(super) mod export;
 mod health;
 #[cfg(not(target_os = "android"))]
 mod incoming;
+mod lan;
 #[cfg(target_os = "android")]
 mod mobile;
 mod mods;
@@ -239,6 +240,7 @@ pub(super) struct InstanceDetail {
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
     health: Option<health::State>,
+    lan: Option<lan::Panel>,
     safe_launch: Option<crate::minecraft::launch::safe::Exclusions>,
     #[cfg(any(target_os = "linux", windows))]
     shortcut: Option<shortcut::Draft>,
@@ -265,6 +267,7 @@ impl InstanceDetail {
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
             health: None,
+            lan: None,
             safe_launch: None,
             #[cfg(any(target_os = "linux", windows))]
             shortcut: None,
@@ -721,6 +724,7 @@ impl AppShell {
         self.detail.tab = tab;
         self.detail.mods.reset(window, cx);
         self.detail.health = None;
+        self.detail.lan = None;
         self.detail.safe_launch = None;
         #[cfg(any(target_os = "linux", windows))]
         {
@@ -806,6 +810,7 @@ impl AppShell {
         }
         self.close_mod_audit();
         self.detail.health = None;
+        self.detail.lan = None;
         self.detail.safe_launch = None;
         #[cfg(any(target_os = "linux", windows))]
         {
@@ -1058,7 +1063,8 @@ impl AppShell {
                     .child(self.health_panel(instance.id, cx))
                     .child(self.safe_launch_panel(instance.id, cx))
                     .child(self.recovery_panel(instance.id, cx))
-                    .child(self.storage_panel(instance.id, cx)),
+                    .child(self.storage_panel(instance.id, cx))
+                    .child(self.lan_panel(instance, cx)),
             )
             .child(
                 column()

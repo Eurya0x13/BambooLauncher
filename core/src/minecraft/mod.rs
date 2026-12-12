@@ -10,6 +10,7 @@ mod download;
 mod files;
 pub mod game_directory;
 pub mod java;
+pub mod lan;
 pub mod launch;
 mod loaders;
 mod local_mods;

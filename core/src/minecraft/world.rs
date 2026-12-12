@@ -264,7 +264,7 @@ fn copy_entry(
     Ok(())
 }
 
-fn is_java_level(level: &Path) -> Result<()> {
+pub(super) fn is_java_level(level: &Path) -> Result<()> {
     let mut gzip = GzDecoder::new(File::open(level)?);
     let mut prefix = [0; 3];
     ensure!(

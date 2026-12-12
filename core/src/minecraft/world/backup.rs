@@ -56,7 +56,7 @@ pub enum Action {
     Restore { id: String, replace: bool },
 }
 
-struct Store {
+pub(in crate::minecraft) struct Store {
     root: PathBuf,
     saves: PathBuf,
     objects: Objects,
@@ -90,7 +90,7 @@ fn policy(root: &Path) -> Result<usize> {
     Ok(count)
 }
 
-fn session_lock(world: &Path) -> Result<Option<File>> {
+pub(in crate::minecraft) fn session_lock(world: &Path) -> Result<Option<File>> {
     let path = world.join("session.lock");
     let Some(m) = metadata(&path)? else {
         return Ok(None);
@@ -128,7 +128,7 @@ fn stamps(world: &Path) -> Result<BTreeMap<String, (u64, SystemTime)>> {
 }
 
 impl Store {
-    fn open(content: &Path) -> Result<Self> {
+    pub(in crate::minecraft) fn open(content: &Path) -> Result<Self> {
         ensure!(directory(content, false)?, tr!("实例目录不存在"));
         let lock = game_directory::lock(content)?;
         let game = game_directory::lock_if_present(content)?;
@@ -195,6 +195,22 @@ impl Store {
         ensure!(directory(&world, false)?, tr!("目标存档不存在"));
         let session = session_lock(&world)?;
         self.save_locked(folder, kind, &session)
+    }
+
+    // Match the actual backup against the reviewed files, since an external
+    // editor can still change the world during a long transfer.
+    pub(in crate::minecraft) fn save_before_sync(
+        &mut self,
+        folder: &str,
+        session: &Option<File>,
+        expected: &BTreeMap<String, Blob>,
+    ) -> Result<()> {
+        self.save_locked(folder, Kind::BeforeOverwrite, session)?;
+        ensure!(
+            &self.records[0].1.files == expected,
+            tr!("本地文件在核对后发生了变化，请重新核对。")
+        );
+        Ok(())
     }
 
     fn save_locked(&mut self, folder: &str, kind: Kind, session: &Option<File>) -> Result<bool> {
