@@ -268,7 +268,7 @@ bool bamboo_sdl_vulkan_surface_current(SDL_Window *window, unsigned *generation)
     return bamboo_window_current(binding);
 }
 
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
 bool bamboo_sdl_vulkan_surface_stale(void) {
     SDL_VideoDevice *device = SDL_GetVideoDevice();
     return device && device->internal->vulkan_surface &&
@@ -339,10 +339,11 @@ static void window_pixels(SDL_VideoDevice *device, SDL_Window *window, int *widt
 }
 
 static bool load_gl(SDL_VideoDevice *device, const char *path) {
-    const char *library = path ? path : BAMBOO_MOBILEGL_LIBRARY;
+    const char *selected = bamboo_glfw_egl_library();
+    const char *library = path ? path : selected;
     const char *base = SDL_strrchr(library, '/');
-    if (SDL_strcmp(base ? base + 1 : library, BAMBOO_MOBILEGL_LIBRARY) != 0)
-        return SDL_SetError("Bamboo SDL requires %s", BAMBOO_MOBILEGL_LIBRARY);
+    if (SDL_strcmp(base ? base + 1 : library, selected) != 0)
+        return SDL_SetError("Bamboo SDL requires %s", selected);
     SDL_SharedObject *handle = SDL_LoadObject(library);
     if (!handle) return false;
     device->internal->get_proc = (BambooEglGetProcAddress)SDL_LoadFunction(handle, "eglGetProcAddress");

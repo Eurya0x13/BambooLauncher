@@ -1,7 +1,7 @@
 #include "startup.h"
 #include "host.h"
 #include "startup_state.h"
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
 #include "vulkan_rates.h"
 #include "frame_rates.h"
 #include "present_timing.h"
@@ -117,7 +117,7 @@ static jboolean progress(JNIEnv *env, jclass cls, jint stage, jint completed, ji
     return update(stage, completed, total) ? JNI_TRUE : JNI_FALSE;
 }
 
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
 // The renderer configures and presents on the same thread.
 static _Thread_local struct {
     unsigned surface_revision, size_revision, display_revision;
@@ -202,7 +202,7 @@ bool bamboo_startup_register(JNIEnv *env) {
             {"progress", "(III)Z", (void *)progress},
             {"gameScene0", "(I)V", (void *)game_scene_changed},
             {"textInputClicked0", "()V", (void *)text_input_clicked},
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
             {"vulkanSurfaceStale", "()Z", (void *)vulkan_surface_stale},
             {"awaitVulkanWindow", "()Z", (void *)await_vulkan_window},
             {"vulkanPreTransform", "(II)I", (void *)vulkan_pre_transform},

@@ -13,6 +13,7 @@
 #define TAG "BambooVulkanProbe"
 #define INSTANCE_PROCS(X) \
     X(DestroyInstance) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceProperties2) \
+    X(EnumerateDeviceExtensionProperties) X(GetPhysicalDeviceFeatures2) \
     X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceSurfaceSupportKHR) \
     X(GetPhysicalDeviceSurfaceCapabilitiesKHR) X(GetPhysicalDeviceSurfaceFormatsKHR) \
     X(CreateDevice) X(GetDeviceProcAddr)
@@ -147,6 +148,74 @@ static bool choose_device(Probe *probe) {
            (probe->physical || SDL_SetError("No Vulkan graphics queue can present to the Android surface"));
 }
 
+static bool check_device_support(Probe *probe, uint32_t api) {
+    uint32_t count = 0;
+    if (!check(probe->EnumerateDeviceExtensionProperties(probe->physical, NULL, &count, NULL),
+               "vkEnumerateDeviceExtensionProperties")) return false;
+    if (!count) return SDL_SetError("No Vulkan device extensions");
+    VkExtensionProperties *extensions = calloc(count, sizeof(*extensions));
+    if (!extensions) return SDL_OutOfMemory();
+    VkResult result = probe->EnumerateDeviceExtensionProperties(probe->physical, NULL, &count, extensions);
+    bool swapchain = false, push = false, divisor = false, rendering = false, sync2 = false;
+    for (uint32_t i = 0; result == VK_SUCCESS && i < count; i++) {
+        const char *name = extensions[i].extensionName;
+        if (!strcmp(name, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) swapchain = true;
+        if (!strcmp(name, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) push = true;
+        if (!strcmp(name, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME)) divisor = true;
+        if (!strcmp(name, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)) rendering = true;
+        if (!strcmp(name, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)) sync2 = true;
+    }
+    free(extensions);
+    if (!check(result, "vkEnumerateDeviceExtensionProperties")) return false;
+
+    VkPhysicalDeviceDynamicRenderingFeatures dynamic = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
+    };
+    VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT instance_rate = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT,
+    };
+    VkPhysicalDeviceSynchronization2Features sync = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
+    };
+    VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    VkPhysicalDeviceVulkan11Features core11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features core12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    if (api >= VK_API_VERSION_1_2) {
+        core11.pNext = &core12;
+        features.pNext = &core11;
+    }
+    if (rendering) {
+        dynamic.pNext = features.pNext;
+        features.pNext = &dynamic;
+    }
+    if (sync2) {
+        sync.pNext = features.pNext;
+        features.pNext = &sync;
+    }
+    if (divisor) {
+        instance_rate.pNext = features.pNext;
+        features.pNext = &instance_rate;
+    }
+    probe->GetPhysicalDeviceFeatures2(probe->physical, &features);
+    __android_log_print(ANDROID_LOG_INFO, TAG,
+        "SUPPORT swapchain=%d pushDescriptor=%d divisorEXT=%d dynamicRenderingKHR=%d "
+        "instanceRateDivisor=%u dynamicRendering=%u multiDrawIndirect=%u synchronization2KHR=%d synchronization2=%u",
+        swapchain, push, divisor, rendering, instance_rate.vertexAttributeInstanceRateDivisor,
+        dynamic.dynamicRendering, features.features.multiDrawIndirect, sync2, sync.synchronization2);
+    if (api >= VK_API_VERSION_1_2)
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+            "CORE samplerAnisotropy=%u shaderDrawParameters=%u timelineSemaphore=%u hostQueryReset=%u "
+            "drawIndirectFirstInstance=%u fillModeNonSolid=%u",
+            features.features.samplerAnisotropy, core11.shaderDrawParameters, core12.timelineSemaphore,
+            core12.hostQueryReset, features.features.drawIndirectFirstInstance, features.features.fillModeNonSolid);
+    if (!swapchain) return SDL_SetError("Missing VK_KHR_swapchain");
+#if BAMBOO_VULKAN_PROBE_TEST_FEATURES
+    if (!push || !instance_rate.vertexAttributeInstanceRateDivisor || !dynamic.dynamicRendering ||
+        !features.features.multiDrawIndirect) return SDL_SetError("Required Vulkan draw features unavailable");
+#endif
+    return true;
+}
+
 static bool create_device(Probe *probe) {
     if (!choose_device(probe)) return false;
     VkPhysicalDeviceDriverProperties driver = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -158,10 +227,12 @@ static bool create_device(Probe *probe) {
         properties.properties.deviceName, driver.driverName, (unsigned)driver.driverID,
         VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api), driver.driverInfo);
 #if BAMBOO_VULKAN_PROBE_CUSTOM_DRIVER
-    if (driver.driverID != VK_DRIVER_ID_MESA_PANVK)
-        return SDL_SetError("The probe requested PanVK, but the loader returned a different driver");
+    if (driver.driverID != BAMBOO_VULKAN_EXPECTED_DRIVER)
+        return SDL_SetError("Expected Vulkan driver ID %u, received %u",
+                            (unsigned)BAMBOO_VULKAN_EXPECTED_DRIVER, (unsigned)driver.driverID);
 #endif
 
+    if (!check_device_support(probe, api)) return false;
     const float priority = 1.0f;
     const VkDeviceQueueCreateInfo queue = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = probe->family,
@@ -564,7 +635,7 @@ int bamboo_launch(ANativeActivity *activity) {
     if (!bamboo_sdl_prepare() || !SDL_Init(SDL_INIT_VIDEO)) goto finish;
     const char *library = NULL;
 #if BAMBOO_VULKAN_PROBE_CUSTOM_DRIVER
-    library = "libbamboo_vulkan_probe_loader.so";
+    library = BAMBOO_VULKAN_PROBE_LOADER;
 #endif
     if (!SDL_Vulkan_LoadLibrary(library)) goto finish;
     loaded = true;

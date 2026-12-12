@@ -716,6 +716,7 @@ impl AdvancedForm {
             tr!("跟随全局")
         } else {
             match game.api {
+                GraphicsApi::Auto => tr!("自动"),
                 GraphicsApi::OpenGl => tr!("OpenGL 优先"),
                 GraphicsApi::Vulkan => tr!("原生 Vulkan 优先"),
                 GraphicsApi::LegacyZink => tr!("原设置 - Mesa Zink"),

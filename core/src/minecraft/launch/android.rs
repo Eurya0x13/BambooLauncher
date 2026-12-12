@@ -92,6 +92,7 @@ pub(super) struct Game<'a> {
     pub log: &'a Path,
     pub classpath: &'a str,
     pub jna_dispatch: Option<&'static str>,
+    pub vulkan: super::android_vulkan::Route,
     pub lwjgl: Lwjgl,
     pub natives: &'a Path,
     pub main: &'a str,
@@ -320,6 +321,7 @@ impl Game<'_> {
             self.lwjgl.version().into(),
             path_text(self.natives)?,
             self.jna_dispatch.unwrap_or_default().into(),
+            self.vulkan.wire().into(),
             jvm.len().to_string(),
         ];
         for field in fields

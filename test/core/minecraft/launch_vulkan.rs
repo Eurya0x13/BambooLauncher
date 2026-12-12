@@ -9,6 +9,8 @@ fn device(vulkan_version: u32, native_features: bool) -> Device {
     let strings = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
     Device {
         name: "Test GPU".into(),
+        vendor_id: 0,
+        driver_id: vk::DriverId::default(),
         driver: "Test driver".into(),
         version: vulkan_version,
         extensions: if native_features {
@@ -166,6 +168,30 @@ fn env<'a>(command: &'a Command, name: &str) -> Option<&'a std::ffi::OsStr> {
     command
         .get_envs()
         .find_map(|(key, value)| (key == name).then_some(value).flatten())
+}
+
+#[test]
+fn automatic_api_follows_the_client_and_keeps_explicit_preferences() {
+    for (version, api, capable, expected) in [
+        ("26.3", GraphicsApi::Auto, true, "opengl"),
+        ("26.4", GraphicsApi::Auto, true, "vulkan"),
+        ("26.4", GraphicsApi::Auto, false, "opengl"),
+        ("26.4", GraphicsApi::OpenGl, true, "opengl"),
+        ("26.3", GraphicsApi::Vulkan, true, "vulkan"),
+    ] {
+        let (_, args, _, _) = plan(
+            request(api, OpenGlRenderer::System, VulkanDriver::System, version),
+            Catalog {
+                system: Ok(vec![device(vk::API_VERSION_1_2, capable)]),
+                candidates: Vec::new(),
+            },
+        );
+        assert_eq!(args.last().unwrap(), expected, "{version} {api:?}");
+    }
+    assert_eq!(
+        serde_json::to_string(&GraphicsApi::Auto).unwrap(),
+        r#""auto""#
+    );
 }
 
 #[test]

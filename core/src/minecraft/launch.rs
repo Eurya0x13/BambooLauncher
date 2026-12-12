@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub mod android_vulkan;
 #[cfg(target_os = "android")]
 pub(crate) use android::game_result as android_game_result;
 mod game_agent;
@@ -688,7 +690,13 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
             writeln!(log, "Android Java - {}", runtime.display())?;
             writeln!(log, "Android LWJGL - {}", lwjgl.version())?;
             control.check_cancelled()?;
-            if let Some(details) = graphics::android_vulkan_diagnostics(game_id) {
+            let (vulkan, details) = android_vulkan::configure(
+                game_id,
+                &request.game,
+                &mut args,
+                lwjgl == lwjgl::Lwjgl::V343 && renderer_loader == Some("vanilla"),
+            );
+            if !details.is_empty() {
                 for detail in &details {
                     writeln!(log, "Vulkan - {detail}")?;
                 }
@@ -711,6 +719,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
                     log: log_path,
                     classpath: &variables["classpath"],
                     jna_dispatch,
+                    vulkan,
                     lwjgl,
                     natives: native_root,
                     main,
@@ -769,7 +778,7 @@ fn run(request: Request, job: &LaunchControl, report: &impl Fn(Event)) -> Result
             let renderer = {
                 use super::settings::{GraphicsApi, OpenGlRenderer};
                 let opengl = match request.game.api {
-                    GraphicsApi::OpenGl => request.game.opengl,
+                    GraphicsApi::Auto | GraphicsApi::OpenGl => request.game.opengl,
                     GraphicsApi::LegacyZink => OpenGlRenderer::Zink,
                     GraphicsApi::Vulkan => OpenGlRenderer::System,
                 };

@@ -101,7 +101,7 @@ bash "$script_dir/build-probe.sh" "$game_assets" launcher "$staging/lib/arm64-v8
 bash "$script_dir/build-terrain.sh" "$game_assets" "$staging/bamboo-terrain.jar"
 # The bundled Android Java 25 libjvm links against the NDK C++ runtime.
 install -m 644 "$ndk_bin/../sysroot/usr/lib/$target/libc++_shared.so" "$staging/lib/arm64-v8a/"
-"$CC_aarch64_linux_android" -O2 -fPIE -pie -Wl,-rpath,'$ORIGIN' \
+"$CC_aarch64_linux_android" -O2 -fPIE -pie "-Wl,-rpath,\$ORIGIN" \
     "$android_dir/game/host/java_processor.c" "$android_dir/game/host/jvm.c" \
     -landroid -llog -ldl -o "$staging/lib/arm64-v8a/libbamboo_java_processor.so"
 bash "$script_dir/lwjgl2/prepare.sh" \
@@ -188,8 +188,8 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
     for dependency in ("lwjgl3", "jna", "sdl3", "openal"):
         for notice in sorted((native / (dependency + "-notices")).iterdir()):
             archive.write(notice, f"assets/licenses/{dependency}/{notice.name}")
-    for notice in sorted((native / "vulkan-probe-notices").glob("*")):
-        archive.write(notice, f"assets/licenses/vulkan-probe/{notice.name}")
+    for notice in sorted((native / "vulkan-notices").glob("*")):
+        archive.write(notice, f"assets/licenses/vulkan/{notice.name}")
     if (native / "libMobileGL.so").is_file():
         notices = game_assets / "mobilegl-qa/notices"
         for notice in sorted(notices.rglob("*")):
@@ -273,6 +273,12 @@ if [[ "$fence_status" == 1 ]]; then
 fi
 if [[ "$performance_tuner" == 1 ]]; then
     output="${output%.apk}-apt.apk"
+fi
+if [[ -n "${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-}" ]]; then
+    # shellcheck source=scripts/android/sdl3/vulkan-driver.sh
+    source "$script_dir/sdl3/vulkan-driver.sh"
+    vulkan_driver_package "$BAMBOO_VULKAN_PROBE_DRIVER_DIR"
+    output="${output%.apk}-$driver_kind.apk"
 fi
 mv -- "$staging/signed.apk" "$output"
 "$build_tools/aapt2" dump badging "$output" | rg '^(package:|minSdkVersion:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:)'

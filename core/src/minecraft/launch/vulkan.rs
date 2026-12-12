@@ -11,6 +11,7 @@ use super::{
     Control, HostOptions, Request,
     graphics::{
         Device, NativeRequirements, accepts_graphics_backend, enumerate, native_requirements,
+        prefers_vulkan, set_backend,
     },
 };
 use crate::minecraft::settings::{GameOptions, GraphicsApi, OpenGlRenderer, VulkanDriver};
@@ -205,18 +206,6 @@ pub fn write_probe_result() -> Result<()> {
     Ok(())
 }
 
-fn set_backend(args: &mut Vec<String>, backend: &'static str) {
-    let mut remove_value = false;
-    args.retain(|arg| {
-        if std::mem::take(&mut remove_value) && !arg.starts_with('-') {
-            return false;
-        }
-        remove_value = arg == "--graphicsBackend";
-        !remove_value && !arg.starts_with("--graphicsBackend=")
-    });
-    args.extend(["--graphicsBackend".into(), backend.into()]);
-}
-
 fn java_matches_host(arch: &str) -> bool {
     match (std::env::consts::ARCH, arch) {
         ("x86_64", "amd64") | ("aarch64", "arm64") | ("x86", "i386" | "i686") => true,
@@ -234,7 +223,7 @@ fn requested_opengl(game: &GameOptions) -> OpenGlRenderer {
 
 fn needs_vulkan_probe(host: &HostOptions, request: &Request, java_arch: &str) -> bool {
     java_matches_host(java_arch)
-        && if request.game.api == GraphicsApi::Vulkan {
+        && if prefers_vulkan(request.game.api, native_requirements(&request.version)) {
             accepts_graphics_backend(&request.version)
         } else {
             host.zink && requested_opengl(&request.game) == OpenGlRenderer::Zink
@@ -276,7 +265,7 @@ fn configure_from_catalog(
     let version_requirements = native_requirements(&request.version);
     let backend_option = version_requirements.is_some();
     let game = &request.game;
-    let native = game.api == GraphicsApi::Vulkan;
+    let native = prefers_vulkan(game.api, version_requirements);
     let requirements = version_requirements.filter(|_| native);
     let mut diagnostics = catalog
         .map(|catalog| catalog.diagnostics(requirements))

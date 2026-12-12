@@ -19,7 +19,7 @@ public final class LauncherAgent {
         boolean atlas = regions || "atlas".equals(mode);
         String atlasLoader = System.getProperty("bamboo.android.atlasLoader", "vanilla");
         String mappingPath = System.getProperty("bamboo.android.clientMappings");
-        if (Boolean.getBoolean("bamboo.android.vulkanQa") && "vanilla".equals(atlasLoader) && clientPath != null) {
+        if (Boolean.getBoolean("bamboo.android.vulkanGame") && "vanilla".equals(atlasLoader) && clientPath != null) {
             try {
                 if (VulkanSurfacePatch.install(Path.of(clientPath), loader, instrumentation))
                     System.setProperty("bamboo.android.vulkanPatched", "true");

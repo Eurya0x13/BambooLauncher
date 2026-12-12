@@ -55,6 +55,12 @@ fn android_graphics_choices_preserve_inheritance_default_and_explicit_selection(
     let resolved = overrides.resolve(&global);
     assert_eq!(resolved.opengl, OpenGlRenderer::System);
     assert_eq!(resolved.vulkan, VulkanDriver::System);
+    let mesa: InstanceOptions = serde_json::from_str(r#"{"vulkan":"android_mesa"}"#)?;
+    assert_eq!(mesa.resolve(&global).vulkan, VulkanDriver::AndroidMesa);
+    assert_eq!(
+        serde_json::to_string(&mesa)?,
+        r#"{"vulkan":"android_mesa"}"#
+    );
     Ok(())
 }
 

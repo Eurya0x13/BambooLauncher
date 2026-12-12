@@ -97,7 +97,7 @@ unsigned bamboo_startup_surface_revision(void) {
 }
 
 bool bamboo_startup_draw_revision(unsigned *revision) {
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
     if (!egl_binding.handle) return bamboo_sdl_vulkan_revision(revision);
 #endif
     if (!_glfw.initialized || !egl_binding.handle || !game_window ||
@@ -212,8 +212,14 @@ void bamboo_legacy_renderer(const char *library) {
     bamboo_present_start_native_hook(library, true);
 }
 
+static bool use_zink;
+
+void bamboo_use_zink(bool enabled) {
+    use_zink = enabled;
+}
+
 const char *bamboo_glfw_egl_library(void) {
-    return BAMBOO_MOBILEGL_LIBRARY;
+    return use_zink ? BAMBOO_ZINK_LIBRARY : BAMBOO_MOBILEGL_LIBRARY;
 }
 
 #if BAMBOO_ANDROID_LEGACY_GL
@@ -794,7 +800,7 @@ static bool wait_window_locked(void) {
     return !host.stopped && !host.claimed_generation;
 }
 
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
 unsigned bamboo_window_size_revision(void) {
     return atomic_load_explicit(&host.size_revision, memory_order_acquire);
 }
@@ -1073,8 +1079,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     if (game_filament.owned && game_filament.revision != bamboo_display_revision()) cancel_game_filament();
 #endif
     const int64_t budget_ns = bamboo_pacing_begin(&window->null.pacing);
-    // MobileGL exposes virtual EGL handles. Its native swap is observed inside the renderer.
-    const bool tracing_egl = bamboo_frame_scope_begin("BAMBOO_FHOST_EGL bridge=mobilegl");
+    const bool tracing_egl = bamboo_frame_scope_begin(use_zink ? "BAMBOO_FHOST_EGL bridge=zink"
+                                                              : "BAMBOO_FHOST_EGL bridge=mobilegl");
     const bool admitted = bamboo_surface_current(&host.surface, egl_binding.revision);
     const bool accepted = admitted && eglSwapBuffers(_glfw.egl.display, window->context.egl.surface) != 0;
     const EGLint outer_error = admitted && !accepted ? eglGetError() : EGL_SUCCESS;
@@ -1415,7 +1421,7 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
 }
 
 bool bamboo_finish_window(void) {
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
     // The renderer has exited. Unblock NativeActivity even if the guest failed during surface creation.
     bamboo_sdl_release_vulkan_window();
 #endif

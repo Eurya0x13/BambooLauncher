@@ -27,16 +27,36 @@ pub(super) enum NativeRequirements {
     Release26_4,
 }
 
+// The default switched to Vulkan with the 26.4 capability profile.
+// A preference never bypasses the per-device feature checks.
+pub(super) fn prefers_vulkan(
+    api: crate::minecraft::settings::GraphicsApi,
+    requirements: Option<NativeRequirements>,
+) -> bool {
+    use crate::minecraft::settings::GraphicsApi;
+    match api {
+        GraphicsApi::Auto => requirements == Some(NativeRequirements::Release26_4),
+        GraphicsApi::Vulkan => true,
+        GraphicsApi::OpenGl | GraphicsApi::LegacyZink => false,
+    }
+}
+
 #[derive(Clone)]
 #[cfg_attr(target_os = "linux", derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Device {
     pub(super) name: String,
     pub(super) driver: String,
     pub(super) version: u32,
+    #[cfg(any(target_os = "android", test))]
+    #[cfg_attr(target_os = "linux", serde(skip))]
+    pub(super) vendor_id: u32,
+    #[cfg(any(target_os = "android", test))]
+    #[cfg_attr(target_os = "linux", serde(skip))]
+    pub(super) driver_id: vk::DriverId,
     #[cfg(target_os = "android")]
-    driver_version: u32,
+    pub(super) driver_version: u32,
     #[cfg(target_os = "android")]
-    driver_info: String,
+    pub(super) driver_info: String,
     pub(super) extensions: Vec<String>,
     pub(super) features: Vec<String>,
     pub(super) graphics_compute_queue: bool,
@@ -64,6 +84,9 @@ impl Device {
         let mut missing = Vec::new();
         if self.version < vk::API_VERSION_1_2 {
             missing.push("Vulkan 1.2");
+            // Devices below 1.2 were not queried for the 1.2 feature chain.
+            // Do not report unqueried features as absent.
+            return missing;
         }
         let missing_extensions = |names: &'static [&'static str]| {
             names
@@ -134,11 +157,29 @@ pub(super) fn enumerate() -> Result<Vec<Device>> {
     #[cfg(target_os = "android")]
     const LOADER: &str = "libvulkan.so";
     let entry = unsafe { Entry::load() }.context(LOADER)?;
+    enumerate_with(&entry)
+}
+
+pub(super) fn enumerate_with(entry: &Entry) -> Result<Vec<Device>> {
+    // A private loader can be present but fail to open its HAL. Do not call
+    // ash's missing-function stub when the loader returned no entry points.
+    ensure!(
+        unsafe { entry.get_instance_proc_addr(vk::Instance::null(), c"vkCreateInstance".as_ptr()) }
+            .is_some(),
+        "vkCreateInstance"
+    );
     let loader_version = unsafe { entry.try_enumerate_instance_version() }
         .context("vkEnumerateInstanceVersion")?
         .unwrap_or(vk::API_VERSION_1_0);
-    let application =
-        vk::ApplicationInfo::default().api_version(loader_version.min(vk::API_VERSION_1_2));
+    // VkApplicationInfo allows a 1.1 loader and a newer physical device.
+    // Android's WSI loader may report 1.1 even when Turnip implements 1.3.
+    let use_device_api = cfg!(target_os = "android") && loader_version >= vk::API_VERSION_1_1;
+    let target = if use_device_api {
+        vk::API_VERSION_1_2
+    } else {
+        loader_version.min(vk::API_VERSION_1_2)
+    };
+    let application = vk::ApplicationInfo::default().api_version(target);
     let create = vk::InstanceCreateInfo::default().application_info(&application);
     let instance = unsafe { entry.create_instance(&create, None) }.context("vkCreateInstance")?;
     // All calls below use physical devices owned by this live instance.
@@ -154,7 +195,11 @@ pub(super) fn enumerate() -> Result<Vec<Device>> {
                 continue;
             }
             let properties = unsafe { instance.get_physical_device_properties(device) };
-            let api = loader_version.min(properties.api_version);
+            let api = if use_device_api {
+                properties.api_version
+            } else {
+                loader_version.min(properties.api_version)
+            };
             let extensions: Vec<String> =
                 unsafe { instance.enumerate_device_extension_properties(device) }
                     .context("vkEnumerateDeviceExtensionProperties")?
@@ -185,6 +230,10 @@ pub(super) fn enumerate() -> Result<Vec<Device>> {
                 version: api,
                 #[cfg(target_os = "android")]
                 driver_version: properties.driver_version,
+                #[cfg(any(target_os = "android", test))]
+                vendor_id: properties.vendor_id,
+                #[cfg(any(target_os = "android", test))]
+                driver_id: driver.driver_id,
                 #[cfg(target_os = "android")]
                 driver_info: driver
                     .driver_info_as_c_str()?
@@ -266,36 +315,16 @@ fn read_features(
     .collect()
 }
 
-#[cfg(target_os = "android")]
-pub(super) fn android_vulkan_diagnostics(version: &str) -> Option<Vec<String>> {
-    let requirements = native_requirements(version)?;
-    Some(match enumerate() {
-        Ok(devices) => {
-            let status = if devices
-                .iter()
-                .any(|device| device.verifies_native_requirements(requirements))
-            {
-                tr!("Vulkan 设备通过 Minecraft 的硬件能力检查。")
-            } else {
-                tr!("Vulkan 设备未通过 Minecraft 的硬件能力检查。")
-            };
-            let mut details = vec![status.to_owned()];
-            for device in devices {
-                details.push(device.diagnostic(Some(requirements)));
-                let driver = if device.driver_info.is_empty() {
-                    format!("0x{:08x}", device.driver_version)
-                } else {
-                    device.driver_info
-                };
-                details.push(tr_format!("Vulkan 驱动信息 - {}", driver));
-            }
-            details
+pub(super) fn set_backend(args: &mut Vec<String>, backend: &'static str) {
+    let mut remove_value = false;
+    args.retain(|arg| {
+        if std::mem::take(&mut remove_value) && !arg.starts_with('-') {
+            return false;
         }
-        Err(error) => vec![tr_format!(
-            "Android Vulkan 探测失败 - {error:#}",
-            error = error
-        )],
-    })
+        remove_value = arg == "--graphicsBackend";
+        !remove_value && !arg.starts_with("--graphicsBackend=")
+    });
+    args.extend(["--graphicsBackend".into(), backend.into()]);
 }
 
 // Bamboo starts checking the native backend at the 26.2 release.

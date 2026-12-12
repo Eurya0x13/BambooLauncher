@@ -8,6 +8,9 @@
 #include <stddef.h>
 
 #define BAMBOO_MOBILEGL_LIBRARY "libMobileGL.so"
+#define BAMBOO_ZINK_LIBRARY "libEGL_bamboo_zink.so"
+const char *bamboo_glfw_egl_library(void);
+void bamboo_use_zink(bool enabled);
 
 void bamboo_set_window(ANativeWindow *window);
 void bamboo_resize_window(ANativeWindow *window);
@@ -31,7 +34,7 @@ bool bamboo_window_acquire(BambooWindowBinding *binding);
 void bamboo_window_release(BambooWindowBinding *binding);
 bool bamboo_window_current(const BambooWindowBinding *binding);
 bool bamboo_window_stopped(void);
-#if BAMBOO_ANDROID_VULKAN_QA
+#if BAMBOO_ANDROID_VULKAN_GAME
 bool bamboo_window_await(void);
 unsigned bamboo_window_size_revision(void);
 bool bamboo_sdl_vulkan_surface_stale(void);

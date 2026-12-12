@@ -143,7 +143,9 @@ impl JavaScheduling {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GraphicsApi {
-    #[default]
+    #[cfg_attr(target_os = "android", default)]
+    Auto,
+    #[cfg_attr(not(target_os = "android"), default)]
     OpenGl,
     #[serde(rename = "native_vulkan")]
     Vulkan,
@@ -168,6 +170,8 @@ pub enum VulkanDriver {
     System,
     Manifest(PathBuf),
     AndroidSystem,
+    // A portable preference. Resolve Turnip or PanVK on the current GPU.
+    AndroidMesa,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
