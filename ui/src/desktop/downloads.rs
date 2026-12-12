@@ -458,7 +458,7 @@ fn runtime_label(game: &str, loader: Option<&LoaderSelection>) -> String {
 }
 
 impl Download {
-    fn fraction(&self) -> Option<f32> {
+    pub(super) fn fraction(&self) -> Option<f32> {
         if matches!(self.progress.stage, Stage::JavaCheck | Stage::JavaSetup) {
             return None;
         }

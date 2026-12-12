@@ -198,10 +198,17 @@ impl AppShell {
         {
             return;
         }
-        let Some(action) = self.game_launch.restore.take() else {
-            return;
-        };
-        if action == Action::Hide
+        if self.game_launch.restore.is_some() {
+            self.reveal_launcher(window, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn reveal_launcher(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.game_launch.restore.take() == Some(Action::Hide)
             && let Err(error) = visibility(window, true, cx)
         {
             self.notify_warning(tr_format!("恢复启动器窗口失败 - {}", error), cx);

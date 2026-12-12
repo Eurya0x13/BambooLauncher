@@ -50,6 +50,8 @@ pub fn run_desktop() {
             |window, cx| {
                 cx.new(|cx| {
                     let view = AppShell::new(window, cx);
+                    #[cfg(any(windows, target_os = "linux"))]
+                    view.start_tray(window, cx);
                     view.schedule_desktop_request(window, cx);
                     view
                 })

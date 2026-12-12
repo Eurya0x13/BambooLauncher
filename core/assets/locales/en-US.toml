@@ -1578,6 +1578,8 @@
 "填写程序绝对路径和参数，用双引号包住含空格的路径。留空即关闭。" = "Enter an absolute path and arguments. Double-quote paths with spaces. Leave blank to disable."
 "每条命令最多等待 60 秒。启动前命令失败会中止启动。退出后命令需要启动器保持打开。" = "Each command has 60 seconds. A failing pre-launch command stops the launch. Keep the launcher open for post-exit commands."
 
+"显示启动器" = "Show launcher"
+
 [formats]
 "可用内存 {} MiB - 建议上限 {} MiB" = "Available memory {} MiB - Suggested heap {} MiB"
 "建议比例 {}% - 视距 {} 区块" = "Suggested resolution {}% - View distance {} chunks"

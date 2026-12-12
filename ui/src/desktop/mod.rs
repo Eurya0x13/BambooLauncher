@@ -21,6 +21,8 @@ mod page_scaffold;
 mod resources;
 mod settings;
 mod store;
+#[cfg(any(windows, target_os = "linux"))]
+mod tray;
 mod widgets;
 
 pub(crate) use app_shell::AppShell;
