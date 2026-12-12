@@ -123,6 +123,8 @@ room_package=com/eurya0x13/bamboo/launcher
 javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
     "$staging/generated/$room_package/ITerracottaRoom.java" \
+    "$java_sources/$room_package/DownloadLifecycle.java" \
+    "$java_sources/$room_package/DownloadService.java" \
     "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java" \
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java" \
     "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java" \

@@ -44,9 +44,38 @@ fn android_main(app: AndroidApp) {
     bamboo_ui::android::run(
         Application::with_platform(platform.into_rc()),
         system_reduce_motion(),
+        publish_downloads,
         set_native_appearance,
         activity::set_native_editor_hint_provider,
     );
+}
+
+fn publish_downloads(active: i32, paused: i32) {
+    if let Err(error) = activity::with_env(|env| {
+        let object = activity::activity(env)?;
+        env.call_method(
+            &object,
+            jni::jni_str!("bambooDownloads"),
+            jni::jni_sig!("(II)V"),
+            &[JValue::Int(active), JValue::Int(paused)],
+        )
+        .map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })?;
+        Ok(())
+    }) {
+        log::warn!("Download notification: {error}");
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_DownloadService_nativeAction(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    action: jint,
+) {
+    bamboo_ui::android::download_action(action);
 }
 
 fn system_reduce_motion() -> bool {

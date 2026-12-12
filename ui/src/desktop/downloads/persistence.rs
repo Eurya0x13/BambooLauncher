@@ -135,7 +135,14 @@ impl AppShell {
     ) -> Result<usize> {
         let entries = match fs::read_dir(queue_root()?) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                #[cfg(target_os = "android")]
+                {
+                    crate::android::take_download_action();
+                    self.publish_downloads(cx);
+                }
+                return Ok(0);
+            }
             Err(error) => return Err(error.into()),
         };
         let mut failed = 0;
@@ -160,6 +167,11 @@ impl AppShell {
                 log::warn!("Restore download: {error:#}");
                 failed += 1;
             }
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.notification_action(cx);
+            self.publish_downloads(cx);
         }
         self.instance_list
             .refresh(&self.library.instances, window, cx);

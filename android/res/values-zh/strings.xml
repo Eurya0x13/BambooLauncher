@@ -55,4 +55,9 @@
     <string name="game_copy_info">复制设备信息</string>
     <string name="game_copy">复制</string>
     <string name="game_copied">已复制设备信息</string>
+    <string name="downloads_channel">下载任务</string>
+    <string name="downloads_running">下载中（%1$d 个运行，%2$d 个暂停）</string>
+    <string name="downloads_paused">已暂停 %1$d 个下载任务</string>
+    <string name="downloads_pause">全部暂停</string>
+    <string name="downloads_resume">全部继续</string>
 </resources>

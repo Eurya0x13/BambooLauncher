@@ -65,6 +65,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state == null) handleAction(getIntent());
         hideNavigationBar();
         if (state != null) {
             gameId = state.getLong("bambooGameId");
@@ -109,7 +110,21 @@ public final class LauncherActivity extends GpuiInputActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        DownloadService.onVisible(this);
         showLauncherCover();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleAction(intent);
+    }
+
+    private void handleAction(Intent intent) {
+        DownloadService.handleResume(this, intent);
+    }
+
+    public void bambooDownloads(int active, int paused) {
+        runOnUiThread(() -> DownloadService.update(this, active, paused, resumed));
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {

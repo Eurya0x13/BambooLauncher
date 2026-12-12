@@ -1079,14 +1079,65 @@ impl AppShell {
         self.watch_download(id, window, cx);
     }
 
+    #[cfg(target_os = "android")]
+    fn publish_downloads(&self, cx: &mut Context<Self>) {
+        let (mut active, mut paused_count) = (0, 0);
+        for task in &self.downloads {
+            if let DownloadState::Running {
+                paused, cancelling, ..
+            } = task.state
+            {
+                if paused && !cancelling {
+                    paused_count += 1;
+                } else {
+                    active += 1;
+                }
+            }
+        }
+        crate::android::downloads(cx, active, paused_count);
+    }
+
+    #[cfg(target_os = "android")]
+    fn notification_action(&mut self, cx: &mut Context<Self>) {
+        let Some(next) = crate::android::take_download_action() else {
+            return;
+        };
+        let ids: Vec<_> = self
+            .downloads
+            .iter()
+            .filter_map(|task| match task.state {
+                DownloadState::Running {
+                    paused,
+                    cancelling: false,
+                    ..
+                } if paused != next => Some(task.id),
+                _ => None,
+            })
+            .collect();
+        for id in ids {
+            self.toggle_download_pause(id, cx);
+        }
+        self.publish_downloads(cx);
+    }
+
     fn watch_download(&self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        self.publish_downloads(cx);
         cx.spawn_in(window, async move |view, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(160))
                     .await;
-                let active =
-                    view.update_in(cx, |view, window, cx| view.poll_download(id, window, cx));
+                let active = view.update_in(cx, |view, window, cx| {
+                    #[cfg(target_os = "android")]
+                    view.notification_action(cx);
+                    let running = view.poll_download(id, window, cx);
+                    #[cfg(target_os = "android")]
+                    if !running {
+                        view.publish_downloads(cx);
+                    }
+                    running
+                });
                 if !matches!(active, Ok(true)) {
                     break;
                 }
@@ -1646,6 +1697,8 @@ impl AppShell {
                 *paused = next;
                 job.set_paused(next);
                 download.pause_changed_at = Some(Instant::now());
+                #[cfg(target_os = "android")]
+                self.publish_downloads(cx);
                 cx.notify();
             }
         }

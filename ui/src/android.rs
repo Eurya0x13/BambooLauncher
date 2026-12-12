@@ -20,6 +20,35 @@ pub struct StartupAppearance {
     pub reduce_motion: bool,
 }
 
+use std::sync::atomic::{AtomicI32, Ordering};
+
+// Notification callbacks run on Android's main thread. Only the GPUI thread
+// may change the persisted queue, using the same operations as the task page.
+static DOWNLOAD_ACTION: AtomicI32 = AtomicI32::new(0);
+pub fn download_action(action: i32) {
+    DOWNLOAD_ACTION.store(action, Ordering::Release);
+}
+pub(crate) fn take_download_action() -> Option<bool> {
+    match DOWNLOAD_ACTION.swap(0, Ordering::AcqRel) {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+struct DownloadStatus {
+    counts: (i32, i32),
+    publish: fn(i32, i32),
+}
+impl Global for DownloadStatus {}
+pub(crate) fn downloads(cx: &mut App, active: i32, paused: i32) {
+    let status = cx.global_mut::<DownloadStatus>();
+    if status.counts != (active, paused) {
+        status.counts = (active, paused);
+        (status.publish)(active, paused);
+    }
+}
+
 struct NativeAppearance(fn([i32; 4], StartupAppearance));
 
 impl Global for NativeAppearance {}
@@ -29,10 +58,15 @@ type NativeEditorHintProvider = Rc<dyn Fn(FocusId) -> Option<SharedString>>;
 pub fn run(
     application: Application,
     system_reduce_motion: bool,
+    publish_downloads: fn(i32, i32),
     native_appearance: fn([i32; 4], StartupAppearance),
     set_native_editor_hint_provider: fn(NativeEditorHintProvider),
 ) {
     application.with_assets(LauncherAssets).run(move |cx| {
+        cx.set_global(DownloadStatus {
+            counts: (-1, -1),
+            publish: publish_downloads,
+        });
         cx.set_global(NativeAppearance(native_appearance));
         init(cx);
         cx.set_reduce_motion(system_reduce_motion);

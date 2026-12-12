@@ -108,3 +108,6 @@ printf 'GLFW event wait, presentation timing and backend tests passed\n'
 javac --release 8 -d "$scratch" "$root/android/java/dev/bamboo/game/GamePerformanceManager.java" \
     "$tests/java/GamePerformanceManagerTest.java"
 java -ea -cp "$scratch" dev.bamboo.game.GamePerformanceManagerTest
+javac --release 8 -d "$scratch" "$root/android/java/com/eurya0x13/bamboo/launcher/DownloadLifecycle.java" \
+    "$tests/java/DownloadLifecycleTest.java"
+java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.DownloadLifecycleTest
