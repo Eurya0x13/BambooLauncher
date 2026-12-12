@@ -1,5 +1,16 @@
 # Chinese source messages are the keys. Keep interpolation arguments in both languages.
 [messages]
+"实例包含链接或特殊文件，无法安全迁移。" = "Cannot safely move links or special files."
+"目标存储已有同名实例，未覆盖。" = "An instance already exists at the destination. Nothing was replaced."
+"目标存储空间不足。" = "Not enough storage at the destination."
+"迁移期间文件发生变化。" = "Files changed during migration."
+"移至内部存储" = "Move to internal storage"
+"移至外部存储" = "Move to external storage"
+"迁移游戏目录" = "Move game directory"
+"迁移此隔离实例的全部数据，校验通过后移除原目录。两种应用存储均会随卸载清除。" = "Move this isolated instance and remove its original directory after verification. Uninstalling the app removes both locations."
+"迁移完成" = "Move complete"
+"迁移中，请勿退出启动器。" = "Moving files. Keep the launcher open."
+"未检测到可用存储。" = "No accessible storage found."
 "清单包含桌面原生库" = "Desktop native library in manifest"
 "清单包含 x86-64 原生库" = "x86-64 native library in manifest"
 "需要核对 Vulkan 及模组所需扩展" = "Check Vulkan and required mod extensions"

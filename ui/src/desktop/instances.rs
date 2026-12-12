@@ -1,6 +1,8 @@
 mod content;
 pub(super) mod export;
 mod health;
+#[cfg(target_os = "android")]
+mod mobile;
 mod mods;
 mod organize;
 mod recovery;

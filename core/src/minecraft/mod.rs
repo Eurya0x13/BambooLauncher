@@ -1,4 +1,6 @@
 pub mod account;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub mod android_storage;
 pub(crate) mod artifact_download;
 pub mod curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]

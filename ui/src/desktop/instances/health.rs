@@ -121,6 +121,10 @@ impl AppShell {
                     .on_click(cx.listener(move |view, _, _, cx| view.check_health(id, false, cx))),
                 ),
         );
+        #[cfg(target_os = "android")]
+        if let Some(instance) = self.library.instance(id) {
+            panel = panel.child(self.mobile_actions(instance, busy, cx));
+        }
         let Some(state) = &self.detail.health else {
             return panel.child(TEXT_CAPTION.apply(muted(
                 tr!("检查 Java、游戏文件、模组和图形配置，查看最近的异常退出。"),
