@@ -531,8 +531,21 @@ pub fn save_store(path: &Path, store: &TouchControlsStore) -> Result<()> {
 
 /// Produce the JSON payload consumed by Android `GameActivity` (`ControlProfile.parse`).
 pub fn load_for_launch(controls_path: Option<&Path>, language: &str) -> Result<String> {
+    layout_for_instance(controls_path, language, None)
+}
+
+pub fn layout_for_instance(
+    controls_path: Option<&Path>,
+    language: &str,
+    selected: Option<&str>,
+) -> Result<String> {
     let store = load_store(controls_path, language);
-    Ok(serde_json::to_string(store.active())?)
+    let profile = store
+        .profiles
+        .iter()
+        .find(|p| Some(p.id.as_str()) == selected)
+        .unwrap_or_else(|| store.active());
+    Ok(serde_json::to_string(profile)?)
 }
 
 fn finite_or(value: f32, fallback: f32) -> f32 {
@@ -1246,6 +1259,25 @@ mod tests {
             serde_json::from_str(&load_for_launch(Some(&path), "en-US").unwrap()).unwrap();
         assert_eq!(launch.widgets[0].x, 112.0);
         assert!(dir.path().join("touch-layout.lua").is_file());
+    }
+
+    #[test]
+    fn instance_selection_does_not_overwrite_the_active_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("controls.json");
+        let store = TouchControlsStore::default_for_language("en-US");
+        save_store(&path, &store).unwrap();
+        let read = |id: &str| -> TouchProfile {
+            serde_json::from_str(&layout_for_instance(Some(&path), "en-US", Some(id)).unwrap())
+                .unwrap()
+        };
+        let other = &store.profiles[1].id;
+        assert_eq!(&read(other).id, other);
+        assert_eq!(read("missing").id, store.active_profile_id);
+        assert_eq!(
+            load_store(Some(&path), "en-US").active_profile_id,
+            store.active_profile_id
+        );
     }
 
     #[test]

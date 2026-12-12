@@ -270,7 +270,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     @SuppressWarnings("deprecation")
-    public void bambooStartGame(long id, String request, String ready, String language, String layout, String controlsFile) {
+    public void bambooStartGame(long id, String request, String ready, String language, String layout, String controlsFile, String directory, int percent, boolean bound) {
         runOnUiThread(() -> {
             if (gameId != 0 || isFinishing() || isDestroyed()) {
                 nativeGameResult(id, RESULT_FIRST_USER + 1);
@@ -283,6 +283,9 @@ public final class LauncherActivity extends GpuiInputActivity {
                 intent.putExtra(GameActivity.STARTUP_READY_FILE, ready);
                 intent.putExtra(GameActivity.STARTUP_LANGUAGE, language);
                 intent.putExtra(GameActivity.TOUCH_LAYOUT, layout);
+                intent.putExtra(GameActivity.DIRECTORY, directory);
+                intent.putExtra(GameActivity.RENDER_PERCENT, percent);
+                intent.putExtra(GameActivity.PROFILE_BOUND, bound);
                 intent.putExtra(GameActivity.REDUCE_MOTION, reduceMotion);
                 if (controlsFile != null && !controlsFile.isEmpty()) {
                     intent.putExtra(GameActivity.TOUCH_CONTROLS_FILE, controlsFile);

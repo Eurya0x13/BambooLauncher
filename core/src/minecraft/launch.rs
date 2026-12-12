@@ -747,6 +747,7 @@ fn run(
             move |_: &mut File| {
                 drop(lock);
                 android::Game {
+                    options: &request.game,
                     runtime: &runtime,
                     cache,
                     directory: game,

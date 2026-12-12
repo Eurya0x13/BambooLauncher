@@ -85,6 +85,7 @@ fn hardware_compatibility(
 }
 
 pub(super) struct Game<'a> {
+    pub options: &'a crate::minecraft::settings::GameOptions,
     pub runtime: &'a Path,
     pub cache: &'a Path,
     pub directory: &'a Path,
@@ -345,8 +346,14 @@ impl Game<'_> {
         }
         let _session = Session;
         let path = path_text(file.path())?;
-        crate::android::start_game(id, &path, &path_text(ready.path())?)
-            .context(tr!("无法打开 Android 游戏窗口。"))?;
+        crate::android::start_game(
+            id,
+            &path,
+            &path_text(ready.path())?,
+            &path_text(self.directory)?,
+            self.options,
+        )
+        .context(tr!("无法打开 Android 游戏窗口。"))?;
         report(Event::ProcessSpawned);
         let (result, started) = loop {
             match receive.recv_timeout(std::time::Duration::from_millis(100)) {

@@ -42,6 +42,9 @@ import java.util.Arrays;
 public final class GameActivity extends NativeActivity implements DisplayManager.DisplayListener {
     public static final String LAUNCH_REQUEST = "dev.bamboo.game.LAUNCH_REQUEST";
     public static final String REDUCE_MOTION = "dev.bamboo.game.REDUCE_MOTION";
+    public static final String DIRECTORY = "dev.bamboo.game.DIRECTORY";
+    public static final String RENDER_PERCENT = "dev.bamboo.game.RENDER_PERCENT";
+    public static final String PROFILE_BOUND = "dev.bamboo.game.PROFILE_BOUND";
     public static final String TOUCH_LAYOUT = "dev.bamboo.game.TOUCH_LAYOUT";
     public static final String TOUCH_CONTROLS_FILE = "dev.bamboo.game.TOUCH_CONTROLS_FILE";
     public static final String STARTUP_READY_FILE = "dev.bamboo.game.STARTUP_READY_FILE";
@@ -66,6 +69,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native long nativePadSession();
     private static native void nativePadInput(long session, int binding, boolean pressed, boolean menuLayer);
     private static native void nativePadLook(long session, double dx, double dy);
+    private static native void nativeViewport(int width, int height, int bufferWidth, int bufferHeight);
     private static native void nativeMenuTouch(long session, int phase, int id, float x, float y, long timeNs);
     private static native void nativeMenuMouse(long session, int kind, float x, float y, int buttons);
     private static native void nativeShowFrameRates(boolean visible);
@@ -182,6 +186,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             controlProfile = ControlProfile.parseProfile(getIntent().getStringExtra(TOUCH_LAYOUT), zh);
             hudOptions = new FrameRateHud.Options(this);
             textInput = new GameTextInput(this);
+            int scale = getIntent().getIntExtra(RENDER_PERCENT, 100);
+            if (scale >= 50 && scale < 100) {
+                textInput.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+                    if (r <= l || b <= t || (r - l == or - ol && b - t == ob - ot)) return;
+                    textInput.getHolder().setFixedSize(Math.max(1, Math.round((r - l) * scale / 100f)),
+                            Math.max(1, Math.round((b - t) * scale / 100f)));
+                });
+            }
             textInput.getHolder().addCallback(this);
             addContentView(textInput, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -361,6 +373,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         publishDisplayModes();
+        if (textInput != null) {
+            nativeViewport(textInput.getWidth(), textInput.getHeight(), width, height);
+            android.util.Log.i("BambooGame", "Game viewport " + textInput.getWidth() + "x"
+                    + textInput.getHeight() + " buffer " + width + "x" + height);
+        }
         super.surfaceChanged(holder, format, width, height);
     }
 
@@ -832,6 +849,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         settingsPanel.commitSensitivity();
         File file = controlsFile();
         ControlProfile.Store store = ControlProfile.loadStoreFile(file, zh);
+        String globalProfile = store.activeProfileId;
         if (controlProfile != null) {
             // A profile migrated from the old Lua layout may only exist in memory.
             boolean matched = false;
@@ -850,8 +868,15 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         int[] colors = getIntent().getIntArrayExtra(STARTUP_COLORS);
         ControlEditorPanel panel = new ControlEditorPanel(this, store, zh, colors, new ControlEditorPanel.Callbacks() {
             @Override public boolean onSave(ControlProfile.Store updated) {
-                if (!ControlProfile.saveStoreFile(file, updated, zh)) return false;
-                controlProfile = updated.active().copy();
+                ControlProfile.Profile selected = updated.active().copy();
+                String active = updated.activeProfileId;
+                if (getIntent().getBooleanExtra(PROFILE_BOUND, false)) {
+                    updated.activeProfileId = globalProfile;
+                }
+                boolean saved = ControlProfile.saveStoreFile(file, updated, zh);
+                updated.activeProfileId = active;
+                if (!saved) return false;
+                controlProfile = selected;
                 dismissInGameLayoutEditor();
                 return true;
             }

@@ -53,7 +53,7 @@ pub(crate) struct ControlSettings {
     deadzone: SliderField,
 }
 
-fn current_language() -> &'static str {
+pub(super) fn current_language() -> &'static str {
     match Locale::current() {
         Locale::Chinese => "zh-CN",
         Locale::English => "en-US",

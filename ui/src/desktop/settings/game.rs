@@ -306,6 +306,8 @@ impl GlobalForm {
                     priority: Some(game.priority),
                     java_scheduling: Some(game.java_scheduling),
                     api: Some(game.api),
+                    render_percent: game.render_percent,
+                    touch_profile: game.touch_profile.clone(),
                     opengl: Some(game.opengl),
                     vulkan: Some(game.vulkan.clone()),
                     jvm_args: Some(game.jvm_args.clone()),
@@ -363,6 +365,8 @@ pub(in crate::desktop) struct AdvancedForm {
     priority: Entity<SelectFieldState<Option<Priority>>>,
     java_scheduling: Entity<SelectFieldState<Option<JavaScheduling>>>,
     api: Entity<SelectFieldState<Option<GraphicsApi>>>,
+    render_percent: Entity<SelectFieldState<Option<u8>>>,
+    touch_profile: Entity<SelectFieldState<Option<String>>>,
     opengl: Entity<SelectFieldState<Option<OpenGlRenderer>>>,
     vulkan: Entity<SelectFieldState<Option<VulkanDriver>>>,
     saved_vulkan: Option<VulkanDriver>,
@@ -447,6 +451,20 @@ impl AdvancedForm {
                 "原设置 - Mesa Zink",
             ));
         }
+        let mut scales = vec![Choice::localized(None, "原生分辨率")];
+        for percent in [90, 80, 75, 70, 60, 50] {
+            scales.push(Choice::new(Some(percent), format!("{percent}%")));
+        }
+        let mut layouts = vec![Choice::localized(None, "跟随全局")];
+        if local && cfg!(target_os = "android") {
+            let store = bamboo_core::touch_controls::load_store(
+                super::controls::controls_file_path().as_deref(),
+                super::controls::current_language(),
+            );
+            for profile in store.profiles {
+                layouts.push(Choice::new(Some(profile.id), profile.name));
+            }
+        }
         let mut gl = options(local, [(OpenGlRenderer::System, "系统默认")]);
         if cfg!(target_os = "android") {
             gl.push(Choice::new(Some(OpenGlRenderer::MobileGl), "MobileGL"));
@@ -517,6 +535,8 @@ impl AdvancedForm {
                 |_, _, _| {},
             ),
             api: select(api, values.api, window, cx, |_, _, _| {}),
+            render_percent: select(scales, values.render_percent, window, cx, |_, _, _| {}),
+            touch_profile: select(layouts, values.touch_profile, window, cx, |_, _, _| {}),
             opengl: select(gl, values.opengl, window, cx, |_, _, _| {}),
             saved_vulkan: values.vulkan.clone(),
             vulkan: select(vk, values.vulkan, window, cx, |_, _, _| {}),
@@ -586,6 +606,18 @@ impl AdvancedForm {
                 .copied()
                 .flatten(),
             api: self.api.read(cx).selected_value().copied().flatten(),
+            render_percent: self
+                .render_percent
+                .read(cx)
+                .selected_value()
+                .copied()
+                .flatten(),
+            touch_profile: self
+                .touch_profile
+                .read(cx)
+                .selected_value()
+                .cloned()
+                .flatten(),
             opengl: self.opengl.read(cx).selected_value().copied().flatten(),
             vulkan: self
                 .vulkan
@@ -616,6 +648,10 @@ impl AdvancedForm {
         self.java_scheduling
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.api
+            .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
+        self.render_percent
+            .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
+        self.touch_profile
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.opengl
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
@@ -728,6 +764,8 @@ impl AdvancedForm {
         let args_custom = !self.local || values.jvm_args.is_some();
         let graphics = if self.local
             && values.api.is_none()
+            && values.render_percent.is_none()
+            && values.touch_profile.is_none()
             && values.opengl.is_none()
             && values.vulkan.is_none()
         {
@@ -929,6 +967,14 @@ impl AdvancedForm {
     fn graphics_rows(&self, settings: &GameSettings, cx: &App) -> Div {
         let android = cfg!(target_os = "android");
         div()
+            .children((android && self.local).then(|| setting_row(
+                tr!("游戏分辨率"), tr!("按屏幕宽高缩放游戏画面，不影响启动器和触控布局。"),
+                menu("render-percent", tr!("游戏分辨率"), &self.render_percent, cx), cx,
+            )))
+            .children((android && self.local).then(|| setting_row(
+                tr!("触控方案"), tr!("方案被删除时使用全局方案。"),
+                menu("touch-profile", tr!("触控方案"), &self.touch_profile, cx), cx,
+            )))
             .child(setting_row(
                 tr!("OpenGL 渲染器"),
                 if android {

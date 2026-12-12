@@ -35,6 +35,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "render_scale.h"
+
 #define TAG "BambooGame"
 #define NS_PER_SECOND INT64_C(1000000000)
 
@@ -69,6 +71,7 @@ static struct {
     int keyboard_offset_y;
     int text_request, text_bottom;
     int tapped_y;
+    int view_width, view_height, buffer_width, buffer_height;
     int64_t last_editor_tap_ns;
     double density_scale;
 } input_queue = {
@@ -368,17 +371,30 @@ enum {
     TEXT_INPUT_STOP = 3,
 };
 
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeViewport(
+        JNIEnv *env, jclass cls, jint width, jint height, jint buffer_width, jint buffer_height) {
+    (void)env;
+    (void)cls;
+    pthread_mutex_lock(&input_queue.lock);
+    input_queue.view_width = width;
+    input_queue.view_height = height;
+    input_queue.buffer_width = buffer_width;
+    input_queue.buffer_height = buffer_height;
+    pthread_mutex_unlock(&input_queue.lock);
+}
+
 void bamboo_text_input_start(int bottom) {
     pthread_mutex_lock(&input_queue.lock);
     if (input_queue.enabled && input_queue.text_window) {
         input_queue.text_request = TEXT_INPUT_START;
-        input_queue.text_bottom = bottom;
+        input_queue.text_bottom = bamboo_view_bottom(bottom, input_queue.view_height, input_queue.buffer_height);
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
 
 void bamboo_text_input_area(int bottom) {
     pthread_mutex_lock(&input_queue.lock);
+    bottom = bamboo_view_bottom(bottom, input_queue.view_height, input_queue.buffer_height);
     if (input_queue.enabled && input_queue.text_window && input_queue.text_bottom != bottom &&
         input_queue.text_request != TEXT_INPUT_STOP) {
         if (input_queue.text_request != TEXT_INPUT_START) input_queue.text_request = TEXT_INPUT_AREA;
@@ -1541,6 +1557,10 @@ static void input_move(void *target, bool relative, double x, double y) {
         x += window->virtualCursorPosX;
         y += window->virtualCursorPosY;
     } else {
+        pthread_mutex_lock(&input_queue.lock);
+        x = bamboo_buffer_position(x, input_queue.view_width, input_queue.buffer_width);
+        y = bamboo_buffer_position(y, input_queue.view_height, input_queue.buffer_height);
+        pthread_mutex_unlock(&input_queue.lock);
         _glfwSetCursorPosNull(window, x, y);
     }
     _glfwInputCursorPos(window, x, y);

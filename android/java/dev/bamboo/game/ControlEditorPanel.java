@@ -329,6 +329,11 @@ public final class ControlEditorPanel extends ControlSurface {
         String[] tools = zh
                 ? new String[]{"选择控件", "磁吸对齐", "隐藏工具栏", "重置当前布局"}
                 : new String[]{"Select control", "Snap to guides", "Hide toolbar", "Reset layout"};
+        if (getContext() instanceof LayoutEditorActivity) {
+            tools = new String[]{tools[0], tools[1], tools[2], tools[3],
+                    zh ? "导入方案" : "Import profile", zh ? "导出方案" : "Export profile",
+                    zh ? "分享方案" : "Share profile"};
+        }
         choose(zh ? "布局工具" : "Layout tools", tools, snapEnabled ? 1 : -1, which -> {
             switch (which) {
                 case 0: showWidgetList(); break;
@@ -338,8 +343,36 @@ public final class ControlEditorPanel extends ControlSurface {
                     break;
                 case 2: showTools(false); break;
                 case 3: confirmReset(); break;
+                case 4: case 5: case 6:
+                    ((LayoutEditorActivity)getContext()).transfer(which - 4, store.active());
+                    break;
             }
         });
+    }
+
+    void importProfile(JSONObject object) throws JSONException {
+        if (store.profiles.size() >= ControlProfile.MAX_PROFILES ||
+                object.getJSONArray("widgets").length() > ControlProfile.MAX_WIDGETS) {
+            throw new JSONException("Profile limit");
+        }
+        ControlProfile.Profile profile = ControlProfile.Profile.fromJson(object);
+        if (profile.widgets.isEmpty()) throw new JSONException("Empty layout");
+        profile.id = java.util.UUID.randomUUID().toString();
+        profile.preset = "custom";
+        store.profiles.add(profile);
+        selectProfile(profile);
+    }
+
+    private void selectProfile(ControlProfile.Profile profile) {
+        store.activeProfileId = profile.id;
+        profileBtn.setText(profile.name);
+        overlay.setSelectedIndex(-1);
+        overlay.setProfile(profile);
+        undoStack.clear();
+        redoStack.clear();
+        pushUndoSnapshot();
+        updateUndoButtons();
+        refreshInspector();
     }
 
     private void showProfileChooser() {
@@ -353,15 +386,7 @@ public final class ControlEditorPanel extends ControlSurface {
             if (store.activeProfileId.equals(store.profiles.get(which).id)) {
                 return;
             }
-            store.activeProfileId = store.profiles.get(which).id;
-            profileBtn.setText(store.active().name);
-            overlay.setSelectedIndex(-1);
-            overlay.setProfile(store.active());
-            undoStack.clear();
-            redoStack.clear();
-            pushUndoSnapshot();
-            updateUndoButtons();
-            refreshInspector();
+            selectProfile(store.profiles.get(which));
         });
     }
 

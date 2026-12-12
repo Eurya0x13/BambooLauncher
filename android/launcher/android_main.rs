@@ -248,13 +248,23 @@ fn open_layout_editor(controls_path: &Path, language: &str) -> Result<()> {
     .map_err(anyhow::Error::msg)
 }
 
-fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
+fn start_game(
+    id: i64,
+    path: &str,
+    ready: &str,
+    directory: &str,
+    options: &bamboo_core::minecraft::settings::GameOptions,
+) -> Result<()> {
     let language = match Locale::current() {
         Locale::Chinese => "zh-CN",
         Locale::English => "en-US",
     };
     let controls_path = bamboo_core::android::touch_controls_path();
-    let layout = bamboo_core::touch_controls::load_for_launch(controls_path.as_deref(), language)?;
+    let layout = bamboo_core::touch_controls::layout_for_instance(
+        controls_path.as_deref(),
+        language,
+        options.touch_profile.as_deref(),
+    )?;
     let controls_file = controls_path
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
@@ -262,6 +272,7 @@ fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
     activity::with_env(|env| {
         let activity = activity::activity(env)?;
         let path = env.new_string(path).map_err(|error| error.to_string())?;
+        let directory = env.new_string(directory).map_err(|e| e.to_string())?;
         let ready = env.new_string(ready).map_err(|error| error.to_string())?;
         let layout = env.new_string(&layout).map_err(|error| error.to_string())?;
         let language = env
@@ -274,7 +285,7 @@ fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
             &activity,
             jni::jni_str!("bambooStartGame"),
             jni::jni_sig!(
-                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZ)V"
             ),
             &[
                 JValue::Long(id),
@@ -283,6 +294,9 @@ fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
                 JValue::Object(&language),
                 JValue::Object(&layout),
                 JValue::Object(&controls_file),
+                JValue::Object(&directory),
+                JValue::Int(options.render_percent.unwrap_or(100).into()),
+                JValue::Bool(options.touch_profile.is_some()),
             ],
         )
         .map_err(|error| {

@@ -7,7 +7,7 @@ use android_activity::AndroidApp;
 use anyhow::{Context as _, Result};
 
 type RoomCommand = fn(&str, &str, &str) -> Result<String>;
-type StartGame = fn(i64, &str, &str) -> Result<()>;
+type StartGame = fn(i64, &str, &str, &str, &crate::minecraft::settings::GameOptions) -> Result<()>;
 type ProcessorExecutable = fn() -> Result<PathBuf>;
 type PublishPackExport = fn(&Path) -> Result<String>;
 type OpenLayoutEditor = fn(&Path, &str) -> Result<()>;
@@ -72,8 +72,14 @@ pub fn open_layout_editor(path: &Path, language: &str) -> Result<()> {
     (host()?.open_layout_editor)(path, language)
 }
 
-pub(crate) fn start_game(id: i64, path: &str, ready: &str) -> Result<()> {
-    (host()?.start_game)(id, path, ready)
+pub(crate) fn start_game(
+    id: i64,
+    path: &str,
+    ready: &str,
+    directory: &str,
+    options: &crate::minecraft::settings::GameOptions,
+) -> Result<()> {
+    (host()?.start_game)(id, path, ready, directory, options)
 }
 
 pub(crate) fn processor_executable() -> Result<PathBuf> {

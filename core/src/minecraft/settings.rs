@@ -184,6 +184,10 @@ pub struct GameOptions {
     pub api: GraphicsApi,
     pub opengl: OpenGlRenderer,
     pub vulkan: VulkanDriver,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub render_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touch_profile: Option<String>,
     pub jvm_args: String,
 }
 
@@ -205,6 +209,10 @@ pub struct InstanceOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vulkan: Option<VulkanDriver>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub render_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touch_profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub jvm_args: Option<String>,
 }
 
@@ -218,6 +226,14 @@ impl InstanceOptions {
             api: self.api.unwrap_or(global.api),
             opengl: self.opengl.unwrap_or(global.opengl),
             vulkan: self.vulkan.clone().unwrap_or_else(|| global.vulkan.clone()),
+            render_percent: self
+                .render_percent
+                .or(global.render_percent)
+                .filter(|value| (50..=100).contains(value)),
+            touch_profile: self
+                .touch_profile
+                .clone()
+                .or_else(|| global.touch_profile.clone()),
             jvm_args: self
                 .jvm_args
                 .clone()

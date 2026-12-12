@@ -2,6 +2,15 @@ package dev.bamboo.game;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.widget.Toast;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -27,6 +36,75 @@ public final class LayoutEditorActivity extends Activity {
     public static final String EXTRA_LANGUAGE = "dev.bamboo.game.LANGUAGE";
 
     private ControlEditorPanel panel;
+    private static final int IMPORT = 101, EXPORT = 102;
+    private static final int MAX_BYTES = 128 * 1024;
+    private byte[] exportBytes;
+    private boolean zh;
+
+    void transfer(int action, ControlProfile.Profile profile) {
+        try {
+            if (action == 0) {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"), IMPORT);
+                return;
+            }
+            String json = profile.toJson().toString(2);
+            if (action == 1) {
+                exportBytes = json.getBytes(StandardCharsets.UTF_8);
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                        .putExtra(Intent.EXTRA_TITLE, "bamboo-controls.json"), EXPORT);
+            } else {
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, json), zh ? "分享方案" : "Share profile"));
+            }
+        } catch (Exception error) {
+            transferError();
+        }
+    }
+
+    private void transferError() {
+        Toast.makeText(this, zh ? "无法导入或导出方案，请检查文件、授权及方案数量。"
+                : "Check the profile file, document access and profile limit.", Toast.LENGTH_LONG).show();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || (request != IMPORT && request != EXPORT)) return;
+        Uri uri = data == null ? null : data.getData();
+        if (uri == null || !"content".equals(uri.getScheme())) { transferError(); return; }
+        byte[] bytes = exportBytes;
+        exportBytes = null;
+        new Thread(() -> {
+            try {
+                if (request == EXPORT) {
+                    if (bytes == null) throw new IOException("Missing profile");
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new IOException("No output");
+                        out.write(bytes);
+                    }
+                    return;
+                }
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new IOException("No input");
+                    byte[] block = new byte[4096];
+                    for (int count; (count = in.read(block)) != -1;) {
+                        if (buffer.size() + count > MAX_BYTES) throw new IOException("Profile too large");
+                        buffer.write(block, 0, count);
+                    }
+                }
+                JSONObject profile = new JSONObject(buffer.toString("UTF-8"));
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    try { panel.importProfile(profile); }
+                    catch (Exception error) { transferError(); }
+                });
+            } catch (Exception error) {
+                runOnUiThread(this::transferError);
+            }
+        }, "TouchProfileIO").start();
+    }
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
@@ -48,7 +126,7 @@ public final class LayoutEditorActivity extends Activity {
 
         String path = getIntent().getStringExtra(EXTRA_CONTROLS_FILE);
         String language = getIntent().getStringExtra(EXTRA_LANGUAGE);
-        boolean zh = language == null || language.startsWith("zh");
+        zh = language == null || language.startsWith("zh");
         File file = path != null && !path.isEmpty() ? new File(path) : null;
         ControlProfile.Store store = ControlProfile.loadStoreFile(file, zh);
 

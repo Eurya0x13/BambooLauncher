@@ -81,3 +81,24 @@ fn manual_memory_is_bounded_by_host_and_quoting_is_preserved() {
     );
     assert!(jvm_arguments(r#""-ea"#).is_err());
 }
+
+#[test]
+fn game_scale_never_changes_launcher_scale_and_defaults_to_native() -> Result<()> {
+    let global = GameOptions::default();
+    let mut local: InstanceOptions = serde_json::from_str("{}")?;
+    assert_eq!(local.resolve(&global).render_percent, None);
+    for percent in [0, 1, 49, 101, 255] {
+        local.render_percent = Some(percent);
+        assert_eq!(local.resolve(&global).render_percent, None);
+    }
+    local.render_percent = Some(80);
+    local.touch_profile = Some("two-finger".into());
+    let saved: InstanceOptions = serde_json::from_slice(&serde_json::to_vec(&local)?)?;
+    assert_eq!(saved.resolve(&global).render_percent, Some(80));
+    assert_eq!(
+        saved.resolve(&global).touch_profile.as_deref(),
+        Some("two-finger")
+    );
+    assert_eq!(global, GameOptions::default());
+    Ok(())
+}
