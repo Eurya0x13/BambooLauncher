@@ -382,6 +382,11 @@ final class StartupPanel extends FrameLayout {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         }
+        return cutoutInsets(insets);
+    }
+
+    static Insets cutoutInsets(WindowInsets insets) {
+        if (insets == null) return Insets.NONE;
         DisplayCutout cutout = insets.getDisplayCutout();
         return cutout == null ? Insets.NONE : Insets.of(cutout.getSafeInsetLeft(),
                 cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());

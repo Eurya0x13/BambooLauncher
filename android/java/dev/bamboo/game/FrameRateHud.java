@@ -16,7 +16,6 @@ import android.system.OsConstants;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowInsets;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
@@ -109,8 +108,9 @@ final class FrameRateHud {
         background.setColor(0xd9151918);
         background.setStroke(dp(strings, 1), 0x557e918b);
         panel.setBackground(background);
-        WindowInsets insets = decor.getRootWindowInsets();
-        Insets safe = insets == null ? Insets.NONE : StartupPanel.safeInsets(insets);
+        // On resume the status bar can still be visible until immersive mode
+        // takes effect. Only the physical cutout should offset this fixed HUD.
+        Insets safe = StartupPanel.cutoutInsets(decor.getRootWindowInsets());
         int height = dp(strings, 25);
         int available = decor.getWidth() - 2 * Math.max(safe.left, safe.right);
         // Reserve both layers at once, so going through a menu never moves the numbers.
