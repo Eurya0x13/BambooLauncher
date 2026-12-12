@@ -541,11 +541,14 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeShowFrameRates(
     bamboo_frame_rates_show(visible == JNI_TRUE);
 }
 
-JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEnv *env, jclass cls) {
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEnv *env, jclass cls, jboolean world) {
     (void)env;
     (void)cls;
     // FrameRateHud reads 16 bits per field in the order shown.
     const BambooFrameMetrics metrics = bamboo_frame_rates_snapshot();
+    // Reuse the one-second HUD sample. Do not enable frame feedback just for advice.
+    if (world && metrics.present_fps && metrics.present_fps < BAMBOO_FRAME_METRIC_ESTIMATED)
+        fprintf(stderr, "Bamboo world fps: %u\n", (unsigned)metrics.present_fps);
     return (jlong)(((uint64_t)metrics.submit_fps << 32) |
                    ((uint64_t)metrics.present_fps << 16) | metrics.present_interval_tenths_ms);
 }

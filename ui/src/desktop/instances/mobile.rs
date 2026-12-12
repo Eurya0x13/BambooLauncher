@@ -1,5 +1,9 @@
 use super::*;
-use crate::minecraft;
+use crate::minecraft::{
+    self,
+    launch::android_advice::Advice,
+    settings::{MemoryMode, MemorySetting},
+};
 
 impl AppShell {
     pub(super) fn mobile_actions(
@@ -82,5 +86,65 @@ impl AppShell {
             });
         })
         .detach();
+    }
+
+    pub(super) fn advice_button(
+        &self,
+        id: ItemId,
+        a: &Advice,
+        busy: bool,
+        cx: &Context<Self>,
+    ) -> Button {
+        let lines = vec![
+            a.gpu.clone(),
+            a.measured
+                .map(|fps| tr_format!("最近一次世界上屏中位数 {} FPS", fps))
+                .unwrap_or_else(|| {
+                    tr!(
+                        "未取得足够的世界上屏样本，保持当前分辨率。开启上屏帧率浮窗后再进世界采样。"
+                    )
+                    .to_string()
+                }),
+            tr_format!("可用内存 {} MiB - 建议上限 {} MiB", a.available, a.heap),
+            tr_format!("建议比例 {}% - 视距 {} 区块", a.scale, a.distance),
+        ];
+        let (scale, distance, heap) = (a.scale, a.distance, a.heap);
+        Button::new("device-advice", tr!("设备性能建议"))
+            .tile()
+            .variant(ButtonVariant::Outline)
+            .state(ButtonState::disabled_if(busy))
+            .on_click(cx.listener(move |view, _, win, cx| {
+                view.confirm(
+                    tr!("设备性能建议"),
+                    tr!("将修改此实例的渲染比例、Java 内存上限和游戏视距。").into(),
+                    lines.clone(),
+                    tr!("使用建议设置"),
+                    ButtonVariant::Primary,
+                    win,
+                    cx,
+                    move |v, _, cx| {
+                        if v.instance_busy(id) {
+                            return;
+                        }
+                        let Some(instance) = v.library.instance_mut(id) else {
+                            return;
+                        };
+                        let mut options = instance.options.clone();
+                        options.render_percent = (scale != 100).then_some(scale);
+                        options.memory = Some(MemorySetting {
+                            mode: MemoryMode::Manual,
+                            limit_mib: heap,
+                        });
+                        if let Err(e) = store::apply_mobile_options(instance, &options, distance) {
+                            v.notify_error(format!("{e:#}"), cx);
+                        } else {
+                            instance.options = options;
+                            v.detail.settings.remove(&id);
+                            v.detail.health = None;
+                            v.notify_success(tr!("已保存实例设置"), cx);
+                        }
+                    },
+                );
+            }))
     }
 }

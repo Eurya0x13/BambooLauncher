@@ -12,6 +12,8 @@ pub(super) enum State {
 }
 
 pub(super) struct Summary {
+    #[cfg(target_os = "android")]
+    advice: Option<minecraft::launch::android_advice::Advice>,
     checks: health::Report,
     mods: std::io::Result<diagnostics::Audit>,
     failed: std::io::Result<Option<(uuid::Uuid, String)>>,
@@ -69,6 +71,12 @@ impl AppShell {
                 health::inspect(&req)
             };
             checked.map(|checks| Summary {
+                #[cfg(target_os = "android")]
+                advice: minecraft::launch::android_advice::Advice::read(
+                    &req.instance,
+                    !matches!(req.loader, minecraft::Loader::Vanilla),
+                    req.game.render_percent.unwrap_or(100),
+                ),
                 checks,
                 mods: diagnostics::audit(
                     &req.content.join("game/mods"),
@@ -229,6 +237,15 @@ impl AppShell {
                         .on_click(cx.listener(move |v, _, win, cx| v.open_mod_audit(id, win, cx))),
                 ),
             );
+        }
+        #[cfg(target_os = "android")]
+        if let Some(advice) = &summary.advice
+            && self
+                .library
+                .instance(id)
+                .is_some_and(|i| i.shared_directory.is_none())
+        {
+            panel = panel.child(self.advice_button(id, advice, busy, cx));
         }
         match &summary.failed {
             Ok(Some((record, when))) => {

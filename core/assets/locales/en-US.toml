@@ -10,6 +10,10 @@
 "迁移此隔离实例的全部数据，校验通过后移除原目录。两种应用存储均会随卸载清除。" = "Move this isolated instance and remove its original directory after verification. Uninstalling the app removes both locations."
 "迁移完成" = "Move complete"
 "迁移中，请勿退出启动器。" = "Moving files. Keep the launcher open."
+"设备性能建议" = "Device recommendations"
+"使用建议设置" = "Apply recommendations"
+"未取得足够的世界上屏样本，保持当前分辨率。开启上屏帧率浮窗后再进世界采样。" = "Not enough world samples. Keeping the current resolution. Enable the presentation FPS overlay in a world to collect samples."
+"将修改此实例的渲染比例、Java 内存上限和游戏视距。" = "Change this instance's render scale, Java heap limit and view distance."
 "未检测到可用存储。" = "No accessible storage found."
 "清单包含桌面原生库" = "Desktop native library in manifest"
 "清单包含 x86-64 原生库" = "x86-64 native library in manifest"
@@ -1499,6 +1503,9 @@
 "同名快捷方式过多。" = "Too many shortcuts with the same name."
 
 [formats]
+"可用内存 {} MiB - 建议上限 {} MiB" = "Available memory {} MiB - Suggested heap {} MiB"
+"建议比例 {}% - 视距 {} 区块" = "Suggested resolution {}% - View distance {} chunks"
+"最近一次世界上屏中位数 {} FPS" = "Last session median world presentation rate {} FPS"
 "运行时图形错误 - {}" = "Runtime graphics failure - {}"
 "已提交游戏画面 - {}" = "Game frame submitted - {}"
 "请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."

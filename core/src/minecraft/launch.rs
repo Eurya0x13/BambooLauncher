@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_os = "android", test))]
+pub mod android_advice;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub mod android_vulkan;
 #[cfg(target_os = "android")]

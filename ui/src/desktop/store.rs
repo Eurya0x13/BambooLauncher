@@ -571,3 +571,30 @@ fn real_directory(path: &Path) -> Result<bool> {
 #[cfg(test)]
 #[path = "../../../test/ui/desktop/store.rs"]
 mod tests;
+
+#[cfg(target_os = "android")]
+pub(super) fn apply_mobile_options(
+    instance: &Instance,
+    options: &InstanceOptions,
+    distance: u8,
+) -> Result<()> {
+    let directory = instance
+        .directory
+        .as_deref()
+        .context(tr!("实例还未安装完成"))?;
+    anyhow::ensure!(instance.shared_directory.is_none(), "Shared game directory");
+    let _lock = minecraft::game_directory::lock(directory)?;
+    let _active = minecraft::game_directory::lock_if_present(directory)?;
+    let file = directory.join(CONFIG_FILE);
+    let original = load_matching_config(&file, instance)?;
+    let mut updated = original.clone();
+    updated["options"] = serde_json::to_value(options)?;
+    write(&file, &updated)?;
+    if let Err(error) =
+        minecraft::launch::android_advice::apply_distance(&directory.join("game"), distance)
+    {
+        write(&file, &original)?;
+        return Err(error);
+    }
+    Ok(())
+}

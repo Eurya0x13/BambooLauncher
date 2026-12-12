@@ -73,7 +73,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native void nativeMenuTouch(long session, int phase, int id, float x, float y, long timeNs);
     private static native void nativeMenuMouse(long session, int kind, float x, float y, int buttons);
     private static native void nativeShowFrameRates(boolean visible);
-    private static native long nativeFrameRates();
+    private static native long nativeFrameRates(boolean world);
     private static native int nativeDisplayVoteMilliHz();
     private static native void nativeSurfacePaused();
     private static native void nativeBeginStartup();
@@ -937,7 +937,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             frameRateHud = new FrameRateHud(this, decor, hudOptions, controlProfile);
             nativeShowFrameRates(hudOptions.needsFrames());
         } else {
-            frameRateHud.update(hudOptions.needsFrames() ? nativeFrameRates() : -1L);
+            frameRateHud.update(hudOptions.needsFrames() ? nativeFrameRates(nativeGameScene() == GamePerformanceManager.WORLD) : -1L);
         }
         syncWindowRefreshRate();
         uiHandler.removeCallbacks(pollFrameRates);
