@@ -26,6 +26,8 @@ tar -xzf "$archive" -C "$scratch" --strip-components=4 \
     "$archive_root/MobileGL/MG_Util/Texture/TextureUploadBoxes.h"
 mobilegl_gles="$scratch"
 cc_flags=(-std=c11 -O2 -Wall -Wextra -Werror -I "$game")
+"${CC:-cc}" "${cc_flags[@]}" "$c_tests/zink_route_test.c" -o "$scratch/zink_route_test"
+"$scratch/zink_route_test"
 rates_source="$game/present/frame_rates.c"
 "${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
     "$game/host/thread_sched.c" "$game/host/jvm_tuning.c" "$c_tests/thread_sched_test.c" -o "$scratch/thread_sched_test"

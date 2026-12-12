@@ -1,0 +1,252 @@
+--- a/src/egl/main/eglcurrent.h
++++ b/src/egl/main/eglcurrent.h
+@@ -66,8 +66,8 @@
+ static inline EGLBoolean
+ _eglIsApiValid(EGLenum api)
+ {
+-#if HAVE_OPENGL && !DETECT_OS_ANDROID
+-   /* OpenGL is not a valid/supported API on Android */
++#if HAVE_OPENGL
++   /* The app-private EGL provider exposes desktop GL via Zink */
+    if (api == EGL_OPENGL_API)
+       return true;
+ #endif
+--- a/src/egl/main/eglapi.c
++++ b/src/egl/main/eglapi.c
+@@ -695,7 +695,8 @@
+        * If the initialisation fails, try again using only software rendering.
+        */
+       if (!_eglDriver.Initialize(disp)) {
+-         if (disp->Options.ForceSoftware)
++         /* Bamboo already selected Zink. Only the host can retry with another HAL. */
++         if (disp->Platform == _EGL_PLATFORM_ANDROID || disp->Options.ForceSoftware)
+             RETURN_EGL_ERROR(disp, EGL_NOT_INITIALIZED, EGL_FALSE);
+          else {
+             bool success = false;
+--- a/src/gallium/frontends/dri/meson.build
++++ b/src/gallium/frontends/dri/meson.build
+@@ -37,7 +37,7 @@
+ endif
+ 
+ libdri_c_args = []
+-if with_gallium_zink and not with_platform_android
++if with_gallium_zink
+   if with_glvnd
+     libdri_c_args += '-DKOPPER_LIB_NAMES="libEGL_@0@ and libGLX_@0@"'.format(glvnd_vendor_name)
+   else
+--- a/src/gallium/drivers/zink/zink_instance.py
++++ b/src/gallium/drivers/zink/zink_instance.py
+@@ -48,6 +48,7 @@
+         conditions=["have_KHR_surface"]),
+     Extension("VK_KHR_wayland_surface"),
+     Extension("VK_KHR_xcb_surface"),
++    Extension("VK_KHR_android_surface"),
+     Extension("VK_KHR_win32_surface"),
+     Extension("VK_EXT_swapchain_colorspace"),
+ ]
+--- a/src/gallium/drivers/zink/zink_kopper.h
++++ b/src/gallium/drivers/zink/zink_kopper.h
+@@ -65,6 +65,7 @@
+    unsigned num_images;
+    uint32_t present_batch; // wait for this batch before destroying the swapchain
+    VkSwapchainCreateInfoKHR scci;
++   VkSurfaceTransformFlagBitsKHR initial_transform;
+    unsigned num_acquires;
+    unsigned max_acquires;
+    unsigned async_presents;
+@@ -76,6 +77,7 @@
+ enum kopper_type {
+    KOPPER_X11,
+    KOPPER_WAYLAND,
++   KOPPER_ANDROID,
+    KOPPER_WIN32
+ };
+ 
+--- a/src/gallium/drivers/zink/zink_kopper.c
++++ b/src/gallium/drivers/zink/zink_kopper.c
+@@ -29,6 +29,7 @@
+ #include "zink_surface.h"
+ #include "zink_resource.h"
+ #include "zink_kopper.h"
++#include "bamboo_wsi.h"
+ 
+ static void
+ zink_kopper_set_present_mode_for_interval(struct kopper_displaytarget *cdt, int interval)
+@@ -38,7 +39,7 @@
+     cdt->present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+ #else
+    assert(interval >= 0); /* TODO: VK_PRESENT_MODE_FIFO_RELAXED_KHR */
+-   if (interval == 0) {
++   if (interval == 0 && (cdt->present_modes & BITFIELD_BIT(VK_PRESENT_MODE_MAILBOX_KHR))) {
+       /* Many wayland EGL applications will set SwapInterval 0, and then
+        * use frame callbacks to do their own pacing. These applications
+        * don't want tearing artifacts.
+@@ -53,7 +54,7 @@
+          cdt->present_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+       else
+          cdt->present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+-   } else if (interval > 0) {
++   } else {
+       cdt->present_mode = VK_PRESENT_MODE_FIFO_KHR;
+    }
+    assert(cdt->present_modes & BITFIELD_BIT(cdt->present_mode));
+@@ -65,6 +66,9 @@
+ {
+    VkStructureType type = cdt->info.bos.sType;
+    switch (type) {
++   case VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR:
++      cdt->type = KOPPER_ANDROID;
++      break;
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+    case VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR:
+       cdt->type = KOPPER_X11;
+@@ -94,6 +98,10 @@
+    init_dt_type(cdt);
+    VkStructureType type = cdt->info.bos.sType;
+    switch (type) {
++   case VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR:
++      error = VKSCR(CreateAndroidSurfaceKHR)(screen->instance,
++         (const VkAndroidSurfaceCreateInfoKHR *)&cdt->info.bos, NULL, &surface);
++      break;
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+    case VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR: {
+ #ifdef GLX_USE_APPLEGL
+@@ -227,6 +235,9 @@
+ {
+    struct hash_entry *he = NULL;
+    switch (cdt->type) {
++   case KOPPER_ANDROID:
++      he = _mesa_hash_table_search(&screen->dts, ((VkAndroidSurfaceCreateInfoKHR *)&cdt->info.bos)->window);
++      break;
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+    case KOPPER_X11: {
+       VkXcbSurfaceCreateInfoKHR *xcb = (VkXcbSurfaceCreateInfoKHR *)&cdt->info.bos;
+@@ -318,14 +329,19 @@
+                                    : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+       cswap->scci.clipped = VK_TRUE;
+    }
++   cswap->initial_transform = cdt->caps.currentTransform;
+    cswap->scci.presentMode = cdt->present_mode;
+    cswap->scci.minImageCount = cdt->caps.minImageCount;
+-   cswap->scci.preTransform = cdt->caps.currentTransform;
++   /* OpenGL coordinates have not been pre-rotated for the Android display. */
++   cswap->scci.preTransform = cdt->type == KOPPER_ANDROID &&
++      (cdt->caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
++      ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : cdt->caps.currentTransform;
+    if (cdt->formats[1])
+       cswap->scci.pNext = &cdt->format_list;
+ 
+    /* different display platforms have, by vulkan spec, different sizing methodologies */
+    switch (cdt->type) {
++   case KOPPER_ANDROID:
+    case KOPPER_X11:
+    case KOPPER_WIN32:
+       /* With Xcb, minImageExtent, maxImageExtent, and currentExtent must always equal the window size.
+@@ -463,6 +479,7 @@
+          case KOPPER_X11:
+             _mesa_hash_table_init(&screen->dts, screen, NULL, _mesa_key_pointer_equal);
+             break;
++         case KOPPER_ANDROID:
+          case KOPPER_WAYLAND:
+          case KOPPER_WIN32:
+             _mesa_hash_table_init(&screen->dts, screen, _mesa_hash_pointer, _mesa_key_pointer_equal);
+@@ -516,6 +533,9 @@
+ 
+    simple_mtx_lock(&screen->dt_lock);
+    switch (cdt->type) {
++   case KOPPER_ANDROID:
++      _mesa_hash_table_insert(&screen->dts, ((VkAndroidSurfaceCreateInfoKHR *)&cdt->info.bos)->window, cdt);
++      break;
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+    case KOPPER_X11: {
+       VkXcbSurfaceCreateInfoKHR *xcb = (VkXcbSurfaceCreateInfoKHR *)&cdt->info.bos;
+@@ -866,7 +886,10 @@
+    swapchain->last_present = cpi->image;
+    if (cpi->indefinite_acquire)
+       p_atomic_dec(&swapchain->num_acquires);
+-   if (error2 == VK_SUBOPTIMAL_KHR && cdt->swapchain == swapchain)
++   if (error2 == VK_SUBOPTIMAL_KHR && cdt->swapchain == swapchain &&
++       !(cdt->type == KOPPER_ANDROID &&
++         bamboo_zink_keep_rotated_chain(error2, &swapchain->scci, swapchain->initial_transform,
++                                        screen->pdev, VKSCR(GetPhysicalDeviceSurfaceCapabilitiesKHR))))
+       cpi->res->obj->new_dt = true;
+ 
+    /* with implicit sync, the submit above already waited on the semaphore */
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -3513,7 +3513,8 @@
+ 
+    u_trace_state_init();
+ 
+-   screen->loader_lib = util_dl_open(VK_LIBNAME);
++   const char *loader = getenv("BAMBOO_ZINK_VULKAN");
++   screen->loader_lib = util_dl_open(loader ? loader : VK_LIBNAME);
+    if (!screen->loader_lib) {
+       if (!screen->driver_name_is_inferred)
+          mesa_loge("ZINK: failed to load "VK_LIBNAME);
+@@ -3540,14 +3541,14 @@
+ 
+    simple_mtx_lock(&instance_lock);
+    if (++instance_refcount == 1) {
++      memset(&instance_info, 0, sizeof(instance_info));
+       instance_info.loader_version = zink_get_loader_version(screen);
+       instance_info.no_device_select = zink_picks_device(dev_major, adapter_luid);
+       instance = zink_create_instance(screen, &instance_info);
+    }
+    if (!instance) {
+-      /* We don't decrement instance_refcount here. This prevents us from trying
+-       * to create another instance on subsequent calls.
+-       */
++      /* A subsequent EGL initialization can target a different Android HAL. */
++      --instance_refcount;
+       simple_mtx_unlock(&instance_lock);
+       goto fail;
+    }
+@@ -3603,6 +3604,13 @@
+       goto fail;
+    }
+ 
++   if (!screen->instance_info->have_KHR_android_surface || !screen->info.have_KHR_swapchain ||
++       (loader && strstr(loader, "_turnip.so") && screen->info.driver_props.driverID != VK_DRIVER_ID_MESA_TURNIP) ||
++       (loader && strstr(loader, "_panvk.so") && screen->info.driver_props.driverID != VK_DRIVER_ID_MESA_PANVK)) {
++      mesa_loge("ZINK: missing Android WSI or unexpected driver");
++      goto fail;
++   }
++
+    if (!screen->info.rb2_feats.nullDescriptor) {
+       mesa_loge("Zink requires the nullDescriptor feature of KHR/EXT robustness2.");
+       goto fail;
+--- a/src/egl/meson.build
++++ b/src/egl/meson.build
+@@ -120,8 +120,8 @@
+     endif
+   endif
+   if with_platform_android
+-    deps_for_egl += [dep_android, idep_u_gralloc]
+-    files_egl += files('drivers/dri2/platform_android.c')
++    deps_for_egl += [dep_android, cc.find_library('android')]
++    files_egl += files('drivers/dri2/platform_bamboo.c')
+   endif
+ elif with_platform_haiku
+   c_args_for_egl += [
+--- a/src/egl/drivers/dri2/egl_dri2.c
++++ b/src/egl/drivers/dri2/egl_dri2.c
+@@ -1016,7 +1016,7 @@
+       break;
+    case _EGL_PLATFORM_ANDROID:
+ #ifdef HAVE_ANDROID_PLATFORM
+-      u_gralloc_destroy(&dri2_dpy->gralloc);
++      /* Android Vulkan WSI owns the buffers. */
+ #endif
+       break;
+    case _EGL_PLATFORM_SURFACELESS:
+--- a/src/egl/egl.sym
++++ b/src/egl/egl.sym
+@@ -1,6 +1,7 @@
+ {
+ 	global:
+ 		egl*;
++		glXGetProcAddress*;
+ 		MesaGLInteropEGL*;
+ 	local:
+ 		*;

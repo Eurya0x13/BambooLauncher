@@ -12,6 +12,7 @@ Bamboo 的 C/C++ 宿主适配位于 [android/game/](../game/)。
 | `lwjgl/` | ARM64 随包库及许可 |
 | `openal/` | OpenAL Soft 1.24.3 的按需录音授权与 Oboe 1.11.2 播放适配 |
 | `lwjgl2/` | 兼容 Java 源、生成器补丁与运行时许可 |
+| `zink/` | Mesa 26.3.1 的 Android EGL 平台和 Kopper 窗口补丁 |
 | `mobilegl/`、`swappy/` | MobileGL 与 AGDK Frame Pacing 源树的补丁 |
 
 来源、版本和下载校验由 [scripts/android/](../../scripts/android/) 维护。
