@@ -145,6 +145,52 @@ fn glfw_profile_preserves_mojang_freetype_and_the_unsafe_core_binding() -> Resul
 }
 
 #[test]
+fn mojang_sdl_jars_keep_their_java_artifacts_and_share_the_343_native_abi() -> Result<()> {
+    let mut modules = [
+        "lwjgl",
+        "lwjgl-sdl",
+        "lwjgl-opengl",
+        "lwjgl-openal",
+        "lwjgl-jemalloc",
+        "lwjgl-stb",
+        "lwjgl-shaderc",
+        "lwjgl-spvc",
+        "lwjgl-vma",
+        "lwjgl-vulkan",
+    ]
+    .map(|name| library("org.lwjgl", name, "3.4.3-mojang"))
+    .to_vec();
+    modules.push(library(
+        "org.lwjgl",
+        "lwjgl-freetype",
+        "3.4.3-mojang-2.15.0",
+    ));
+    let mut game = layer("26.4", modules);
+    let platform = Platform::android_arm64();
+    let (libraries, profile) =
+        android_dependencies(&game.id, &game.libraries, None, &platform, "15")?;
+    assert_eq!(profile.version(), "3.4.3");
+    assert_eq!(libraries.len(), game.libraries.len());
+    for entry in libraries {
+        assert!(entry.native.is_none());
+        assert!(
+            entry
+                .regular
+                .unwrap()
+                .path
+                .as_deref()
+                .unwrap()
+                .contains("3.4.3-mojang")
+        );
+    }
+    for revision in ["3.4.3", "3.4.3-mojang-unknown"] {
+        game.libraries[1].name = format!("org.lwjgl:lwjgl-sdl:{revision}");
+        assert!(android_dependencies(&game.id, &game.libraries, None, &platform, "15").is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn sdl_profile_accepts_the_mojang_freetype_binding() -> Result<()> {
     let mut modules = [
         "lwjgl",

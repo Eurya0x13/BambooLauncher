@@ -164,7 +164,9 @@ impl Lwjgl {
             _ if use_compatibility_jars => Self::V333,
             Some("3.3.3") => Self::V333,
             Some("3.4.1") => Self::V341,
-            Some("3.4.3") => Self::V343,
+            // 26.4 ships Mojang's 3.4.3 Java bindings with the same JNI
+            // descriptors as 26.3. Keep those jars and reuse the SDL3 native ABI.
+            Some("3.4.3" | "3.4.3-mojang") => Self::V343,
             _ => bail!(tr_format!(
                 "此版本的 LWJGL {version} 尚未接入 Android 游戏宿主。",
                 version = revision.unwrap_or(tr!("未知版本"))
