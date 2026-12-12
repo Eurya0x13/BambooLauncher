@@ -3,7 +3,7 @@ use std::{
     fs::{self, File},
     io,
     os::fd::AsRawFd,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Child,
 };
 
@@ -21,20 +21,29 @@ fn cpu_list(list: &str) -> Option<Vec<u32>> {
 }
 
 pub(super) fn topology() -> Option<Topology> {
+    topology_with_pmu(Path::new("/sys/devices"))
+}
+
+// Keep the kernel affinity and physical sibling information authoritative
+// even when testing with synthetic hybrid PMU masks.
+pub(super) fn topology_with_pmu(pmu: &Path) -> Option<Topology> {
     let status = fs::read_to_string("/proc/thread-self/status").ok()?;
     let allowed = cpu_list(
         status
             .lines()
             .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?,
     )?;
-    let read_mask = |path: &str| cpu_list(&fs::read_to_string(path).ok()?);
-    let hybrid =
-        read_mask("/sys/devices/cpu_core/cpus").zip(read_mask("/sys/devices/cpu_atom/cpus"));
+    let read_mask = |path: &str| cpu_list(&fs::read_to_string(pmu.join(path)).ok()?);
+    let hybrid = read_mask("cpu_core/cpus").zip(read_mask("cpu_atom/cpus"));
     let mut cpus = Vec::new();
     for id in allowed {
         let root = PathBuf::from(format!("/sys/devices/system/cpu/cpu{id}"));
         let siblings = fs::read_to_string(root.join("topology/thread_siblings_list")).ok()?;
-        let core = *cpu_list(&siblings)?.first()?;
+        let siblings = cpu_list(&siblings)?;
+        if !siblings.contains(&id) {
+            return None;
+        }
+        let core = *siblings.first()?;
         let number = |file: &str| {
             fs::read_to_string(root.join(file))
                 .ok()?
@@ -43,32 +52,46 @@ pub(super) fn topology() -> Option<Topology> {
                 .ok()
         };
         let capacity = match &hybrid {
-            Some((big, _)) if big.contains(&id) => Some(2),
-            Some((_, small)) if small.contains(&id) => Some(1),
-            _ => number("cpu_capacity"),
+            Some((big, small)) => match (big.contains(&id), small.contains(&id)) {
+                (true, false) => Some(2),
+                (false, true) => Some(1),
+                _ => None,
+            },
+            None => number("cpu_capacity"),
         };
         let node = fs::read_dir(&root)
             .ok()?
             .flatten()
             .find_map(|e| e.file_name().to_str()?.strip_prefix("node")?.parse().ok());
-        let cache = fs::read_dir(root.join("cache"))
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name();
-                let index = name.to_str()?;
-                let level = number(&format!("cache/{index}/level"))?;
-                (level >= 2).then(|| number(&format!("cache/{index}/id")).map(|id| (level, id)))?
+        let cache = fs::read_dir(root.join("cache")).ok().and_then(|entries| {
+            entries.flatten().find_map(|entry| {
+                let dir = entry.path();
+                if fs::read_to_string(dir.join("level")).ok()?.trim() != "3"
+                    || fs::read_to_string(dir.join("type")).ok()?.trim() != "Unified"
+                {
+                    return None;
+                }
+                let shared = cpu_list(&fs::read_to_string(dir.join("shared_cpu_list")).ok()?)?;
+                if !shared.contains(&id) {
+                    return None;
+                }
+                let size = fs::read_to_string(dir.join("size")).ok()?;
+                let bytes = size
+                    .trim()
+                    .strip_suffix('K')?
+                    .parse::<u64>()
+                    .ok()?
+                    .checked_mul(1024)?;
+                Some((*shared.first()?, bytes))
             })
-            .max()
-            .map(|(_, id)| id);
+        });
         cpus.push(Cpu {
+            id,
+            cache: cache.map(|v| v.0),
+            l3_bytes: cache.map(|v| v.1),
             core,
             capacity,
             node,
-            cache,
         });
     }
     Topology::from_cpus(&cpus)
@@ -96,6 +119,44 @@ fn parse_stat(line: &str) -> Option<Task<'_>> {
     let nice = fields.nth(16)?.parse().ok()?;
     let start = fields.nth(2)?.parse().ok()?;
     Some(Task { name, nice, start })
+}
+
+fn mask(ids: &[u32]) -> io::Result<libc::cpu_set_t> {
+    if ids.is_empty() || ids.iter().any(|&id| id >= libc::CPU_SETSIZE as u32) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    // SAFETY: a zeroed cpu_set_t is the empty mask. Each ID is in bounds.
+    unsafe {
+        let mut cpus = std::mem::zeroed();
+        for &id in ids {
+            libc::CPU_SET(id as usize, &mut cpus);
+        }
+        Ok(cpus)
+    }
+}
+
+fn set_pool(
+    tid: u32,
+    expected: &[u32],
+    target: &[u32],
+    still_member: impl FnOnce() -> bool,
+) -> io::Result<bool> {
+    let expected = mask(expected)?;
+    let target = mask(target)?;
+    let bytes = size_of::<libc::cpu_set_t>();
+    // SAFETY: the kernel receives initialized, correctly sized CPU masks.
+    let mut current: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    if unsafe { libc::sched_getaffinity(tid as _, bytes, &mut current) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Do not broaden an existing affinity or overwrite a later user change.
+    if !unsafe { libc::CPU_EQUAL(&current, &expected) } || !still_member() {
+        return Ok(false);
+    }
+    if unsafe { libc::sched_setaffinity(tid as _, bytes, &target) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(true)
 }
 
 impl Process {
@@ -128,7 +189,22 @@ impl Process {
             let Some(task) = parse_stat(&line) else {
                 continue;
             };
-            let Some(role) = policy.role(task.name) else {
+            let role = policy.role(task.name);
+            if let Some(plan) = &policy.placement {
+                scan.bindings
+                    .visit(plan, tid, task.start, role, |old, new| {
+                        set_pool(
+                            tid,
+                            old.unwrap_or(&plan.allowed),
+                            new.unwrap_or(&plan.allowed),
+                            || {
+                                fs::read_to_string(&path)
+                                    .is_ok_and(|line| parse_stat(&line).as_ref() == Some(&task))
+                            },
+                        )
+                    });
+            }
+            let Some(role) = role else {
                 continue;
             };
             scan.visit(tid, task.start, role, || {

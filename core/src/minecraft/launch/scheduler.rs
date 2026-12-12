@@ -10,6 +10,9 @@ use std::{
     time::Duration,
 };
 
+mod placement;
+use placement::{Bindings, Placement};
+
 use crate::minecraft::{java::Runtime, settings::JavaScheduling};
 
 #[cfg(target_os = "linux")]
@@ -26,10 +29,14 @@ struct Topology {
     fast: usize,
     caches: usize,
     nodes: usize,
+    cpus: Vec<Cpu>,
 }
 
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq, Clone)]
 struct Cpu {
+    // Linux logical CPU number or opaque Windows CPU set ID.
+    id: u32,
+    l3_bytes: Option<u64>,
     core: u32,
     capacity: Option<u32>,
     cache: Option<u32>,
@@ -59,6 +66,7 @@ impl Topology {
             fast,
             caches: count(|cpu| cpu.cache),
             nodes: count(|cpu| cpu.node),
+            cpus: cpus.to_vec(),
         })
     }
 
@@ -84,6 +92,7 @@ enum Role {
 pub(super) struct Policy {
     compiler: bool,
     concurrent_gc: bool,
+    placement: Option<Placement>,
 }
 
 impl Policy {
@@ -113,6 +122,7 @@ impl Policy {
         Some(Self {
             compiler,
             concurrent_gc,
+            placement: None,
         })
     }
 
@@ -156,7 +166,7 @@ pub(super) fn prepare(
     if mode == JavaScheduling::System {
         return None;
     }
-    let Some(policy) = Policy::plan(runtime.major, &runtime.vm_name, args) else {
+    let Some(mut policy) = Policy::plan(runtime.major, &runtime.vm_name, args) else {
         let _ = writeln!(
             log,
             "Java scheduling - system (explicit priority, external options or unsupported JVM)"
@@ -175,14 +185,39 @@ pub(super) fn prepare(
         let _ = writeln!(log, "Java scheduling - system (limited CPU budget)");
         return None;
     }
+    if mode == JavaScheduling::CoreAffinity {
+        policy.placement = Placement::detect(&topology);
+        if policy.placement.is_none() {
+            let _ = writeln!(
+                log,
+                "Java scheduling - no distinct safe CPU pools, using game first"
+            );
+        }
+    }
     let workers = worker_limit(runtime.major, args, &topology, available.get());
     if let Some(limit) = workers {
         args.push(format!("-Dmax.bg.threads={limit}"));
     }
     let _ = writeln!(
         log,
-        "Java scheduling - game first, {topology:?}, available={available}, max.bg.threads={workers:?}, {policy:?}"
+        "Java scheduling - game first, logical={}, cores={}, fast={}, caches={}, nodes={}, available={available}, max.bg.threads={workers:?}, compiler={}, concurrent_gc={}",
+        topology.logical,
+        topology.cores,
+        topology.fast,
+        topology.caches,
+        topology.nodes,
+        policy.compiler,
+        policy.concurrent_gc
     );
+    if let Some(plan) = &policy.placement {
+        let _ = writeln!(
+            log,
+            "Java scheduling - core affinity {:?}, game={:?}, compiler/io={:?}",
+            plan.strategy,
+            plan.game,
+            plan.background_ids()
+        );
+    }
     Some(policy)
 }
 
@@ -203,6 +238,7 @@ fn worker_limit(
 
 #[derive(Default)]
 struct Scan {
+    bindings: Bindings,
     // Remember both creation time and role across scans. Never keep lowering
     // a thread's priority or fight later changes made by the JVM or the user.
     seen: HashMap<u32, (u64, Role)>,
@@ -227,25 +263,42 @@ impl Scan {
     }
 }
 
+enum Signal {
+    GameReady,
+    Stop,
+}
+
 pub(super) struct Monitor {
-    stop: mpsc::Sender<()>,
+    signals: mpsc::Sender<Signal>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Monitor {
+    pub(super) fn game_ready(&self) {
+        let _ = self.signals.send(Signal::GameReady);
+    }
+
     pub(super) fn start(child: &Child, policy: Policy, log: &File) -> io::Result<Self> {
         let process = platform::Process::open(child)?;
         let mut log = log.try_clone()?;
-        let (stop, rx) = mpsc::channel();
+        let (signals, rx) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("java-scheduling".into())
             .spawn(move || {
                 let mut scan = Scan::default();
                 let mut interval = Duration::from_millis(250);
-                while matches!(
-                    rx.recv_timeout(interval),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ) {
+                loop {
+                    match rx.recv_timeout(interval) {
+                        // Avoid having startup pools inherit render-thread affinity.
+                        Ok(Signal::GameReady) => {
+                            if policy.placement.is_none() {
+                                continue;
+                            }
+                            scan.bindings.ready = true;
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        _ => break,
+                    }
                     scan.live.clear();
                     if let Err(error) = process.scan(&policy, &mut scan) {
                         if error.kind() != io::ErrorKind::NotFound {
@@ -254,16 +307,17 @@ impl Monitor {
                         break;
                     }
                     scan.seen.retain(|tid, _| scan.live.contains(tid));
+                    scan.bindings.reap(&scan.live);
                     interval = (interval * 2).min(Duration::from_secs(3));
                 }
                 let _ = writeln!(
                     log,
-                    "Java scheduling - {:?}, adjusted={}, failed={}",
-                    scan.roles, scan.changed, scan.failed
+                    "Java scheduling - {:?}, adjusted={}, failed={}, affinity applied={}, restored={}, skipped={}, failed={}",
+                    scan.roles, scan.changed, scan.failed, scan.bindings.applied, scan.bindings.restored, scan.bindings.skipped, scan.bindings.failed
                 );
             })?;
         Ok(Self {
-            stop,
+            signals,
             worker: Some(worker),
         })
     }
@@ -271,7 +325,7 @@ impl Monitor {
 
 impl Drop for Monitor {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        let _ = self.signals.send(Signal::Stop);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }

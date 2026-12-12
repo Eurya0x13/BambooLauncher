@@ -129,11 +129,15 @@ pub enum JavaScheduling {
     #[default]
     System,
     GameFirst,
+    CoreAffinity,
 }
 
 impl JavaScheduling {
-    pub const OPTIONS: [(Self, &'static str); 2] =
-        [(Self::System, "系统默认"), (Self::GameFirst, "游戏优先")];
+    pub const OPTIONS: [(Self, &'static str); 3] = [
+        (Self::System, "系统默认"),
+        (Self::GameFirst, "游戏优先"),
+        (Self::CoreAffinity, "核心亲和性"),
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

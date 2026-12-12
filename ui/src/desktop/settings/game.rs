@@ -838,7 +838,7 @@ impl AdvancedForm {
             .children(cfg!(any(windows, target_os = "linux")).then(|| {
                 setting_row(
                     tr!("Java 线程调度"),
-                    tr!("游戏优先会减少后台线程对渲染和世界模拟的影响。下次启动时生效。"),
+                    tr!("核心亲和性在游戏优先的基础上，按共享缓存或核心类型分配线程。下次启动时生效。"),
                     menu(
                         "game-java-scheduling",
                         tr!("Java 线程调度"),

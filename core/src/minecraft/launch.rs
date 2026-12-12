@@ -938,7 +938,7 @@ fn spawn_and_wait(
             report(Event::Warning(warning));
         }
         #[cfg(any(target_os = "linux", windows))]
-        let _monitor =
+        let monitor =
             policy.and_then(
                 |policy| match scheduler::Monitor::start(&child, policy, log) {
                     Ok(monitor) => Some(monitor),
@@ -959,6 +959,10 @@ fn spawn_and_wait(
             report(Event::Warning(warning));
         }
         wait_for_game_start(&mut child, BufReader::new(startup_output))?;
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(monitor) = &monitor {
+            monitor.game_ready();
+        }
         report(Event::Started);
         #[cfg(target_os = "linux")]
         if observe_graphics {

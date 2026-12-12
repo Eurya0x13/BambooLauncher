@@ -14,11 +14,69 @@ use windows_sys::Win32::{
         },
         LibraryLoader::{GetModuleHandleA, GetProcAddress},
         SystemInformation::{
-            CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+            CACHE_RELATIONSHIP, CacheUnified, CpuSetInformation, GROUP_AFFINITY,
+            GetLogicalProcessorInformationEx, GetSystemCpuSetInformation, RelationCache,
+            SYSTEM_CPU_SET_INFORMATION, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
         },
         Threading::*,
     },
 };
+
+// CPU sets expose cache membership but not capacity. Query the level and
+// size separately using group-relative logical CPU numbers, never CPU set IDs.
+fn l3_caches() -> Option<Vec<(usize, u64)>> {
+    let mut bytes = 0;
+    // SAFETY: the first call only requests the required byte count.
+    unsafe {
+        GetLogicalProcessorInformationEx(RelationCache, ptr::null_mut(), &mut bytes);
+    }
+    if bytes == 0 {
+        return None;
+    }
+    let mut data = vec![0usize; (bytes as usize).div_ceil(size_of::<usize>())];
+    // SAFETY: data is pointer-aligned and covers at least bytes bytes.
+    if unsafe {
+        GetLogicalProcessorInformationEx(RelationCache, data.as_mut_ptr().cast(), &mut bytes)
+    } == 0
+        || bytes as usize > size_of_val(&data[..])
+    {
+        return None;
+    }
+    let mut caches = Vec::new();
+    let mut offset = 0;
+    let header = std::mem::offset_of!(SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, Anonymous);
+    while offset < bytes as usize {
+        let remaining = bytes as usize - offset;
+        if remaining < header {
+            return None;
+        }
+        // SAFETY: both fixed header fields fit. The trailing union's actual
+        // length varies, so read only the checked cache prefix of this record.
+        let entry = unsafe {
+            data.as_ptr()
+                .byte_add(offset)
+                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()
+        };
+        let size = unsafe { (&raw const (*entry).Size).read_unaligned() } as usize;
+        if size > remaining || size < header + size_of::<CACHE_RELATIONSHIP>() {
+            return None;
+        }
+        let cache = unsafe {
+            entry
+                .byte_add(header)
+                .cast::<CACHE_RELATIONSHIP>()
+                .read_unaligned()
+        };
+        if cache.Level == 3 && cache.Type == CacheUnified && cache.GroupCount <= 1 {
+            let group = unsafe { cache.Anonymous.GroupMask };
+            if group.Group == 0 {
+                caches.push((group.Mask, u64::from(cache.CacheSize)));
+            }
+        }
+        offset += size;
+    }
+    Some(caches)
+}
 
 pub(super) fn topology() -> Option<Topology> {
     // Group-relative affinity masks cannot describe a multi-group process.
@@ -60,6 +118,7 @@ pub(super) fn topology() -> Option<Topology> {
     {
         return None;
     }
+    let caches = l3_caches().unwrap_or_default();
     let mut cpus = Vec::new();
     let mut offset = 0;
     while offset + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= bytes as usize {
@@ -84,7 +143,13 @@ pub(super) fn topology() -> Option<Topology> {
         if unsafe { cpu.Anonymous1.AllFlags } & 0b110 == 0b010 {
             continue;
         }
+        let l3_bytes = caches
+            .iter()
+            .find(|(mask, _)| mask & (1usize << cpu.LogicalProcessorIndex) != 0)
+            .map(|(_, bytes)| *bytes);
         cpus.push(Cpu {
+            id: cpu.Id,
+            l3_bytes,
             core: cpu.CoreIndex.into(),
             capacity: Some(cpu.EfficiencyClass.into()),
             cache: Some(cpu.LastLevelCacheIndex.into()),
@@ -99,6 +164,57 @@ pub(super) struct Process {
     handle: OwnedHandle,
     pid: u32,
     description: Description,
+}
+
+fn set_pool(
+    process: HANDLE,
+    thread: HANDLE,
+    old: Option<&[u32]>,
+    new: Option<&[u32]>,
+) -> io::Result<bool> {
+    let mut affinity = GROUP_AFFINITY::default();
+    let mut mask = 0;
+    let mut system = 0;
+    let mut needed = 0;
+    // SAFETY: both handles remain owned by the scanner during the query.
+    // Don't supersede process CPU sets, hard pins or a thread-specific choice.
+    unsafe {
+        if GetProcessAffinityMask(process, &mut mask, &mut system) == 0
+            || GetThreadGroupAffinity(thread, &mut affinity) == 0
+            || affinity.Group != 0
+            || mask != affinity.Mask
+            || GetProcessDefaultCpuSets(process, ptr::null_mut(), 0, &mut needed) == 0
+            || needed != 0
+        {
+            return Ok(false);
+        }
+    }
+    let expected = old.unwrap_or_default();
+    let mut current = vec![0; expected.len().max(1)];
+    if unsafe {
+        GetThreadSelectedCpuSets(
+            thread,
+            current.as_mut_ptr(),
+            current.len() as u32,
+            &mut needed,
+        )
+    } == 0
+        || needed as usize != expected.len()
+    {
+        return Ok(false);
+    }
+    current.truncate(needed as usize);
+    current.sort_unstable();
+    if current != expected {
+        return Ok(false);
+    }
+    let (ids, count) = new.map_or((ptr::null(), 0), |ids| (ids.as_ptr(), ids.len() as u32));
+    // SAFETY: the slice lives across the call. NULL with count 0 clears
+    // only the thread selection, restoring the process defaults.
+    if unsafe { SetThreadSelectedCpuSets(thread, ids, count) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(true)
 }
 
 impl Process {
@@ -174,14 +290,23 @@ impl Process {
             }
             let name = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
             LocalFree(text.cast());
-            let Some(role) = policy.role(&name) else {
+            let role = policy.role(&name);
+            if role.is_none() && !scan.bindings.tracks(tid) {
                 return;
-            };
+            }
             let [mut created, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
             if GetThreadTimes(handle, &mut created, &mut exit, &mut kernel, &mut user) == 0 {
                 return;
             }
             let born = ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64;
+            if let Some(plan) = &policy.placement {
+                scan.bindings.visit(plan, tid, born, role, |old, new| {
+                    set_pool(self.handle.as_raw_handle(), handle, old, new)
+                });
+            }
+            let Some(role) = role else {
+                return;
+            };
             scan.visit(tid, born, role, || {
                 if GetThreadPriority(handle) != THREAD_PRIORITY_NORMAL {
                     return Ok(false);
