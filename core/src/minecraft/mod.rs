@@ -3,6 +3,7 @@ pub(crate) mod artifact_download;
 pub mod curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod dedup;
+pub mod diagnostics;
 mod download;
 mod files;
 pub mod game_directory;
