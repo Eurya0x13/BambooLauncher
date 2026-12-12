@@ -83,7 +83,15 @@ cmake --build lwjgl-build --parallel "$jobs"
 configure freetype-2.15.0 freetype-build -DBUILD_SHARED_LIBS=ON \
     -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_PNG=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_ZLIB=ON
 cmake --build freetype-build --parallel "$jobs"
+# LWJGL's SPV.Functions resolves the full C API when a client first validates
+# a shader (26.4). Pull those symbols from the static archive even when
+# Shaderc has no direct references to their object files.
+spv_binding=lwjgl3-3.4.3/modules/lwjgl/shaderc/src/generated/java/org/lwjgl/util/shaderc/SPV.java
+spv_symbols=$(sed -n 's/.*apiGetFunctionAddress(SHADERC, "\(spv[A-Za-z0-9_]*\)").*/\1/p' "$spv_binding" | LC_ALL=C sort -u)
+[[ -n "$spv_symbols" ]] || { echo "No SPIRV-Tools entry points in $spv_binding" >&2; exit 1; }
+spv_flags=$(printf '%s\n' "$spv_symbols" | sed 's/^/-Wl,--undefined=/' | paste -sd ' ' -)
 configure shaderc-2026.3 shaderc-build -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON \
+    -DCMAKE_SHARED_LINKER_FLAGS="$spv_flags" \
     -DSHADERC_SKIP_COPYRIGHT_CHECK=ON -DSHADERC_ENABLE_WGSL_OUTPUT=OFF \
     -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON
 cmake --build shaderc-build --target shaderc_shared --parallel "$jobs"
@@ -97,6 +105,12 @@ done
 "$toolchain/llvm-strip" --strip-unneeded -o "$output/libfreetype.so" freetype-build/libfreetype.so
 "$toolchain/llvm-strip" --strip-unneeded -o "$output/libjemalloc.so" jemalloc-build/lib/libjemalloc.so.2
 "$toolchain/llvm-strip" --strip-unneeded -o "$output/libshaderc.so" shaderc-build/libshaderc/libshaderc_shared.so
+exports=$("$toolchain/llvm-nm" -D --defined-only "$output/libshaderc.so" | awk '{print $NF}' | LC_ALL=C sort -u)
+missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$spv_symbols") <(printf '%s\n' "$exports"))
+if [[ -n "$missing" ]]; then
+    printf 'Missing LWJGL SPIRV-Tools exports:\n%s\n' "$missing" >&2
+    exit 1
+fi
 "$toolchain/llvm-strip" --strip-unneeded -o "$output/libspirv-cross.so" spvc-build/libspirv-cross-c-shared.so
 
 notices="$output/lwjgl3-notices"
