@@ -1,3 +1,6 @@
+mod graph;
+pub(super) use graph::require;
+
 use std::{
     fs::{self, File},
     io::BufReader,
@@ -110,6 +113,8 @@ pub(super) struct Inventory {
     known: bool,
     pending: usize,
     runtime: Option<Option<u64>>,
+    inputs: Option<graph::Inputs>,
+    failure: Option<anyhow::Error>,
 }
 
 impl Inventory {
@@ -173,6 +178,9 @@ impl Dependencies<'_> {
             let mut state = self.control.progress.lock().unwrap();
             let inventory = state.inventory.as_mut().expect("active install inventory");
             inventory.add(libraries.iter().chain(loader))?;
+            if let Some(inputs) = &mut inventory.inputs {
+                inputs.register(libraries.iter().chain(loader));
+            }
             inventory.pending -= 1;
             for (stage, count) in [
                 (Stage::Libraries, libraries.len()),
@@ -188,13 +196,34 @@ impl Dependencies<'_> {
             update_totals(&mut state);
         }
         self.control.wake();
-        for (stage, files) in [(Stage::Libraries, libraries), (Stage::Loader, loader)] {
+        // Put loader tools ahead of ordinary runtime libraries in the ready queue.
+        for (stage, files) in [(Stage::Loader, loader), (Stage::Libraries, libraries)] {
             for batch in batches(self.root, Some(stage), files) {
                 self.sender.send(batch).ok().context("实例下载已结束")?;
             }
         }
         Ok(())
     }
+}
+
+// Report the first preparation failure before joining a sibling which may
+// itself be blocked on network I/O. Cancellation errors must not hide the cause.
+pub(super) fn prepare_step<T>(control: &Control, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let result = work();
+    if let Err(error) = result {
+        let mut state = control.progress.lock().unwrap();
+        if let Some(inventory) = &mut state.inventory
+            && inventory.failure.is_none()
+            && control.check_cancelled().is_ok()
+        {
+            inventory.failure = Some(error);
+            drop(state);
+            control.cancel();
+            anyhow::bail!(tr!("已取消下载"));
+        }
+        return Err(error);
+    }
+    result
 }
 
 pub(super) fn install<T: Send>(
@@ -214,8 +243,18 @@ pub(super) fn install<T: Send>(
             known: true,
             pending: 1 + usize::from(has_loader) + usize::from(cfg!(not(target_os = "android"))),
             runtime: None,
+            inputs: has_processors.then(graph::Inputs::default),
+            failure: None,
         };
         inventory.add(groups.iter().flat_map(|group| group.files))?;
+        if let Some(inputs) = &mut inventory.inputs {
+            inputs.register(
+                groups
+                    .iter()
+                    .filter(|group| graph::supplies_processor(Some(group.stage)))
+                    .flat_map(|group| group.files),
+            );
+        }
         state.inventory = Some(inventory);
         update_totals(&mut state);
         for group in groups {
@@ -241,16 +280,13 @@ pub(super) fn install<T: Send>(
     let result = std::thread::scope(|scope| {
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let prepared = scope.spawn(move || {
-            let result = prepare(Dependencies {
-                root,
-                control,
-                sender,
-            });
-            let failed_first = result.is_err() && control.check_cancelled().is_ok();
-            if failed_first {
-                control.cancel();
-            }
-            (result, failed_first)
+            prepare_step(control, || {
+                prepare(Dependencies {
+                    root,
+                    control,
+                    sender,
+                })
+            })
         });
         let downloads = transfer::run(async {
             let ready = stream::iter(
@@ -303,15 +339,20 @@ pub(super) fn install<T: Send>(
         if downloads.is_err() {
             control.cancel();
         }
-        let (prepared, failed_first) = prepared.join().expect("instance preparation worker");
-        if failed_first {
-            prepared
-        } else {
-            downloads.and(prepared)
-        }
+        let prepared = prepared.join().expect("instance preparation worker");
+        downloads.and(prepared)
     });
-    control.progress.lock().unwrap().inventory = None;
-    result
+    let inventory = control
+        .progress
+        .lock()
+        .unwrap()
+        .inventory
+        .take()
+        .expect("active install inventory");
+    match inventory.failure {
+        Some(cause) => Err(cause),
+        None => result,
+    }
 }
 
 fn totals<'a>(
@@ -334,6 +375,13 @@ async fn fetch<'a>(
     batches: impl Stream<Item = Result<Batch<'a>>>,
     integrity: bool,
 ) -> Result<()> {
+    let track_inputs = control
+        .progress
+        .lock()
+        .unwrap()
+        .inventory
+        .as_ref()
+        .is_some_and(|inventory| inventory.inputs.is_some());
     let persistent = control.download_cache.is_some();
     let checks = if persistent {
         transfer::BASE_CACHE_LIMIT
@@ -350,7 +398,8 @@ async fn fetch<'a>(
                 ..Control::default()
             };
             let checking = transfer::trace::now();
-            let (hits, bytes, misses) = transfer::check_cache(move || {
+            let (hits, bytes, misses, published) = transfer::check_cache(move || {
+                let mut published = Vec::new();
                 let mut misses = Vec::new();
                 let mut hits = 0;
                 let mut bytes = 0;
@@ -370,13 +419,16 @@ async fn fetch<'a>(
                     };
                     match cached {
                         Some(size) => {
+                            if track_inputs && graph::supplies_processor(stage) {
+                                published.push(spec.path);
+                            }
                             hits += 1;
                             bytes += size;
                         }
                         None => misses.push(spec),
                     }
                 }
-                Ok((hits, bytes, misses))
+                Ok((hits, bytes, misses, published))
             })
             .await?;
             transfer::trace::scan(checking, hits, bytes, misses.len());
@@ -384,7 +436,13 @@ async fn fetch<'a>(
                 let mut state = control.progress.lock().unwrap();
                 state.completed.files += hits;
                 state.completed.bytes += bytes;
-                if state.complete_phase(stage, hits) {
+                let mut wake = state.complete_phase(stage, hits);
+                if let Some(inputs) = state.inventory.as_mut().and_then(|inv| inv.inputs.as_mut()) {
+                    for path in published {
+                        wake |= inputs.published(&path);
+                    }
+                }
+                if wake {
                     drop(state);
                     control.wake();
                 }
@@ -398,7 +456,21 @@ async fn fetch<'a>(
         |(_, _, spec)| spec.origin(),
         |worker, (root, stage, spec), candidate| async move {
             spec.fetch_ready(root, control, worker, stage, Some(&candidate))
-                .await
+                .await?;
+            if track_inputs && graph::supplies_processor(stage) {
+                let wake = control
+                    .progress
+                    .lock()
+                    .unwrap()
+                    .inventory
+                    .as_mut()
+                    .and_then(|inv| inv.inputs.as_mut())
+                    .is_some_and(|inputs| inputs.published(&spec.path));
+                if wake {
+                    control.wake();
+                }
+            }
+            Ok(())
         },
     )
     .await

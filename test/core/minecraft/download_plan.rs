@@ -233,14 +233,10 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
             #[cfg(not(target_os = "android"))]
             runtime_ready(&control);
             dependencies.discovered(&[spec("dep", b"library")?], &[])?;
-            transfer::run(control.wait_downloads(&[
-                Stage::Client,
-                Stage::Libraries,
-                Stage::PackFiles,
-            ]))?;
+            require(&control, Path::new("client"))?;
+            require(&control, Path::new("dep"))?;
             assert_eq!(std::fs::read(workspace.path().join("client"))?, b"client");
             assert_eq!(std::fs::read(workspace.path().join("dep"))?, b"library");
-            assert_eq!(std::fs::read(pack.join("pack"))?, b"pack");
             assert!(!workspace.path().join("index").exists());
             *gate.0.lock().unwrap() = true;
             gate.1.notify_all();
@@ -249,6 +245,7 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
         },
     )?;
     server.join().unwrap()?;
+    assert_eq!(std::fs::read(pack.join("pack"))?, b"pack");
     let progress = control.snapshot();
     assert_eq!((progress.files, progress.total_files), (3, 3));
     assert_eq!(progress.bytes, progress.total_bytes);
@@ -424,4 +421,335 @@ fn paused_installations_leave_capacity_for_new_jobs_and_cancel_without_running()
         }
     }
     Ok(())
+}
+
+// One slow library, one cached processor dependency and a bounded stand-in for
+// the processor. Measure when the processor starts AND when installation returns.
+#[test]
+#[ignore = "loopback installation graph comparison, run alone with --nocapture"]
+fn install_graph_benchmark() -> Result<()> {
+    use std::time::Instant;
+    for required in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let spec = |name: &str, bytes: &[u8]| -> Result<FileSpec> {
+            Ok(FileSpec::verified_url(
+                name.to_owned(),
+                Url::parse(&format!("http://{addr}/{name}"))?,
+                hex::encode(Sha1::digest(bytes)),
+                bytes.len() as u64,
+            ))
+        };
+        let index = spec("index", br#"{"objects":{}}"#)?;
+        let client = spec("client", b"client")?;
+        let tool = spec("tool", b"tool")?;
+        let slow = spec("library", b"library")?;
+        fs::write(root.join("index"), br#"{"objects":{}}"#)?;
+        fs::write(root.join("client"), b"client")?;
+        fs::write(root.join("tool"), b"tool")?;
+        let server = std::thread::spawn(move || -> Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let mut request = BufReader::new(&socket).lines();
+            assert!(request.next().unwrap()?.starts_with("GET /library "));
+            for line in request {
+                if line?.is_empty() {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(120));
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nlibrary"
+            )?;
+            Ok(())
+        });
+        let control = Control::default();
+        let start = Instant::now();
+        let processor_started = install(
+            root,
+            &index,
+            &[Group {
+                root,
+                stage: Stage::Client,
+                files: &[client],
+            }],
+            true,
+            true,
+            &control,
+            |dependencies| {
+                #[cfg(not(target_os = "android"))]
+                runtime_ready(&control);
+                dependencies.discovered(&[slow], &[tool])?;
+                require(&control, Path::new("client"))?;
+                require(&control, Path::new("tool"))?;
+                if required {
+                    require(&control, Path::new("library"))?;
+                }
+                let began = start.elapsed();
+                assert_eq!(fs::read(root.join("tool"))?, b"tool");
+                assert_eq!(fs::read(root.join("client"))?, b"client");
+                if required {
+                    assert_eq!(fs::read(root.join("library"))?, b"library");
+                }
+                std::thread::sleep(Duration::from_millis(70));
+                control.phase_finished(Stage::Processors);
+                Ok(began)
+            },
+        )?;
+        let elapsed = start.elapsed();
+        server.join().unwrap()?;
+        assert_eq!(fs::read(root.join("library"))?, b"library");
+        assert_eq!(control.snapshot().files, 3);
+        eprintln!(
+            "graph required={required} start_us={} total_us={}",
+            processor_started.as_micros(),
+            elapsed.as_micros()
+        );
+    }
+    Ok(())
+}
+
+fn cached_input(root: &Path, name: &str, bytes: &[u8]) -> Result<FileSpec> {
+    fs::write(root.join(name), bytes)?;
+    Ok(FileSpec::verified_url(
+        name.to_owned(),
+        Url::parse("http://127.0.0.1:1/unused")?,
+        hex::encode(Sha1::digest(bytes)),
+        bytes.len() as u64,
+    ))
+}
+
+#[test]
+fn processor_reads_only_verified_inputs_while_an_unrelated_library_is_pending() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
+    let client = cached_input(root, "client", b"client")?;
+    let tool = cached_input(root, "tool", b"tool")?;
+    let (url, repair) = crate::download::serve(vec![
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nMP1",
+    ]);
+    let input = FileSpec::verified_url(
+        "mapping".into(),
+        Url::parse(&url)?,
+        hex::encode(Sha1::digest(b"MP1")),
+        3,
+    );
+    fs::write(root.join("mapping"), b"bad")?;
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let library = FileSpec::verified_url(
+        "unrelated".into(),
+        Url::parse(&format!("http://{}/slow", server.local_addr()?))?,
+        hex::encode(Sha1::digest(b"LB2")),
+        3,
+    );
+    let (release, wait) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = server.accept()?;
+        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+        for line in BufReader::new(&socket).lines() {
+            if line?.is_empty() {
+                break;
+            }
+        }
+        wait.recv_timeout(Duration::from_secs(3))?;
+        socket.write_all(
+            "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nLB2".as_bytes(),
+        )?;
+        Ok(())
+    });
+    let control = Control::default();
+    install(
+        root,
+        &index,
+        &[Group {
+            root,
+            stage: Stage::Client,
+            files: &[client],
+        }],
+        true,
+        true,
+        &control,
+        |dependencies| {
+            #[cfg(not(target_os = "android"))]
+            runtime_ready(&control);
+            dependencies.discovered(&[library], &[tool, input])?;
+            for path in ["client", "tool", "mapping"] {
+                require(&control, Path::new(path))?;
+            }
+            assert_eq!(fs::read(root.join("mapping"))?, b"MP1");
+            assert!(!root.join("unrelated").exists());
+            control.phase_finished(Stage::Processors);
+            release.send(())?;
+            Ok(())
+        },
+    )?;
+    assert_eq!(repair.join().unwrap().len(), 1);
+    worker.join().unwrap()?;
+    assert_eq!(fs::read(root.join("unrelated"))?, b"LB2");
+    assert_eq!(control.snapshot().files, 4);
+    Ok(())
+}
+
+#[test]
+fn preparation_failure_wakes_sibling_and_preserves_the_cause() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
+    for java_fails in [false, true] {
+        let control = Control::default();
+        let error = install(root, &index, &[], true, true, &control, |_dependencies| {
+            let step = |java: bool| {
+                prepare_step(&control, || {
+                    if java == java_fails {
+                        anyhow::bail!(if java {
+                            "runtime failed"
+                        } else {
+                            "loader failed"
+                        });
+                    }
+                    transfer::run(async {
+                        tokio::time::timeout(
+                            Duration::from_secs(2),
+                            control.until_interrupted(std::future::pending::<()>()),
+                        )
+                        .await
+                        .expect("sibling did not observe cancellation")
+                    })
+                })
+            };
+            std::thread::scope(|scope| {
+                let java = scope.spawn(|| step(true));
+                let loader = step(false);
+                loader.and(java.join().unwrap())
+            })
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            if java_fails {
+                "runtime failed"
+            } else {
+                "loader failed"
+            }
+        );
+        assert!(control.progress.lock().unwrap().inventory.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_pack_file_is_repaired_without_repeating_verified_downloads() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let pack = root.join("pack");
+    fs::create_dir(&pack)?;
+    let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
+    let client = cached_input(root, "client", b"client")?;
+    let kept = cached_input(&pack, "client", b"pack data")?;
+    let (url, server) = crate::download::serve(vec![
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nPK3",
+    ]);
+    let missing = FileSpec::verified_url(
+        "missing".into(),
+        Url::parse(&url)?,
+        hex::encode(Sha1::digest(b"PK3")),
+        3,
+    );
+    let groups = [
+        Group {
+            root,
+            stage: Stage::Client,
+            files: &[client],
+        },
+        Group {
+            root: &pack,
+            stage: Stage::PackFiles,
+            files: &[kept, missing],
+        },
+    ];
+    for retry in [false, true] {
+        let control = Control::default();
+        let result = install(
+            root,
+            &index,
+            &groups,
+            true,
+            true,
+            &control,
+            |dependencies| {
+                #[cfg(not(target_os = "android"))]
+                runtime_ready(&control);
+                dependencies.discovered(&[], &[])?;
+                require(&control, Path::new("client"))?;
+                control.phase_finished(Stage::Processors);
+                Ok(())
+            },
+        );
+        if retry {
+            result?;
+            assert_eq!(fs::read(pack.join("missing"))?, b"PK3");
+            assert_eq!(control.snapshot().files, 3);
+        } else {
+            assert!(format!("{:#}", result.unwrap_err()).contains("404"));
+            assert!(!pack.join("missing").exists());
+        }
+        assert_eq!(fs::read(root.join("client"))?, b"client");
+        assert_eq!(fs::read(pack.join("client"))?, b"pack data");
+    }
+    assert_eq!(server.join().unwrap().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn cancelling_a_processor_waiting_for_a_file_releases_the_installation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let tool = FileSpec::verified_url(
+        "tool".into(),
+        Url::parse(&format!("http://{}/tool", listener.local_addr()?))?,
+        hex::encode(Sha1::digest(b"blocked-tool")),
+        12,
+    );
+    let control = Control::default();
+    std::thread::scope(|scope| -> Result<()> {
+        let job = scope.spawn(|| {
+            install(root, &index, &[], true, true, &control, |dependencies| {
+                #[cfg(not(target_os = "android"))]
+                runtime_ready(&control);
+                dependencies.discovered(&[], &[tool])?;
+                require(&control, Path::new("tool"))?;
+                panic!("processor ran before its input was published");
+            })
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let _connection = loop {
+            match listener.accept() {
+                Ok(pair) => break pair,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(2))
+                }
+                Err(e) => {
+                    control.cancel();
+                    return Err(e.into());
+                }
+            }
+        };
+        control.cancel();
+        let result: Result<()> = job.join().unwrap();
+        assert!(result.is_err());
+        assert!(!root.join("tool").exists());
+        assert!(control.progress.lock().unwrap().inventory.is_none());
+        Ok(())
+    })
 }

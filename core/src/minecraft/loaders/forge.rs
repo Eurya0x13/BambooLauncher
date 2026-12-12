@@ -13,7 +13,7 @@ use zip::ZipArchive;
 
 use super::{LaunchProfile, Plan, coordinate_path, resolve_libraries};
 use crate::minecraft::{
-    Control, Stage,
+    Control, Stage, download,
     files::{self, FileDigest, FileSpec},
     java::{self, run_java},
     manifest::{Library, Platform, library_path},
@@ -277,7 +277,7 @@ impl Script {
                 (!processor.downloads_mappings())
                     .then(|| {
                         processor
-                            .executable(root)
+                            .executable(root, control)
                             .with_context(|| format!("检查安装处理器 {}", processor.jar))
                     })
                     .transpose()
@@ -299,6 +299,7 @@ impl Script {
         let stage = install.path();
         let mut archive = ZipArchive::new(File::open(&self.installer)?)?;
         let base_jar = stage.join("minecraft.jar");
+        download::require(control, vanilla.strip_prefix(root)?)?;
         fs::copy(vanilla, &base_jar)?;
         let libraries = stage.join("libraries");
         fs::create_dir(&libraries)?;
@@ -330,7 +331,7 @@ impl Script {
                 )?;
                 path_arg(&destination)?
             } else {
-                self.resolve(value, &variables, root, stage)?
+                self.resolve(value, &variables, root, stage, control)?
             };
             variables.insert(key.clone(), value);
         }
@@ -348,12 +349,13 @@ impl Script {
             let args: Vec<_> = processor
                 .args
                 .iter()
-                .map(|arg| self.resolve(arg, &variables, root, stage))
+                .map(|arg| self.resolve(arg, &variables, root, stage, control))
                 .collect::<Result<_>>()?;
             for (parameter, output) in processor.outputs.iter() {
-                let path = PathBuf::from(self.resolve(parameter, &variables, root, stage)?);
+                let path =
+                    PathBuf::from(self.resolve(parameter, &variables, root, stage, control)?);
                 ensure!(path.starts_with(stage), "处理器输出路径不在临时安装目录");
-                let hash = self.resolve(output, &variables, root, stage)?;
+                let hash = self.resolve(output, &variables, root, stage, control)?;
                 ensure!(files::valid_hash(&hash), "处理器输出的 SHA-1 无效");
                 outputs.insert(path, hash);
             }
@@ -365,7 +367,9 @@ impl Script {
                     .context("处理器缺少映射输出参数")?;
                 ensure!(dest.starts_with(stage), "映射输出路径不在临时安装目录");
                 fs::create_dir_all(dest.parent().context("无效映射路径")?)?;
-                fs::copy(mappings.context("原版版本资料缺少客户端映射")?, dest)?;
+                let mappings = mappings.context("原版版本资料缺少客户端映射")?;
+                download::require(control, mappings.strip_prefix(root)?)?;
+                fs::copy(mappings, dest)?;
                 continue;
             };
             processor.run(
@@ -427,6 +431,7 @@ impl Script {
         variables: &HashMap<String, String>,
         cache: &Path,
         stage: &Path,
+        control: &Control,
     ) -> Result<String> {
         if let Some(literal) = original
             .strip_prefix('\'')
@@ -455,6 +460,7 @@ impl Script {
             let to = stage.join(&path);
             fs::create_dir_all(to.parent().context("无效处理器路径")?)?;
             if self.inputs.contains(&path) && !to.exists() {
+                download::require(control, &path)?;
                 fs::copy(cache.join(&path), &to)?;
             }
             return path_arg(&to);
@@ -470,9 +476,11 @@ impl Processor {
             .any(|pair| pair[0] == "--task" && pair[1] == "DOWNLOAD_MOJMAPS")
     }
 
-    fn executable(&self, root: &Path) -> Result<Executable> {
+    fn executable(&self, root: &Path, control: &Control) -> Result<Executable> {
         let library = |coordinate: &str| -> Result<PathBuf> {
-            let path = root.join("libraries").join(coordinate_path(coordinate)?);
+            let relative = Path::new("libraries").join(coordinate_path(coordinate)?);
+            download::require(control, &relative)?;
+            let path = root.join(relative);
             ensure!(path.is_file(), "处理器缺少依赖 {coordinate}");
             Ok(path)
         };
@@ -574,6 +582,8 @@ fn import_generated(
             let relative = path.strip_prefix(stage)?;
             if !inputs.contains(relative) {
                 library_path(&slash_path(relative)?)?;
+                // Keep the previous write order if an output shadows a base library.
+                download::require(control, relative)?;
                 let digest = files::publish_if_damaged(
                     &root.join(relative),
                     &mut File::open(&path)?,

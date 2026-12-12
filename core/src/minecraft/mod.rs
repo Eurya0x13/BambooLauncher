@@ -431,20 +431,6 @@ impl Control {
         self.wake();
     }
 
-    async fn wait_downloads(&self, stages: &[Stage]) -> Result<()> {
-        let mut changes = self.changed.subscribe();
-        loop {
-            self.ready().await?;
-            if stages
-                .iter()
-                .all(|stage| !self.progress.lock().unwrap().pending.contains_key(stage))
-            {
-                return Ok(());
-            }
-            changes.changed().await?;
-        }
-    }
-
     fn snapshot(&self) -> Progress {
         let state = self.progress.lock().unwrap();
         let mut snapshot = state.completed.clone();
@@ -819,7 +805,7 @@ fn install(
             Loader::Forge | Loader::NeoForge | Loader::OptiFine
         )
     });
-    let launch_version = download::install(
+    let prepared = download::install(
         root,
         &index,
         &groups,
@@ -830,27 +816,29 @@ fn install(
             std::thread::scope(|scope| {
                 #[cfg(not(target_os = "android"))]
                 let java = scope.spawn(|| {
-                    let runtime = java::resolve_runtime(
-                        &root.with_file_name("runtimes"),
-                        selected_java,
-                        required_java.unwrap_or(8),
-                        control,
-                    )
-                    .context(tr!("准备游戏所需 Java"))?;
-                    if required_java.unwrap_or(8) == 8
-                        && loader.is_some_and(|s| {
-                            matches!(s.loader, Loader::LiteLoader | Loader::OptiFine)
-                        })
-                    {
-                        ensure!(runtime.major == 8, tr!("此独立加载器需要使用 Java 8"));
-                    }
-                    download::runtime_ready(control);
-                    Ok::<_, anyhow::Error>(runtime)
+                    download::prepare_step(control, || {
+                        let runtime = java::resolve_runtime(
+                            &root.with_file_name("runtimes"),
+                            selected_java,
+                            required_java.unwrap_or(8),
+                            control,
+                        )
+                        .context(tr!("准备游戏所需 Java"))?;
+                        if required_java.unwrap_or(8) == 8
+                            && loader.is_some_and(|s| {
+                                matches!(s.loader, Loader::LiteLoader | Loader::OptiFine)
+                            })
+                        {
+                            ensure!(runtime.major == 8, tr!("此独立加载器需要使用 Java 8"));
+                        }
+                        download::runtime_ready(control);
+                        Ok::<_, anyhow::Error>(runtime)
+                    })
                 });
                 #[cfg(target_os = "android")]
                 let _ = scope;
 
-                let prepared = (|| {
+                let prepared = download::prepare_step(control, || {
                     let Some(selection) = loader else {
                         drop(dependencies);
                         return Ok::<_, anyhow::Error>(None);
@@ -878,20 +866,15 @@ fn install(
                     libraries.retain(|file| !overrides.contains(&file.path));
                     dependencies.discovered(&libraries, &loader_files)?;
                     Ok(Some((plan, mappings)))
-                })();
+                });
                 #[cfg(not(target_os = "android"))]
                 let runtime = java.join().expect("Java preparation worker");
                 let prepared = prepared?;
                 #[cfg(not(target_os = "android"))]
                 let runtime = runtime?;
-                let Some((mut plan, mappings)) = prepared else {
-                    return Ok(version_id.to_owned());
+                let Some((plan, mappings)) = prepared else {
+                    return Ok(None);
                 };
-                transfer::run(control.wait_downloads(&[
-                    Stage::Client,
-                    Stage::Libraries,
-                    Stage::Loader,
-                ]))?;
                 let generated = if let Some(script) = &plan.script {
                     #[cfg(not(target_os = "android"))]
                     let _runtime_lock =
@@ -914,15 +897,22 @@ fn install(
                 } else {
                     BTreeMap::new()
                 };
-                plan.write_profile(root, generated, control)?;
                 if has_processors {
                     control.phase_finished(Stage::Processors);
                 }
-                Ok(plan.id)
+                Ok(Some((plan, generated)))
             })
         },
     )?;
-    control.check_cancelled()?;
+    // All producers, including the pack files and assets, must succeed before
+    // a loader profile or integrity record can advertise a completed install.
+    control.checkpoint()?;
+    let launch_version = if let Some((mut plan, generated)) = prepared {
+        plan.write_profile(root, generated, control)?;
+        plan.id
+    } else {
+        version_id.to_owned()
+    };
     Ok(InstalledVersion {
         required_java,
         launch_version,

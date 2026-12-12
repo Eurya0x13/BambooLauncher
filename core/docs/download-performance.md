@@ -96,14 +96,28 @@ Linux x86_64，基线 `e5cbd01`。对每个相邻阶段交替执行 7 对 Releas
 - 直接请求 BMCLAPI，关闭测试内的官方回退。4 对成功样本的整套查询中位数为 2.36 → 1.52 秒。两边都校验了 1.21.4 配置的 SHA-1，取得 53 个 Forge 和 158 个 NeoForge 构建。后续复核期间旧客户端也遇到超时，新客户端遇到超时和 HTTP 502。恢复后最终版镜像独立测试通过。另用本机代理拒绝镜像连接，正常启动入口在空缓存下从官方取得 932 个版本并写入缓存。
 - Modrinth 整合包查询覆盖 1.21.4 和 1.20.1。调试构建下第一组 4 对独立进程耗时中位数为 1.08 → 1.49 秒。第二组每个进程连续请求 3 次，4 对首查询中位数为 1.45 → 0.68 秒，后续 8 对查询为 0.51 → 0.42 秒。两组冷查询方向相反，不能认定公网提速。
 
+### 安装处理器的文件依赖
+
+基线 `37e3a15` 等客户端、原版库和加载器库三个阶段全部完成。新实现让 Forge、NeoForge 和 OptiFine 处理器在读取输入前检查对应文件。Forge 会先读取整组工具的类路径，以确定所需 Java 版本。整合包、资源和其余游戏库仍需全部成功才能发布加载器配置。
+
+[回环测试](../../test/core/minecraft/download_plan.rs)让一个库延迟 120 ms 返回，客户端、工具和索引命中缓存，模拟处理器运行 70 ms。Linux x86_64 上交替执行 7 对 Release，每轮核对输入和最终文件。下表给出从安装开始计时的中位数。
+
+| 慢库的用途 | 处理器开始，改动前 → 后 | 安装结束，改动前 → 后 |
+| --- | ---: | ---: |
+| 处理器必读 | 121.89 → 121.73 ms | 192.09 → 191.94 ms |
+| 仅游戏运行时需要 | 121.19 → 0.22 ms | 191.37 → 121.25 ms |
+
+第二组将约 70 ms 的处理器工作与下载重叠。实际节省取决于安装器的文件依赖和网络延迟。另测 257 个小文件，冷下载为 37.48 → 37.83 ms，缓存校验为 0.413 → 0.437 ms，未见普通下载提速。
+
 ### 复测
 
-在仓库根目录执行。基线只需加入同一个 `download_pipeline_benchmark` 测试函数。每组单独运行，避免并发构建干扰测量。
+在仓库根目录执行。普通下载对照使用同一个 `download_pipeline_benchmark`。安装对照在基线加入 `install_graph_benchmark`，把其中的文件等待替换为原来的 `control.wait_downloads`，同时等待 Client、Libraries、Loader。每组单独运行，避免并发构建干扰测量。
 
 ```sh
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 cargo test --locked --release -p bamboo-core --lib
 cargo test --locked --release -p bamboo-core --lib download_pipeline_benchmark -- --ignored --nocapture
+cargo test --locked --release -p bamboo-core --lib install_graph_benchmark -- --ignored --nocapture
 cargo test --locked --release -p bamboo-core --lib bmcl_metadata_without_official_fallback -- --ignored --nocapture
 cargo test --locked --release -p bamboo-core --lib pack_catalog_resolves_requested_releases -- --ignored
 cargo test --locked -p bamboo-launcher --lib

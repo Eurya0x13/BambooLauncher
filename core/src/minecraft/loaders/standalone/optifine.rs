@@ -171,6 +171,7 @@ impl OptiFine {
         let stage = tempfile::tempdir_in(root)?;
         let result = stage.path().join("OptiFine.jar");
         if self.patch {
+            crate::minecraft::download::require(control, vanilla.strip_prefix(root)?)?;
             let mut command = java::java_command(&runtime.executable);
             command
                 .current_dir(stage.path())
@@ -196,6 +197,7 @@ impl OptiFine {
             tr!("OptiFine 安装处理器未生成可用的 JAR")
         );
         file.rewind()?;
+        crate::minecraft::download::require(control, &self.library)?;
         let digest =
             files::publish_if_damaged(&root.join(&self.library), &mut file, None, None, control)?;
         Ok(BTreeMap::from([(self.library.clone(), digest)]))
