@@ -166,7 +166,10 @@ impl AppShell {
                     tr!("正在检查启动器更新"),
                 ));
             }
-            return page.body(self.update_panel(cx));
+            let page = page.body(self.update_panel(cx));
+            #[cfg(any(windows, target_os = "linux"))]
+            let page = page.body(self.file_association_panel(cx));
+            return page;
         }
         page.body(self.appearance_page(width, cx))
     }

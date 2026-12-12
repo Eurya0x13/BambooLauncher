@@ -1525,6 +1525,15 @@
 
 "此实例没有通用模组加载器，文件可以导入，但游戏不会自动加载。" = "This instance lacks a general mod loader. Imported mods will not load automatically."
 
+"添加打开方式" = "Add to Open With"
+"移除打开方式" = "Remove from Open With"
+"整合包文件关联" = "Modpack file association"
+"在 .mrpack 的打开方式中添加 Bamboo Launcher。仅当前用户生效，不更改已有的默认应用。" = "List Bamboo Launcher in Open With for .mrpack files for this user. Existing defaults are preserved."
+"系统未提供用户数据目录。" = "The user data directory is unavailable."
+"已添加整合包打开方式" = "Added the modpack file association"
+"已移除整合包打开方式" = "Removed the modpack file association"
+"已有文件不属于 Bamboo，未修改。" = "The existing file does not belong to Bamboo and was left unchanged."
+
 [formats]
 "可用内存 {} MiB - 建议上限 {} MiB" = "Available memory {} MiB - Suggested heap {} MiB"
 "建议比例 {}% - 视距 {} 区块" = "Suggested resolution {}% - View distance {} chunks"
@@ -1786,3 +1795,4 @@
 "目标实例 - {}，导入 {} 项，跳过 {} 项" = "Target - {}. Import {}, skip {}."
 "同名跳过 - {}" = "Skip duplicate - {}"
 "已导入 {} 个文件" = "Imported {} files"
+"文件关联操作失败 - {}" = "Could not change the file association - {}"

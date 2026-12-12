@@ -236,31 +236,7 @@ fn write_link(
     args: &[String],
 ) -> Result<&'static str> {
     use std::os::unix::fs::PermissionsExt;
-    // Desktop Entry strings are unescaped once before the Exec argument parser runs.
-    fn quote(s: &str) -> String {
-        let mut out = String::from("\"");
-        for c in s.chars() {
-            if matches!(c, '\\' | '"' | '$' | '\x60') {
-                out.push('\\');
-            }
-            if c == '%' {
-                out.push('%');
-            }
-            out.push(c);
-        }
-        out.push('"');
-        out.replace('\\', "\\\\")
-    }
-    let exe = exe.to_str().context("Executable path is not UTF-8")?;
-    ensure!(
-        !exe.chars().any(char::is_control),
-        "Invalid executable path"
-    );
-    let command = std::iter::once(exe)
-        .chain(args.iter().map(String::as_str))
-        .map(quote)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let command = crate::desktop::integration::command(exe, args)?;
     writeln!(
         file,
         "[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nTerminal=false\nCategories=Game;"

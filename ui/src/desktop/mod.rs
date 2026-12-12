@@ -8,6 +8,8 @@ mod downloads;
 mod home;
 mod instance_icons;
 mod instances;
+#[cfg(any(windows, target_os = "linux"))]
+mod integration;
 #[cfg_attr(target_os = "android", path = "java_runtime/android.rs")]
 mod java_runtime;
 mod launch;
