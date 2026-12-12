@@ -20,6 +20,7 @@ pub mod multiplayer;
 mod pack;
 pub mod pack_games;
 pub mod settings;
+mod snapshots;
 pub mod world;
 
 use crate::download as transfer;

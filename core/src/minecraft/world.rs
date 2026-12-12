@@ -1,3 +1,4 @@
+pub mod backup;
 use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},

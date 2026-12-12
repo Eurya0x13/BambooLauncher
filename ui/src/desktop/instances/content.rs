@@ -1,3 +1,4 @@
+mod backups;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
     Role, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -21,6 +22,7 @@ pub(super) struct ContentPage {
     pub(super) browse_focus: FocusHandle,
     query: Entity<InputState>,
     kind: ResourceKind,
+    backups: Option<backups::Page>,
     world: Entity<SelectFieldState<Option<ItemId>>>,
 }
 
@@ -37,6 +39,7 @@ impl ContentPage {
             query,
             world,
             kind: ResourceKind::Texture,
+            backups: None,
         }
     }
 
@@ -44,6 +47,7 @@ impl ContentPage {
         self.query
             .update(cx, |query, cx| query.set_value("", window, cx));
         self.kind = ResourceKind::Texture;
+        self.backups = None;
         self.refresh_worlds(instance, None, window, cx);
     }
 
@@ -102,6 +106,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.detail.content.backups = None;
         self.detail.content.kind = kind;
         if world.is_some() {
             self.detail
@@ -126,6 +131,9 @@ impl AppShell {
         let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.detail.content;
         let id = instance.id;
+        if let Some(backups) = &state.backups {
+            return self.world_backups(page, instance, backups, cx);
+        }
         let kind = state.kind;
         let search = state.query.read(cx).value().trim().to_lowercase();
         let world = state.world.read(cx).selected_value().copied().flatten();
@@ -156,6 +164,26 @@ impl AppShell {
                         .border_color(colors.border)
                         .child(mark(None, IconName::Globe, BUTTON_SMALL, cx))
                         .child(div().min_w_0().flex_1().child(item.record.name.clone()))
+                        .child(
+                            Button::new(("backup-world", world), tr!("备份"))
+                                .tile()
+                                .variant(ButtonVariant::Outline)
+                                .size(ControlSize::Small)
+                                .state(ButtonState::disabled_if(busy))
+                                .on_click(cx.listener({
+                                    let name = item.record.folder.clone();
+                                    move |view, _, window, cx| {
+                                        view.run_backup(
+                                            id,
+                                            crate::minecraft::world::backup::Action::Save(
+                                                name.clone(),
+                                            ),
+                                            window,
+                                            cx,
+                                        )
+                                    }
+                                })),
+                        )
                         .child(
                             Button::new(("rename-world", world), tr!("重命名"))
                                 .tile()
@@ -290,6 +318,20 @@ impl AppShell {
                                 field_surface,
                                 cx,
                             ))
+                    }))
+                    .children((kind == ResourceKind::World).then(|| {
+                        Button::new("world-backups", tr!("备份管理"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .state(ButtonState::disabled_if(busy))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.run_backup(
+                                    id,
+                                    crate::minecraft::world::backup::Action::List,
+                                    window,
+                                    cx,
+                                )
+                            }))
                     }))
                     .child(
                         Button::labeled_icon("browse-instance-content", action, IconName::Plus)

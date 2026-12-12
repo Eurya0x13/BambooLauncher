@@ -706,6 +706,7 @@ impl AppShell {
             }
             Event::Finished(result) => {
                 let started = session.state == LaunchState::Running;
+                let successful = result.is_ok();
                 session.control = None;
                 if let Err(error) = result {
                     session.fail(format!("{error:#}"));
@@ -717,6 +718,9 @@ impl AppShell {
                     if cfg!(target_os = "android") && started && self.route != Route::Launch(id) {
                         self.notify_success(tr!("Minecraft 已正常退出"), cx);
                     }
+                }
+                if started && successful {
+                    self.backup_after_exit(id, cx);
                 }
                 if started {
                     store::reload_instance_contents(&mut self.library, id);
