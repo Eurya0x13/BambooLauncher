@@ -401,3 +401,18 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
     assert!(healthy[0].at < cold[0].at);
     Ok(())
 }
+
+#[test]
+fn successful_mirror_never_waits_for_the_official_endpoint() {
+    run(async {
+        let control = Control::default();
+        let result = retry(&control, [1, 3].into_iter(), None, async |index| {
+            assert_eq!(index, 0, "a successful download must not start a fallback");
+            Ok(42)
+        })
+        .await?;
+        assert_eq!(result, 42);
+        Ok(())
+    })
+    .unwrap();
+}

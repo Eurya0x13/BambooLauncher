@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -45,9 +48,37 @@ enum StepAction {
 pub(super) enum VersionCatalog {
     #[default]
     Idle,
-    Loading,
+    Loading(Arc<()>),
+    Cached(Arc<()>, Arc<[Version]>),
     Ready(Arc<[Version]>),
     Failed(String),
+}
+
+impl VersionCatalog {
+    fn preview(&mut self, request: Arc<()>, versions: Vec<Version>) -> bool {
+        if !matches!(self, Self::Loading(active) if Arc::ptr_eq(active, &request)) {
+            return false;
+        }
+        *self = Self::Cached(request, versions.into());
+        true
+    }
+
+    fn finish(&mut self, request: &Arc<()>, result: anyhow::Result<Vec<Version>>) -> bool {
+        let (Self::Loading(active) | Self::Cached(active, _)) = self else {
+            return false;
+        };
+        if !Arc::ptr_eq(active, request) {
+            return false;
+        }
+        *self = match result {
+            Ok(versions) => Self::Ready(versions.into()),
+            Err(error) => match self {
+                Self::Cached(_, versions) => Self::Ready(versions.clone()),
+                _ => Self::Failed(format!("{error:#}")),
+            },
+        };
+        true
+    }
 }
 
 pub(super) fn version_kind(version: &Version) -> VersionKind {
@@ -60,6 +91,11 @@ pub(super) fn version_kind(version: &Version) -> VersionKind {
 }
 
 impl Step {
+    #[cfg(any(test, target_os = "android"))]
+    fn compatibility_allows(self, checked: bool) -> bool {
+        self != Self::Settings || checked
+    }
+
     const ALL: [(Self, &'static str); 3] = [
         (Self::Game, "游戏版本"),
         (Self::Loader, "Mod 加载器"),
@@ -75,8 +111,47 @@ struct LoaderPicker {
 
 enum LoaderVersionState {
     Loading(Arc<LoaderCatalog>),
-    Ready(Vec<LoaderBuild>),
+    Ready(Arc<[LoaderBuild]>),
     Failed,
+}
+
+impl LoaderVersionState {
+    fn publish(
+        &mut self,
+        requested: &Weak<LoaderCatalog>,
+        loader: Loader,
+        result: anyhow::Result<Vec<LoaderBuild>>,
+    ) -> Option<(Arc<LoaderCatalog>, Weak<[LoaderBuild]>)> {
+        let Self::Loading(current) = self else {
+            return None;
+        };
+        if !requested.ptr_eq(&Arc::downgrade(current)) {
+            return None;
+        }
+        let builds: Arc<[LoaderBuild]> = match result {
+            Ok(builds) => builds.into(),
+            Err(error) => {
+                log::warn!("{} loader catalog: {error:#}", loader.label());
+                *self = Self::Failed;
+                return None;
+            }
+        };
+        let pending = (loader == Loader::Forge && !builds.is_empty())
+            .then(|| (current.clone(), Arc::downgrade(&builds)));
+        *self = Self::Ready(builds);
+        pending
+    }
+
+    fn recommend(&mut self, requested: &Weak<[LoaderBuild]>, version: &str) -> bool {
+        let Self::Ready(builds) = self else {
+            return false;
+        };
+        if !requested.ptr_eq(&Arc::downgrade(builds)) {
+            return false;
+        }
+        LoaderBuild::mark_recommended(Arc::make_mut(builds), version);
+        true
+    }
 }
 
 struct LoaderChange {
@@ -108,6 +183,18 @@ pub(super) struct Wizard {
     source_focus: Option<FocusHandle>,
     picker: Option<LoaderPicker>,
     loader_change: Option<LoaderChange>,
+}
+
+// These requests use blocking HTTP. Keep them off GPUI's shared worker pool,
+// including on phones where the pool may only have two threads.
+async fn catalog_request<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    static SLOTS: async_lock::Semaphore = async_lock::Semaphore::new(8);
+    let permit = SLOTS.acquire().await;
+    blocking::unblock(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
 }
 
 impl Wizard {
@@ -192,10 +279,6 @@ impl Wizard {
     }
 
     fn loader_available(&self, loader: Loader) -> bool {
-        #[cfg(target_os = "android")]
-        if self.loader_change.is_none() && !self.java_checked {
-            return false;
-        }
         loader == Loader::Vanilla || !self.builds(loader).is_empty()
     }
 
@@ -263,7 +346,7 @@ impl Wizard {
 
     fn can_advance(&self, settings: &GameSettings, cx: &gpui_kit::App) -> bool {
         #[cfg(target_os = "android")]
-        if self.step != Step::Game && !self.java_checked {
+        if !self.step.compatibility_allows(self.java_checked) {
             return false;
         }
         self.game.is_some()
@@ -282,31 +365,31 @@ impl AppShell {
     fn load_game_versions(&mut self, cx: &mut Context<Self>) {
         if matches!(
             self.game_versions,
-            VersionCatalog::Loading | VersionCatalog::Ready(_)
+            VersionCatalog::Loading(_) | VersionCatalog::Cached(..) | VersionCatalog::Ready(_)
         ) {
             return;
         }
-        self.game_versions = VersionCatalog::Loading;
+        let request = Arc::new(());
+        self.game_versions = VersionCatalog::Loading(request.clone());
         let source = self.game_settings.saved.download_source;
-        let request = cx.background_executor().spawn(async move {
-            let result = minecraft::versions(source);
-            #[cfg(target_os = "android")]
-            if let Err(error) = &result {
-                log::warn!("Mojang version catalog: {error:#}");
-            }
-            result
-        });
+        // Refresh in parallel. A late disk read must never overwrite a network result.
+        let cached_request = request.clone();
         cx.spawn(async move |view, cx| {
-            let versions = match request.await {
-                Ok(versions) => VersionCatalog::Ready(versions.into()),
-                Err(error) => VersionCatalog::Failed(format!("{error:#}")),
-            };
+            if let Some(versions) = blocking::unblock(minecraft::cached_versions).await {
+                let _ = view.update(cx, |view, cx| {
+                    if view.game_versions.preview(cached_request, versions) {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.spawn(async move |view, cx| {
+            let result = catalog_request(move || minecraft::versions(source)).await;
             let _ = view.update(cx, |view, cx| {
-                if view.game_settings.saved.download_source != source {
-                    return;
+                if view.game_versions.finish(&request, result) {
+                    cx.notify();
                 }
-                view.game_versions = versions;
-                cx.notify();
             });
         })
         .detach();
@@ -335,9 +418,7 @@ impl AppShell {
         }
         let version = requested.clone();
         let source = self.game_settings.saved.download_source;
-        let request = cx
-            .background_executor()
-            .spawn(async move { minecraft::required_java_for(&version, source) });
+        let request = catalog_request(move || minecraft::required_java_for(&version, source));
         cx.spawn_in(window, async move |view, cx| {
             let result = request.await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -392,32 +473,41 @@ impl AppShell {
             wizard
                 .loader_versions
                 .insert(loader, LoaderVersionState::Loading(catalog.clone()));
-            let worker = catalog.clone();
-            let requested = catalog.clone();
-            let task = cx
-                .background_executor()
-                .spawn(async move { worker.builds(loader) });
+            let requested = Arc::downgrade(&catalog);
             cx.spawn(async move |view, cx| {
-                let result = task.await;
-                let _ = view.update(cx, |view, cx| {
-                    let Some(wizard) = &mut view.wizard else {
-                        return;
-                    };
-                    let Some(state @ LoaderVersionState::Loading(_)) = wizard.loader_versions.get_mut(&loader) else {
-                        return;
-                    };
-                    if !matches!(state, LoaderVersionState::Loading(current) if Arc::ptr_eq(current, &requested)) {
-                        return;
-                    }
-                    *state = match result {
-                        Ok(builds) => LoaderVersionState::Ready(builds),
-                        Err(error) => {
-                            log::warn!("{} loader catalog: {error:#}", loader.label());
-                            LoaderVersionState::Failed
+                let worker = requested.clone();
+                let Some(result) =
+                    catalog_request(move || Some(worker.upgrade()?.available_builds(loader))).await
+                else {
+                    return;
+                };
+                let pending = view
+                    .update(cx, |view, cx| {
+                        let state = view.wizard.as_mut()?.loader_versions.get_mut(&loader)?;
+                        let pending = state.publish(&requested, loader, result);
+                        cx.notify();
+                        pending
+                    })
+                    .ok()
+                    .flatten();
+
+                // Only decorate the list we just published. The user may already
+                // have chosen a build, changed game versions, or left the wizard.
+                if let Some((catalog, builds)) = pending
+                    && let Some(version) =
+                        catalog_request(move || catalog.forge_recommendation()).await
+                {
+                    let _ = view.update(cx, |view, cx| {
+                        if let Some(state) = view
+                            .wizard
+                            .as_mut()
+                            .and_then(|w| w.loader_versions.get_mut(&loader))
+                            && state.recommend(&builds, &version)
+                        {
+                            cx.notify();
                         }
-                    };
-                    cx.notify();
-                });
+                    });
+                }
             })
             .detach();
         }
@@ -487,7 +577,7 @@ impl AppShell {
 
     fn loader_change_version(&self, change: &LoaderChange) -> Option<&Version> {
         match &self.game_versions {
-            VersionCatalog::Ready(versions) => {
+            VersionCatalog::Cached(_, versions) | VersionCatalog::Ready(versions) => {
                 versions.iter().find(|version| version.id == change.game)
             }
             _ => None,
@@ -525,14 +615,18 @@ impl AppShell {
         let available = self.can_apply_loader_change(wizard, change, instance);
         let current = loader_label(instance.loader, instance.build.as_deref());
         let catalog_status = match &self.game_versions {
-            VersionCatalog::Idle | VersionCatalog::Loading => Some(
-                loading_indicator(
-                    "loader-change-game-catalog",
-                    tr!("正在读取 Mojang 官方版本目录…"),
-                    cx,
+            VersionCatalog::Idle | VersionCatalog::Loading(_) | VersionCatalog::Cached(..)
+                if self.loader_change_version(change).is_none() =>
+            {
+                Some(
+                    loading_indicator(
+                        "loader-change-game-catalog",
+                        tr!("正在读取 Mojang 官方版本目录…"),
+                        cx,
+                    )
+                    .into_any_element(),
                 )
-                .into_any_element(),
-            ),
+            }
             VersionCatalog::Failed(error) => Some(
                 row()
                     .child(muted(
@@ -796,6 +890,8 @@ impl AppShell {
                 base.toolbar(steps).body(self.loader_step(wizard, cx))
             }
             Step::Settings => {
+                #[cfg(target_os = "android")]
+                let base = self.version_check_status(base, wizard, cx);
                 let compact = cfg!(target_os = "android")
                     && window.viewport_size().width < gpui_kit::px(1024.);
                 base.toolbar(steps)
@@ -846,7 +942,9 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> PageScaffold {
         let directory = match &self.game_versions {
-            VersionCatalog::Ready(directory) => directory.clone(),
+            VersionCatalog::Cached(_, directory) | VersionCatalog::Ready(directory) => {
+                directory.clone()
+            }
             VersionCatalog::Failed(error) => {
                 return base.toolbar(steps).body(
                     column()
@@ -865,7 +963,7 @@ impl AppShell {
                         ),
                 );
             }
-            VersionCatalog::Idle | VersionCatalog::Loading => {
+            VersionCatalog::Idle | VersionCatalog::Loading(_) => {
                 return base.toolbar(steps).body(loading_indicator(
                     "version-catalog-loading",
                     tr!("正在读取 Mojang 官方版本目录…"),
@@ -1459,3 +1557,7 @@ fn loader_build_tag(build: &LoaderBuild, cx: &gpui_kit::App) -> impl IntoElement
     };
     version_tag(kind, label, cx)
 }
+
+#[cfg(test)]
+#[path = "../../../test/ui/desktop/create.rs"]
+mod tests;

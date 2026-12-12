@@ -115,7 +115,53 @@ impl LoaderCatalog {
     }
 
     pub fn builds(&self, loader: Loader) -> Result<Vec<LoaderBuild>> {
+        let mut builds = self.available_builds(loader)?;
+        if loader == Loader::Forge
+            && !builds.is_empty()
+            && let Some(version) = self.forge_recommendation()
+        {
+            LoaderBuild::mark_recommended(&mut builds, &version);
+        }
+        Ok(builds)
+    }
+
+    /// Return installable versions without waiting for optional Forge promotions.
+    pub fn available_builds(&self, loader: Loader) -> Result<Vec<LoaderBuild>> {
         fetch_builds(&self.agent, loader, &self.game, &self.control)
+    }
+
+    pub fn forge_recommendation(&self) -> Option<String> {
+        #[derive(Deserialize)]
+        struct Promotions {
+            promos: HashMap<String, String>,
+        }
+        let key = format!("{}-recommended", self.game);
+        Catalog::ForgePromos
+            .fetch(
+                &self.control,
+                |bytes| mirror_recommendation(bytes, &key),
+                || {
+                    let mut value: Promotions = serde_json::from_slice(&files::fetch_metadata(
+                        &self.agent,
+                        &format!("{FORGE_META}/promotions_slim.json"),
+                    )?)?;
+                    Ok(value.promos.remove(&key))
+                },
+            )
+            .ok()
+            .flatten()
+    }
+}
+
+impl LoaderBuild {
+    pub fn mark_recommended(builds: &mut [Self], version: &str) {
+        for build in builds {
+            build.recommended = build.version == version
+                || build
+                    .version
+                    .strip_prefix(version)
+                    .is_some_and(|rest| rest.starts_with('-'));
+        }
     }
 }
 
@@ -181,12 +227,8 @@ fn fetch_builds(
         {
             return Ok(Vec::new());
         }
-        #[derive(Deserialize)]
-        struct Promotions {
-            promos: HashMap<String, String>,
-        }
         let prefix = format!("{game}-");
-        let mut builds = Catalog::Forge(game).fetch(
+        return Catalog::Forge(game).fetch(
             control,
             |bytes| mirror_builds(bytes, game, None),
             || {
@@ -202,35 +244,7 @@ fn fetch_builds(
                         .filter_map(|value| value.strip_prefix(&prefix)),
                 ))
             },
-        )?;
-        if !builds.is_empty() {
-            let key = format!("{game}-recommended");
-            let recommended = Catalog::ForgePromos
-                .fetch(
-                    control,
-                    |bytes| mirror_recommendation(bytes, &key),
-                    || {
-                        let mut value: Promotions =
-                            serde_json::from_slice(&files::fetch_metadata(
-                                agent,
-                                &format!("{FORGE_META}/promotions_slim.json"),
-                            )?)?;
-                        Ok(value.promos.remove(&key))
-                    },
-                )
-                .ok()
-                .flatten();
-            if let Some(version) = recommended {
-                for build in &mut builds {
-                    build.recommended = build.version == version
-                        || build
-                            .version
-                            .strip_prefix(&version)
-                            .is_some_and(|rest| rest.starts_with('-'));
-                }
-            }
-        }
-        return Ok(builds);
+        );
     }
     if loader == Loader::NeoForge {
         let legacy = game == "1.20.1";
@@ -418,6 +432,67 @@ fn maven_url(base: &str, path: &Path) -> Result<String> {
         .map(|part| part.to_str().context("Maven 路径无效"))
         .collect::<Result<_>>()?;
     endpoint(base, &parts)
+}
+
+// Maven coordinates without an embedded checksum each require a separate
+// request. Resolve them concurrently, retaining declaration order for overrides.
+fn resolve_libraries(
+    libraries: &[&Library],
+    agent: &ureq::Agent,
+    fallback: &str,
+    control: &Control,
+) -> Result<Vec<FileSpec>> {
+    let resolve = |library: &&Library| {
+        control.checkpoint()?;
+        legacy_library(agent, library, fallback, control)
+    };
+    let workers = libraries
+        .iter()
+        .filter(|l| !l.checksums.first().is_some_and(|s| files::valid_hash(s)))
+        .take(6)
+        .count();
+    resolve_in_order(libraries, workers, resolve)
+}
+
+fn resolve_in_order<T: Sync, U: Send>(
+    items: &[T],
+    workers: usize,
+    resolve: impl Fn(&T) -> Result<U> + Sync,
+) -> Result<Vec<U>> {
+    if workers < 2 {
+        return items.iter().map(resolve).collect();
+    }
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            handles.push(scope.spawn(|| {
+                let mut local = Vec::new();
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        break;
+                    };
+                    let result = resolve(item);
+                    if result.is_err() {
+                        next.store(items.len(), Ordering::Relaxed);
+                    }
+                    local.push((index, result));
+                }
+                local
+            }));
+        }
+        let mut results = Vec::with_capacity(items.len());
+        for handle in handles {
+            results.extend(
+                handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("加载器依赖解析线程异常退出"))?,
+            );
+        }
+        results.sort_unstable_by_key(|(index, _)| *index);
+        results.into_iter().map(|(_, result)| result).collect()
+    })
 }
 
 pub(super) fn legacy_library(
@@ -707,45 +782,9 @@ pub(super) fn prepare(
             .iter()
             .filter(|library| library.supports(platform))
             .collect();
-        let workers = libraries.len().min(6);
         let mut resolved = BTreeMap::new();
-        if workers <= 1 {
-            for library in libraries {
-                let spec = legacy_library(agent, library, MOJANG_MAVEN, control)?;
-                resolved.insert(spec.path.clone(), spec);
-            }
-        } else {
-            let next = AtomicUsize::new(0);
-            let libraries_ref = &libraries;
-            let chunks: Vec<Result<Vec<FileSpec>>> = thread::scope(|scope| {
-                let mut handles = Vec::with_capacity(workers);
-                for _ in 0..workers {
-                    handles.push(scope.spawn(|| -> Result<Vec<FileSpec>> {
-                        let mut local = Vec::new();
-                        loop {
-                            let index = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(&library) = libraries_ref.get(index) else {
-                                break;
-                            };
-                            local.push(legacy_library(agent, library, MOJANG_MAVEN, control)?);
-                        }
-                        Ok(local)
-                    }));
-                }
-                handles
-                    .into_iter()
-                    .map(|handle| {
-                        handle
-                            .join()
-                            .unwrap_or_else(|_| Err(anyhow::anyhow!("加载器依赖解析线程异常退出")))
-                    })
-                    .collect()
-            });
-            for chunk in chunks {
-                for spec in chunk? {
-                    resolved.insert(spec.path.clone(), spec);
-                }
-            }
+        for spec in resolve_libraries(&libraries, agent, MOJANG_MAVEN, control)? {
+            resolved.insert(spec.path.clone(), spec);
         }
         return Ok(Plan {
             id: profile.id,

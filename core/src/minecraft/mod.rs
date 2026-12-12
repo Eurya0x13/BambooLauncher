@@ -96,6 +96,25 @@ pub fn versions(source: GameDownloadSource) -> Result<Vec<Version>> {
     version_catalog(&Control::with_source(source))
 }
 
+/// Let the instance wizard show the last validated catalog while refreshing.
+pub fn cached_versions() -> Option<Vec<Version>> {
+    read_version_cache(
+        &private_data_dir()
+            .ok()?
+            .join("minecraft-version-catalog.json"),
+    )
+}
+
+fn read_version_cache(path: &Path) -> Option<Vec<Version>> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(files::METADATA_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    parse_version_catalog(&bytes).ok()
+}
+
 fn version_catalog(control: &Control) -> Result<Vec<Version>> {
     let cache = private_data_dir()
         .ok()
@@ -151,18 +170,8 @@ fn with_version_cache(
         }
         Err(network) => {
             control.check_cancelled()?;
-            if let Some(path) = cache
-                && let Ok(file) = File::open(path)
-            {
-                let mut bytes = Vec::new();
-                if file
-                    .take(files::METADATA_LIMIT + 1)
-                    .read_to_end(&mut bytes)
-                    .is_ok()
-                    && let Ok(versions) = parse_version_catalog(&bytes)
-                {
-                    return Ok(versions);
-                }
+            if let Some(versions) = cache.and_then(read_version_cache) {
+                return Ok(versions);
             }
             Err(network)
         }

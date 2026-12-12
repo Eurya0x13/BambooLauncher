@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
 use zip::ZipArchive;
 
-use super::{LaunchProfile, Plan, coordinate_path, legacy_library};
+use super::{LaunchProfile, Plan, coordinate_path, resolve_libraries};
 use crate::minecraft::{
     Control, Stage,
     files::{self, FileDigest, FileSpec},
@@ -135,6 +135,7 @@ pub(super) fn prepare(
     );
     let mut downloads = BTreeMap::<PathBuf, FileSpec>::new();
     let mut generated = BTreeMap::new();
+    let mut legacy = BTreeMap::new();
     for (library, required) in config
         .libraries
         .iter()
@@ -148,8 +149,7 @@ pub(super) fn prepare(
         if !library.has_downloads() {
             let path = Path::new("libraries").join(coordinate_path(&library.name)?);
             if inputs.insert(path.clone()) {
-                let spec = legacy_library(agent, library, repository, control)?;
-                downloads.insert(path, spec);
+                legacy.insert(path, library);
             }
             continue;
         }
@@ -158,6 +158,13 @@ pub(super) fn prepare(
                 library_path(artifact.path.as_deref().context("加载器依赖缺少文件路径")?)?;
             let path = Path::new("libraries").join(&relative);
             if inputs.contains(&path) {
+                // A pending legacy coordinate has no size and cannot satisfy
+                // the exact-size duplicate check below.
+                ensure!(
+                    !legacy.contains_key(&path),
+                    "依赖 {} 的校验值冲突",
+                    library.name
+                );
                 if let Some(previous) = downloads.get(&path) {
                     ensure!(
                         previous.sha1.eq_ignore_ascii_case(&artifact.sha1)
@@ -197,6 +204,10 @@ pub(super) fn prepare(
                 generated.insert(path, (artifact.sha1.clone(), artifact.size));
             }
         }
+    }
+    let pending: Vec<_> = legacy.into_values().collect();
+    for spec in resolve_libraries(&pending, agent, repository, control)? {
+        downloads.insert(spec.path.clone(), spec);
     }
     generated.retain(|path, _| !inputs.contains(path));
     let processors = config

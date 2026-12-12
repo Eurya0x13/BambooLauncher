@@ -206,3 +206,33 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn slow_checksum_does_not_block_later_libraries_or_reorder_results() -> Result<()> {
+    use std::{
+        sync::{Mutex, mpsc},
+        time::Duration,
+    };
+    let (sent, received) = mpsc::channel();
+    let received = Mutex::new(received);
+    let resolved = resolve_in_order(&[0, 1, 2, 3], 2, |&index| {
+        if index == 0 {
+            received
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(3))?;
+        } else if index == 3 {
+            sent.send(())?;
+        }
+        Ok(index)
+    })?;
+    assert_eq!(resolved, [0, 1, 2, 3]);
+    assert!(
+        resolve_in_order(&[0, 1, 2], 2, |&i| {
+            ensure!(i != 1, "checksum unavailable");
+            Ok(i)
+        })
+        .is_err()
+    );
+    Ok(())
+}
