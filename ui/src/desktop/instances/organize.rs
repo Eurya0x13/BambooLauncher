@@ -162,31 +162,39 @@ impl Organizer {
             input.set_value(self.draft.group.clone(), window, cx)
         });
     }
-    pub(super) fn matches(&self, id: ItemId, cx: &App) -> bool {
-        self.filter.read(cx).selected_value().is_none_or(|f| {
+    pub(super) fn matches(&self, id: ItemId, filter: Option<&Filter>) -> bool {
+        filter.is_none_or(|f| {
             self.entries
                 .get(&id)
                 .map_or(*f == Filter::All, |e| f.matches(e))
         })
     }
-    pub(super) fn sort(&self, visible: &mut [&Instance], cx: &App) {
+    pub(super) fn sort(&self, visible: &mut [(usize, &Instance)], cx: &App) {
         let f = self
             .filter
             .read(cx)
             .selected_value()
             .unwrap_or(&Filter::All);
-        visible.sort_by_cached_key(|i| {
+        visible.sort_by_cached_key(|(_, i)| {
             self.entries
                 .get(&i.id)
                 .map_or((true, std::cmp::Reverse(None)), |e| f.sort_key(e))
         });
     }
     pub(super) fn labels(&self, id: ItemId) -> impl Iterator<Item = &str> {
+        self.markers(id).map(|(label, _)| label)
+    }
+
+    pub(super) fn markers(&self, id: ItemId) -> impl Iterator<Item = (&str, IconName)> {
         let tags = self.entries.get(&id).map(|e| &e.tags);
         [
-            tags.filter(|t| t.pinned).map(|_| tr!("置顶")),
-            tags.filter(|t| t.favorite).map(|_| tr!("收藏")),
-            tags.map(|t| t.group.as_str()).filter(|s| !s.is_empty()),
+            tags.filter(|t| t.pinned)
+                .map(|_| (tr!("置顶"), IconName::Pin)),
+            tags.filter(|t| t.favorite)
+                .map(|_| (tr!("收藏"), IconName::Star)),
+            tags.map(|t| t.group.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| (s, IconName::Folder)),
         ]
         .into_iter()
         .flatten()

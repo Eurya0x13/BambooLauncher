@@ -8,6 +8,7 @@ mod mobile;
 mod mods;
 mod organize;
 mod recovery;
+mod rows;
 mod safe;
 #[cfg(not(target_os = "android"))]
 mod shortcut;
@@ -56,7 +57,8 @@ pub(super) struct InstanceList {
     query: Entity<InputState>,
     version: Entity<SelectFieldState<Option<String>>>,
     loader: Entity<SelectFieldState<Option<Loader>>>,
-    scroll: ScrollHandle,
+    grid_scroll: ScrollHandle,
+    rows: rows::Rows,
     pub create_focus: FocusHandle,
     export_focus: FocusHandle,
     row_focus: HashMap<ItemId, FocusHandle>,
@@ -100,7 +102,8 @@ impl InstanceList {
             query,
             version,
             loader,
-            scroll: ScrollHandle::new(),
+            grid_scroll: ScrollHandle::new(),
+            rows: rows::Rows::default(),
             create_focus: cx.focus_handle(),
             export_focus: cx.focus_handle(),
             multi_select: false,
@@ -114,7 +117,12 @@ impl InstanceList {
         }
     }
 
-    fn filtered(&self, instance: &Instance, cx: &App) -> bool {
+    fn reset_scroll(&self) {
+        reset_scroll(&self.grid_scroll);
+        self.rows.reset_scroll();
+    }
+
+    fn filter<'a>(&'a self, cx: &'a App) -> impl Fn(&Instance) -> bool + 'a {
         let query = self.query.read(cx).value().trim().to_lowercase();
         let game = self
             .version
@@ -122,10 +130,13 @@ impl InstanceList {
             .selected_value()
             .and_then(Option::as_deref);
         let loader = self.loader.read(cx).selected_value().copied().flatten();
-        (query.is_empty() || instance.name.to_lowercase().contains(&query))
-            && self.organizer.matches(instance.id, cx)
-            && game.is_none_or(|game| game == instance.version)
-            && loader.is_none_or(|loader| loader == instance.loader)
+        let group = self.organizer.filter.read(cx).selected_value();
+        move |instance| {
+            game.is_none_or(|game| game == instance.version)
+                && loader.is_none_or(|loader| loader == instance.loader)
+                && self.organizer.matches(instance.id, group)
+                && (query.is_empty() || instance.name.to_lowercase().contains(&query))
+        }
     }
 
     pub(super) fn refresh(&mut self, instances: &[Instance], window: &mut Window, cx: &mut App) {
@@ -176,7 +187,7 @@ impl InstanceList {
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.loader
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
-        reset_scroll(&self.scroll);
+        self.reset_scroll();
         if !cfg!(target_os = "android") {
             self.query.focus_handle(cx).focus(window, cx);
         }
@@ -331,21 +342,23 @@ impl AppShell {
     fn instance_filter_changed(&mut self, cx: &mut Context<Self>) {
         let list = &mut self.instance_list;
         if !list.selected.is_empty() {
-            let matching: HashSet<_> = self
-                .library
-                .instances
-                .iter()
-                .filter(|item| list.filtered(item, cx))
-                .map(|item| item.id)
-                .collect();
+            let matching: HashSet<_> = {
+                let matches = list.filter(cx);
+                self.library
+                    .instances
+                    .iter()
+                    .filter(|item| matches(item))
+                    .map(|item| item.id)
+                    .collect()
+            };
             list.selected.retain(|id| matching.contains(id));
         }
-        reset_scroll(&list.scroll);
+        list.reset_scroll();
         cx.notify();
     }
 
     pub(super) fn instances_page(
-        &self,
+        &mut self,
         width: gpui_kit::Pixels,
         cx: &Context<Self>,
     ) -> PageScaffold {
@@ -355,17 +368,22 @@ impl AppShell {
         let compact = self.appearance.compact_instances();
         let icon_size = if compact { BUTTON_SMALL } else { INSTANCE_ICON };
         let list_inset = SPACE_S3 + STROKE_CONTROL;
-        let mut visible: Vec<_> = self
-            .library
-            .instances
-            .iter()
-            .filter(|item| list.filtered(item, cx))
-            .collect();
+        let mut visible: Vec<_> = {
+            let matches = list.filter(cx);
+            self.library
+                .instances
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| matches(item))
+                .collect()
+        };
         list.organizer.sort(&mut visible, cx);
         let selectable: Vec<_> = visible
             .iter()
-            .filter(|item| item.directory.is_some())
-            .map(|item| item.id)
+            .filter(|(_, item)| item.directory.is_some())
+            .map(|(_, item)| item.id)
+            // Outside multi-select the toolbar only needs to know if any are available.
+            .take(if list.multi_select { visible.len() } else { 1 })
             .collect();
         let marked = selectable
             .iter()
@@ -429,15 +447,27 @@ impl AppShell {
                 })),
             );
         let page = PageScaffold::new("instances-page", tr!("实例"), DESKTOP_MAIN_PADDING)
-            .title_companion(list.multi_select.then(|| {
-                TEXT_LABEL.apply(
-                    muted(tr_format!("已选 {marked} 项", marked = marked), cx)
-                        .id("instance-selection-count")
-                        .role(Role::Status)
-                        .flex_shrink_0()
-                        .whitespace_nowrap(),
-                )
-            }))
+            .title_companion(
+                (list.multi_select || !self.library.instances.is_empty()).then(|| {
+                    let (id, caption) = if list.multi_select {
+                        (
+                            "instance-selection-count",
+                            tr_format!("已选 {marked} 项", marked = marked),
+                        )
+                    } else {
+                        (
+                            "instance-result-count",
+                            tr_format!("共 {} 项", visible.len()),
+                        )
+                    };
+                    TEXT_LABEL.apply(
+                        muted(caption, cx)
+                            .id(id)
+                            .role(Role::Status)
+                            .whitespace_nowrap(),
+                    )
+                }),
+            )
             .actions(if list.multi_select || self.instance_export.is_some() {
                 let actions = row();
                 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -511,8 +541,7 @@ impl AppShell {
                             .track_focus(&list.create_focus),
                     )
             })
-            .toolbar(toolbar)
-            .track_scroll(&list.scroll);
+            .toolbar(toolbar);
 
         if visible.is_empty() {
             let caption = if self.library.instances.is_empty() {
@@ -527,7 +556,7 @@ impl AppShell {
             let cols = (f32::from(width - DESKTOP_MAIN_PADDING * 2.) / 230.)
                 .floor()
                 .clamp(1., 6.) as u16;
-            return page.body(
+            return page.track_scroll(&list.grid_scroll).body(
                 div()
                     .id("instance-grid")
                     .role(Role::List)
@@ -535,7 +564,7 @@ impl AppShell {
                     .grid()
                     .grid_cols(cols)
                     .gap(if compact { SPACE_S2 } else { SPACE_S3 })
-                    .children(visible.into_iter().map(|instance| {
+                    .children(visible.into_iter().map(|(_, instance)| {
                         let id = instance.id;
                         let tile = column()
                             .w_full()
@@ -597,8 +626,9 @@ impl AppShell {
 
         let header = TEXT_LABEL.apply(
             row()
+                .flex_shrink_0()
                 .bg(field_surface)
-                .px(list_inset)
+                .px(ui_length(list_inset))
                 .min_h(TEXT_LABEL.line_height + SPACE_S2 * 2. + STROKE_DIVIDER)
                 .border_b(STROKE_DIVIDER)
                 .border_color(colors.border)
@@ -629,109 +659,15 @@ impl AppShell {
                 .child(div().w(STATUS_COLUMN).child(tr!("状态")))
                 .child(div().w(ICON_MEDIUM)),
         );
-        page.body(
-            div()
-                .id("instance-list")
-                .role(Role::List)
-                .aria_label(tr!("实例列表"))
-                .child(header)
-                .children(visible.into_iter().map(|instance| {
-                    let id = instance.id;
-                    let checked = list.selected.contains(&id);
-                    let content =
-                        row()
-                            .w_full()
-                            .py(if compact { px(0.) } else { SPACE_S1 })
-                            .children(list.multi_select.then(|| {
-                                div()
-                                    .w(SELECTION_COLUMN)
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_center()
-                                    .child(
-                                        choice_mark(checked, cx)
-                                            .border(STROKE_CONTROL)
-                                            .border_color(colors.border_control),
-                                    )
-                            }))
-                            .child(instance_mark(instance, false, icon_size, cx))
-                            .child(
-                                column()
-                                    .flex_1()
-                                    .gap(if compact { px(0.) } else { SPACE_S1 })
-                                    // Reserve the same wrapping width as in multi-select.
-                                    .when(!list.multi_select, |name| {
-                                        name.pr(SELECTION_COLUMN + SPACE_S3)
-                                    })
-                                    .child(TEXT_BODY.apply(div().child(instance.name.clone())))
-                                    .child(labels(
-                                        instance.labels().chain(list.organizer.labels(id)),
-                                        cx,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .w(VERSION_COLUMN)
-                                    .flex_shrink_0()
-                                    .child(instance.version.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(LOADER_COLUMN)
-                                    .flex_shrink_0()
-                                    .child(div().flex().child(loader_tag(instance.loader, cx))),
-                            )
-                            .child(
-                                div()
-                                    .w(STATUS_COLUMN)
-                                    .flex_shrink_0()
-                                    .child(self.instance_status(instance, cx)),
-                            )
-                            .child(div().w(ICON_MEDIUM).children(
-                                (!list.multi_select).then(|| icon(IconName::ChevronRight)),
-                            ));
-                    let label = if list.multi_select {
-                        tr_format!("选择实例 {}", instance.name)
-                    } else {
-                        tr_format!(
-                            "查看{}，{}，{}",
-                            instance.name,
-                            instance.version,
-                            instance.loader.label()
-                        )
-                    };
-                    let button = Button::with_content(("open-instance", id), label, content)
-                        .tile()
-                        .full_width()
-                        .variant(ButtonVariant::Ghost)
-                        .surface_opacity(field_surface.a)
-                        .track_focus(&list.row_focus[&id]);
-                    let button = if list.multi_select {
-                        button
-                            .selected_row(checked)
-                            .padding(list_inset, SPACE_S1 + STROKE_CONTROL)
-                            .state(ButtonState::disabled_if(instance.directory.is_none()))
-                    } else {
-                        button
-                    };
-                    div()
-                        .id(("instance-row", id))
-                        .role(Role::ListItem)
-                        .border_b(STROKE_DIVIDER)
-                        .border_color(colors.border)
-                        .child(button.on_click(cx.listener(move |view, _, window, cx| {
-                            let list = &mut view.instance_list;
-                            if list.multi_select {
-                                if !list.selected.remove(&id) {
-                                    list.selected.insert(id);
-                                }
-                                cx.notify();
-                            } else {
-                                view.open_detail(id, window, cx);
-                            }
-                        })))
-                })),
-        )
+        let list = &mut self.instance_list;
+        let rows = list.rows.render(
+            &visible,
+            &list.row_focus,
+            compact,
+            self.appearance.ui_scale(),
+            cx,
+        );
+        page.fixed_body().body(header).body(rows)
     }
 
     pub(super) fn reveal_created_instance(
@@ -743,11 +679,11 @@ impl AppShell {
         if self
             .library
             .instance(id)
-            .is_some_and(|instance| !self.instance_list.filtered(instance, cx))
+            .is_some_and(|instance| !self.instance_list.filter(cx)(instance))
         {
             self.instance_list.clear(window, cx);
         }
-        reset_scroll(&self.instance_list.scroll);
+        self.instance_list.reset_scroll();
     }
 
     pub(super) fn open_detail(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
