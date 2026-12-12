@@ -112,6 +112,11 @@ impl AppShell {
             ),
             tr_format!("需下载 {count} 个必需文件", count = preview.required_files),
         ];
+        #[cfg(target_os = "android")]
+        let summary = summary
+            .into_iter()
+            .chain(request.android_notes.iter().cloned())
+            .collect();
         self.confirm(
             tr!("导入本地整合包"),
             if preview.version.is_empty() {

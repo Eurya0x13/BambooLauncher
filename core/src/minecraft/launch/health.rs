@@ -181,10 +181,15 @@ pub fn inspect(req: &Request) -> Result<Report> {
             let supported = cp.lwjgl == lwjgl::Lwjgl::V343
                 && req.loader == Loader::Vanilla
                 && layer.main_class.as_deref() == Some("net.minecraft.client.main.Main");
-            let (route, details) =
+            let (route, mut details) =
                 android_vulkan::configure(id, &req.game, &mut Vec::new(), supported);
-            let warning = route == android_vulkan::Route::OpenGl
-                && graphics::prefers_vulkan(req.game.api, graphics::native_requirements(id));
+            let native = crate::minecraft::diagnostics::android_pack::installed(
+                &req.content.join("game/mods"),
+            );
+            let warning = !native.is_empty()
+                || route == android_vulkan::Route::OpenGl
+                    && graphics::prefers_vulkan(req.game.api, graphics::native_requirements(id));
+            details.extend(native);
             Graphics {
                 route: route.wire().into(),
                 details,

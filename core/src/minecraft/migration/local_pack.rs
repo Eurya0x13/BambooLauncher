@@ -35,6 +35,8 @@ pub struct PackPreview {
 pub struct LocalPack {
     pub format: PackFormat,
     pub preview: PackPreview,
+    #[serde(skip)]
+    pub android_notes: Vec<String>,
     pub title: String,
     source: WorldSource,
 }
@@ -54,7 +56,7 @@ impl LocalPack {
         } else {
             bail!("{}", tr!("找不到受支持的整合包清单"));
         };
-        let preview = inspect_pack(format, &mut archive)?;
+        let (preview, android_notes) = inspect_pack(format, &mut archive)?;
         let title = if preview.name.trim().is_empty() {
             path.file_stem()
                 .and_then(|name| name.to_str())
@@ -64,6 +66,7 @@ impl LocalPack {
             preview.name.clone()
         };
         Ok(Self {
+            android_notes,
             format,
             preview,
             title,
@@ -80,10 +83,21 @@ fn open_pack(path: &Path) -> Result<zip::ZipArchive<File>> {
     zip::ZipArchive::new(File::open(path)?).context(tr!("无法打开整合包文件"))
 }
 
-fn inspect_pack(format: PackFormat, archive: &mut zip::ZipArchive<File>) -> Result<PackPreview> {
+fn inspect_pack(
+    format: PackFormat,
+    archive: &mut zip::ZipArchive<File>,
+) -> Result<(PackPreview, Vec<String>)> {
     match format {
         PackFormat::Modrinth => minecraft::modrinth::inspect_local_pack(archive),
-        PackFormat::CurseForge => minecraft::curseforge::inspect_local_pack(archive),
+        PackFormat::CurseForge => {
+            let preview = minecraft::curseforge::inspect_local_pack(archive)?;
+            #[cfg(target_os = "android")]
+            let notes =
+                minecraft::diagnostics::android_pack::preview(archive.file_names().flatten());
+            #[cfg(not(target_os = "android"))]
+            let notes = Vec::new();
+            Ok((preview, notes))
+        }
     }
 }
 
@@ -111,7 +125,7 @@ pub(in crate::minecraft) fn stage_local_pack(
     control: &Control,
 ) -> Result<minecraft::pack::StagedPack> {
     let mut archive = open_pack(request.source.path())?;
-    let preview = inspect_pack(request.format, &mut archive)?;
+    let (preview, _) = inspect_pack(request.format, &mut archive)?;
     ensure!(
         preview == request.preview,
         tr!("整合包清单已有变化，请重新导入")

@@ -1,4 +1,6 @@
 //! Read-only diagnostics. A failed exit is a prerequisite, never evidence of a particular cause.
+#[cfg(any(target_os = "android", test))]
+pub mod android_pack;
 pub mod bundle;
 mod mods;
 mod versions;

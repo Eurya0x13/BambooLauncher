@@ -166,20 +166,36 @@ impl Index {
     }
 }
 
-pub(in crate::minecraft) fn inspect_local(archive: &mut ZipArchive<File>) -> Result<PackPreview> {
+pub(in crate::minecraft) fn inspect_local(
+    archive: &mut ZipArchive<File>,
+) -> Result<(PackPreview, Vec<String>)> {
     let index = Index::read(archive)?;
-    let (game, loader) = index.runtime()?;
-    Ok(PackPreview {
-        game: game.to_owned(),
-        loader,
-        required_files: index
+    #[cfg(target_os = "android")]
+    let notes = crate::minecraft::diagnostics::android_pack::preview(
+        index
             .files
             .iter()
-            .filter(|file| Index::includes(file))
-            .count(),
-        name: index.name,
-        version: index.version_id,
-    })
+            .filter(|f| Index::includes(f))
+            .map(|f| std::borrow::Cow::Borrowed(f.path.as_str()))
+            .chain(archive.file_names().flatten()),
+    );
+    #[cfg(not(target_os = "android"))]
+    let notes = Vec::new();
+    let (game, loader) = index.runtime()?;
+    Ok((
+        PackPreview {
+            game: game.to_owned(),
+            loader,
+            required_files: index
+                .files
+                .iter()
+                .filter(|file| Index::includes(file))
+                .count(),
+            name: index.name,
+            version: index.version_id,
+        },
+        notes,
+    ))
 }
 
 pub(in crate::minecraft) fn stage_local(

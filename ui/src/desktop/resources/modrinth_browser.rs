@@ -1166,6 +1166,11 @@ impl AppShell {
             tr!("按整合包清单安装游戏、加载器和客户端必需文件。").into(),
             tr!("可选文件默认跳过。").into(),
         ];
+        #[cfg(target_os = "android")]
+        let lines = lines
+            .into_iter()
+            .chain(version.android_pack_notes())
+            .collect();
         let request = modrinth::PackRequest {
             isolation: self.game_settings.saved.isolation,
             #[cfg(not(target_os = "android"))]

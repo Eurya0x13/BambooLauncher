@@ -1,5 +1,11 @@
 # Chinese source messages are the keys. Keep interpolation arguments in both languages.
 [messages]
+"清单包含桌面原生库" = "Desktop native library in manifest"
+"清单包含 x86-64 原生库" = "x86-64 native library in manifest"
+"需要核对 Vulkan 及模组所需扩展" = "Check Vulkan and required mod extensions"
+"清单无法确认所有原生库及图形要求。安装后请在实例概览中检查。" = "Manifests cannot verify all native libraries or graphics requirements. Check the instance overview after installing."
+"含其他平台原生库，未找到 ARM64 库" = "Non-Android native libraries found without an ARM64 library"
+"无法核对模组原生库" = "Unable to inspect native libraries"
 "当前窗口或加载器不支持原生 Vulkan，已选择 OpenGL。" = "This window or loader does not support native Vulkan. Using OpenGL."
 "所选驱动未通过 Vulkan 能力检查，已选择 OpenGL。" = "The selected driver failed the Vulkan capability check. Using OpenGL."
 "可尝试 OpenGL 优先并选择 MobileGL。" = "Try OpenGL first with MobileGL."

@@ -816,6 +816,10 @@ impl AppShell {
         if client.preview() {
             lines.push(tr!("本地预览样例。").into());
         }
+        #[cfg(target_os = "android")]
+        lines.extend(crate::minecraft::diagnostics::android_pack::preview([file
+            .filename
+            .as_str()]));
         let request = curseforge::PackRequest {
             isolation: self.game_settings.saved.isolation,
             #[cfg(not(target_os = "android"))]

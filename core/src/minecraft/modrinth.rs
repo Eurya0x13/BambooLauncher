@@ -933,3 +933,15 @@ pub(super) fn stage_mod_files(
 #[cfg(test)]
 #[path = "../../../test/core/minecraft/modrinth.rs"]
 mod tests;
+
+#[cfg(target_os = "android")]
+impl Version {
+    pub fn android_pack_notes(&self) -> Vec<String> {
+        super::diagnostics::android_pack::preview(
+            self.dependencies
+                .iter()
+                .filter(|dep| dep.dependency_type == "required")
+                .filter_map(|dep| dep.file_name.as_deref()),
+        )
+    }
+}
