@@ -16,6 +16,9 @@ use crate::desktop::{app_shell::AppShell, store};
 
 mod page;
 
+#[cfg(not(target_os = "android"))]
+use crate::desktop::launch::behavior::Action as LaunchAction;
+
 const PALETTES: [(u32, &str); 8] = [
     (0x179b74, "竹色"),
     (0x146b55, "松绿"),
@@ -70,6 +73,10 @@ struct Preferences {
     instance_view: InstanceView,
     compact: bool,
     reduce_motion: Option<bool>,
+    #[cfg(not(target_os = "android"))]
+    after_launch: LaunchAction,
+    #[cfg(not(target_os = "android"))]
+    restore_window: bool,
 }
 
 impl Default for Preferences {
@@ -84,6 +91,10 @@ impl Default for Preferences {
             instance_view: InstanceView::List,
             compact: false,
             reduce_motion: None,
+            #[cfg(not(target_os = "android"))]
+            after_launch: LaunchAction::Keep,
+            #[cfg(not(target_os = "android"))]
+            restore_window: true,
         }
     }
 }
@@ -182,6 +193,8 @@ struct CachedWallpaper {
 
 pub(crate) struct AppearanceSettings {
     saved: Preferences,
+    #[cfg(not(target_os = "android"))]
+    after_launch: Entity<SelectFieldState<LaunchAction>>,
     source: Entity<SelectFieldState<Background>>,
     opacity: RangeControl,
     blur: RangeControl,
@@ -209,6 +222,28 @@ impl AppearanceSettings {
             ),
         };
         saved.apply_motion(cx);
+        #[cfg(not(target_os = "android"))]
+        let after_launch = {
+            let choices = [
+                (LaunchAction::Keep, "保持打开"),
+                (LaunchAction::Minimize, "最小化"),
+                (LaunchAction::Hide, "隐藏窗口"),
+                (LaunchAction::Exit, "退出启动器"),
+            ]
+            .into_iter()
+            .filter(|(action, _)| action.supported(window) == *action)
+            .map(|(action, label)| Choice::localized(action, label))
+            .collect();
+            let field = new_select(choices, saved.after_launch.supported(window), window, cx);
+            cx.subscribe(&field, |view, _, event, cx| {
+                if let SelectEvent::Confirm(Some(action)) = event {
+                    view.appearance.saved.after_launch = *action;
+                    view.save_appearance(cx);
+                }
+            })
+            .detach();
+            field
+        };
         let source = new_select(
             Background::OPTIONS
                 .into_iter()
@@ -276,6 +311,8 @@ impl AppearanceSettings {
         (
             Self {
                 saved,
+                #[cfg(not(target_os = "android"))]
+                after_launch,
                 source,
                 opacity,
                 blur,
@@ -294,6 +331,11 @@ impl AppearanceSettings {
             },
             error,
         )
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(in crate::desktop) fn launch_behavior(&self) -> (LaunchAction, bool) {
+        (self.saved.after_launch, self.saved.restore_window)
     }
 
     pub(crate) fn instance_grid(&self) -> bool {

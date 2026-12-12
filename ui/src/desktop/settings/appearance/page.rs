@@ -241,6 +241,34 @@ impl AppShell {
             .state(ButtonState::disabled_if(true)),
             cx,
         ));
+        #[cfg(not(target_os = "android"))]
+        let material = {
+            use super::LaunchAction;
+            let current = state
+                .after_launch
+                .read(cx)
+                .selected_value()
+                .copied()
+                .unwrap_or_default();
+            material.child(setting_row(
+                tr!("游戏启动后"),
+                match current {
+                    LaunchAction::Exit=>tr!("退出后不再记录时长和游戏结果。联机、下载或自动备份需要启动器时将保持打开。"),
+                    LaunchAction::Hide=>tr!("隐藏到最后一个游戏退出，随后恢复启动器。"),
+                    _=>tr!("游戏就绪后再处理窗口。启动失败时保持打开。"),
+                },
+                div().w(ui_length(px(150.))).child(menu_field("appearance-after-launch",tr!("游戏启动后"),&state.after_launch,tr!("保持打开"),None,cx)),
+                cx,
+            )).when(current==LaunchAction::Minimize, |card|card.child(setting_row(
+                tr!("游戏结束后恢复窗口"),
+                tr!("最后一个游戏结束时请求系统恢复启动器。"),
+                toggle("restore-after-game", tr!("游戏结束后恢复窗口"),saved.restore_window,false,cx.listener(|view,checked,_,cx|{
+                    view.appearance.saved.restore_window=*checked;
+                    view.save_appearance(cx);
+                })),
+                cx,
+            )))
+        };
         column()
             .w_full()
             .gap(SPACE_S6)

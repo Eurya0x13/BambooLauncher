@@ -1,3 +1,5 @@
+#[cfg(not(target_os = "android"))]
+pub(super) mod behavior;
 pub(super) mod history;
 
 use std::{
@@ -224,6 +226,8 @@ impl LaunchSession {
 #[derive(Default)]
 pub(super) struct GameLaunch {
     sessions: HashMap<ItemId, LaunchSession>,
+    #[cfg(not(target_os = "android"))]
+    restore: Option<behavior::Action>,
 }
 
 impl GameLaunch {
@@ -628,6 +632,10 @@ impl AppShell {
                         view.notify_message(message, cx);
                     }
                     view.apply_launch_event(id, event, window, cx);
+                    #[cfg(not(target_os = "android"))]
+                    if finished {
+                        view.restore_after_game(window, cx);
+                    }
                     if let Some(error) = log_error {
                         view.notify_error(error, cx);
                     }
@@ -641,9 +649,12 @@ impl AppShell {
                 };
                 if let Some(report) = report {
                     let error = capture.persist(report, cx.background_executor()).await;
-                    let _ = view.update_in(cx, |view, _, cx| {
+                    let _ = view.update_in(cx, |view, _window, cx| {
                         if let Some(error) = error {
                             view.notify_error(error, cx);
+                        } else if started {
+                            #[cfg(not(target_os = "android"))]
+                            view.game_ready_window(id, capture.id, _window, cx);
                         }
                         view.refresh_logs_if_visible(id, cx);
                     });

@@ -644,6 +644,7 @@ dependencies = [
  "image",
  "log",
  "mlua",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "sha1",
@@ -652,6 +653,8 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "windows-sys 0.101.0",
+ "x11rb 0.14.0",
 ]
 
 [[package]]

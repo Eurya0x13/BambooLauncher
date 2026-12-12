@@ -59,6 +59,11 @@ pub(super) struct Download {
 }
 
 impl Download {
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn in_progress(&self) -> bool {
+        matches!(self.state, DownloadState::Running { .. })
+    }
+
     fn start(&mut self, paused: bool) {
         self.state = self
             .kind
