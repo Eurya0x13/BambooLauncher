@@ -53,6 +53,14 @@ final class GameTextInput extends SurfaceView {
         }
     }
 
+    private String commandDraft;
+
+    void command(String draft) {
+        if (session != 0 || awaitingChatUntil != 0) return;
+        open();
+        if (awaitingChatUntil != 0) commandDraft = draft;
+    }
+
     void open() {
         if (session == 0) openAt(-1, true);
     }
@@ -85,10 +93,16 @@ final class GameTextInput extends SurfaceView {
         int position = (int)request;
         if (kind == STOP || (captured && session != 0)) cancel();
         if (awaitingChatUntil != 0) {
-            if (SystemClock.uptimeMillis() > awaitingChatUntil) awaitingChatUntil = 0;
+            if (SystemClock.uptimeMillis() > awaitingChatUntil) {
+                awaitingChatUntil = 0;
+                commandDraft = null;
+            }
             else if (!captured) {
                 awaitingChatUntil = 0;
+                String draft = commandDraft;
+                commandDraft = null;
                 openAt(kind == START && position >= 0 ? position : CHAT_BOTTOM, false);
+                if (draft != null && session > 0) edit(session, draft.codePoints().toArray(), 0, 0, 0);
                 return;
             }
         }
@@ -136,6 +150,7 @@ final class GameTextInput extends SurfaceView {
 
     private void endSession() {
         session = awaitingChatUntil = 0;
+        commandDraft = null;
         sawKeyboard = false;
         bottom = -1;
         discardConnection();

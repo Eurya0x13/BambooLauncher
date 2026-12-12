@@ -13,10 +13,24 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Div {
         let id = instance.id;
-        let actions = row().flex_wrap();
+        let mut actions = row().flex_wrap();
         let Some(dir) = instance.directory.as_ref() else {
             return actions;
         };
+        let Some(key) = dir.file_name().and_then(|s| s.to_str()).map(str::to_owned) else {
+            return actions;
+        };
+        let title = instance.name.clone();
+        actions = actions.child(
+            Button::new("pin-game", tr!("添加桌面快捷方式"))
+                .tile()
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let Err(e) = crate::android::pin(&key, &title, cx) {
+                        view.notify_error(e, cx);
+                    }
+                })),
+        );
         if instance.shared_directory.is_some() {
             return actions;
         }
@@ -146,5 +160,27 @@ impl AppShell {
                     },
                 );
             }))
+    }
+
+    pub(in crate::desktop) fn open_shortcut(
+        &mut self,
+        folder: String,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut found = self.library.instances.iter().filter(|instance| {
+            instance
+                .directory
+                .as_ref()
+                .and_then(|path| path.file_name())
+                == Some(std::ffi::OsStr::new(&folder))
+        });
+        if let Some(instance) = found.next()
+            && found.next().is_none()
+        {
+            self.launch_from(instance.id, Route::Home, None, win, cx);
+        } else {
+            self.notify_warning(tr!("快捷方式对应的实例不存在。"), cx);
+        }
     }
 }

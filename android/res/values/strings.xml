@@ -74,4 +74,18 @@
     <string name="pad_mapping">Choose a controller button, then a game action.</string>
     <string name="pad_deadzone">Stick dead zone</string>
     <string name="pad_speed">Look sensitivity</string>
+    <string name="game_screenshot">Screenshot (F2)</string>
+    <string name="game_hud">Toggle HUD (F1)</string>
+    <string name="game_debug_tool">Debug info (F3)</string>
+    <string name="game_camera">Change perspective (F5)</string>
+    <string name="game_log_tail">Latest game log</string>
+    <string name="game_help_command">Help · /help</string>
+    <string name="game_list_command">Players · /list</string>
+    <string name="game_time_command">Time · /time query daytime</string>
+    <string name="game_shortcuts">Shortcuts</string>
+    <string name="game_commands">Command drafts</string>
+    <string name="game_run">Open</string>
+    <string name="game_fill">Insert</string>
+    <string name="game_world_only">Enter a world and return to gameplay first.</string>
+    <string name="game_log_empty">No current game log.</string>
 </resources>

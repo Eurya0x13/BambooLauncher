@@ -1,5 +1,6 @@
 # Chinese source messages are the keys. Keep interpolation arguments in both languages.
 [messages]
+"系统桌面未接受快捷方式请求。" = "The home screen did not accept the shortcut request."
 "实例包含链接或特殊文件，无法安全迁移。" = "Cannot safely move links or special files."
 "目标存储已有同名实例，未覆盖。" = "An instance already exists at the destination. Nothing was replaced."
 "目标存储空间不足。" = "Not enough storage at the destination."
@@ -10,6 +11,8 @@
 "迁移此隔离实例的全部数据，校验通过后移除原目录。两种应用存储均会随卸载清除。" = "Move this isolated instance and remove its original directory after verification. Uninstalling the app removes both locations."
 "迁移完成" = "Move complete"
 "迁移中，请勿退出启动器。" = "Moving files. Keep the launcher open."
+"添加桌面快捷方式" = "Add home screen shortcut"
+"快捷方式对应的实例不存在。" = "The shortcut's instance is unavailable."
 "设备性能建议" = "Device recommendations"
 "使用建议设置" = "Apply recommendations"
 "未取得足够的世界上屏样本，保持当前分辨率。开启上屏帧率浮窗后再进世界采样。" = "Not enough world samples. Keeping the current resolution. Enable the presentation FPS overlay in a world to collect samples."

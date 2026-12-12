@@ -64,7 +64,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     }
 
     private static native void nativeBindOpenAL();
-    private static native void requestDebugHud();
+    private static native void nativeQuickKey(int key);
     private static native void nativeGameBack();
     private static native long nativePadSession();
     private static native void nativePadInput(long session, int binding, boolean pressed, boolean menuLayer);
@@ -410,6 +410,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     }
 
     @Override protected void onPause() {
+        pendingTool = null;
         resumed = false;
         if (external != null) external.pause();
         if (thermal != null) thermal.stop();
@@ -704,6 +705,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             return;
         }
         boolean captured = (session & 1L) != 0;
+        if (pendingTool != null) {
+            GameSettingsPanel.Tool tool = pendingTool;
+            pendingTool = null;
+            if (tool.key != 0) nativeQuickKey(tool.key);
+            else if (captured && textInput != null) textInput.command(tool.draft);
+            else android.widget.Toast.makeText(StartupPanel.localizedContext(this, getIntent()),
+                    R.string.game_world_only, android.widget.Toast.LENGTH_SHORT).show();
+        }
         if (textInput != null) textInput.cursorChanged(captured);
         boolean hideForImeOrEditor = (textInput != null && textInput.isOpen()) || settingsWindow != null;
         if (hideForImeOrEditor) {
@@ -815,6 +824,51 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
+    private void executeTool(GameSettingsPanel.Tool tool) {
+        if (settingsWindow == null) return;
+        Context strings = StartupPanel.localizedContext(this, getIntent());
+        if (tool == GameSettingsPanel.Tool.LOG) {
+            String root = getIntent().getStringExtra(DIRECTORY);
+            new Thread(() -> {
+                String text;
+                try {
+                    text = readLogTail(root);
+                } catch (IOException | SecurityException e) {
+                    text = "";
+                }
+                final String content = text.isEmpty() ? strings.getString(R.string.game_log_empty) : text;
+                runOnUiThread(() -> {
+                    if (!resumed || isFinishing() || isDestroyed() || settingsWindow == null) return;
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle(strings.getString(tool.title)).setMessage(content)
+                            .setPositiveButton(android.R.string.ok, null).show();
+                });
+            }, "Game log preview").start();
+            return;
+        }
+        settingsWindow.dismiss();
+        // The popup temporarily owns focus. Dispatch only after the game
+        // window receives its next active input session.
+        pendingTool = tool;
+        refreshStartup();
+    }
+
+    private GameSettingsPanel.Tool pendingTool;
+
+    private static String readLogTail(String root) throws IOException {
+        if (root == null) return "";
+        File log = new File(new File(root).getCanonicalFile(), "logs/latest.log");
+        if (!log.isFile() || !log.equals(log.getCanonicalFile())) return "";
+        try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(log, "r")) {
+            long length = file.length();
+            byte[] tail = new byte[(int)Math.min(length, 16384)];
+            file.seek(length - tail.length);
+            file.readFully(tail);
+            String text = new String(tail, java.nio.charset.StandardCharsets.UTF_8);
+            return length > tail.length ? text.substring(text.indexOf('\n') + 1) : text;
+        }
+    }
+
     private void openGameSettings() {
         View decor = getWindow().getDecorView();
         if (settingsWindow != null || !resumed || !surfaceLive || !hasWindowFocus()
@@ -824,7 +878,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         settingsPanel = new GameSettingsPanel(StartupPanel.localizedContext(this, getIntent()),
                 getIntent().getIntArrayExtra(STARTUP_COLORS), controlProfile, hudOptions,
                 this::onBackPressed, this::openInGameLayoutEditor,
-                getIntent().getBooleanExtra(REDUCE_MOTION, false), controlsFile());
+                getIntent().getBooleanExtra(REDUCE_MOTION, false), controlsFile(), this::executeTool);
         root.addView(settingsPanel);
         PopupWindow window = new PopupWindow(root, ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT, true) {
@@ -963,7 +1017,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         int inset = Math.round(12 * getResources().getDisplayMetrics().density);
         Button debug = gameButton(strings.getString(R.string.game_debug_key),
                 strings.getString(R.string.game_debug_hud));
-        debug.setOnClickListener(v -> requestDebugHud());
+        debug.setOnClickListener(v -> nativeQuickKey(GameSettingsPanel.Tool.DEBUG.key));
         debugButton = new PopupWindow(debug, size, size, false);
         debugButton.setAnimationStyle(0);
         try {

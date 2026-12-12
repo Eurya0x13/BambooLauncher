@@ -47,7 +47,7 @@ final class GameSettingsPanel extends ControlSurface {
 
     GameSettingsPanel(Context strings, int[] appearance, ControlProfile.Profile profile,
             FrameRateHud.Options options, Runnable resume, Runnable edit, boolean reduceMotion,
-            File controlsFile) {
+            File controlsFile, java.util.function.Consumer<Tool> execute) {
         super(strings, "zh".equals(strings.getResources().getConfiguration().getLocales().get(0)
                 .getLanguage()), appearance);
         this.strings = strings;
@@ -116,7 +116,7 @@ final class GameSettingsPanel extends ControlSurface {
         look.setMotionEventSplittingEnabled(false);
         addExternalInputs();
         addDisplayOptions(options);
-        addTools();
+        addTools(execute);
         select(0);
     }
 
@@ -247,7 +247,26 @@ final class GameSettingsPanel extends ControlSurface {
         append(group, line);
     }
 
-    private void addTools() {
+    enum Tool {
+        SCREENSHOT(R.string.game_screenshot, 291), HUD(R.string.game_hud, 290),
+        DEBUG(R.string.game_debug_tool, 292), CAMERA(R.string.game_camera, 294),
+        LOG(R.string.game_log_tail, 0), HELP(R.string.game_help_command, "/help"),
+        TIME(R.string.game_time_command, "/time query daytime"), LIST(R.string.game_list_command, "/list");
+
+        final int title, key;
+        final String draft;
+        Tool(int title, int key) { this.title = title; this.key = key; draft = null; }
+        Tool(int title, String draft) { this.title = title; this.draft = draft; key = 0; }
+    }
+
+    private void addTools(java.util.function.Consumer<Tool> execute) {
+        LinearLayout keys = section(pages[2], R.string.game_shortcuts, null);
+        LinearLayout commands = section(pages[2], R.string.game_commands, null);
+        for (Tool tool : Tool.values()) {
+            boolean command = tool.draft != null;
+            addRow(command ? commands : keys, tool.title, 0,
+                    action(command ? R.string.game_fill : R.string.game_run, () -> execute.accept(tool)));
+        }
         LinearLayout tools = section(pages[2], R.string.game_device_info, null);
         String model = Build.MODEL;
         String system = "Android " + Build.VERSION.RELEASE + " - " + Build.SUPPORTED_ABIS[0];

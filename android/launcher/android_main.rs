@@ -45,9 +45,65 @@ fn android_main(app: AndroidApp) {
         Application::with_platform(platform.into_rc()),
         system_reduce_motion(),
         publish_downloads,
+        pin_shortcut,
+        resolve_shortcut,
         set_native_appearance,
         activity::set_native_editor_hint_provider,
     );
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeShortcut(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    token: jlong,
+) {
+    bamboo_ui::android::shortcut(token);
+}
+
+fn pin_shortcut(key: &str, title: &str) -> Result<(), String> {
+    activity::with_env(|env| {
+        let object = activity::activity(env)?;
+        let key = env.new_string(key).map_err(|e| e.to_string())?;
+        let title = env.new_string(title).map_err(|e| e.to_string())?;
+        let ok = env
+            .call_method(
+                &object,
+                jni::jni_str!("bambooPin"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
+                &[JValue::Object(&key), JValue::Object(&title)],
+            )
+            .and_then(|v| v.z())
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                e.to_string()
+            })?;
+        if ok {
+            Ok(())
+        } else {
+            Err(tr!("系统桌面未接受快捷方式请求。").into())
+        }
+    })
+}
+
+fn resolve_shortcut(token: i64) -> String {
+    activity::with_env(|env| {
+        let object = activity::activity(env)?;
+        let folder = env
+            .call_method(
+                &object,
+                jni::jni_str!("bambooShortcutFolder"),
+                jni::jni_sig!("(J)Ljava/lang/String;"),
+                &[JValue::Long(token)],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                e.to_string()
+            })?;
+        Ok(activity::get_string(env, &folder))
+    })
+    .unwrap_or_default()
 }
 
 fn publish_downloads(active: i32, paused: i32) {

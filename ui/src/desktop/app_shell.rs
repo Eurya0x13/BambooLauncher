@@ -272,6 +272,22 @@ impl AppShell {
             view.notify_error(errors.join(" - "), cx);
         }
         view.refresh_wallpaper(window, cx);
+        #[cfg(target_os = "android")]
+        {
+            let (pending, resolve) = crate::android::pending_shortcuts(cx);
+            cx.spawn_in(window, async move |view, cx| {
+                while let Ok(token) = pending.recv().await {
+                    let key = resolve(token);
+                    if view
+                        .update_in(cx, |view, window, cx| view.open_shortcut(key, window, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         view
     }
 

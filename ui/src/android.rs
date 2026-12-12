@@ -49,6 +49,24 @@ pub(crate) fn downloads(cx: &mut App, active: i32, paused: i32) {
     }
 }
 
+struct Shortcuts {
+    pin: fn(&str, &str) -> Result<(), String>,
+    resolve: fn(i64) -> String,
+}
+impl Global for Shortcuts {}
+static PINS: std::sync::LazyLock<(async_channel::Sender<i64>, async_channel::Receiver<i64>)> =
+    std::sync::LazyLock::new(|| async_channel::bounded(1));
+
+pub fn shortcut(token: i64) {
+    let _ = PINS.0.try_send(token);
+}
+pub(crate) fn pin(key: &str, title: &str, cx: &App) -> Result<(), String> {
+    (cx.global::<Shortcuts>().pin)(key, title)
+}
+pub(crate) fn pending_shortcuts(cx: &App) -> (async_channel::Receiver<i64>, fn(i64) -> String) {
+    (PINS.1.clone(), cx.global::<Shortcuts>().resolve)
+}
+
 struct NativeAppearance(fn([i32; 4], StartupAppearance));
 
 impl Global for NativeAppearance {}
@@ -59,10 +77,13 @@ pub fn run(
     application: Application,
     system_reduce_motion: bool,
     publish_downloads: fn(i32, i32),
+    pin: fn(&str, &str) -> Result<(), String>,
+    resolve: fn(i64) -> String,
     native_appearance: fn([i32; 4], StartupAppearance),
     set_native_editor_hint_provider: fn(NativeEditorHintProvider),
 ) {
     application.with_assets(LauncherAssets).run(move |cx| {
+        cx.set_global(Shortcuts { pin, resolve });
         cx.set_global(DownloadStatus {
             counts: (-1, -1),
             publish: publish_downloads,

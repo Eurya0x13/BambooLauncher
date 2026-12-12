@@ -65,4 +65,18 @@
     <string name="pad_mapping">先选择手柄按键，再选择游戏动作。</string>
     <string name="pad_deadzone">摇杆死区</string>
     <string name="pad_speed">视角灵敏度</string>
+    <string name="game_screenshot">截图（F2）</string>
+    <string name="game_hud">切换界面（F1）</string>
+    <string name="game_debug_tool">调试信息（F3）</string>
+    <string name="game_camera">切换视角（F5）</string>
+    <string name="game_log_tail">最近游戏日志</string>
+    <string name="game_help_command">帮助 · /help</string>
+    <string name="game_list_command">玩家列表 · /list</string>
+    <string name="game_time_command">时间 · /time query daytime</string>
+    <string name="game_shortcuts">游戏快捷键</string>
+    <string name="game_commands">快捷命令（仅填入）</string>
+    <string name="game_run">执行</string>
+    <string name="game_fill">填入</string>
+    <string name="game_world_only">请先进入世界并返回游戏。</string>
+    <string name="game_log_empty">暂无游戏日志。</string>
 </resources>

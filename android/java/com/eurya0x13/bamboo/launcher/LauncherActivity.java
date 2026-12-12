@@ -119,8 +119,38 @@ public final class LauncherActivity extends GpuiInputActivity {
         handleAction(intent);
     }
 
+    private static native void nativeShortcut(long token);
+
     private void handleAction(Intent intent) {
         DownloadService.handleResume(this, intent);
+        if ("bamboo.launch.pinned".equals(intent.getAction())) {
+            intent.setAction(null);
+            long token = intent.getLongExtra("pin", 0);
+            if (token != 0 && !bambooShortcutFolder(token).isEmpty()) nativeShortcut(token);
+        }
+    }
+
+    public String bambooShortcutFolder(long token) {
+        return getSharedPreferences("shortcuts", MODE_PRIVATE).getString(Long.toString(token), "");
+    }
+
+    public boolean bambooPin(String folder, String title) {
+        android.content.pm.ShortcutManager manager = getSystemService(android.content.pm.ShortcutManager.class);
+        if (manager == null || !manager.isRequestPinShortcutSupported()) return false;
+        android.content.SharedPreferences prefs = getSharedPreferences("shortcuts", MODE_PRIVATE);
+        long key = prefs.getLong("folder:" + folder, 0);
+        if (key == 0) {
+            key = java.util.UUID.randomUUID().getLeastSignificantBits();
+            prefs.edit().putLong("folder:" + folder, key).putString(Long.toString(key), folder).apply();
+        }
+        Intent intent = new Intent(this, LauncherActivity.class).setAction("bamboo.launch.pinned")
+                .putExtra("pin", key)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        android.content.pm.ShortcutInfo shortcut = new android.content.pm.ShortcutInfo.Builder(this, "game-" + key)
+                .setIntent(intent).setShortLabel(title)
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.startup_ink_bamboo))
+                .build();
+        return manager.requestPinShortcut(shortcut, null);
     }
 
     public void bambooDownloads(int active, int paused) {

@@ -267,9 +267,10 @@ static void enqueue_key(int key, InputType type) {
     bamboo_event_wake(&input_queue.wait);
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_requestDebugHud(JNIEnv *env, jclass cls) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeQuickKey(JNIEnv *env, jclass cls, jint key) {
+    if (key != GLFW_KEY_F1 && key != GLFW_KEY_F2 && key != GLFW_KEY_F3 && key != GLFW_KEY_F5) return;
     pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.enabled) enqueue_key(GLFW_KEY_F3, INPUT_KEY_TAP);
+    if (input_queue.enabled) enqueue_key(key, INPUT_KEY_TAP);
     pthread_mutex_unlock(&input_queue.lock);
 }
 
