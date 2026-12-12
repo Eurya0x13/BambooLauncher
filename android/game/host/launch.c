@@ -57,6 +57,7 @@ static bool register_vulkan_game(JNIEnv *env) {
     if ((*env)->CallStaticBooleanMethod(env, type, get, key)) {
         strlcpy(graphics_backend, "vulkan", sizeof(graphics_backend));
     } else {
+        fprintf(stderr, "Bamboo graphics: Vulkan surface lifecycle unavailable - MobileGL\n");
         __android_log_print(ANDROID_LOG_WARN, TAG, "Vulkan surface lifecycle unavailable, using OpenGL");
     }
     return prepare_game(env);
@@ -412,6 +413,15 @@ int bamboo_launch(ANativeActivity *activity) {
     }
     __system_property_get("ro.soc.manufacturer", manufacturer);
     if (!zink) graphics = graphics_info(activity->internalDataPath);
+    FILE *diagnostics = fopen(fields[LOG], "a");
+    if (diagnostics) {
+        char device[PROP_VALUE_MAX];
+        __system_property_get("ro.product.model", device);
+        fprintf(diagnostics, "Bamboo graphics: %s / %s %s\n", device, manufacturer, model);
+        fprintf(diagnostics, "Bamboo graphics: %s - %s / %s\n",
+                zink ? "Zink" : "GLES", graphics.renderer, graphics.version);
+        fclose(diagnostics);
+    }
     if (legacy) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "LWJGL 2 renderer: %s with Bamboo GL compatibility", bamboo_glfw_egl_library());
         bamboo_legacy_renderer(renderer_library);

@@ -8,6 +8,7 @@
 #endif
 
 #include <android/log.h>
+#include <stdio.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -164,6 +165,13 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     const VkResult result = bamboo_vulkan_queue_present(current ? epoch : 0,
         (VkDevice)(uintptr_t)device, (VkQueue)(uintptr_t)queue, (const VkPresentInfoKHR *)(uintptr_t)info,
         (PFN_vkQueuePresentKHR)(uintptr_t)present_proc, (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
+    static atomic_bool presented;
+    static atomic_bool device_lost;
+    if (startup_active && current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+            && !atomic_exchange(&presented, true))
+        fprintf(stderr, "Bamboo graphics frame: Vulkan\n");
+    if (result == VK_ERROR_DEVICE_LOST && !atomic_exchange(&device_lost, true))
+        fprintf(stderr, "Bamboo graphics error: VK_ERROR_DEVICE_LOST\n");
     if (startup_active && current) bamboo_startup_swap(revision, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
     // Android can repeat this advisory whenever the compositor rotates an
     // identity swapchain. Keep usable images until the window configuration changes.

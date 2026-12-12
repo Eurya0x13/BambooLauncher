@@ -255,3 +255,22 @@ fn zink_inherits_the_driver_order_but_not_native_game_requirements() {
         "zink-system"
     );
 }
+
+#[test]
+fn runtime_requires_a_frame_and_does_not_blame_the_driver_for_an_unrelated_exit() {
+    let probe = b"Bamboo graphics: GLES - Mali / ES 3.2\nJVM aborted\n";
+    assert_eq!(
+        runtime_details(Route::System, probe),
+        ["GLES - Mali / ES 3.2"]
+    );
+    let fallback = runtime_details(Route::System, b"Bamboo graphics: Vulkan surface lifecycle unavailable - MobileGL\nBamboo graphics frame: MobileGL 1920x864\n");
+    assert_eq!(fallback.len(), 2);
+    assert!(fallback[1].ends_with("MobileGL 1920x864"));
+    let lost = runtime_details(
+        Route::Mesa(Hal::Turnip),
+        b"Bamboo graphics frame: Vulkan\nBamboo graphics error: VK_ERROR_DEVICE_LOST\n",
+    );
+    assert!(lost[0].ends_with("Vulkan / turnip"));
+    assert!(lost[1].contains("VK_ERROR_DEVICE_LOST"));
+    assert!(lost[2].contains("MobileGL"));
+}

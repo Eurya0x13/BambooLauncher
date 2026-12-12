@@ -953,6 +953,7 @@ static void fail_surface(unsigned failed_generation, EGLint error, const char *o
     __android_log_print(ANDROID_LOG_ERROR, TAG,
                         "BAMBOO_SURFACE_ERROR generation=%u operation=%s egl=0x%x",
                         failed_generation, operation, error);
+    fprintf(stderr, "Bamboo graphics error: %s egl=0x%x\n", operation, error);
     pthread_mutex_lock(&host.lock);
     host.graphics_failed = true;
     stop_window_locked();
@@ -1094,6 +1095,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     if (result.status == BAMBOO_SWAP_OK) {
         if (first_swap) {
             first_swap = false;
+            fprintf(stderr, "Bamboo graphics frame: %s %dx%d\n",
+                    use_zink ? "Zink" : "MobileGL", window->null.width, window->null.height);
             __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_FIRST_SWAP generation=%u", egl_binding.generation);
         }
         retried_surface = false;
@@ -1382,6 +1385,7 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
     }
     if (use_egl) {
         if (!_glfwInitEGL()) {
+            fprintf(stderr, "Bamboo graphics error: EGL initialization\n");
             bamboo_window_release(&egl_binding);
             return GLFW_FALSE;
         }
@@ -1389,7 +1393,10 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
         _glfw.egl.KHR_get_all_proc_addresses = GLFW_TRUE;
     }
     if (!_glfwCreateWindowNull(window, &size, &egl, format)) {
-        if (use_egl) detach_surface(window);
+        if (use_egl) {
+            fprintf(stderr, "Bamboo graphics error: EGL window creation\n");
+            detach_surface(window);
+        }
         return GLFW_FALSE;
     }
     window->null.width = size.width;

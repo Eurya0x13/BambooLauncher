@@ -360,6 +360,27 @@ impl Game<'_> {
                 Err(error) => return Err(error.into()),
             }
         };
+        // The launch log is recreated for this attempt. Bound both I/O and
+        // allocations even when a mod has produced a very large log.
+        if let Ok(mut log) = File::open(self.log) {
+            use std::io::{Seek, SeekFrom};
+            let mut bytes = Vec::new();
+            let _ = (&mut log).take(256 * 1024).read_to_end(&mut bytes);
+            if let Ok(size) = log.metadata().map(|m| m.len())
+                && size > bytes.len() as u64
+            {
+                let offset = size.saturating_sub(128 * 1024).max(bytes.len() as u64);
+                if offset > bytes.len() as u64 {
+                    bytes.push(b'\n');
+                }
+                if log.seek(SeekFrom::Start(offset)).is_ok() {
+                    let _ = log.take(128 * 1024).read_to_end(&mut bytes);
+                }
+            }
+            report(Event::GraphicsRuntime(
+                super::android_vulkan::runtime_details(self.vulkan, &bytes),
+            ));
+        }
         if result == -1 {
             ensure!(started, tr!("Minecraft 在提交首帧前退出。"));
             return Ok(()); // Activity.RESULT_OK

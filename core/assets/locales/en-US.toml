@@ -1,5 +1,8 @@
 # Chinese source messages are the keys. Keep interpolation arguments in both languages.
 [messages]
+"当前窗口或加载器不支持原生 Vulkan，已选择 OpenGL。" = "This window or loader does not support native Vulkan. Using OpenGL."
+"所选驱动未通过 Vulkan 能力检查，已选择 OpenGL。" = "The selected driver failed the Vulkan capability check. Using OpenGL."
+"可尝试 OpenGL 优先并选择 MobileGL。" = "Try OpenGL first with MobileGL."
 "保存下载任务" = "Save download task"
 "无法锁定下载任务" = "Could not lock the download task"
 "此独立加载器尚未支持 Android" = "This standalone loader is currently available on desktop only."
@@ -1474,6 +1477,8 @@
 "同名快捷方式过多。" = "Too many shortcuts with the same name."
 
 [formats]
+"运行时图形错误 - {}" = "Runtime graphics failure - {}"
+"已提交游戏画面 - {}" = "Game frame submitted - {}"
 "请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."
 "新增 {} {} - {}" = "Add {} {} - {}"
 "替换 {} {} → {} - {} → {}" = "Replace {} {} → {} - {} → {}"
