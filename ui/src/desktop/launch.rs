@@ -762,6 +762,7 @@ impl AppShell {
                 session.completed[Phase::Start as usize] =
                     Some(CheckResult::Passed(tr!("Minecraft 已启动").into()));
                 let origin = session.origin;
+                self.mark_played(id);
                 if self.route == Route::Launch(id) {
                     self.navigate_back(origin, window, cx);
                 }

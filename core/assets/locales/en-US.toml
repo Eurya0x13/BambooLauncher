@@ -1407,6 +1407,19 @@
 "资源包" = "Resource packs"
 "仅本次停用勾选项。使用独立目录，不载入原存档，不修改原实例的设置。" = "Disable the selected content for this run only. Use a separate directory without the original worlds or changes to the instance settings."
 
+"实例整理" = "Organize instance"
+"我的收藏" = "Favorites"
+"最近游玩" = "Recently played"
+"未分组" = "Ungrouped"
+"留空取消分组" = "Leave blank to ungroup"
+"置顶" = "Pin"
+"收藏" = "Favorite"
+"实例分组" = "Collection"
+"自定义分组" = "Custom group"
+"实例整理已保存" = "Instance organization saved"
+"分组名最多 32 个字符，请勿使用控制字符。" = "Use up to 32 characters without control characters."
+"实例分组已在其他窗口修改，请重新打开。" = "Instance organization has changed. Reopen the instance to continue."
+
 [formats]
 "请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."
 "新增 {} {} - {}" = "Add {} {} - {}"
@@ -1649,3 +1662,4 @@
 "累计游玩 {}" = "Play time {}"
 "最近游玩 {}" = "Last played {}"
 "安全启动创建了存档或截图，已保留在 {}" = "New worlds or screenshots from safe launch were kept in {}"
+"分组 - {}" = "Group - {}"

@@ -8,7 +8,7 @@ const FILE: &str = "playtime.json";
 pub(super) struct Stats {
     launches: u64,
     total_ms: u64,
-    last_start: i64,
+    pub(super) last_start: i64,
     last_session: Option<Uuid>,
     last_ms: u64,
 }

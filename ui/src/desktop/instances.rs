@@ -2,6 +2,7 @@ mod content;
 pub(super) mod export;
 mod health;
 mod mods;
+mod organize;
 mod recovery;
 mod safe;
 mod transfer;
@@ -44,6 +45,7 @@ const LOADER_COLUMN: gpui_kit::Pixels = px(112.);
 const STATUS_COLUMN: gpui_kit::Pixels = px(144.);
 
 pub(super) struct InstanceList {
+    organizer: organize::Organizer,
     query: Entity<InputState>,
     version: Entity<SelectFieldState<Option<String>>>,
     loader: Entity<SelectFieldState<Option<Loader>>>,
@@ -87,6 +89,7 @@ impl InstanceList {
             view.instance_filter_changed(cx);
         });
         Self {
+            organizer: organize::Organizer::new(instances, window, cx),
             query,
             version,
             loader,
@@ -113,11 +116,13 @@ impl InstanceList {
             .and_then(Option::as_deref);
         let loader = self.loader.read(cx).selected_value().copied().flatten();
         (query.is_empty() || instance.name.to_lowercase().contains(&query))
+            && self.organizer.matches(instance.id, cx)
             && game.is_none_or(|game| game == instance.version)
             && loader.is_none_or(|loader| loader == instance.loader)
     }
 
     pub(super) fn refresh(&mut self, instances: &[Instance], window: &mut Window, cx: &mut App) {
+        self.organizer.refresh(instances, window, cx);
         self.row_focus
             .retain(|id, _| instances.iter().any(|item| item.id == *id));
         self.selected.retain(|id| self.row_focus.contains_key(id));
@@ -136,7 +141,12 @@ impl InstanceList {
     }
 
     pub(super) fn filters_active(&self, cx: &App) -> bool {
-        !self.query.read(cx).value().trim().is_empty()
+        self.organizer
+            .filter
+            .read(cx)
+            .selected_value()
+            .is_some_and(|v| v != &organize::Filter::All)
+            || !self.query.read(cx).value().trim().is_empty()
             || self
                 .version
                 .read(cx)
@@ -150,6 +160,9 @@ impl InstanceList {
     }
 
     pub(super) fn clear(&self, window: &mut Window, cx: &mut App) {
+        self.organizer.filter.update(cx, |state, cx| {
+            state.set_selected_value(&organize::Filter::All, window, cx)
+        });
         self.query
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.version
@@ -329,12 +342,13 @@ impl AppShell {
         let compact = self.appearance.compact_instances();
         let icon_size = if compact { BUTTON_SMALL } else { INSTANCE_ICON };
         let list_inset = SPACE_S3 + STROKE_CONTROL;
-        let visible: Vec<_> = self
+        let mut visible: Vec<_> = self
             .library
             .instances
             .iter()
             .filter(|item| list.filtered(item, cx))
             .collect();
+        list.organizer.sort(&mut visible, cx);
         let selectable: Vec<_> = visible
             .iter()
             .filter(|item| item.directory.is_some())
@@ -352,6 +366,14 @@ impl AppShell {
                 tr!("查询名称"),
                 true,
                 &list.query,
+                field_surface,
+                cx,
+            )))
+            .child(div().w(SPACE_S12 * 3.).child(select_field_on(
+                "instance-group-filter",
+                tr!("实例分组"),
+                tr!("全部实例"),
+                &list.organizer.filter,
                 field_surface,
                 cx,
             )))
@@ -529,7 +551,13 @@ impl AppShell {
                                     .flex_wrap()
                                     .gap(SPACE_S2)
                                     .child(loader_tag(instance.loader, cx))
-                                    .child(self.instance_status(instance, cx)),
+                                    .child(self.instance_status(instance, cx))
+                                    .children(
+                                        list.organizer
+                                            .labels(id)
+                                            .next()
+                                            .map(|_| labels(list.organizer.labels(id), cx)),
+                                    ),
                             );
                         div()
                             .id(("instance-tile", id))
@@ -623,7 +651,10 @@ impl AppShell {
                                         name.pr(SELECTION_COLUMN + SPACE_S3)
                                     })
                                     .child(TEXT_BODY.apply(div().child(instance.name.clone())))
-                                    .child(labels(instance.labels(), cx)),
+                                    .child(labels(
+                                        instance.labels().chain(list.organizer.labels(id)),
+                                        cx,
+                                    )),
                             )
                             .child(
                                 div()
@@ -732,6 +763,7 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+        self.instance_list.organizer.begin(id, window, cx);
         self.detail.instance = Some(id);
         self.detail.origin = origin;
         self.detail.origin_focus = (origin == Route::Instances)
@@ -1131,7 +1163,8 @@ impl AppShell {
                                         view.set_detail_tab(DetailTab::Content, window, cx)
                                     })),
                             ),
-                    ),
+                    )
+                    .child(self.organization_panel(instance.id, cx)),
             )
     }
 

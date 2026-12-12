@@ -166,6 +166,13 @@ pub(super) struct Capture {
     crashes: PathBuf,
 }
 
+pub(in crate::desktop) fn last_played(instance: &Path) -> Option<i64> {
+    playtime::Stats::read(instance)
+        .ok()
+        .map(|s| s.last_start)
+        .filter(|n| *n > 0)
+}
+
 fn history_directory(instance: &Path) -> PathBuf {
     instance.join("logs").join("history")
 }
