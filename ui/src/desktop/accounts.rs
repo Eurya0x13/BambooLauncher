@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -98,12 +98,34 @@ enum MicrosoftLogin {
         id: Arc<()>,
         _cancel: mpsc::Sender<()>,
         progress: Option<microsoft::SignInProgress>,
+        open_at: Option<Instant>,
     },
     Failed(String),
     Complete {
         uuid: Uuid,
         name: String,
     },
+}
+
+impl MicrosoftLogin {
+    // A manual open also consumes the pending automatic launch.
+    fn browser_uri(&mut self, timer: Option<Instant>) -> Option<&str> {
+        let Self::Running {
+            progress: Some(microsoft::SignInProgress::AwaitingAuthorization(verification)),
+            open_at,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if let Some(now) = timer
+            && now < (*open_at)?
+        {
+            return None;
+        }
+        *open_at = None;
+        Some(&verification.uri)
+    }
 }
 
 enum SignInEvent {
@@ -362,6 +384,7 @@ impl AppShell {
             id: id.clone(),
             _cancel: cancel,
             progress: None,
+            open_at: None,
         };
         editor.focus.focus(window, cx);
         cx.notify();
@@ -382,6 +405,7 @@ impl AppShell {
                         let MicrosoftLogin::Running {
                             id: current,
                             progress,
+                            open_at,
                             ..
                         } = &mut editor.microsoft
                         else {
@@ -391,13 +415,33 @@ impl AppShell {
                             return false;
                         }
                         match event {
-                            None => return true,
+                            None => {
+                                if let Some(uri) =
+                                    editor.microsoft.browser_uri(Some(Instant::now()))
+                                {
+                                    cx.open_url(uri);
+                                    cx.notify();
+                                }
+                                return true;
+                            }
                             Some(SignInEvent::Progress(stage)) => {
-                                match stage {
-                                    microsoft::SignInProgress::AwaitingAuthorization(_) => {
+                                match &stage {
+                                    microsoft::SignInProgress::AwaitingAuthorization(
+                                        verification,
+                                    ) => {
                                         editor.microsoft_action.focus(window, cx);
+                                        if progress.is_none() {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                verification.code.clone(),
+                                            ));
+                                            *open_at =
+                                                Some(Instant::now() + Duration::from_secs(2));
+                                        }
                                     }
-                                    _ => editor.focus.focus(window, cx),
+                                    _ => {
+                                        *open_at = None;
+                                        editor.focus.focus(window, cx);
+                                    }
                                 }
                                 *progress = Some(stage);
                             }
@@ -491,18 +535,22 @@ impl AppShell {
                 .into_any_element(),
             MicrosoftLogin::Running {
                 progress: Some(SignInProgress::AwaitingAuthorization(verification)),
+                open_at,
                 ..
             } => {
                 let colors = palette(cx);
                 let code = verification.code.clone();
-                let uri = verification.uri.clone();
-                let copy_uri = uri.clone();
+                let copy_uri = verification.uri.clone();
                 body.child(
                     column()
                         .gap(SPACE_S1)
                         .child(activity(tr!("正在等待微软授权…")))
                         .child(muted(
-                            tr!("在微软页面输入下方登录码，完成授权后返回 Bamboo Launcher。"),
+                            if open_at.is_some() {
+                                tr!("登录码已复制到剪贴板，2 秒后打开浏览器。")
+                            } else {
+                                tr!("在微软页面输入下方登录码，完成授权后返回 Bamboo Launcher。")
+                            },
                             cx,
                         )),
                 )
@@ -543,8 +591,16 @@ impl AppShell {
                                 }),
                         )
                         .child(
-                            primary("open-microsoft-login", tr!("打开微软登录页面"))
-                                .on_click(move |_, _, cx| cx.open_url(&uri)),
+                            primary("open-microsoft-login", tr!("打开微软登录页面")).on_click(
+                                cx.listener(|view, _, _, cx| {
+                                    if let Some(editor) = &mut view.accounts.editor
+                                        && let Some(uri) = editor.microsoft.browser_uri(None)
+                                    {
+                                        cx.open_url(uri);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
                         ),
                 )
                 .into_any_element()
@@ -935,3 +991,7 @@ fn account_name_error(
         })
         .then_some(tr!("已有同名离线账户。"))
 }
+
+#[cfg(test)]
+#[path = "../../../test/ui/desktop/accounts.rs"]
+mod tests;

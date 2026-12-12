@@ -415,6 +415,7 @@
 "正在核验 Minecraft Java 版账户…" = "Verifying your Minecraft: Java Edition account…"
 "登录码" = "Sign-in code"
 "在微软页面输入下方登录码，完成授权后返回 Bamboo Launcher。" = "Enter this code on the Microsoft page, then return to Bamboo Launcher."
+"登录码已复制到剪贴板，2 秒后打开浏览器。" = "Sign-in code copied to the clipboard. Opening your browser in 2 seconds."
 "复制登录码" = "Copy code"
 "复制登录链接" = "Copy sign-in link"
 "打开微软登录页面" = "Open Microsoft sign-in"

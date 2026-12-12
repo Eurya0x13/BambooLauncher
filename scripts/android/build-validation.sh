@@ -141,7 +141,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_sources/dev/bamboo/game/ControlEditorPanel.java" \
     "$java_sources/dev/bamboo/game/LayoutEditorActivity.java" \
     "$java_sources/dev/bamboo/game/FrameRateHud.java" \
-    "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java"
+    "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java" "$java_host/GpuiClipboard.java"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$build_tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
 native_lib="lib/arm64-v8a/libbamboo_launcher.so"
