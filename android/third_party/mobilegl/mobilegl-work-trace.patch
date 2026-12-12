@@ -303,7 +303,7 @@ index a2c42fe..ba7078a 100644
 
      void DrawArraysIndirect(GLenum mode, const void* indirect) {
 diff --git a/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp b/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp
-index 6ebcbd1..6cf513f 100644
+index 9fd1b61..8f97d5b 100644
 --- a/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp
 +++ b/MobileGL/MG_Backend/DirectGLES/ManagersBuffers.cpp
 @@ -8,6 +8,7 @@
@@ -374,17 +374,17 @@ index 6ebcbd1..6cf513f 100644
                                                  write.bytes.data());
                  }
              }
-@@ -731,7 +736,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
-                 BindBufferId(TempBufferTarget, resource.id);
-                 constexpr GLbitfield mapFlags =
+@@ -733,7 +738,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
                      GL_MAP_READ_BIT | GL_MAP_WRITE_BIT | kMapPersistentBit | kMapCoherentBit;
--                g_GLESFuncs.glBufferStorageEXT(TempBufferTarget, static_cast<GLsizeiptr>(size),
+                 const Bool zeroSeed = buffer.HasDeferredZeroShadow();
+                 const auto* seed = !zeroSeed && buffer.HasDefinedContent() ? buffer.MappedData() : nullptr;
+-                g_GLESFuncs.glBufferStorageEXT(TempBufferTarget, static_cast<GLsizeiptr>(size), seed,
 +                BambooTraceDriver("BAMBOO_MGL_DRIVER_BUFFER", g_GLESFuncs.glBufferStorageEXT,
-+                    TempBufferTarget, static_cast<GLsizeiptr>(size),
-                                                buffer.HasDefinedContent() ? buffer.MappedData() : nullptr,
++                    TempBufferTarget, static_cast<GLsizeiptr>(size), seed,
                                                 mapFlags | kDynamicStorageBit);
                  resource.immutableStorage = true;
-@@ -960,7 +966,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
+                 void* pointer =
+@@ -963,7 +969,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
                      resource.id = AcquireFromPool(size);
                  if (resource.id) {
                      BindBufferId(TempBufferTarget, resource.id);
@@ -394,7 +394,7 @@ index 6ebcbd1..6cf513f 100644
                      resource.storageSize = size;
                      resource.storageInitialized = true;
                      resource.pendingRespecify = false;
-@@ -1282,7 +1289,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -1285,7 +1292,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
                              std::memcpy(ring.store.mappedPtr + offset, bytes + start, end - start);
                              BindBufferId(GL_COPY_READ_BUFFER, ring.store.id);
                              BindBufferId(GL_COPY_WRITE_BUFFER, resource.id);
@@ -404,7 +404,7 @@ index 6ebcbd1..6cf513f 100644
                                                              end - start);
                              resource.ringCopyRetireSerial = DirectGLES::CurrentFrameSerial() + 1;
                          } else {
-@@ -1378,7 +1386,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
+@@ -1381,7 +1389,8 @@ namespace MobileGL::MG_Backend::DirectGLES {
              g_GLESFuncs.glGenBuffers(1, &id);
              if (id != 0) {
                  BindBufferId(TempBufferTarget, id);
