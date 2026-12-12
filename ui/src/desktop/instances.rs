@@ -1,6 +1,8 @@
 mod content;
 pub(super) mod export;
 mod health;
+#[cfg(not(target_os = "android"))]
+mod incoming;
 #[cfg(target_os = "android")]
 mod mobile;
 mod mods;

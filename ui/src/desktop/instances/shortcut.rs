@@ -113,6 +113,16 @@ impl AppShell {
         if args.peek().is_none() {
             return;
         }
+        if args.peek().is_some_and(|s| s == "--open") {
+            args.next();
+            let paths = args.map(std::path::PathBuf::from).collect();
+            cx.spawn_in(window, async move |view, cx| {
+                let _ =
+                    view.update_in(cx, |view, window, cx| view.receive_files(paths, window, cx));
+            })
+            .detach();
+            return;
+        }
         let parsed = args
             .map(|a| a.into_string().map_err(|_| invalid()))
             .collect::<Result<Vec<_>>>()

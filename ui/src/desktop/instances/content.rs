@@ -1,4 +1,5 @@
 mod backups;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
     Role, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -333,6 +334,19 @@ impl AppShell {
                                 )
                             }))
                     }))
+                    .map(|actions| {
+                        #[cfg(not(target_os = "android"))]
+                        let actions = actions.child(
+                            Button::new("import-local-content", tr!("导入文件"))
+                                .tile()
+                                .variant(ButtonVariant::Outline)
+                                .state(ButtonState::disabled_if(busy))
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.pick_incoming(window, cx)
+                                })),
+                        );
+                        actions
+                    })
                     .child(
                         Button::labeled_icon("browse-instance-content", action, IconName::Plus)
                             .tile()

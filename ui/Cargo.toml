@@ -36,6 +36,7 @@ x11rb = "0.14"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 hex = "0.4"
 sha1 = "0.11"
 

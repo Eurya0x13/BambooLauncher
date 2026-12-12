@@ -157,6 +157,8 @@ pub(in crate::desktop) fn install_mods(
             Ok(path)
         })
         .collect::<Result<Vec<_>>>()?;
+    super::real_directory(&directory.join("game"))?;
+    super::real_directory(&directory.join("game/mods"))?;
     fs::create_dir_all(directory.join("game").join("mods")).context(tr!("创建模组目录"))?;
     let mut published = Vec::new();
     let result = (|| {

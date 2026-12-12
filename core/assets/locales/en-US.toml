@@ -1402,6 +1402,7 @@
 "实例配置已变化，请先回滚后续更新" = "Instance settings changed. Roll back newer updates first."
 "请先完成整合包更新" = "Finish updating the modpack first"
 "回滚未完成，原文件已保留" = "Rollback incomplete. Original files were preserved."
+
 "已删除恢复点" = "Restore point deleted"
 "实例已回滚" = "Instance rolled back"
 "实例恢复点" = "Instance restore points"
@@ -1504,6 +1505,25 @@
 "创建快捷方式" = "Create shortcut"
 "系统未提供桌面目录。" = "No desktop folder is available."
 "同名快捷方式过多。" = "Too many shortcuts with the same name."
+
+"文件名无效" = "Invalid file name"
+"请一次选择 1 至 512 个文件。" = "Select between 1 and 512 files at a time."
+"请单独导入整合包或存档。" = "Import one modpack or world at a time."
+"模组和资源包请分开导入。" = "Import mods separately from resource packs."
+"归档包含符号链接。" = "The archive contains a symbolic link."
+"归档包含多个存档，请分别导入。" = "Import each world in a separate archive."
+"未找到模组、整合包、光影、资源包或存档标记。" = "No recognized mod, modpack, shader, resource pack or world metadata found."
+
+"目标文件已变化，请重新核对。" = "The target files have changed. Review them again."
+"导入文件" = "Import files"
+"没有可导入的空闲实例。" = "No idle instance is available for import."
+"已有同名存档，将自动编号保留两个存档。" = "A world with the same name exists. Both will be kept with a numbered suffix."
+"此实例使用共用游戏目录，导入会影响其他共用实例。" = "This instance shares its game directory. Imports will affect the other instances using it."
+"模组会在启动游戏时运行，请确认来源可信。" = "Mods run when the game starts. Only import mods you trust."
+"核对导入文件" = "Review files"
+"正在导入文件" = "Importing files"
+
+"此实例没有通用模组加载器，文件可以导入，但游戏不会自动加载。" = "This instance lacks a general mod loader. Imported mods will not load automatically."
 
 [formats]
 "可用内存 {} MiB - 建议上限 {} MiB" = "Available memory {} MiB - Suggested heap {} MiB"
@@ -1759,3 +1779,10 @@
 "恢复启动器窗口失败 - {}" = "Could not restore the launcher window - {}"
 "已创建快捷方式 - {}" = "Shortcut created - {}"
 "创建快捷方式失败 - {}" = "Could not create shortcut - {}"
+"文件已变化，请重新选择 - {}" = "File changed, select it again - {}"
+"无法识别此文件 - {}" = "Unrecognized file - {}"
+"无法打开归档 - {}" = "Could not open archive - {}"
+"已识别 {} 个文件，下一步核对目标和冲突。" = "Recognized {} files. Review the destination and conflicts next."
+"目标实例 - {}，导入 {} 项，跳过 {} 项" = "Target - {}. Import {}, skip {}."
+"同名跳过 - {}" = "Skip duplicate - {}"
+"已导入 {} 个文件" = "Imported {} files"

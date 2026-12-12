@@ -1041,6 +1041,13 @@ impl Render for AppShell {
                 )
             });
 
+        #[cfg(not(target_os = "android"))]
+        let shell = shell.on_drop(cx.listener(
+            |view, files: &gpui_kit::ExternalPaths, window, cx| {
+                view.receive_files(files.paths().to_vec(), window, cx);
+            },
+        ));
+
         // A window manager may force a tiled client below its native minimum.
         let viewport = div()
             .id("app-viewport")

@@ -21,6 +21,7 @@ enum DialogBody {
     Confirm {
         description: String,
         lines: Vec<String>,
+        fields: Option<PromptFields>,
         action: ConfirmAction,
     },
     Prompt {
@@ -55,6 +56,31 @@ impl AppShell {
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.confirm_with_fields(
+            title,
+            description,
+            lines,
+            button,
+            variant,
+            window,
+            cx,
+            None,
+            action,
+        );
+    }
+
+    pub(super) fn confirm_with_fields(
+        &mut self,
+        title: &'static str,
+        description: String,
+        lines: Vec<String>,
+        button: &'static str,
+        variant: ButtonVariant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        fields: Option<PromptFields>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let return_focus = window.focused(cx);
         let cancel_focus = cx.focus_handle();
         cancel_focus.focus(window, cx);
@@ -68,6 +94,7 @@ impl AppShell {
             body: DialogBody::Confirm {
                 description,
                 lines,
+                fields,
                 action: Box::new(action),
             },
         });
@@ -185,9 +212,13 @@ impl AppShell {
         let colors = palette(cx);
         let content = match &dialog.body {
             DialogBody::Confirm {
-                description, lines, ..
+                description,
+                lines,
+                fields,
+                ..
             } => column()
                 .child(muted(description.clone(), cx))
+                .children(fields.as_ref().map(|fields| fields(cx)))
                 .children((!lines.is_empty()).then(|| {
                     column().gap(SPACE_S1).children(lines.iter().map(|line| {
                         div()

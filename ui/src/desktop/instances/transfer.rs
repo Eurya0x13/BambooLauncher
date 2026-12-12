@@ -93,7 +93,7 @@ impl AppShell {
         .detach();
     }
 
-    fn confirm_local_pack(
+    pub(super) fn confirm_local_pack(
         &mut self,
         request: migration::LocalPack,
         window: &mut Window,
@@ -344,6 +344,17 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.route != Route::Detail(id) || self.instance_busy(id) {
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        self.pick_incoming(window, cx);
+        #[cfg(target_os = "android")]
+        self.pick_android_mods(id, window, cx);
+    }
+
+    #[cfg(target_os = "android")]
+    fn pick_android_mods(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         let selected = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,

@@ -1,4 +1,6 @@
 mod content;
+#[cfg(not(target_os = "android"))]
+pub(super) mod incoming;
 mod mods;
 mod pack_update;
 pub(super) mod restore;

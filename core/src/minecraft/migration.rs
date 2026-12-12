@@ -1,4 +1,6 @@
 mod files;
+#[cfg(not(target_os = "android"))]
+pub mod incoming;
 mod local_pack;
 
 pub(super) use files::stage_local_mods;
