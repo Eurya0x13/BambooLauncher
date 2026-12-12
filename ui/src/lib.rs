@@ -47,7 +47,13 @@ pub fn run_desktop() {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| AppShell::new(window, cx)),
+            |window, cx| {
+                cx.new(|cx| {
+                    let view = AppShell::new(window, cx);
+                    view.schedule_desktop_request(window, cx);
+                    view
+                })
+            },
         )
         .expect("failed to open window");
         cx.activate(true);

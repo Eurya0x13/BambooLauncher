@@ -71,11 +71,13 @@ impl AppShell {
                             .variant(ButtonVariant::Primary)
                             .state(ButtonState::disabled_if(blocked))
                             .on_click(cx.listener(move |view, _, win, cx| {
-                                view.launch_with_exclusions(
+                                view.launch_configured(
                                     id,
                                     Route::Detail(id),
-                                    None,
-                                    Some(skip),
+                                    crate::desktop::launch::Overrides {
+                                        exclusions: Some(skip),
+                                        ..Default::default()
+                                    },
                                     win,
                                     cx,
                                 )

@@ -5,6 +5,8 @@ mod mods;
 mod organize;
 mod recovery;
 mod safe;
+#[cfg(not(target_os = "android"))]
+mod shortcut;
 mod storage;
 mod transfer;
 
@@ -223,6 +225,8 @@ pub(super) struct InstanceDetail {
     mods: ModPage,
     health: Option<health::State>,
     safe_launch: Option<crate::minecraft::launch::safe::Exclusions>,
+    #[cfg(any(target_os = "linux", windows))]
+    shortcut: Option<shortcut::Draft>,
     recovery: Option<recovery::Page>,
     storage: Option<storage::Page>,
     content: ContentPage,
@@ -247,6 +251,8 @@ impl InstanceDetail {
             mods: ModPage::new(window, cx),
             health: None,
             safe_launch: None,
+            #[cfg(any(target_os = "linux", windows))]
+            shortcut: None,
             recovery: None,
             storage: None,
             content: ContentPage::new(window, cx),
@@ -776,6 +782,10 @@ impl AppShell {
         self.detail.mods.reset(window, cx);
         self.detail.health = None;
         self.detail.safe_launch = None;
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            self.detail.shortcut = None;
+        }
         self.detail.recovery = None;
         self.detail.storage = None;
         self.detail.content.reset(instance, window, cx);
@@ -857,6 +867,10 @@ impl AppShell {
         self.close_mod_audit();
         self.detail.health = None;
         self.detail.safe_launch = None;
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            self.detail.shortcut = None;
+        }
         self.detail.recovery = None;
         self.detail.storage = None;
         self.detail.tab = tab;
@@ -1170,7 +1184,12 @@ impl AppShell {
                                     })),
                             ),
                     )
-                    .child(self.organization_panel(instance.id, cx)),
+                    .child(self.organization_panel(instance.id, cx))
+                    .map(|column| {
+                        #[cfg(any(target_os = "linux", windows))]
+                        let column = column.child(self.shortcut_panel(instance.id, cx));
+                        column
+                    }),
             )
     }
 

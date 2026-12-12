@@ -134,13 +134,19 @@ impl CheckResult {
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Overrides {
+    pub server: Option<minecraft::multiplayer::ServerAddress>,
+    pub exclusions: Option<launch::safe::Exclusions>,
+    pub account: Option<uuid::Uuid>,
+}
+
 struct LaunchSession {
     record_id: uuid::Uuid,
     origin: Route,
-    server: Option<minecraft::multiplayer::ServerAddress>,
+    overrides: Overrides,
     directory: PathBuf,
     game_dir: PathBuf,
-    exclusions: Option<launch::safe::Exclusions>,
     java: String,
     java_progress: Option<Progress>,
     integrity: bool,
@@ -403,15 +409,23 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.launch_with_exclusions(id, origin, server, None, window, cx);
+        self.launch_configured(
+            id,
+            origin,
+            Overrides {
+                server,
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
     }
 
-    pub(super) fn launch_with_exclusions(
+    pub(super) fn launch_configured(
         &mut self,
         id: ItemId,
         origin: Route,
-        server: Option<minecraft::multiplayer::ServerAddress>,
-        exclusions: Option<launch::safe::Exclusions>,
+        overrides: Overrides,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -432,10 +446,15 @@ impl AppShell {
         let Some(content) = instance.content_directory().map(Path::to_owned) else {
             return;
         };
-        let Some(account) = self
-            .library
-            .selected_account()
-            .filter(|account| account.kind != AccountKind::External)
+        let requested = match overrides.account {
+            Some(uuid) => self
+                .library
+                .accounts
+                .iter()
+                .find(|account| account.uuid == uuid),
+            None => self.library.selected_account(),
+        };
+        let Some(account) = requested.filter(|account| account.kind != AccountKind::External)
         else {
             self.navigate(Route::Accounts, window, cx);
             self.notify_warning(tr!("请先选用账户，再启动游戏。"), cx);
@@ -444,7 +463,8 @@ impl AppShell {
         let global = &self.game_settings.saved;
         let game = instance.options.resolve(&global.game);
         let instance_dir = instance.directory.clone().expect("installed instance");
-        let isolated = match exclusions
+        let isolated = match overrides
+            .exclusions
             .map(|skip| launch::safe::Session::new(&instance_dir, skip))
             .transpose()
         {
@@ -459,10 +479,9 @@ impl AppShell {
         let mut session = LaunchSession {
             record_id: capture.id,
             origin,
-            server: server.clone(),
+            overrides: overrides.clone(),
             directory: content.clone(),
             game_dir: source.join("game"),
-            exclusions,
             java: self
                 .game_settings
                 .java_label(&game.java, instance.required_java()),
@@ -507,7 +526,7 @@ impl AppShell {
                     player: account.name.clone(),
                     uuid: account.uuid,
                     microsoft: account.kind == AccountKind::Microsoft,
-                    server,
+                    server: overrides.server,
                 },
                 isolated.clone(),
             )
@@ -792,7 +811,7 @@ impl AppShell {
             Event::Finished(result) => {
                 let started = session.state == LaunchState::Running;
                 let successful = result.is_ok();
-                let isolated = session.exclusions.is_some();
+                let isolated = session.overrides.exclusions.is_some();
                 session.control = None;
                 #[cfg(not(target_os = "android"))]
                 let stopped = session
@@ -900,22 +919,14 @@ impl AppShell {
                     }))
             }))
             .children(can_retry.then(|| {
-                let server = session.server.clone();
-                let exclusions = session.exclusions;
+                let overrides = session.overrides.clone();
                 let origin = session.origin;
                 Button::new("retry-launch", tr!("重试"))
                     .tile()
                     .variant(ButtonVariant::Primary)
                     .state(ButtonState::disabled_if(self.launch_blocked(id)))
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.launch_with_exclusions(
-                            id,
-                            origin,
-                            server.clone(),
-                            exclusions,
-                            window,
-                            cx,
-                        )
+                        view.launch_configured(id, origin, overrides.clone(), window, cx)
                     }))
             }));
         let config = self

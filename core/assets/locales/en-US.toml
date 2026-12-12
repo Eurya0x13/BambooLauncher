@@ -1457,6 +1457,22 @@
 "安全启动需要在退出后处理独立目录，启动器将保持打开。" = "Keeping the launcher open to handle the safe launch directory after exit."
 "已开启退出后自动备份，启动器将保持打开。" = "Keeping the launcher open for automatic backups after exit."
 
+"快捷启动参数无效，请用 --help 查看用法。" = "Invalid launch arguments. See --help for usage."
+"服务器地址无效。" = "Invalid server address."
+"找不到快捷启动指定的实例。" = "The requested instance was not found."
+"找到多个同名实例，请改用 --launch-id。" = "Several instances have this name. Use --launch-id."
+"找不到快捷启动指定的账户。" = "The requested account was not found."
+"找到多个同名账户，请改用 UUID。" = "Several accounts have this name. Use the account UUID."
+"此实例正在安装或运行。" = "This instance is being installed or is running."
+"跟随启动器账户" = "Use the current launcher account"
+"配置" = "Configure"
+"桌面快捷方式" = "Desktop shortcut"
+"启动账户" = "Launch account"
+"直连服务器（可选）" = "Join server (optional)"
+"创建快捷方式" = "Create shortcut"
+"系统未提供桌面目录。" = "No desktop folder is available."
+"同名快捷方式过多。" = "Too many shortcuts with the same name."
+
 [formats]
 "请先核对已安装模组「{}」的版本和启停状态" = "Check the installed version and enabled state of “{}” first."
 "新增 {} {} - {}" = "Add {} {} - {}"
@@ -1704,3 +1720,5 @@
 "另外 {} 个文件" = "{} more files"
 "隐藏启动器失败 - {}" = "Could not hide the launcher - {}"
 "恢复启动器窗口失败 - {}" = "Could not restore the launcher window - {}"
+"已创建快捷方式 - {}" = "Shortcut created - {}"
+"创建快捷方式失败 - {}" = "Could not create shortcut - {}"

@@ -159,7 +159,7 @@ impl AppShell {
                         .iter()
                         .any(|(other, s)| *other != id && s.state.is_active()),
                     !self.repairing.is_empty() || self.instance_export.is_some(),
-                    session.exclusions.is_some(),
+                    session.overrides.exclusions.is_some(),
                     backup,
                 );
                 if let Some(reason) = blocked {

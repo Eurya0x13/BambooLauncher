@@ -47,6 +47,15 @@ fn main() {
         }
         return;
     }
+    if matches!(
+        command.as_deref().and_then(OsStr::to_str),
+        Some("--help" | "-h")
+    ) {
+        println!(
+            "bamboo-launcher [--launch <name> | --launch-id <folder>] [--account <name-or-uuid>] [--server <host[:port]>] [--safe]\n  --safe  Run without mods, resource packs, shaders or original saves in a private game directory.\n  --run-lua <file> | --run-lua-ui <file>"
+        );
+        return;
+    }
     bamboo_ui::run_desktop();
 }
 
