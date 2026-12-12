@@ -29,7 +29,9 @@ unsigned bamboo_pacing_display_vote(void);
 // The requested cap is valid for this swap even when a pre-draw wait owns pacing.
 // Zero selects the display cadence. Only a handoff allows the swap to wait.
 void bamboo_pacing_offer(BambooPacingWindow *window, unsigned target_millihz, bool handoff);
-void bamboo_pacing_begin(BambooPacingWindow *window);
+// Returns the CPU work budget for this frame, independently of who owns
+// the limiter. Zero means neither a cap nor display timing is available.
+int64_t bamboo_pacing_begin(BambooPacingWindow *window);
 BambooSwapResult bamboo_pacing_end(bool ok, int error);
 
 #if BAMBOO_ANDROID_DRAW_PACING

@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define BAMBOO_FRAME_RATE_UNKNOWN UINT32_MAX
+
 typedef struct {
     unsigned revision;
     int physical_millihz;

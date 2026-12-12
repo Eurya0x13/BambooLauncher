@@ -282,9 +282,25 @@ bool bamboo_pacing_prepare_draw(BambooPacingWindow *window, int fps) {
 }
 #endif
 
-void bamboo_pacing_begin(BambooPacingWindow *window) {
+// Use the average frame period, including fractional rates such as 90/120.
+// A Surface vote is a request and may exceed the rate Android actually allows.
+static int64_t work_budget_ns(BambooDisplayTiming timing, unsigned cap, int interval) {
+    unsigned rate = cap == BAMBOO_FRAME_RATE_UNKNOWN ? 0 : cap;
+    if (timing.effective_millihz > 0 && (!rate || (unsigned)timing.effective_millihz < rate))
+        rate = (unsigned)timing.effective_millihz;
+    int64_t budget = rate ? INT64_C(1000000000000) / rate : 0;
+    if (timing.physical_millihz > 0) {
+        const int64_t tick = INT64_C(1000000000000) / timing.physical_millihz;
+        const int64_t period = interval > 1 && tick <= INT64_MAX / interval ? tick * interval : tick;
+        if (!budget || period > budget) budget = period;
+    }
+    return budget;
+}
+
+int64_t bamboo_pacing_begin(BambooPacingWindow *window) {
     const bool offered = active == window && offer == window;
     const bool exclusive = offered && handoff_offered;
+    const unsigned cap = offered ? ceiling : 0;
     offer = NULL;
     const char *reason = NULL;
     const bool confirmed = window->accepted && window->binding_confirmed;
@@ -292,7 +308,7 @@ void bamboo_pacing_begin(BambooPacingWindow *window) {
     else if (window->interval == 0) reason = "vsync_disabled";
     else if (window->interval != 1) reason = "interval_unsupported";
     else if (!exclusive) reason = "game_owns_limiter";
-    bamboo_pacing_display_timing();
+    const int64_t budget = work_budget_ns(bamboo_pacing_display_timing(), cap, confirmed ? window->interval : 0);
 #if BAMBOO_ANDROID_DRAW_PACING
     const bool prepared_draw = offered && ceiling == DRAW_FPS * 1000 && draw.window == window && draw.started_ns > 0 &&
                                draw.revision == display.revision && confirmed && window->interval == 1;
@@ -351,6 +367,7 @@ void bamboo_pacing_begin(BambooPacingWindow *window) {
     if (prepared_draw) bamboo_present_stage_draw(draw.started_ns, draw.plan, draw.panel_ns);
     draw.started_ns = 0;
 #endif
+    return budget;
 }
 
 BambooSwapResult bamboo_pacing_end(bool ok, int error) {

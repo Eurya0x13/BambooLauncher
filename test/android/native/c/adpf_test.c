@@ -10,7 +10,8 @@
 
 static unsigned starts, stops, creates, closes, updates, reports, revision;
 static bool deny_session, refuse_update;
-static int64_t now_ns, last_report;
+static int64_t now_ns, last_report, target_ns;
+static bool reject_target;
 static pid_t render_tid, submit_tid;
 static struct APerformanceHintManager { int id; } manager;
 static struct APerformanceHintSession { int id; } sessions[8];
@@ -81,6 +82,8 @@ static void close_session(struct APerformanceHintSession *session) {
 
 static int update_target(struct APerformanceHintSession *session, int64_t target) {
     assert(session && target > 0);
+    if (reject_target) return -1;
+    target_ns = target;
     return 0;
 }
 
@@ -110,13 +113,15 @@ void *test_dlsym(void *handle, const char *name) {
 
 static void frame(void) {
     now_ns += 8000000;
-    bamboo_adpf_frame_complete(8333333, true);
+    bamboo_adpf_frame_complete(8333333, now_ns, true);
 }
 
 int main(void) {
     frame();
     assert(!starts);
     bamboo_adpf_set_foreground(true, 1);
+    bamboo_adpf_frame_complete(0, now_ns, true);
+    assert(starts == 1 && !creates);
     frame();
     assert(starts == 1 && creates == 1 && !reports);
     bamboo_adpf_note_sleep(2000000);
@@ -157,6 +162,34 @@ int main(void) {
     deny_session = false;
     frame();
     assert(starts == 3 && creates == 5);
+    // Exclude an 8 ms swap and 2 ms of GLFW wait from a 16 ms cycle.
+    unsigned before = reports;
+    bamboo_adpf_note_sleep(1500000);
+    bamboo_adpf_note_sleep(500000);
+    now_ns += 16000000;
+    bamboo_adpf_frame_complete(8333333, now_ns - 8000000, true);
+    assert(reports == before + 1 && last_report == 6000000);
+
+    // A transition should not train a new budget with an old frame.
+    before = reports;
+    reject_target = true;
+    now_ns += 16000000;
+    bamboo_adpf_frame_complete(16666666, now_ns, true);
+    assert(!target_ns && reports == before);
+    reject_target = false;
+    now_ns += 16000000;
+    bamboo_adpf_frame_complete(16666666, now_ns, true);
+    assert(target_ns == 16666666 && reports == before);
+    now_ns += 16000000;
+    bamboo_adpf_frame_complete(16666666, now_ns - 3000000, true);
+    assert(reports == before + 1 && last_report == 13000000);
+    bamboo_adpf_reset_frame();
+    now_ns += 16000000;
+    bamboo_adpf_frame_complete(16666666, now_ns, true);
+    assert(reports == before + 1);
+    now_ns += 50000000;
+    bamboo_adpf_frame_complete(50000000, now_ns, true);
+    assert(target_ns == 50000000);
     bamboo_adpf_set_foreground(false, 5);
     assert(stops == 3 && closes == 3);
     puts("ADPF lifecycle and membership recovery passed");

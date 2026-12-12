@@ -57,8 +57,6 @@ typedef struct {
     bool automatic_timestamp;
 } BambooFrameSchedule;
 
-#define BAMBOO_FRAME_RATE_UNKNOWN UINT32_MAX
-
 // A known zero ceiling selects the display cadence. UNKNOWN means no handoff.
 // The optional EGL forecast cross-checks the Android deadlines in QA builds.
 BambooFramePlanResult bamboo_frame_schedule_choose(

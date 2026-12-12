@@ -161,6 +161,35 @@ static bool native_swap(struct ANativeWindow *window, bool full, EGLBoolean *res
     return bamboo_present_native_swap(&display_token, &surface_token, window, full, result);
 }
 
+static void check_budget(int64_t expected) {
+    assert(bamboo_pacing_begin(&state) == expected);
+    bamboo_pacing_end(false, EGL_BAD_SURFACE);
+}
+
+static void test_work_budget(void) {
+    start_case();
+    bamboo_pacing_interval(&state, 0, true);
+    bamboo_pacing_offer(&state, 60000, true);
+    check_budget(16666666);
+    check_budget(8333333); // Never reuse a previous offer.
+    bamboo_pacing_interval(&state, 1, true);
+    bamboo_pacing_offer(&state, 90000, false);
+    check_budget(11111111);
+    bamboo_pacing_offer(&state, BAMBOO_FRAME_RATE_UNKNOWN, true);
+    check_budget(8333333);
+    mock.timing = (BambooDisplayTiming){2, 165000, 165000, 165000};
+    bamboo_pacing_offer(&state, 60000, true);
+    check_budget(16666666);
+    mock.timing = (BambooDisplayTiming){3, 120000, 60000, 120000};
+    bamboo_pacing_offer(&state, 120000, true);
+    check_budget(16666666);
+    mock.timing = (BambooDisplayTiming){.revision = 4};
+    check_budget(0);
+    bamboo_pacing_offer(&state, 20000, false);
+    check_budget(50000000);
+    bamboo_pacing_unbind(&state);
+}
+
 #if BAMBOO_ANDROID_SWAPPY && !BAMBOO_ANDROID_DEADLINE_PACING
 static EGLBoolean reset_timestamp(EGLDisplay display, EGLSurface surface, EGLnsecsANDROID timestamp) {
     assert(display == &display_token && surface == current_surface);
@@ -437,6 +466,7 @@ static void test_wait_owner(void) {
 }
 
 int main(void) {
+    test_work_budget();
     test_wait_owner();
     test_display_cadence();
     test_timestamp_restore();
@@ -921,6 +951,7 @@ static void test_draw_shortens_interval_after_overrun(void) {
 #endif
 
 int main(void) {
+    test_work_budget();
     test_composition_deadline();
 #if BAMBOO_ANDROID_SWAPPY
     test_production_120_handoff();

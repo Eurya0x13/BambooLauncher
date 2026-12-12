@@ -1036,6 +1036,7 @@ static bool prepare_surface(_GLFWwindow *window) {
 }
 
 static const char *swap_buffers_inner(_GLFWwindow *window) {
+    const int64_t work_end_ns = monotonic_ns();
     const unsigned drawn_revision = egl_binding.revision;
     const bool discard = discard_pending_swap;
     discard_pending_swap = false;
@@ -1054,6 +1055,7 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
         cancel_game_filament();
 #endif
         bamboo_pacing_context_changed();
+        bamboo_adpf_reset_frame();
         return "no_surface";
     }
     if (discard || egl_binding.revision != drawn_revision) {
@@ -1064,12 +1066,13 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
         cancel_game_filament();
 #endif
         bamboo_pacing_context_changed();
+        bamboo_adpf_reset_frame();
         return "discarded";
     }
 #if BAMBOO_ANDROID_FILAMENT_PACING
     if (game_filament.owned && game_filament.revision != bamboo_display_revision()) cancel_game_filament();
 #endif
-    bamboo_pacing_begin(&window->null.pacing);
+    const int64_t budget_ns = bamboo_pacing_begin(&window->null.pacing);
     // MobileGL exposes virtual EGL handles. Its native swap is observed inside the renderer.
     const bool tracing_egl = bamboo_frame_scope_begin("BAMBOO_FHOST_EGL bridge=mobilegl");
     const bool admitted = bamboo_surface_current(&host.surface, egl_binding.revision);
@@ -1080,11 +1083,7 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     bamboo_frame_rates_after_swap(admitted && result.status == BAMBOO_SWAP_OK);
     bamboo_startup_swap(drawn_revision, admitted && result.status == BAMBOO_SWAP_OK);
     if (admitted && result.status == BAMBOO_SWAP_OK) {
-        const BambooDisplayTiming timing = bamboo_pacing_display_timing();
-        const int64_t panel_ns = timing.physical_millihz > 0
-            ? INT64_C(1000000000000) / timing.physical_millihz
-            : INT64_C(8333333);
-        bamboo_adpf_frame_complete(panel_ns, window_focused(window));
+        bamboo_adpf_frame_complete(budget_ns, work_end_ns, window_focused(window));
     } else {
         bamboo_adpf_reset_frame();
     }

@@ -5,7 +5,8 @@
 #include <stdint.h>
 
 void bamboo_adpf_set_foreground(bool foreground, uint64_t revision);
-void bamboo_adpf_frame_complete(int64_t target_ns, bool focused);
+// Call after an accepted swap. work_end_ns is CLOCK_MONOTONIC at swap entry.
+void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool focused);
 void bamboo_adpf_note_sleep(int64_t sleep_ns);
 void bamboo_adpf_reset_frame(void);
 // A GLFW window can be recreated while the Activity remains in the foreground.

@@ -40,6 +40,7 @@ static struct {
     uint64_t window_revision;
     int64_t retry_threads_ns;
     bool foreground;
+    bool session_attempted;
     int64_t target_ns;
     int64_t frame_start_ns;
     int64_t sleep_ns;
@@ -61,10 +62,7 @@ static pid_t current_tid(void) {
 
 static int64_t clamp_target_ns(int64_t target_ns) {
     const int64_t min_target = INT64_C(4000000);   // 250 Hz ceiling
-    const int64_t max_target = INT64_C(33333333);  // 30 Hz floor
-    if (target_ns <= 0) {
-        return INT64_C(8333333);
-    }
+    const int64_t max_target = INT64_C(200000000); // 5 FPS idle cap
     if (target_ns < min_target) {
         return min_target;
     }
@@ -103,6 +101,7 @@ static void close_session_locked(void) {
         adpf.close_session(adpf.session);
     }
     adpf.session = NULL;
+    adpf.session_attempted = false;
     adpf.render_tid = 0;
     adpf.target_ns = 0;
     adpf.frame_start_ns = 0;
@@ -122,12 +121,14 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
             // only retry when the thread set or window changes.
             if (adpf.session) adpf.retry_threads_ns = now + INT64_C(2000000000);
             __android_log_print(ANDROID_LOG_INFO, TAG,
-                                "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu active_session=%d",
-                                (int)tid, count, adpf.session != NULL);
+                                "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu active_session=%d target_ns=%lld",
+                                (int)tid, count, adpf.session != NULL, (long long)target_ns);
             return;
         }
         if (adpf.session) adpf.close_session(adpf.session);
         adpf.session = replacement;
+        adpf.frame_start_ns = 0;
+        adpf.sleep_ns = 0;
         adpf.target_ns = target_ns;
         action = "createSession";
     }
@@ -155,7 +156,7 @@ void bamboo_adpf_set_foreground(bool foreground, uint64_t revision) {
     pthread_mutex_unlock(&adpf.lock);
 }
 
-void bamboo_adpf_frame_complete(int64_t target_ns, bool focused) {
+void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool focused) {
     const int64_t now = monotonic_ns();
     if (now <= 0) return;
     const pid_t tid = current_tid();
@@ -178,13 +179,16 @@ void bamboo_adpf_frame_complete(int64_t target_ns, bool focused) {
         }
         load_api_locked();
     }
-    if (!adpf.available) {
+    if (!adpf.available || target_ns <= 0) {
+        adpf.frame_start_ns = 0;
+        adpf.sleep_ns = 0;
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
     const unsigned revision = bamboo_thread_sched_revision();
-    if (new_render_thread || revision != adpf.thread_revision ||
+    if (!adpf.session_attempted || revision != adpf.thread_revision ||
         (adpf.retry_threads_ns && now >= adpf.retry_threads_ns)) {
+        adpf.session_attempted = true;
         adpf.thread_revision = revision;
         adpf.retry_threads_ns = 0;
         apply_hint_threads_locked(tid, clamped_target, now);
@@ -196,10 +200,13 @@ void bamboo_adpf_frame_complete(int64_t target_ns, bool focused) {
     if (adpf.target_ns != clamped_target) {
         if (adpf.update_target(adpf.session, clamped_target) == 0) {
             adpf.target_ns = clamped_target;
+            __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_ADPF_TARGET target_ns=%lld",
+                                (long long)clamped_target);
         }
-    }
-    if (adpf.frame_start_ns > 0 && now > adpf.frame_start_ns) {
-        int64_t work_ns = (now - adpf.frame_start_ns) - adpf.sleep_ns;
+    } else if (adpf.frame_start_ns > 0 && work_end_ns > adpf.frame_start_ns && work_end_ns <= now) {
+        // Only measure render work up to swap entry. EGL and Swappy may block
+        // inside swap. Pre-draw and game limiter waits both use GLFW event wait.
+        int64_t work_ns = (work_end_ns - adpf.frame_start_ns) - adpf.sleep_ns;
         // Guard against clock/pause outliers (>200 ms) and tiny negative jitter.
         if (work_ns > INT64_C(100000) && work_ns < INT64_C(200000000)) {
             (void)adpf.report_actual(adpf.session, work_ns);
