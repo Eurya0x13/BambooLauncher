@@ -430,3 +430,17 @@ pub fn export(content: &Path, id: &str, destination: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 #[path = "../../../../test/core/minecraft/world_backup.rs"]
 mod tests;
+
+/// Validate all manifests under the same locks as backup creation and restore.
+pub fn unused(content: &Path, approval: Option<&snapshots::Unused>) -> Result<snapshots::Unused> {
+    if !directory(&content.join("world-backups"), false)? {
+        return Ok(snapshots::Unused::default());
+    }
+    let store = Store::open(content)?;
+    let referenced = store
+        .records
+        .iter()
+        .flat_map(|(_, r)| r.files.values().map(|b| b.hash.as_str()))
+        .collect::<HashSet<_>>();
+    store.objects.unused(&referenced, approval)
+}

@@ -496,3 +496,31 @@ pub(in crate::desktop) fn apply(
 #[cfg(test)]
 #[path = "../../../../test/ui/desktop/store/restore.rs"]
 mod tests;
+
+pub(in crate::desktop) fn unused(
+    dir: &Path,
+    approval: Option<&snapshots::Unused>,
+) -> Result<snapshots::Unused> {
+    if !snapshots::directory(&dir.join(ROOT), false)? {
+        return Ok(snapshots::Unused::default());
+    }
+    let _game = game_directory::lock(dir)?;
+    let _active = game_directory::lock_if_present(dir)?;
+    let _mods = mods::lock(dir)?;
+    let _content = super::lock(&dir.join("content.lock"))?;
+    ensure!(
+        snapshots::metadata(&dir.join(PENDING))?.is_none() && !super::pack_update_pending(dir),
+        tr!("请先恢复未完成的实例变更。")
+    );
+    let all = records(dir)?;
+    let hashes = all
+        .iter()
+        .flat_map(|(_, point)| {
+            point
+                .files
+                .iter()
+                .filter_map(|f| f.original.as_ref().map(|b| b.hash.as_str()))
+        })
+        .collect::<HashSet<_>>();
+    Objects::open(&dir.join(ROOT))?.unused(&hashes, approval)
+}

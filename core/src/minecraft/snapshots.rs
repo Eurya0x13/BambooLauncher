@@ -150,3 +150,49 @@ impl Objects {
         Ok(())
     }
 }
+
+/// A cleanup approval is limited to these exact files, sizes and modification times.
+/// The store must reacquire its writer lock and recompute references before applying it.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct Unused(std::collections::BTreeMap<String, (u64, std::time::SystemTime)>);
+
+impl Unused {
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
+    pub fn bytes(&self) -> u64 {
+        self.0.values().map(|v| v.0).sum()
+    }
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+}
+
+impl Objects {
+    pub fn unused(&self, referenced: &HashSet<&str>, approval: Option<&Unused>) -> Result<Unused> {
+        let mut result = Unused::default();
+        for item in fs::read_dir(&self.0)? {
+            let item = item?;
+            let Ok(name) = item.file_name().into_string() else {
+                continue;
+            };
+            if !valid_hash(&name) || referenced.contains(name.as_str()) {
+                continue;
+            }
+            let Some(meta) = metadata(&item.path())? else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            result.0.insert(name, (meta.len(), meta.modified()?));
+        }
+        if let Some(approved) = approval {
+            ensure!(result == *approved, tr!("清理清单已变化，请重新扫描。"));
+            for name in result.names() {
+                fs::remove_file(self.0.join(name))?;
+            }
+        }
+        Ok(result)
+    }
+}

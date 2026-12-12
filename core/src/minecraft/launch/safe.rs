@@ -103,7 +103,7 @@ impl Drop for Session {
         if self.has_player_data() {
             // The game may have created new saves in this run. Keep the isolated copy.
             if let Some(temp) = self.temp.take() {
-                temp.keep();
+                let _ = temp.keep();
             }
         }
     }

@@ -5,6 +5,7 @@ mod mods;
 mod organize;
 mod recovery;
 mod safe;
+mod storage;
 mod transfer;
 
 use std::collections::{HashMap, HashSet};
@@ -223,6 +224,7 @@ pub(super) struct InstanceDetail {
     health: Option<health::State>,
     safe_launch: Option<crate::minecraft::launch::safe::Exclusions>,
     recovery: Option<recovery::Page>,
+    storage: Option<storage::Page>,
     content: ContentPage,
     pub(super) logs: HistoryPage,
     pub(super) settings: HashMap<ItemId, InstanceForm>,
@@ -246,6 +248,7 @@ impl InstanceDetail {
             health: None,
             safe_launch: None,
             recovery: None,
+            storage: None,
             content: ContentPage::new(window, cx),
             logs: HistoryPage::default(),
             settings: HashMap::new(),
@@ -774,6 +777,7 @@ impl AppShell {
         self.detail.health = None;
         self.detail.safe_launch = None;
         self.detail.recovery = None;
+        self.detail.storage = None;
         self.detail.content.reset(instance, window, cx);
         reset_scroll(&self.detail.scroll);
         self.navigate(Route::Detail(id), window, cx);
@@ -854,6 +858,7 @@ impl AppShell {
         self.detail.health = None;
         self.detail.safe_launch = None;
         self.detail.recovery = None;
+        self.detail.storage = None;
         self.detail.tab = tab;
         if let Route::Detail(id) = self.route {
             if tab == DetailTab::Settings {
@@ -1098,7 +1103,8 @@ impl AppShell {
                     )
                     .child(self.health_panel(instance.id, cx))
                     .child(self.safe_launch_panel(instance.id, cx))
-                    .child(self.recovery_panel(instance.id, cx)),
+                    .child(self.recovery_panel(instance.id, cx))
+                    .child(self.storage_panel(instance.id, cx)),
             )
             .child(
                 column()
