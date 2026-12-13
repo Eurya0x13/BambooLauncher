@@ -16,8 +16,6 @@
 
 #if defined(__aarch64__)
 static const char java8_arch[] = "aarch64";
-#elif defined(__x86_64__)
-static const char java8_arch[] = "amd64";
 #else
 #error Unsupported Android HotSpot ABI
 #endif
@@ -256,8 +254,8 @@ static int run_java(const char *home, const char *library_dir, const char *class
             result = 1;
         }
     }
-    if (destroy_vm) {
-        (*vm)->DestroyJavaVM(vm);
+    if (destroy_vm && (*vm)->DestroyJavaVM(vm) != JNI_OK) {
+        result = 1;
     }
 #if BAMBOO_ANDROID_EMBEDDED_SESSION
     if (embedded) {

@@ -11,13 +11,11 @@ use anyhow::{Context as _, Result, bail, ensure};
 
 pub const ANDROID_JAVA_VERSIONS: [u8; 4] = [8, 17, 21, 25];
 
-#[cfg(target_arch = "aarch64")]
-const ANDROID_RUNTIME_ARCH: (&str, &str) = ("arm64", "aarch64");
-#[cfg(target_arch = "x86_64")]
-const ANDROID_RUNTIME_ARCH: (&str, &str) = ("x86_64", "amd64");
+#[cfg(not(target_arch = "aarch64"))]
+compile_error!("Android game runtimes require ARM64");
 
 pub(in crate::minecraft) fn java8_library_dir(home: &Path) -> PathBuf {
-    home.join("lib").join(ANDROID_RUNTIME_ARCH.1)
+    home.join("lib/aarch64")
 }
 
 #[derive(serde::Serialize)]
@@ -34,7 +32,7 @@ struct Archive {
 
 impl Archive {
     fn new(major: u8, catalog: &str, store: &Path) -> Result<Self> {
-        let name = format!("jre{major}-android-{}.tar.xz", ANDROID_RUNTIME_ARCH.0);
+        let name = format!("jre{major}-android-arm64.tar.xz");
         let revision = catalog
             .lines()
             .filter_map(|line| line.split_once("  "))
