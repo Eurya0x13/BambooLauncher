@@ -1,0 +1,93 @@
+use super::*;
+use image::Rgba;
+use serde_json::json;
+
+fn head(image: &RgbaImage) -> RgbaImage {
+    image::load_from_memory(&render(image).unwrap())
+        .unwrap()
+        .to_rgba8()
+}
+
+#[test]
+fn head_uses_directional_uv_and_a_larger_translucent_hat() {
+    let mut skin = RgbaImage::new(64, 64);
+    for y in 0..8 {
+        for x in 0..8 {
+            skin.put_pixel(8 + x, 8 + y, Rgba([200, (x * 20) as u8, 0, 255]));
+            skin.put_pixel(16 + x, 8 + y, Rgba([0, 200, 0, 255]));
+            skin.put_pixel(8 + x, y, Rgba([0, 0, 200, 255]));
+        }
+    }
+    let plain = head(&skin);
+    assert_eq!(plain.dimensions(), (EDGE, EDGE));
+    assert_eq!(plain.get_pixel(0, 0)[3], 0);
+    assert_eq!(plain.get_pixel(40, 60)[0], 200);
+    assert!(plain.get_pixel(20, 60)[1] < plain.get_pixel(58, 60)[1]);
+    assert_eq!(plain.get_pixel(86, 60).0, [0, 154, 0, 255]);
+    assert_eq!(plain.get_pixel(56, 23).0, [0, 0, 212, 255]);
+    for y in 8..16 {
+        for x in 40..48 {
+            skin.put_pixel(x, y, Rgba([0, 0, 200, 128]));
+        }
+    }
+    let layered = head(&skin);
+    let mixed = layered.get_pixel(40, 60);
+    assert!(mixed[0].abs_diff(100) <= 2 && mixed[2].abs_diff(100) <= 2);
+    assert!(
+        layered
+            .pixels()
+            .zip(plain.pixels())
+            .any(|(a, b)| a[3] > 100 && b[3] == 0)
+    );
+    assert_eq!(layered.get_pixel(86, 60), plain.get_pixel(86, 60));
+}
+
+#[test]
+fn legacy_opaque_padding_is_not_a_hat() {
+    let mut src = RgbaImage::from_pixel(64, 32, Rgba([0, 0, 0, 255]));
+    for row in 8..16 {
+        for col in 8..16 {
+            src.put_pixel(col, row, Rgba([255, 180, 120, 255]));
+        }
+    }
+    assert_eq!(head(&src).get_pixel(40, 60).0, [255, 180, 120, 255]);
+}
+
+#[test]
+fn profile_texture_is_bound_to_role_and_origin() {
+    let id = Uuid::from_u128(5);
+    let server = "https://skin.example.org/api/";
+    let profile = |url: &str| {
+        json!({"id":id.simple().to_string(),"properties":[{"name":"textures","value":
+        STANDARD.encode(json!({"profileId":id,"textures":{"SKIN":{"url":url}}}).to_string())}]})
+    };
+    let official = profile("http://textures.minecraft.net/texture/abcd");
+    assert_eq!(
+        texture_url(MOJANG, id, &official).unwrap().scheme(),
+        "https"
+    );
+    assert!(texture_url(server, Uuid::nil(), &official).is_none());
+    assert!(texture_url(server, id, &profile("https://skin.example.org/textures/a")).is_some());
+    for url in [
+        "file:///tmp/avatar.png",
+        "https://other.example.org/texture/a",
+        "http://skin.example.org/avatar",
+        "https://textures.minecraft.net/other",
+    ] {
+        assert!(texture_url(server, id, &profile(url)).is_none());
+    }
+}
+
+#[test]
+fn default_heads_are_stable_and_use_complete_steve_and_alex_textures() -> Result<()> {
+    let steve = Skin::builtin(Model::Classic)?;
+    let alex = Skin::builtin(Model::Slim)?;
+    for skin in [&steve, &alex] {
+        assert_eq!(skin.rgba()?.dimensions(), (64, 64));
+    }
+    assert_ne!(steve.portrait()?, alex.portrait()?);
+    assert_eq!(fallback(Uuid::from_u128(2))?, steve.portrait()?);
+    assert_eq!(fallback(Uuid::from_u128(1))?, alex.portrait()?);
+    assert_eq!(fallback(Uuid::from_u128(1 << 32))?, alex.portrait()?);
+    Ok(())
+}

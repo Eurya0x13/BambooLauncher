@@ -252,7 +252,7 @@ impl AppShell {
             notice_timer: None,
         };
         view.load_news(cx);
-        view.restore_selected_microsoft(cx);
+        view.restore_selected_session(cx);
         let download_error = match view.restore_downloads(window, cx) {
             Ok(0) => None,
             Ok(count) => Some(tr_format!("有 {count} 个下载任务无法恢复", count = count)),
@@ -929,7 +929,9 @@ impl Render for AppShell {
             Route::Download(id) => self.download_page(id, compact_header, cx),
             Route::Launch(id) => self.launch_page(id, compact_header, cx),
             Route::Settings => self.settings_page(workspace_width, cx),
-            Route::Accounts => self.accounts_page(cx),
+            Route::Accounts => {
+                self.accounts_page(workspace_width < COMPACT_HEADER_WIDTH, window, cx)
+            }
         };
         let back = page.take_topbar_back();
         let activities = page.take_activities();

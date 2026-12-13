@@ -460,8 +460,7 @@ impl AppShell {
                 .find(|account| account.uuid == uuid),
             None => self.library.selected_account(),
         };
-        let Some(account) = requested.filter(|account| account.kind != AccountKind::External)
-        else {
+        let Some(account) = requested else {
             self.navigate(Route::Accounts, window, cx);
             self.notify_warning(tr!("请先选用账户，再启动游戏。"), cx);
             return;
@@ -532,7 +531,11 @@ impl AppShell {
                     language: global.sync_game_language.then(crate::i18n::Locale::current),
                     player: account.name.clone(),
                     uuid: account.uuid,
-                    microsoft: account.kind == AccountKind::Microsoft,
+                    login: match account.kind {
+                        AccountKind::Microsoft => launch::Login::Microsoft,
+                        AccountKind::Offline => launch::Login::Offline,
+                        AccountKind::External => launch::Login::External,
+                    },
                     server: overrides.server,
                 },
                 isolated.clone(),

@@ -101,6 +101,7 @@ pub(super) struct Game<'a> {
     pub client_mappings: Option<&'a Path>,
     pub input_only_entry: bool,
     pub loader: Loader,
+    pub account_agent: Option<&'a crate::minecraft::account::agent::Agent>,
     pub java: &'a [String],
     pub args: &'a [String],
 }
@@ -270,10 +271,16 @@ impl Game<'_> {
         if !boot_path.is_empty() {
             jvm.push(format!("-Xbootclasspath/a:{}", boot_path.join(":")).into());
         }
+        // JNI starts HotSpot without the java launcher. Load both trusted agents
+        // through the bundled libinstrument, independently of user JVM options.
+        if !java8 && (launcher_arg.is_some() || self.account_agent.is_some()) {
+            jvm.push("--add-modules=java.instrument".into());
+        }
+        if let Some(agent) = self.account_agent {
+            jvm.push(agent.option(Some(&instrument))?.into());
+            jvm.extend(agent.properties.iter().map(|p| p.as_str().into()));
+        }
         if let Some(agent) = &launcher_arg {
-            if !java8 {
-                jvm.push("--add-modules=java.instrument".into());
-            }
             jvm.push(agent.as_str().into());
         }
         let client_digest = if launcher_arg.is_some() {

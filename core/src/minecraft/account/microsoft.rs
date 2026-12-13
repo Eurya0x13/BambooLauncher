@@ -21,7 +21,7 @@ const XSTS: &str = "https://xsts.auth.xboxlive.com/xsts/authorize";
 const LOGIN: &str = "https://api.minecraftservices.com/authentication/login_with_xbox";
 const ENTITLEMENTS: &str = "https://api.minecraftservices.com/entitlements/mcstore";
 const LICENSE: &str = "https://api.minecraftservices.com/entitlements/license";
-const PROFILE: &str = "https://api.minecraftservices.com/minecraft/profile";
+pub(super) const PROFILE: &str = "https://api.minecraftservices.com/minecraft/profile";
 
 #[derive(Deserialize, Serialize)]
 pub struct Account {
@@ -154,11 +154,11 @@ static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .into()
 });
 
-fn agent() -> ureq::Agent {
+pub(super) fn agent() -> ureq::Agent {
     AGENT.clone()
 }
 
-fn json_body<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T> {
+pub(super) fn json_body<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T> {
     let bytes = response
         .body_mut()
         .with_config()
@@ -168,14 +168,14 @@ fn json_body<T: DeserializeOwned>(mut response: Response<Body>) -> Result<T> {
     serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!(tr!("登录服务返回了无效数据。")))
 }
 
-fn send(
+pub(super) fn send(
     request: std::result::Result<Response<Body>, ureq::Error>,
     stage: &'static str,
 ) -> Result<Response<Body>> {
     request.map_err(|_| anyhow::anyhow!(tr_format!("无法连接{stage}。", stage = stage)))
 }
 
-fn require(response: Response<Body>, stage: &'static str) -> Result<Response<Body>> {
+pub(super) fn require(response: Response<Body>, stage: &'static str) -> Result<Response<Body>> {
     if response.status().is_success() {
         Ok(response)
     } else {

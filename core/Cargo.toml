@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dirs = "7"
 flate2 = "1"
@@ -38,7 +39,7 @@ tar = { version = "0.4", default-features = false }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = "2"
-uuid = { version = "1", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

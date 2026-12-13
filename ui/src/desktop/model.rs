@@ -317,15 +317,23 @@ impl Library {
         let profiles = saved
             .profiles
             .into_iter()
-            .map(|profile| (profile.uuid, profile.name, AccountKind::Offline))
+            .map(|profile| (profile.uuid, profile.name, AccountKind::Offline, None))
             .chain(
                 saved
                     .microsoft
                     .into_iter()
-                    .map(|profile| (profile.uuid, profile.name, AccountKind::Microsoft)),
-            );
+                    .map(|profile| (profile.uuid, profile.name, AccountKind::Microsoft, None)),
+            )
+            .chain(saved.external.into_iter().map(|a| {
+                (
+                    a.key(),
+                    a.profile.name,
+                    AccountKind::External,
+                    Some(a.server),
+                )
+            }));
         self.accounts = profiles
-            .map(|(uuid, name, kind)| Account {
+            .map(|(uuid, name, kind, server)| Account {
                 id: ids
                     .get(&uuid)
                     .copied()
@@ -333,7 +341,7 @@ impl Library {
                 name,
                 uuid,
                 kind,
-                server: None,
+                server,
             })
             .collect();
         self.active_account = self

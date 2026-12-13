@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-use super::{OfflineProfile, microsoft};
+use super::{OfflineProfile, external, microsoft};
 use crate::minecraft;
 
 const FILE: &str = "accounts.json";
@@ -25,6 +25,8 @@ pub struct Accounts {
     pub active: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub microsoft: Vec<microsoft::Account>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external: Vec<external::Account>,
 }
 
 impl Accounts {
@@ -44,7 +46,8 @@ impl Accounts {
 
     pub fn rename(&mut self, uuid: Uuid, name: &str) -> Result<Uuid> {
         let position = self.position(uuid)?;
-        let profile = self.new_profile(name, Some(uuid))?;
+        let mut profile = self.new_profile(name, Some(uuid))?;
+        profile.skin = self.profiles[position].skin.take();
         let renamed_uuid = profile.uuid;
         self.profiles[position] = profile;
         if self.active == Some(uuid) {
@@ -53,7 +56,29 @@ impl Accounts {
         Ok(renamed_uuid)
     }
 
+    pub fn set_external(&mut self, account: external::Account) -> Result<()> {
+        let key = account.key();
+        if let Some(existing) = self.external.iter_mut().find(|a| a.key() == key) {
+            *existing = account;
+        } else {
+            ensure!(!self.contains(key), tr!("账户标识冲突。"));
+            self.external.push(account);
+        }
+        self.ensure_active();
+        Ok(())
+    }
+
+    pub fn set_skin(&mut self, uuid: Uuid, skin: Option<super::skin::Skin>) -> Result<()> {
+        let index = self.position(uuid)?;
+        self.profiles[index].skin = skin;
+        Ok(())
+    }
+
     pub fn set_microsoft(&mut self, account: microsoft::Account) -> Result<()> {
+        ensure!(
+            !self.external.iter().any(|a| a.key() == account.uuid),
+            tr!("账户标识冲突。")
+        );
         ensure!(
             !self
                 .profiles
@@ -81,6 +106,8 @@ impl Accounts {
             .position(|account| account.uuid == uuid)
         {
             self.microsoft.remove(position);
+        } else if let Some(position) = self.external.iter().position(|a| a.key() == uuid) {
+            self.external.remove(position);
         } else {
             let position = self.position(uuid)?;
             self.profiles.remove(position);
@@ -92,6 +119,7 @@ impl Accounts {
     fn contains(&self, uuid: Uuid) -> bool {
         self.profiles.iter().any(|profile| profile.uuid == uuid)
             || self.microsoft.iter().any(|profile| profile.uuid == uuid)
+            || self.external.iter().any(|a| a.key() == uuid)
     }
 
     fn ensure_active(&mut self) {
@@ -100,7 +128,8 @@ impl Accounts {
                 .profiles
                 .first()
                 .map(|profile| profile.uuid)
-                .or_else(|| self.microsoft.first().map(|profile| profile.uuid));
+                .or_else(|| self.microsoft.first().map(|profile| profile.uuid))
+                .or_else(|| self.external.first().map(external::Account::key));
         }
     }
 
@@ -119,6 +148,7 @@ impl Accounts {
                 .microsoft
                 .iter()
                 .any(|existing| existing.uuid == profile.uuid)
+                && !self.external.iter().any(|a| a.key() == profile.uuid)
                 && !self.profiles.iter().any(|existing| {
                     Some(existing.uuid) != replacing
                         && (existing.uuid == profile.uuid || existing.name.to_lowercase() == lower)

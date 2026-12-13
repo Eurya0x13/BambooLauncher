@@ -1,0 +1,104 @@
+use super::*;
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(w, h, image::Rgba([20, 44, 60, 255]))
+        .write_to(&mut out, ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn skin_validation_and_rename_do_not_change_other_profiles() -> Result<()> {
+    for invalid in [
+        vec![],
+        png(64, 63),
+        png(128, 128),
+        vec![0; MAX as usize + 1],
+    ] {
+        assert!(Skin::new(&invalid, Model::Classic).is_err());
+    }
+    assert!(Skin::new(&png(64, 32), Model::Slim).is_err());
+    assert!(Skin::new(&png(64, 32), Model::Classic).is_ok());
+    let mut bytes = png(64, 64);
+    bytes.extend(b"trailing");
+    let skin = Skin::new(&bytes, Model::Slim)?;
+    let mut users = store::Accounts::default();
+    let id = users.add("Alice")?;
+    users.add("Bob")?;
+    users.set_skin(id, Some(skin))?;
+    let mut users: store::Accounts = serde_json::from_slice(&serde_json::to_vec(&users)?)?;
+    let new = users.rename(id, "AliceX")?;
+    let skin = users.profiles[0].skin.as_ref().unwrap();
+    assert_eq!(skin.model, Model::Slim);
+    assert_eq!(skin.pixels()?, png(64, 64));
+    assert!(users.profiles[1].skin.is_none());
+    users.set_skin(new, None)?;
+    assert!(users.profiles[0].skin.is_none());
+    Ok(())
+}
+
+#[test]
+fn multipart_upload_and_active_cape_follow_services_contract() -> Result<()> {
+    let skin = Skin::new(&png(64, 64), Model::Slim)?;
+    let body = multipart(&skin, "test")?;
+    assert!(body.starts_with(
+        b"--test\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\nslim\r\n"
+    ));
+    assert!(body.ends_with(b"\r\n--test--\r\n"));
+    let data = skin.pixels()?;
+    assert!(body.windows(data.len()).any(|chunk| chunk == data));
+    let profile: Wardrobe = serde_json::from_value(serde_json::json!({
+      "id":"12345678123412341234123456789012",
+      "capes":[{"id":Uuid::from_u128(25),"state":"ACTIVE","alias":"Test"}],
+      "skins":[{"variant":"SLIM","state":"ACTIVE"}]
+    }))?;
+    assert!(profile.capes[0].active());
+    assert_eq!(profile.active_model(), Some(Model::Slim));
+    Ok(())
+}
+
+#[test]
+fn online_changes_target_the_correct_resource_with_private_authorization() -> Result<()> {
+    let cape = Uuid::from_u128(123);
+    for (change, method, path) in [
+        (Change::Hide, "DELETE", "/capes/active"),
+        (Change::Reset, "DELETE", "/skins/active"),
+        (Change::Wear(cape), "PUT", "/capes/active"),
+        (
+            Change::Upload(Skin::new(&png(64, 64), Model::Classic)?),
+            "POST",
+            "/skins",
+        ),
+    ] {
+        let request = change_request("fixture", change)?;
+        assert_eq!(request.method(), method);
+        assert_eq!(request.uri().to_string(), format!("{PROFILE}{path}"));
+        assert!(request.headers()["Authorization"].is_sensitive());
+        assert_eq!(request.headers()["Authorization"], "Bearer fixture");
+        match method {
+            "DELETE" => assert!(request.body().is_empty()),
+            "PUT" => assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request.body())?,
+                serde_json::json!({"capeId":cape})
+            ),
+            _ => {
+                let boundary = request.headers()["Content-Type"]
+                    .to_str()?
+                    .strip_prefix("multipart/form-data; boundary=")
+                    .unwrap();
+                assert!(
+                    request
+                        .body()
+                        .starts_with(format!("--{boundary}\r\n").as_bytes())
+                );
+                assert!(
+                    request
+                        .body()
+                        .ends_with(format!("--{boundary}--\r\n").as_bytes())
+                );
+            }
+        }
+    }
+    Ok(())
+}

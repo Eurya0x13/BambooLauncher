@@ -31,6 +31,25 @@ fn launch_arguments_use_the_selected_accounts_real_session() {
     assert_eq!(variables["auth_xuid"], "987");
     assert_eq!(variables["clientid"], client_id.to_string());
     assert_eq!(variables["user_type"], "msa");
+
+    let external: crate::minecraft::account::external::Account =
+        serde_json::from_value(serde_json::json!({
+            "server": "https://example.org/api/yggdrasil/",
+            "profile": {"id": uuid, "name": "ExternalPlayer"},
+            "client": "test-client", "token": "external-session"
+        }))
+        .unwrap();
+    assert_ne!(external.key(), uuid);
+    external_arguments(&mut variables, &external);
+    assert_eq!(variables["auth_uuid"], uuid.simple().to_string());
+    assert_eq!(variables["auth_player_name"], "ExternalPlayer");
+    assert_eq!(variables["auth_access_token"], "external-session");
+    assert_eq!(
+        variables["auth_session"],
+        format!("token:external-session:{}", uuid.simple())
+    );
+    assert_eq!(variables["user_type"], "mojang");
+    assert_ne!(variables["auth_xuid"], "987");
 }
 
 #[test]
@@ -298,7 +317,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             language,
             player: "Fixture".into(),
             uuid: uuid::Uuid::nil(),
-            microsoft: false,
+            login: Default::default(),
             server,
         };
         if !valid {

@@ -69,6 +69,16 @@ use super::{
 #[cfg(not(target_os = "android"))]
 pub use host::HostOptions;
 
+#[derive(Clone, Copy, Default)]
+pub enum Login {
+    // Serialized launch and repair requests have no access to saved accounts.
+    #[default]
+    Unmanaged,
+    Offline,
+    Microsoft,
+    External,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -88,7 +98,7 @@ pub struct Request {
     pub player: String,
     pub uuid: uuid::Uuid,
     #[serde(skip)]
-    pub microsoft: bool,
+    pub login: Login,
     #[serde(default)]
     pub server: Option<ServerAddress>,
 }
@@ -267,6 +277,20 @@ fn account_arguments(
     variables.insert("clientid", client);
     variables.insert("user_type", kind.into());
     variables.insert("user_properties", "{}".into());
+}
+
+fn external_arguments(
+    variables: &mut HashMap<&str, String>,
+    account: &super::account::external::Account,
+) {
+    let profile = &account.profile;
+    account_arguments(variables, &profile.name, profile.id, None);
+    variables.insert("user_type", "mojang".into());
+    variables.insert("auth_access_token", account.token.clone());
+    variables.insert(
+        "auth_session",
+        format!("token:{}:{}", account.token, profile.id.simple()),
+    );
 }
 
 pub fn log_path(instance: &Path) -> PathBuf {
@@ -568,12 +592,27 @@ fn run(
         }
         let mut variables = HashMap::new();
         control.check_cancelled()?;
-        let session = request
-            .microsoft
-            .then(|| super::account::store::minecraft_session(request.uuid))
-            .transpose()?;
+        use super::account::{external, skin, store};
+        let account_agent = match request.login {
+            Login::External => {
+                let user = external::session(request.uuid)?;
+                let agent = external::agent(&user)?;
+                external_arguments(&mut variables, &user);
+                Some(agent)
+            }
+            login => {
+                let session = matches!(login, Login::Microsoft)
+                    .then(|| store::minecraft_session(request.uuid))
+                    .transpose()?;
+                account_arguments(&mut variables, &request.player, request.uuid, session);
+                if matches!(login, Login::Offline) {
+                    skin::offline_agent(request.uuid, native_root)?
+                } else {
+                    None
+                }
+            }
+        };
         control.check_cancelled()?;
-        account_arguments(&mut variables, &request.player, request.uuid, session);
         variables.insert("version_name", launch_id.to_owned());
         variables.insert(
             "version_type",
@@ -802,6 +841,7 @@ fn run(
                     client_mappings: client_mappings.as_deref(),
                     input_only_entry,
                     loader: request.loader,
+                    account_agent: account_agent.as_ref(),
                     java: &jvm,
                     args: &args,
                 }
@@ -810,6 +850,10 @@ fn run(
         };
         #[cfg(not(target_os = "android"))]
         let (run, mut warnings) = {
+            if let Some(agent) = account_agent {
+                jvm.push(agent.option(None)?);
+                jvm.extend(agent.properties);
+            }
             if let Some((client, loader)) = client.as_deref().zip(renderer_loader)
                 && (!mapped_legacy || bundled_renderer || client_mappings.is_some())
             {

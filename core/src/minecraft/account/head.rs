@@ -1,0 +1,197 @@
+//! Orthographic head portrait. Generated once per account skin without a GPU context.
+use super::{
+    external, microsoft,
+    skin::{Model, Skin},
+    store,
+};
+use anyhow::Result;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use image::{ImageFormat, Pixel as _, RgbaImage};
+use serde_json::Value;
+use url::Url;
+use uuid::Uuid;
+
+const MOJANG: &str = "https://sessionserver.mojang.com/";
+const EDGE: u32 = 112;
+type Point = (f32, f32);
+
+// The visible front, side and top of a cube share edges. Use the inverse
+// projection for nearest-neighbour UVs so each texel keeps its square shape.
+fn face(
+    out: &mut RgbaImage,
+    src: &RgbaImage,
+    uv: (u32, u32),
+    origin: Point,
+    u: Point,
+    v: Point,
+    light: f32,
+) {
+    let det = u.0 * v.1 - u.1 * v.0;
+    let center = out.width() as f32 * 0.5;
+    let overlay = uv.0 >= 32;
+    for (x, y, pixel) in out.enumerate_pixels_mut() {
+        let dx = x as f32 + 0.5 - center - origin.0;
+        let dy = y as f32 + 0.5 - center - origin.1;
+        let a = (dx * v.1 - dy * v.0) / det;
+        let b = (dy * u.0 - dx * u.1) / det;
+        if !(0.0..1.0).contains(&a) || !(0.0..1.0).contains(&b) {
+            continue;
+        }
+        let mut color = *src.get_pixel(uv.0 + (a * 8.) as u32, uv.1 + (b * 8.) as u32);
+        if !overlay {
+            color[3] = 255;
+        }
+        for c in &mut color.0[..3] {
+            *c = (*c as f32 * light).round().min(255.) as u8;
+        }
+        pixel.blend(&color);
+    }
+}
+
+fn render(src: &RgbaImage) -> Result<Vec<u8>> {
+    // Supersample edges, keeping the texels themselves unfiltered.
+    let mut out = RgbaImage::new(EDGE * 2, EDGE * 2);
+    let (sy, cy) = 30f32.to_radians().sin_cos();
+    let (sp, cp) = 19f32.to_radians().sin_cos();
+    // The unused hat area on old fully opaque skins is often solid black.
+    let legacy =
+        src.height() == 32 && (0..32).all(|y| (32..64).all(|x| src.get_pixel(x, y)[3] >= 128));
+    for (offset, width) in [(0, 8.), (32, 9.)] {
+        if legacy && offset != 0 {
+            break;
+        }
+        let side = width * EDGE as f32 * 0.15;
+        let u = (cy * side, sp * sy * side);
+        let v = (-sy * side, sp * cy * side);
+        let down = (0., cp * side);
+        let front = ((v.0 - u.0) / 2., (v.1 - u.1 - down.1) / 2.);
+        let top = (front.0 - v.0, front.1 - v.1);
+        let right = (front.0 + u.0, front.1 + u.1);
+        face(&mut out, src, (offset + 8, 0), top, u, v, 1.06);
+        face(&mut out, src, (offset + 8, 8), front, u, down, 1.);
+        face(
+            &mut out,
+            src,
+            (offset + 16, 8),
+            right,
+            (-v.0, -v.1),
+            down,
+            0.77,
+        );
+    }
+    let head = image::imageops::resize(&out, EDGE, EDGE, image::imageops::FilterType::Triangle);
+    let mut png = std::io::Cursor::new(Vec::new());
+    head.write_to(&mut png, ImageFormat::Png)?;
+    Ok(png.into_inner())
+}
+
+pub(super) fn from_skin(skin: &Skin) -> Result<Vec<u8>> {
+    render(&skin.rgba()?)
+}
+
+// Use the low bit of Java UUID.hashCode() for the launcher's two default
+// portraits. This never changes the game profile or overwrites a saved skin.
+pub fn fallback(id: Uuid) -> Result<Vec<u8>> {
+    let parity = id
+        .as_bytes()
+        .chunks_exact(4)
+        .fold(0, |hash, part| hash ^ part[3])
+        & 1;
+    let model = if parity == 0 {
+        Model::Classic
+    } else {
+        Model::Slim
+    };
+    Skin::builtin(model)?.portrait()
+}
+
+fn texture_url(server: &str, profile_id: Uuid, profile: &Value) -> Option<Url> {
+    if profile.get("id")?.as_str()?.parse::<Uuid>().ok()? != profile_id {
+        return None;
+    }
+    let encoded = profile["properties"]
+        .as_array()?
+        .iter()
+        .find(|p| p["name"] == "textures")?["value"]
+        .as_str()?;
+    let textures: Value = serde_json::from_slice(&STANDARD.decode(encoded).ok()?).ok()?;
+    if let Some(id) = textures.get("profileId")
+        && id.as_str()?.parse::<Uuid>().ok()? != profile_id
+    {
+        return None;
+    }
+    let mut url = Url::parse(textures["textures"]["SKIN"]["url"].as_str()?).ok()?;
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    // Never follow an untrusted texture link off-site. Mojang may still list
+    // its CDN as HTTP in the public profile. Only fetch it over HTTPS.
+    if url.host_str() == Some("textures.minecraft.net")
+        && url.port().is_none()
+        && matches!(url.scheme(), "http" | "https")
+    {
+        let digest = url.path().strip_prefix("/texture/")?;
+        if digest.is_empty()
+            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+            || url.query().is_some()
+        {
+            return None;
+        }
+        url.set_scheme("https").ok()?;
+    } else if url.scheme() != "https"
+        || server == MOJANG
+        || url.origin() != Url::parse(server).ok()?.origin()
+    {
+        return None;
+    }
+    Some(url)
+}
+
+pub fn saved(key: Uuid) -> Option<Vec<u8>> {
+    let saved = store::load_accounts().ok()?;
+    if let Some(profile) = saved.profiles.iter().find(|p| p.uuid == key) {
+        return profile.skin.as_ref()?.portrait().ok();
+    }
+    let (server, id) = if saved.microsoft.iter().any(|a| a.uuid == key) {
+        (MOJANG.to_owned(), key)
+    } else {
+        let a = saved.external.iter().find(|a| a.key() == key)?;
+        (external::root(&a.server).ok()?, a.profile.id)
+    };
+    // Profile lookups use only the public player UUID, never a session token.
+    let client = microsoft::agent();
+    let prefix = if server == MOJANG {
+        ""
+    } else {
+        "sessionserver/"
+    };
+    let response = client
+        .get(format!(
+            "{server}{prefix}session/minecraft/profile/{}",
+            id.simple()
+        ))
+        .call()
+        .ok()?;
+    if response.status() != 200 {
+        return None;
+    }
+    let profile: Value = microsoft::json_body(response).ok()?;
+    let mut response = client
+        .get(texture_url(&server, id, &profile)?.as_str())
+        .call()
+        .ok()?;
+    if response.status() != 200 {
+        return None;
+    }
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(super::skin::MAX)
+        .read_to_vec()
+        .ok()?;
+    Skin::new(&bytes, Model::Classic).ok()?.portrait().ok()
+}
+
+#[cfg(test)]
+#[path = "../../../../test/core/minecraft/head.rs"]
+mod tests;

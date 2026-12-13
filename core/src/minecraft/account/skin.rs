@@ -1,0 +1,268 @@
+//! Offline skins stay in private account storage. Only an explicit online action
+//! sends pixels to the fixed Minecraft Services endpoint.
+use super::{
+    agent,
+    microsoft::{self, PROFILE},
+    store,
+};
+use anyhow::{Context as _, Result, bail, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use image::{GenericImageView, ImageFormat};
+use serde::{Deserialize, Serialize};
+use std::{fs, io::Read, path::Path};
+use uuid::Uuid;
+
+pub(super) const MAX: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Model {
+    Classic,
+    Slim,
+}
+impl Model {
+    fn value(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Slim => "slim",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Skin {
+    png: String,
+    pub model: Model,
+}
+
+impl Skin {
+    // Vanilla Java Edition player textures, in their original arm variants.
+    pub fn builtin(model: Model) -> Result<Self> {
+        let bytes: &[u8] = match model {
+            Model::Classic => include_bytes!("../../../assets/skins/steve.png"),
+            Model::Slim => include_bytes!("../../../assets/skins/alex.png"),
+        };
+        Self::new(bytes, model)
+    }
+
+    pub fn load(path: &Path, model: Model) -> Result<Self> {
+        let mut bytes = Vec::new();
+        fs::File::open(path)?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)?;
+        Self::new(&bytes, model)
+    }
+
+    pub(super) fn new(bytes: &[u8], model: Model) -> Result<Self> {
+        let image = decode(bytes, model)?;
+        // Re-encode the pixels to avoid publishing embedded metadata or trailing bytes.
+        let mut output = std::io::Cursor::new(Vec::new());
+        image.to_rgba8().write_to(&mut output, ImageFormat::Png)?;
+        Ok(Self {
+            png: STANDARD.encode(output.into_inner()),
+            model,
+        })
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>> {
+        ensure!(self.png.len() <= 2 * MAX as usize, tr!("皮肤文件过大。"));
+        Ok(STANDARD.decode(&self.png)?)
+    }
+
+    pub fn pixels(&self) -> Result<Vec<u8>> {
+        let data = self.bytes()?;
+        decode(&data, self.model)?;
+        Ok(data)
+    }
+
+    pub(super) fn rgba(&self) -> Result<image::RgbaImage> {
+        Ok(decode(&self.bytes()?, self.model)?.to_rgba8())
+    }
+
+    pub fn portrait(&self) -> Result<Vec<u8>> {
+        super::head::from_skin(self)
+    }
+}
+
+fn decode(bytes: &[u8], model: Model) -> Result<image::DynamicImage> {
+    ensure!(bytes.len() <= MAX as usize, tr!("皮肤文件过大。"));
+    let invalid = tr!("请选择 64×64 或 64×32 的 PNG 皮肤。");
+    let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Png);
+    let size = reader.into_dimensions().context(invalid)?;
+    ensure!(matches!(size, (64, 64) | (64, 32)), "{invalid}");
+    ensure!(
+        size.1 == 64 || model == Model::Classic,
+        tr!("64×32 皮肤仅支持粗手臂。")
+    );
+    let image = image::load_from_memory_with_format(bytes, ImageFormat::Png).context(invalid)?;
+    ensure!(image.dimensions() == size, "{invalid}");
+    Ok(image)
+}
+
+pub fn offline(uuid: Uuid) -> Result<Option<Skin>> {
+    Ok(store::load_accounts()?
+        .profiles
+        .into_iter()
+        .find(|p| p.uuid == uuid)
+        .context(tr!("该离线账户已被修改或移除"))?
+        .skin)
+}
+
+pub fn prepare_offline() -> Result<()> {
+    agent::offline().map(|_| ())
+}
+
+pub(crate) fn offline_agent(uuid: Uuid, dir: &Path) -> Result<Option<agent::Agent>> {
+    let Some(skin) = offline(uuid)? else {
+        return Ok(None);
+    };
+    let path = dir.join("bamboo-player.png");
+    fs::write(&path, skin.pixels()?)?;
+    Ok(Some(agent::Agent {
+        jar: agent::offline()?,
+        argument: None,
+        properties: vec![
+            format!(
+                "-Dofflineskininjector.skin={}",
+                path.to_str().context(tr!("账户组件路径无效。"))?
+            ),
+            "-Dofflineskininjector.mode=self".into(),
+            format!("-Dofflineskininjector.uuid={uuid}"),
+            format!("-Dofflineskininjector.model={}", skin.model.value()),
+        ],
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct Cape {
+    pub id: Uuid,
+    pub alias: String,
+    state: String,
+}
+impl Cape {
+    pub fn active(&self) -> bool {
+        self.state == "ACTIVE"
+    }
+}
+
+#[derive(Deserialize)]
+struct RemoteSkin {
+    state: String,
+    variant: String,
+}
+#[derive(Deserialize)]
+pub struct Wardrobe {
+    id: Uuid,
+    #[serde(default)]
+    pub capes: Vec<Cape>,
+    #[serde(default)]
+    skins: Vec<RemoteSkin>,
+}
+impl Wardrobe {
+    pub fn active_model(&self) -> Option<Model> {
+        self.skins.iter().find(|s| s.state == "ACTIVE").map(|s| {
+            if s.variant == "SLIM" {
+                Model::Slim
+            } else {
+                Model::Classic
+            }
+        })
+    }
+}
+
+pub enum Change {
+    Upload(Skin),
+    Reset,
+    Wear(Uuid),
+    Hide,
+}
+
+fn multipart(skin: &Skin, boundary: &str) -> Result<Vec<u8>> {
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\n{}\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\n\
+         Content-Type: image/png\r\n\r\n",
+        skin.model.value()
+    )
+    .into_bytes();
+    body.extend(skin.pixels()?);
+    body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    Ok(body)
+}
+
+fn checked(
+    uuid: Uuid,
+    result: Result<ureq::http::Response<ureq::Body>>,
+) -> Result<ureq::http::Response<ureq::Body>> {
+    let response = result?;
+    if response.status().as_u16() == 401 {
+        store::forget_microsoft_session(uuid);
+        bail!(tr!("微软登录已过期，请重试或重新登录。"));
+    }
+    microsoft::require(response, tr!("Minecraft 玩家资料"))
+}
+
+pub fn wardrobe(uuid: Uuid) -> Result<Wardrobe> {
+    let session = store::minecraft_session(uuid)?;
+    let response = microsoft::agent()
+        .get(PROFILE)
+        .header("Authorization", format!("Bearer {}", session.token))
+        .call();
+    let profile: Wardrobe = microsoft::json_body(checked(
+        uuid,
+        microsoft::send(response, tr!("Minecraft 玩家资料")),
+    )?)?;
+    ensure!(profile.id == uuid, tr!("玩家资料与当前账户不匹配。"));
+    Ok(profile)
+}
+
+pub fn change(uuid: Uuid, action: Change) -> Result<()> {
+    if let Change::Wear(id) = &action {
+        ensure!(
+            wardrobe(uuid)?.capes.iter().any(|cape| cape.id == *id),
+            tr!("此账户没有该披风。")
+        );
+    }
+    let session = store::minecraft_session(uuid)?;
+    let request = change_request(&session.token, action)?;
+    let response = microsoft::agent().run(request);
+    checked(uuid, microsoft::send(response, tr!("Minecraft 玩家资料")))?;
+    Ok(())
+}
+
+fn change_request(token: &str, action: Change) -> Result<ureq::http::Request<Vec<u8>>> {
+    use ureq::http::{Request, header};
+    let mut bearer = header::HeaderValue::from_str(&format!("Bearer {token}"))?;
+    bearer.set_sensitive(true);
+    let request = Request::builder().header(header::AUTHORIZATION, bearer);
+    Ok(match action {
+        Change::Reset => request
+            .method("DELETE")
+            .uri(format!("{PROFILE}/skins/active"))
+            .body(Vec::new())?,
+        Change::Hide => request
+            .method("DELETE")
+            .uri(format!("{PROFILE}/capes/active"))
+            .body(Vec::new())?,
+        Change::Wear(id) => request
+            .method("PUT")
+            .uri(format!("{PROFILE}/capes/active"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_vec(&serde_json::json!({"capeId":id}))?)?,
+        Change::Upload(skin) => {
+            let boundary = Uuid::new_v4().simple().to_string();
+            request
+                .method("POST")
+                .uri(format!("{PROFILE}/skins"))
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(multipart(&skin, &boundary)?)?
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "../../../../test/core/minecraft/skin.rs"]
+mod tests;

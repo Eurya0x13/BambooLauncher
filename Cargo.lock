@@ -600,6 +600,7 @@ dependencies = [
  "android-activity",
  "anyhow",
  "ash",
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "dirs 7.0.0",

@@ -1,4 +1,8 @@
+pub(crate) mod agent;
+pub mod external;
+pub mod head;
 pub mod microsoft;
+pub mod skin;
 pub mod store;
 
 use anyhow::{Result, bail};
@@ -10,6 +14,8 @@ use uuid::{Builder, Uuid};
 pub struct OfflineProfile {
     pub name: String,
     pub uuid: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<skin::Skin>,
 }
 
 impl OfflineProfile {
@@ -24,6 +30,7 @@ impl OfflineProfile {
         hash.update(name.as_bytes());
         Ok(Self {
             name: name.to_owned(),
+            skin: None,
             uuid: Builder::from_md5_bytes(hash.finalize().into()).into_uuid(),
         })
     }
