@@ -9,7 +9,8 @@ activity="$package/dev.bamboo.game.GameActivity"
 apk="$out/bamboo-embedded-session.apk"
 bundle="$out/embedded-session.jar"
 scripts=$(cd -- "$(dirname -- "$0")" && pwd)
-manifest=${4:-"$jre/../out-carrier/jre17-android-arm64.guest.json"}
+dist=${BAMBOO_JDK_MULTI:-"$scripts/../../../BambooJDK/dist"}
+manifest=${4:-"${dist//\{major\}/17}/jre17-android-arm64.guest.json"}
 checksums=$(python3 "$scripts/prepare-runtimes.py" --check-embedded "$jre" "$manifest")
 
 if "${adb[@]}" shell pm path "$package" | grep -q '^package:'; then

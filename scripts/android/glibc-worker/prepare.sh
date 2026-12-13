@@ -18,7 +18,7 @@ java="$root/android/java/dev/bamboo/game"
 exec {cache_lock}>"$cache/glibc-worker.lock"
 flock "$cache_lock"
 
-sdk=${BAMBOO_ANDROID_JNI_SDK:-"$source_dir/android-jni/build/multijre/strict"}
+sdk=${BAMBOO_ANDROID_JNI_SDK:-"$source_dir/android-jni/build/arm64-v8a/borrowed"}
 if [[ -n ${BAMBOO_GLIBC_WORKER_RELEASE:-} ]]; then
     name=glibc-worker-android-arm64-v8a.tar.gz
     url="https://github.com/Eurya0x13/glibc-worker/releases/download/$BAMBOO_GLIBC_WORKER_RELEASE/$name"

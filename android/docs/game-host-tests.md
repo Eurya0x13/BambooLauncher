@@ -26,7 +26,7 @@ bash scripts/android/test-embedded-session.sh target/embedded-session \
     "$BAMBOO_JDK17_ARM64" "$ANDROID_SERIAL"
 ```
 
-`BAMBOO_JDK17_ARM64` 指向已解包的 BambooJDK 17 ARM64 制品。默认使用同级 `out-carrier/` 的 Guest 清单，也可用第四个参数指定清单路径。脚本核对主机和设备上的
+`BAMBOO_JDK17_ARM64` 指向已解包的 BambooJDK 17 ARM64 制品。默认使用 `../BambooJDK/dist/` 或 `BAMBOO_JDK_MULTI` 指定目录中的 Java 17 Guest 清单，第四个参数可指定清单文件。脚本核对主机和设备上的
 `libjava.so`、`libjvm.so` 和 `modules`，并确认手机上安装的测试 APK 与本地散列一致。它用独立
 包名打开真实的 `GameActivity` 两次。每轮从 JNI 获取并释放不同代的 Android 窗口，
 启动并 join 一条 Java 线程，核对文件读写，再由 ART 销毁 Activity。第二轮必须复用

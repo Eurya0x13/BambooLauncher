@@ -8,7 +8,7 @@ import subprocess
 from zipfile import ZipFile
 
 
-# See glibc-worker's jvm-jni/tests/borrowed and its codec artifact pins.
+# Keep codec versions and image digests aligned with the upstream borrowed JNI tests.
 IMAGES = (
     (
         "lz4",

@@ -10,7 +10,7 @@ fi
 mkdir -p -- "$directory"
 exec {lock}>"$directory/.prepare.lock"
 flock "$lock"
-source_dir=${BAMBOO_JDK_MULTI:-"$scripts/../../../BambooJDK/.build/multi"}
+source_dir=${BAMBOO_JDK_MULTI:-"$scripts/../../../BambooJDK/dist"}
 if [[ -n ${BAMBOO_JDK_RELEASE:-} ]]; then
     # Release archives and Guest metadata share a single pinned manifest.
     hash=${BAMBOO_JDK_SUMS_SHA256:?missing BambooJDK manifest digest}

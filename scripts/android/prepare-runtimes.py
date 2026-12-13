@@ -54,12 +54,18 @@ def verify(archive, major, profile):
         raise ValueError(f"Incomplete JRE: {archive.name}")
 
 
+def runtime_directory(source, major):
+    # Releases collect all versions together. Only an explicit local template
+    # selects separate build directories, each with its own SHA256SUMS.
+    return Path(str(source).replace("{major}", str(major)))
+
+
 def prepare(source, destination):
     with tempfile.TemporaryDirectory(dir=destination) as work:
         staging = Path(work)
         rows = []
         for major in MAJORS:
-            folder = source if (source / "SHA256SUMS").is_file() else source / str(major) / "out-carrier"
+            folder = runtime_directory(source, major)
             sums = dict(line.split()[::-1] for line in (folder / "SHA256SUMS").read_text().splitlines())
             name = f"jre{major}-android-arm64"
             manifest = folder / f"{name}.guest.json"
