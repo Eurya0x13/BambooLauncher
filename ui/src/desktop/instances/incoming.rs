@@ -45,7 +45,8 @@ impl AppShell {
                 match selected {
                     Ok(Ok(Some(paths))) => view.receive_files(paths, window, cx),
                     Ok(Ok(None)) => {}
-                    _ => view.notify_error(tr!("无法打开文件选择器"), cx),
+                    Ok(Err(_)) => view.notify_error(super::transfer::import_picker_error(), cx),
+                    Err(_) => view.notify_error(tr!("无法打开文件选择器"), cx),
                 }
             });
         })

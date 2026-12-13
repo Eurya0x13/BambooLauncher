@@ -17,6 +17,15 @@ pub(super) struct Panel {
     activity: Progress,
 }
 
+impl Panel {
+    pub(super) fn pairing_image(&self) -> Option<Arc<Image>> {
+        match &self.phase {
+            Phase::Sharing(_, image) => Some(image.clone()),
+            _ => None,
+        }
+    }
+}
+
 impl Drop for Panel {
     fn drop(&mut self) {
         self.activity.cancel();
@@ -106,14 +115,14 @@ impl AppShell {
                             },
                             Err(e) => Phase::Error(format!("{e:#}")),
                         };
-                        view.detail.scroll.scroll_to_bottom();
+                        view.detail.lan_scroll.scroll_to_bottom();
                         cx.notify();
                     }
                 });
             })
             .detach();
         } else {
-            self.detail.scroll.scroll_to_bottom();
+            self.detail.lan_scroll.scroll_to_bottom();
         }
         cx.notify();
     }
@@ -169,7 +178,7 @@ impl AppShell {
                 if let Some(panel) = view.detail.lan.as_mut().filter(|p| p.id == token) {
                     panel.phase = outcome.unwrap_or_else(|e| Phase::Error(format!("{e:#}")));
                     if matches!(panel.phase, Phase::Sharing(..) | Phase::Review(..)) {
-                        view.detail.scroll.scroll_to_bottom();
+                        view.detail.lan_scroll.scroll_to_bottom();
                     }
                 } else if applying && let Ok(Phase::Done(message)) = outcome {
                     view.notify_success(message, cx);
@@ -275,7 +284,7 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn lan_panel(&self, instance: &Instance, cx: &Context<Self>) -> Div {
+    pub(super) fn lan_panel(&self, instance: &Instance, compact: bool, cx: &Context<Self>) -> Div {
         let id = instance.id;
         let busy = self.instance_busy(id);
         let mut body = self.workspace_panel(cx).gap(SPACE_S2);
@@ -424,7 +433,9 @@ impl AppShell {
                     row()
                         .gap(SPACE_S3)
                         .flex_wrap()
-                        .child(img(image.clone()).size(px(168.)).flex_shrink_0())
+                        .when(!compact, |row| {
+                            row.child(img(image.clone()).size(px(168.)).flex_shrink_0())
+                        })
                         .child(
                             column()
                                 .gap(SPACE_S2)

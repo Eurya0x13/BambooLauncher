@@ -94,7 +94,7 @@ impl AppShell {
                         }
                         v.notify_success(tr!("迁移完成"), cx);
                     }
-                    Err(e) => v.notify_error(format!("{e:#}"), cx),
+                    Err(e) => v.notify_error(e.to_string(), cx),
                 }
                 cx.notify();
             });
@@ -110,7 +110,11 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Button {
         let lines = vec![
-            a.gpu.clone(),
+            if a.gpu.is_empty() {
+                tr!("未识别 GPU，保持当前分辨率。").to_string()
+            } else {
+                a.gpu.clone()
+            },
             a.measured
                 .map(|fps| tr_format!("最近一次世界上屏中位数 {} FPS", fps))
                 .unwrap_or_else(|| {

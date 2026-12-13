@@ -858,6 +858,8 @@ impl AppShell {
                 }
                 if started && successful && stopped.is_none() && !isolated {
                     self.backup_after_exit(id, cx);
+                } else {
+                    self.refresh_launch_health(id, cx);
                 }
                 if started {
                     store::reload_instance_contents(&mut self.library, id);

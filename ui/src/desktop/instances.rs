@@ -8,12 +8,14 @@ mod lan;
 mod mobile;
 mod mods;
 mod organize;
+mod overview;
 mod recovery;
 mod rows;
 mod safe;
 #[cfg(not(target_os = "android"))]
 mod shortcut;
 pub(super) mod storage;
+mod tools;
 mod transfer;
 
 use std::collections::{HashMap, HashSet};
@@ -40,8 +42,8 @@ use super::{
     page_scaffold::{PageMotion, PageScaffold},
     store,
     widgets::{
-        InstanceForm, column, empty, field_row, input, instance_icon_mark, instance_mark,
-        instance_meta, labels, loader_tag, muted, reset_scroll, row, runtime_summary, select,
+        InstanceForm, column, empty, field_row, input, instance_icon_mark, instance_mark, labels,
+        loader_tag, muted, reset_scroll, row, runtime_summary, select,
     },
 };
 use content::ContentPage;
@@ -216,18 +218,20 @@ pub(super) enum DetailTab {
     Mods,
     Content,
     Settings,
+    Tools,
     Logs,
 }
 
 impl DetailTab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Overview,
         Self::Mods,
         Self::Content,
         Self::Settings,
+        Self::Tools,
         Self::Logs,
     ];
-    const LABELS: [&'static str; 5] = ["概览", "模组管理", "内容管理", "实例设置", "日志"];
+    const LABELS: [&'static str; 6] = ["概览", "模组管理", "内容管理", "实例设置", "工具", "日志"];
 }
 
 pub(super) struct InstanceDetail {
@@ -239,6 +243,9 @@ pub(super) struct InstanceDetail {
     pub(super) tab: DetailTab,
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
+    tool: Option<tools::Tool>,
+    tool_list_scroll: ScrollHandle,
+    lan_scroll: ScrollHandle,
     health: Option<health::State>,
     lan: Option<lan::Panel>,
     safe_launch: Option<crate::minecraft::launch::safe::Exclusions>,
@@ -266,6 +273,9 @@ impl InstanceDetail {
             tab: DetailTab::Overview,
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
+            tool: None,
+            tool_list_scroll: ScrollHandle::new(),
+            lan_scroll: ScrollHandle::new(),
             health: None,
             lan: None,
             safe_launch: None,
@@ -723,6 +733,9 @@ impl AppShell {
             .flatten();
         self.detail.tab = tab;
         self.detail.mods.reset(window, cx);
+        self.detail.tool = None;
+        reset_scroll(&self.detail.tool_list_scroll);
+        reset_scroll(&self.detail.lan_scroll);
         self.detail.health = None;
         self.detail.lan = None;
         self.detail.safe_launch = None;
@@ -809,15 +822,10 @@ impl AppShell {
             ));
         }
         self.close_mod_audit();
-        self.detail.health = None;
+        // Do not keep a LAN share alive after leaving Tools. Other tools
+        // retain their drafts and pending work for the current instance.
         self.detail.lan = None;
-        self.detail.safe_launch = None;
-        #[cfg(any(target_os = "linux", windows))]
-        {
-            self.detail.shortcut = None;
-        }
-        self.detail.recovery = None;
-        self.detail.storage = None;
+        reset_scroll(&self.detail.lan_scroll);
         self.detail.tab = tab;
         if let Route::Detail(id) = self.route {
             if tab == DetailTab::Settings {
@@ -882,7 +890,7 @@ impl AppShell {
                         })),
                 )
                 .child(
-                    Button::new("copy-instance", tr!("复制实例"))
+                    Button::labeled_icon("copy-instance", tr!("复制实例"), IconName::Copy)
                         .footer_action()
                         .variant(ButtonVariant::Outline)
                         .state(ButtonState::disabled_if(
@@ -917,7 +925,7 @@ impl AppShell {
                                 || form.game.values(cx) != instance.options
                                 || form.icon.selected != instance.icon)
                     });
-                    Button::new("save-instance-settings", tr!("保存设置"))
+                    Button::labeled_icon("save-instance-settings", tr!("保存设置"), IconName::Save)
                         .footer_action()
                         .variant(ButtonVariant::Outline)
                         .state(ButtonState::disabled_if(!can_save))
@@ -937,65 +945,82 @@ impl AppShell {
             instance.name.clone(),
             DESKTOP_MAIN_PADDING,
         );
-        let back = Button::back("back-from-instance", back)
-            .track_focus(&detail.back_focus)
-            .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
-        let mut metadata = instance_meta(instance, cx);
-        if let Some(back) = page.place_back(back, compact_header) {
-            page = page.leading(
-                row()
-                    .justify_between()
-                    .child(back)
-                    .child(self.instance_status(instance, cx)),
-            );
+        let back = if compact_header {
+            Button::back("back-from-instance", back)
         } else {
-            metadata = metadata
-                .flex_wrap()
-                .child(self.instance_status(instance, cx));
+            Button::new("back-from-instance", back)
+                .tile()
+                .variant(ButtonVariant::Outline)
         }
-        let page = page
-            .identity(
-                instance_icon_mark(instance, header_icon, true, SPACE_S12, cx),
-                metadata,
+        .track_focus(&detail.back_focus)
+        .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
+        let back = page.place_back(back, compact_header);
+        let mark = instance_icon_mark(instance, header_icon, true, SPACE_S12, cx);
+        let description = format!(
+            "Minecraft {} - {}",
+            instance.version,
+            instance.loader.label()
+        );
+        let metadata = TEXT_DETAIL.apply(muted(description, cx));
+        let status = self.instance_status(instance, cx);
+        let (page, metadata) = if compact_header {
+            (
+                page,
+                row()
+                    .flex_wrap()
+                    .gap(SPACE_S2)
+                    .child(metadata)
+                    .child(status),
             )
+        } else {
+            let actions = row()
+                .flex_shrink_0()
+                .gap(SPACE_S4)
+                .child(status)
+                .children(back);
+            (page.actions(actions), metadata)
+        };
+        let page = page
+            .header_padding(SPACE_S4, SPACE_S4)
+            .identity(mark, metadata)
             .toolbar(tab)
             .separated()
             .track_scroll(&detail.scroll)
             .instance_footer(footer);
 
+        let short = safe_height < DESKTOP_MIN_CLIENT.height + MODS_ROW_MIN_HEIGHT * 2.;
+        // Keep the compact summary intact when the full rows would push content below the fold.
+        let spacious = !compact_header && safe_height >= px(720.);
         match detail.tab {
-            DetailTab::Overview => {
-                let page = if compact_header {
-                    page.actions(
-                        self.instance_configuration_actions(instance, cx)
-                            .flex_shrink_0(),
-                    )
-                } else {
-                    page
-                };
-                page.body(self.instance_overview(instance, compact_header, cx))
-            }
-            DetailTab::Mods => {
-                let short = safe_height < DESKTOP_MIN_CLIENT.height + MODS_ROW_MIN_HEIGHT * 2.;
-                self.mods_page(page, instance, short, cx)
-            }
-            DetailTab::Content => self.content_page(page, instance, cx),
-            DetailTab::Logs => page.body(self.instance_logs(id, compact_header, cx)),
+            DetailTab::Overview => page.body_bottom(SPACE_S4).body(self.instance_overview(
+                instance,
+                compact_header,
+                spacious,
+                cx,
+            )),
+            DetailTab::Mods => self.mods_page(page, instance, short, cx),
+            DetailTab::Content => self.content_page(page, instance, short, cx),
+            DetailTab::Tools => self.tools_page(page, instance, compact_header, spacious, cx),
+            DetailTab::Logs => self.instance_logs(page, id, compact_header, cx),
             DetailTab::Settings => page.body(div().w_full().children(settings.map(|form| {
                 let no_name = form.name.read(cx).value().trim().is_empty();
-                column()
-                    .child(self.instance_icon_entry(
-                        instance,
-                        &form.icon,
-                        IconTarget::Instance(id),
-                        cx,
-                    ))
-                    .child(form.fields(
-                        no_name.then_some(tr!("请输入实例名称。")),
-                        &self.game_settings,
-                        self.appearance.workspace_surface(cx),
-                        cx,
-                    ))
+                let surface = self.appearance.workspace_surface(cx);
+                let icon =
+                    self.instance_icon_entry(instance, &form.icon, IconTarget::Instance(id), cx);
+                let name = form.name_field(no_name.then_some(tr!("请输入实例名称。")), surface, cx);
+                let identity = if compact_header {
+                    column().child(icon).child(name)
+                } else {
+                    row()
+                        .gap(SPACE_S4)
+                        .child(div().flex_1().min_w_0().child(name))
+                        .child(div().w(DESKTOP_INSPECTOR_WIDTH + SPACE_S12).child(icon))
+                };
+                column().child(identity).child(form.game.instance_panel(
+                    &self.game_settings,
+                    surface,
+                    cx,
+                ))
             }))),
         }
     }
@@ -1031,112 +1056,6 @@ impl AppShell {
                     cx.listener(move |view, _, window, cx| view.open_loader_change(id, window, cx)),
                 ),
         )
-    }
-
-    fn instance_overview(
-        &self,
-        instance: &Instance,
-        compact_header: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let enabled = instance.mods.iter().filter(|item| item.enabled).count();
-        row()
-            .items_start()
-            .gap(if compact_header { SPACE_S3 } else { SPACE_S6 })
-            .child(
-                column()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(if compact_header { SPACE_S3 } else { SPACE_S6 })
-                    .child(
-                        self.workspace_panel(cx)
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .child(TEXT_H3.apply(div().child(tr!("运行配置"))))
-                                    .children((!compact_header).then(|| {
-                                        self.instance_configuration_actions(instance, cx)
-                                    })),
-                            )
-                            .child(runtime_summary(instance, Some(&self.game_settings), cx)),
-                    )
-                    .child(self.health_panel(instance.id, cx))
-                    .child(self.safe_launch_panel(instance.id, cx))
-                    .child(self.recovery_panel(instance.id, cx))
-                    .child(self.storage_panel(instance.id, cx))
-                    .child(self.lan_panel(instance, cx)),
-            )
-            .child(
-                column()
-                    .w(DESKTOP_INSPECTOR_WIDTH + SPACE_S12)
-                    .when(compact_header, |sidebar| {
-                        sidebar
-                            .w(relative(0.42))
-                            .max_w(DESKTOP_INSPECTOR_WIDTH + SPACE_S12)
-                    })
-                    .flex_shrink_0()
-                    .gap(SPACE_S4)
-                    .child(
-                        self.workspace_panel(cx)
-                            .items_start()
-                            .child(TEXT_H3.apply(div().child(tr!("模组"))))
-                            .child(TEXT_DETAIL.apply(muted(
-                                {
-                                    let count = instance.available_mod_updates();
-                                    let updates = if count == 0 {
-                                        String::new()
-                                    } else {
-                                        tr_format!(" - {count} 个可更新", count = count)
-                                    };
-                                    tr_format!(
-                                        "已启用 {enabled} 个，共 {} 个{updates}",
-                                        instance.mods.len(),
-                                        enabled = enabled,
-                                        updates = updates
-                                    )
-                                },
-                                cx,
-                            )))
-                            .child(
-                                Button::new("overview-mods", tr!("管理模组"))
-                                    .tile()
-                                    .variant(ButtonVariant::Outline)
-                                    .on_click(cx.listener(|view, _, window, cx| {
-                                        view.set_detail_tab(DetailTab::Mods, window, cx)
-                                    })),
-                            ),
-                    )
-                    .child(
-                        self.workspace_panel(cx)
-                            .items_start()
-                            .child(TEXT_H3.apply(div().child(tr!("内容"))))
-                            .child(div().w_full().children(ResourceKind::CONTENT.chunks(2).map(
-                                |kinds| {
-                                    row().gap(SPACE_S4).children(kinds.iter().map(|&kind| {
-                                        div().flex_1().child(field_row(
-                                            kind.label(),
-                                            instance.content_count(kind).to_string(),
-                                            cx,
-                                        ))
-                                    }))
-                                },
-                            )))
-                            .child(
-                                Button::new("overview-content", tr!("内容管理"))
-                                    .tile()
-                                    .variant(ButtonVariant::Outline)
-                                    .on_click(cx.listener(|view, _, window, cx| {
-                                        view.set_detail_tab(DetailTab::Content, window, cx)
-                                    })),
-                            ),
-                    )
-                    .child(self.organization_panel(instance.id, cx))
-                    .map(|column| {
-                        #[cfg(any(target_os = "linux", windows))]
-                        let column = column.child(self.shortcut_panel(instance.id, cx));
-                        column
-                    }),
-            )
     }
 
     fn save_instance_settings(&mut self, id: ItemId, cx: &mut Context<Self>) {

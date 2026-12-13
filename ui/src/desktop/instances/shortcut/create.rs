@@ -15,15 +15,12 @@ pub(in crate::desktop::instances) struct Draft {
 
 impl AppShell {
     fn begin_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let accounts = std::iter::once(Choice::localized(None, "跟随启动器账户"))
-            .chain(
-                self.library
-                    .accounts
-                    .iter()
-                    .filter(|a| a.kind != AccountKind::External)
-                    .map(|a| Choice::new(Some(a.uuid), format!("{} - {}", a.name, a.kind.label()))),
-            )
-            .collect();
+        let accounts =
+            std::iter::once(Choice::localized(None, "跟随启动器账户"))
+                .chain(self.library.accounts.iter().map(|a| {
+                    Choice::new(Some(a.uuid), format!("{} - {}", a.name, a.description()))
+                }))
+                .collect();
         self.detail.shortcut = Some(Draft {
             account: new_select(accounts, None, window, cx),
             server: input("例如 play.example.org:25565", window, cx, |_, _| {}),

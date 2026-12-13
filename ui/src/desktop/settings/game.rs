@@ -56,6 +56,15 @@ struct Platform {
     vulkan_scanning: bool,
 }
 
+pub(in crate::desktop) fn graphics_api_label(api: GraphicsApi) -> &'static str {
+    match api {
+        GraphicsApi::Auto => tr!("自动"),
+        GraphicsApi::OpenGl => tr!("OpenGL 优先"),
+        GraphicsApi::Vulkan => tr!("原生 Vulkan 优先"),
+        GraphicsApi::LegacyZink => tr!("原设置 - Mesa Zink"),
+    }
+}
+
 pub(in crate::desktop) struct GameSettings {
     pub saved: GlobalSettings,
     pub(super) directories: super::directories::State,
@@ -816,12 +825,7 @@ impl AdvancedForm {
         {
             tr!("跟随全局")
         } else {
-            match game.api {
-                GraphicsApi::Auto => tr!("自动"),
-                GraphicsApi::OpenGl => tr!("OpenGL 优先"),
-                GraphicsApi::Vulkan => tr!("原生 Vulkan 优先"),
-                GraphicsApi::LegacyZink => tr!("原设置 - Mesa Zink"),
-            }
+            graphics_api_label(game.api)
         };
 
         div()

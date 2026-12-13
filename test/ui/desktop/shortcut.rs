@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::model::Account;
+use crate::desktop::model::{Account, AccountKind};
 
 fn sample() -> Library {
     let mut lib = Library::default();
@@ -47,6 +47,27 @@ fn launch_rejects_ambiguous_or_stale_requests_without_falling_back() {
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn external_shortcuts_resolve_by_site_specific_account_id() -> Result<()> {
+    let mut lib = sample();
+    for (index, account) in lib.accounts.iter_mut().enumerate() {
+        account.kind = AccountKind::External;
+        account.name = "Alex".into();
+        account.server = Some(format!("https://skin{index}.example.org/"));
+    }
+    assert_ne!(lib.accounts[0].description(), lib.accounts[1].description());
+    assert!(
+        parse(&["--launch-id", "instance-1", "--account", "Alex"])?
+            .resolve(&lib)
+            .is_err()
+    );
+    let id = lib.accounts[1].uuid;
+    let (_, selected) =
+        parse(&["--launch-id", "instance-1", "--account", &id.to_string()])?.resolve(&lib)?;
+    assert_eq!(selected.account, Some(id));
+    Ok(())
 }
 
 #[test]

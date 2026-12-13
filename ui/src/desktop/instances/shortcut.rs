@@ -1,9 +1,6 @@
 //! Resolve shortcut arguments against the installed library, never against arbitrary paths.
 use super::*;
-use crate::desktop::{
-    launch::Overrides,
-    model::{AccountKind, Library},
-};
+use crate::desktop::{launch::Overrides, model::Library};
 use crate::minecraft::multiplayer::ServerAddress;
 use anyhow::{Result, ensure};
 use uuid::Uuid;
@@ -82,8 +79,7 @@ impl Request {
         let account = if let Some(name) = self.account {
             let uuid = Uuid::parse_str(&name).ok();
             let mut matching = library.accounts.iter().filter(|a| {
-                a.kind != AccountKind::External
-                    && uuid.map_or_else(|| a.name.eq_ignore_ascii_case(&name), |id| a.uuid == id)
+                uuid.map_or_else(|| a.name.eq_ignore_ascii_case(&name), |id| a.uuid == id)
             });
             let first = matching
                 .next()

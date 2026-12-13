@@ -27,7 +27,7 @@ use crate::desktop::{
     model::{InstalledMod, Instance, ItemId, ModCheckResult, ModCheckState, ModUpdates},
     page_scaffold::{PageActivity, PageScaffold},
     store,
-    widgets::{column, empty, input, muted, reset_scroll, row},
+    widgets::{column, input, muted, reset_scroll, row},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -656,16 +656,6 @@ impl AppShell {
                             })),
                     )
                     .child(
-                        Button::labeled_icon("add-mod", tr!("添加模组"), IconName::Plus)
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .track_focus(&state.browse_focus)
-                            .state(ButtonState::disabled_if(busy))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.browse_resources(ResourceKind::Mod, Some(id), window, cx)
-                            })),
-                    )
-                    .child(
                         Button::new("import-local-mod", tr!("导入本地模组"))
                             .tile()
                             .variant(ButtonVariant::Outline)
@@ -674,6 +664,16 @@ impl AppShell {
                             ))
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.pick_local_mods(id, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::labeled_icon("add-mod", tr!("添加模组"), IconName::Plus)
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .track_focus(&state.browse_focus)
+                            .state(ButtonState::disabled_if(busy))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.browse_resources(ResourceKind::Mod, Some(id), window, cx)
                             })),
                     ),
             )
@@ -726,7 +726,8 @@ impl AppShell {
 
         let empty_state = (visible.is_empty() && !(checking && state.filter == ModFilter::Updates))
             .then(|| {
-                empty(
+                self.detail_empty(
+                    IconName::Puzzle,
                     if instance.mods.is_empty() {
                         tr!("此实例尚未安装模组。")
                     } else if state.filter == ModFilter::Updates

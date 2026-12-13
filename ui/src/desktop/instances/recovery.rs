@@ -112,7 +112,9 @@ impl AppShell {
                         Page::Failed(format!("{e:#}"))
                     }
                 };
-                if view.detail.instance == Some(id) && view.detail.tab == DetailTab::Overview {
+                if view.detail.instance == Some(id)
+                    && matches!(view.detail.recovery, Some(Page::Working))
+                {
                     view.detail.recovery = Some(state);
                 }
                 cx.notify();

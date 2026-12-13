@@ -19,7 +19,28 @@ pub(super) struct Summary {
     failed: std::io::Result<Option<(uuid::Uuid, String)>>,
 }
 
+fn discard_report(state: &mut Option<State>) -> bool {
+    if matches!(state, Some(State::Ready(_) | State::Error(_))) {
+        *state = None;
+        return true;
+    }
+    false
+}
+
 impl AppShell {
+    // A launch can install Java, repair files and change the last game report.
+    // Only repeat an explicitly requested check when its panel is still open.
+    pub(in crate::desktop) fn refresh_launch_health(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        if self.detail.instance == Some(id)
+            && discard_report(&mut self.detail.health)
+            && self.route == Route::Detail(id)
+            && self.detail.tab == DetailTab::Tools
+            && self.detail.tool.unwrap_or_default() == tools::Tool::Health
+        {
+            self.check_health(id, false, cx);
+        }
+    }
+
     fn check_health(&mut self, id: ItemId, repair: bool, cx: &mut Context<Self>) {
         if self.instance_busy(id) {
             return;
@@ -59,7 +80,7 @@ impl AppShell {
             language: None,
             player: String::new(),
             uuid: uuid::Uuid::nil(),
-            microsoft: false,
+            login: Default::default(),
             server: None,
         };
         self.repairing.insert(content.clone());
@@ -91,7 +112,9 @@ impl AppShell {
             let result = work.await;
             let _ = view.update(cx, |view, cx| {
                 view.repairing.remove(&content);
-                if view.detail.instance == Some(id) && view.detail.tab == DetailTab::Overview {
+                if view.detail.instance == Some(id)
+                    && matches!(view.detail.health, Some(State::Running(_)))
+                {
                     view.detail.health = Some(match result {
                         Ok(summary) => State::Ready(Box::new(summary)),
                         Err(error) => State::Error(format!("{error:#}")),
@@ -108,7 +131,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn health_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
+    pub(super) fn health_panel(&self, id: ItemId, spacious: bool, cx: &Context<Self>) -> Div {
         let busy = self.instance_busy(id);
         let mut panel = self.workspace_panel(cx).child(
             row()
@@ -129,11 +152,57 @@ impl AppShell {
                     .on_click(cx.listener(move |view, _, _, cx| view.check_health(id, false, cx))),
                 ),
         );
-        #[cfg(target_os = "android")]
-        if let Some(instance) = self.library.instance(id) {
-            panel = panel.child(self.mobile_actions(instance, busy, cx));
-        }
         let Some(state) = &self.detail.health else {
+            if spacious {
+                let scope = [
+                    (
+                        IconName::Cpu,
+                        tr!("JVM 检查"),
+                        tr!("核对 Java 运行时与游戏版本是否匹配"),
+                    ),
+                    (
+                        IconName::Package,
+                        tr!("游戏与依赖"),
+                        tr!("检查游戏文件和依赖库是否完整"),
+                    ),
+                    (
+                        IconName::Layers2,
+                        tr!("游戏资源"),
+                        tr!("核对资源索引和本地资源文件"),
+                    ),
+                    (
+                        IconName::Monitor,
+                        tr!("图形配置"),
+                        tr!("预览启动时选用的图形 API 和驱动"),
+                    ),
+                    (
+                        IconName::Puzzle,
+                        tr!("模组依赖检查"),
+                        tr!("查找缺失或不兼容的模组依赖"),
+                    ),
+                    (
+                        IconName::ScrollText,
+                        tr!("最近一次异常退出"),
+                        tr!("查找可供排查的启动记录"),
+                    ),
+                ];
+                return panel.child(column().gap_0().children(scope.into_iter().map(
+                    |(glyph, label, hint)| {
+                        row()
+                            .border_t(STROKE_DIVIDER)
+                            .border_color(palette(cx).border)
+                            .py(SPACE_S3)
+                            .child(div().text_color(palette(cx).accent).child(icon(glyph)))
+                            .child(
+                                column()
+                                    .gap(SPACE_S1)
+                                    .flex_1()
+                                    .child(TEXT_LABEL.apply(div().child(label)))
+                                    .child(TEXT_DETAIL.apply(muted(hint, cx))),
+                            )
+                    },
+                )));
+            }
             return panel.child(TEXT_CAPTION.apply(muted(
                 tr!("检查 Java、游戏文件、模组和图形配置，查看最近的异常退出。"),
                 cx,
@@ -278,3 +347,7 @@ impl AppShell {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../test/ui/desktop/instance_health.rs"]
+mod tests;

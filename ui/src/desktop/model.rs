@@ -100,15 +100,27 @@ impl Instance {
             .chain(self.pack.as_ref().map(|_| ResourceKind::Pack.label()))
     }
 
-    pub(super) fn content_count(&self, kind: ResourceKind) -> usize {
-        if kind == ResourceKind::World {
+    /// Count the category and borrow up to two names without a second pass.
+    pub(super) fn content_summary(&self, kind: ResourceKind) -> (usize, [&str; 2]) {
+        let mut names = [""; 2];
+        let count = if kind == ResourceKind::World {
+            for (slot, world) in names.iter_mut().zip(&self.worlds) {
+                *slot = &world.record.name;
+            }
             self.worlds.len()
         } else {
-            self.assets
-                .iter()
-                .filter(|item| ResourceKind::from(item.record.kind) == kind)
-                .count()
-        }
+            let mut count = 0;
+            for asset in &self.assets {
+                if ResourceKind::from(asset.record.kind) == kind {
+                    if let Some(slot) = names.get_mut(count) {
+                        *slot = &asset.record.name;
+                    }
+                    count += 1;
+                }
+            }
+            count
+        };
+        (count, names)
     }
 
     pub(super) fn available_mod_updates(&self) -> usize {

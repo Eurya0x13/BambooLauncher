@@ -18,6 +18,13 @@ use super::super::{
 };
 use super::DetailTab;
 
+pub(super) fn import_picker_error() -> &'static str {
+    #[cfg(target_os = "android")]
+    return tr!("无法读取所选内容，请检查存储空间和访问权限后重新选择。");
+    #[cfg(not(target_os = "android"))]
+    tr!("无法打开文件选择器")
+}
+
 fn source_from_picker(path: PathBuf) -> Result<WorldSource> {
     #[cfg(target_os = "android")]
     return WorldSource::from_document_picker(path);
@@ -72,7 +79,8 @@ impl AppShell {
                         .await
                 }
                 Ok(Ok(None)) => Ok(None),
-                _ => Err(anyhow!(tr!("无法打开文件选择器"))),
+                Ok(Err(_)) => Err(anyhow!(import_picker_error())),
+                Err(_) => Err(anyhow!(tr!("无法打开文件选择器"))),
             };
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.route != Route::Instances || view.overlay.is_some() {
@@ -368,7 +376,8 @@ impl AppShell {
                     .map(source_from_picker)
                     .collect::<Result<Vec<_>>>(),
                 Ok(Ok(None)) => Ok(Vec::new()),
-                _ => Err(anyhow!(tr!("无法打开文件选择器"))),
+                Ok(Err(_)) => Err(anyhow!(import_picker_error())),
+                Err(_) => Err(anyhow!(tr!("无法打开文件选择器"))),
             };
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.route != Route::Detail(id)

@@ -100,6 +100,22 @@ impl AppShell {
             .flatten()
     }
 
+    // The overview links describe the whole category, independent of a
+    // previous search. Normal tab navigation still preserves its filters.
+    pub(super) fn open_content_category(
+        &mut self,
+        kind: ResourceKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.detail
+            .content
+            .query
+            .update(cx, |query, cx| query.set_value("", window, cx));
+        self.set_content_kind(kind, None, window, cx);
+        self.set_detail_tab(super::DetailTab::Content, window, cx);
+    }
+
     pub(in crate::desktop) fn set_content_kind(
         &mut self,
         kind: ResourceKind,
@@ -127,6 +143,7 @@ impl AppShell {
         &self,
         page: PageScaffold,
         instance: &Instance,
+        short: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let field_surface = self.appearance.workspace_surface(cx);
@@ -295,13 +312,14 @@ impl AppShell {
             }));
 
         let toolbar = column()
+            .when(short, |bar| bar.gap(SPACE_S1))
             .child(
                 row()
                     .items_end()
                     .child(div().flex_1().min_w_0().child(search_field_on(
                         "installed-content-query",
                         tr!("搜索内容"),
-                        true,
+                        !short,
                         &state.query,
                         field_surface,
                         cx,
@@ -374,7 +392,8 @@ impl AppShell {
                 cx,
             ))
             .children(rows.is_empty().then(|| {
-                empty(
+                self.detail_empty(
+                    IconName::PackageOpen,
                     if search.is_empty() {
                         tr!("此分类暂无已安装内容。")
                     } else {

@@ -30,6 +30,8 @@ impl AppShell {
             let result = save.await;
             let _ = view.update(cx, |view, cx| {
                 view.repairing.remove(&content);
+                // Health inspection needs the same game directory lock as backup.
+                view.refresh_launch_health(id, cx);
                 match result {
                     Ok(0) => (),
                     Ok(n) => {
