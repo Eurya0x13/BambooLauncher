@@ -7,6 +7,51 @@ fn sha(bytes: &[u8]) -> Option<String> {
 }
 
 #[test]
+fn omitted_optional_settings_do_not_create_changes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let empty = json!({});
+    let nulls = json!({"kind":null, "build":null, "required_java":null, "launch_version":null, "pack":null});
+    capture(dir, Operation::Loader, [], None, Some((&empty, &nulls)))?.complete();
+    assert!(list(dir, dir)?.is_empty());
+    assert_ne!(setting_value("version", Some(&Value::Null)), None);
+    assert_ne!(setting_value("loader", Some(&Value::Null)), None);
+    Ok(())
+}
+
+#[test]
+fn loader_rollback_accepts_null_build_but_not_a_later_change() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    fs::create_dir(dir.join("game"))?;
+    let before = json!({"name":"Test","icon":"auto","version":"1.20.1",
+        "loader":"Fabric","build":"0.20.1","launch_version":"fabric-loader-0.20.1-1.20.1"});
+    let mut vanilla = before.clone();
+    vanilla["loader"] = json!("Vanilla");
+    vanilla["build"] = Value::Null;
+    vanilla["launch_version"] = json!("1.20.1");
+    capture(dir, Operation::Loader, [], None, Some((&before, &vanilla)))?.complete();
+    let id = list(dir, dir)?.pop().unwrap().id;
+    let config = dir.join(CONFIG_FILE);
+    let mut modified = vanilla.clone();
+    modified["build"] = json!("different");
+    write(&config, &modified)?;
+    assert!(apply(dir, dir, &id, false).is_err());
+    assert_eq!(
+        serde_json::from_reader::<_, Value>(File::open(&config)?)?,
+        modified
+    );
+    write(&config, &vanilla)?;
+    apply(dir, dir, &id, false)?;
+    assert_eq!(
+        serde_json::from_reader::<_, Value>(File::open(&config)?)?,
+        before
+    );
+    assert!(list(dir, dir)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn pack_rollback_preserves_saves_later_additions_and_custom_settings() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let dir = temp.path();

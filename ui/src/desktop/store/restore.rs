@@ -87,6 +87,17 @@ impl Drop for Capture {
     }
 }
 
+// Option<Value> reads both JSON null and an absent value as None. Match
+// Record's optional fields the same way, including points already on disk.
+fn setting_value<'a>(key: &str, value: Option<&'a Value>) -> Option<&'a Value> {
+    match key {
+        "kind" | "build" | "required_java" | "launch_version" | "pack" => {
+            value.filter(|v| !v.is_null())
+        }
+        _ => value,
+    }
+}
+
 pub(super) fn capture(
     directory: &Path,
     operation: Operation,
@@ -135,11 +146,13 @@ pub(super) fn capture(
     let mut settings = Vec::new();
     if let Some((old, new)) = config {
         for key in KEYS {
-            if old.get(key) != new.get(key) {
+            let original = setting_value(key, old.get(key));
+            let expected = setting_value(key, new.get(key));
+            if original != expected {
                 settings.push(Setting {
                     key: key.into(),
-                    original: old.get(key).cloned(),
-                    expected: new.get(key).cloned(),
+                    original: original.cloned(),
+                    expected: expected.cloned(),
                 });
             }
         }
@@ -259,7 +272,7 @@ fn reverse_config(dir: &Path, point: &Point) -> Result<Option<Value>> {
     let map = config.as_object_mut().context(tr!("恢复点校验失败"))?;
     for setting in &point.settings {
         ensure!(
-            map.get(&setting.key) == setting.expected.as_ref(),
+            setting_value(&setting.key, map.get(&setting.key)) == setting.expected.as_ref(),
             tr!("实例配置已变化，请先回滚后续更新")
         );
         if let Some(old) = &setting.original {
