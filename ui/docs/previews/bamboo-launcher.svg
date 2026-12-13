@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 248" width="1200" height="248" role="img" aria-labelledby="title desc">
+  <title id="title">BambooLauncher</title>
+  <desc id="desc">方块竹林标志与层层青山，阳光穿过像素竹林。</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#65b79e"/>
+      <stop offset=".66" stop-color="#fae9ad"/>
+    </linearGradient>
+    <linearGradient id="shade">
+      <stop stop-color="#0c302a"/>
+      <stop offset=".53" stop-color="#104c3d"/>
+      <stop offset=".65" stop-color="#104c3d" stop-opacity=".72"/>
+      <stop offset=".82" stop-color="#15604b" stop-opacity="0"/>
+    </linearGradient>
+    <g id="leaves" fill="currentColor">
+      <path d="M0 0v-6h12v-6h12v-6h24v6h-6v6H30V0H18v6H6V0z"/>
+      <path d="M0 0v6h12v6h12v6h12v-6h-6V6h-6V0z"/>
+    </g>
+    <g id="bamboo" fill="currentColor">
+      <path d="M0 0h12v300H0zM-3 36h18v6H-3zM-3 96h18v6H-3zM-3 156h18v6H-3zM-3 216h18v6H-3z"/>
+      <path fill="#b9e59e" opacity=".28" d="M0 0h3v36H0zM0 42h3v54H0zM0 102h3v54H0zM0 162h3v54H0zM0 222h3v54H0z"/>
+      <use xlink:href="#leaves" x="9" y="36"/>
+      <use xlink:href="#leaves" transform="translate(3 96) scale(-1 1)"/>
+      <use xlink:href="#leaves" x="9" y="156"/>
+      <use xlink:href="#leaves" transform="translate(3 216) scale(-1 1)"/>
+    </g>
+  </defs>
+  <rect width="1200" height="248" fill="url(#sky)"/>
+  <g shape-rendering="crispEdges">
+    <path fill="#fff5d2" opacity=".5" d="M732 54h42V42h60v6h18v6h30v6H732zM924 114h54v-6h36V96h54v12h30v12H924zM1002 36h24v-6h60v12h-84z"/>
+    <path fill="#fff8cf" d="M930 48h30v6h12v12h6v30h-6v12h-12v6h-30v-6h-12V96h-6V66h6V54h12z"/>
+    <path fill="#96cba1" d="M0 138h760v-24h32V96h42V84h24v12h18v12h24v12h30v18h36v-12h24v-12h42V96h42V72h126v176H0z"/>
+    <path fill="#539e81" d="M0 96h690V78h60v12h30v18h36v18h24v12h24v18h36v12h42v-12h30v-12h30v-12h54v-18h30V96h114v152H0z"/>
+    <path fill="#267861" d="M0 144h702v-18h42v12h36v18h36v12h18v12h54v12h60v-12h42v-12h42v-12h54v-18h114v110H0z"/>
+    <g color="#277964">
+      <use xlink:href="#bamboo" transform="translate(1020 60) scale(.5)"/>
+      <use xlink:href="#bamboo" transform="translate(1050 24) scale(.6)"/>
+      <use xlink:href="#bamboo" transform="translate(1092 48) scale(.5)"/>
+      <use xlink:href="#bamboo" transform="translate(840 108) scale(.5)"/>
+    </g>
+    <path fill="#164f43" d="M0 120h648v12h48v24h42v18h36v12h66v18h60v12h48v-12h42v-12h24v-12h48v-18h42v-12h96v98H0z"/>
+    <g color="#164f43">
+      <use xlink:href="#bamboo" transform="translate(1080 -18) scale(.75)"/>
+      <use xlink:href="#bamboo" transform="translate(1128 12) scale(.6)"/>
+      <use xlink:href="#bamboo" transform="translate(804 66) scale(.75)"/>
+    </g>
+    <path fill="#0c302a" d="M0 192h660v12h72v12h36v12h72v12h156v-18h48v-12h54v-18h102v56H0z"/>
+    <path fill="#77bc7d" d="M996 222h48v6h-48zM1044 210h54v6h-54zM1098 192h102v6h-102z"/>
+    <g color="#0c302a">
+      <use xlink:href="#bamboo" x="1110" y="-36"/>
+      <use xlink:href="#bamboo" transform="translate(1170 -60) scale(1.25)"/>
+      <use xlink:href="#bamboo" x="1062" y="120"/>
+      <use xlink:href="#leaves" transform="translate(1194 78) scale(-1.5 1.5)"/>
+    </g>
+  </g>
+  <rect width="1200" height="248" fill="url(#shade)"/>
+  <!-- Inline ui/assets/desktop/bamboo-dark.svg for standalone README rendering. -->
+  <g transform="translate(42 60.3) scale(1.3)">
+    <path fill="#AB6950" d="m6 47 42-21 42 21v24L48 92 6 71Z"/>
+    <path fill="#D48F5D" d="m6 47 42 21v24L6 71Z"/>
+    <path fill="#A8D459" d="m6 47 42 21v6l-12-6v5l-10-5v-5L6 53Z"/>
+    <path fill="#75A64C" d="M90 47 48 68v6l14-7v4l10-5v-4l18-9Z"/>
+    <path fill="#D7EF89" d="m6 47 42-21 42 21-42 21Z"/>
+    <path fill="#B0D460" d="m16 52 29-14 17 8-28 15Zm35 3 15-7 8 4-15 7Z"/>
+    <path fill="#1D755C" d="M36 12h14v37l-7 3.5-7-3.5Z"/>
+    <path fill="#4DC78C" d="m36 12 7 3.5v37L36 49Z"/>
+    <path fill="#D7F9A2" d="m36 12 7-3.5 7 3.5-7 3.5Z"/>
+    <path fill="#235C4C" d="m34 30 9 4.5 9-4.5v4l-9 4.5-9-4.5Z"/>
+    <path fill="#288665" d="M59 30h10v15l-5 2.5-5-2.5Z"/>
+    <path fill="#66D58D" d="m59 30 5 2.5v15L59 45Z"/>
+    <path fill="#DFFA96" d="m59 30 5-2.5 5 2.5-5 2.5Z"/>
+    <path fill="#32AE76" d="M54 24v-9h6v-5h8V6h14v8h-6v6h-9v4Z"/>
+    <path fill="#9ADE70" d="M68 6h14v4H68Zm-8 4h8v5h-8Zm-6 5h6v5h-6Z"/>
+    <path fill="#32A66F" d="M32 29H21v-4h-8v-6H9v-8h12v4h7v6h4Z"/>
+    <path fill="#99DE70" d="M9 11h12v4H9Zm12 4h7v5h-7Z"/>
+  </g>
+  <text x="172" y="147" textLength="580" lengthAdjust="spacingAndGlyphs" font-family="Arial, Helvetica, sans-serif" font-size="65" font-weight="700" letter-spacing="-2.5" fill="#f5fff7">BambooLauncher</text>
+</svg>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">BambooLauncher · 竹团</title>
+  <g fill="#103D38">
+    <rect x="6" y="19" width="27" height="29" rx="10" transform="rotate(-17 19 33)"/>
+    <rect x="63" y="19" width="27" height="29" rx="10" transform="rotate(17 77 33)"/>
+    <path d="M48 21c25 0 37 15 41 39 3 20-12 28-41 28S4 80 7 60C11 36 23 21 48 21Z"/>
+  </g>
+  <path fill="#FCFBEB" d="M48 28c22 0 31 13 34 33 2 15-10 20-34 20s-36-5-34-20c3-20 12-33 34-33Z"/>
+  <path fill="#103D38" d="M39 47c4 5 0 15-7 18s-13 0-12-7q1-7 7-12c4-3 9-3 12 1Zm18 0c-4 5 0 15 7 18s13 0 12-7q-1-7-7-12c-4-3-9-3-12 1Z"/>
+  <g fill="#FCFBEB">
+    <circle cx="33" cy="53" r="3.5"/>
+    <circle cx="63" cy="53" r="3.5"/>
+  </g>
+  <path fill="#103D38" d="M42 62c0-3 12-3 12 0s-4 6-6 6-6-3-6-6Z"/>
+  <path stroke="#103D38" stroke-width="3" stroke-linecap="round" fill="none" d="M41 70q7 6 14 0"/>
+  <path fill="#138860" d="M46 27Q47 5 70 4 68 23 46 27Z"/>
+  <path fill="#71C953" d="M45 27Q28 27 25 11 42 10 45 27Z"/>
+</svg>

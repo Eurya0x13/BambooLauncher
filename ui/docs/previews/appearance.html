@@ -45,7 +45,7 @@
     h2, h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
     small, .caption { color: var(--text-muted); font-size: var(--caption); line-height: 18px; }
     .icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-    .brand-mark { width: 24px; height: 24px; fill: currentColor; color: var(--accent); flex: none; }
+    .brand-mark { width: 24px; height: 24px; flex: none; }
 
     .app {
       height: calc(100dvh / var(--ui-scale));
@@ -405,8 +405,25 @@
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="bamboo" viewBox="0 0 100 100">
-      <path d="M47 12H58L53 29H42ZM41 34H52L47 53H36ZM34 58H45L36 91H25ZM47 43Q30 20 9 23Q20 45 47 43ZM45 51Q63 30 91 28Q80 56 45 51ZM39 69Q56 52 74 62Q59 76 39 69Z"/>
+    <!-- The sandboxed layout preview also uses this symbol and cannot load external images. -->
+    <symbol id="bamboo" viewBox="0 1 96 96">
+      <path fill="#704035" style="fill: light-dark(#704035, #AB6950)" d="m6 47 42-21 42 21v24L48 92 6 71Z"/>
+      <path fill="#B77648" style="fill: light-dark(#B77648, #D48F5D)" d="m6 47 42 21v24L6 71Z"/>
+      <path fill="#8EBF48" style="fill: light-dark(#8EBF48, #A8D459)" d="m6 47 42 21v6l-12-6v5l-10-5v-5L6 53Z"/>
+      <path fill="#568B41" style="fill: light-dark(#568B41, #75A64C)" d="M90 47 48 68v6l14-7v4l10-5v-4l18-9Z"/>
+      <path fill="#C4E678" style="fill: light-dark(#C4E678, #D7EF89)" d="m6 47 42-21 42 21-42 21Z"/>
+      <path fill="#A0C952" style="fill: light-dark(#A0C952, #B0D460)" d="m16 52 29-14 17 8-28 15Zm35 3 15-7 8 4-15 7Z"/>
+      <path fill="#166351" style="fill: light-dark(#166351, #1D755C)" d="M36 12h14v37l-7 3.5-7-3.5Z"/>
+      <path fill="#37AF78" style="fill: light-dark(#37AF78, #4DC78C)" d="m36 12 7 3.5v37L36 49Z"/>
+      <path fill="#BBEE87" style="fill: light-dark(#BBEE87, #D7F9A2)" d="m36 12 7-3.5 7 3.5-7 3.5Z"/>
+      <path fill="#185544" style="fill: light-dark(#185544, #235C4C)" d="m34 30 9 4.5 9-4.5v4l-9 4.5-9-4.5Z"/>
+      <path fill="#24775B" style="fill: light-dark(#24775B, #288665)" d="M59 30h10v15l-5 2.5-5-2.5Z"/>
+      <path fill="#4AC284" style="fill: light-dark(#4AC284, #66D58D)" d="m59 30 5 2.5v15L59 45Z"/>
+      <path fill="#CFFA8A" style="fill: light-dark(#CFFA8A, #DFFA96)" d="m59 30 5-2.5 5 2.5-5 2.5Z"/>
+      <path fill="#188663" style="fill: light-dark(#188663, #32AE76)" d="M54 24v-9h6v-5h8V6h14v8h-6v6h-9v4Z"/>
+      <path fill="#7FD45B" style="fill: light-dark(#7FD45B, #9ADE70)" d="M68 6h14v4H68Zm-8 4h8v5h-8Zm-6 5h6v5h-6Z"/>
+      <path fill="#167553" style="fill: light-dark(#167553, #32A66F)" d="M32 29H21v-4h-8v-6H9v-8h12v4h7v6h4Z"/>
+      <path fill="#79C94F" style="fill: light-dark(#79C94F, #99DE70)" d="M9 11h12v4H9Zm12 4h7v5h-7Z"/>
     </symbol>
     <symbol id="home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></symbol>
     <symbol id="box" viewBox="0 0 24 24"><path d="M12 3 3.5 7.8v8.4L12 21l8.5-4.8V7.8L12 3Zm0 9 8.5-4.2M12 12 3.5 7.8M12 12v9m-4.3-16L16 9.9"/></symbol>

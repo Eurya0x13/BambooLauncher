@@ -103,11 +103,14 @@
       flex: none;
       inline-size: clamp(36px, min(8vw, 16svh), 80px);
       aspect-ratio: 1;
-      color: var(--accent);
-      opacity: .88;
+      background: center / contain no-repeat url("../../assets/desktop/bamboo-light.svg");
       pointer-events: none;
-      transform-origin: 32% 88%;
+      transform-origin: 50% 88%;
       animation: bamboo-sway 4.2s ease-in-out infinite;
+    }
+
+    :root[data-theme="dark"] .bamboo-mark {
+      background-image: url("../../assets/desktop/bamboo-dark.svg");
     }
 
     @keyframes bamboo-sway {
@@ -207,28 +210,7 @@
           <p class="attribution">Minecraft 版权归 Mojang Studios 和 Microsoft 所有。</p>
           <p class="affiliation">非官方 Minecraft 启动器。未经 Mojang 或 Microsoft 认可，与两者无关联。</p>
         </div>
-        <!-- Ink brush interpretation of the launcher's bamboo mark. -->
-        <svg class="bamboo-mark" viewBox="0 0 108 108" aria-hidden="true" focusable="false" fill="currentColor">
-          <g opacity=".35">
-            <path d="M37 54C25 52 15 45 8 31c12 1 23 8 29 23Z"/>
-            <path d="M49 40c3-12 13-22 31-27-9 13-18 22-31 27Z"/>
-            <path d="M46 64c13-9 28-8 43-5-14 6-29 9-43 5Z"/>
-          </g>
-          <g opacity=".72">
-            <path d="M41 48C30 45 20 36 15 19c12 6 24 18 26 29Z"/>
-            <path d="M44 58c11-12 31-23 54-23-18 10-36 21-54 23Z"/>
-            <path d="M39 71c12-7 23-7 39 0-15 4-27 5-39 0Z"/>
-          </g>
-          <path d="M47 38c2-10 6-21 11-28 1 4-3 16-5 28-2 1-4 1-6 0Z
-                   M45 42c2 1 4 1 7 0-3 10-5 18-7 26-2 1-4 1-7 0 2-9 5-18 7-26Z
-                   M37 73c2 1 5 0 7-1-3 10-5 19-8 28-2 2-7 3-11 3 4-9 9-22 12-30Z"/>
-          <path opacity=".7" d="M42 52c-6-5-12-8-19-10 8 4 12 8 18 13Z
-                                 M44 59c10-4 18-7 29-8-11 3-19 7-30 11Z
-                                 M40 71c8-2 16-1 23 0-9 0-15 0-24 3Z"/>
-          <path fill="var(--canvas)" opacity=".48" d="M38 78c-2 7-4 12-7 18l4-6 4-12Z
-                                                     M49 46c-1 5-3 10-4 14l3-6 2-9Z
-                                                     M60 51c7-5 15-8 24-12-8 3-16 5-24 12Z"/>
-        </svg>
+        <span class="bamboo-mark" aria-hidden="true"></span>
       </footer>
     </div>
   </main>

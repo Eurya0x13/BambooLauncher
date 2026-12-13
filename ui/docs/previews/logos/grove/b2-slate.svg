@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">BambooLauncher · 方块竹林 · 青岩</title>
+  <path fill="#30415A" d="m6 47 42-21 42 21v24L48 92 6 71Z"/>
+  <path fill="#546C85" d="m6 47 42 21v24L6 71Z"/>
+  <path fill="#96ADBA" d="m6 47 42 21v10l-12-6v6l-10-5v-6L6 57Z"/>
+  <path fill="#7088A1" d="M90 47 48 68v10l16-8v-6l10-5v6l16-8Z"/>
+  <path fill="#F3E6C9" d="m6 47 42-21 42 21-42 21Z"/>
+  <path fill="#CEBF9F" d="m16 52 29-14 17 8-28 15Zm35 3 15-7 8 4-15 7Z"/>
+  <path fill="#105B51" d="M36 12h14v37l-7 3.5-7-3.5Z"/>
+  <path fill="#289E78" d="m36 12 7 3.5v37L36 49Z"/>
+  <path fill="#A9DB81" d="m36 12 7-3.5 7 3.5-7 3.5Z"/>
+  <path fill="#144C45" d="m34 30 9 4.5 9-4.5v4l-9 4.5-9-4.5Z"/>
+  <path fill="#1E705D" d="M59 30h10v15l-5 2.5-5-2.5Z"/>
+  <path fill="#43B689" d="m59 30 5 2.5v15L59 45Z"/>
+  <path fill="#C5E58B" d="m59 30 5-2.5 5 2.5-5 2.5Z"/>
+  <path fill="#148160" d="M54 24v-9h6v-5h8V6h14v8h-6v6h-9v4Z"/>
+  <path fill="#71CD86" d="M68 6h14v4H68Zm-8 4h8v5h-8Zm-6 5h6v5h-6Z"/>
+  <path fill="#197355" d="M32 29H21v-4h-8v-6H9v-8h12v4h7v6h4Z"/>
+  <path fill="#5BC187" d="M9 11h12v4H9Zm12 4h7v5h-7Z"/>
+</svg>

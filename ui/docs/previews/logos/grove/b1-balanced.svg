@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="-2 -1 100 100" role="img" aria-labelledby="title">
+  <title id="title">BambooLauncher · 方块竹林 · 暖土 · 厚土层</title>
+  <path fill="#704035" d="m6 42 42-21 42 21v32L48 95 6 74Z"/>
+  <path fill="#B77648" d="m6 42 42 21v32L6 74Z"/>
+  <path fill="#8EBF48" d="m6 42 42 21v7l-12-6v5l-10-5v-5L6 49Z"/>
+  <path fill="#568B41" d="M90 42 48 63v7l14-7v4l10-5v-4l18-9Z"/>
+  <path fill="#C4E678" d="m6 42 42-21 42 21-42 21Z"/>
+  <path fill="#A0C952" d="m16 47 29-14 17 8-28 15Zm35 3 15-7 8 4-15 7Z"/>
+  <path fill="#166351" d="M36 12h14v32l-7 3.5-7-3.5Z"/>
+  <path fill="#37AF78" d="m36 12 7 3.5v32L36 44Z"/>
+  <path fill="#BBEE87" d="m36 12 7-3.5 7 3.5-7 3.5Z"/>
+  <path fill="#185544" d="m34 30 9 4.5 9-4.5v4l-9 4.5-9-4.5Z"/>
+  <path fill="#24775B" d="M59 28h10v12l-5 2.5-5-2.5Z"/>
+  <path fill="#4AC284" d="m59 28 5 2.5v12L59 40Z"/>
+  <path fill="#CFFA8A" d="m59 28 5-2.5 5 2.5-5 2.5Z"/>
+  <path fill="#188663" d="M54 22v-9h6v-5h8V4h14v8h-6v6h-9v4Z"/>
+  <path fill="#7FD45B" d="M68 4h14v4H68Zm-8 4h8v5h-8Zm-6 5h6v5h-6Z"/>
+  <path fill="#167553" d="M32 29H21v-4h-8v-6H9v-8h12v4h7v6h4Z"/>
+  <path fill="#79C94F" d="M9 11h12v4H9Zm12 4h7v5h-7Z"/>
+</svg>

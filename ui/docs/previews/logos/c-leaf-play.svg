@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">BambooLauncher · 飞叶</title>
+  <path fill="#125B48" fill-rule="evenodd" d="M13 7Q27 30 27 48T13 89Q62 87 91 48 62 9 13 7Z M40 34v28l23-14Z"/>
+  <path fill="#2CB677" d="M13 7Q62 9 91 48H63L40 34Z"/>
+  <path fill="#188859" d="M13 89Q62 87 91 48H63L40 62Z"/>
+  <path fill="#77C653" d="M4 27Q26 33 21 57 3 50 4 27Z"/>
+</svg>
