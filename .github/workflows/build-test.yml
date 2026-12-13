@@ -47,10 +47,11 @@ jobs:
       - name: Check Android runtime contracts and release inputs
         run: |
           python3 -m unittest discover -s test/android/python -p test_android_carrier.py
-          : "${BAMBOO_JDK_RELEASE:?Set the BambooJDK release tag}"
-          : "${BAMBOO_GLIBC_WORKER_RELEASE:?Set the glibc-worker release tag}"
-          [[ $BAMBOO_JDK_SUMS_SHA256 =~ ^[0-9a-f]{64}$ ]]
-          [[ $BAMBOO_GLIBC_WORKER_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          source scripts/android/runtime-release.sh
+          runtime_release BambooJDK "$BAMBOO_JDK_RELEASE" "$BAMBOO_JDK_SUMS_SHA256"
+          echo "JDK_CACHE_KEY=$release_hash" >> "$GITHUB_ENV"
+          runtime_release glibc-worker "$BAMBOO_GLIBC_WORKER_RELEASE" "$BAMBOO_GLIBC_WORKER_SHA256"
+          echo "SDK_CACHE_KEY=$release_hash" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -79,13 +80,21 @@ jobs:
           fi
       - name: Prepare Android validation directory
         run: |
-          validation_dir=$(mktemp -d "$RUNNER_TEMP/android-validation.XXXXXX")
+          validation_dir="$RUNNER_TEMP/android-validation"
+          mkdir "$validation_dir"
           mkdir "$validation_dir/apk"
           git clone https://github.com/longbridge/gpui-mobile.git "$validation_dir/gpui-mobile"
           git -C "$validation_dir/gpui-mobile" checkout 7548ebc4b24f00494af9976af8852c7163ded9ce
           keytool -genkeypair -keystore "$validation_dir/apk/validation.jks" -storepass android -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BambooLauncher CI"
           echo "VALIDATION_DIR=$validation_dir" >> "$GITHUB_ENV"
           echo "VALIDATION_APK=$validation_dir/apk/BambooLauncher-android-arm64-validation.apk" >> "$GITHUB_ENV"
+      - name: Cache verified Android runtime downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.VALIDATION_DIR }}/game-assets/runtimes/.releases
+            ${{ env.VALIDATION_DIR }}/game-assets/.releases
+          key: android-runtime-${{ env.JDK_CACHE_KEY }}-${{ env.SDK_CACHE_KEY }}
       - name: Build validation APK
         run: |
           bash scripts/core/prepare-agent-deps.sh "$VALIDATION_DIR/game-assets"

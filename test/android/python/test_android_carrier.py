@@ -1,8 +1,10 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -49,6 +51,91 @@ class AndroidCarrierTest(unittest.TestCase):
             for path in sorted(folder.glob("jre*-android-arm64.*"))
         ))
         return archive
+
+    def release_env(self):
+        curl = self.root / "curl"
+        curl.write_text("""#!/bin/bash
+set -eu
+while [[ $1 != https:* ]]; do shift; done
+echo "$1" >> "$FIXTURE/calls"
+test "$2" = -o
+cp "$FIXTURE/dist/${1##*/}" "$3"
+""")
+        curl.chmod(0o755)
+        return {
+            "PATH": f"{self.root}:{os.environ['PATH']}",
+            "FIXTURE": str(self.root),
+            "BAMBOO_JDK_RELEASE": "fixture",
+            "BAMBOO_JDK_SUMS_SHA256": RUNTIMES["digest"](self.root / "dist/SHA256SUMS"),
+        }
+
+    def run_release(self, env, success=True):
+        result = subprocess.run(
+            ["bash", SCRIPTS / "prepare-runtimes.sh", self.cache],
+            env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+
+    def test_release_reuses_offline_cache_and_repairs_one_archive(self):
+        env = self.release_env()
+        calls = self.root / "calls"
+        self.run_release(env)
+        self.assertEqual(len(calls.read_text().splitlines()), 9)
+        dist = self.root / "dist"
+        dist.rename(self.root / "offline")
+        self.run_release(env)
+        self.assertEqual(len(calls.read_text().splitlines()), 9)
+        name = "jre8-android-arm64.tar.xz"
+        cached = self.cache / ".releases" / env["BAMBOO_JDK_SUMS_SHA256"] / name
+        cached.write_bytes(b"broken")
+        self.run_release(env, success=False)
+        self.assertEqual((self.cache / name).read_bytes(), (self.root / "offline" / name).read_bytes())
+        (self.root / "offline").rename(dist)
+        calls.unlink()
+        self.run_release(env)
+        self.assertEqual(calls.read_text().splitlines(), [
+            f"https://github.com/Eurya0x13/BambooJDK/releases/download/fixture/{name}"
+        ])
+
+    def test_partial_override_and_wrong_release_digest_fail_closed(self):
+        env = self.release_env()
+        for key in ("BAMBOO_JDK_RELEASE", "BAMBOO_JDK_SUMS_SHA256"):
+            self.run_release({**env, key: ""}, success=False)
+        self.assertFalse((self.root / "calls").exists())
+        self.run_release({**env, "BAMBOO_JDK_SUMS_SHA256": "0" * 64}, success=False)
+        self.assertFalse(list(self.cache.rglob("SHA256SUMS*")))
+        self.assertFalse((self.cache / "runtimes.sha256").exists())
+
+    def test_sdk_digest_cache_and_local_override(self):
+        env = self.release_env()
+        archive = self.root / "dist/glibc-worker-android-arm64-v8a.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.addfile(tarfile.TarInfo("borrowed/probe"))
+        env.update(BAMBOO_GLIBC_WORKER_RELEASE="fixture",
+                   BAMBOO_GLIBC_WORKER_SHA256=RUNTIMES["digest"](archive))
+        # Stop after extraction at the mandatory inner SDK checksum check.
+        def stage(folder, options):
+            result = subprocess.run(
+                ["bash", SCRIPTS / "glibc-worker/prepare.sh", "", self.cache,
+                 folder, self.root, "0"], env=options, capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SHA256SUMS", result.stderr)
+
+        stage(self.root / "first", env)
+        archive.unlink()
+        stage(self.root / "second", env)
+        self.assertTrue((self.root / "second/borrowed/probe").exists())
+        stage(self.root / "third", {**env, "BAMBOO_ANDROID_JNI_SDK": str(self.root)})
+        self.assertFalse((self.root / "third/borrowed").exists())
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            f"https://github.com/Eurya0x13/glibc-worker/releases/download/fixture/{archive.name}"
+        ])
+
+    def test_local_jdk_precedes_release_without_network(self):
+        env = self.release_env()
+        self.run_release({**env, "BAMBOO_JDK_MULTI": str(self.root / "dist")})
+        self.assertFalse((self.root / "calls").exists())
 
     def test_both_jre_layouts_produce_one_arm64_catalog(self):
         RUNTIMES["prepare"](self.root / "dist", self.cache)

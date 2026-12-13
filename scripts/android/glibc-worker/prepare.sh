@@ -3,7 +3,7 @@ set -euo pipefail
 
 scripts=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd -- "$scripts/../../.." && pwd)
-source_dir=${1:-${BAMBOO_GLIBC_WORKER_SOURCE:-"$root/../glibc-worker"}}
+source_dir=${1:-${BAMBOO_GLIBC_WORKER_SOURCE:-}}
 cache=$(cd -- "${2:?pass the game assets cache}" && pwd)
 mkdir -p "${3:?pass the APK staging directory}"
 stage=$(cd -- "$3" && pwd)
@@ -18,33 +18,17 @@ java="$root/android/java/dev/bamboo/game"
 exec {cache_lock}>"$cache/glibc-worker.lock"
 flock "$cache_lock"
 
-sdk=${BAMBOO_ANDROID_JNI_SDK:-"$source_dir/android-jni/build/arm64-v8a/borrowed"}
-if [[ -n ${BAMBOO_GLIBC_WORKER_RELEASE:-} ]]; then
-    name=glibc-worker-android-arm64-v8a.tar.gz
-    url="https://github.com/Eurya0x13/glibc-worker/releases/download/$BAMBOO_GLIBC_WORKER_RELEASE/$name"
-    hash=${BAMBOO_GLIBC_WORKER_SHA256:?missing ARM64 SDK archive digest}
-    [[ $hash =~ ^[a-f0-9]{64}$ ]] || exit 2
-    archive="$cache/$hash-$name"
-    if ! printf '%s  %s\n' "$hash" "$archive" | sha256sum --check --status 2>/dev/null; then
-        curl -fsSL --retry 2 "$url" -o "$archive.part"
-        printf '%s  %s\n' "$hash" "$archive.part" | sha256sum --check --status
-        mv -- "$archive.part" "$archive"
-    fi
+if [[ -n ${BAMBOO_ANDROID_JNI_SDK:-} ]]; then
+    sdk=$BAMBOO_ANDROID_JNI_SDK
+elif [[ -n $source_dir ]]; then
+    sdk="$source_dir/android-jni/build/arm64-v8a/borrowed"
+else
+    source "$scripts/../runtime-release.sh"
+    runtime_release glibc-worker "${BAMBOO_GLIBC_WORKER_RELEASE:-}" "${BAMBOO_GLIBC_WORKER_SHA256:-}"
+    archive="$cache/.releases/$release_hash/glibc-worker-android-arm64-v8a.tar.gz"
+    runtime_asset "$archive" "$release_hash"
     tar -C "$stage" -xzf "$archive" borrowed
     sdk="$stage/borrowed"
-elif [[ -z ${BAMBOO_ANDROID_JNI_SDK:-} && ! -d "$sdk" ]]; then
-    source_dir=$(cd -- "$source_dir" && pwd)
-    # Clean checkouts build all GNU images with the same carrier provider.
-    export ANDROID_NDK_HOME="$ndk" GW_ABI=arm64-v8a
-    bash "$source_dir/core/scripts/build-glibc.sh"
-    domain=$(python3 "$source_dir/core/scripts/build-domain-runtime.py" --abi "$GW_ABI")
-    provider=$(mktemp -d "$cache/.glibc-worker-provider.XXXXXX")
-    trap 'rm -rf -- "$provider"' EXIT
-    python3 "$source_dir/core/scripts/build-borrowed-runtime.py" \
-        --abi "$GW_ABI" --carrier-compat --sdk-runtime "$domain" "$provider"
-    sdk="$stage/android-jni"
-    GW_DOMAIN_RUNTIME="$domain" GW_BORROWED_PROVIDER="$provider" GW_PACKAGE_LIBSTDCXX=1 \
-        GW_RUNTIME_OUT="$sdk" bash "$source_dir/scripts/build-runtime.sh" --module android-jni
 fi
 sdk=$(cd -- "$sdk" && pwd)
 (cd "$sdk" && sha256sum --check --status SHA256SUMS)
@@ -58,7 +42,7 @@ install -m 644 "$root"/android/third_party/glibc-worker/*.txt "$sdk/licenses/"* 
 # Both projects ship the same GPLv3 license text. A standalone SDK may
 # contain only the licenses of its bundled third-party libraries.
 license="$root/LICENSE"
-if [[ -f "$source_dir/LICENSE" ]]; then license="$source_dir/LICENSE"; fi
+if [[ -n $source_dir && -f "$source_dir/LICENSE" ]]; then license="$source_dir/LICENSE"; fi
 install -m 644 "$license" "$stage/glibc-licenses/glibc-worker-LICENSE"
 
 javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar" -d "$classes" "$java/GlibcWorker.java"

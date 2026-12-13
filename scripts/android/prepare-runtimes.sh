@@ -10,20 +10,17 @@ fi
 mkdir -p -- "$directory"
 exec {lock}>"$directory/.prepare.lock"
 flock "$lock"
-source_dir=${BAMBOO_JDK_MULTI:-"$scripts/../../../BambooJDK/dist"}
-if [[ -n ${BAMBOO_JDK_RELEASE:-} ]]; then
-    # Release archives and Guest metadata share a single pinned manifest.
-    hash=${BAMBOO_JDK_SUMS_SHA256:?missing BambooJDK manifest digest}
-    [[ $hash =~ ^[a-f0-9]{64}$ ]] || exit 2
-    base="https://github.com/Eurya0x13/BambooJDK/releases/download/$BAMBOO_JDK_RELEASE"
-    source_dir=$(mktemp -d "$directory/.release.XXXXXX")
-    trap 'rm -rf -- "$source_dir"' EXIT
-    curl -fsSL --retry 2 "$base/SHA256SUMS" -o "$source_dir/SHA256SUMS"
-    printf '%s  %s\n' "$hash" "$source_dir/SHA256SUMS" | sha256sum --check --status
+source_dir=${BAMBOO_JDK_MULTI:-}
+if [[ -z $source_dir ]]; then
+    source "$scripts/runtime-release.sh"
+    runtime_release BambooJDK "${BAMBOO_JDK_RELEASE:-}" "${BAMBOO_JDK_SUMS_SHA256:-}"
+    source_dir="$directory/.releases/$release_hash"
+    runtime_asset "$source_dir/SHA256SUMS" "$release_hash"
     for major in 8 17 21 25; do
         for suffix in tar.xz guest.json; do
             name="jre$major-android-arm64.$suffix"
-            curl -fsSL --retry 2 "$base/$name" -o "$source_dir/$name"
+            hash=$(awk -v file="$name" '$2 == file {print $1}' "$source_dir/SHA256SUMS")
+            runtime_asset "$source_dir/$name" "$hash"
         done
     done
 fi
