@@ -93,22 +93,34 @@ pub fn invitation_from_image(path: &Path) -> Result<String> {
     limits.max_image_width = Some(6000);
     limits.max_image_height = Some(6000);
     decoder.limits(limits);
-    let image = decoder.decode()?.into_luma8();
+    let mut image = decoder.decode()?.into_luma8();
     ensure!(
         u64::from(image.width()) * u64::from(image.height()) <= 16_000_000,
         tr!("配对图片过大")
     );
     let mut scanner = quircs::Quirc::default();
+    if let Some(code) = scan(&mut scanner, &image) {
+        return Ok(code);
+    }
+    // On launcher screenshots the surrounding UI can dominate Quirc's global
+    // threshold. Retry the high-contrast code using the same bounded buffers.
+    for value in image.iter_mut() {
+        *value = if *value < 128 { 0 } else { 255 };
+    }
+    scan(&mut scanner, &image).context(tr!("图片中没有可用的 Bamboo 配对码"))
+}
+
+fn scan(scanner: &mut quircs::Quirc, image: &image::GrayImage) -> Option<String> {
     for symbol in scanner
-        .identify(image.width() as usize, image.height() as usize, &image)
+        .identify(image.width() as usize, image.height() as usize, image)
         .flatten()
     {
         if let Ok(data) = symbol.decode()
             && let Ok(text) = std::str::from_utf8(&data.payload)
             && let Ok(invite) = Invite::parse(text)
         {
-            return Ok(invite.text());
+            return Some(invite.text());
         }
     }
-    bail!(tr!("图片中没有可用的 Bamboo 配对码"))
+    None
 }

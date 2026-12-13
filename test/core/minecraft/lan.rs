@@ -45,6 +45,31 @@ fn world(root: &Path, region: &[u8]) -> Result<()> {
 }
 
 #[test]
+fn pairing_code_in_a_light_launcher_screenshot() -> Result<()> {
+    let invite = pairing::Invite {
+        addr: "192.168.1.12:34567".parse()?,
+        key: [42; 32],
+    }
+    .text();
+    let mut qr = image::load_from_memory(&qr_png(&invite)?)?.into_luma8();
+    // Simulate a dimmed QR panel against a brighter page and a gray sidebar.
+    let mut screen = image::GrayImage::from_fn(1280, 720, |x, _| {
+        image::Luma([if x < 390 { 160 } else { 248 }])
+    });
+    for pixel in qr.pixels_mut() {
+        if pixel[0] == 255 {
+            pixel[0] = 192;
+        }
+    }
+    image::imageops::replace(&mut screen, &qr, 431, 245);
+    let dst = setup()?;
+    let file = dst.path().join("screenshot.png");
+    screen.save(&file)?;
+    assert_eq!(invitation_from_image(&file)?, invite);
+    Ok(())
+}
+
+#[test]
 fn invitation_round_trips_and_rejects_bad_keys_and_different_builds() -> Result<()> {
     let (src, dst) = (setup()?, setup()?);
     fs::write(src.path().join("game/mods/a.jar"), "jar")?;
@@ -245,6 +270,27 @@ fn interrupted_socket_reuses_received_prefix_after_pairing_again() -> Result<()>
     let out = review.receive(&Progress::default())?;
     assert_eq!(out.received + prefix, content.len() as u64);
     assert_eq!(fs::read(dst.path().join(key))?, content);
+    Ok(())
+}
+
+#[test]
+fn interrupted_transfer_offers_repairing_without_publishing() -> Result<()> {
+    let (src, dst) = (setup()?, setup()?);
+    let key = "game/mods/sample.jar";
+    fs::write(src.path().join(key), b"original")?;
+    let host = start(src.path(), Scope::Content)?;
+    let review = check(dst.path(), &host)?;
+    // The sender closes the connection when a file disappears after review.
+    fs::remove_file(src.path().join(key))?;
+    let error = review
+        .receive(&Progress::default())
+        .err()
+        .expect("interrupted");
+    assert_eq!(
+        error.to_string(),
+        tr!("局域网传输已中断。请重新配对，未完成的文件可断点续传。")
+    );
+    assert!(!dst.path().join(key).exists());
     Ok(())
 }
 

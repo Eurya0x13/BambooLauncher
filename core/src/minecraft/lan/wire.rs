@@ -202,6 +202,18 @@ fn send_packet(sock: &mut TcpStream, buf: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// Restrict retry advice to an established transfer. File reads, handshake
+// failures and invalid frames must keep their own diagnostics.
+fn transfer_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<io::Error>() {
+        anyhow::anyhow!(tr!(
+            "局域网传输已中断。请重新配对，未完成的文件可断点续传。"
+        ))
+    } else {
+        error
+    }
+}
+
 impl Connection {
     // Authentication and encryption use the Noise NNpsk0 handshake. Never send
     // the invitation itself over the connection or include it in errors.
@@ -261,10 +273,10 @@ impl Connection {
     }
     pub fn send(&mut self, data: &[u8]) -> Result<()> {
         let len = self.state.write_message(data, &mut self.message)?;
-        send_packet(&mut self.sock, &self.message[..len])
+        send_packet(&mut self.sock, &self.message[..len]).map_err(transfer_error)
     }
     pub fn read(&mut self) -> Result<&[u8]> {
-        let n = packet(&mut self.sock, &mut self.message)?;
+        let n = packet(&mut self.sock, &mut self.message).map_err(transfer_error)?;
         let len = self
             .state
             .read_message(&self.message[..n], &mut self.plain)?;
