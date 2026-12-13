@@ -27,9 +27,18 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 cargo build-platform android PATH_TO_VALIDATION
 ```
 
-普通 APK 会从 `sdk_revision` 锁定的 glibc-worker 源码构建 GNU JNI。Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链、glibc 开发头文件、bison、gawk 和 texinfo。ARM64 的 GNU C++ 运行库还需要 GMP、MPFR 和 MPC 开发包。通过 `BAMBOO_GLIBC_WORKER_SOURCE` 可复用对应提交的源码。第二个参数可指定同一检出，为 APK 另打独立的同线程验证宿主。 [同线程 JNI 验证](game-host-tests.md#glibc-worker-的-lz4-回归)
+Android 游戏仅支持 ARM64。生产包与 [LZ4 探针](game-host-tests.md#glibc-worker-的-lz4-回归) 共用以下输入。
 
-完整 APK 当前构建 ARM64。验证 x86_64 的 JVM 与 GNU JNI 时，可把 `x86_64` 传给 `scripts/android/prepare-runtimes.sh` 的第二个参数，以及 `scripts/android/glibc-worker/prepare.sh` 的第六个参数。为每种 ABI 使用各自的运行时缓存目录。Java 8 的 JVM 库分别位于 `lib/aarch64` 与 `lib/amd64`，Java 17 起统一位于 `lib`。
+| 输入 | 默认位置 | 覆盖方式 |
+| --- | --- | --- |
+| BambooJDK 8、17、21、25 | `../BambooJDK/.build/multi/<major>/out-carrier/` | `BAMBOO_JDK_MULTI` 指向四个版本的父目录或合并后的发布目录 |
+| android-jni SDK | `../glibc-worker/android-jni/build/multijre/strict/` | `BAMBOO_ANDROID_JNI_SDK` 指向 SDK 或发布包的 `borrowed/` 目录 |
+
+缺少本地 SDK 时从 `BAMBOO_GLIBC_WORKER_SOURCE` 指定的检出构建，默认使用 `../glibc-worker`。
+Linux 构建机需要 ARM64 GNU C/C++ 交叉工具链、glibc 开发头文件、bison、gawk、texinfo 和 GMP、MPFR、MPC 开发包。
+
+CI 使用仓库变量固定发布输入。`BAMBOO_JDK_RELEASE` 和 `BAMBOO_JDK_SUMS_SHA256` 分别指定 BambooJDK 标签及其 `SHA256SUMS` 文件的摘要。
+`BAMBOO_GLIBC_WORKER_RELEASE` 和 `BAMBOO_GLIBC_WORKER_SHA256` 分别指定 SDK 标签及 `glibc-worker-android-arm64-v8a.tar.gz` 的摘要。配置发布输入后优先使用发布包。
 
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
 界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。

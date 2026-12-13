@@ -22,18 +22,22 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(archive, major, profile):
+def runtime_files(major, profile):
     if profile["abi"] != "arm64-v8a" or profile["major"] != major:
-        raise ValueError(f"Wrong BambooJDK target for {archive.name}")
+        raise ValueError(f"Wrong BambooJDK target for Java {major}")
     for capability in REQUIRED:
         if profile.get(capability) != 1:
-            raise ValueError(f"{archive.name} requires {capability}=1")
+            raise ValueError(f"BambooJDK {major} requires {capability}=1")
     lib = Path("lib/aarch64" if major == 8 else "lib")
-    files = {
+    return {
         lib / "libjava.so": "libjava",
         lib / "server/libjvm.so": "libjvm",
         Path("lib/rt.jar" if major == 8 else "lib/modules"): "classes",
     }
+
+
+def verify(archive, major, profile):
+    files = runtime_files(major, profile)
     seen = set()
     with tarfile.open(archive, "r|xz") as source:
         for member in source:
@@ -76,4 +80,13 @@ def prepare(source, destination):
 
 
 if __name__ == "__main__":
-    prepare(*map(Path, sys.argv[1:]))
+    if sys.argv[1] == "--check-embedded":
+        home, manifest = map(Path, sys.argv[2:])
+        profile = json.loads(manifest.read_bytes())
+        for path, key in runtime_files(17, profile).items():
+            checksum = digest(home / path)
+            if checksum != profile[key]:
+                raise ValueError(f"JRE digest mismatch: {path}")
+            print(checksum, path)
+    else:
+        prepare(*map(Path, sys.argv[1:]))

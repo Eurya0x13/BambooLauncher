@@ -8,10 +8,9 @@ package=com.eurya0x13.bamboo.launcher.embeddedsession
 activity="$package/dev.bamboo.game.GameActivity"
 apk="$out/bamboo-embedded-session.apk"
 bundle="$out/embedded-session.jar"
-vm_hash=fdeb2cefb4b4dad07ab07f6bb72b79d8d81b2ed5de2e93f09fb99a0e5ad71fcf
-modules_hash=c4592c1cb08042d288d8021065525490a1ba1a86c11bfc68eed6ae9314da21d7
-(cd "$jre" && sha256sum -c <<< "$vm_hash  lib/server/libjvm.so
-$modules_hash  lib/modules")
+scripts=$(cd -- "$(dirname -- "$0")" && pwd)
+manifest=${4:-"$jre/../out-carrier/jre17-android-arm64.guest.json"}
+checksums=$(python3 "$scripts/prepare-runtimes.py" --check-embedded "$jre" "$manifest")
 
 if "${adb[@]}" shell pm path "$package" | grep -q '^package:'; then
     printf 'The dedicated QA package is already installed.\n' >&2
@@ -35,8 +34,9 @@ trap cleanup EXIT
 tar -C "$jre" -czf "$work/jre.tar.gz" lib conf release
 "${adb[@]}" shell -T run-as "$package" tar -xzf - -C files/java17 <"$work/jre.tar.gz"
 "${adb[@]}" shell -T run-as "$package" sh -c "'cat > files/embedded-session.jar'" <"$bundle"
-[[ $("${adb[@]}" shell run-as "$package" sha256sum files/java17/lib/server/libjvm.so | cut -d ' ' -f1) == "$vm_hash" ]]
-[[ $("${adb[@]}" shell run-as "$package" sha256sum files/java17/lib/modules | cut -d ' ' -f1) == "$modules_hash" ]]
+while read -r expected file; do
+    [[ $("${adb[@]}" shell run-as "$package" sha256sum "files/java17/$file" | cut -d ' ' -f1) == "$expected" ]]
+done <<< "$checksums"
 [[ $("${adb[@]}" shell run-as "$package" sha256sum files/embedded-session.jar | cut -d ' ' -f1) == "$(sha256sum "$bundle" | cut -d ' ' -f1)" ]]
 rm -- "$work/jre.tar.gz"
 

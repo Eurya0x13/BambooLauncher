@@ -13,12 +13,13 @@ flock "$lock"
 source_dir=${BAMBOO_JDK_MULTI:-"$scripts/../../../BambooJDK/.build/multi"}
 if [[ -n ${BAMBOO_JDK_RELEASE:-} ]]; then
     # Release archives and Guest metadata share a single pinned manifest.
+    hash=${BAMBOO_JDK_SUMS_SHA256:?missing BambooJDK manifest digest}
+    [[ $hash =~ ^[a-f0-9]{64}$ ]] || exit 2
     base="https://github.com/Eurya0x13/BambooJDK/releases/download/$BAMBOO_JDK_RELEASE"
     source_dir=$(mktemp -d "$directory/.release.XXXXXX")
     trap 'rm -rf -- "$source_dir"' EXIT
     curl -fsSL --retry 2 "$base/SHA256SUMS" -o "$source_dir/SHA256SUMS"
-    printf '%s  %s\n' "${BAMBOO_JDK_SUMS_SHA256:?missing BambooJDK manifest digest}" \
-        "$source_dir/SHA256SUMS" | sha256sum --check --status
+    printf '%s  %s\n' "$hash" "$source_dir/SHA256SUMS" | sha256sum --check --status
     for major in 8 17 21 25; do
         for suffix in tar.xz guest.json; do
             name="jre$major-android-arm64.$suffix"

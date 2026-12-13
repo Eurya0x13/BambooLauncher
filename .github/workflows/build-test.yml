@@ -37,8 +37,20 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      BAMBOO_JDK_RELEASE: ${{ vars.BAMBOO_JDK_RELEASE }}
+      BAMBOO_JDK_SUMS_SHA256: ${{ vars.BAMBOO_JDK_SUMS_SHA256 }}
+      BAMBOO_GLIBC_WORKER_RELEASE: ${{ vars.BAMBOO_GLIBC_WORKER_RELEASE }}
+      BAMBOO_GLIBC_WORKER_SHA256: ${{ vars.BAMBOO_GLIBC_WORKER_SHA256 }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check Android runtime contracts and release inputs
+        run: |
+          python3 -m unittest discover -s test/android/python -p test_android_carrier.py
+          : "${BAMBOO_JDK_RELEASE:?Set the BambooJDK release tag}"
+          : "${BAMBOO_GLIBC_WORKER_RELEASE:?Set the glibc-worker release tag}"
+          [[ $BAMBOO_JDK_SUMS_SHA256 =~ ^[0-9a-f]{64}$ ]]
+          [[ $BAMBOO_GLIBC_WORKER_SHA256 =~ ^[0-9a-f]{64}$ ]]
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -86,7 +98,8 @@ jobs:
             lib/arm64-v8a/lib{EGL_bamboo_zink,gallium_dri,vulkan_turnip,vulkan_panfrost}.so \
             lib/arm64-v8a/libbamboo_vulkan_{turnip,panvk}.so
           unzip -tq "$VALIDATION_APK" assets/game/glibc-worker-native.jar \
-            lib/arm64-v8a/libbamboo_glibc.so lib/arm64-v8a/libguest_service.so \
+            assets/runtimes/jre{8,17,21,25}-android-arm64.tar.xz assets/runtimes/runtimes.sha256 \
+            lib/arm64-v8a/lib{bamboo_glibc,glibc_bridge,guest_loader}.so lib/arm64-v8a/libguest_service.so \
             lib/arm64-v8a/libguest_dispatch.so lib/arm64-v8a/libguest_stdcpp.so \
             lib/arm64-v8a/libbamboo_guest_{lz4,snappy,zstd_1_5_7_4,zstd}.so
       - uses: actions/upload-artifact@v7

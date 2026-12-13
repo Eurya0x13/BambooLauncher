@@ -26,8 +26,8 @@ bash scripts/android/test-embedded-session.sh target/embedded-session \
     "$BAMBOO_JDK17_ARM64" "$ANDROID_SERIAL"
 ```
 
-`BAMBOO_JDK17_ARM64` 指向已解包的 BambooJDK 17 ARM64 制品。脚本核对 JRE 的
-`libjvm.so` 和 `modules`，并确认手机上安装的测试 APK 与本地散列一致。它用独立
+`BAMBOO_JDK17_ARM64` 指向已解包的 BambooJDK 17 ARM64 制品。默认使用同级 `out-carrier/` 的 Guest 清单，也可用第四个参数指定清单路径。脚本核对主机和设备上的
+`libjava.so`、`libjvm.so` 和 `modules`，并确认手机上安装的测试 APK 与本地散列一致。它用独立
 包名打开真实的 `GameActivity` 两次。每轮从 JNI 获取并释放不同代的 Android 窗口，
 启动并 join 一条 Java 线程，核对文件读写，再由 ART 销毁 Activity。第二轮必须复用
 同一个 HotSpot 和 Android PID。日志和 JSON 留在 `target/embedded-session/run.*`，
@@ -62,16 +62,12 @@ adb shell am start -S -n 'dev.bamboo.audioqa/.ProbeActivity\$RouteBaseline'
 
 ## glibc-worker 的 LZ4 回归
 
-提供检出到 `sdk_revision` 的 glibc-worker 源码，构建同线程 JNI 宿主随验证包安装。
-两套宿主共用一个 SDK 提交和同一组 JRE 指纹。记录见 [JVM 制品锁](../game/glibc-worker/jvm-profile.toml)。
+验证包和正式包共用同一套 ARM64 SDK、Guest 库和启动入口。指定 glibc-worker 源码目录时，额外打包独立的 HotSpot 宿主和 LZ4 探针。
 
 ```sh
 cargo build-platform android PATH_TO_VALIDATION PATH_TO_GLIBC_WORKER
 ```
 
-该宿主以应用 UID 由 `linker64` 启动，在装载 JVM 前初始化信号路由，并在同一线程
-执行 JNI 验证。随包 ARM64 Java 8、17、21、25 各有一份 profile。宿主按实际启动的 Java
-版本选择，SDK 在安装 JNI 适配器前核对 `libjava.so` 和 `libjvm.so` 的 SHA-256。
 解包要验证的随包 JRE，并将 APK 中 `assets/tests/glibc/` 下的三个 JAR
 放进同一个应用私有测试目录。测试从原始 LZ4 JAR 读取 Java 类和 ARM64 库。
 以应用 UID 执行下列命令。`native`、`jre`、`files`
@@ -87,16 +83,6 @@ LD_LIBRARY_PATH="$jre_lib/server:$jre_lib:$native" \
     "$jre" "$native" "$files" "$files/glibc-worker-probe.jar"
 ```
 
-检查 `BAMBOO_GLIBC_BOOTSTRAP` 与 `glibc-worker.log` 中的 `BAMBOO_GLIBC_START`，核对所选 profile。
-`BAMBOO_GLIBC_LZ4_OK` 表示 Linux ARM64 LZ4 JNI 压缩和解压校验成功。
-
-要核对普通游戏所用的借用线程包，可在同一验证包内用 Java 处理器运行无参数探针。
-这条命令使用 `assets/game/glibc-worker-native.jar`，将它解到单独的应用私有目录
-`game_probe`。原始 JAR 解出的库通过 SHA-256 映射到随 APK 安装的 ELF。这个命令验证
-打包和装载，ART 与 HotSpot 的共存需要通过 GameActivity 验证。
-
-```sh
-LD_LIBRARY_PATH="$native" /system/bin/linker64 "$native/libbamboo_java_processor.so" \
-    "$jre" "$native" "$game_probe" "$game_probe/glibc-worker-native.jar:$files/glibc-worker-probe.jar:$files/lz4-java-1.8.0.jar" \
-    dev/bamboo/game/GlibcWorkerProbe
-```
+检查 `glibc-worker.log` 中的 `BAMBOO_GLIBC_START status=0` 和 `BAMBOO_GLIBC_LZ4_OK`。
+探针使用独立的类加载器，卸载 LZ4 后请求退出。宿主在 `DestroyJavaVM` 返回后检查
+`GW_HOST_STOPPED`，成功时退出码为 0。ART 与 HotSpot 共存仍需通过 GameActivity 验证。

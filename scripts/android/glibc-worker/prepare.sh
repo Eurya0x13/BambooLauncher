@@ -18,9 +18,22 @@ java="$root/android/java/dev/bamboo/game"
 exec {cache_lock}>"$cache/glibc-worker.lock"
 flock "$cache_lock"
 
-source_dir=$(cd -- "$source_dir" && pwd)
-sdk=${BAMBOO_ANDROID_JNI_SDK:-"$source_dir/android-jni/build/multijre/carrier"}
-if [[ -z ${BAMBOO_ANDROID_JNI_SDK:-} && ! -d "$sdk" ]]; then
+sdk=${BAMBOO_ANDROID_JNI_SDK:-"$source_dir/android-jni/build/multijre/strict"}
+if [[ -n ${BAMBOO_GLIBC_WORKER_RELEASE:-} ]]; then
+    name=glibc-worker-android-arm64-v8a.tar.gz
+    url="https://github.com/Eurya0x13/glibc-worker/releases/download/$BAMBOO_GLIBC_WORKER_RELEASE/$name"
+    hash=${BAMBOO_GLIBC_WORKER_SHA256:?missing ARM64 SDK archive digest}
+    [[ $hash =~ ^[a-f0-9]{64}$ ]] || exit 2
+    archive="$cache/$hash-$name"
+    if ! printf '%s  %s\n' "$hash" "$archive" | sha256sum --check --status 2>/dev/null; then
+        curl -fsSL --retry 2 "$url" -o "$archive.part"
+        printf '%s  %s\n' "$hash" "$archive.part" | sha256sum --check --status
+        mv -- "$archive.part" "$archive"
+    fi
+    tar -C "$stage" -xzf "$archive" borrowed
+    sdk="$stage/borrowed"
+elif [[ -z ${BAMBOO_ANDROID_JNI_SDK:-} && ! -d "$sdk" ]]; then
+    source_dir=$(cd -- "$source_dir" && pwd)
     # Clean checkouts build all GNU images with the same carrier provider.
     export ANDROID_NDK_HOME="$ndk" GW_ABI=arm64-v8a
     bash "$source_dir/core/scripts/build-glibc.sh"
@@ -42,7 +55,11 @@ mkdir -p "$native" "$resources" "$stage/glibc-licenses"
 python3 "$scripts/stage-sdk.py" "$sdk" "$native" "$resources"
 python3 "$scripts/prepare-images.py" "$cache" "$native" "$resources/guest-images.tsv"
 install -m 644 "$root"/android/third_party/glibc-worker/*.txt "$sdk/licenses/"* "$stage/glibc-licenses/"
-install -m 644 "$source_dir/LICENSE" "$stage/glibc-licenses/glibc-worker-LICENSE"
+# Both projects ship the same GPLv3 license text. A standalone SDK may
+# contain only the licenses of its bundled third-party libraries.
+license="$root/LICENSE"
+if [[ -f "$source_dir/LICENSE" ]]; then license="$source_dir/LICENSE"; fi
+install -m 644 "$license" "$stage/glibc-licenses/glibc-worker-LICENSE"
 
 javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar" -d "$classes" "$java/GlibcWorker.java"
 unzip -oq "$sdk/glibc-bridge-helpers.jar" 'dev/glibc/worker/*' -d "$classes"
