@@ -111,12 +111,7 @@ fn android_java(req: &Request, required: u8) -> Result<String> {
         _ => None,
     }
     .context(tr_format!("未找到可用的 Java {}", required))?;
-    let version = java::android_runtimes()?
-        .into_iter()
-        .find(|r| r.major == selected)
-        .and_then(|r| r.version)
-        .context(tr_format!("未找到可用的 Java {}", selected))?;
-    Ok(format!("Java {version}"))
+    java::android_runtime_health(selected)
 }
 
 pub fn inspect(req: &Request) -> Result<Report> {

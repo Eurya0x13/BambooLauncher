@@ -82,6 +82,21 @@ pub fn android_runtimes() -> Result<Vec<BundledRuntime>> {
         .collect()
 }
 
+pub(in crate::minecraft) fn android_runtime_health(major: u8) -> Result<String> {
+    let archive = Archive::new(
+        major,
+        &runtime_catalog()?,
+        &private_data_dir()?.join("runtimes"),
+    )?;
+    super::runtime_health(major, complete_runtime(&archive.home, major), || {
+        let path = CString::new(format!("runtimes/{}", archive.name))?;
+        Ok(crate::android::app()?
+            .asset_manager()
+            .open(&path)
+            .map(|asset| asset.length()))
+    })
+}
+
 pub fn clear_android_runtime(major: u8) -> Result<()> {
     let archive = Archive::new(
         major,

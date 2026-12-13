@@ -34,7 +34,9 @@ pub fn preview(names: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> 
             break;
         }
     }
-    lines.push(tr!("清单无法确认所有原生库及图形要求。安装后请在实例概览中检查。").into());
+    lines.push(
+        tr!("清单无法确认所有原生库及图形要求。安装后请在「工具 → 实例健康检查」中核对。").into(),
+    );
     lines
 }
 

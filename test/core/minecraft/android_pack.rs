@@ -3,7 +3,12 @@ use std::io::Write;
 
 #[test]
 fn preflight_marks_uncertainty_and_does_not_flag_ordinary_mods() {
-    assert_eq!(preview(["mods/example.jar"]).len(), 1);
+    assert_eq!(
+        preview(["mods/example.jar"]),
+        [tr!(
+            "清单无法确认所有原生库及图形要求。安装后请在「工具 → 实例健康检查」中核对。"
+        )]
+    );
     assert_eq!(
         preview([
             "natives-windows.jar",

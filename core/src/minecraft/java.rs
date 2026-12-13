@@ -22,8 +22,29 @@ pub use android::{
 };
 #[cfg(target_os = "android")]
 pub(super) use android::{
-    bundled_runtime, java8_library_dir, processor_java, processor_java_command,
+    android_runtime_health, bundled_runtime, java8_library_dir, processor_java,
+    processor_java_command,
 };
+
+#[cfg(any(target_os = "android", test))]
+fn runtime_health(
+    major: u8,
+    installed: Option<String>,
+    archive_size: impl FnOnce() -> Result<Option<usize>>,
+) -> Result<String> {
+    if let Some(version) = installed {
+        return Ok(format!("Java {version}"));
+    }
+    ensure!(
+        archive_size()?.is_some_and(|size| size > 0),
+        tr_format!("APK 缺少 Java {major} 运行时归档。", major = major)
+    );
+    Ok(tr_format!("内置 Java {major}，启动时解包", major = major))
+}
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/runtime_health.rs"]
+mod runtime_health_tests;
 
 #[cfg(not(target_os = "android"))]
 mod archive;
