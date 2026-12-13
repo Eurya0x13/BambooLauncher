@@ -34,13 +34,26 @@ Android 游戏仅支持 ARM64。生产包和 [LZ4 探针](game-host-tests.md#gli
 | BambooJDK 8、17、21、25 | `BAMBOO_JDK_RELEASE` | `BAMBOO_JDK_SUMS_SHA256` 校验发布清单 `SHA256SUMS` |
 | glibc-worker | `BAMBOO_GLIBC_WORKER_RELEASE` | `BAMBOO_GLIBC_WORKER_SHA256` 校验 `glibc-worker-android-arm64-v8a.tar.gz`，只解包 `borrowed/` |
 
-开发时可显式指定本地产物，优先于发布包。
+MobileGL 默认使用同一清单固定的 BambooMGL ARM64 预编译库。只有启用 `BAMBOO_ANDROID_FRAME_TIMELINE=1` 的帧诊断构建需要从[固定源码](../../scripts/android/mobilegl/revision.sh)编译带追踪接口的库。
+
+开发时可显式指定本地 JRE 和 JNI SDK，优先于发布包。
 
 - `BAMBOO_JDK_MULTI` 指向包含四份 JRE 归档、对应 `.guest.json` 和 `SHA256SUMS` 的目录。分版本构建时，路径里的 `{major}` 会替换为 Java 主版本。
 - `BAMBOO_ANDROID_JNI_SDK` 指向解包的 `borrowed/` 目录。指定 `BAMBOO_GLIBC_WORKER_SOURCE` 或向探针传入源码目录时，读取该目录下已有的 `android-jni/build/arm64-v8a/borrowed/`。缺少 SDK 会报错，构建脚本不会编译 glibc。
 
 Cargo 清单生成到验证目录的 `launcher/`，通过路径依赖编译仓库里的核心库和
 界面库。成功时输出签名检查通过的 APK 路径，制品位于验证目录的 `apk/`。
+
+### Android 自分发更新
+
+正式包使用独立签名。设置 `BAMBOO_ANDROID_KEYSTORE`、`BAMBOO_ANDROID_KEY_ALIAS`、
+`BAMBOO_ANDROID_STORE_PASSWORD`、`BAMBOO_ANDROID_KEY_PASSWORD`，在同一构建目录运行
+`bash scripts/android/build-validation.sh --release vX.Y.Z PATH_TO_VALIDATION`。
+标签须与 Core 和 UI 的稳定版本一致。将 `apk/BambooLauncher-vX.Y.Z-android-arm64.apk`
+按原名附到 GitHub Release，后续版本沿用同一签名证书。
+
+正式版在设置中下载并校验更新，点击安装后交给系统确认。拒绝授权或取消安装可重试。
+QA 包仅查看发行版，不能跨签名覆盖。卸载会删除应用专属数据，切换签名之前请先导出实例。
 
 ### 随包 Vulkan 驱动
 
