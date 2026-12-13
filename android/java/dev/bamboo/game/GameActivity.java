@@ -86,6 +86,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private PopupWindow debugButton;
     private PopupWindow controlOverlayWindow;
     private PopupWindow settingsWindow;
+    private android.app.AlertDialog logPreview;
     private GameSettingsPanel settingsPanel;
     private ControlEditorPanel layoutEditor;
     private FrameRateHud.Options hudOptions;
@@ -214,6 +215,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
+        if (logPreview != null) {
+            logPreview.dismiss();
+            return;
+        }
         if (settingsWindow != null) {
             settingsWindow.dismiss();
             return;
@@ -394,6 +399,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         refreshStartup();
     }
 
+    @Override public void onPointerCaptureChanged(boolean captured) {
+        super.onPointerCaptureChanged(captured);
+        if (!captured && external != null) external.captureLost();
+    }
+
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         syncWindowRefreshRate();
@@ -410,7 +420,6 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     }
 
     @Override protected void onPause() {
-        pendingTool = null;
         resumed = false;
         if (external != null) external.pause();
         if (thermal != null) thermal.stop();
@@ -705,14 +714,6 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             return;
         }
         boolean captured = (session & 1L) != 0;
-        if (pendingTool != null) {
-            GameSettingsPanel.Tool tool = pendingTool;
-            pendingTool = null;
-            if (tool.key != 0) nativeQuickKey(tool.key);
-            else if (captured && textInput != null) textInput.command(tool.draft);
-            else android.widget.Toast.makeText(StartupPanel.localizedContext(this, getIntent()),
-                    R.string.game_world_only, android.widget.Toast.LENGTH_SHORT).show();
-        }
         if (textInput != null) textInput.cursorChanged(captured);
         boolean hideForImeOrEditor = (textInput != null && textInput.isOpen()) || settingsWindow != null;
         if (hideForImeOrEditor) {
@@ -796,10 +797,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     }
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (settingsWindow != null && event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK
+                && !event.isSystem()) return true;
         return (external != null && external.button(event)) || super.dispatchKeyEvent(event);
     }
 
     @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (settingsWindow != null) return true;
         if (external != null && (external.joystick(event)
                 || (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
                 && event.getActionMasked() == android.view.MotionEvent.ACTION_SCROLL && external.mouse(event)))) return true;
@@ -828,6 +832,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (settingsWindow == null) return;
         Context strings = StartupPanel.localizedContext(this, getIntent());
         if (tool == GameSettingsPanel.Tool.LOG) {
+            PopupWindow owner = settingsWindow;
             String root = getIntent().getStringExtra(DIRECTORY);
             new Thread(() -> {
                 String text;
@@ -838,22 +843,30 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 }
                 final String content = text.isEmpty() ? strings.getString(R.string.game_log_empty) : text;
                 runOnUiThread(() -> {
-                    if (!resumed || isFinishing() || isDestroyed() || settingsWindow == null) return;
-                    new android.app.AlertDialog.Builder(this)
+                    if (!resumed || isFinishing() || isDestroyed() || settingsWindow != owner
+                            || logPreview != null || layoutEditor != null || !hasWindowFocus()) return;
+                    android.app.AlertDialog preview = new android.app.AlertDialog.Builder(this)
                             .setTitle(strings.getString(tool.title)).setMessage(content)
-                            .setPositiveButton(android.R.string.ok, null).show();
+                            .setPositiveButton(android.R.string.ok, null).create();
+                    preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+                    preview.setOnDismissListener(ignored -> {
+                        if (logPreview == preview) logPreview = null;
+                    });
+                    preview.show();
+                    logPreview = preview;
                 });
             }, "Game log preview").start();
             return;
         }
         settingsWindow.dismiss();
-        // The popup temporarily owns focus. Dispatch only after the game
-        // window receives its next active input session.
-        pendingTool = tool;
-        refreshStartup();
+        if (!resumed || !surfaceLive || !hasWindowFocus()) return;
+        long session = nativePadSession();
+        if (session == 0) return;
+        if (tool.key != 0) nativeQuickKey(tool.key);
+        else if ((session & 1L) != 0 && textInput != null) textInput.command(tool.draft);
+        else android.widget.Toast.makeText(strings, R.string.game_world_only,
+                android.widget.Toast.LENGTH_SHORT).show();
     }
-
-    private GameSettingsPanel.Tool pendingTool;
 
     private static String readLogTail(String root) throws IOException {
         if (root == null) return "";
@@ -880,8 +893,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 this::onBackPressed, this::openInGameLayoutEditor,
                 getIntent().getBooleanExtra(REDUCE_MOTION, false), controlsFile(), this::executeTool);
         root.addView(settingsPanel);
+        // A focusable popup makes NativeActivity report focus loss to GLFW.
+        // Minecraft would pause before a screenshot or chat draft could run.
         PopupWindow window = new PopupWindow(root, ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT, true) {
+                ViewGroup.LayoutParams.MATCH_PARENT, false) {
             // PopupDecorView handles Back itself. Keep the editor's discard guard in that path.
             @Override public void dismiss() {
                 if (layoutEditor != null && resumed && !isFinishing() && !isDestroyed()) {
@@ -895,6 +910,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         window.setClippingEnabled(false);
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setOnDismissListener(() -> {
+            if (logPreview != null) logPreview.dismiss();
             if (settingsPanel != null) settingsPanel.commitSensitivity();
             settingsWindow = null;
             settingsPanel = null;

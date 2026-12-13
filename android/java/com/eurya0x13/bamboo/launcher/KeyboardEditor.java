@@ -92,9 +92,11 @@ final class KeyboardEditor {
                 };
             }
         };
+        boolean password = hint != null && hint.startsWith("\u0001");
         field.setSingleLine(!multiline);
         field.setInputType(InputType.TYPE_CLASS_TEXT
-                | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
+                | (password ? InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        : multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
         field.setImeOptions(EditorInfo.IME_FLAG_NO_FULLSCREEN
                 | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -106,7 +108,7 @@ final class KeyboardEditor {
         field.setMinHeight(dp(48));
         field.setMaxLines(multiline ? 3 : 1);
         field.setPadding(dp(10), dp(6), dp(10), dp(6));
-        field.setHint(hint);
+        field.setHint(password ? hint.substring(1) : hint);
         field.setSaveEnabled(false);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setText(text);

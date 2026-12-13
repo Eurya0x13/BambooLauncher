@@ -2,8 +2,21 @@ package dev.bamboo.game;
 
 import static android.view.KeyEvent.*;
 
+import android.view.InputDevice;
+
+import java.util.ArrayList;
+
 /** Translate Android editing gestures to GLFW. Selection is interpreted by the game. */
 final class GameInputKeys {
+    static boolean captureDevice(int sources, boolean external, boolean hasTouchArea) {
+        // Some internal touch sensors alternate between MOUSE and TOUCHPAD
+        // on capture. Requesting capture for them causes a focus loop.
+        if (!external && hasTouchArea) return false;
+        return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+                || (sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE
+                || (external && (sources & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD);
+    }
+
     static final int ENTER = 257, BACKSPACE = 259, DELETE = 261;
     static int glfw(int key, boolean control) {
         if (control && key >= KEYCODE_A && key <= KEYCODE_Z) return 'A' + key - KEYCODE_A;
@@ -86,5 +99,78 @@ final class GameInputKeys {
         return Character.isValidCodePoint(c) && !Character.isISOControl(c)
                 && (c < Character.MIN_SURROGATE || c > Character.MAX_SURROGATE);
     }
+    /** Physical key codes are positive. Stick and mouse slots belong to separate streams. */
+    static final class Held {
+        static final int MOUSE_LEFT = -10;
+
+        interface Sink {
+            void key(int code, boolean down, int mods, int character);
+        }
+
+        private static final class Press {
+            final int device, physical, code;
+
+            Press(int device, int physical, int code) {
+                this.device = device;
+                this.physical = physical;
+                this.code = code;
+            }
+        }
+
+        private final ArrayList<Press> presses = new ArrayList<>();
+        private final Sink sink;
+
+        Held(Sink sink) {
+            this.sink = sink;
+        }
+
+        private boolean owned(int code) {
+            for (int i = 0; i < presses.size(); i++)
+                if (presses.get(i).code == code) return true;
+            return false;
+        }
+
+        void bind(int device, int physical, int code, boolean down, int mods, int character) {
+            for (int i = 0; i < presses.size(); i++) {
+                Press press = presses.get(i);
+                if (press.device != device || press.physical != physical) continue;
+                if (!down) release(i, mods);
+                else if (character != 0) sink.key(press.code, true, mods, character);
+                return;
+            }
+            if (!down || code == 0) return;
+            boolean first = !owned(code);
+            presses.add(new Press(device, physical, code));
+            if (first) sink.key(code, true, mods, character);
+        }
+
+        private void release(int index, int mods) {
+            int code = presses.remove(index).code;
+            if (!owned(code)) sink.key(code, false, mods, 0);
+        }
+
+        void releaseDevice(int device) {
+            for (int i = presses.size() - 1; i >= 0; i--)
+                if (presses.get(i).device == device) release(i, 0);
+        }
+
+        void releaseStick(int device) {
+            for (int i = presses.size() - 1; i >= 0; i--) {
+                Press p = presses.get(i);
+                if (p.device == device && p.physical < 0 && p.physical > MOUSE_LEFT)
+                    release(i, 0);
+            }
+        }
+
+        void releaseMouse() {
+            for (int i = presses.size() - 1; i >= 0; i--)
+                if (presses.get(i).physical <= MOUSE_LEFT) release(i, 0);
+        }
+
+        void clear() {
+            while (!presses.isEmpty()) release(presses.size() - 1, 0);
+        }
+    }
+
     private GameInputKeys() {}
 }
