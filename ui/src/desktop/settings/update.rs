@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(any(windows, target_os = "linux"))]
 mod desktop;
 
@@ -18,6 +20,8 @@ pub(in crate::desktop) enum State {
     Checking,
     Current,
     Available(Update),
+    #[cfg(target_os = "android")]
+    Android(android::Phase),
     #[cfg(any(windows, target_os = "linux"))]
     Desktop(desktop::Phase),
     Failed(String),
@@ -29,6 +33,8 @@ impl AppShell {
             State::Checking => true,
             #[cfg(any(windows, target_os = "linux"))]
             State::Desktop(ref phase) => phase.busy(),
+            #[cfg(target_os = "android")]
+            State::Android(ref phase) => phase.busy(),
             _ => false,
         }
     }
@@ -61,6 +67,8 @@ impl AppShell {
             State::Idle | State::Checking => None,
             #[cfg(any(windows, target_os = "linux"))]
             State::Desktop(phase) => Some(phase.feedback(cx)),
+            #[cfg(target_os = "android")]
+            State::Android(phase) => Some(phase.feedback(cx)),
             State::Current => Some(status(tr!("没有可用的新版本"), StatusTone::Success, cx)),
             State::Available(update) => Some(status(
                 format!("{} - {}", tr!("发现新版本"), update.version),
@@ -77,11 +85,15 @@ impl AppShell {
             State::Available(update) => update.page.clone(),
             #[cfg(any(windows, target_os = "linux"))]
             State::Desktop(phase) => format!("{}/tag/v{}", update::RELEASES, phase.version()),
+            #[cfg(target_os = "android")]
+            State::Android(phase) => format!("{}/tag/v{}", update::RELEASES, phase.version()),
             _ => update::RELEASES.to_owned(),
         };
+        #[cfg(target_os = "android")]
+        let download = self.android_update_button(cx);
         #[cfg(any(windows, target_os = "linux"))]
         let download = self.desktop_update_button(cx);
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(target_os = "android", windows, target_os = "linux")))]
         let download = match &self.updates {
             State::Available(update) => update.download.clone().map(|url| {
                 Button::new("download-update", tr!("下载新版本"))

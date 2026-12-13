@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="update_install_failed">The system could not install the update. Your current version is unchanged.</string>
     <string name="startup_wordmark" translatable="false">Bamboo Launcher</string>
     <string name="startup_copyright">Minecraft copyright belongs to Mojang Studios and Microsoft.</string>
     <string name="startup_affiliation">Unofficial Minecraft launcher. Not approved by or associated with Mojang or Microsoft.</string>

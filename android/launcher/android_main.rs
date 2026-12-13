@@ -45,6 +45,7 @@ fn android_main(app: AndroidApp) {
         Application::with_platform(platform.into_rc()),
         system_reduce_motion(),
         publish_downloads,
+        bamboo_ui::android::Installer(can_update().then_some(install_update)),
         pin_shortcut,
         resolve_shortcut,
         set_native_appearance,
@@ -59,6 +60,54 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeSho
     token: jlong,
 ) {
     bamboo_ui::android::shortcut(token);
+}
+
+fn can_update() -> bool {
+    activity::with_env(|env| {
+        let object = activity::activity(env)?;
+        env.call_method(
+            &object,
+            jni::jni_str!("bambooCanUpdate"),
+            jni::jni_sig!("()Z"),
+            &[],
+        )
+        .and_then(|v| v.z())
+        .map_err(|e| {
+            let _ = env.exception_clear();
+            e.to_string()
+        })
+    })
+    .unwrap_or(false)
+}
+
+fn install_update(package: &bamboo_core::update::AndroidPackage) -> Result<(), String> {
+    activity::with_env(|env| {
+        let object = activity::activity(env)?;
+        let version = env
+            .new_string(package.version())
+            .map_err(|e| e.to_string())?;
+        let digest = env
+            .new_string(package.sha256())
+            .map_err(|e| e.to_string())?;
+        let result = env
+            .call_method(
+                &object,
+                jni::jni_str!("bambooInstallUpdate"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)I"),
+                &[JValue::Object(&version), JValue::Object(&digest)],
+            )
+            .and_then(|v| v.i())
+            .map_err(|e| {
+                let _ = env.exception_clear();
+                e.to_string()
+            })?;
+        match result {
+            1 => Ok(()),
+            2 => Err(tr!("请在系统设置中允许安装，返回后再次点击安装。").into()),
+            3 => Err(tr!("安装包的版本、签名或校验值不匹配。").into()),
+            _ => Err(tr!("无法启动系统安装，请检查可用空间后重试。").into()),
+        }
+    })
 }
 
 fn pin_shortcut(key: &str, title: &str) -> Result<(), String> {

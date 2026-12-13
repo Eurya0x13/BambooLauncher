@@ -55,7 +55,6 @@ impl RoomPage {
 }
 
 impl AppShell {
-    #[cfg(not(target_os = "android"))]
     pub(in crate::desktop) fn forwarding_room(&self) -> bool {
         self.multiplayer.room.stop.is_some() || self.multiplayer.room.worker.is_some()
     }

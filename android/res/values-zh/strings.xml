@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="update_install_failed">系统未能安装更新，已保留当前版本。</string>
     <string name="startup_copyright">Minecraft 版权归 Mojang Studios 和 Microsoft 所有。</string>
     <string name="startup_affiliation">非官方 Minecraft 启动器。未经 Mojang 或 Microsoft 认可，与两者无关联。</string>
     <string name="startup_overall_progress">总进度</string>

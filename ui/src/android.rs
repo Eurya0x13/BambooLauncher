@@ -49,6 +49,10 @@ pub(crate) fn downloads(cx: &mut App, active: i32, paused: i32) {
     }
 }
 
+pub type InstallUpdate = fn(&bamboo_core::update::AndroidPackage) -> Result<(), String>;
+pub struct Installer(pub Option<InstallUpdate>);
+impl Global for Installer {}
+
 struct Shortcuts {
     pin: fn(&str, &str) -> Result<(), String>,
     resolve: fn(i64) -> String,
@@ -77,12 +81,14 @@ pub fn run(
     application: Application,
     system_reduce_motion: bool,
     publish_downloads: fn(i32, i32),
+    installer: Installer,
     pin: fn(&str, &str) -> Result<(), String>,
     resolve: fn(i64) -> String,
     native_appearance: fn([i32; 4], StartupAppearance),
     set_native_editor_hint_provider: fn(NativeEditorHintProvider),
 ) {
     application.with_assets(LauncherAssets).run(move |cx| {
+        cx.set_global(installer);
         cx.set_global(Shortcuts { pin, resolve });
         cx.set_global(DownloadStatus {
             counts: (-1, -1),
@@ -108,7 +114,13 @@ pub fn run(
                             AnyInputState::Editor(state) => state.read(cx).presentation(),
                             AnyInputState::Otp(_) => return None,
                         };
-                        Some(presentation.placeholder().clone())
+                        // The GPUI host carries only an edit hint across JNI.
+                        // Reserve a non-printing prefix for masked native inputs.
+                        if presentation.is_masked() {
+                            Some(format!("\u{1}{}", presentation.placeholder()).into())
+                        } else {
+                            Some(presentation.placeholder().clone())
+                        }
                     })
                     .ok()
                     .flatten()

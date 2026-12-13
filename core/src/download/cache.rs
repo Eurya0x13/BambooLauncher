@@ -29,7 +29,6 @@ impl ObjectCache {
         let (hex, len) = match digest {
             Expected::Sha1(_, Some(strong)) => (strong, 128),
             Expected::Sha1(sha1, None) => (sha1, 40),
-            #[cfg(not(target_os = "android"))]
             Expected::Sha256(sha256) => (sha256, 64),
         };
         (hex.len() == len && hex.bytes().all(|c| c.is_ascii_hexdigit()))

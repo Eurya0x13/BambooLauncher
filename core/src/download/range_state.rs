@@ -34,7 +34,6 @@ fn object_key(expected: Expected<'_>) -> String {
         Expected::Sha1(first, second) => {
             format!("sha1-{}-{}", first, second.unwrap_or_default()).to_ascii_lowercase()
         }
-        #[cfg(not(target_os = "android"))]
         Expected::Sha256(hash) => format!("sha256-{hash}").to_ascii_lowercase(),
     }
 }

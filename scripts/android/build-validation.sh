@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+release_tag=
+if [[ "${1:-}" == --release ]]; then
+    release_tag="${2:?pass a release tag}"
+    shift 2
+fi
+
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 project_dir="$(cd -- "$script_dir/../.." && pwd)"
 android_dir="$project_dir/android"
@@ -41,6 +47,28 @@ case "$frame_baseline" in
     ''|system-egl|swappy-upstream|swappy-bamboo) ;;
     *) printf 'Unknown Android frame baseline: %s\n' "$frame_baseline" >&2; exit 2 ;;
 esac
+staging="$(mktemp -d "$apk_dir/build.XXXXXX")"
+trap 'rm -rf -- "$staging"' EXIT
+manifest="$android_dir/AndroidManifest.xml"
+if [[ -n "$release_tag" ]]; then
+    if [[ -n "$glibc_worker_source$frame_baseline${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-}${BAMBOO_ANDROID_SWAPPY:-}" ||
+          "$frame_timeline$fence_trace$fence_status$performance_tuner${BAMBOO_ANDROID_FILAMENT_PACING:-0}" != 00000 ]]; then
+        echo 'Cannot publish a probe variant.' >&2
+        exit 2
+    fi
+    manifest="$staging/AndroidManifest.xml"
+    python3 "$script_dir/release_manifest.py" "$release_tag" "$manifest"
+    signing_key="${BAMBOO_ANDROID_KEYSTORE:?missing release keystore}"
+    signing_alias="${BAMBOO_ANDROID_KEY_ALIAS:?missing release alias}"
+    if [[ ! -f "$signing_key" || "$signing_key" -ef "$apk_dir/validation.jks" ]]; then
+        echo 'A dedicated release keystore is required.' >&2
+        exit 2
+    fi
+    # Do not pass signing passwords to Cargo or third-party build scripts.
+    store_pass="${BAMBOO_ANDROID_STORE_PASSWORD:?missing keystore password}"
+    key_pass="${BAMBOO_ANDROID_KEY_PASSWORD:?missing key password}"
+    unset BAMBOO_ANDROID_STORE_PASSWORD BAMBOO_ANDROID_KEY_PASSWORD
+fi
 gpui_version_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-gpui-0.3.12.patch"
 gpui_upgrade_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-gpui-0.3.14.patch"
 keyboard_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-keyboard-editor.patch"
@@ -91,8 +119,6 @@ export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
 cargo build --manifest-path "$launcher/Cargo.toml" --lib \
     --target "$target" --release -j 4
 
-staging="$(mktemp -d "$apk_dir/build.XXXXXX")"
-trap 'rm -rf -- "$staging"' EXIT
 mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"
 game_assets="$probe_dir/game-assets"
 bash "$script_dir/prepare-terracotta.sh" "$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
@@ -113,7 +139,7 @@ if [[ -n "$glibc_worker_source" ]]; then
 fi
 bash "$script_dir/glibc-worker/prepare.sh" "$glibc_worker_source" "$game_assets" "$staging" "$ndk_dir" "$probe"
 "$build_tools/aapt2" compile --dir "$android_dir/res" -o "$staging/resources.zip"
-"$build_tools/aapt2" link -I "$android_jar" --manifest "$android_dir/AndroidManifest.xml" \
+"$build_tools/aapt2" link -I "$android_jar" --manifest "$manifest" \
     --java "$staging/generated" "$staging/resources.zip" -o "$staging/unsigned.apk"
 room_package=com/eurya0x13/bamboo/launcher
 "$build_tools/aidl" --lang=java "-I$java_sources" "-o$staging/generated" "$java_sources/$room_package/ITerracottaRoom.aidl"
@@ -121,6 +147,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
     "$staging/generated/$room_package/ITerracottaRoom.java" \
     "$java_sources/$room_package/DownloadLifecycle.java" \
+    "$java_sources/$room_package/UpdatePolicy.java" "$java_sources/$room_package/UpdateInstaller.java" \
     "$java_sources/$room_package/DownloadService.java" \
     "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java" \
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java" \
@@ -239,10 +266,18 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
 PYZIP
 
 "$build_tools/zipalign" -P 16 -f 4 "$staging/unsigned.apk" "$staging/aligned.apk"
-"$build_tools/apksigner" sign --v4-signing-enabled false --ks "$apk_dir/validation.jks" \
-    --ks-pass pass:android --out "$staging/signed.apk" "$staging/aligned.apk"
+if [[ -n "$release_tag" ]]; then
+    BAMBOO_ANDROID_STORE_PASSWORD="$store_pass" BAMBOO_ANDROID_KEY_PASSWORD="$key_pass" \
+        "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$signing_key" \
+        --ks-key-alias "$signing_alias" --ks-pass env:BAMBOO_ANDROID_STORE_PASSWORD \
+        --key-pass env:BAMBOO_ANDROID_KEY_PASSWORD --out "$staging/signed.apk" "$staging/aligned.apk"
+    output="$apk_dir/BambooLauncher-$release_tag-android-arm64.apk"
+else
+    "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$apk_dir/validation.jks" \
+        --ks-pass pass:android --out "$staging/signed.apk" "$staging/aligned.apk"
+    output="$apk_dir/BambooLauncher-android-arm64-validation.apk"
+fi
 "$build_tools/apksigner" verify "$staging/signed.apk"
-output="$apk_dir/BambooLauncher-android-arm64-validation.apk"
 if [[ -n "$glibc_worker_source" ]]; then
     output="$apk_dir/BambooLauncher-android-arm64-glibc-worker-validation.apk"
 fi

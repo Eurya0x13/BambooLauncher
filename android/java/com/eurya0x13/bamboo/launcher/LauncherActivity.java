@@ -45,12 +45,12 @@ public final class LauncherActivity extends GpuiInputActivity {
     private long launcherSurface;
     private boolean waitingForLauncherFrame = true;
     private boolean hasShownLauncherFrame;
-    private boolean resumed;
+    private volatile boolean resumed;
     private View launcherCover;
     private KeyboardEditor editor;
     private Typeface editorFont;
     private long lastKeyboardSession;
-    private long gameId;
+    private volatile long gameId;
     private int[] editorColors = {0xff282828, 0xffe3e3e3, 0xffc6c6c6, 0xff8bd6b6};
     private int[] startupColors;
     private boolean reduceMotion;
@@ -134,6 +134,18 @@ public final class LauncherActivity extends GpuiInputActivity {
         return getSharedPreferences("shortcuts", MODE_PRIVATE).getString(Long.toString(token), "");
     }
 
+    public boolean bambooCanUpdate() {
+        return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0;
+    }
+
+    boolean canInstallNow() {
+        return bambooCanUpdate() && resumed && gameId == 0 && !isFinishing() && !isDestroyed();
+    }
+
+    public int bambooInstallUpdate(String version, String hash) {
+        return UpdateInstaller.install(this, version, hash);
+    }
+
     public boolean bambooPin(String folder, String title) {
         android.content.pm.ShortcutManager manager = getSystemService(android.content.pm.ShortcutManager.class);
         if (manager == null || !manager.isRequestPinShortcutSupported()) return false;
@@ -148,7 +160,7 @@ public final class LauncherActivity extends GpuiInputActivity {
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         android.content.pm.ShortcutInfo shortcut = new android.content.pm.ShortcutInfo.Builder(this, "game-" + key)
                 .setIntent(intent).setShortLabel(title)
-                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.startup_ink_bamboo))
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.bamboo_launcher))
                 .build();
         return manager.requestPinShortcut(shortcut, null);
     }

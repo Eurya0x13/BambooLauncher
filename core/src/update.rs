@@ -4,7 +4,12 @@ use anyhow::{Context as _, Result, ensure};
 use semver::Version;
 use serde::Deserialize;
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(test, target_os = "android"))]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::{AndroidPackage, AndroidTransfer};
+
+#[cfg(any(test, windows, target_os = "linux", target_os = "android"))]
 mod artifact;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod desktop;
@@ -19,6 +24,8 @@ pub struct Update {
     pub download: Option<String>,
     #[cfg(any(windows, target_os = "linux"))]
     pub desktop: Option<desktop::Package>,
+    #[cfg(any(test, target_os = "android"))]
+    pub android: Option<android::AndroidPackage>,
 }
 
 #[derive(Deserialize)]
@@ -33,9 +40,9 @@ struct Release {
 struct Asset {
     name: String,
     state: String,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(test, windows, target_os = "linux", target_os = "android"))]
     size: Option<u64>,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(test, windows, target_os = "linux", target_os = "android"))]
     digest: Option<String>,
 }
 
@@ -76,6 +83,8 @@ pub fn current_version() -> &'static str {
 
 fn platform_package() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
+        #[cfg(target_os = "android")]
+        ("android", "aarch64") => Some(android::ARM64),
         ("linux", "x86_64") => Some("linux-x86_64.tar.gz"),
         ("windows", "x86_64") => Some("windows-x86_64.zip"),
         _ => None,
@@ -96,19 +105,27 @@ fn select(bytes: &[u8], current: &str, platform: Option<&str>) -> Result<Option<
     if !version.pre.is_empty() || version <= Version::parse(current)? {
         return Ok(None);
     }
-    let download = platform.and_then(|platform| {
-        let file = format!("BambooLauncher-{tag_name}-{platform}");
-        assets
-            .iter()
-            .any(|asset| asset.name == file && asset.state == "uploaded")
-            .then(|| format!("{RELEASES}/download/{tag_name}/{file}"))
-    });
+    #[cfg(any(test, target_os = "android"))]
+    let android = (platform == Some(android::ARM64) && version.build.is_empty())
+        .then(|| android::AndroidPackage::select(&assets, &version))
+        .flatten();
+    let download = platform
+        .filter(|p| !p.ends_with(".apk"))
+        .and_then(|platform| {
+            let file = format!("BambooLauncher-{tag_name}-{platform}");
+            assets
+                .iter()
+                .any(|asset| asset.name == file && asset.state == "uploaded")
+                .then(|| format!("{RELEASES}/download/{tag_name}/{file}"))
+        });
     Ok(Some(Update {
         #[cfg(any(windows, target_os = "linux"))]
         desktop: platform.and_then(|p| desktop::Package::select(&assets, &version, p)),
         version,
         page: format!("{RELEASES}/tag/{tag_name}"),
         download,
+        #[cfg(any(test, target_os = "android"))]
+        android,
     }))
 }
 

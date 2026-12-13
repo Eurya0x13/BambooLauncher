@@ -25,7 +25,6 @@ pub(super) use http::{
 use anyhow::{Result, ensure};
 use reqwest::{StatusCode, header};
 use sha1::{Digest as _, Sha1};
-#[cfg(not(target_os = "android"))]
 use sha2::Sha256;
 use sha2::Sha512;
 use std::{
@@ -109,14 +108,12 @@ impl std::error::Error for Paused {}
 #[derive(Clone, Copy)]
 pub(super) enum Expected<'a> {
     Sha1(&'a str, Option<&'a str>),
-    #[cfg(not(target_os = "android"))]
     Sha256(&'a str),
 }
 
 #[derive(Clone)]
 enum Hash {
     Sha1(Sha1, Option<Box<Sha512>>),
-    #[cfg(not(target_os = "android"))]
     Sha256(Sha256),
 }
 impl Expected<'_> {
@@ -125,7 +122,6 @@ impl Expected<'_> {
             Self::Sha1(_, sha512) => {
                 Hash::Sha1(Sha1::new(), sha512.map(|_| Box::new(Sha512::new())))
             }
-            #[cfg(not(target_os = "android"))]
             Self::Sha256(_) => Hash::Sha256(Sha256::new()),
         }
     }
@@ -137,11 +133,9 @@ impl Expected<'_> {
                         expected.eq_ignore_ascii_case(&hex::encode(hash.finalize()))
                     })
             }
-            #[cfg(not(target_os = "android"))]
             (Self::Sha256(expected), Hash::Sha256(hash)) => {
                 expected.eq_ignore_ascii_case(&hex::encode(hash.finalize()))
             }
-            #[cfg(not(target_os = "android"))]
             _ => false,
         }
     }
@@ -155,7 +149,6 @@ impl Hash {
                     second.update(bytes);
                 }
             }
-            #[cfg(not(target_os = "android"))]
             Self::Sha256(state) => state.update(bytes),
         }
     }
