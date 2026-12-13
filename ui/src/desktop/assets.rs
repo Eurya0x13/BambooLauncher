@@ -33,6 +33,8 @@ macro_rules! images {
 }
 
 images![
+    "bamboo-light.png",
+    "bamboo-dark.png",
     "version-release.png",
     "version-snapshot.png",
     "version-april.png",

@@ -59,7 +59,8 @@ final class GameSettingsPanel extends ControlSurface {
         LinearLayout header = row();
         header.setBackgroundColor(colors[1]);
         TextView title = settingText(strings.getString(R.string.game_settings_title), 16, true);
-        icon(title, R.drawable.startup_ink_bamboo, 23, colors[6]);
+        icon(title, Color.luminance(colors[1]) < 0.3f
+                ? R.drawable.bamboo_dark : R.drawable.bamboo_light, 23, null);
         header.addView(title, weighted());
         Button back = action(R.string.game_resume, resume);
         icon(back, R.drawable.game_back, 16, colors[4]);
@@ -400,9 +401,9 @@ final class GameSettingsPanel extends ControlSurface {
         }
     }
 
-    private void icon(TextView label, int id, int size, int color) {
+    private void icon(TextView label, int id, int size, Integer color) {
         Drawable icon = strings.getDrawable(id).mutate();
-        icon.setTint(color);
+        if (color != null) icon.setTint(color);
         icon.setBounds(0, 0, dp(size), dp(size));
         label.setCompoundDrawablesRelative(icon, null, null, null);
         label.setCompoundDrawablePadding(dp(8));

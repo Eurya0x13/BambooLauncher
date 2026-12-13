@@ -75,7 +75,7 @@ impl InstanceIcon {
     fn label(&self) -> &'static str {
         match self {
             Self::Auto => tr!("自动选择"),
-            Self::Bamboo => tr!("竹叶"),
+            Self::Bamboo => tr!("方块竹林"),
             Self::Block(VersionKind::Release) => tr!("草方块"),
             Self::Block(VersionKind::Legacy) => tr!("基岩"),
             Self::Block(VersionKind::Snapshot) => tr!("命令方块"),

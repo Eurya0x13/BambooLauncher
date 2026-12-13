@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ui/assets/desktop/bamboo-light.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp" android:height="36dp"
+    android:viewportWidth="96" android:viewportHeight="96">
+    <group android:translateY="-1">
+        <path android:fillColor="#704035" android:pathData="m6 47 42-21 42 21v24L48 92 6 71Z" />
+        <path android:fillColor="#B77648" android:pathData="m6 47 42 21v24L6 71Z" />
+        <path android:fillColor="#8EBF48" android:pathData="m6 47 42 21v6l-12-6v5l-10-5v-5L6 53Z" />
+        <path android:fillColor="#568B41" android:pathData="M90 47 48 68v6l14-7v4l10-5v-4l18-9Z" />
+        <path android:fillColor="#C4E678" android:pathData="m6 47 42-21 42 21-42 21Z" />
+        <path android:fillColor="#A0C952" android:pathData="m16 52 29-14 17 8-28 15Zm35 3 15-7 8 4-15 7Z" />
+        <path android:fillColor="#166351" android:pathData="M36 12h14v37l-7 3.5-7-3.5Z" />
+        <path android:fillColor="#37AF78" android:pathData="m36 12 7 3.5v37L36 49Z" />
+        <path android:fillColor="#BBEE87" android:pathData="m36 12 7-3.5 7 3.5-7 3.5Z" />
+        <path android:fillColor="#185544" android:pathData="m34 30 9 4.5 9-4.5v4l-9 4.5-9-4.5Z" />
+        <path android:fillColor="#24775B" android:pathData="M59 30h10v15l-5 2.5-5-2.5Z" />
+        <path android:fillColor="#4AC284" android:pathData="m59 30 5 2.5v15L59 45Z" />
+        <path android:fillColor="#CFFA8A" android:pathData="m59 30 5-2.5 5 2.5-5 2.5Z" />
+        <path android:fillColor="#188663" android:pathData="M54 24v-9h6v-5h8V6h14v8h-6v6h-9v4Z" />
+        <path android:fillColor="#7FD45B" android:pathData="M68 6h14v4H68Zm-8 4h8v5h-8Zm-6 5h6v5h-6Z" />
+        <path android:fillColor="#167553" android:pathData="M32 29H21v-4h-8v-6H9v-8h12v4h7v6h4Z" />
+        <path android:fillColor="#79C94F" android:pathData="M9 11h12v4H9Zm12 4h7v5h-7Z" />
+    </group>
+</vector>

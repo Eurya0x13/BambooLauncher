@@ -15,6 +15,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:label="Bamboo Launcher"
+        android:icon="@drawable/bamboo_launcher"
         android:appCategory="game"
         android:allowBackup="false"
         android:debuggable="true"

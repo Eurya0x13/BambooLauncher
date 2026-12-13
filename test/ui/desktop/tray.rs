@@ -17,5 +17,9 @@ fn tray_mark_has_opaque_background_and_visible_bamboo_at_each_resolution() {
         assert_eq!(data.len(), n * n * 4);
         assert!(data.chunks_exact(4).all(|px| px[0] == 255));
         assert!(data.chunks_exact(4).any(|px| px[2] > 185));
+        assert!(
+            data.chunks_exact(4)
+                .any(|px| px[1] > 140 && px[1] > px[2] && px[2] > px[3])
+        );
     }
 }

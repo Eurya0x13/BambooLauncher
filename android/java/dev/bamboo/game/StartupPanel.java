@@ -6,9 +6,9 @@ import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Insets;
 import android.graphics.Paint;
@@ -126,9 +126,8 @@ final class StartupPanel extends FrameLayout {
         addRow(notice, affiliation, dp(4), LayoutParams.WRAP_CONTENT);
         footer.addView(notice, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         bamboo = new ImageView(context);
-        bamboo.setImageResource(R.drawable.startup_ink_bamboo);
-        bamboo.setImageTintList(ColorStateList.valueOf(palette[ACCENT]));
-        bamboo.setAlpha(.88f);
+        bamboo.setImageResource(Color.luminance(palette[CANVAS]) < 0.3f
+                ? R.drawable.bamboo_dark : R.drawable.bamboo_light);
         bamboo.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams mark = new LinearLayout.LayoutParams(dp(36), dp(36));
         mark.setMarginStart(dp(16));
@@ -209,7 +208,7 @@ final class StartupPanel extends FrameLayout {
             int size = clamp(Math.round(Math.min(width * .08f, unoccludedHeight * .16f)), dp(36), dp(80));
             bamboo.getLayoutParams().width = size;
             bamboo.getLayoutParams().height = size;
-            bamboo.setPivotX(size * .32f);
+            bamboo.setPivotX(size * .5f);
             bamboo.setPivotY(size * .88f);
         }
         int progressWidth = Math.min(contentWidth, Math.min(dp(640),
