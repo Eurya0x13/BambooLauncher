@@ -2,6 +2,7 @@
 #[cfg(any(target_os = "android", test))]
 pub mod android_pack;
 pub mod bundle;
+pub mod log;
 mod mods;
 mod versions;
 pub(super) use mods::verify_repair;

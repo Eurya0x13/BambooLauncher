@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 pub(super) struct Tail {
     record: Uuid,
+    scroll: ScrollHandle,
     path: PathBuf,
     stamp: Option<Stamp>,
     text: String,
@@ -18,7 +19,7 @@ fn latest(path: &Path, previous: Option<Stamp>) -> (Option<Stamp>, Option<String
     if previous.as_ref() == Some(&current) {
         return (previous, None);
     }
-    let text = match read_excerpt(path, PREVIEW_BYTES, false) {
+    let text = match read_tail(path) {
         Ok(data) => {
             let mut lines = data.lines().rev().take(16).collect::<Vec<_>>();
             lines.reverse();
@@ -78,6 +79,9 @@ impl AppShell {
                 if let Some(content) = content
                     && tail.text != content
                 {
+                    if tail.scroll.offset().y + tail.scroll.max_offset().y <= SPACE_S1 {
+                        tail.scroll.scroll_to_bottom();
+                    }
                     tail.text = content;
                     cx.notify();
                 }
@@ -108,7 +112,7 @@ impl AppShell {
         }
     }
 
-    pub(super) fn process_panel(&self, id: ItemId, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn process_panel(&self, id: ItemId, cx: &Context<Self>) -> Option<(Div, bool)> {
         let mut sessions = self
             .game_launch
             .sessions
@@ -153,7 +157,7 @@ impl AppShell {
             );
         let Some((_, item, session, _)) = sessions.into_iter().find(|(key, _, _, _)| *key == id)
         else {
-            return Some(panel);
+            return Some((panel, false));
         };
         let record = session.record_id;
         let name = item.name.clone();
@@ -186,8 +190,10 @@ impl AppShell {
                     .variant(ButtonVariant::Outline)
                     .selected(active)
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        reset_scroll(&view.detail.scroll);
                         view.detail.logs.live = (!active).then(|| Tail {
                             record,
+                            scroll: ScrollHandle::new(),
                             path: path.clone(),
                             stamp: None,
                             text: tr!("正在读取游戏日志").into(),
@@ -249,19 +255,11 @@ impl AppShell {
         );
         if let Some(tail) = tail {
             panel = panel.child(
-                TEXT_MONO.apply(
-                    div()
-                        .id("game-live-output")
-                        .role(Role::Log)
-                        .min_w_0()
-                        .p(SPACE_S2)
-                        .border(STROKE_DIVIDER)
-                        .border_color(palette(cx).border)
-                        .child(tail.text.clone()),
-                ),
+                self.log_viewport("game-live-output", &tail.scroll, tail.text.clone(), cx)
+                    .flex_1(),
             );
         }
-        Some(panel)
+        Some((panel, tail.is_some()))
     }
 }
 

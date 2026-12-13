@@ -7,6 +7,7 @@ pub(super) struct PreviewPage {
     sections: Option<Result<Arc<Vec<Section>>, String>>,
     selected: Vec<Part>,
     active: Part,
+    scroll: ScrollHandle,
 }
 
 fn prepare(path: &Path, id: Uuid, names: &[String], game: String) -> io::Result<Vec<Section>> {
@@ -45,7 +46,11 @@ fn prepare(path: &Path, id: Uuid, names: &[String], game: String) -> io::Result<
         if stamp(&path).is_none() {
             continue;
         }
-        let input = read_excerpt(&path, PREVIEW_BYTES, part == Part::Crash)?;
+        let input = if part == Part::Crash {
+            read_excerpt(&path, PREVIEW_BYTES, true)?
+        } else {
+            read_tail(&path)?
+        };
         sections.push(Section::redact(part, &input, names));
     }
     Ok(sections)
@@ -81,6 +86,7 @@ impl AppShell {
             request,
             sections: None,
             active: Part::Environment,
+            scroll: ScrollHandle::new(),
             selected: Vec::new(),
         });
         reset_scroll(&self.detail.scroll);
@@ -149,6 +155,7 @@ impl AppShell {
                         let Some(page) = &mut view.detail.logs.bundle else {
                             return;
                         };
+                        reset_scroll(&page.scroll);
                         page.selected.retain(|k| *k != kind);
                         if *value {
                             page.selected.push(kind);
@@ -175,6 +182,7 @@ impl AppShell {
                         .selected_on_panel(page.active == kind, surface)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(page) = &mut view.detail.logs.bundle {
+                                reset_scroll(&page.scroll);
                                 page.active = kind;
                                 cx.notify();
                             }
@@ -195,7 +203,7 @@ impl AppShell {
                     }))))
             .child(tabs)
             .child(match active{
-                Some(text)=>TEXT_MONO.apply(div().min_w_0().border(STROKE_DIVIDER).border_color(palette(cx).border).p(SPACE_S3).child(text)),
+                Some(text)=>self.log_viewport("bundle-log-preview", &page.scroll, text, cx).h(BUTTON_LIST_ROW * 5.),
                 None=>muted(tr!("请选择要导出的内容"),cx)
             })
     }

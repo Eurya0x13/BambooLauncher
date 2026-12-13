@@ -13,27 +13,29 @@ use std::{
 use chrono::{Local, Utc};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    BackgroundExecutor, ClipboardItem, Context, Div, InteractiveElement as _, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    BackgroundExecutor, ClipboardItem, Context, Div, ParentElement as _, Role, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, ControlSize, StatusTone, loading_indicator, palette,
-    status, tokens::*,
+    Button, ButtonState, ButtonVariant, ControlSize, IconName, StatusTone, loading_indicator,
+    palette, scrollable, status, tokens::*,
 };
 
 use crate::minecraft::diagnostics::{self, Diagnosis};
 
-use super::{CheckResult, LaunchSession, LaunchState, PHASES, graphics_detail, phase_name};
+use super::{
+    CheckResult, LaunchSession, LaunchState, PHASES, PageScaffold, graphics_detail, phase_name,
+};
 use crate::desktop::{
     app_shell::{AppShell, Route},
     instances::DetailTab,
     model::ItemId,
     store,
-    widgets::{column, configuration_row, empty, muted, reset_scroll, row},
+    widgets::{column, configuration_row, muted, reset_scroll, row},
 };
 
 const PREVIEW_BYTES: u64 = 32 * 1024;
@@ -345,6 +347,17 @@ struct Entry {
     crash: Option<PathBuf>,
 }
 
+impl Entry {
+    fn contains(&self, path: &Path) -> bool {
+        [
+            self.output.as_deref(),
+            self.game.as_deref(),
+            self.crash.as_deref(),
+        ]
+        .contains(&Some(path))
+    }
+}
+
 fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
     let directories = match fs::read_dir(history_directory(instance)) {
         Ok(directories) => directories,
@@ -452,12 +465,13 @@ impl Entry {
 }
 
 struct Preview {
+    scroll: ScrollHandle,
     path: PathBuf,
     content: Option<Result<String, String>>,
 }
 
 fn read_tail(path: &Path) -> io::Result<String> {
-    read_excerpt(path, PREVIEW_BYTES, false)
+    read_excerpt(path, PREVIEW_BYTES, false).map(|text| diagnostics::log::preview(&text, &Local))
 }
 
 fn read_excerpt(path: &Path, limit: u64, head: bool) -> io::Result<String> {
@@ -487,6 +501,7 @@ pub(in crate::desktop) struct HistoryPage {
     data: Option<Result<Vec<Entry>, String>>,
     selected: Option<Uuid>,
     preview: Option<Preview>,
+    records_scroll: ScrollHandle,
     refresh: usize,
     visible: usize,
     stats: Option<playtime::Stats>,
@@ -535,6 +550,13 @@ impl AppShell {
             let _ = view.update(cx, |view, cx| {
                 let page = &mut view.detail.logs;
                 if page.instance == Some(id) && page.refresh == refresh {
+                    if let Some(preview) = &page.preview
+                        && !data
+                            .as_ref()
+                            .is_ok_and(|entries| entries.iter().any(|e| e.contains(&preview.path)))
+                    {
+                        page.preview = None;
+                    }
                     page.data = Some(data);
                     page.stats = stats;
                     view.analyze_record(cx);
@@ -694,9 +716,11 @@ impl AppShell {
         );
     }
 
-    fn preview_log(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn preview_log(&mut self, record: Uuid, path: PathBuf, cx: &mut Context<Self>) {
         reset_scroll(&self.detail.scroll);
+        self.detail.logs.selected = Some(record);
         self.detail.logs.preview = Some(Preview {
+            scroll: ScrollHandle::new(),
             path: path.clone(),
             content: None,
         });
@@ -732,22 +756,32 @@ impl AppShell {
 
     pub(in crate::desktop) fn instance_logs(
         &self,
+        page: PageScaffold,
         id: ItemId,
         compact: bool,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> PageScaffold {
+        let history = &self.detail.logs;
+        if history.instance == Some(id) && history.preview.is_some() && history.bundle.is_none() {
+            return page.fixed_body().body(self.log_records(id, compact, cx));
+        }
+        #[cfg(not(target_os = "android"))]
+        let panel = match self.process_panel(id, cx) {
+            Some((active, true)) => return page.fixed_body().body(active.flex_1().min_h_0()),
+            other => other.map(|(panel, _)| panel),
+        };
         let mut records = self.log_records(id, compact, cx);
-        if self.detail.logs.instance == Some(id)
-            && self.detail.logs.bundle.is_none()
-            && let Some(summary) = self.detail.logs.stats.as_ref().and_then(|s| s.display(cx))
+        if history.instance == Some(id)
+            && history.bundle.is_none()
+            && let Some(summary) = history.stats.as_ref().and_then(|s| s.display(cx))
         {
             records = column().gap(SPACE_S3).child(summary).child(records);
         }
         #[cfg(not(target_os = "android"))]
-        if let Some(panel) = self.process_panel(id, cx) {
-            return column().gap(SPACE_S3).child(panel).child(records);
+        if let Some(panel) = panel {
+            return page.body(column().gap(SPACE_S3).child(panel).child(records));
         }
-        records
+        page.body(records)
     }
 
     fn log_records(&self, id: ItemId, compact: bool, cx: &Context<Self>) -> Div {
@@ -756,7 +790,7 @@ impl AppShell {
             .instance(id)
             .is_none_or(|instance| instance.directory.is_none())
         {
-            return div().child(empty(tr!("暂无启动记录。"), cx));
+            return self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx);
         }
         let history = &self.detail.logs;
         let entries = match history
@@ -784,7 +818,7 @@ impl AppShell {
                     );
             }
             Some(Ok(entries)) if entries.is_empty() => {
-                return div().child(empty(tr!("暂无启动记录。"), cx));
+                return self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx);
             }
             Some(Ok(entries)) => entries,
         };
@@ -855,11 +889,25 @@ impl AppShell {
             if compact {
                 return history_list;
             }
+            let detail = self.launch_history_detail(id, current, compact, locked, cx);
+            if history.preview.is_some() {
+                return row()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap(SPACE_S4)
+                    .child(
+                        scrollable("log-records", &history.records_scroll, history_list)
+                            .w(LAYOUT_DIALOG_WIDTH * 0.60)
+                            .flex_shrink_0(),
+                    )
+                    .child(detail);
+            }
             return row()
                 .items_start()
                 .gap(SPACE_S4)
                 .child(history_list)
-                .child(self.launch_history_detail(id, current, compact, locked, cx));
+                .child(detail);
         }
         self.launch_history_detail(id, selected.unwrap_or(&entries[0]), compact, locked, cx)
     }
@@ -875,14 +923,12 @@ impl AppShell {
         let report = &entry.report;
         let id = report.id;
         let (label, tone) = report.outcome.display();
-        let preview = self.detail.logs.preview.as_ref().filter(|item| {
-            [
-                entry.output.as_ref(),
-                entry.game.as_ref(),
-                entry.crash.as_ref(),
-            ]
-            .contains(&Some(&item.path))
-        });
+        let preview = self
+            .detail
+            .logs
+            .preview
+            .as_ref()
+            .filter(|item| entry.contains(&item.path));
         let surface = self.appearance.workspace_surface(cx);
         let log_actions = row()
             .flex_wrap()
@@ -907,14 +953,16 @@ impl AppShell {
                 ]
                 .into_iter()
                 .filter_map(|(id, label, path)| path.map(|path| (id, label, path.clone())))
-                .map(|(id, label, path)| {
-                    Button::new(id, label)
+                .map(|(button, label, path)| {
+                    Button::new(button, label)
                         .tile()
                         .size(ControlSize::Small)
                         .variant(ButtonVariant::Outline)
                         .selected_on_panel(preview.is_some_and(|item| item.path == path), surface)
                         .on_click(
-                            cx.listener(move |view, _, _, cx| view.preview_log(path.clone(), cx)),
+                            cx.listener(move |view, _, _, cx| {
+                                view.preview_log(id, path.clone(), cx)
+                            }),
                         )
                 }),
             )
@@ -928,6 +976,15 @@ impl AppShell {
                         cx.listener(move |view, _, _, cx| view.prepare_bundle(instance, id, cx)),
                     ),
             );
+        if let Some(preview) = preview {
+            return self
+                .workspace_panel(cx)
+                .flex_1()
+                .min_h_0()
+                .gap(SPACE_S2)
+                .child(log_actions.flex_shrink_0())
+                .child(self.log_preview(preview, cx));
+        }
         self.workspace_panel(cx)
             .when(!compact, |panel| panel.flex_1())
             .min_w_0()
@@ -966,71 +1023,61 @@ impl AppShell {
                     ),
             )
             .child(log_actions)
-            .when(
-                matches!(report.outcome, Outcome::Failed) && preview.is_none(),
-                |panel| {
-                    let analysis = match self
-                        .detail
-                        .logs
-                        .diagnosis
-                        .as_ref()
-                        .filter(|(key, _)| *key == id)
-                    {
-                        Some((_, Some(result))) => {
-                            let (reason, advice) = result.cause.guidance();
-                            column()
-                                .gap(SPACE_S1)
-                                .child(status(
-                                    tr_format!("可能原因 - {}", reason),
-                                    StatusTone::Warning,
-                                    cx,
-                                ))
-                                .child(div().child(advice))
-                                .when(
-                                    matches!(
-                                        result.cause,
-                                        diagnostics::Cause::Mods | diagnostics::Cause::Mixin
-                                    ),
-                                    |area| {
-                                        area.child(
-                                            row().child(
-                                                Button::new("diagnose-mods", tr!("检查依赖"))
-                                                    .tile()
-                                                    .size(ControlSize::Small)
-                                                    .variant(ButtonVariant::Outline)
-                                                    .state(ButtonState::disabled_if(locked))
-                                                    .on_click(cx.listener(
-                                                        move |view, _, window, cx| {
-                                                            view.open_mod_audit(
-                                                                instance, window, cx,
-                                                            );
-                                                        },
-                                                    )),
-                                            ),
-                                        )
-                                    },
-                                )
-                                .child(TEXT_CAPTION.apply(muted(
-                                    format!("{} - {}", result.source, result.evidence),
-                                    cx,
-                                )))
-                        }
-                        Some((_, None)) => {
-                            muted(tr!("未找到明确的故障特征，请核对失败项和日志。"), cx)
-                        }
-                        None => div().child(loading_indicator(
-                            "diagnosing",
-                            tr!("正在分析启动失败原因"),
-                            cx,
-                        )),
-                    };
-                    panel.child(analysis)
-                },
-            )
-            .child(preview.map_or_else(
-                || self.history_checks(report, cx),
-                |preview| self.log_preview(preview, cx),
-            ))
+            .when(matches!(report.outcome, Outcome::Failed), |panel| {
+                let analysis = match self
+                    .detail
+                    .logs
+                    .diagnosis
+                    .as_ref()
+                    .filter(|(key, _)| *key == id)
+                {
+                    Some((_, Some(result))) => {
+                        let (reason, advice) = result.cause.guidance();
+                        column()
+                            .gap(SPACE_S1)
+                            .child(status(
+                                tr_format!("可能原因 - {}", reason),
+                                StatusTone::Warning,
+                                cx,
+                            ))
+                            .child(div().child(advice))
+                            .when(
+                                matches!(
+                                    result.cause,
+                                    diagnostics::Cause::Mods | diagnostics::Cause::Mixin
+                                ),
+                                |area| {
+                                    area.child(
+                                        row().child(
+                                            Button::new("diagnose-mods", tr!("检查依赖"))
+                                                .tile()
+                                                .size(ControlSize::Small)
+                                                .variant(ButtonVariant::Outline)
+                                                .state(ButtonState::disabled_if(locked))
+                                                .on_click(cx.listener(
+                                                    move |view, _, window, cx| {
+                                                        view.open_mod_audit(instance, window, cx);
+                                                    },
+                                                )),
+                                        ),
+                                    )
+                                },
+                            )
+                            .child(TEXT_CAPTION.apply(muted(
+                                format!("{} - {}", result.source, result.evidence),
+                                cx,
+                            )))
+                    }
+                    Some((_, None)) => muted(tr!("未找到明确的故障特征，请核对失败项和日志。"), cx),
+                    None => div().child(loading_indicator(
+                        "diagnosing",
+                        tr!("正在分析启动失败原因"),
+                        cx,
+                    )),
+                };
+                panel.child(analysis)
+            })
+            .child(self.history_checks(report, cx))
     }
 
     fn history_checks(&self, report: &Report, cx: &Context<Self>) -> Div {
@@ -1103,10 +1150,11 @@ impl AppShell {
                 ));
             }
         };
-        let colors = palette(cx);
         let copy = tail.clone();
         column()
-            .min_w_0()
+            .flex_1()
+            .min_h_0()
+            .gap(SPACE_S2)
             .child(
                 row()
                     .justify_between()
@@ -1145,18 +1193,26 @@ impl AppShell {
                     ),
             )
             .child(
-                TEXT_MONO.apply(
-                    div()
-                        .id("archived-log-preview")
-                        .role(Role::Log)
-                        .min_w_0()
-                        .border(STROKE_DIVIDER)
-                        .border_color(colors.border)
-                        .when(!self.appearance.has_backdrop(), |log| log.bg(colors.canvas))
-                        .p(SPACE_S3)
-                        .child(tail),
-                ),
+                self.log_viewport("archived-log-preview", &preview.scroll, tail, cx)
+                    .flex_1(),
             )
+    }
+
+    fn log_viewport(
+        &self,
+        id: &'static str,
+        scroll: &ScrollHandle,
+        text: String,
+        cx: &Context<Self>,
+    ) -> Div {
+        let colors = palette(cx);
+        let content = TEXT_MONO.apply(div().min_w_0().p(SPACE_S3).child(text));
+        column()
+            .min_h_0()
+            .border(STROKE_DIVIDER)
+            .border_color(colors.border)
+            .when(!self.appearance.has_backdrop(), |log| log.bg(colors.canvas))
+            .child(scrollable(id, scroll, content).role(Role::Log).flex_1())
     }
 }
 
