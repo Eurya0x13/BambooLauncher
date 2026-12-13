@@ -10,23 +10,30 @@ public final class GlibcWorkerProbe {
     private GlibcWorkerProbe() {}
 
     public static void main(String[] args) throws Exception {
-        if (System.getProperty("bamboo.android.privateDir") == null) {
-            System.setProperty("bamboo.android.privateDir", System.getProperty("java.io.tmpdir"));
+        if (args.length == 1 && "--host-managed".equals(args[0])) {
+            verifyAndRetire();
+            return;
         }
+        // The standalone Java processor loads both classes in the application loader.
+        System.setProperty("bamboo.android.privateDir", System.getProperty("java.io.tmpdir"));
         GlibcWorker.startGame();
         try {
-            // The system loader survives DestroyJavaVM. Give the probe its own
-            // loader so HotSpot can retire the GNU image before arming exit.
-            WeakReference<ClassLoader> loader = runIsolated();
-            for (int i = 0; i < 100 && loader.get() != null; i++) {
-                System.gc();
-                System.runFinalization();
-                Thread.sleep(10);
-            }
-            if (loader.get() != null) throw new IllegalStateException("LZ4 loader is still live");
+            verifyAndRetire();
         } finally {
             GlibcWorker.finishGame();
         }
+    }
+
+    private static void verifyAndRetire() throws Exception {
+        // The system loader survives DestroyJavaVM. Give the probe its own
+        // loader so HotSpot can retire the GNU image before arming exit.
+        WeakReference<ClassLoader> loader = runIsolated();
+        for (int i = 0; i < 100 && loader.get() != null; i++) {
+            System.gc();
+            System.runFinalization();
+            Thread.sleep(10);
+        }
+        if (loader.get() != null) throw new IllegalStateException("LZ4 loader is still live");
     }
 
     private static WeakReference<ClassLoader> runIsolated() throws Exception {

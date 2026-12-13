@@ -1,4 +1,5 @@
 #include "host.h"
+#include "../glibc-worker/lifecycle.h"
 #include "zink.h"
 #include "startup.h"
 #include "performance_tuner.h"
@@ -29,19 +30,7 @@
 #define ARRAY_LENGTH(array) (sizeof(array) / sizeof((array)[0]))
 
 static bool prepare_game(JNIEnv *env) {
-    jclass type = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorker");
-    jmethodID start = type ? (*env)->GetStaticMethodID(env, type, "startGame", "()V") : NULL;
-    if (!start) return false;
-    (*env)->CallStaticVoidMethod(env, type, start);
-    return !(*env)->ExceptionCheck(env) && bamboo_startup_register(env);
-}
-
-static void finish_game(JNIEnv *env) {
-    jclass type = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorker");
-    jmethodID finish = type ? (*env)->GetStaticMethodID(env, type, "finishGame", "()V") : NULL;
-    if (finish) {
-        (*env)->CallStaticVoidMethod(env, type, finish);
-    }
+    return bamboo_start_guest(env) && bamboo_startup_register(env);
 }
 
 #if BAMBOO_ANDROID_VULKAN_GAME
@@ -524,7 +513,7 @@ int bamboo_launch(ANativeActivity *activity) {
     bamboo_startup_enter_jvm();
     result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY], fields[LOG],
                              fields[MAIN], options, options_count,
-                             game_args, game_count, before_main, finish_game, true, exit_status_fd);
+                             game_args, game_count, before_main, bamboo_finish_guest, true, exit_status_fd);
 
 finish:
     bamboo_pacing_stop();
