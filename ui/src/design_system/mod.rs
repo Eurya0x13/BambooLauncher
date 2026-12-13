@@ -31,6 +31,8 @@ pub(crate) use form_dialog::{FormDialog, form_dialog};
 pub(crate) use gpui_kit::assets::IconName;
 pub(crate) use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 pub(crate) use gpui_kit::component::select::SelectEvent;
-pub(crate) use motion::{disclosure_body, menu_open_up, state_feedback};
+pub(crate) use motion::{
+    disclosure_body, menu_open_up, motion_progress, popup_entry, selection_amount, state_feedback,
+};
 pub(crate) use slider::square_slider;
 pub(crate) use theme::{Appearance, palette, panel_selection_fill, register_fonts};

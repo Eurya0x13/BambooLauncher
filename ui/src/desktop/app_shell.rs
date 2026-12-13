@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use crate::design_system::{
     Appearance, Button, ButtonVariant, IconName, StatusTone, loading_spinner, menu_open_up,
-    palette, progress, scaled_bamboo_mark, scaled_icon, state_feedback, tokens::*,
+    motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
 };
 
 use super::{
@@ -570,10 +570,9 @@ impl AppShell {
 
         let mut offset = Pixels::ZERO;
         if let Some((started, from)) = self.sidebar_slide {
-            let elapsed = started.elapsed();
-            if elapsed < MOTION_NORMAL && !cx.reduce_motion() {
-                let remaining = 1. - elapsed.as_secs_f32() / MOTION_NORMAL.as_secs_f32();
-                offset = from * remaining.powi(3);
+            let now = Instant::now();
+            if now.duration_since(started) < MOTION_NORMAL && !cx.reduce_motion() {
+                offset = from * (1. - motion_progress(started, now, MOTION_NORMAL));
                 window.request_animation_frame();
             } else {
                 self.sidebar_slide = None;
@@ -1001,7 +1000,17 @@ impl Render for AppShell {
                         .items_end()
                         .gap(SPACE_S2)
                         .children(self.notice.as_ref().map(|notice| {
+                            let now = Instant::now();
                             panel()
+                                .when(
+                                    !cx.reduce_motion()
+                                        && now.duration_since(notice.shown_at) < MOTION_FAST,
+                                    |panel| {
+                                        window.request_animation_frame();
+                                        let t = motion_progress(notice.shown_at, now, MOTION_FAST);
+                                        popup_entry(panel, t)
+                                    },
+                                )
                                 .id("operation-status")
                                 .role(if matches!(notice.tone, StatusTone::Danger) {
                                     Role::Alert
@@ -1011,9 +1020,7 @@ impl Render for AppShell {
                                 .child(
                                     row()
                                         .gap(SPACE_S2)
-                                        .child(state_feedback(
-                                            matches!(notice.tone, StatusTone::Success)
-                                                .then_some(notice.shown_at),
+                                        .child(
                                             div()
                                                 .flex()
                                                 .items_center()
@@ -1023,7 +1030,7 @@ impl Render for AppShell {
                                                     notice.tone.marker().unwrap_or(IconName::Info),
                                                     1.,
                                                 )),
-                                        ))
+                                        )
                                         .child(div().min_w_0().child(notice.message.clone())),
                                 )
                         }))

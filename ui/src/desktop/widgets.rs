@@ -40,6 +40,15 @@ pub(super) fn focus_text_on_desktop(
 }
 
 impl AppShell {
+    pub(super) fn detail_empty(&self, glyph: IconName, message: &'static str, cx: &App) -> Div {
+        self.workspace_panel(cx)
+            .flex_row()
+            .items_center()
+            .py(SPACE_S3)
+            .child(mark(None, glyph, BUTTON_SMALL, cx))
+            .child(TEXT_DETAIL.apply(muted(message, cx).id("detail-empty").role(Role::Status)))
+    }
+
     pub(super) fn workspace_panel(&self, cx: &App) -> Div {
         panel_on(self.appearance.workspace_surface(cx), cx)
     }

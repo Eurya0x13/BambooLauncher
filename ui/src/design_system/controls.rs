@@ -1,8 +1,4 @@
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, Switch, Tab, Tabs};
@@ -17,7 +13,12 @@ use gpui_kit::{
     UniformListScrollHandle, Window, canvas, div, fill, point, relative, size, transparent_black,
 };
 
-use super::{control_glyph, motion::selection_amount, palette, tokens::*};
+use super::{
+    control_glyph,
+    motion::{Transition, motion_progress, selection_amount},
+    palette,
+    tokens::*,
+};
 
 pub(crate) fn tabs(
     id: &'static str,
@@ -53,6 +54,11 @@ pub(crate) fn tabs(
                         .text_color(colors.text_muted)
                         .cursor_pointer()
                         .when(cfg!(target_os = "android"), |tab| tab.hover(preview))
+                        .when(!cfg!(target_os = "android") && !is_selected, |tab| {
+                            tab.hover(move |style| {
+                                style.bg(colors.surface_hover.opacity(surface_opacity))
+                            })
+                        })
                         .focus_visible(move |style| {
                             let style = if cfg!(target_os = "android") {
                                 preview(style)
@@ -106,8 +112,10 @@ struct TabUnderline {
 
 impl TabUnderline {
     fn position(self, now: Instant) -> (Pixels, Pixels) {
-        let elapsed = now.duration_since(self.started).as_secs_f32();
-        let remaining = (1. - (elapsed / MOTION_NORMAL.as_secs_f32()).min(1.)).powi(3);
+        if self.from == self.to {
+            return self.to;
+        }
+        let remaining = 1. - motion_progress(self.started, now, MOTION_NORMAL);
         (
             self.to.0 + (self.from.0 - self.to.0) * remaining,
             self.to.1 + (self.from.1 - self.to.1) * remaining,
@@ -356,24 +364,6 @@ pub(crate) fn progress_fill(id: ElementId, fraction: f32, color: Hsla) -> impl I
     }
 }
 
-const PROGRESS_TRANSITION: Duration = Duration::from_millis(180);
-
-#[derive(Clone, Copy)]
-struct ProgressTransition {
-    from: f32,
-    to: f32,
-    started: Instant,
-}
-
-impl ProgressTransition {
-    fn value_at(self, now: Instant) -> f32 {
-        let t = (now.duration_since(self.started).as_secs_f32()
-            / PROGRESS_TRANSITION.as_secs_f32())
-        .min(1.);
-        self.from + (self.to - self.from) * (1. - (1. - t).powi(3))
-    }
-}
-
 #[derive(IntoElement)]
 struct ProgressFill {
     id: ElementId,
@@ -385,37 +375,13 @@ impl RenderOnce for ProgressFill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = Instant::now();
         let state = window.use_keyed_state(self.id, cx, |_, _| {
-            Cell::new(ProgressTransition {
-                from: 0.,
-                to: self.fraction,
-                started: now,
-            })
+            Cell::new(Transition::settled(self.fraction, now))
         });
         let state = state.read(cx);
-        let mut transition = state.get();
-        if cx.reduce_motion() || self.fraction < transition.to {
-            transition = ProgressTransition {
-                from: self.fraction,
-                to: self.fraction,
-                started: now,
-            };
-        } else if self.fraction > transition.to {
-            transition = ProgressTransition {
-                from: transition.value_at(now),
-                to: self.fraction,
-                started: now,
-            };
-        }
+        let transition = state.get().advance(self.fraction, now, cx.reduce_motion());
         state.set(transition);
-        if transition.from != transition.to
-            && now.duration_since(transition.started) < PROGRESS_TRANSITION
-        {
-            window.request_animation_frame();
-        }
-        div()
-            .h_full()
-            .w(relative(transition.value_at(now)))
-            .bg(self.color)
+        let (fraction, _) = transition.sample(now, window);
+        div().h_full().w(relative(fraction)).bg(self.color)
     }
 }
 

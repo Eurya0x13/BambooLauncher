@@ -10,57 +10,80 @@ use gpui_kit::{
     Pixels, RenderOnce, Styled, Window, div,
 };
 
-use super::tokens::{MOTION_FAST, MOTION_NORMAL, SPACE_S2};
+use super::tokens::{MOTION_FAST, MOTION_NORMAL, SPACE_S1};
 
 #[derive(Clone, Copy)]
-struct Transition {
+pub(super) struct Transition {
     from: f32,
     to: f32,
     started: Instant,
+    duration: Duration,
 }
 
 impl Transition {
-    fn settled(value: f32, now: Instant) -> Self {
+    pub(super) fn settled(value: f32, now: Instant) -> Self {
         Self {
             from: value,
             to: value,
             started: now,
+            duration: Duration::ZERO,
         }
     }
 
-    fn value(self, now: Instant, duration: Duration) -> f32 {
-        self.from + (self.to - self.from) * progress(self.started, now, duration)
+    fn value(self, now: Instant) -> f32 {
+        if now.duration_since(self.started) >= self.duration {
+            return self.to;
+        }
+        self.from + (self.to - self.from) * motion_progress(self.started, now, self.duration)
     }
 
     fn retarget(self, target: f32, now: Instant, duration: Duration, reduce_motion: bool) -> Self {
-        if reduce_motion {
+        if reduce_motion || duration.is_zero() {
             Self::settled(target, now)
         } else if self.to == target {
             self
         } else {
             Self {
-                from: self.value(now, duration),
+                from: self.value(now),
                 to: target,
                 started: now,
+                duration,
             }
         }
     }
 
-    fn sample(self, now: Instant, duration: Duration, window: &Window) -> (f32, bool) {
-        let running = self.from != self.to && now.duration_since(self.started) < duration;
-        if running {
-            window.request_animation_frame();
+    pub(super) fn advance(self, target: f32, now: Instant, reduce_motion: bool) -> Self {
+        // A lower value belongs to a reset or a new task. Never tween backwards.
+        self.retarget(
+            target,
+            now,
+            MOTION_NORMAL,
+            reduce_motion || target < self.to,
+        )
+    }
+
+    pub(super) fn sample(self, now: Instant, window: &Window) -> (f32, bool) {
+        if self.from == self.to || now.duration_since(self.started) >= self.duration {
+            return (self.to, false);
         }
-        (self.value(now, duration), running)
+        window.request_animation_frame();
+        (self.value(now), true)
     }
 }
 
-fn progress(started: Instant, now: Instant, duration: Duration) -> f32 {
-    let fraction = (now.duration_since(started).as_secs_f32() / duration.as_secs_f32()).min(1.);
-    1. - (1. - fraction).powi(3)
+pub(super) fn ease_out(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
 }
 
-pub(super) fn selection_amount(
+pub(crate) fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f32 {
+    let elapsed = now.duration_since(started);
+    if elapsed >= duration {
+        return 1.;
+    }
+    ease_out(elapsed.as_secs_f32() / duration.as_secs_f32())
+}
+
+pub(crate) fn selection_amount(
     id: ElementId,
     selected: bool,
     window: &mut Window,
@@ -78,7 +101,7 @@ pub(super) fn selection_amount(
         .get()
         .retarget(target, now, MOTION_FAST, cx.reduce_motion());
     state.set(next);
-    next.sample(now, MOTION_FAST, window).0
+    next.sample(now, window).0
 }
 
 pub(crate) fn disclosure_body(
@@ -112,12 +135,13 @@ impl RenderOnce for DisclosureBody {
             height: Cell::new(Pixels::ZERO),
         });
         let value = state.read(cx);
+        let duration = if open { MOTION_NORMAL } else { MOTION_FAST };
         let next = value
             .transition
             .get()
-            .retarget(target, now, MOTION_NORMAL, cx.reduce_motion());
+            .retarget(target, now, duration, cx.reduce_motion());
         value.transition.set(next);
-        let (amount, running) = next.sample(now, MOTION_NORMAL, window);
+        let (amount, running) = next.sample(now, window);
         let height = value.height.get() * amount;
         div()
             .w_full()
@@ -141,13 +165,16 @@ pub(crate) fn menu_open_up(
 ) -> impl IntoElement {
     menu.with_animation(
         id,
-        Animation::new(MOTION_NORMAL).with_easing(|t| 1. - (1. - t).powi(3)),
-        |menu, amount| {
-            menu.relative()
-                .top(SPACE_S2 * (1. - amount))
-                .opacity(0.84 + 0.16 * amount)
-        },
+        Animation::new(MOTION_FAST).with_easing(ease_out),
+        popup_entry,
     )
+}
+
+pub(crate) fn popup_entry<T: Styled>(panel: T, amount: f32) -> T {
+    panel
+        .relative()
+        .top(SPACE_S1 * (1. - amount))
+        .opacity(0.84 + 0.16 * amount)
 }
 
 pub(crate) fn state_feedback(started: Option<Instant>, element: Div) -> impl IntoElement {
@@ -169,7 +196,7 @@ impl RenderOnce for StateFeedback {
             }),
             |element, started| {
                 window.request_animation_frame();
-                element.opacity(0.55 + 0.45 * progress(started, now, MOTION_FAST))
+                element.opacity(0.76 + 0.24 * motion_progress(started, now, MOTION_FAST))
             },
         )
     }

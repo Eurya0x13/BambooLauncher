@@ -1,17 +1,17 @@
-use std::time::Instant;
+use std::{cell::Cell, time::Instant};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 use crate::design_system::{
-    Button, palette, scrollable,
+    Button, motion_progress, palette, scrollable,
     tokens::{
         BUTTON_MEDIUM, DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE, SPACE_S1, SPACE_S2,
-        SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, ui_length,
+        SPACE_S3, SPACE_S4, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, ui_length,
     },
 };
 
@@ -23,6 +23,7 @@ pub(super) struct PageScaffold {
     frame_width: Option<Pixels>,
     header_top: Pixels,
     header_bottom: Pixels,
+    body_bottom: Pixels,
     title_companion: Option<AnyElement>,
     topbar_back: Option<Button>,
     activities: Vec<PageActivity>,
@@ -69,11 +70,11 @@ struct PageFooter {
     padding: Pixels,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum PageMotion {
     MainPage,
     Body {
-        started: Instant,
+        event: Instant,
         start_offset: Pixels,
     },
     Tab {
@@ -85,7 +86,7 @@ pub(super) enum PageMotion {
 impl PageMotion {
     pub(super) fn slide_from(start_offset: Pixels) -> Self {
         Self::Body {
-            started: Instant::now(),
+            event: Instant::now(),
             start_offset,
         }
     }
@@ -94,11 +95,62 @@ impl PageMotion {
         Self::Tab {
             selected,
             start_offset: if selected > previous {
-                SPACE_S6
+                SPACE_S3
             } else {
-                -SPACE_S6
+                -SPACE_S3
             },
         }
+    }
+}
+
+// The event distinguishes repeated wizard steps. Start timing when the new
+// content is rendered, so loading a page cannot consume its transition.
+#[derive(Clone, Copy)]
+struct PageEntry {
+    motion: PageMotion,
+    started: Option<Instant>,
+    offset: Pixels,
+}
+
+impl PageEntry {
+    fn update(previous: Option<Self>, motion: PageMotion, now: Instant, reduced: bool) -> Self {
+        if let Some(mut entry) = previous {
+            if reduced {
+                entry.started = None;
+            }
+            if entry.motion == motion {
+                return entry;
+            }
+            // A rapid tab change replaces the content immediately. Finish the
+            // current movement without another jump or flash under the pointer.
+            if matches!(
+                (entry.motion, motion),
+                (PageMotion::Tab { .. }, PageMotion::Tab { .. })
+            ) && entry.remaining(now) > 0.
+            {
+                entry.motion = motion;
+                return entry;
+            }
+        }
+        Self {
+            motion,
+            started: (!reduced).then_some(now),
+            offset: match motion {
+                PageMotion::MainPage => SPACE_S3,
+                PageMotion::Body { start_offset, .. } | PageMotion::Tab { start_offset, .. } => {
+                    start_offset
+                }
+            },
+        }
+    }
+
+    fn remaining(self, now: Instant) -> f32 {
+        let duration = match self.motion {
+            PageMotion::MainPage => MOTION_PAGE,
+            _ => MOTION_NORMAL,
+        };
+        self.started
+            .map_or(0., |start| 1. - motion_progress(start, now, duration))
     }
 }
 
@@ -115,6 +167,7 @@ impl PageScaffold {
             frame_width: None,
             header_top: DESKTOP_PAGE_TOP_PADDING,
             header_bottom: SPACE_S4,
+            body_bottom: padding,
             title_companion: None,
             topbar_back: None,
             activities: Vec::new(),
@@ -143,6 +196,11 @@ impl PageScaffold {
     pub(super) fn header_padding(mut self, top: Pixels, bottom: Pixels) -> Self {
         self.header_top = top;
         self.header_bottom = bottom;
+        self
+    }
+
+    pub(super) fn body_bottom(mut self, padding: Pixels) -> Self {
+        self.body_bottom = padding;
         self
     }
 
@@ -314,7 +372,7 @@ impl RenderOnce for PageScaffold {
             .when(self.fixed_body, |body| {
                 body.flex().flex_col().h_full().min_h_0().pb(SPACE_S3)
             })
-            .when(!self.fixed_body, |body| body.pb(self.padding))
+            .when(!self.fixed_body, |body| body.pb(self.body_bottom))
             .children(self.body);
         let body = if self.fixed_body {
             div()
@@ -356,35 +414,49 @@ impl RenderOnce for PageScaffold {
             .min_w_0()
             .child(body)
             .children(self.inspector);
-        let viewport = div().flex().flex_1().min_h_0().min_w_0().overflow_hidden();
-        let body = match self.motion {
-            Some(PageMotion::Tab {
-                selected,
-                start_offset,
-            }) => viewport.child(body.with_animation(
-                ("tab-body-enter", selected),
-                Animation::new(MOTION_PAGE).with_easing(|t| 1. - (1. - t).powi(2)),
-                move |body, progress| {
-                    body.relative()
-                        .left(ui_length(start_offset) * (1. - progress))
-                        .opacity(0.60 + 0.40 * progress)
-                },
-            )),
-            Some(PageMotion::Body {
-                started,
-                start_offset,
-            }) if !cx.reduce_motion() => {
-                let elapsed = started.elapsed();
-                if elapsed < MOTION_NORMAL {
-                    let remaining =
-                        (1. - elapsed.as_secs_f32() / MOTION_NORMAL.as_secs_f32()).powi(3);
-                    window.request_animation_frame();
-                    viewport.child(body.relative().left(start_offset * remaining))
-                } else {
-                    body
-                }
+        let entry = self.motion.and_then(|motion| {
+            let state = window.with_element_namespace(self.id.clone(), |window| {
+                window.use_keyed_state("page-entry", cx, |_, _| Cell::new(None))
+            });
+            let state = state.read(cx);
+            let now = Instant::now();
+            let entry = PageEntry::update(state.get(), motion, now, cx.reduce_motion());
+            let remaining = entry.remaining(now);
+            state.set(Some(entry));
+            if remaining > 0. {
+                window.request_animation_frame();
+                Some((entry.offset * remaining, remaining))
+            } else {
+                None
             }
-            _ => body,
+        });
+        let main = matches!(self.motion, Some(PageMotion::MainPage));
+        let body = body.when_some(entry.filter(|_| !main), |body, (offset, remaining)| {
+            body.relative()
+                .left(ui_length(offset))
+                .opacity(1. - 0.12 * remaining)
+        });
+        let body = match self.motion {
+            Some(PageMotion::Tab { selected, .. }) => {
+                body.id(("tab-body", selected)).into_any_element()
+            }
+            _ => body.into_any_element(),
+        };
+        // Clip translated content only while moving. Keep settled pages free
+        // of extra layout containers and leave focus outlines unobstructed.
+        let viewport = |child: AnyElement, moving: bool| {
+            if moving {
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(child)
+                    .into_any_element()
+            } else {
+                child
+            }
         };
 
         let content = div()
@@ -401,7 +473,13 @@ impl RenderOnce for PageScaffold {
                     })
                     .child(header),
             )
-            .child(body);
+            .child(viewport(body, entry.is_some() && !main))
+            .when_some(entry.filter(|_| main), |content, (offset, remaining)| {
+                content
+                    .relative()
+                    .top(ui_length(offset))
+                    .opacity(1. - 0.16 * remaining)
+            });
 
         let page = div()
             .id(self.id)
@@ -409,31 +487,11 @@ impl RenderOnce for PageScaffold {
             .min_w_0()
             .min_h_0()
             .flex()
-            .flex_col();
-        const CONTENT_ID: &str = "main-page-enter";
-        let page = if matches!(self.motion, Some(PageMotion::MainPage)) {
-            page.child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(content.with_animation(
-                        CONTENT_ID,
-                        Animation::new(MOTION_PAGE).with_easing(|t| 1. - (1. - t).powi(2)),
-                        |content, progress| {
-                            content
-                                .relative()
-                                .top(SPACE_S6 * (1. - progress))
-                                .opacity(0.55 + 0.45 * progress)
-                        },
-                    )),
-            )
-        } else {
-            // Keep tab focus and underline state when the first tab switch ends page entry.
-            page.child(content.id(CONTENT_ID))
-        };
+            .flex_col()
+            .child(viewport(
+                content.into_any_element(),
+                entry.is_some() && main,
+            ));
 
         page.when_some(self.footer, |page, footer| {
             page.child(
