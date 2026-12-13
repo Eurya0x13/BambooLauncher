@@ -119,3 +119,6 @@ fi
 javac --release 8 -d "$scratch" "$root/android/java/com/eurya0x13/bamboo/launcher/DownloadLifecycle.java" \
     "$tests/java/DownloadLifecycleTest.java"
 java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.DownloadLifecycleTest
+javac --release 8 -d "$scratch" "$root/android/java/com/eurya0x13/bamboo/launcher/UpdatePolicy.java" \
+    "$tests/java/UpdatePolicyTest.java"
+java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.UpdatePolicyTest

@@ -191,7 +191,7 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
     for notice in sorted((native / "vulkan-notices").glob("*")):
         archive.write(notice, f"assets/licenses/vulkan/{notice.name}")
     if (native / "libMobileGL.so").is_file():
-        notices = game_assets / "mobilegl-qa/notices"
+        notices = native / "mobilegl-notices"
         for notice in sorted(notices.rglob("*")):
             if notice.is_file():
                 archive.write(notice, "assets/licenses/mobilegl/" + notice.relative_to(notices).as_posix())
@@ -207,9 +207,6 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
         for asset in sorted(tuner_assets.rglob("*")):
             if asset.is_file():
                 archive.write(asset, "assets/" + asset.relative_to(tuner_assets).as_posix())
-    if (native / "libswappy.so").is_file() or baseline:
-        for patch in ("mobilegl-native-swap.patch", "mobilegl-swap-result.patch", "mobilegl-swap-interval.patch"):
-            archive.write(third_party / "mobilegl" / patch, "assets/licenses/mobilegl/" + patch)
     if baseline:
         metadata = {"schema_version": 1, "baseline": baseline, "native_sha256": {}}
         if (native / "swappy-notices/fence-status.patch").is_file():
@@ -220,8 +217,6 @@ with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive
             metadata["performance_tuner"] = True
         if frame_timeline:
             metadata["frame_timeline"] = True
-            observer = third_party / "mobilegl/mobilegl-frame-observer.patch"
-            archive.write(observer, "assets/licenses/mobilegl/mobilegl-frame-observer.patch")
         for library in sorted(native.glob("*.so")):
             metadata["native_sha256"][library.name] = sha256(library.read_bytes()).hexdigest()
         archive.writestr("assets/game/frame-baseline.json", json.dumps(metadata, indent=2) + "\n")

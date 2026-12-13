@@ -347,16 +347,14 @@ fi
 mg="$output/mobilegl-qa"
 mkdir -p "$mg"
 mg="$(cd -- "$mg" && pwd -P)"
-if [[ "$variant" == sdl3-vulkan ]]; then
-    mkdir -p "$mg/notices"
-elif [[ "$variant" == embedded-session ]]; then
-    mkdir -p "$mg/notices"
+mkdir -p "$native/mobilegl-notices"
+if [[ "$variant" == embedded-session ]]; then
     mkdir -p "$staging/session-classes"
     javac --release 17 -d "$staging/session-classes" "$project_dir/test/android/java/EmbeddedSession.java"
     jar --create --file "$output/embedded-session.jar" -C "$staging/session-classes" .
-elif [[ "$hooked_mobilegl" == 1 ]]; then
+elif [[ "$variant" != sdl3-vulkan && "$hooked_mobilegl" == 1 ]]; then
     bash "$script_dir/mobilegl/build-mobilegl.sh" "$mg" "$ndk" "$native"
-else
+elif [[ "$variant" != sdl3-vulkan ]]; then
     release=v26.11-alpha.1
     apk="$mg/MobileGL-plugin-$release.apk"
     source="$mg/MobileGL-$release.tar.gz"
@@ -368,14 +366,13 @@ else
     for library in MobileGL MobileGLServer; do
         unzip -p "$apk" "lib/arm64-v8a/lib$library.so" > "$native/lib$library.so"
     done
-    mkdir -p "$mg/notices"
     for notice in LICENSE COPYING COPYING.LESSER README.md; do
-        tar -xOf "$source" "MobileGL-${release#v}/$notice" > "$mg/notices/$notice"
+        tar -xOf "$source" "MobileGL-${release#v}/$notice" > "$native/mobilegl-notices/$notice"
     done
     printf '%s\n' \
         https://github.com/MobileGL-Dev/MobileGL/commit/9df3600f878b2059012b4057bcb560daba816f06 \
         https://github.com/MobileGL-Dev/MobileGL/actions/runs/44864389283/artifacts/14693160770 \
-        "https://github.com/MobileGL-Dev/MobileGL/releases/tag/$release" > "$mg/notices/SOURCE.txt"
+        "https://github.com/MobileGL-Dev/MobileGL/releases/tag/$release" > "$native/mobilegl-notices/SOURCE.txt"
 fi
 if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
     vulkan_driver_config turnip
@@ -416,6 +413,7 @@ if [[ "$variant" == launcher ]]; then
 6.6.5 ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288
 OSHI_OVERLAYS
     install -D -m 644 -t "${3:?pass the launcher native output directory}" "$native"/*.so
+    install -D -m 644 -t "$3/mobilegl-notices" "$native/mobilegl-notices/"*
     install -D -m 644 -t "$3/lwjgl3-notices" "$native/lwjgl3-notices/"*
     install -D -m 644 -t "$3/openal-notices" "$native/openal-notices/"*
     install -D -m 644 -t "$3/jna-notices" "$native/jna-notices/"*
@@ -474,7 +472,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_dir/dev/bamboo/game/FrameRateHud.java"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
-python3 - "$staging" "$mg/notices" "${filament_notices[@]}" <<'PY'
+python3 - "$staging" "$native/mobilegl-notices" "${filament_notices[@]}" <<'PY'
 from pathlib import Path
 import sys
 from zipfile import ZIP_STORED, ZipFile

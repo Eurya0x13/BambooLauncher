@@ -31,3 +31,8 @@ for path in "${paths[@]}"; do
         rm -f -- "$source/$path"
     fi
 done
+
+# Ship only patches actually applied to this diagnostic build.
+if [[ -n ${3:-} ]]; then
+    install -Dm644 -t "$3" "${active[@]}"
+fi

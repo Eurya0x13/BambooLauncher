@@ -94,7 +94,8 @@ jobs:
           path: |
             ${{ env.VALIDATION_DIR }}/game-assets/runtimes/.releases
             ${{ env.VALIDATION_DIR }}/game-assets/.releases
-          key: android-runtime-${{ env.JDK_CACHE_KEY }}-${{ env.SDK_CACHE_KEY }}
+            ${{ env.VALIDATION_DIR }}/game-assets/mobilegl-qa/.releases
+          key: android-runtime-${{ env.JDK_CACHE_KEY }}-${{ env.SDK_CACHE_KEY }}-${{ hashFiles('scripts/android/runtime-releases.sha256') }}
       - name: Build validation APK
         run: |
           bash scripts/core/prepare-agent-deps.sh "$VALIDATION_DIR/game-assets"
@@ -106,6 +107,15 @@ jobs:
           unzip -tq "$VALIDATION_APK" assets/licenses/vulkan/{ZINK,TURNIP,PANVK}-NOTICE \
             lib/arm64-v8a/lib{EGL_bamboo_zink,gallium_dri,vulkan_turnip,vulkan_panfrost}.so \
             lib/arm64-v8a/libbamboo_vulkan_{turnip,panvk}.so
+          source scripts/android/runtime-release.sh
+          runtime_release BambooMGL "" ""
+          mg="$VALIDATION_DIR/game-assets/mobilegl-qa/.releases/$release_hash/BambooMGL-android-arm64-v8a.tar.gz"
+          expected=$(mktemp -d)
+          tar -C "$expected" -xzf "$mg"
+          unzip -p "$VALIDATION_APK" lib/arm64-v8a/libMobileGL.so | cmp - "$expected/libMobileGL.so"
+          for notice in LICENSE COPYING COPYING.LESSER README.md SOURCE.txt REVISION; do
+            unzip -p "$VALIDATION_APK" "assets/licenses/mobilegl/$notice" | cmp - "$expected/$notice"
+          done
           unzip -tq "$VALIDATION_APK" assets/game/glibc-worker-native.jar \
             assets/runtimes/jre{8,17,21,25}-android-arm64.tar.xz assets/runtimes/runtimes.sha256 \
             lib/arm64-v8a/lib{bamboo_glibc,glibc_bridge,guest_loader}.so lib/arm64-v8a/libguest_service.so \
