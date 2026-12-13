@@ -46,6 +46,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 ash = { version = "0.38", default-features = false, features = ["loaded"] }

@@ -65,6 +65,21 @@ pub(in crate::minecraft) struct Store {
     _locks: (File, Option<File>, File),
 }
 
+// Keep the world visible even if the process dies before staging cleanup.
+// Some removable filesystems only support ordinary rename.
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+fn exchange_world(original: &Path, staged: &Path) -> io::Result<bool> {
+    use rustix::{
+        fs::{CWD, RenameFlags, renameat_with},
+        io::Errno,
+    };
+    match renameat_with(CWD, original, CWD, staged, RenameFlags::EXCHANGE) {
+        Ok(()) => Ok(true),
+        Err(Errno::NOSYS | Errno::OPNOTSUPP | Errno::INVAL) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn now() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)?
@@ -97,7 +112,11 @@ pub(in crate::minecraft) fn session_lock(world: &Path) -> Result<Option<File>> {
     };
     ensure!(m.is_file(), tr!("存档锁无效"));
     let lock = File::options().read(true).write(true).open(&path)?;
-    lock.try_lock().context(tr!("存档正在使用，请退出世界"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => bail!(tr!("存档正在使用，请退出世界")),
+        Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+    }
     // Java FileChannel.lock uses POSIX record locks, independent of flock on Linux.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     {
@@ -106,7 +125,11 @@ pub(in crate::minecraft) fn session_lock(world: &Path) -> Result<Option<File>> {
         range.l_type = libc::F_WRLCK as _;
         range.l_whence = libc::SEEK_SET as _;
         if unsafe { libc::fcntl(lock.as_raw_fd(), libc::F_SETLK, &range) } == -1 {
-            return Err(io::Error::last_os_error()).context(tr!("存档正在使用，请退出世界"));
+            let error = io::Error::last_os_error();
+            if matches!(error.raw_os_error(), Some(libc::EAGAIN | libc::EACCES)) {
+                bail!(tr!("存档正在使用，请退出世界"));
+            }
+            return Err(error.into());
         }
     }
     Ok(Some(lock))
@@ -325,6 +348,10 @@ impl Store {
         if replace && present {
             let session = session_lock(&original)?;
             self.save_locked(&folder, Kind::BeforeOverwrite, &session)?;
+            #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+            if exchange_world(&original, &new)? {
+                return Ok(folder);
+            }
             let old = stage.path().join("previous");
             fs::rename(&original, &old)?;
             if let Err(error) = fs::rename(&new, &original) {

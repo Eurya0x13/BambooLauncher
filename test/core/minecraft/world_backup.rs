@@ -73,7 +73,10 @@ fn locking_and_corruption_never_replace_a_world() -> Result<()> {
     let source = world(root, "River")?;
     let lock = File::open(source.join("session.lock"))?;
     lock.try_lock()?;
-    assert!(perform(root, Action::Save("River".into())).is_err());
+    let error = perform(root, Action::Save("River".into()))
+        .err()
+        .expect("locked world");
+    assert_eq!(format!("{error:#}"), tr!("存档正在使用，请退出世界"));
     drop(lock);
     let (list, _) = perform(root, Action::Save("River".into()))?;
     let id = list.backups[0].id.clone();
@@ -134,6 +137,36 @@ fn refuses_redirected_paths_and_ambiguous_folders() -> Result<()> {
         assert!(perform(root, Action::Save(name.into())).is_err());
     }
     assert!(perform(root, Action::List)?.0.backups.is_empty());
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+#[test]
+fn exchange_keeps_world_visible_without_staging_cleanup() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    for relative in ["instances/instance-1", "shared-game"] {
+        let root = tmp.path().join(relative);
+        let original = world(&root, "Lake")?;
+        let staged = root.join("game/.restore-test/new");
+        let region = original.join("region/r.0.mca");
+        assert_eq!(
+            exchange_world(&original, &staged).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(fs::read_to_string(&region)?, "original");
+        fs::create_dir_all(staged.join("region"))?;
+        fs::copy(original.join(LEVEL_FILE), staged.join(LEVEL_FILE))?;
+        fs::write(staged.join("region/r.0.mca"), "restored")?;
+        assert!(exchange_world(&original, &staged)?);
+        // A killed process leaves the previous directory behind.
+        assert_eq!(fs::read_to_string(&region)?, "restored");
+        assert_eq!(
+            fs::read_to_string(staged.join("region/r.0.mca"))?,
+            "original"
+        );
+        perform(&root, Action::SetAutomatic(3))?;
+        assert_eq!(automatic(&root)?, 1);
+    }
     Ok(())
 }
 

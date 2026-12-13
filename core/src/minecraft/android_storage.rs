@@ -54,6 +54,25 @@ fn digest(path: &Path) -> Result<[u8; 32]> {
 }
 
 pub fn relocate(source: &Path, destination_root: &Path) -> Result<PathBuf> {
+    relocate_inner(source, destination_root, |path| {
+        Ok(super::storage::capacity(path)?.available)
+    })
+    .map_err(
+        |error| match error.downcast_ref::<io::Error>().map(io::Error::kind) {
+            Some(io::ErrorKind::PermissionDenied) => {
+                error.context(tr!("无法访问实例或目标存储，请检查存储权限后重试。"))
+            }
+            Some(io::ErrorKind::StorageFull) => error.context(tr!("目标存储空间不足。")),
+            _ => error,
+        },
+    )
+}
+
+fn relocate_inner(
+    source: &Path,
+    destination_root: &Path,
+    available: impl FnOnce(&Path) -> io::Result<u64>,
+) -> Result<PathBuf> {
     let name = source.file_name().context("Missing instance name")?;
     ensure!(
         name.as_bytes().starts_with(b"instance-")
@@ -71,16 +90,17 @@ pub fn relocate(source: &Path, destination_root: &Path) -> Result<PathBuf> {
     let _source = game_directory::lock(source)?;
     let _active = game_directory::lock_if_present(source)?;
     let _target = game_directory::lock(&dest)?;
-    ensure!(
-        fs::symlink_metadata(&dest).is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
-        tr!("目标存储已有同名实例，未覆盖。")
-    );
+    match fs::symlink_metadata(&dest) {
+        Ok(_) => anyhow::bail!(tr!("目标存储已有同名实例，未覆盖。")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
     let items = inventory(source)?;
     let required = items
         .iter()
         .fold(0u64, |n, (_, bytes, _)| n.saturating_add(*bytes));
     ensure!(
-        super::storage::capacity(&instances)?.available >= required,
+        available(&instances)? >= required,
         tr!("目标存储空间不足。")
     );
     let staging = tempfile::tempdir_in(&instances)?;

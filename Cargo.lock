@@ -620,6 +620,7 @@ dependencies = [
  "regex",
  "reqwest",
  "roxmltree 0.21.2",
+ "rustix",
  "rustls",
  "semver",
  "serde",
