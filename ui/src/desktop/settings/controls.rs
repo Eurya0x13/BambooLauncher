@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, Choice, ControlSize, SelectEvent, SelectFieldState,
-    new_select, palette, square_slider, tabs, toggle, tokens::*,
+    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, SelectEvent,
+    SelectFieldState, icon, new_select, palette, square_slider, tabs, toggle, tokens::*,
 };
 use crate::desktop::app_shell::AppShell;
 use crate::desktop::widgets::{column, muted, row};
@@ -333,13 +333,7 @@ impl AppShell {
 
     pub(super) fn controls_page(&self, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
         let surface = self.appearance.workspace_surface(cx);
-        // Three previews need room for two button clusters and a centre crosshair.
-        let preset_min = if cfg!(target_os = "android") {
-            px(180.) * 3. + SPACE_S3 * 2. + DESKTOP_MAIN_PADDING * 2.
-        } else {
-            px(760.)
-        };
-        let narrow = width < preset_min * self.appearance.ui_scale();
+        let narrow = width < px(440.) * self.appearance.ui_scale();
         let sub_tabs = [
             (ControlSubTab::Mode, tr!("操作模式")),
             (ControlSubTab::Sensitivity, tr!("视角灵敏度")),
@@ -368,7 +362,7 @@ impl AppShell {
                 cx,
             ))
             .when(self.controls.sub_tab == ControlSubTab::Mode, |col| {
-                col.child(self.controls_mode_section(narrow, surface, cx))
+                col.child(self.controls_mode_section(narrow, cx))
             })
             .when(self.controls.sub_tab == ControlSubTab::Sensitivity, |col| {
                 col.child(self.controls_sensitivity_section(surface, cx))
@@ -378,12 +372,7 @@ impl AppShell {
             })
     }
 
-    fn controls_mode_section(
-        &self,
-        narrow: bool,
-        surface: gpui_kit::Hsla,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    fn controls_mode_section(&self, narrow: bool, cx: &Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
         let active = self.controls.store.active();
         let presets = [
@@ -404,77 +393,64 @@ impl AppShell {
             ),
         ];
 
-        let preset_cards = div()
-            .flex()
-            .gap(SPACE_S3)
-            .when_else(narrow, |d| d.flex_col(), |d| d.flex_row())
-            .children(presets.into_iter().map(|(kind, title, desc)| {
-                let selected = active.preset == kind;
-                let preview = preset_schematic(kind, selected, cx);
-                column()
-                    .when_else(narrow, |card| card.w_full(), |card| card.flex_1())
-                    .bg(surface)
-                    .border(STROKE_DIVIDER)
-                    .border_color(if selected {
-                        colors.accent
-                    } else {
-                        colors.border
-                    })
-                    .p(if cfg!(target_os = "android") {
-                        SPACE_S2
-                    } else {
-                        SPACE_S3
-                    })
-                    .gap(if cfg!(target_os = "android") {
-                        SPACE_S1
-                    } else {
-                        SPACE_S2
-                    })
-                    .child(preview)
-                    .child(
-                        row()
-                            .justify_between()
-                            .items_center()
-                            .child(TEXT_LABEL.apply(div().child(title)))
-                            .children(selected.then(|| {
+        let modes = self.settings_group("01", tr!("操作模式"), cx).children(
+            presets
+                .into_iter()
+                .enumerate()
+                .map(|(index, (kind, title, desc))| {
+                    let selected = active.preset == kind;
+                    let id = match kind {
+                        PresetKind::TwoFinger => "preset-two-finger",
+                        PresetKind::FourFinger => "preset-four-finger",
+                        PresetKind::ClassicDpad => "preset-classic-dpad",
+                        PresetKind::Custom => "preset-custom",
+                    };
+                    let content = row()
+                        .w_full()
+                        .when(!narrow, |r| {
+                            r.child(
                                 div()
-                                    .px(SPACE_S2)
-                                    .line_height(ui_length(TEXT_LABEL.line_height))
+                                    .w(px(96.))
                                     .flex_shrink_0()
-                                    .bg(colors.accent)
-                                    .text_color(colors.on_accent)
-                                    .text_size(px(11.))
-                                    .child(tr!("当前"))
-                            })),
-                    )
-                    .child(muted(desc, cx).flex_grow(1.))
-                    .child(
-                        Button::new(
-                            match kind {
-                                PresetKind::TwoFinger => "preset-two-finger",
-                                PresetKind::FourFinger => "preset-four-finger",
-                                PresetKind::ClassicDpad => "preset-classic-dpad",
-                                PresetKind::Custom => "preset-custom",
-                            },
-                            if selected {
-                                tr!("已启用")
-                            } else {
-                                tr!("切换为此模式")
-                            },
+                                    .child(preset_schematic(kind, selected, cx)),
+                            )
+                        })
+                        .child(
+                            column()
+                                .flex_1()
+                                .gap(SPACE_S1)
+                                .child(TEXT_LABEL.apply(div().child(title)))
+                                .child(TEXT_CAPTION.apply(muted(desc, cx).whitespace_normal())),
                         )
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .selected_on_panel(selected, surface)
-                        .size(ControlSize::Small)
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                view.controls.store.select_preset(kind, current_language());
-                                view.controls.sync_profiles(window, cx);
-                                view.save_touch_controls(cx);
-                            },
-                        )),
-                    )
-            }));
+                        .child(
+                            div()
+                                .w(SPACE_S4)
+                                .flex_shrink_0()
+                                .text_color(colors.accent)
+                                .children(selected.then(|| icon(IconName::Check))),
+                        );
+                    div()
+                        .when(index > 0, |d| {
+                            d.border_t(STROKE_DIVIDER)
+                                .border_color(self.appearance.workspace_divider(cx))
+                        })
+                        .child(
+                            Button::with_content(id, format!("{title} - {desc}"), content)
+                                .tile()
+                                .full_width()
+                                .variant(ButtonVariant::Ghost)
+                                .padding(SPACE_S2, SPACE_S2)
+                                .selected_row(selected)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    if view.controls.store.active().preset != kind {
+                                        view.controls.store.select_preset(kind, current_language());
+                                        view.controls.sync_profiles(window, cx);
+                                        view.save_touch_controls(cx);
+                                    }
+                                })),
+                        )
+                }),
+        );
 
         let profile_actions = row()
             .child(
@@ -530,20 +506,24 @@ impl AppShell {
             count = active.widgets.len()
         );
 
-        column().gap(SPACE_S4).child(preset_cards).child(
-            card(surface, cx)
-                .child(setting_row(
-                    tr!("布局方案"),
-                    &widget_summary,
-                    menu(
-                        "controls-profile",
-                        tr!("布局方案"),
-                        &self.controls.profile,
+        column().gap(SPACE_S4).child(modes).child(
+            self.settings_group("02", tr!("布局方案"), cx)
+                .child(
+                    setting_row(
+                        tr!("当前"),
+                        &widget_summary,
+                        menu(
+                            "controls-profile",
+                            tr!("布局方案"),
+                            &self.controls.profile,
+                            cx,
+                        ),
                         cx,
-                    ),
-                    cx,
-                ))
-                .child(setting_group(tr!("方案管理"), "", profile_actions, cx)),
+                    )
+                    .border_t(px(0.))
+                    .px_0(),
+                )
+                .child(setting_group(tr!("方案管理"), "", profile_actions, cx).px_0()),
         )
     }
 
@@ -809,7 +789,7 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
     } else {
         colors.border
     };
-    let unit = |value: f32| px(value) / SHELL_SCALE;
+    let unit = |value: f32| px(value * 0.48);
     let dot = |size: f32, circle: bool| {
         div()
             .w(unit(size))
@@ -823,9 +803,6 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
         .relative()
         .w_full()
         .h(unit(86.))
-        .when(cfg!(target_os = "android"), |preview| {
-            preview.max_w(px(180.)).mx_auto()
-        })
         .border(STROKE_DIVIDER)
         .border_color(colors.border)
         .overflow_hidden()

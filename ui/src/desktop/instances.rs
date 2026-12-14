@@ -517,6 +517,7 @@ impl AppShell {
         &mut self,
         width: gpui_kit::Pixels,
         compact_header: bool,
+        collapse_filters: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let field_surface = self.appearance.workspace_surface(cx);
@@ -573,32 +574,36 @@ impl AppShell {
         } else {
             (None, select_all)
         };
+        let mobile = cfg!(target_os = "android");
         let toolbar = row()
             .items_end()
-            .child(div().flex_1().child(search_field_on(
+            .when(mobile, |r| r.gap(SPACE_S2))
+            .child(div().flex_1().min_w_0().child(search_field_on(
                 "instance-query",
                 tr!("查询名称"),
-                !compact_header,
+                !collapse_filters,
                 &list.query,
                 field_surface,
                 cx,
             )))
-            .when(!compact_header, |toolbar| {
-                toolbar.child(Self::instance_filters(list, field_surface, false, cx))
+            .when(!collapse_filters, |toolbar| {
+                let filters = Self::instance_filters(list, field_surface, mobile, cx);
+                toolbar.child(
+                    filters.when(mobile, |r| r.flex_1().flex_grow(2.).min_w_0().gap(SPACE_S2)),
+                )
             });
         let switcher = row()
             .border_b(STROKE_DIVIDER)
             .border_color(self.appearance.workspace_divider(cx))
             .flex_wrap()
             .gap(SPACE_S2)
-            .when(!compact_header, |r| {
-                r.child(
-                    row()
-                        .flex_1()
-                        .child(TEXT_H3.apply(div().text_color(colors.accent).child("01")))
-                        .child(TEXT_H3.apply(div().child(tr!("实例库")))),
-                )
-            })
+            .child(
+                row()
+                    .flex_1()
+                    .min_w(ui_length(px(120.)))
+                    .child(TEXT_H3.apply(div().text_color(colors.accent).child("01")))
+                    .child(TEXT_H3.apply(div().child(tr!("实例库")))),
+            )
             .child(tabs(
                 "instance-view-tabs",
                 &[tr!("列表"), tr!("网格")],
@@ -636,7 +641,6 @@ impl AppShell {
                 })),
             );
         let page = PageScaffold::new("instances-page", tr!("实例"), DESKTOP_MAIN_PADDING)
-            .large_title(!compact_header)
             .title_companion(
                 (list.multi_select || !self.library.instances.is_empty()).then(|| {
                     let (id, caption) = if list.multi_select {
@@ -724,7 +728,7 @@ impl AppShell {
                     .gap(SPACE_S2)
                     .child(toolbar)
                     .children(
-                        (compact_header && list.filters_expanded)
+                        (collapse_filters && list.filters_expanded)
                             .then(|| Self::instance_filters(list, field_surface, true, cx)),
                     )
                     .child(switcher),
@@ -740,9 +744,14 @@ impl AppShell {
         }
 
         if grid {
-            let gap = if compact { SPACE_S2 } else { px(14.) };
+            let gap = if compact || mobile { SPACE_S2 } else { px(14.) };
+            let min_tile = if mobile {
+                px(228.) * self.appearance.ui_scale()
+            } else {
+                px(220.)
+            };
             let cols = (f32::from(width - DESKTOP_MAIN_PADDING * 2. + gap)
-                / f32::from(px(220.) + gap))
+                / f32::from(min_tile + gap))
             .floor()
             .clamp(1., 6.) as u16;
             return page.track_scroll(&list.grid_scroll).body(
@@ -756,64 +765,116 @@ impl AppShell {
                     .children(visible.into_iter().map(|(_, instance)| {
                         let id = instance.id;
                         let checked = list.selected.contains(&id);
-                        let tile = column()
-                            .w_full()
-                            .gap(if compact { SPACE_S2 } else { SPACE_S3 })
-                            .child(
-                                row()
-                                    .items_start()
-                                    .justify_between()
-                                    .child(instance_mark(
-                                        instance,
-                                        false,
-                                        if compact { icon_size } else { px(42.) },
-                                        cx,
-                                    ))
-                                    .child(TEXT_CAPTION.apply(
-                                        self.instance_status(instance, cx).min_w_0().truncate(),
-                                    )),
-                            )
-                            .child(
-                                TEXT_H3.apply(
-                                    div()
-                                        .w_full()
-                                        .h(ui_length(TEXT_H3.line_height * 2.))
-                                        .whitespace_normal()
-                                        .line_clamp(2)
-                                        .text_ellipsis()
-                                        .child(instance.name.clone()),
-                                ),
-                            )
-                            .children(
-                                list.organizer
-                                    .labels(id)
-                                    .next()
-                                    .map(|_| labels(list.organizer.labels(id), checked, cx)),
-                            )
-                            .child(
-                                row()
-                                    .gap(SPACE_S2)
-                                    .child(
-                                        TEXT_LABEL.apply(
-                                            muted(
-                                                format!(
-                                                    "{}  /  {}",
-                                                    instance.version,
-                                                    instance.loader.label()
+                        let tile = if mobile {
+                            column()
+                                .w_full()
+                                .gap(SPACE_S1)
+                                .child(
+                                    row()
+                                        .gap(SPACE_S2)
+                                        .child(instance_mark(instance, false, BUTTON_SMALL, cx))
+                                        .child(
+                                            column()
+                                                .flex_1()
+                                                .gap_0()
+                                                .child(TEXT_LABEL.apply(
+                                                    div().truncate().child(instance.name.clone()),
+                                                ))
+                                                .child(
+                                                    TEXT_CAPTION.apply(
+                                                        muted(
+                                                            format!(
+                                                                "{}  /  {}",
+                                                                instance.version,
+                                                                instance.loader.label()
+                                                            ),
+                                                            cx,
+                                                        )
+                                                        .truncate(),
+                                                    ),
                                                 ),
+                                        )
+                                        .child(if list.multi_select {
+                                            checkbox_mark(checked, cx).into_any_element()
+                                        } else {
+                                            icon(IconName::ChevronRight).into_any_element()
+                                        }),
+                                )
+                                .child(
+                                    row()
+                                        .gap(SPACE_S2)
+                                        .justify_between()
+                                        .child(TEXT_CAPTION.apply(
+                                            self.instance_status(instance, cx).min_w_0().truncate(),
+                                        ))
+                                        .children(list.organizer.labels(id).next().map(|_| {
+                                            div().min_w_0().overflow_hidden().child(labels(
+                                                list.organizer.labels(id).take(1),
+                                                checked,
                                                 cx,
-                                            )
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate(),
-                                        ),
-                                    )
-                                    .child(if list.multi_select {
-                                        checkbox_mark(checked, cx).into_any_element()
-                                    } else {
-                                        icon(IconName::ChevronRight).into_any_element()
-                                    }),
-                            );
+                                            ))
+                                        })),
+                                )
+                        } else {
+                            column()
+                                .w_full()
+                                .gap(if compact { SPACE_S2 } else { SPACE_S3 })
+                                .child(
+                                    row()
+                                        .items_start()
+                                        .justify_between()
+                                        .child(instance_mark(
+                                            instance,
+                                            false,
+                                            if compact { icon_size } else { px(42.) },
+                                            cx,
+                                        ))
+                                        .child(TEXT_CAPTION.apply(
+                                            self.instance_status(instance, cx).min_w_0().truncate(),
+                                        )),
+                                )
+                                .child(
+                                    TEXT_H3.apply(
+                                        div()
+                                            .w_full()
+                                            .h(ui_length(TEXT_H3.line_height * 2.))
+                                            .whitespace_normal()
+                                            .line_clamp(2)
+                                            .text_ellipsis()
+                                            .child(instance.name.clone()),
+                                    ),
+                                )
+                                .children(
+                                    list.organizer
+                                        .labels(id)
+                                        .next()
+                                        .map(|_| labels(list.organizer.labels(id), checked, cx)),
+                                )
+                                .child(
+                                    row()
+                                        .gap(SPACE_S2)
+                                        .child(
+                                            TEXT_LABEL.apply(
+                                                muted(
+                                                    format!(
+                                                        "{}  /  {}",
+                                                        instance.version,
+                                                        instance.loader.label()
+                                                    ),
+                                                    cx,
+                                                )
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate(),
+                                            ),
+                                        )
+                                        .child(if list.multi_select {
+                                            checkbox_mark(checked, cx).into_any_element()
+                                        } else {
+                                            icon(IconName::ChevronRight).into_any_element()
+                                        }),
+                                )
+                        };
                         div()
                             .id(("instance-tile", id))
                             .flex()
@@ -833,10 +894,24 @@ impl AppShell {
                                 .tile()
                                 .full_width()
                                 .variant(ButtonVariant::Secondary)
-                                .fill_height(if compact { px(128.) } else { px(174.) })
+                                .fill_height(if mobile {
+                                    if compact { px(68.) } else { px(76.) }
+                                } else if compact {
+                                    px(128.)
+                                } else {
+                                    px(174.)
+                                })
                                 .padding(
-                                    if compact { SPACE_S2 } else { SPACE_S4 },
-                                    if compact { SPACE_S2 } else { SPACE_S4 },
+                                    if mobile || compact {
+                                        SPACE_S2
+                                    } else {
+                                        SPACE_S4
+                                    },
+                                    if mobile || compact {
+                                        SPACE_S2
+                                    } else {
+                                        SPACE_S4
+                                    },
                                 )
                                 .surface_opacity(field_surface.a)
                                 .track_focus(&list.row_focus[&id])

@@ -269,7 +269,7 @@ section_order = ["basic", "global_game"]
 basic_rows = ["language", "sync_game_language", "version_isolation", "check_game_integrity", "game_window_size"]
 global_rows = ["java_selection", "memory_allocation", "process_priority", "graphics_settings", "advanced_launch"]
 default_collapsed = ["java_selection", "graphics_settings", "advanced_launch"]
-language = { control = "menu_item", options = ["auto", "zh-CN", "en-US"], default = "auto", fallback = "en-US", when = "on_save" }
+language = { control = "menu_item", options = ["auto", "zh-CN", "en-US"], default = "auto", fallback = "en-US", when = "on_change" }
 sync_game_language = { control = "switch", default = false, platforms = ["desktop", "android"], when = "before_launch" }
 version_isolation = { control = "menu_item", options = ["all", "modded", "none"], default = "modded", scope = "new_instances" }
 check_game_integrity = { control = "switch", default = true, when = "before_launch" }

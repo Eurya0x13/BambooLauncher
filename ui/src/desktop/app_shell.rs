@@ -999,7 +999,11 @@ impl Render for AppShell {
         let compact_header = layout.compact;
         let workspace_width = layout.width;
         let show_filters = match self.route {
-            Route::Instances => compact_header,
+            Route::Instances => {
+                compact_header
+                    && (!cfg!(target_os = "android")
+                        || workspace_width < px(560.) * self.appearance.ui_scale())
+            }
             Route::Resources => {
                 cfg!(target_os = "android")
                     && (safe_height < COMPACT_RESOURCES_HEIGHT
@@ -1012,7 +1016,9 @@ impl Render for AppShell {
         };
         let mut page = match self.route {
             Route::Home => self.home_page(window, workspace_width, cx),
-            Route::Instances => self.instances_page(workspace_width, compact_header, cx),
+            Route::Instances => {
+                self.instances_page(workspace_width, compact_header, show_filters, cx)
+            }
             Route::ExportInstances => self.instance_export_page(cx),
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
             Route::Detail(id) => self.instance_detail(id, layout, safe_height, cx),
@@ -1028,9 +1034,13 @@ impl Render for AppShell {
         };
         if matches!(
             self.route,
-            Route::Settings | Route::Multiplayer | Route::Resources
+            Route::Instances
+                | Route::Resources
+                | Route::Multiplayer
+                | Route::Settings
+                | Route::Accounts
         ) {
-            page = page.large_title(!compact_header && safe_height >= px(720.));
+            page = page.large_title(!compact_header);
         }
         let back = page.take_topbar_back();
         let activities = page.take_activities();

@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputEvent, SelectEvent,
+        Button, ButtonVariant, Choice, ControlSize, IconName, InputEvent, SelectEvent,
         SelectFieldState, TextareaState, disclosure_body, inline_icon, menu_field, new_select,
         palette, square_slider, technical_field, toggle, tokens::*,
     },
@@ -216,6 +216,7 @@ fn options<T: Clone + PartialEq>(
 mod automation;
 
 struct GlobalForm {
+    pending_save: Option<gpui_kit::Task<()>>,
     #[cfg(not(target_os = "android"))]
     commands: automation::Form,
     language: Entity<SelectFieldState<LanguagePreference>>,
@@ -262,6 +263,7 @@ impl GlobalForm {
             }
             if choice != Isolation::None {
                 form.accepted_isolation = choice;
+                view.save_global_game(window, cx);
                 cx.notify();
                 return;
             }
@@ -286,12 +288,14 @@ impl GlobalForm {
                         field.update(cx, |state, cx| {
                             state.set_selected_value(&Isolation::None, window, cx);
                         });
+                        view.save_global_game(window, cx);
                     }
                 },
             );
         })
         .detach();
-        Self {
+        let form = Self {
+            pending_save: None,
             language: select(
                 LanguagePreference::OPTIONS
                     .map(|value| Choice::localized(value, value.label()))
@@ -338,13 +342,51 @@ impl GlobalForm {
                 window,
                 cx,
             ),
+        };
+        // Subscribe only to confirmed edits on the global form. Instance overrides
+        // and programmatic choice refreshes must not write global preferences.
+        fn watch<T: Clone + PartialEq + 'static>(
+            field: &Entity<SelectFieldState<T>>,
+            window: &mut Window,
+            cx: &mut Context<AppShell>,
+        ) {
+            cx.subscribe_in(field, window, |view, _, event, window, cx| {
+                if matches!(event, SelectEvent::Confirm(Some(_))) {
+                    view.save_global_game(window, cx);
+                }
+            })
+            .detach();
         }
+        watch(&form.language, window, cx);
+        watch(&form.window_mode, window, cx);
+        watch(&form.download_source, window, cx);
+        watch(&form.game.java, window, cx);
+        watch(&form.game.priority, window, cx);
+        watch(&form.game.java_scheduling, window, cx);
+        watch(&form.game.api, window, cx);
+        watch(&form.game.render_percent, window, cx);
+        watch(&form.game.touch_profile, window, cx);
+        watch(&form.game.opengl, window, cx);
+        watch(&form.game.vulkan, window, cx);
+        #[cfg(target_os = "linux")]
+        watch(&form.game.gpu, window, cx);
+        cx.subscribe_in(
+            &form.game.args,
+            window,
+            |view, _, event, window, cx| match event {
+                InputEvent::Change => view.schedule_game_save(window, cx),
+                InputEvent::Blur => view.save_global_game(window, cx),
+                _ => {}
+            },
+        )
+        .detach();
+        form
     }
 
     fn value(&self, saved: &GlobalSettings, cx: &App) -> GlobalSettings {
         GlobalSettings {
             #[cfg(not(target_os = "android"))]
-            commands: self.commands.value(cx),
+            commands: saved.commands.clone(),
             language: self
                 .language
                 .read(cx)
@@ -442,7 +484,7 @@ impl AdvancedForm {
                 .default_value(limit as f32)
         });
         let memory_ui = ui.clone();
-        cx.subscribe(&slider, move |_, _, event, cx| {
+        cx.subscribe_in(&slider, window, move |view, _, event, window, cx| {
             if let SliderEvent::Change(value) = event {
                 memory_ui.update(cx, |ui, _| {
                     ui.memory = Some(MemorySetting {
@@ -450,7 +492,12 @@ impl AdvancedForm {
                         limit_mib: value.end().round() as u32,
                     })
                 });
+                if !local {
+                    view.schedule_game_save(window, cx);
+                }
                 cx.notify();
+            } else if !local {
+                view.save_global_game(window, cx);
             }
         })
         .detach();
@@ -913,6 +960,7 @@ impl AdvancedForm {
                         (MemoryMode::Manual, tr!("手动分配")),
                     ]
                     .map(|(mode, label)| {
+                        let local = self.local;
                         let state = self.ui.clone();
                         let slider = self.slider.clone();
                         Button::new(("memory-mode", mode as u32), label)
@@ -921,7 +969,7 @@ impl AdvancedForm {
                             .min_width(RADIO_GROUP_MINIMUM_BUTTON_WIDTH)
                             .variant(ButtonVariant::Outline)
                             .selected_on_panel(game.memory.mode == mode, surface)
-                            .on_click(cx.listener(move |_, _, window, cx| {
+                            .on_click(cx.listener(move |view, _, window, cx| {
                                 let value = state.read(cx).memory.unwrap_or(game.memory);
                                 if mode == value.mode {
                                     return;
@@ -933,6 +981,9 @@ impl AdvancedForm {
                                 let limit = (value.limit_mib as f32)
                                     .clamp(slider_state.min_value(), slider_state.max_value());
                                 slider.update(cx, |slider, cx| slider.set_value(limit, window, cx));
+                                if !local {
+                                    view.save_global_game(window, cx);
+                                }
                                 cx.notify();
                             }))
                     }),
@@ -1335,12 +1386,40 @@ impl AppShell {
         }
     }
 
+    fn schedule_game_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(form) = self.game_settings.form.as_mut() {
+            form.pending_save = Some(cx.spawn_in(window, async move |view, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(350))
+                    .await;
+                let _ = view.update_in(cx, |view, window, cx| view.save_global_game(window, cx));
+            }));
+        }
+    }
+
     fn save_global_game(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.game_settings.form.as_mut() else {
+            return;
+        };
+        form.pending_save = None;
+        let saved = &self.game_settings.saved;
+        let mut value = form.value(saved, cx);
+        // A partially typed JVM argument must not block unrelated settings.
+        if jvm_arguments(&value.game.jvm_args).is_err() {
+            value.game.jvm_args.clone_from(&saved.game.jvm_args);
+        }
+        if value != *saved {
+            self.persist_game_settings(value, window, cx);
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn apply_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.game_settings.form else {
             return;
         };
-        let value = form.value(&self.game_settings.saved, cx);
-        #[cfg(not(target_os = "android"))]
+        let mut value = self.game_settings.saved.clone();
+        value.commands = form.commands.value(cx);
         if value.commands != self.game_settings.saved.commands && !value.commands.is_empty() {
             if let Err(error) = value.commands.validate() {
                 self.notify_error(format!("{error:#}"), cx);
@@ -1355,7 +1434,11 @@ impl AppShell {
                 ButtonVariant::Primary,
                 window,
                 cx,
-                move |view, window, cx| view.persist_game_settings(value, window, cx),
+                move |view, window, cx| {
+                    let mut latest = view.game_settings.saved.clone();
+                    latest.commands = value.commands;
+                    view.persist_game_settings(latest, window, cx);
+                },
             );
             return;
         }
@@ -1393,7 +1476,7 @@ impl AppShell {
         if let Some(form) = self.wizard.as_ref().and_then(|wizard| wizard.form.as_ref()) {
             form.game.sync_inherited_memory(memory, window, cx);
         }
-        self.notify_success(tr!("已保存全局游戏设置"), cx);
+        cx.notify();
     }
 
     pub(in crate::desktop) fn settings_group(
@@ -1417,7 +1500,6 @@ impl AppShell {
             return page;
         };
         let settings = &self.game_settings;
-        let value = form.value(&settings.saved, cx);
         let surface = self.appearance.workspace_surface(cx);
         let integrity = form.integrity.clone();
         let sync_game_language = form.sync_game_language.clone();
@@ -1425,7 +1507,7 @@ impl AppShell {
             .settings_group("02", tr!("全局游戏设置"), cx)
             .child(form.game.rows(settings, surface, cx));
         #[cfg(not(target_os = "android"))]
-        let advanced = advanced.child(form.commands.render(cx));
+        let advanced = advanced.child(form.commands.render(&settings.saved.commands, cx));
         let window: AnyElement = if cfg!(target_os = "android") {
             TEXT_LABEL.apply(muted(tr!("全屏"), cx)).into_any_element()
         } else {
@@ -1458,8 +1540,9 @@ impl AppShell {
                                 tr!("游戏语言跟随启动器"),
                                 *sync_game_language.read(cx),
                                 false,
-                                cx.listener(move |_, enabled, _, cx| {
-                                    sync_game_language.update(cx, |value, _| *value = *enabled)
+                                cx.listener(move |view, enabled, window, cx| {
+                                    sync_game_language.update(cx, |value, _| *value = *enabled);
+                                    view.save_global_game(window, cx);
                                 }),
                             ),
                             cx,
@@ -1478,8 +1561,9 @@ impl AppShell {
                                 tr!("检查游戏完整性"),
                                 *integrity.read(cx),
                                 false,
-                                cx.listener(move |_, enabled, _, cx| {
-                                    integrity.update(cx, |value, _| *value = *enabled)
+                                cx.listener(move |view, enabled, window, cx| {
+                                    integrity.update(cx, |value, _| *value = *enabled);
+                                    view.save_global_game(window, cx);
                                 }),
                             ),
                             cx,
@@ -1514,34 +1598,6 @@ impl AppShell {
                 )
                 .child(advanced),
         );
-        if value != settings.saved {
-            page =
-                page.footer(
-                    row()
-                        .justify_end()
-                        .child(
-                            Button::new("cancel-global-settings", tr!("取消"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.game_settings.form =
-                                        Some(GlobalForm::new(&view.game_settings, window, cx));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("save-global-settings", tr!("保存"))
-                                .tile()
-                                .variant(ButtonVariant::Primary)
-                                .state(ButtonState::disabled_if(
-                                    jvm_arguments(&value.game.jvm_args).is_err(),
-                                ))
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.save_global_game(window, cx)
-                                })),
-                        ),
-                );
-        }
         page
     }
 

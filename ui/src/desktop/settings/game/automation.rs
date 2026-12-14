@@ -53,10 +53,10 @@ impl Form {
         }
     }
 
-    pub(super) fn render(&self, cx: &Context<AppShell>) -> Div {
+    pub(super) fn render(&self, saved: &LaunchCommands, cx: &Context<AppShell>) -> Div {
         let toggle = self.open.clone();
         let open = *self.open.read(cx);
-        let enabled = !self.value(cx).is_empty();
+        let enabled = !saved.is_empty();
         div()
             .child(disclosure(
                 "game-automation",
@@ -71,12 +71,17 @@ impl Form {
                 cx,
             ))
             .child(disclosure_body("game-automation-body", open.then(|| {
+                let draft = self.value(cx);
                 inset(cx)
                     .child(muted(tr!("填写程序绝对路径和参数，用双引号包住含空格的路径。留空即关闭。"), cx))
                     .child(technical_field("game-command-before", tr!("启动前命令"), &self.before, cx))
                     .child(technical_field("game-command-after", tr!("退出后命令"), &self.after, cx))
                     .child(muted(tr!("每条命令最多等待 60 秒。启动前命令失败会中止启动。退出后命令需要启动器保持打开。"), cx))
-                    .children(self.value(cx).validate().err().map(|e| error_label(format!("{e:#}"), cx)))
+                    .children((draft != *saved).then(|| row().justify_end().child(
+                        Button::new("apply-launch-commands", tr!("应用更改")).tile().variant(ButtonVariant::Primary)
+                        .on_click(cx.listener(|view, _, window, cx| view.apply_commands(window, cx)))
+                    )))
+                    .children(draft.validate().err().map(|e| error_label(format!("{e:#}"), cx)))
             })))
     }
 }

@@ -267,7 +267,7 @@ impl AppShell {
                 .full_width()
                 .variant(ButtonVariant::Ghost)
                 .selected_in_content(current)
-                .padding(SPACE_S4, SPACE_S3)
+                .padding(SPACE_S3, SPACE_S2)
                 .track_focus(&self.accounts.row_focus[&id])
                 .on_click(cx.listener(move |view, _, _, cx| view.select_account(id, cx)));
 
@@ -307,11 +307,16 @@ impl AppShell {
             .id("account-list")
             .role(Role::List)
             .aria_label(tr!("账户列表"))
-            .border(STROKE_DIVIDER)
-            .border_color(colors.border)
-            .bg(surface)
             .children(items);
-        page.body(accounts)
+        let count = self.library.accounts.len();
+        let title = self
+            .detail_section("01", tr!("账户列表"), cx)
+            .child(TEXT_CAPTION.apply(muted(tr_format!("共 {total} 项", total = count), cx)));
+        page.body(
+            self.detail_tile(layout.compact, cx)
+                .child(title)
+                .child(accounts),
+        )
     }
 
     fn account_actions(
@@ -327,6 +332,11 @@ impl AppShell {
                 .tile()
                 .variant(ButtonVariant::Ghost)
                 .padding(SPACE_S2, SPACE_S1)
+                .min_width(if compact || key == "remove-account" {
+                    gpui_kit::px(0.)
+                } else {
+                    BUTTON_MEDIUM * 3.
+                })
                 .size(ControlSize::Small)
         };
         row()
