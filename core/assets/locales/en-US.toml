@@ -1,5 +1,7 @@
 # Chinese source messages are the keys. Keep interpolation arguments in both languages.
 [messages]
+"暂时无法预览皮肤" = "Skin preview unavailable"
+"暂时无法预览披风" = "Cape preview unavailable"
 "请在系统设置中允许安装，返回后再次点击安装。" = "Allow installation in system settings, then return and tap Install again."
 "安装包的版本、签名或校验值不匹配。" = "The package version, signature or checksum does not match."
 "无法启动系统安装，请检查可用空间后重试。" = "Could not start the system installer. Check available space and retry."

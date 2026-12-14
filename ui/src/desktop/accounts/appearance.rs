@@ -17,7 +17,12 @@ impl Asset for Head {
     }
 }
 
-pub(super) fn head(id: Uuid, size: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(in crate::desktop) fn head(
+    id: Uuid,
+    size: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let image = window.use_asset::<Head>(&id, cx).flatten();
     div()
         .size(size)
@@ -28,12 +33,12 @@ pub(super) fn head(id: Uuid, size: Pixels, window: &mut Window, cx: &mut App) ->
 
 struct Preview {
     skin: Skin,
-    face: Arc<Image>,
+    views: Arc<Image>,
 }
 impl Preview {
-    fn new(skin: Skin) -> anyhow::Result<Self> {
+    fn new(skin: Skin, cape: Option<&skin::CapeTexture>) -> anyhow::Result<Self> {
         Ok(Self {
-            face: Arc::new(Image::from_bytes(ImageFormat::Png, skin.portrait()?)),
+            views: Arc::new(Image::from_bytes(ImageFormat::Png, skin.preview(cape)?)),
             skin,
         })
     }
@@ -48,6 +53,8 @@ pub(super) struct Form {
     name: String,
     pub(super) online: bool,
     data: Option<Data>,
+    current: Option<Preview>,
+    cape: Option<Arc<skin::CapeTexture>>,
     pending: Option<Preview>,
     busy: bool,
     error: Option<String>,
@@ -81,6 +88,8 @@ impl AppShell {
             name: account.name.clone(),
             online: account.kind == AccountKind::Microsoft,
             data: None,
+            current: None,
+            cape: None,
             pending: None,
             busy: false,
             error: None,
@@ -126,9 +135,24 @@ impl AppShell {
             }
             // A failed read after a successful write must not replay the upload.
             Ok::<_, anyhow::Error>(if online {
-                skin::wardrobe(uuid).map(Data::Online)
+                skin::wardrobe(uuid).map(|wardrobe| {
+                    let cape = wardrobe.active_cape().map(Arc::new);
+                    let skin = if wardrobe.active_model().is_some() {
+                        wardrobe.active_skin()
+                    } else {
+                        crate::minecraft::account::head::default_skin(uuid).ok()
+                    };
+                    let current = skin.and_then(|s| Preview::new(s, cape.as_deref()).ok());
+                    (Data::Online(wardrobe), current, cape)
+                })
             } else {
-                skin::offline(uuid).map(|skin| Data::Offline(skin.map(|s| s.model)))
+                skin::offline(uuid).map(|skin| {
+                    let model = skin.as_ref().map(|s| s.model);
+                    let current = skin
+                        .or_else(|| crate::minecraft::account::head::default_skin(uuid).ok())
+                        .and_then(|s| Preview::new(s, None).ok());
+                    (Data::Offline(model), current, None)
+                })
             })
         });
         cx.spawn(async move |view, cx| {
@@ -149,7 +173,11 @@ impl AppShell {
                     Ok(read) => {
                         form.pending = None;
                         match read {
-                            Ok(data) => form.data = Some(data),
+                            Ok((data, current, cape)) => {
+                                form.data = Some(data);
+                                form.current = current;
+                                form.cape = cape;
+                            }
                             Err(e) => {
                                 form.data = None;
                                 form.error = Some(format!("{e:#}"));
@@ -180,6 +208,7 @@ impl AppShell {
         form.busy = true;
         form.error = None;
         let key = form.key.clone();
+        let cape = form.cape.clone();
         let selection = (!builtin).then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -193,7 +222,9 @@ impl AppShell {
                 let Some(selection) = selection else {
                     return cx
                         .background_executor()
-                        .spawn(async move { Preview::new(Skin::builtin(model)?).map(Some) })
+                        .spawn(async move {
+                            Preview::new(Skin::builtin(model)?, cape.as_deref()).map(Some)
+                        })
                         .await;
                 };
                 let Some(path) = selection.await??.and_then(|paths| paths.into_iter().next())
@@ -211,7 +242,7 @@ impl AppShell {
                         let path = source.path();
                         #[cfg(not(target_os = "android"))]
                         let path = path.as_path();
-                        Preview::new(Skin::load(path, model)?).map(Some)
+                        Preview::new(Skin::load(path, model)?, cape.as_deref()).map(Some)
                     })
                     .await
             }
@@ -240,14 +271,11 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut body = column()
-            .gap(SPACE_S2)
-            .child(TEXT_H3.apply(div().child(form.name.clone())))
-            .children(
-                form.error
-                    .clone()
-                    .map(|e| status(e, StatusTone::Danger, cx)),
-            );
+        let mut body = column().gap(SPACE_S2).children(
+            form.error
+                .clone()
+                .map(|e| status(e, StatusTone::Danger, cx)),
+        );
         if form.busy {
             return body
                 .child(status(tr!("正在处理角色外观…"), StatusTone::Active, cx))
@@ -266,22 +294,56 @@ impl AppShell {
             Data::Offline(model) => *model,
             Data::Online(wardrobe) => wardrobe.active_model(),
         };
-        let size = SPACE_S8 + SPACE_S6;
-        let portrait = if let Some(preview) = &form.pending {
-            img(preview.face.clone()).size(size).into_any_element()
+        let preview = form.pending.as_ref().or(form.current.as_ref());
+        let label = if form.pending.is_some() {
+            tr!("待应用皮肤")
+        } else if current.is_some() {
+            tr!("当前皮肤")
         } else {
-            head(form.uuid, size, window, cx)
+            tr!("默认皮肤")
         };
-        body = body.child(row().gap(SPACE_S2).child(portrait).child(muted(
-            if let Some(p) = form.pending.as_ref() {
-                format!("{} - {}", tr!("待应用皮肤"), model_label(p.skin.model))
-            } else if let Some(model) = current {
-                format!("{} - {}", tr!("当前皮肤"), model_label(model))
-            } else {
-                tr!("默认皮肤").to_owned()
-            },
-            cx,
-        )));
+        let active = match data {
+            Data::Online(wardrobe) => wardrobe.capes.iter().find(|cape| cape.active()),
+            _ => None,
+        };
+        let scale = if window.viewport_size().height < gpui_kit::px(600.)
+            || window.viewport_size().width < gpui_kit::px(480.)
+        {
+            3.
+        } else {
+            5.
+        };
+        let colors = palette(cx);
+        let info = column()
+            .gap(SPACE_S1)
+            .flex_1()
+            .child(TEXT_H3.apply(div().truncate().child(form.name.clone())))
+            .child(TEXT_CAPTION.apply(div().text_color(colors.accent).child(label)))
+            .children(preview.map(|p| muted(model_label(p.skin.model), cx)))
+            .children(active.map(|cape| {
+                TEXT_CAPTION
+                    .apply(muted(format!("{} · {}", tr!("披风"), cape.alias), cx).truncate())
+            }));
+        body = body.child(
+            row()
+                .p(SPACE_S3)
+                .gap(SPACE_S4)
+                .bg(colors.surface)
+                .border(STROKE_DIVIDER)
+                .border_color(colors.border)
+                .children(preview.map(|p| {
+                    img(p.views.clone())
+                        .w(gpui_kit::px(40. * scale))
+                        .h(gpui_kit::px(32. * scale))
+                        .flex_shrink_0()
+                }))
+                .child(info),
+        );
+        if preview.is_none() {
+            body = body.child(muted(tr!("暂时无法预览皮肤"), cx));
+        } else if active.is_some() && form.cape.is_none() {
+            body = body.child(muted(tr!("暂时无法预览披风"), cx));
+        }
         body = body
             .child(muted(
                 if form.online {

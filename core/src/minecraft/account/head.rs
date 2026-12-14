@@ -92,6 +92,10 @@ pub(super) fn from_skin(skin: &Skin) -> Result<Vec<u8>> {
 // Use the low bit of Java UUID.hashCode() for the launcher's two default
 // portraits. This never changes the game profile or overwrites a saved skin.
 pub fn fallback(id: Uuid) -> Result<Vec<u8>> {
+    default_skin(id)?.portrait()
+}
+
+pub fn default_skin(id: Uuid) -> Result<Skin> {
     let parity = id
         .as_bytes()
         .chunks_exact(4)
@@ -102,7 +106,7 @@ pub fn fallback(id: Uuid) -> Result<Vec<u8>> {
     } else {
         Model::Slim
     };
-    Skin::builtin(model)?.portrait()
+    Skin::builtin(model)
 }
 
 fn texture_url(server: &str, profile_id: Uuid, profile: &Value) -> Option<Url> {
@@ -120,7 +124,11 @@ fn texture_url(server: &str, profile_id: Uuid, profile: &Value) -> Option<Url> {
     {
         return None;
     }
-    let mut url = Url::parse(textures["textures"]["SKIN"]["url"].as_str()?).ok()?;
+    checked_texture_url(server, textures["textures"]["SKIN"]["url"].as_str()?)
+}
+
+fn checked_texture_url(server: &str, raw: &str) -> Option<Url> {
+    let mut url = Url::parse(raw).ok()?;
     if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
         return None;
     }
@@ -176,20 +184,25 @@ pub fn saved(key: Uuid) -> Option<Vec<u8>> {
         return None;
     }
     let profile: Value = microsoft::json_body(response).ok()?;
-    let mut response = client
-        .get(texture_url(&server, id, &profile)?.as_str())
-        .call()
-        .ok()?;
+    let bytes = download_texture(texture_url(&server, id, &profile)?)?;
+    Skin::new(&bytes, Model::Classic).ok()?.portrait().ok()
+}
+
+pub(super) fn official_texture(raw: &str) -> Option<Vec<u8>> {
+    download_texture(checked_texture_url(MOJANG, raw)?)
+}
+
+fn download_texture(url: Url) -> Option<Vec<u8>> {
+    let mut response = microsoft::agent().get(url.as_str()).call().ok()?;
     if response.status() != 200 {
         return None;
     }
-    let bytes = response
+    response
         .body_mut()
         .with_config()
         .limit(super::skin::MAX)
         .read_to_vec()
-        .ok()?;
-    Skin::new(&bytes, Model::Classic).ok()?.portrait().ok()
+        .ok()
 }
 
 #[cfg(test)]

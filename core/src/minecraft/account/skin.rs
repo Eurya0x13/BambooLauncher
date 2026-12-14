@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Read, path::Path};
 use uuid::Uuid;
 
+mod preview;
+pub use preview::CapeTexture;
+
 pub(super) const MAX: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +140,8 @@ pub(crate) fn offline_agent(uuid: Uuid, dir: &Path) -> Result<Option<agent::Agen
 pub struct Cape {
     pub id: Uuid,
     pub alias: String,
+    #[serde(default)]
+    url: String,
     state: String,
 }
 impl Cape {
@@ -147,6 +152,8 @@ impl Cape {
 
 #[derive(Deserialize)]
 struct RemoteSkin {
+    #[serde(default)]
+    url: String,
     state: String,
     variant: String,
 }
