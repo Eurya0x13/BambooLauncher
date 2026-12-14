@@ -1,6 +1,25 @@
 # BambooLauncher 界面档案
 
-**设计系统 1.7 · 2026-12-13**　[组件和页面规范](../DESIGN_SYSTEM.md) · [布局与动效参数](../../assets/design/tokens.toml)
+**设计系统 1.8 · 2026-12-15**　[组件和页面规范](../DESIGN_SYSTEM.md) · [布局与动效参数](../../assets/design/tokens.toml)
+
+## 1.8 · 设置条目
+
+以下对照来自同一个 1280 × 938 的 Linux 桌面窗口，使用隔离的测试目录。扫描结果和磁盘容量取自测试环境。点击图片可查看原图。
+
+| 页面 | 调整前 | 调整后 |
+| --- | --- | --- |
+| 游戏目录 | [![原目录布局](settings-directories-before.png)](settings-directories-before.png) | [![目录主行最小高度 56，文件数和容量分列对齐](settings-directories-after.png)](settings-directories-after.png) |
+| Java 运行时 | [![原运行时表格](settings-java-before.png)](settings-java-before.png) | [![记录统计移入分组标题，表格共用磁贴边框](settings-java-after.png)](settings-java-after.png) |
+
+验收时点击目录行的上沿和下沿附近，确认两处都能展开和收起。核对「其他启动器数据」与上方容量列的右边缘，末行保留空位。Java 记录的路径与操作按列对齐。
+
+## 1.8 · 皮肤预览
+
+[原头像预览](skin-before.png) · [当前皮肤正反面](skin-after.png) · [待应用皮肤正反面](skin-pending.png)
+
+桌面离线测试账户使用内置细手臂皮肤，改选粗手臂皮肤时仅更新预览。点击取消后，正面、背面和手臂类型都应恢复。微软账户的披风未在这组截图中验证。
+
+## 1.7 · 历史实拍
 
 这些截图取自 Linux 桌面端的 GPUI 实际窗口，使用 X11 软件渲染和 100% 缩放。实例页面使用 300 个测试实例，账户页面使用三个离线测试账户。主页面和标签的对照图截取同一 1280 × 680 窗口中的 640 × 360 区域，展示目标内容首次可见的画面。时长取自实现。前后构建配置不同，图片只用于比较视觉效果。
 
