@@ -34,5 +34,14 @@ codegen-units = 1
 strip = "symbols"
 panic = "abort"
 
+[profile.fast]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 16
+incremental = true
+debug = 2
+strip = "none"
+
 [workspace]
 resolver = "3"

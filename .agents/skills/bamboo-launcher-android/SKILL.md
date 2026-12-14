@@ -20,6 +20,8 @@ Use the repository's SDK, NDK, JDK and Rust target requirements. Prepare a valid
 cargo build-platform android PATH_TO_VALIDATION
 ```
 
+Use the default fast profile for everyday development and UI checks. For performance measurements use `cargo build-platform android --profile release PATH_TO_VALIDATION`. Keep the unstripped launcher library in the corresponding target profile directory.
+
 The script applies the GPUI keyboard patch when needed and generates `launcher/Cargo.toml` in the validation directory. It builds the Rust `cdylib` for `aarch64-linux-android`, then assembles Java, native libraries and packaged assets. The default artifact is `apk/BambooLauncher-android-arm64-validation.apk`. Optional variants can change the filename or payload. Use the path printed by the script. Verify the signature with `apksigner verify`, and use the APK contents or `aapt2 dump badging` to check package and ABI after packaging changes.
 
 ## Validate the affected layer

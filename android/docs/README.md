@@ -27,6 +27,10 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 cargo build-platform android PATH_TO_VALIDATION
 ```
 
+日常调试默认使用 `fast`。首次构建会生成独立缓存，之后可复用同一验证目录。Android 启动器 Rust 库继承 Release，使用一级优化、16 个代码生成单元和增量编译，关闭 LTO。游戏运行时与原生驱动的构建选项保持不变。
+
+性能验收使用 `cargo build-platform android --profile release PATH_TO_VALIDATION`。帧基线、帧时间线、性能调优探针及正式签名发布自动使用 Release。两种配置共用验证 APK 文件名，做对比时请先保留前一个 APK。完整符号保存在 `target/aarch64-linux-android/<配置>/libbamboo_launcher.so`，打包只剥离副本。内存紧张时可设置 `CARGO_BUILD_JOBS=1` 降低 Rust 构建并发。
+
 Android 游戏仅支持 ARM64。生产包和 [LZ4 探针](game-host-tests.md#glibc-worker-的-lz4-回归) 默认下载 [固定版本](../../scripts/android/runtime-releases.sha256) 的预编译包。构建时先校验缓存，命中后可离线复用。更换版本时，按行成对设置环境变量或 GitHub 仓库变量。
 
 | 发布包 | 版本标签 | SHA-256 |

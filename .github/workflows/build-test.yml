@@ -93,7 +93,7 @@ jobs:
       - name: Build validation APK
         run: |
           bash scripts/core/prepare-agent-deps.sh "$VALIDATION_DIR/game-assets"
-          cargo build-platform android "$VALIDATION_DIR"
+          cargo build-platform android --profile release "$VALIDATION_DIR"
       - name: Verify APK
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$VALIDATION_APK"

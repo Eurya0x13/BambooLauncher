@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+profile=
 release_tag=
+if [[ "${1:-}" == --profile ]]; then
+    profile="${2:-}"
+    case "$profile" in
+        fast|release) shift 2 ;;
+        *) echo 'Expected --profile fast or --profile release' >&2; exit 2 ;;
+    esac
+fi
 if [[ "${1:-}" == --release ]]; then
     release_tag="${2:?pass a release tag}"
     shift 2
@@ -47,6 +55,19 @@ case "$frame_baseline" in
     ''|system-egl|swappy-upstream|swappy-bamboo) ;;
     *) printf 'Unknown Android frame baseline: %s\n' "$frame_baseline" >&2; exit 2 ;;
 esac
+if [[ -n "$release_tag$frame_baseline${BAMBOO_ANDROID_SWAPPY:-}" ||
+      "$frame_timeline$fence_trace$fence_status$performance_tuner${BAMBOO_ANDROID_FILAMENT_PACING:-0}" != 00000 ]]; then
+    if [[ "$profile" == fast ]]; then
+        echo 'Publishing and performance probes require the release profile.' >&2
+        exit 2
+    fi
+    profile=release
+fi
+profile=${profile:-fast}
+cargo_profile=(--profile fast)
+if [[ "$profile" == release ]]; then
+    cargo_profile=(--release)
+fi
 staging="$(mktemp -d "$apk_dir/build.XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
 manifest="$android_dir/AndroidManifest.xml"
@@ -116,8 +137,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project_dir/target}"
 export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android29-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none \
 cargo build --manifest-path "$launcher/Cargo.toml" --lib \
-    --target "$target" --release -j 4
+    --target "$target" "${cargo_profile[@]}" -j "${CARGO_BUILD_JOBS:-4}"
 
 mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"
 game_assets="$probe_dir/game-assets"
@@ -172,7 +194,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$build_tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
 native_lib="lib/arm64-v8a/libbamboo_launcher.so"
-install -m 644 "$CARGO_TARGET_DIR/$target/release/libbamboo_launcher.so" "$staging/$native_lib"
+install -m 644 "$CARGO_TARGET_DIR/$target/$profile/libbamboo_launcher.so" "$staging/$native_lib"
 "$ndk_bin/llvm-strip" --strip-unneeded "$staging/$native_lib"
 python3 - "$staging" "$project_dir" "$native_lib" "$game_assets" "$frame_baseline" "$frame_timeline" <<'PYZIP'
 from hashlib import sha256
