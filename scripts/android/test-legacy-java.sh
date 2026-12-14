@@ -70,12 +70,10 @@ bash scripts/android/lwjgl2/build-hardware-agent.sh "$cache" "$stage/agent.jar"
 classpath="$stage/classes:$stage/agent.jar:$stage/lwjgl/bamboo-lwjgl2.jar:$cache/asm-9.6.jar:$cache/asm-tree-9.6.jar:$cache/libraries/*"
 mkdir -p "$stage/classes"
 javac --release 17 -cp "$classpath" -d "$stage/classes" \
-    test/android/java/LegacyAtlasTest.java test/android/java/LegacyDebugTextTest.java
-for test in LegacyAtlasTest LegacyDebugTextTest; do
-    java -ea -Xverify:all -cp "$classpath" "dev.bamboo.legacy.$test" \
-        "$cache/1.8.9.jar" 3870888a6c3d349d3771a3e9d16c9bf5e076b908 \
-        "$cache/1.12.2.jar" 0f275bc1547d01fa5f56ba34bdc87d981ee12daf
-done
+    test/android/java/LegacyDebugTextTest.java
+java -ea -Xverify:all -cp "$classpath" dev.bamboo.legacy.LegacyDebugTextTest \
+    "$cache/1.8.9.jar" 3870888a6c3d349d3771a3e9d16c9bf5e076b908 \
+    "$cache/1.12.2.jar" 0f275bc1547d01fa5f56ba34bdc87d981ee12daf
 
 zig build-obj android/game/lwjgl2/compat/compat.zig -lc -O ReleaseFast -fPIC \
     "-femit-bin=$stage/compat.o"
@@ -95,4 +93,4 @@ EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 java -ea -Xverify:all "-Xbootcl
     -Dbamboo.android.clientSha1=0f275bc1547d01fa5f56ba34bdc87d981ee12daf \
     "-Dorg.lwjgl.librarypath=$stage" -cp "$utility:$classpath:$cache/1.12.2.jar" \
     dev.bamboo.legacy.LegacyLwjglBindingTest "$cache/1.12.2.jar" \
-    0f275bc1547d01fa5f56ba34bdc87d981ee12daf "$stage/lwjgl/bamboo-lwjgl2.jar" "$utility"
+    "$stage/lwjgl/bamboo-lwjgl2.jar" "$utility"

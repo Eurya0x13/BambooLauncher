@@ -1,6 +1,6 @@
 package dev.bamboo.legacy;
 
-import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.agent.ClientPatches;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.security.NoSuchAlgorithmException;
@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Label;
@@ -17,6 +18,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -41,7 +43,7 @@ final class DebugTextPatch implements Opcodes {
         List<ClassNode> overlays = new ArrayList<>();
         for (ClassNode candidate : classes.referencing(DISPLAY)) {
             if (candidate.methods.stream().anyMatch(m -> m.desc.equals("()Ljava/util/List;")
-                    && LegacyAtlasLayout.hasString(m, DISPLAY) && LegacyAtlasLayout.hasString(m, ALLOCATED))) {
+                    && hasString(m, DISPLAY) && hasString(m, ALLOCATED))) {
                 overlays.add(candidate);
             }
         }
@@ -50,20 +52,20 @@ final class DebugTextPatch implements Opcodes {
         require(overlays.size() == 1, "debug overlay");
         ClassNode overlay = overlays.get(0);
         List<MethodInsnNode> lines = lineDraws(overlay);
-        require(lines.size() == 2 && LegacyAtlasLayout.sameCall(lines.get(0), lines.get(1)), "left and right text");
+        require(lines.size() == 2 && sameCall(lines.get(0), lines.get(1)), "left and right text");
         MethodInsnNode draw = lines.get(0);
         require(!overlay.name.equals(draw.owner) && classes.has(draw.owner), "font class");
-        return AtlasAgent.patchClasses(client, loader, Arrays.asList(draw.owner, overlay.name),
+        return ClientPatches.patchClasses(client, loader, Arrays.asList(draw.owner, overlay.name),
                 (name, bytes) -> name.equals(draw.owner) ? patchFont(bytes, classes) : patchOverlay(name, bytes, draw));
     }
 
     private static List<MethodInsnNode> lineDraws(ClassNode overlay) {
         List<MethodInsnNode> draws = new ArrayList<>();
         for (MethodNode method : overlay.methods) {
-            if (method.desc.endsWith(")V") && !LegacyAtlasLayout.calls(method, call ->
+            if (method.desc.endsWith(")V") && !calls(method, call ->
                     call.owner.equals("java/util/List") && call.name.equals("get")
                             && call.desc.equals("(I)Ljava/lang/Object;")).isEmpty()) {
-                draws.addAll(LegacyAtlasLayout.calls(method,
+                draws.addAll(calls(method,
                         call -> call.getOpcode() == INVOKEVIRTUAL && call.desc.equals(DRAW)));
             }
         }
@@ -82,7 +84,7 @@ final class DebugTextPatch implements Opcodes {
         List<MethodInsnNode> glyph = null;
         for (MethodNode method : font.methods) {
             if (!method.desc.equals(signature)) continue;
-            List<MethodInsnNode> calls = LegacyAtlasLayout.calls(method, call -> call.getOpcode() == INVOKESTATIC);
+            List<MethodInsnNode> calls = calls(method, call -> call.getOpcode() == INVOKESTATIC);
             if (!isTriangleStrip(calls, classes)) continue;
             require(glyph == null, "unique glyph " + signature);
             glyph = calls;
@@ -97,7 +99,7 @@ final class DebugTextPatch implements Opcodes {
 
     private static boolean isTriangleStrip(List<MethodInsnNode> calls, LegacyClientClasses classes) {
         if (calls.size() != GLYPH_ORDER.length) return false;
-        AbstractInsnNode mode = LegacyAtlasLayout.previousOpcode(calls.get(0));
+        AbstractInsnNode mode = previousOpcode(calls.get(0));
         if (mode == null || mode.getOpcode() != ICONST_5) return false;
         for (int i = 0; i < GLYPH_ORDER.length; i++) {
             int operation = GLYPH_ORDER[i];
@@ -112,7 +114,7 @@ final class DebugTextPatch implements Opcodes {
         if (!classes.has(call.owner)) return false;
         // Newer legacy clients pass these calls through GlStateManager.
         for (MethodNode wrapper : classes.get(call.owner).methods) {
-            if ((wrapper.access & ACC_STATIC) == 0 || !LegacyAtlasLayout.sameMethod(wrapper, call)) continue;
+            if ((wrapper.access & ACC_STATIC) == 0 || !sameMethod(wrapper, call)) continue;
             Type[] arguments = Type.getArgumentTypes(call.desc);
             if (wrapper.instructions.size() != arguments.length + 2 || !wrapper.tryCatchBlocks.isEmpty()) return false;
             for (int i = 0; i < arguments.length; i++) {
@@ -140,7 +142,7 @@ final class DebugTextPatch implements Opcodes {
         ClassReader reader = new ClassReader(hardware != null ? hardware : bytes);
         ClassNode overlay = read(reader);
         List<MethodInsnNode> lines = lineDraws(overlay);
-        require(lines.size() == 2 && lines.stream().allMatch(line -> LegacyAtlasLayout.sameCall(line, draw)), "draw calls");
+        require(lines.size() == 2 && lines.stream().allMatch(line -> sameCall(line, draw)), "draw calls");
         String descriptor = "(L" + draw.owner + ";" + draw.desc.substring(1);
         for (MethodInsnNode line : lines) {
             line.setOpcode(INVOKESTATIC);
@@ -194,5 +196,38 @@ final class DebugTextPatch implements Opcodes {
         method.visitInsn(ATHROW);
         method.visitMaxs(5, 5);
         method.visitEnd();
+    }
+
+    private static AbstractInsnNode previousOpcode(AbstractInsnNode node) {
+        AbstractInsnNode previous = node.getPrevious();
+        while (previous != null && previous.getOpcode() < 0) previous = previous.getPrevious();
+        require(previous != null, "preceding operand");
+        return previous;
+    }
+
+    private static boolean hasString(MethodNode method, String literal) {
+        for (AbstractInsnNode insn : method.instructions) {
+            if (insn instanceof LdcInsnNode && literal.equals(((LdcInsnNode) insn).cst)) return true;
+        }
+        return false;
+    }
+
+    private static boolean sameMethod(MethodNode method, MethodInsnNode call) {
+        return method.name.equals(call.name) && method.desc.equals(call.desc);
+    }
+
+    private static boolean sameCall(MethodInsnNode call, MethodInsnNode other) {
+        return call.getOpcode() == other.getOpcode() && call.owner.equals(other.owner)
+                && call.name.equals(other.name) && call.desc.equals(other.desc);
+    }
+
+    private static List<MethodInsnNode> calls(MethodNode method, Predicate<MethodInsnNode> predicate) {
+        List<MethodInsnNode> matches = new ArrayList<>();
+        for (AbstractInsnNode insn : method.instructions) {
+            if (insn instanceof MethodInsnNode && predicate.test((MethodInsnNode) insn)) {
+                matches.add((MethodInsnNode) insn);
+            }
+        }
+        return matches;
     }
 }

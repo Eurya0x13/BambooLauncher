@@ -1,6 +1,6 @@
 package dev.bamboo.terrain;
 
-import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.agent.ClientPatches;
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Path;
@@ -30,14 +30,14 @@ final class VulkanSurfacePatch {
     private VulkanSurfacePatch() {}
 
     static boolean install(Path client, ClassLoader loader, Instrumentation instrumentation) throws Exception {
-        Map<String, byte[]> classes = AtlasAgent.patchClasses(client, loader, List.of(CLIENT, VULKAN),
+        Map<String, byte[]> classes = ClientPatches.patchClasses(client, loader, List.of(CLIENT, VULKAN),
                 VulkanSurfacePatch::patch);
         try {
-            classes.putAll(AtlasAgent.patchClasses(client, loader, List.of(FEATURE_SETS), VulkanSurfacePatch::patch));
+            classes.putAll(ClientPatches.patchClasses(client, loader, List.of(FEATURE_SETS), VulkanSurfacePatch::patch));
         } catch (IOException | NoSuchElementException | IllegalArgumentException error) {
             System.err.println("Bamboo Vulkan HUD: optional display timing unavailable (" + error + ")");
         }
-        return AtlasAgent.install(loader, instrumentation, classes);
+        return ClientPatches.install(loader, instrumentation, classes);
     }
 
     static byte[] patch(String name, byte[] bytes) {

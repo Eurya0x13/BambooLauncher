@@ -4,7 +4,6 @@ import java.nio.FloatBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Map;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.Sys;
 import org.lwjgl.opengl.Display;
@@ -13,12 +12,12 @@ import org.lwjgl.util.vector.Vector3f;
 /** Verifies the old client's classpath against the bundled binding and host JNI fixture. */
 public final class LegacyLwjglBindingTest {
     public static void main(String[] args) throws Exception {
-        if (args.length != 4) {
-            throw new IllegalArgumentException("Pass the vanilla JAR, its SHA-1, the Bamboo JAR and the utility JAR");
+        if (args.length != 3) {
+            throw new IllegalArgumentException("Pass the vanilla JAR, the Bamboo JAR and the utility JAR");
         }
         Path client = Paths.get(args[0]);
-        Path bindings = Paths.get(args[2]);
-        Path utility = Paths.get(args[3]);
+        Path bindings = Paths.get(args[1]);
+        Path utility = Paths.get(args[2]);
         ClassLoader loader = ClassLoader.getSystemClassLoader();
 
         requireSource(Sys.class, bindings);
@@ -36,31 +35,8 @@ public final class LegacyLwjglBindingTest {
         Class<?> main = Class.forName("net.minecraft.client.main.Main", false, loader);
         requireSource(main, client);
         main.getMethod("main", String[].class);
-        Map<String, byte[]> planned = LegacyAtlasPatch.prepare(client, args[1], null);
-        int atlases = 0;
-        int groupedBuffers = 0;
-        for (String name : planned.keySet()) {
-            Class<?> type = Class.forName(name, false, loader);
-            requireSource(type, client);
-            if (LegacyAtlas.Atlas.class.isAssignableFrom(type)) {
-                atlases++;
-            }
-            if (LegacyAtlas.Mesh.class.isAssignableFrom(type)) {
-                for (var field : type.getDeclaredFields()) {
-                    if (field.getName().equals("bamboo$faceBoundaries") && field.getType() == int[].class) {
-                        groupedBuffers++;
-                    }
-                }
-            }
-        }
-        if (atlases != 1) {
-            throw new AssertionError("Expected one transformed vanilla atlas and found " + atlases);
-        }
-        if (groupedBuffers != 1) {
-            throw new AssertionError("Expected one VBO with both atlas usage and face ranges and found " + groupedBuffers);
-        }
         System.out.println(client.getFileName() + " loaded LWJGL " + Sys.getVersion()
-                + " JNI, original lwjgl_util and the deferred atlas adapter on Java "
+                + " JNI and original lwjgl_util on Java "
                 + System.getProperty("java.version"));
     }
 

@@ -1,6 +1,6 @@
 package dev.bamboo.terrain;
 
-import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.agent.ClientPatches;
 import java.io.IOException;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -35,7 +35,7 @@ final class GpuHudPatch implements Opcodes {
     static boolean install(Path jar, ClassLoader loader, Instrumentation instrumentation) throws IOException {
         String client = findClient(jar, loader);
         if (client == null) return false;
-        byte[] expected = AtlasAgent.patchClasses(jar, loader, Set.of(client), (name, bytes) -> bytes).get(client);
+        byte[] expected = ClientPatches.patchClasses(jar, loader, Set.of(client), (name, bytes) -> bytes).get(client);
         if (transform(expected) == null) return false;
         instrumentation.addTransformer(new ClassFileTransformer() {
             @Override
@@ -52,7 +52,7 @@ final class GpuHudPatch implements Opcodes {
     static void installModded(Path jar, String mode, Instrumentation instrumentation)
             throws IOException, ClassNotFoundException {
         String original = findClient(jar, null);
-        if (original == null || transform(AtlasAgent.patchClasses(jar, null, Set.of(original),
+        if (original == null || transform(ClientPatches.patchClasses(jar, null, Set.of(original),
                 (name, bytes) -> bytes).get(original)) == null) return;
         Module helper = Class.forName(SAMPLER.replace('/', '.'), false, null).getModule();
         ClassLoader system = ClassLoader.getSystemClassLoader();
@@ -99,7 +99,7 @@ final class GpuHudPatch implements Opcodes {
     private record Target(ClassLoader loader, String name) {}
 
     static String findClient(Path jar, ClassLoader loader) throws IOException {
-        byte[] original = AtlasAgent.patchClasses(jar, loader, Set.of(MAIN), (name, bytes) -> bytes).get(MAIN);
+        byte[] original = ClientPatches.patchClasses(jar, loader, Set.of(MAIN), (name, bytes) -> bytes).get(MAIN);
         return findClient(original);
     }
 

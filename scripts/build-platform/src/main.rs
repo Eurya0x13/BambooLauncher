@@ -16,27 +16,9 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut build = match platform.as_deref().and_then(OsStr::to_str) {
         Some("desktop") => {
-            let agent = root.join("target/minecraft-agent");
-            let python = if cfg!(windows) { "python" } else { "python3" };
-            let package = Command::new(python)
-                .current_dir(&root)
-                .arg("scripts/core/build-minecraft-agent.py")
-                .arg(agent.join("dependencies"))
-                .arg(agent.join("bamboo-minecraft-agent.jar"))
-                .status();
-            match package {
-                Ok(status) if status.success() => {}
-                Ok(status) => process::exit(status.code().unwrap_or(1)),
-                Err(error) => {
-                    eprintln!("Could not build the Minecraft agent: {error}");
-                    process::exit(1);
-                }
-            }
             let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
             let mut build = Command::new(cargo);
-            build
-                .args(["build", "--package", "bamboo-launcher"])
-                .env("BAMBOO_MINECRAFT_AGENT_DIR", agent);
+            build.args(["build", "--package", "bamboo-launcher"]);
             build
         }
         Some("android") if args.peek().is_some() => {

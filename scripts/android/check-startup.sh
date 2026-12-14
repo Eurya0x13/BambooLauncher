@@ -15,10 +15,9 @@ trap 'rm -rf -- "$stage"' EXIT
 "$stage/startup-state-test"
 
 classpath="$assets/asm-9.11.1.jar:$assets/asm-tree-9.11.1.jar:$assets/asm-commons-9.11.1.jar"
-bindings="$assets/lwjgl-3.3.3.jar:$assets/lwjgl-opengl-3.3.3.jar:$assets/fabric-loader-0.16.14.jar:$assets/quilt-loader-0.30.2.jar"
 java="$root/android/java/dev/bamboo"
 javac --release 8 -d "$stage" "$java/startup/StartupSignals.java"
-javac --release 17 -cp "$stage:$classpath:$bindings" -sourcepath "$root/android/java:$root/core/java" -d "$stage" \
+javac --release 17 -cp "$stage:$classpath" -sourcepath "$root/android/java" -d "$stage" \
     "$java/terrain/VulkanSurfacePatch.java" "$root/test/android/java/VulkanSurfacePatchTest.java" \
     "$java/terrain/StartupNames.java" "$java/terrain/StartupPatch.java" \
     "$java/legacy/StartupModProgress.java" "$java/terrain/StartupModProgress.java" \

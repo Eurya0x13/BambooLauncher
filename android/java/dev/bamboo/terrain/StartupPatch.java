@@ -46,7 +46,7 @@ final class StartupPatch implements Opcodes {
                 frames = splitFrames(jar, source);
                 if (!verifyJar(jar, source, frames)) return;
             }
-            String mode = System.getProperty("bamboo.android.atlasLoader", "vanilla");
+            String mode = System.getProperty("bamboo.android.gameLoader", "vanilla");
             List<StartupNames> possible = new ArrayList<>();
             if (mode.equals("fabric") || mode.equals("quilt")) {
                 Enumeration<URL> urls = ClassLoader.getSystemResources("mappings/mappings.tiny");

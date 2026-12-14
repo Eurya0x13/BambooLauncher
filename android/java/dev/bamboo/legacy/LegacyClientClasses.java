@@ -9,23 +9,18 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 
-/** Shares the vanilla client scan between legacy renderer hooks. */
+/** Resolves the legacy debug overlay and its font renderer. */
 final class LegacyClientClasses {
     private final Map<String, byte[]> bytes = new HashMap<>();
     private final Map<String, ClassNode> parsed = new HashMap<>();
 
     LegacyClientClasses(Path client) throws IOException {
-        this(client, (name, code) -> code);
-    }
-
-    LegacyClientClasses(Path client, BiFunction<String, byte[], byte[]> transform) throws IOException {
         try (ZipFile zip = new ZipFile(client.toFile())) {
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
@@ -36,7 +31,7 @@ final class LegacyClientClasses {
                     byte[] code = new byte[(int) entry.getSize()];
                     stream.readFully(code);
                     String owner = name.substring(0, name.length() - 6);
-                    bytes.put(owner, transform.apply(owner, code));
+                    bytes.put(owner, code);
                 }
             }
         }
@@ -44,12 +39,6 @@ final class LegacyClientClasses {
 
     boolean has(String name) {
         return bytes.containsKey(name);
-    }
-
-    byte[] code(String name) {
-        byte[] code = bytes.get(name);
-        if (code == null) throw new IllegalStateException("missing client class " + name);
-        return code;
     }
 
     ClassNode get(String name) {

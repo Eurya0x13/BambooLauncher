@@ -17,8 +17,7 @@ Zig 层给 MobileGL 补齐这些场景所需的桌面 OpenGL 语义。着色器�
 - [x] **渲染基础。** 原生入口清单、Zig 函数表与矩阵、VBO、帧缓冲、固定管线、显示列表和即时模式。[接口范围测试](#接口范围测试)
 - [x] **绘制优化。** 缓存着色器变体、绘制状态、雾和方向光参数。复用临时顶点缓冲与显示列表几何，减少即时模式拷贝，共享交错顶点的 VBO 绑定。[几何绘制测试](#几何绘制测试)
 - [x] **Android 宿主。** ARM64 验证包、游戏 VSync、暂停时提前解绑和同进程 Surface 重建。[Surface 生命周期](game-host.md#surface-生命周期)
-- [x] **旧版绑定和动画图集。** LWJGL 2.9.1 接入共用 Java/JNI 绑定。动画图集按可见性延后上传，覆盖 1.7.10 显示列表和 1.8–1.12.2 VBO 路径。[图集测试](#动画图集测试)
-- [x] **跳过不可见动画的像素插值。** 共用路径继续推进时钟，重新绘制前补算最新有效相位。覆盖重复关键帧和资源重载。[Sodium 0.6.13 动画更新](https://github.com/CaffeineMC/sodium/blob/320aad8b70bf22254452872c7e9443c8b55efbc5/common/src/main/java/net/caffeinemc/mods/sodium/mixin/features/textures/animations/tracking/SpriteContentsTickerMixin.java#L33-L52) - [图集测试](#动画图集测试)
+- [x] **旧版绑定。** LWJGL 2.9.1 接入共用 Java/JNI 绑定。
 - [x] **缩小可见动画的纹理上传量。** MobileGL 稀疏打包回退时，每级 mip 可按脏区分成两块提交。验收覆盖 1.12.2 的 GLES 提交字节和各级纹理读回。[MobileGL 独立测试](../../test/android/native/cpp/mobilegl_packed_upload_test.cpp)
 - [x] **修复离屏绘制中的 PBO 纹理更新卡死。** 当前批次已采样的纹理改用客户端内存做原地更新。V2239A 上的原版 1.8 通过了前台上屏和同进程 Surface 重建，独立图集用例核对了 5 级 mip 的像素。[上传路径测试](../../test/android/native/cpp/mobilegl_sampled_texture_upload_test.cpp)
 - [x] **共享显示列表的静态 VBO。** 小快照按偏移写入共享缓冲页，最后一个引用释放时删除。测试覆盖重定义、删除、独立缓冲回退和 1.7.10 的 Surface 重建。[显示列表测试](#显示列表测试)
@@ -38,24 +37,14 @@ java --class-path "$ASM_JAR" test/android/java/LegacyGlScopeTest.java \
 
 检查范围内的其他版本时传入对应的原版 JAR，并在命令末尾加官方版本清单 `downloads.client.sha1`。1.8 至 1.8.9 使用 161 个原生 GL 入口，1.9 至 1.12.2 使用 163 个。1.7.10 使用 157 个入口，其中四个由未启用的遮挡查询分支调用。各版本有两个末地传送门使用的纹理坐标生成入口待支持。
 
-## 动画图集测试
+## F3 文字合批测试
 
-传入原版客户端 JAR、官方版本清单中的 SHA-1、游戏依赖目录和 Android 构建的 Java 资源缓存。最后两个参数可以按 JAR 和摘要成对重复，用同一条命令检验 1.7.10 的显示列表及 1.8 至 1.12.2 的 VBO 路径。
-
-传入 1.8.9 和 1.12.2 可运行原版与补丁的动画像素校验，覆盖隐藏时钟、首次可见、重复帧索引和重载。
+传入原版客户端 JAR、官方清单中的 SHA-1、游戏依赖目录、LWJGL 2 绑定和 Android 构建缓存。
 
 ```sh
-dir=target/lwjgl2-compat/atlas-test
+dir=target/lwjgl2-compat/debug-text-test
 mkdir -p "$dir/classes"
 bash scripts/android/lwjgl2/build-hardware-agent.sh "$GAME_ASSETS" "$dir/agent.jar"
-javac --release 17 -cp "$dir/agent.jar" -d "$dir/classes" test/android/java/LegacyAtlasTest.java
-java -ea -Xverify:all -cp "$dir/classes:$dir/agent.jar:$GAME_LIBRARIES/*" \
-    dev.bamboo.legacy.LegacyAtlasTest "$CLIENT_JAR" "$CLIENT_SHA1"
-```
-
-F3 验证可使用相同的原版 JAR 与摘要参数。类路径需同时提供验证包的 LWJGL 2 绑定和 ASM 依赖。
-
-```sh
 classpath="$dir/classes:$dir/agent.jar:$LWJGL2_JAR:$GAME_LIBRARIES/*:$GAME_ASSETS/asm-9.6.jar:$GAME_ASSETS/asm-tree-9.6.jar"
 javac --release 17 -cp "$classpath" -d "$dir/classes" test/android/java/LegacyDebugTextTest.java
 java -ea -Xverify:all -cp "$classpath" \

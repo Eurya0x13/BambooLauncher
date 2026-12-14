@@ -22,10 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '17'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -50,7 +46,6 @@ jobs:
       - name: Build desktop launcher
         shell: bash
         run: |
-          bash scripts/core/prepare-agent-deps.sh target/minecraft-agent/dependencies
           cargo build-platform desktop --release --locked -j 2
       - name: Package launcher
         shell: bash

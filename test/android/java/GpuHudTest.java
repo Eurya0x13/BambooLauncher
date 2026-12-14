@@ -1,6 +1,6 @@
 package dev.bamboo.terrain;
 
-import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.agent.ClientPatches;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -18,13 +18,13 @@ public final class GpuHudTest {
         if (args.length != 2) throw new IllegalArgumentException("Pass vanilla client JAR and manifest SHA-1");
         verifyCadence();
         Path client = Path.of(args[0]);
-        assert AtlasAgent.matchesClientSha1(client, args[1]);
+        assert ClientPatches.matchesClientSha1(client, args[1]);
         byte[] transformed;
         String owner;
         try (var loader = new URLClassLoader(new URL[] {client.toUri().toURL()})) {
             owner = GpuHudPatch.findClient(client, loader);
             assert owner != null : "missing client entry";
-            byte[] original = AtlasAgent.patchClasses(client, loader, Set.of(owner), (name, bytes) -> bytes).get(owner);
+            byte[] original = ClientPatches.patchClasses(client, loader, Set.of(owner), (name, bytes) -> bytes).get(owner);
             if (owner.equals("flk")) original = FrameLimitPatch.transformClient(original, null);
             transformed = GpuHudPatch.transform(original);
             assert transformed != null : "missing GPU HUD cadence hook";

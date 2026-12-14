@@ -13,13 +13,7 @@ use std::{
 use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest as _, Sha256};
 
-use super::{
-    Event,
-    game_agent::{self, AndroidAgent},
-    jvm::invocation_arguments,
-    lwjgl::Lwjgl,
-    path_text,
-};
+use super::{Event, game_agent::AndroidAgent, jvm::invocation_arguments, lwjgl::Lwjgl, path_text};
 use crate::minecraft::{Loader, private_data_dir};
 
 static NEXT_GAME: AtomicI64 = AtomicI64::new(1);
@@ -213,14 +207,7 @@ impl Game<'_> {
         };
         let instrument = library_dir.join("libinstrument.so");
         let lwjgl2 = matches!(self.lwjgl, Lwjgl::Legacy);
-        let mapped_vanilla = java8
-            && !lwjgl2
-            && self.loader == Loader::Vanilla
-            && self.client.is_some_and(|(_, sha1)| {
-                self.client_mappings.is_some() || game_agent::has_bundled_renderer_mappings(sha1)
-            });
-        // The Java 8 agent can install the text hook independently of renderer coverage.
-        let agent_kind = AndroidAgent::select(java8, lwjgl2, mapped_vanilla, self.input_only_entry);
+        let agent_kind = AndroidAgent::select(java8, lwjgl2, self.input_only_entry);
         let launcher = self
             .launcher_agent(
                 &private,
@@ -291,22 +278,16 @@ impl Game<'_> {
         };
         if let Some(digest) = &client_digest {
             jvm.push(digest.as_str().into());
-            match agent_kind {
-                AndroidAgent::LegacyRenderer => {
-                    jvm.push("-Dbamboo.android.legacyRendererOnly=true".into());
-                }
-                AndroidAgent::TextInputOnly => {
-                    jvm.push("-Dbamboo.android.textInputOnly=true".into());
-                }
-                _ => {}
+            if agent_kind == AndroidAgent::TextInputOnly {
+                jvm.push("-Dbamboo.android.textInputOnly=true".into());
             }
             jvm.push(
                 match self.loader {
-                    Loader::Fabric => "-Dbamboo.android.atlasLoader=fabric",
-                    Loader::Quilt => "-Dbamboo.android.atlasLoader=quilt",
-                    Loader::Forge => "-Dbamboo.android.atlasLoader=forge",
-                    Loader::NeoForge => "-Dbamboo.android.atlasLoader=neoforge",
-                    _ => "-Dbamboo.android.atlasLoader=vanilla",
+                    Loader::Fabric => "-Dbamboo.android.gameLoader=fabric",
+                    Loader::Quilt => "-Dbamboo.android.gameLoader=quilt",
+                    Loader::Forge => "-Dbamboo.android.gameLoader=forge",
+                    Loader::NeoForge => "-Dbamboo.android.gameLoader=neoforge",
+                    _ => "-Dbamboo.android.gameLoader=vanilla",
                 }
                 .into(),
             );

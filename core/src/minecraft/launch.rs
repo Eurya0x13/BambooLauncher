@@ -10,6 +10,7 @@ pub(crate) use android::game_result as android_game_result;
 mod automation;
 #[cfg(not(target_os = "android"))]
 use super::settings::LaunchCommands;
+#[cfg(any(target_os = "android", test))]
 mod game_agent;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod graphics;
@@ -735,45 +736,24 @@ fn run(
             "游戏主类无效"
         );
         #[cfg(target_os = "android")]
-        let legacy_renderer = matches!(lwjgl, lwjgl::Lwjgl::Legacy);
-        #[cfg(not(target_os = "android"))]
-        let legacy_renderer = official
-            .libraries
-            .iter()
-            .any(|library| library.name.starts_with("org.lwjgl.lwjgl:lwjgl:2."));
-        let renderer_loader =
-            game_agent::loader(request.loader, layer.is_some(), main, legacy_renderer);
+        let (client, input_only_entry, vanilla_client) = {
+            let legacy = matches!(lwjgl, lwjgl::Lwjgl::Legacy);
+            let input_only =
+                game_agent::android_input_only_entry(request.loader, layer.is_some(), main);
+            let loader = game_agent::loader(request.loader, layer.is_some(), main, legacy);
+            (
+                (loader.is_some() || input_only).then(|| version_file(&cache, game_id, "jar")),
+                input_only,
+                loader == Some("vanilla"),
+            )
+        };
         #[cfg(target_os = "android")]
-        let input_only_entry =
-            game_agent::android_input_only_entry(request.loader, layer.is_some(), main);
-        #[cfg(target_os = "android")]
-        let modern_agent = !legacy_renderer;
-        #[cfg(not(target_os = "android"))]
-        let modern_agent = !legacy_renderer && runtime.major >= 16 && game_agent::available(false);
-        #[cfg(not(target_os = "android"))]
-        let bundled_renderer =
-            game_agent::has_bundled_renderer_mappings(&official.downloads.client.sha1);
-        // The Java 8 agent handles the pre-ticker renderer used by 1.13–1.16.5.
-        // Its matcher uses the client mappings and class layout.
-        #[cfg(not(target_os = "android"))]
-        let mapped_legacy = !legacy_renderer
-            && runtime.major < 16
-            && renderer_loader == Some("vanilla")
-            && (bundled_renderer || official.downloads.client_mappings.is_some());
-        #[cfg(not(target_os = "android"))]
-        let legacy_agent = (legacy_renderer || mapped_legacy) && game_agent::available(true);
-        #[cfg(target_os = "android")]
-        let include_agent = renderer_loader.is_some() || input_only_entry;
-        #[cfg(not(target_os = "android"))]
-        let include_agent = renderer_loader.is_some() && (modern_agent || legacy_agent);
-        #[cfg(target_os = "android")]
-        let uses_mappings = modern_agent && !input_only_entry;
-        #[cfg(not(target_os = "android"))]
-        let uses_mappings = modern_agent || mapped_legacy;
-        let client = include_agent.then(|| version_file(&cache, game_id, "jar"));
         let mut client_mappings = None;
+        #[cfg(target_os = "android")]
         if client.is_some()
-            && uses_mappings
+            && !matches!(lwjgl, lwjgl::Lwjgl::Legacy)
+            && !runtime.join("lib/rt.jar").is_file()
+            && !input_only_entry
             && let Some(artifact) = &official.downloads.client_mappings
         {
             let spec = loaders::client_mappings(game_id, artifact);
@@ -805,7 +785,7 @@ fn run(
                 game_id,
                 &request.game,
                 &mut args,
-                lwjgl == lwjgl::Lwjgl::V343 && renderer_loader == Some("vanilla"),
+                lwjgl == lwjgl::Lwjgl::V343 && vanilla_client,
             );
             if !details.is_empty() {
                 for detail in &details {
@@ -853,21 +833,6 @@ fn run(
             if let Some(agent) = account_agent {
                 jvm.push(agent.option(None)?);
                 jvm.extend(agent.properties);
-            }
-            if let Some((client, loader)) = client.as_deref().zip(renderer_loader)
-                && (!mapped_legacy || bundled_renderer || client_mappings.is_some())
-            {
-                match game_agent::jvm_arguments(
-                    native_root,
-                    client,
-                    client_mappings.as_deref(),
-                    loader,
-                    legacy_agent,
-                    &official.downloads.client.sha1,
-                ) {
-                    Ok(agent) => jvm.extend(agent),
-                    Err(error) => writeln!(log, "Bamboo Minecraft: agent unavailable ({error:#})")?,
-                }
             }
             let host = HostOptions::read();
             let mut warnings = Vec::new();

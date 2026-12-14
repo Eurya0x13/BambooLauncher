@@ -79,7 +79,7 @@ Android 普通游戏实例可直接加载模组 JAR 内的 Linux ARM64 glibc JNI
 
 ## 桌面构建
 
-准备 Rust 稳定版、Python 3 和 JDK 17 或更高版本。Linux 还需要下列系统依赖。
+准备 Rust 稳定版和 Python 3。Linux 还需要下列系统依赖。
 
 <details>
 <summary><strong>Linux 构建依赖</strong></summary>
@@ -96,7 +96,7 @@ Void Linux 对应的基础包为 `clang`、`mold`、`libxkbcommon-devel` 和 `fo
 
 </details>
 
-在仓库根目录运行以下命令。首次构建会下载 Java Agent 的依赖。
+在仓库根目录运行以下命令。
 
 ```sh
 cargo build-platform desktop --release --locked
@@ -122,16 +122,14 @@ Bamboo 的 Microsoft Entra 应用 ID 会随程序分发，定义在 [应用配�
 | 开发方向 | 参考资料 |
 | --- | --- |
 | 构建和测试 | [仓库结构与回归](docs/README.md) · [测试矩阵](.github/workflows/test.yml) |
-| 核心功能 | [实例、下载与 Java](core/docs/README.md) · [渲染优化](core/docs/rendering-optimizations.md) |
+| 核心功能 | [实例、下载与 Java](core/docs/README.md) |
 | 界面与交互 | [设计系统](ui/docs/DESIGN_SYSTEM.md) · [界面实拍](ui/docs/previews/README.md) · [设计参数](ui/assets/design/tokens.toml) |
 | Android | [验证 APK](android/docs/README.md) · [游戏宿主](android/docs/game-host.md) · [帧同步](android/docs/frame-pacing.md) |
 | Lua 扩展 | [原生模块](core/docs/lua-modules.md) · [窗口组件](ui/docs/lua-widgets.md) · [主题](ui/docs/lua-themes.md) |
 
-## 渲染优化与致谢
+## 致谢
 
-我们希望原版实例也能用上成熟的渲染优化。Bamboo 参考 Sodium（钠）的实现，在原版渲染路径中适配了动画图集的可见性判断、地形朝向剔除、实体角点复用，以及适用于不同渲染结构的粒子角点复用和批量顶点写入。实例加载 Sodium 或高清修复（OptiFine）时，Bamboo 会让出这些优化，由模组决定启用哪些功能。 [Sodium 源码](https://github.com/CaffeineMC/sodium)
-
-Sodium 原始实现的版权归其相应权利人所有。Sodium 许可禁止转授许可，分发须符合上游许可的适用范围和声明要求。Bamboo 独立编写的适配代码适用本仓库的 GPLv3。 [Sodium 的 PolyForm Shield 1.0.0](https://github.com/CaffeineMC/sodium/blob/mc26.3-0.9.3/LICENSE.md) · [Bamboo 的 GPLv3](LICENSE)
+Bamboo 将图集动画、地形、实体和粒子绘制交给 Minecraft 或玩家安装的渲染模组。需要额外优化时，可按游戏版本选择 [Sodium（钠）](https://github.com/CaffeineMC/sodium)。
 
 感谢 Sodium 作者 JellySquid 和 CaffeineMC 的所有贡献者长期打磨这个优秀的优化模组，并把积累的经验分享给 Minecraft 社区。如果你喜欢 Sodium，或受益于这些优化，欢迎给作者买杯咖啡，支持 Sodium 持续开发。 [赞助 JellySquid](https://caffeinemc.net/donate)
 

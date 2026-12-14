@@ -1,6 +1,6 @@
 package dev.bamboo.legacy;
 
-import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.agent.ClientPatches;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,7 +25,7 @@ public final class LegacyDebugTextTest {
     }
 
     private static void verifyClient(Path client, String sha1) throws Exception {
-        assert AtlasAgent.matchesClientSha1(client, sha1);
+        assert ClientPatches.matchesClientSha1(client, sha1);
         var classes = new LegacyClientClasses(client);
         URL[] urls = {client.toUri().toURL()};
         try (var original = new URLClassLoader(urls)) {

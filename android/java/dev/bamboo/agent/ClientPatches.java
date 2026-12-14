@@ -1,4 +1,4 @@
-package dev.bamboo.atlas;
+package dev.bamboo.agent;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -17,8 +17,8 @@ import java.util.function.BiFunction;
 import java.util.zip.ZipFile;
 
 /** Common class-path verification and installation, including on Java 8. */
-public final class AtlasAgent {
-    private AtlasAgent() {}
+public final class ClientPatches {
+    private ClientPatches() {}
 
     public static boolean install(ClassLoader loader, Instrumentation instrumentation,
             Map<String, byte[]> prepared) {

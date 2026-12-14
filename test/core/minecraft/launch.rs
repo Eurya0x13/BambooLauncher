@@ -78,23 +78,19 @@ fn android_text_input_uses_the_legacy_agent_without_renderer_hooks() {
         assert!(!android_input_only_entry(loader, true, main));
     }
     assert_eq!(
-        AndroidAgent::select(true, false, false, false),
+        AndroidAgent::select(true, false, false),
         AndroidAgent::TextInputOnly
     );
     assert_eq!(
-        AndroidAgent::select(false, false, false, true),
+        AndroidAgent::select(false, false, true),
         AndroidAgent::TextInputOnly
     );
     assert_eq!(
-        AndroidAgent::select(true, true, false, false),
+        AndroidAgent::select(true, true, false),
         AndroidAgent::LegacyLwjgl
     );
     assert_eq!(
-        AndroidAgent::select(true, false, true, false),
-        AndroidAgent::LegacyRenderer
-    );
-    assert_eq!(
-        AndroidAgent::select(false, false, false, false),
+        AndroidAgent::select(false, false, false),
         AndroidAgent::Modern
     );
 }

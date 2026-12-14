@@ -1,11 +1,10 @@
 package dev.bamboo.terrain;
 
-import dev.bamboo.atlas.AtlasAgent;
+import dev.bamboo.agent.ClientPatches;
 import dev.bamboo.input.TextWidgetPatch;
 import dev.bamboo.startup.StartupSignals;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Path;
-import java.util.Map;
 
 /** Installs Bamboo's adapters before the game starts resolving renderer classes. */
 public final class LauncherAgent {
@@ -14,12 +13,8 @@ public final class LauncherAgent {
     public static void premain(String clientPath, Instrumentation instrumentation) {
         TextWidgetPatch.install(instrumentation, clientPath);
         ClassLoader loader = ClassLoader.getSystemClassLoader();
-        String mode = System.getProperty("bamboo.terrain", "atlas");
-        boolean regions = "on".equals(mode);
-        boolean atlas = regions || "atlas".equals(mode);
-        String atlasLoader = System.getProperty("bamboo.android.atlasLoader", "vanilla");
-        String mappingPath = System.getProperty("bamboo.android.clientMappings");
-        if (Boolean.getBoolean("bamboo.android.vulkanGame") && "vanilla".equals(atlasLoader) && clientPath != null) {
+        String gameLoader = System.getProperty("bamboo.android.gameLoader", "vanilla");
+        if (Boolean.getBoolean("bamboo.android.vulkanGame") && "vanilla".equals(gameLoader) && clientPath != null) {
             try {
                 if (VulkanSurfacePatch.install(Path.of(clientPath), loader, instrumentation))
                     System.setProperty("bamboo.android.vulkanPatched", "true");
@@ -29,66 +24,38 @@ public final class LauncherAgent {
         }
         try {
             if (StartupSignals.available()) {
-                if ("neoforge".equals(atlasLoader)) StartupModProgress.install(instrumentation);
+                if ("neoforge".equals(gameLoader)) StartupModProgress.install(instrumentation);
                 if (clientPath != null) StartupPatch.install(Path.of(clientPath), instrumentation);
             }
         } catch (Exception | LinkageError error) {
             System.err.println("Bamboo startup: original loading screen available (" + error + ")");
         }
-        if (clientPath != null && ("fabric".equals(atlasLoader) || "quilt".equals(atlasLoader)
-                || "neoforge".equals(atlasLoader))) {
+        if (clientPath != null && ("fabric".equals(gameLoader) || "quilt".equals(gameLoader)
+                || "neoforge".equals(gameLoader))) {
             try {
-                GpuHudPatch.installModded(Path.of(clientPath), atlasLoader, instrumentation);
+                GpuHudPatch.installModded(Path.of(clientPath), gameLoader, instrumentation);
             } catch (Exception | LinkageError error) {
                 System.err.println("Bamboo F3: using original GPU sampling (" + error + ")");
             }
         }
-        if ("fabric".equals(atlasLoader) || "quilt".equals(atlasLoader)) {
+        if ("neoforge".equals(gameLoader)) {
             try {
-                if (clientPath != null) {
-                    MinecraftAgent.installModded(Path.of(clientPath), mappingPath == null ? null : Path.of(mappingPath),
-                            loader, instrumentation, atlasLoader, atlas);
-                }
+                NeoForgePerformance.install(instrumentation);
             } catch (Exception | LinkageError error) {
-                System.err.println("Bamboo terrain: " + atlasLoader + " integration unavailable (" + error + ")");
+                System.err.println("Bamboo: NeoForge startup CPU sampling unavailable (" + error + ")");
             }
-            return;
         }
-        if ("neoforge".equals(atlasLoader) || "forge".equals(atlasLoader)) {
-            boolean neo = "neoforge".equals(atlasLoader);
-            if (neo) {
-                try {
-                    NeoForgePerformance.install(instrumentation);
-                } catch (Exception | LinkageError error) {
-                    System.err.println("Bamboo: NeoForge startup CPU sampling unavailable (" + error + ")");
-                }
-            }
-            try {
-                if (clientPath != null) {
-                    MinecraftAgent.installModded(Path.of(clientPath), null, loader, instrumentation, atlasLoader, atlas);
-                }
-            } catch (Exception | LinkageError error) {
-                System.err.println("Bamboo terrain: " + atlasLoader + " integration unavailable (" + error + ")");
-            }
-            return;
-        }
+        if (!"vanilla".equals(gameLoader)) return;
         try {
             FrameLimitPatch.install(instrumentation, loader);
         } catch (Exception | LinkageError error) {
             System.err.println("Bamboo frame pacing: using original FPS limiter (" + error + ")");
         }
 
-        boolean adaptDraws = regions || Boolean.getBoolean("bamboo.terrain.stats");
         try {
             if (clientPath == null) return;
             Path client = Path.of(clientPath);
-            boolean verified = false;
-            try {
-                verified = AtlasAgent.install(loader, instrumentation, checkedRenderer(client, loader, atlas, adaptDraws));
-            } catch (Exception | LinkageError error) {
-                System.err.println("Bamboo terrain: using original renderer (" + error + ")");
-            }
-            if (verified || AtlasAgent.matchesClientSha1(client, System.getProperty("bamboo.android.clientSha1"))) {
+            if (ClientPatches.matchesClientSha1(client, System.getProperty("bamboo.android.clientSha1"))) {
                 installGpuSampler(client, loader, instrumentation);
             }
         } catch (Exception | LinkageError error) {
@@ -103,20 +70,6 @@ public final class LauncherAgent {
         String knot = mode.equals("quilt") ? "org.quiltmc.loader.impl.launch.knot." : "net.fabricmc.loader.impl.launch.knot.";
         String name = loader.getClass().getName();
         return name.equals(knot + "KnotClassLoader") || name.equals(knot + "KnotCompatibilityClassLoader");
-    }
-
-    static Map<String, byte[]> checkedRenderer(Path client, ClassLoader loader, boolean atlas, boolean adaptDraws)
-            throws Exception {
-        String path = System.getProperty("bamboo.android.clientMappings");
-        Map<String, byte[]> replacements = MinecraftAgent.prepare(client, path == null ? null : Path.of(path), loader,
-                atlas, true);
-        if (atlas && adaptDraws && TerrainPatch.supports(client)) {
-            Map<String, byte[]> regions = AtlasAgent.patchClasses(client, loader, TerrainPatch.CLASSES,
-                    (name, original) -> TerrainPatch.transform(name, replacements.getOrDefault(name, original)));
-            replacements.putAll(regions);
-            System.err.println("Bamboo terrain: region draw hooks active");
-        }
-        return replacements;
     }
 
     private static void installGpuSampler(Path client, ClassLoader loader,

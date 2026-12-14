@@ -68,7 +68,7 @@ Android 的触点、鼠标、输入法和触控布局事件共用一条先进先
 
 ## Minecraft Java Agent
 
-Core 按客户端映射、实际渲染结构和已加载的模组选择优化路径。发现钠或高清修复时由模组管理动画图集。Bamboo 接管时保留动画时钟、重新可见时的补传和资源重载语义。各版本覆盖范围及开关由 Core 文档维护。Android 的 LWJGL 3 适配还会限制 F3 的 GPU 计时查询频率，手动性能记录仍使用游戏原有频率。 [共享渲染优化](../../core/docs/rendering-optimizations.md) · [Android Agent](../java/dev/bamboo/terrain/LauncherAgent.java) · [F3 回归](../../test/android/java/GpuHudTest.java)
+Android 的 Java Agent 处理输入法、启动进度、窗口和帧同步适配。LWJGL 3 下 F3 的 GPU 计时查询限制为每秒一次，手动性能记录仍使用游戏原有频率。图集和场景绘制由游戏或模组负责。 [Android Agent](../java/dev/bamboo/terrain/LauncherAgent.java) · [F3 回归](../../test/android/java/GpuHudTest.java)
 
 ## 独立验证入口
 

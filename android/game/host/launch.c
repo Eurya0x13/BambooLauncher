@@ -289,7 +289,7 @@ int bamboo_launch(ANativeActivity *activity) {
         before_main = register_vulkan_game;
     }
 #endif
-    const char loader_key[] = "-Dbamboo.android.atlasLoader=";
+    const char loader_key[] = "-Dbamboo.android.gameLoader=";
     bool mod_meter = false;
     for (size_t i = 0; i < java_count; i++) {
         const char *argument = fields[FIRST_ARG + i];

@@ -1,9 +1,4 @@
-use std::{
-    env,
-    fmt::Write,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{env, fmt::Write, fs, path::PathBuf};
 
 use toml::Table;
 
@@ -40,42 +35,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     generated.push_str("}\n");
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("missing Cargo output path")?);
     fs::write(out.join("launcher_i18n.rs"), generated)?;
-    bundle_minecraft_agent(&out)?;
-    Ok(())
-}
-
-fn bundle_minecraft_agent(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    println!("cargo:rerun-if-env-changed=BAMBOO_MINECRAFT_AGENT_DIR");
-    let explicit = env::var_os("BAMBOO_MINECRAFT_AGENT_DIR");
-    let directory = explicit.as_ref().map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/minecraft-agent"),
-        PathBuf::from,
-    );
-    let agent = directory.join("bamboo-minecraft-agent.jar");
-    let bridge = directory.join("bamboo-neoforge-bootstrap.jar");
-    let legacy = directory.join("bamboo-legacy-renderer.jar");
-    let payload = if env::var("CARGO_CFG_TARGET_OS")? != "android"
-        && (explicit.is_some() || (agent.is_file() && bridge.is_file()))
-    {
-        let agent = agent.canonicalize()?;
-        let bridge = bridge.canonicalize()?;
-        println!("cargo:rerun-if-changed={}", agent.display());
-        println!("cargo:rerun-if-changed={}", bridge.display());
-        println!("cargo:rerun-if-changed={}", legacy.display());
-        let legacy = if legacy.is_file() {
-            format!("Some(include_bytes!({:?}))", legacy.canonicalize()?)
-        } else {
-            "None".to_owned()
-        };
-        format!(
-            "Some(AgentAssets {{ agent: include_bytes!({agent:?}), bridge: include_bytes!({bridge:?}), legacy: {legacy} }})"
-        )
-    } else {
-        "None".to_owned()
-    };
-    fs::write(
-        out.join("minecraft_agent.rs"),
-        format!("const ASSETS: Option<AgentAssets> = {payload};\n"),
-    )?;
     Ok(())
 }
