@@ -50,6 +50,15 @@ static void remove_probe_directory(const char *path) {
     }
 }
 
+static bool start_probe(JNIEnv *env) {
+    jclass probe = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorkerProbe");
+    if (!probe) return false;
+    jmethodID prepare = (*env)->GetStaticMethodID(env, probe, "prepareImages", "()V");
+    if (prepare) (*env)->CallStaticVoidMethod(env, probe, prepare);
+    (*env)->DeleteLocalRef(env, probe);
+    return prepare && !(*env)->ExceptionCheck(env) && bamboo_start_guest(env);
+}
+
 int main(int argc, char **argv) {
     if (argc != 5 || argv[1][0] != '/' || argv[2][0] != '/' ||
         argv[3][0] != '/' || argv[4][0] != '/') {
@@ -63,7 +72,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     char scratch[PATH_MAX];
-    if (snprintf(scratch, sizeof(scratch), "%s/.glibc-probe-XXXXXX", argv[3]) >= (int)sizeof(scratch) ||
+    if (snprintf(scratch, sizeof(scratch), "%s/jni-XXXXXX", argv[3]) >= (int)sizeof(scratch) ||
         !mkdtemp(scratch)) {
         fprintf(stderr, "Could not create a private directory for the glibc-worker probe\n");
         return 1;
@@ -84,12 +93,11 @@ int main(int argc, char **argv) {
     int result = bamboo_run_java(argv[1], argv[2], argv[4], argv[3], "glibc-worker.log",
                                  "dev/bamboo/game/GlibcWorkerProbe", java_args,
                                  java_count, probe_args, 1,
-                                 bamboo_start_guest, bamboo_finish_guest, true, -1);
+                                 start_probe, bamboo_finish_guest, true, -1);
     if (full_host_state() != GW_HOST_STOPPED) {
         fprintf(stderr, "BAMBOO_GLIBC_EXIT state=%d\n", full_host_state());
         result = 1;
     }
-    // The probe has finished all JNI calls. The Guest uses the installed image.
     remove_probe_directory(scratch);
     return result;
 }

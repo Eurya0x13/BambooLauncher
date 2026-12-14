@@ -20,7 +20,15 @@
 
 游戏主入口返回后，宿主释放调用线程的 Guest 上下文并请求 `DestroyJavaVM` 在 Java 关闭钩子结束后停止 Guest。仍有活动调用或已加载的库时，SDK 可以拒绝停止。桥接库保留到游戏进程退出。`System.exit` 不经过这条销毁路径。 [原生入口](../game/host/launch.c) · [宿主生命周期](../java/dev/bamboo/game/GlibcWorker.java)
 
-普通 APK 包含 GNU loader、glibc 和 GNU C++ 运行库。按 SDK 清单打包各个库，GNU loader 通过清单中的 SONAME 解析 `libstdc++.so.6` 等依赖。模组调用 `System.load` 或 `System.loadLibrary` 时，SDK 按 ELF 的 SHA-256 匹配随 APK 安装的 LZ4 1.8.0、Snappy 1.1.10.12 和 Zstd JNI 1.5.7-4、1.5.7-6 原始库。新增 GNU JNI 制品需要通过借用线程 ABI 验证再加入清单。地平线随包的 SQLite JDBC 根据 BambooJDK 的 Android 运行时标识选择对应 ABI 的 Bionic 库。 [SDK 校验](../../scripts/android/glibc-worker/stage-sdk.py) · [GNU JNI 制品锁](../../scripts/android/glibc-worker/prepare-images.py)
+普通 APK 按 [SDK 清单](../../scripts/android/glibc-worker/stage-sdk.py) 打包 GNU loader、glibc 和 GNU C++ 运行库。LZ4、Snappy 和 Zstd JNI 使用实例 JAR 中的原始库。SQLite JDBC 优先使用自带的 Android 库。缺少对应资源且用户未指定库路径时，启动器将同一 JAR 的 Linux ARM64 库解到本次临时目录，通过驱动的 `lib.path` 加载。
+
+**模组自带库。** 启动器扫描当前类路径选中的 Maven 库、加载器可识别的模组及其嵌套 JAR，登记 Linux ARM64 JNI 库的 SHA-256 和长度。worker 只从本次启动的私有临时目录打开匹配文件，复核文件描述符后直接加载，不另存副本。自定义临时目录不启用此功能。 [实例扫描](../../core/src/minecraft/launch/guest/mod.rs) · [会话交接](../java/dev/bamboo/game/GuestModImages.java)
+
+**外部依赖。** 启动器按 ELF 的 `DT_NEEDED` 和符号版本解析依赖。随包运行库缺失的 SONAME 仅从 [Debian ARM64 锁定清单](../../core/src/minecraft/launch/guest/debian.tsv) 匹配。下载器核对软件包和库文件摘要，只提取指定文件，不执行安装脚本。`glibc-guest/dependencies/<SHA-256>/<SONAME>` 跨实例复用，每次只追加当前实例需要的目录。未知库或版本不匹配会记入启动日志。运行时按名称调用 JNA 或 `dlopen` 的库不在扫描范围。
+
+维护者可用 `python3 scripts/android/glibc-worker/debian-index.py <Debian 归档公钥环>` 重新生成清单。脚本核验 trixie 发行签名和归档签名。使用新的索引时先移走 `target/debian-arm64/InRelease`。正常构建和游戏启动均不下载仓库索引。
+
+运行 `scripts/android/glibc-worker/test-images.sh <SDK>` 可独立检查会话交接。生成 Debian 清单后，追加两个参数 `<glibc-worker-native.jar> <Simple Voice Chat 2.6.22 Fabric 1.20.1 JAR>` 可运行含联网下载的集成测试。
 
 ## 游戏音频
 
@@ -68,7 +76,7 @@ Android 的触点、鼠标、输入法和触控布局事件共用一条先进先
 
 ## Minecraft Java Agent
 
-Android 的 Java Agent 处理输入法、启动进度、窗口和帧同步适配。LWJGL 3 下 F3 的 GPU 计时查询限制为每秒一次，手动性能记录仍使用游戏原有频率。图集和场景绘制由游戏或模组负责。 [Android Agent](../java/dev/bamboo/terrain/LauncherAgent.java) · [F3 回归](../../test/android/java/GpuHudTest.java)
+Android 的 Java Agent 处理输入法、启动进度、窗口和帧同步适配。旧版 LWJGL 复制线程 JNI 表时，[按运行时补齐槽位](../java/dev/bamboo/terrain/LwjglJniTable.java)，让渲染线程在保留 OpenGL 能力的同时调用 GNU JNI 库。LWJGL 3 下 F3 的 GPU 计时查询限制为每秒一次，手动性能记录仍使用游戏原有频率。图集和场景绘制由游戏或模组负责。 [Android Agent](../java/dev/bamboo/terrain/LauncherAgent.java) · [F3 回归](../../test/android/java/GpuHudTest.java)
 
 ## 独立验证入口
 

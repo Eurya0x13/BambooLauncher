@@ -3,11 +3,25 @@ package dev.bamboo.game;
 import java.lang.ref.WeakReference;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.Collections;
 import net.jpountz.lz4.LZ4Factory;
 
 public final class GlibcWorkerProbe {
     private GlibcWorkerProbe() {}
+
+    // The standalone fixture is pinned in test-codecs.sh. Use the same per-launch
+    // approval format as the game, before the worker initializes.
+    static void prepareImages() throws Exception {
+        Path plan = Paths.get(System.getProperty("java.io.tmpdir"), "guest-images.tsv");
+        Files.write(plan, Collections.singletonList(
+                "25f2e16f54b0232d281fc882ba88c3fb6a4d4ae80c9df35d3c3e19457be8b7cc\t86081"),
+                StandardOpenOption.CREATE_NEW);
+    }
 
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && "--host-managed".equals(args[0])) {
@@ -15,12 +29,22 @@ public final class GlibcWorkerProbe {
             return;
         }
         // The standalone Java processor loads both classes in the application loader.
-        System.setProperty("bamboo.android.privateDir", System.getProperty("java.io.tmpdir"));
-        GlibcWorker.startGame();
+        String original = System.getProperty("java.io.tmpdir");
+        Path session = Files.createTempDirectory(Paths.get(original), "jni-");
+        System.setProperty("bamboo.android.privateDir", original);
+        System.setProperty("java.io.tmpdir", session.toString());
         try {
-            verifyAndRetire();
+            prepareImages();
+            GlibcWorker.startGame();
+            try {
+                verifyAndRetire();
+            } finally {
+                GlibcWorker.finishGame();
+            }
         } finally {
-            GlibcWorker.finishGame();
+            System.setProperty("java.io.tmpdir", original);
+            Files.deleteIfExists(session.resolve("guest-images.tsv"));
+            Files.deleteIfExists(session);
         }
     }
 

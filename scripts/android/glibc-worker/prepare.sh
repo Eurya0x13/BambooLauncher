@@ -37,16 +37,19 @@ classes="$stage/glibc-worker-native-classes"
 resources="$classes/bamboo-glibc"
 mkdir -p "$native" "$resources" "$stage/glibc-licenses"
 python3 "$scripts/stage-sdk.py" "$sdk" "$native" "$resources"
-python3 "$scripts/prepare-images.py" "$cache" "$native" "$resources/guest-images.tsv"
-install -m 644 "$root"/android/third_party/glibc-worker/*.txt "$sdk/licenses/"* "$stage/glibc-licenses/"
+# The SDK requires a catalog resource even when all JNI images come from JARs.
+: > "$resources/guest-images.tsv"
+rm -f "$native"/libbamboo_guest_*.so
+install -m 644 "$sdk/licenses/"* "$stage/glibc-licenses/"
 # Both projects ship the same GPLv3 license text. A standalone SDK may
 # contain only the licenses of its bundled third-party libraries.
 license="$root/LICENSE"
 if [[ -n $source_dir && -f "$source_dir/LICENSE" ]]; then license="$source_dir/LICENSE"; fi
 install -m 644 "$license" "$stage/glibc-licenses/glibc-worker-LICENSE"
 
-javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar" -d "$classes" "$java/GlibcWorker.java"
+javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar" -d "$classes" "$java/GlibcWorker.java" "$java/GuestModImages.java"
 unzip -oq "$sdk/glibc-bridge-helpers.jar" 'dev/glibc/worker/*' -d "$classes"
+touch "$resources/private-images"
 jar --create --date=2000-01-01T00:00:00Z --file "$stage/glibc-worker-native.jar" -C "$classes" .
 
 host_build="$stage/glibc-worker-native-host"
@@ -61,6 +64,8 @@ if [[ "$probe" != 1 ]]; then
 fi
 
 install -m 755 "$host_build/libbamboo_glibc_host.so" "$native/"
+bash "$scripts/test-codecs.sh" "$cache" probe
+install -m 644 "$root/android/third_party/glibc-worker/lz4-LICENSE.txt" "$stage/glibc-licenses/"
 probe_classes="$stage/glibc-worker-probe-classes"
 mkdir -p "$probe_classes"
 javac --release 8 -cp "$stage/glibc-worker-native.jar:$cache/lz4-java-1.8.0.jar" -d "$probe_classes" \

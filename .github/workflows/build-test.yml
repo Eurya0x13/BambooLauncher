@@ -113,8 +113,16 @@ jobs:
           unzip -tq "$VALIDATION_APK" assets/game/glibc-worker-native.jar \
             assets/runtimes/jre{8,17,21,25}-android-arm64.tar.xz assets/runtimes/runtimes.sha256 \
             lib/arm64-v8a/lib{bamboo_glibc,glibc_bridge,guest_loader}.so lib/arm64-v8a/libguest_service.so \
-            lib/arm64-v8a/libguest_dispatch.so lib/arm64-v8a/libguest_stdcpp.so \
-            lib/arm64-v8a/libbamboo_guest_{lz4,snappy,zstd_1_5_7_4,zstd}.so
+            lib/arm64-v8a/libguest_dispatch.so lib/arm64-v8a/libguest_stdcpp.so
+          unzip -Z1 "$VALIDATION_APK" > "$expected/apk-files"
+          if grep -E '^lib/[^/]+/libbamboo_guest_.*[.]so$' "$expected/apk-files"; then
+            echo "Unexpected bundled JNI codec" >&2
+            exit 1
+          fi
+          unzip -p "$VALIDATION_APK" assets/game/glibc-worker-native.jar > "$expected/worker.jar"
+          unzip -tq "$expected/worker.jar" dev/bamboo/game/GuestModImages.class bamboo-glibc/private-images
+          unzip -p "$expected/worker.jar" bamboo-glibc/guest-images.tsv > "$expected/catalog"
+          test ! -s "$expected/catalog"
       - uses: actions/upload-artifact@v7
         with:
           name: bamboo-android-arm64-validation

@@ -41,6 +41,7 @@ final class GlibcWorker {
         // The SDK consults the catalog again when a mod calls System.load.
         String catalogPath = images.toRealPath().toString();
         String libraryPath = libraries.getPath() + File.pathSeparator + nativeDirectory;
+        libraryPath += GuestModImages.prepare(Paths.get(privateStorage));
         GuestLibraries.prepareSignalRegistrations(catalogPath);
         int status = initialize(nativeDirectory, libraryPath, catalogPath);
         if (status != 0) {
