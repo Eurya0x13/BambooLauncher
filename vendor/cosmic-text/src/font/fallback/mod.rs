@@ -10,7 +10,7 @@ use unicode_script::Script;
 
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
-#[cfg(not(any(all(unix, not(target_os = "android")), target_os = "windows")))]
+#[cfg(not(any(unix, target_os = "windows")))]
 #[path = "other.rs"]
 mod platform;
 
@@ -18,7 +18,9 @@ mod platform;
 #[path = "macos.rs"]
 mod platform;
 
-#[cfg(all(unix, not(any(target_os = "android", target_os = "macos"))))]
+// Android also loads Noto Sans CJK collections. Choose the regional Han
+// face by locale instead of falling through to the first (Japanese) face.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[path = "unix.rs"]
 mod platform;
 
@@ -432,8 +434,11 @@ impl<'a> FontFallbackIter<'a> {
                 let script_family = script_families[self.script_i.1];
                 self.script_i.1 += 1;
                 for m_key in self.font_match_keys {
+                    // A CJK collection may only ship Regular. For Han, keep
+                    // the regional face at the closest available weight (keys
+                    // are sorted) before trying another region's glyphs.
                     if self.face_contains_family(m_key.id, script_family)
-                        && self.accepts_weight(m_key)
+                        && (script == Script::Han || self.accepts_weight(m_key))
                     {
                         if let Some(font) = self.font_system.get_font(m_key.id, self.ideal_weight) {
                             return Some(font);
