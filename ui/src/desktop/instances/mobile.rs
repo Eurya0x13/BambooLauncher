@@ -6,47 +6,68 @@ use crate::minecraft::{
 };
 
 impl AppShell {
-    pub(super) fn mobile_actions(
-        &self,
-        instance: &Instance,
-        busy: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        let id = instance.id;
-        let mut actions = row().flex_wrap();
-        let Some(dir) = instance.directory.as_ref() else {
-            return actions;
+    pub(super) fn confirm_pin(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(instance) = self.library.instance(id) else {
+            return;
         };
-        let Some(key) = dir.file_name().and_then(|s| s.to_str()).map(str::to_owned) else {
-            return actions;
+        let Some(key) = instance
+            .directory
+            .as_deref()
+            .and_then(|dir| dir.file_name())
+            .and_then(|s| s.to_str())
+            .map(str::to_owned)
+        else {
+            self.notify_error(tr!("实例还未安装完成"), cx);
+            return;
         };
         let title = instance.name.clone();
-        actions = actions.child(
-            Button::new("pin-game", tr!("添加桌面快捷方式"))
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if let Err(e) = crate::android::pin(&key, &title, cx) {
-                        view.notify_error(e, cx);
-                    }
-                })),
+        self.confirm(
+            tr!("添加桌面快捷方式"),
+            tr_format!("是否为「{}」创建桌面快捷方式？", title),
+            Vec::new(),
+            tr!("创建快捷方式"),
+            ButtonVariant::Primary,
+            window,
+            cx,
+            move |view, _, cx| {
+                if let Err(error) = crate::android::pin(&key, &title, cx) {
+                    view.notify_error(error, cx);
+                }
+            },
         );
-        if instance.shared_directory.is_some() {
-            return actions;
-        }
+    }
+
+    pub(super) fn confirm_move_game(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = self
+            .library
+            .instance(id)
+            .filter(|instance| instance.shared_directory.is_none())
+            .and_then(|instance| instance.directory.as_deref())
+        else {
+            return;
+        };
         let internal = minecraft::private_data_dir().is_ok_and(|root| dir.starts_with(root));
         let label = if internal {
             tr!("移至外部存储")
         } else {
             tr!("移至内部存储")
         };
-        actions.child(Button::new("move-game",label).tile().variant(ButtonVariant::Outline)
-            .state(ButtonState::disabled_if(busy))
-            .on_click(cx.listener(move |view,_,win,cx|{
-                view.confirm(tr!("迁移游戏目录"),tr!("迁移此隔离实例的全部数据，校验通过后移除原目录。两种应用存储均会随卸载清除。").into(),
-                    vec![label.to_string()],label,ButtonVariant::Primary,win,cx,
-                    move |v,_,cx|v.move_game(id,internal,cx));
-            })))
+        self.confirm(
+            tr!("迁移游戏目录"),
+            tr!("迁移此隔离实例的全部数据，校验通过后移除原目录。两种应用存储均会随卸载清除。")
+                .into(),
+            vec![label.to_string()],
+            label,
+            ButtonVariant::Primary,
+            window,
+            cx,
+            move |v, _, cx| v.move_game(id, internal, cx),
+        );
     }
 
     fn move_game(&mut self, id: ItemId, internal: bool, cx: &mut Context<Self>) {

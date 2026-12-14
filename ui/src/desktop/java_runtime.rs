@@ -182,20 +182,28 @@ impl AppShell {
             )
             .id(("java-job", id))
             .role(Role::Row)
-            .min_h(BUTTON_LARGE + SPACE_S3)
+            .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
             .border_t(STROKE_DIVIDER)
             .border_color(colors.border)
         });
-        column()
-            .w_full()
-            .gap(SPACE_S2)
-            .child(
-                TEXT_CAPTION
-                    .apply(muted(if settings.scanned || count > 0 { tr_format!("{available} 个可用 / {count} 条记录", available = available, count = count) } else { String::new() }, cx))
-                    .id("java-status")
-                    .role(Role::Status)
-                    .min_h(ui_length(TEXT_CAPTION.line_height)),
+        let summary = if settings.scanned || count > 0 {
+            tr_format!(
+                "{available} 个可用 / {count} 条记录",
+                available = available,
+                count = count
             )
+        } else {
+            String::new()
+        };
+        let counter = TEXT_CAPTION
+            .apply(muted(summary, cx))
+            .id("java-status")
+            .role(Role::Status)
+            .min_h(ui_length(TEXT_CAPTION.line_height));
+        self.workspace_panel(cx)
+            .gap_0()
+            .py(SPACE_S2)
+            .child(self.detail_section("01", tr!("Java 运行时"), cx).child(counter))
             .children(settings.error.as_ref().map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
                     .id("java-operation-error")
@@ -207,9 +215,6 @@ impl AppShell {
                     .role(Role::Table)
                     .aria_label(tr!("Java 运行时列表"))
                     .gap_0()
-                    .bg(self.appearance.workspace_surface(cx))
-                    .border(STROKE_DIVIDER)
-                    .border_color(colors.border)
                     .child(heading)
                     .children(settings.runtimes.iter().filter(|entry| {
                         !matches!(&entry.origin, RuntimeOrigin::Managed(key) if self.java_downloads().any(|(_, release, _, _)| release.installation() == *key))
@@ -327,7 +332,7 @@ impl AppShell {
         )
         .id(identity)
         .role(Role::Row)
-        .min_h(BUTTON_LARGE + SPACE_S3)
+        .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
         .py(SPACE_S1)
         .border_t(STROKE_DIVIDER)
         .border_color(palette(cx).border)
@@ -382,7 +387,6 @@ fn java_columns(
 ) -> Div {
     row()
         .gap(SPACE_S4)
-        .px(SPACE_S4)
         .child(div().w(px(84.)).flex_shrink_0().child(major))
         .child(div().flex_1().min_w_0().child(details))
         .child(div().w(px(84.)).flex_shrink_0().child(state))

@@ -15,7 +15,7 @@ anyhow = "1"
 bamboo-core = { path = "@PROJECT_ROOT@/core" }
 bamboo-ui = { package = "bamboo-launcher", path = "@PROJECT_ROOT@/ui" }
 gpui-kit = "=0.11.0"
-gpui-mobile = { package = "gpui-pre-mobile", path = "../gpui-mobile", default-features = false, features = ["clipboard"] }
+gpui-mobile = { package = "gpui-pre-mobile", path = "../gpui-mobile", default-features = false, features = ["clipboard", "share"] }
 jni = "0.22"
 log = "0.4"
 

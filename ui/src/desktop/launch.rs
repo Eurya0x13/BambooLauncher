@@ -296,7 +296,7 @@ impl AppShell {
             .gap(SPACE_S2 * scale)
             .w_full()
             .py(SPACE_S1 * scale)
-            .child(
+            .children((!compact).then(|| {
                 div()
                     .size(BUTTON_SMALL * scale)
                     .flex_shrink_0()
@@ -305,8 +305,8 @@ impl AppShell {
                     .justify_center()
                     .bg(colors.surface_selected)
                     .text_color(colors.accent)
-                    .child(scaled_icon(IconName::Play, scale)),
-            )
+                    .child(scaled_icon(IconName::Play, scale))
+            }))
             .child(
                 column()
                     .min_w_0()

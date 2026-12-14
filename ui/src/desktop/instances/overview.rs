@@ -15,28 +15,17 @@ impl AppShell {
     ) -> Div {
         let colors = palette(cx);
         let configuration = self
-            .workspace_panel(cx)
-            .py(if spacious { SPACE_S4 } else { SPACE_S2 })
-            .gap(if spacious { SPACE_S3 } else { SPACE_S2 })
+            .detail_tile(!spacious, cx)
             .child(
-                row()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(
-                        row()
-                            .gap(SPACE_S2)
-                            .child(div().text_color(colors.accent).child(icon(IconName::Cpu)))
-                            .child(TEXT_H3.apply(div().child(tr!("运行配置")))),
-                    )
-                    .child(
-                        self.instance_configuration_actions(instance, cx)
-                            .flex_wrap(),
-                    ),
+                self.detail_section("01", tr!("运行配置"), cx).child(
+                    self.instance_configuration_actions(instance, cx)
+                        .flex_wrap(),
+                ),
             )
             .child(runtime_summary(instance, Some(&self.game_settings), cx));
         let configuration = if spacious {
             column()
-                .gap(SPACE_S4)
+                .gap(SPACE_S6)
                 .child(configuration)
                 .child(self.overview_settings(instance, cx))
         } else {
@@ -60,11 +49,7 @@ impl AppShell {
             format!("{} · {summary}", tr!("管理模组")),
             row()
                 .w_full()
-                .child(
-                    div()
-                        .text_color(colors.accent)
-                        .child(icon(IconName::Puzzle)),
-                )
+                .child(self.tile_icon(IconName::Puzzle, !spacious, cx))
                 .child(
                     column()
                         .flex_1()
@@ -76,7 +61,7 @@ impl AppShell {
         )
         .tile()
         .full_width()
-        .padding(SPACE_S4, SPACE_S4)
+        .padding(SPACE_S1, if spacious { SPACE_S3 } else { SPACE_S2 })
         .variant(ButtonVariant::Ghost)
         .on_click(
             cx.listener(|view, _, window, cx| view.set_detail_tab(DetailTab::Mods, window, cx)),
@@ -89,7 +74,7 @@ impl AppShell {
                 row()
                     .gap_0()
                     .border_t(STROKE_DIVIDER)
-                    .border_color(colors.border)
+                    .border_color(self.appearance.workspace_divider(cx))
                     .children(pair.iter().enumerate().map(|(index, &kind)| {
                         let glyph = match kind {
                             ResourceKind::Texture => IconName::Image,
@@ -111,11 +96,7 @@ impl AppShell {
                         let item = row()
                             .w_full()
                             .gap(if spacious { SPACE_S3 } else { SPACE_S2 })
-                            .child(div().text_color(colors.accent).child(if spacious {
-                                icon(glyph).into_any_element()
-                            } else {
-                                inline_icon(glyph).into_any_element()
-                            }))
+                            .child(self.tile_icon(glyph, !spacious, cx))
                             .child(label.flex_1().min_w_0())
                             .child(TEXT_H3.apply(div().child(count.to_string())))
                             .child(
@@ -123,11 +104,11 @@ impl AppShell {
                                     .text_color(colors.text_muted)
                                     .child(inline_icon(IconName::ChevronRight)),
                             );
-                        div()
+                        column()
                             .flex_1()
-                            .min_w_0()
                             .when(index > 0, |cell| {
-                                cell.border_l(STROKE_DIVIDER).border_color(colors.border)
+                                cell.border_l(STROKE_DIVIDER)
+                                    .border_color(self.appearance.workspace_divider(cx))
                             })
                             .child(
                                 Button::with_content(
@@ -138,14 +119,7 @@ impl AppShell {
                                 .tile()
                                 .variant(ButtonVariant::Ghost)
                                 .full_width()
-                                .padding(
-                                    if spacious { SPACE_S4 } else { SPACE_S3 },
-                                    if spacious {
-                                        SPACE_S4 + STROKE_DIVIDER
-                                    } else {
-                                        SPACE_S4
-                                    },
-                                )
+                                .padding(SPACE_S1, if spacious { SPACE_S3 } else { SPACE_S2 })
                                 .on_click(cx.listener(
                                     move |view, _, window, cx| {
                                         view.open_content_category(kind, window, cx);
@@ -155,9 +129,8 @@ impl AppShell {
                     }))
             }));
         let installed = self
-            .workspace_panel(cx)
-            .p_0()
-            .gap_0()
+            .detail_tile(!spacious, cx)
+            .child(self.detail_section(if spacious { "03" } else { "02" }, tr!("内容管理"), cx))
             .child(mods)
             .child(content);
 
@@ -166,7 +139,7 @@ impl AppShell {
         } else {
             row()
                 .items_start()
-                .gap(SPACE_S4)
+                .gap(SPACE_S6)
                 .child(configuration.flex_1())
                 .child(installed.w(relative(0.45)).flex_shrink_0())
         }
@@ -185,29 +158,17 @@ impl AppShell {
             .into_iter()
             .find(|(value, _)| *value == priority)
             .map(|(_, label)| crate::i18n::text(label));
-        self.workspace_panel(cx)
+        self.detail_tile(false, cx)
             .child(
-                row()
-                    .justify_between()
-                    .child(
-                        row()
-                            .gap(SPACE_S2)
-                            .child(
-                                div()
-                                    .text_color(palette(cx).accent)
-                                    .child(icon(IconName::Settings)),
-                            )
-                            .child(TEXT_H3.apply(div().child(tr!("启动设置")))),
-                    )
-                    .child(
-                        Button::new("overview-settings", tr!("编辑设置"))
-                            .tile()
-                            .size(ControlSize::Small)
-                            .variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.set_detail_tab(DetailTab::Settings, window, cx)
-                            })),
-                    ),
+                self.detail_section("02", tr!("启动设置"), cx).child(
+                    Button::new("overview-settings", tr!("编辑设置"))
+                        .tile()
+                        .size(ControlSize::Small)
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.set_detail_tab(DetailTab::Settings, window, cx)
+                        })),
+                ),
             )
             .child(
                 column()

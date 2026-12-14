@@ -7,8 +7,8 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, Choice, ControlSize, StatusTone, loading_indicator,
-        palette, scrollable, select_field_on, status, tokens::*,
+        Button, ButtonVariant, Choice, ControlSize, StatusTone, loading_indicator, palette,
+        scrollable, select_field_on, status, tokens::*,
     },
     minecraft::{
         modrinth::{self, ContentKind, PackDirectory, ProjectType},
@@ -582,7 +582,11 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn modrinth_results(&self, compact: bool, cx: &Context<Self>) -> (Option<Div>, Div) {
+    pub(super) fn modrinth_results(
+        &self,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> (Option<super::ResourcePager>, Div) {
         let resource = self.resources.kind;
         let kind = resource.modrinth().expect("Modrinth category");
         let label = resource.label();
@@ -625,49 +629,18 @@ impl AppShell {
                 )),
             );
         }
-        let offset = state.offset;
-        let after = offset + modrinth::PAGE_SIZE;
-        let header = row()
-            .justify_between()
-            .child(TEXT_CAPTION.apply(muted(tr_format!("共 {} 项", page.total_hits), cx)))
-            .children((page.total_hits > modrinth::PAGE_SIZE).then(|| {
-                row()
-                    .gap(SPACE_S2)
-                    .child(
-                        Button::new("modrinth-prev", tr!("上一页"))
-                            .tile()
-                            .size(ControlSize::Small)
-                            .state(ButtonState::disabled_if(offset == 0))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.resources.remote.offset =
-                                    offset.saturating_sub(modrinth::PAGE_SIZE);
-                                view.refresh_modrinth_search(SearchAction::Browse, window, cx);
-                            })),
-                    )
-                    .child(TEXT_CAPTION.apply(muted(
-                        format!(
-                            "{}/{}",
-                            1 + offset / modrinth::PAGE_SIZE,
-                            page.total_hits.div_ceil(modrinth::PAGE_SIZE)
-                        ),
-                        cx,
-                    )))
-                    .child(
-                        Button::new("modrinth-next", tr!("下一页"))
-                            .tile()
-                            .size(ControlSize::Small)
-                            .state(ButtonState::disabled_if(after >= page.total_hits))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.resources.remote.offset = after;
-                                view.refresh_modrinth_search(SearchAction::Browse, window, cx);
-                            })),
-                    )
-            }));
+        let header = super::ResourcePager {
+            total: page.total_hits,
+            offset: state.offset,
+            page_size: modrinth::PAGE_SIZE,
+            hint: None,
+        };
         let owner = cx.weak_entity();
         let surface_opacity = self.appearance.workspace_surface_opacity();
         let list = self.resource_results_list(
             "resource-results",
             tr_format!("{label}列表", label = label),
+            &header,
             move |index, _, cx| {
                 let row = owner.upgrade().and_then(|view| {
                     let state = &view.read(cx).resources.remote;
@@ -720,7 +693,7 @@ impl AppShell {
             return inspector.child(
                 column()
                     .p(DESKTOP_INSPECTOR_PADDING)
-                    .child(TEXT_H2.apply(div().child(tr!("资源详情"))))
+                    .child(self.detail_section("02", tr!("资源详情"), cx))
                     .child(empty(
                         tr_format!("选择{label}查看可用版本。", label = label),
                         cx,
@@ -728,6 +701,7 @@ impl AppShell {
             );
         };
         let mut body = column()
+            .child(self.detail_section("02", tr!("资源详情"), cx))
             .child(
                 row()
                     .child(resource_mark(
@@ -738,7 +712,7 @@ impl AppShell {
                     ))
                     .child(TEXT_H2.apply(div().min_w_0().child(project.title.clone()))),
             )
-            .child(labels(project_labels(project, kind), cx))
+            .child(labels(project_labels(project, kind), false, cx))
             .child(super::resource_source_details(
                 "Modrinth",
                 project.author.as_deref(),

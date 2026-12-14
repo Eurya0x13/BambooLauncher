@@ -32,3 +32,19 @@ fn progress_mounts_at_real_value_and_only_tweens_forward() {
     assert_eq!(next.advance(0.1, halfway, false).value(halfway), 0.1);
     assert_eq!(next.advance(0.9, halfway, true).value(halfway), 0.9);
 }
+
+#[test]
+fn settling_motion_crosses_once_and_stays_within_a_pixel_of_overshoot() {
+    assert_eq!(settle_offset(0.), 1.);
+    assert_eq!(settle_offset(1.), 0.);
+    let samples = (0..=100).map(|i| settle_offset(i as f32 / 100.));
+    let mut crossed = false;
+    for offset in samples {
+        assert!((-0.081..=1.).contains(&offset));
+        if crossed {
+            assert!(offset <= 0.);
+        }
+        crossed |= offset < 0.;
+    }
+    assert!(crossed);
+}

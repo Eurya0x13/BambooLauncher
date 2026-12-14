@@ -1,4 +1,5 @@
 mod appearance;
+pub(super) use appearance::head as account_head;
 mod external;
 
 use std::{
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, ControlSize, FormDialog, IconName, InputState, StatusTone, icon,
+        Button, ButtonVariant, ControlSize, FormDialog, IconName, InputState, StatusTone,
         loading_spinner, palette, panel_selection_fill, selection_amount, status, status_text,
         text_field, tokens::*,
     },
@@ -29,8 +30,8 @@ use crate::{
 use super::{
     app_shell::AppShell,
     model::{Account, AccountKind, ItemId},
-    page_scaffold::PageScaffold,
-    widgets::{column, empty, focus_text_on_desktop, input, muted, row},
+    page_scaffold::{PageScaffold, WorkspaceLayout},
+    widgets::{column, dialog_item, empty, focus_text_on_desktop, input, muted, row},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -185,7 +186,7 @@ impl AccountPage {
 impl AppShell {
     pub(super) fn accounts_page(
         &self,
-        compact: bool,
+        layout: WorkspaceLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageScaffold {
@@ -215,6 +216,8 @@ impl AppShell {
                 let id = account.id;
                 let current = self.library.active_account == Some(id);
                 let session = self.accounts.sessions.get(&id).copied();
+                let compact = layout.stack_account(self.appearance.ui_scale())
+                    || (layout.compact && session == Some(SessionState::Unavailable));
                 let selected = selection_amount(("account-row", id).into(), current, window, cx);
                 let identity = row()
                     .w_full()
@@ -960,7 +963,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let editor = self.accounts.editor.as_ref()?;
-        let colors = palette(cx);
         let title = match editor.step {
             AccountStep::Methods => tr!("添加账户"),
             AccountStep::Microsoft => tr!("微软登录"),
@@ -980,35 +982,17 @@ impl AppShell {
                 .gap(SPACE_S2)
                 .children(METHODS.into_iter().enumerate().map(
                     |(index, (step, kind, detail, glyph))| {
-                        let content = row()
-                            .w_full()
-                            .py(SPACE_S2)
-                            .child(
-                                div()
-                                    .size(BUTTON_SMALL)
-                                    .bg(colors.surface_selected)
-                                    .text_color(colors.accent)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(glyph)),
-                            )
-                            .child(
-                                column()
-                                    .flex_1()
-                                    .gap(SPACE_S1)
-                                    .child(TEXT_H3.apply(div().child(kind.label())))
-                                    .child(TEXT_CAPTION.apply(muted(tr!(detail), cx))),
-                            )
-                            .child(icon(IconName::ChevronRight));
-                        Button::with_content(("sign-in-method", kind as u32), kind.label(), content)
-                            .tile()
-                            .full_width()
-                            .variant(ButtonVariant::Outline)
-                            .track_focus(&editor.method_focus[index])
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.go_account_step(step, window, cx)
-                            }))
+                        dialog_item(
+                            ("sign-in-method", kind as u32),
+                            glyph,
+                            kind.label(),
+                            tr!(detail),
+                            cx,
+                        )
+                        .track_focus(&editor.method_focus[index])
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| view.go_account_step(step, window, cx),
+                        ))
                     },
                 ))
                 .into_any_element(),
@@ -1047,7 +1031,6 @@ impl AppShell {
         let owner = cx.weak_entity();
         Some(
             FormDialog::new(title, &editor.focus)
-                .width(ACCOUNT_DESKTOP_DIALOG_WIDTH)
                 .leading(back)
                 .trailing(close)
                 .render(

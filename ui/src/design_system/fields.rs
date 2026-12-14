@@ -244,7 +244,6 @@ fn menu_control<T: Clone + PartialEq + 'static>(
             .when_some(popup_width, |select, width| select.menu_width(width))
             .with_size(Size::Large)
             // GPUI Kit shares the size between the field and its menu rows.
-            .h(ui_length(BUTTON_MEDIUM))
             .px(Size::Medium.input_px()),
         cx,
     )
@@ -262,7 +261,10 @@ fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
 
 fn single_line<T: Styled>(control: T, cx: &App) -> T {
     TEXT_BODY.apply(
+        // Kit gives inputs a desktop height. Apply the same scaled outer
+        // height as adjacent buttons and selects, including the field stroke.
         edit_surface(control, cx)
+            .h(ui_length(BUTTON_MEDIUM))
             .min_h(ui_length(BUTTON_MEDIUM))
             .py(SPACE_S1),
     )

@@ -104,6 +104,7 @@ fn core_version_and_extension_alias_do_not_hide_missing_native_requirements() {
     );
     assert_eq!(args.last().unwrap(), "opengl");
     assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("设备未满足"));
     assert!(details[0].contains("VK_KHR_push_descriptor"));
     assert!(details[0].contains("VK_EXT_vertex_attribute_divisor"));
     assert!(details[0].contains(" synchronization2"));
@@ -300,4 +301,24 @@ fn legacy_game_versions_keep_valid_arguments_and_legacy_settings_keep_zink() {
         serde_json::to_string(&GraphicsApi::Vulkan).unwrap(),
         r#""native_vulkan""#
     );
+}
+
+#[test]
+fn failed_probe_does_not_report_incompatible_hardware() {
+    let (_, args, warnings, details) = plan(
+        request(
+            GraphicsApi::Vulkan,
+            OpenGlRenderer::System,
+            VulkanDriver::System,
+            "26.4",
+        ),
+        Catalog {
+            system: Err("os error 2".into()),
+            candidates: Vec::new(),
+        },
+    );
+    assert_eq!(args.last().unwrap(), "opengl");
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("探测失败"));
+    assert!(details[0].contains("os error 2"));
 }

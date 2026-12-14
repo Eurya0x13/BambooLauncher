@@ -14,12 +14,13 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, ControlSize, palette, square_slider, tabs, toggle, tokens::*,
+    Button, ButtonState, ButtonVariant, Choice, ControlSize, SelectEvent, SelectFieldState,
+    new_select, palette, square_slider, tabs, toggle, tokens::*,
 };
 use crate::desktop::app_shell::AppShell;
 use crate::desktop::widgets::{column, muted, row};
 
-use super::game::{card, setting_row};
+use super::game::{card, menu, setting_group, setting_row};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum ControlSubTab {
@@ -46,6 +47,7 @@ struct SliderField {
 pub(crate) struct ControlSettings {
     sub_tab: ControlSubTab,
     store: TouchControlsStore,
+    profile: Entity<SelectFieldState<String>>,
     sens_x: SliderField,
     sens_y: SliderField,
     slop: SliderField,
@@ -92,10 +94,32 @@ fn new_slider(min: f32, max: f32, step: f32, value: f32, cx: &mut App) -> Slider
     }
 }
 
+fn profile_choices(store: &TouchControlsStore) -> Vec<Choice<String>> {
+    store
+        .profiles
+        .iter()
+        .map(|item| Choice::new(item.id.clone(), item.name.clone()))
+        .collect()
+}
+
 impl ControlSettings {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
         let store = load_store(controls_file_path().as_deref(), current_language());
         let active = store.active();
+        let profile = new_select(profile_choices(&store), active.id.clone(), window, cx);
+        cx.subscribe_in(&profile, window, |view, _, event, window, cx| {
+            let SelectEvent::Confirm(Some(id)) = event else {
+                return;
+            };
+            let store = &mut view.controls.store;
+            if *id == store.active_profile_id || !store.profiles.iter().any(|item| item.id == *id) {
+                return;
+            }
+            store.active_profile_id.clone_from(id);
+            view.controls.sync_sliders(window, cx);
+            view.save_touch_controls(cx);
+        })
+        .detach();
         let look = &active.look;
         let deadzone_pct = active
             .joystick()
@@ -143,12 +167,21 @@ impl ControlSettings {
         Self {
             sub_tab: ControlSubTab::Mode,
             store,
+            profile,
             sens_x,
             sens_y,
             slop,
             edge_guard,
             deadzone,
         }
+    }
+
+    fn sync_profiles(&self, window: &mut Window, cx: &mut Context<AppShell>) {
+        self.profile.update(cx, |field, cx| {
+            field.set_items(profile_choices(&self.store), window, cx);
+            field.set_selected_value(&self.store.active().id, window, cx);
+        });
+        self.sync_sliders(window, cx);
     }
 
     fn sync_sliders(&self, window: &mut Window, cx: &mut Context<AppShell>) {
@@ -179,7 +212,7 @@ impl ControlSettings {
 impl AppShell {
     pub(super) fn reload_touch_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.controls.store = load_store(controls_file_path().as_deref(), current_language());
-        self.controls.sync_sliders(window, cx);
+        self.controls.sync_profiles(window, cx);
         cx.notify();
     }
 
@@ -194,6 +227,59 @@ impl AppShell {
             );
         }
         cx.notify();
+    }
+
+    fn share_touch_profile(&mut self, cx: &mut Context<Self>) {
+        let result = self.controls.store.export_active_json().and_then(|json| {
+            #[cfg(target_os = "android")]
+            {
+                bamboo_core::android::share_profile(&json, &self.controls.store.active().name)
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(json));
+                self.notify_success(tr!("已复制方案 JSON 到剪贴板"), cx);
+                Ok(())
+            }
+        });
+        if let Err(error) = result {
+            self.notify_error(tr_format!("无法分享方案 - {error:#}", error = error), cx);
+        }
+    }
+
+    fn delete_touch_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.controls.store.can_delete_active() {
+            return;
+        }
+        let active = self.controls.store.active();
+        let id = active.id.clone();
+        self.confirm(
+            tr!("删除方案"),
+            tr_format!(
+                "删除「{}」？此操作无法撤销。使用该方案的实例将跟随当前方案。",
+                active.name
+            ),
+            Vec::new(),
+            tr!("删除方案"),
+            ButtonVariant::Danger,
+            window,
+            cx,
+            move |view, window, cx| {
+                let mut updated = view.controls.store.clone();
+                let result = updated.delete_active(&id).and_then(|()| {
+                    let path = controls_file_path()
+                        .ok_or_else(|| anyhow::anyhow!("touch controls path unavailable"))?;
+                    save_store(&path, &updated)
+                });
+                if let Err(error) = result {
+                    view.notify_error(tr_format!("无法删除方案 - {error:#}", error = error), cx);
+                    return;
+                }
+                view.controls.store = updated;
+                view.controls.sync_profiles(window, cx);
+                view.notify_success(tr!("已删除方案"), cx);
+            },
+        );
     }
 
     fn open_touch_layout_editor(&mut self, cx: &mut Context<Self>) {
@@ -247,7 +333,13 @@ impl AppShell {
 
     pub(super) fn controls_page(&self, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
         let surface = self.appearance.workspace_surface(cx);
-        let narrow = width < px(760.) * self.appearance.ui_scale();
+        // Three previews need room for two button clusters and a centre crosshair.
+        let preset_min = if cfg!(target_os = "android") {
+            px(180.) * 3. + SPACE_S3 * 2. + DESKTOP_MAIN_PADDING * 2.
+        } else {
+            px(760.)
+        };
+        let narrow = width < preset_min * self.appearance.ui_scale();
         let sub_tabs = [
             (ControlSubTab::Mode, tr!("操作模式")),
             (ControlSubTab::Sensitivity, tr!("视角灵敏度")),
@@ -259,7 +351,11 @@ impl AppShell {
             .unwrap_or(0);
 
         column()
-            .gap(SPACE_S4)
+            .gap(if cfg!(target_os = "android") {
+                SPACE_S2
+            } else {
+                SPACE_S4
+            })
             .child(tabs(
                 "controls-sub-tabs",
                 &sub_tabs.map(|(_, label)| label),
@@ -315,9 +411,8 @@ impl AppShell {
             .children(presets.into_iter().map(|(kind, title, desc)| {
                 let selected = active.preset == kind;
                 let preview = preset_schematic(kind, selected, cx);
-                div()
-                    .flex_1()
-                    .min_w_0()
+                column()
+                    .when_else(narrow, |card| card.w_full(), |card| card.flex_1())
                     .bg(surface)
                     .border(STROKE_DIVIDER)
                     .border_color(if selected {
@@ -325,87 +420,63 @@ impl AppShell {
                     } else {
                         colors.border
                     })
-                    .p(SPACE_S3)
+                    .p(if cfg!(target_os = "android") {
+                        SPACE_S2
+                    } else {
+                        SPACE_S3
+                    })
+                    .gap(if cfg!(target_os = "android") {
+                        SPACE_S1
+                    } else {
+                        SPACE_S2
+                    })
+                    .child(preview)
                     .child(
-                        column()
-                            .gap(SPACE_S2)
-                            .child(preview)
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .items_center()
-                                    .child(TEXT_LABEL.apply(div().child(title)))
-                                    .children(selected.then(|| {
-                                        div()
-                                            .px(SPACE_S2)
-                                            .py(px(2.))
-                                            .bg(colors.accent)
-                                            .text_color(colors.on_accent)
-                                            .text_size(px(11.))
-                                            .child(tr!("当前"))
-                                    })),
-                            )
-                            .child(muted(desc, cx))
-                            .child(
-                                Button::new(
-                                    match kind {
-                                        PresetKind::TwoFinger => "preset-two-finger",
-                                        PresetKind::FourFinger => "preset-four-finger",
-                                        PresetKind::ClassicDpad => "preset-classic-dpad",
-                                        PresetKind::Custom => "preset-custom",
-                                    },
-                                    if selected {
-                                        tr!("已启用")
-                                    } else {
-                                        tr!("切换为此模式")
-                                    },
-                                )
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .selected_on_panel(selected, surface)
-                                .size(ControlSize::Small)
-                                .on_click(cx.listener(
-                                    move |view, _, window, cx| {
-                                        view.controls.store.select_preset(kind, current_language());
-                                        view.controls.sync_sliders(window, cx);
-                                        view.save_touch_controls(cx);
-                                    },
-                                )),
-                            ),
+                        row()
+                            .justify_between()
+                            .items_center()
+                            .child(TEXT_LABEL.apply(div().child(title)))
+                            .children(selected.then(|| {
+                                div()
+                                    .px(SPACE_S2)
+                                    .line_height(ui_length(TEXT_LABEL.line_height))
+                                    .flex_shrink_0()
+                                    .bg(colors.accent)
+                                    .text_color(colors.on_accent)
+                                    .text_size(px(11.))
+                                    .child(tr!("当前"))
+                            })),
                     )
-            }));
-
-        let profile_buttons = row().flex_wrap().gap(SPACE_S2).children(
-            self.controls
-                .store
-                .profiles
-                .iter()
-                .enumerate()
-                .map(|(index, profile)| {
-                    let id = profile.id.clone();
-                    let selected = profile.id == self.controls.store.active_profile_id;
-                    Button::new(("touch-profile", index), profile.name.clone())
+                    .child(muted(desc, cx).flex_grow(1.))
+                    .child(
+                        Button::new(
+                            match kind {
+                                PresetKind::TwoFinger => "preset-two-finger",
+                                PresetKind::FourFinger => "preset-four-finger",
+                                PresetKind::ClassicDpad => "preset-classic-dpad",
+                                PresetKind::Custom => "preset-custom",
+                            },
+                            if selected {
+                                tr!("已启用")
+                            } else {
+                                tr!("切换为此模式")
+                            },
+                        )
                         .tile()
                         .variant(ButtonVariant::Outline)
                         .selected_on_panel(selected, surface)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.controls.store.active_profile_id = id.clone();
-                            view.controls.sync_sliders(window, cx);
-                            view.save_touch_controls(cx);
-                        }))
-                }),
-        );
+                        .size(ControlSize::Small)
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.controls.store.select_preset(kind, current_language());
+                                view.controls.sync_profiles(window, cx);
+                                view.save_touch_controls(cx);
+                            },
+                        )),
+                    )
+            }));
 
         let profile_actions = row()
-            .flex_wrap()
-            .gap(SPACE_S2)
-            .child(
-                Button::new("controls-open-editor", tr!("进入全屏自定义布局"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Primary)
-                    .on_click(cx.listener(|view, _, _, cx| view.open_touch_layout_editor(cx))),
-            )
             .child(
                 Button::new("controls-duplicate", tr!("复制当前方案"))
                     .tile()
@@ -414,12 +485,19 @@ impl AppShell {
                     .on_click(cx.listener(|view, _, window, cx| {
                         match view.controls.store.duplicate_active(current_language()) {
                             Ok(_) => {
-                                view.controls.sync_sliders(window, cx);
+                                view.controls.sync_profiles(window, cx);
                                 view.save_touch_controls(cx);
                             }
                             Err(error) => view.notify_error(error.to_string(), cx),
                         }
                     })),
+            )
+            .child(
+                Button::new("controls-share", tr!("分享方案"))
+                    .tile()
+                    .size(ControlSize::Small)
+                    .variant(ButtonVariant::Outline)
+                    .on_click(cx.listener(|view, _, _, cx| view.share_touch_profile(cx))),
             )
             .child(
                 Button::new("controls-reset", tr!("重置当前方案"))
@@ -430,9 +508,21 @@ impl AppShell {
                         view.controls
                             .store
                             .reset_active_to_preset(current_language());
-                        view.controls.sync_sliders(window, cx);
+                        view.controls.sync_profiles(window, cx);
                         view.save_touch_controls(cx);
                     })),
+            )
+            .child(
+                Button::new("controls-delete", tr!("删除方案"))
+                    .tile()
+                    .size(ControlSize::Small)
+                    .variant(ButtonVariant::DangerOutline)
+                    .state(ButtonState::disabled_if(
+                        !self.controls.store.can_delete_active(),
+                    ))
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.delete_touch_profile(window, cx)),
+                    ),
             );
 
         let widget_summary = tr_format!(
@@ -445,15 +535,15 @@ impl AppShell {
                 .child(setting_row(
                     tr!("布局方案"),
                     &widget_summary,
-                    profile_buttons,
+                    menu(
+                        "controls-profile",
+                        tr!("布局方案"),
+                        &self.controls.profile,
+                        cx,
+                    ),
                     cx,
                 ))
-                .child(setting_row(
-                    tr!("自定义编辑器"),
-                    tr!("支持拖拽缩放、磁吸对齐、热区预览、撤销重做与多指试手模式。"),
-                    profile_actions,
-                    cx,
-                )),
+                .child(setting_group(tr!("方案管理"), "", profile_actions, cx)),
         )
     }
 
@@ -463,7 +553,7 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let look = &self.controls.store.active().look;
-        let accel_modes = row().flex_wrap().gap(SPACE_S2).children(
+        let accel_modes = row().children(
             [
                 (LookAccelMode::Fixed, "accel-fixed", tr!("固定速度")),
                 (LookAccelMode::Distance, "accel-distance", tr!("距离加速")),
@@ -502,7 +592,7 @@ impl AppShell {
                 ),
                 cx,
             ))
-            .child(setting_row(
+            .child(setting_group(
                 tr!("转向加速模式"),
                 tr!("固定速度最跟手；速度加速适合小幅精瞄 + 快速 180° 转身。"),
                 accel_modes,
@@ -719,10 +809,11 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
     } else {
         colors.border
     };
+    let unit = |value: f32| px(value) / SHELL_SCALE;
     let dot = |size: f32, circle: bool| {
         div()
-            .w(px(size))
-            .h(px(size))
+            .w(unit(size))
+            .h(unit(size))
             .border(STROKE_DIVIDER)
             .border_color(accent)
             .when(circle, |d| d.rounded_full())
@@ -731,7 +822,10 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
     div()
         .relative()
         .w_full()
-        .h(px(86.))
+        .h(unit(86.))
+        .when(cfg!(target_os = "android"), |preview| {
+            preview.max_w(px(180.)).mx_auto()
+        })
         .border(STROKE_DIVIDER)
         .border_color(colors.border)
         .overflow_hidden()
@@ -739,48 +833,48 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
             // Subtle center crosshair
             div()
                 .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .top(px(39.))
+                .left(unit(0.))
+                .right(unit(0.))
+                .top(unit(39.))
                 .flex()
                 .justify_center()
-                .child(div().w(px(8.)).h(px(2.)).bg(colors.border)),
+                .child(div().w(unit(8.)).h(unit(2.)).bg(colors.border)),
         )
         .when(kind == PresetKind::TwoFinger, |canvas| {
             canvas
                 .child(
                     div()
                         .absolute()
-                        .left(px(12.))
-                        .bottom(px(10.))
+                        .left(unit(12.))
+                        .bottom(unit(10.))
                         .child(dot(34., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(36.))
-                        .bottom(px(10.))
+                        .right(unit(36.))
+                        .bottom(unit(10.))
                         .child(dot(18., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(10.))
-                        .bottom(px(14.))
+                        .right(unit(10.))
+                        .bottom(unit(14.))
                         .child(dot(16., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(12.))
-                        .bottom(px(36.))
+                        .right(unit(12.))
+                        .bottom(unit(36.))
                         .child(dot(16., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(36.))
-                        .bottom(px(34.))
+                        .right(unit(36.))
+                        .bottom(unit(34.))
                         .child(dot(14., true)),
                 )
         })
@@ -789,43 +883,43 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
                 .child(
                     div()
                         .absolute()
-                        .left(px(12.))
-                        .bottom(px(10.))
+                        .left(unit(12.))
+                        .bottom(unit(10.))
                         .child(dot(32., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(px(12.))
-                        .top(px(10.))
+                        .left(unit(12.))
+                        .top(unit(10.))
                         .child(dot(18., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(px(34.))
-                        .top(px(10.))
+                        .left(unit(34.))
+                        .top(unit(10.))
                         .child(dot(16., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(12.))
-                        .top(px(10.))
+                        .right(unit(12.))
+                        .top(unit(10.))
                         .child(dot(18., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(34.))
-                        .top(px(10.))
+                        .right(unit(34.))
+                        .top(unit(10.))
                         .child(dot(14., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(12.))
-                        .bottom(px(10.))
+                        .right(unit(12.))
+                        .bottom(unit(10.))
                         .child(dot(14., false)),
                 )
         })
@@ -834,50 +928,50 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
                 .child(
                     div()
                         .absolute()
-                        .left(px(26.))
-                        .bottom(px(28.))
+                        .left(unit(26.))
+                        .bottom(unit(28.))
                         .child(dot(14., false)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(px(10.))
-                        .bottom(px(12.))
+                        .left(unit(10.))
+                        .bottom(unit(12.))
                         .child(dot(14., false)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(px(26.))
-                        .bottom(px(12.))
+                        .left(unit(26.))
+                        .bottom(unit(12.))
                         .child(dot(14., false)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(px(42.))
-                        .bottom(px(12.))
+                        .left(unit(42.))
+                        .bottom(unit(12.))
                         .child(dot(14., false)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(32.))
-                        .bottom(px(10.))
+                        .right(unit(32.))
+                        .bottom(unit(10.))
                         .child(dot(16., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(10.))
-                        .bottom(px(10.))
+                        .right(unit(10.))
+                        .bottom(unit(10.))
                         .child(dot(16., true)),
                 )
                 .child(
                     div()
                         .absolute()
-                        .right(px(10.))
-                        .bottom(px(32.))
+                        .right(unit(10.))
+                        .bottom(unit(32.))
                         .child(dot(16., true)),
                 )
         })

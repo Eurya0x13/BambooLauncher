@@ -18,8 +18,9 @@ pub(crate) use button::{
 #[cfg(not(target_os = "android"))]
 pub(crate) use controls::progress_fill;
 pub(crate) use controls::{
-    StatusTone, checkbox, choice_mark, labeled_checkbox, list_scrollbar, loading_indicator,
-    loading_spinner, progress, scrollable, status, status_text, tabs, tag, toggle,
+    StatusTone, checkbox, checkbox_mark, choice_mark, labeled_checkbox, list_scrollbar,
+    loading_indicator, loading_spinner, progress, scrollable, status, status_text, tabs, tag,
+    toggle,
 };
 #[cfg(not(target_os = "android"))]
 pub(crate) use custom_theme::resolve_palette;
@@ -32,7 +33,8 @@ pub(crate) use gpui_kit::assets::IconName;
 pub(crate) use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 pub(crate) use gpui_kit::component::select::SelectEvent;
 pub(crate) use motion::{
-    disclosure_body, menu_open_up, motion_progress, popup_entry, selection_amount, state_feedback,
+    disclosure_body, menu_open_up, motion_progress, popup_entry, selection_amount, settle_offset,
+    state_feedback,
 };
 pub(crate) use slider::square_slider;
 pub(crate) use theme::{Appearance, palette, panel_selection_fill, register_fonts};

@@ -260,22 +260,8 @@ impl AppShell {
         let mut draft = org.draft.clone();
         draft.group = org.group.read(cx).value().trim().to_owned();
         let unchanged = org.entries.get(&id).is_none_or(|e| e.tags == draft);
-        self.workspace_panel(cx)
+        column()
             .gap(SPACE_S2)
-            .child(
-                row()
-                    .justify_between()
-                    .child(TEXT_H3.apply(div().child(tr!("实例整理"))))
-                    .child(
-                        Button::new("save-organization", tr!("保存"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(pending || unchanged))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.save_organization(id, window, cx)
-                            })),
-                    ),
-            )
             .child(
                 row()
                     .gap(SPACE_S3)
@@ -306,9 +292,20 @@ impl AppShell {
                 tr!("自定义分组"),
                 &org.group,
                 None,
-                self.appearance.workspace_surface(cx),
+                palette(cx).surface,
                 cx,
             ))
+            .child(
+                row().justify_end().child(
+                    Button::new("save-organization", tr!("保存"))
+                        .tile()
+                        .variant(ButtonVariant::Primary)
+                        .state(ButtonState::disabled_if(pending || unchanged))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.save_organization(id, window, cx)
+                        })),
+                ),
+            )
     }
 }
 

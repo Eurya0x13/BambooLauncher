@@ -1,8 +1,7 @@
 mod backups;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, Context, Entity, FocusHandle, IntoElement, ParentElement as _, Styled as _, Window, div,
 };
 
 use crate::design_system::{
@@ -179,7 +178,7 @@ impl AppShell {
                         .min_h(BUTTON_LIST_ROW)
                         .py(SPACE_S2)
                         .border_b(STROKE_DIVIDER)
-                        .border_color(colors.border)
+                        .border_color(self.appearance.workspace_divider(cx))
                         .child(mark(None, IconName::Globe, BUTTON_SMALL, cx))
                         .child(div().min_w_0().flex_1().child(item.record.name.clone()))
                         .child(
@@ -259,13 +258,13 @@ impl AppShell {
                         .min_h(BUTTON_LIST_ROW)
                         .py(SPACE_S2)
                         .border_b(STROKE_DIVIDER)
-                        .border_color(colors.border)
+                        .border_color(self.appearance.workspace_divider(cx))
                         .child(mark(None, IconName::Package, BUTTON_SMALL, cx))
                         .child(
                             column()
                                 .flex_1()
                                 .gap(SPACE_S1)
-                                .child(item.record.name.clone())
+                                .child(TEXT_H3.apply(div().child(item.record.name.clone())))
                                 .child(TEXT_CAPTION.apply(muted(version.to_owned(), cx))),
                         )
                         .children(file.map(|file| {
@@ -289,108 +288,103 @@ impl AppShell {
                 })
                 .collect()
         };
-        let categories = row()
-            .id("installed-content-kinds")
-            .role(Role::Group)
-            .aria_label(tr!("已安装内容类型"))
-            .gap(SPACE_S2)
-            .children(ResourceKind::CONTENT.into_iter().map(|category| {
-                Button::new(
-                    ("installed-content-kind", category as usize),
-                    category.label(),
-                )
-                .tile()
-                .size(ControlSize::Small)
-                .variant(ButtonVariant::Secondary)
-                .surface_opacity(field_surface.a)
-                .selected(category == kind)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.detail.content.kind != category {
-                        view.set_content_kind(category, None, window, cx);
-                    }
-                }))
-            }));
-
-        let toolbar = column()
-            .when(short, |bar| bar.gap(SPACE_S1))
-            .child(
-                row()
-                    .items_end()
-                    .child(div().flex_1().min_w_0().child(search_field_on(
-                        "installed-content-query",
-                        tr!("搜索内容"),
-                        !short,
-                        &state.query,
+        let labels = ResourceKind::CONTENT.map(|category| category.label());
+        let categories = crate::design_system::tabs(
+            "installed-content-kinds",
+            &labels,
+            ResourceKind::CONTENT
+                .iter()
+                .position(|category| *category == kind)
+                .unwrap_or_default(),
+            field_surface.a,
+            cx.listener(move |view, index: &usize, window, cx| {
+                let category = ResourceKind::CONTENT[*index];
+                if view.detail.content.kind != category {
+                    view.set_content_kind(category, None, window, cx);
+                }
+            }),
+            cx,
+        );
+        let actions = row()
+            .child(div().flex_1().min_w_0().child(search_field_on(
+                "installed-content-query",
+                tr!("搜索内容"),
+                !short,
+                &state.query,
+                field_surface,
+                cx,
+            )))
+            .children((kind == ResourceKind::Data).then(|| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(DESKTOP_INSPECTOR_WIDTH)
+                    .child(select_field_on(
+                        "content-world",
+                        tr!("目标存档"),
+                        tr!("无（实例已下载）"),
+                        &state.world,
                         field_surface,
                         cx,
-                    )))
-                    .children((kind == ResourceKind::Data).then(|| {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .max_w(DESKTOP_INSPECTOR_WIDTH)
-                            .child(select_field_on(
-                                "content-world",
-                                tr!("目标存档"),
-                                tr!("无（实例已下载）"),
-                                &state.world,
-                                field_surface,
-                                cx,
-                            ))
+                    ))
+            }))
+            .children((kind == ResourceKind::World).then(|| {
+                Button::new("world-backups", tr!("备份管理"))
+                    .tile()
+                    .variant(ButtonVariant::Outline)
+                    .state(ButtonState::disabled_if(busy))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.run_backup(
+                            id,
+                            crate::minecraft::world::backup::Action::List,
+                            window,
+                            cx,
+                        )
                     }))
-                    .children((kind == ResourceKind::World).then(|| {
-                        Button::new("world-backups", tr!("备份管理"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(busy))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.run_backup(
-                                    id,
-                                    crate::minecraft::world::backup::Action::List,
-                                    window,
-                                    cx,
-                                )
-                            }))
-                    }))
-                    .map(|actions| {
-                        #[cfg(not(target_os = "android"))]
-                        let actions = actions.child(
-                            Button::new("import-local-content", tr!("导入文件"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .state(ButtonState::disabled_if(busy))
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.pick_incoming(window, cx)
-                                })),
-                        );
-                        actions
-                    })
-                    .child(
-                        Button::labeled_icon("browse-instance-content", action, IconName::Plus)
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .track_focus(&state.browse_focus)
-                            .state(ButtonState::disabled_if(busy))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.browse_resources(kind, Some(id), window, cx)
-                            })),
-                    ),
-            )
+            }))
+            .map(|actions| {
+                #[cfg(not(target_os = "android"))]
+                let actions = actions.child(
+                    Button::new("import-local-content", tr!("导入文件"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::disabled_if(busy))
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.pick_incoming(window, cx)),
+                        ),
+                );
+                actions
+            })
             .child(
-                row()
-                    .justify_between()
-                    .child(categories)
-                    .child(TEXT_CAPTION.apply(muted(tr_format!("共 {} 项", rows.len()), cx))),
+                Button::labeled_icon("browse-instance-content", action, IconName::Plus)
+                    .tile()
+                    .variant(ButtonVariant::Primary)
+                    .track_focus(&state.browse_focus)
+                    .state(ButtonState::disabled_if(busy))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.browse_resources(kind, Some(id), window, cx)
+                    })),
             );
+        let toolbar = super::management_toolbar(
+            actions,
+            categories,
+            self.appearance.workspace_divider(cx),
+            None,
+            tr_format!("共 {} 项", rows.len()),
+            short,
+            cx,
+        );
         let results = column()
-            .child(muted(
-                if kind == ResourceKind::Data && world.is_none() {
-                    tr!("这里显示保存在实例中的数据包，可通过「定位文件」在游戏中手动导入。")
-                } else {
-                    kind.content_hint()
-                },
-                cx,
-            ))
+            .children((!rows.is_empty()).then(|| {
+                TEXT_CAPTION.apply(muted(
+                    if kind == ResourceKind::Data && world.is_none() {
+                        tr!("这里显示保存在实例中的数据包，可通过「定位文件」在游戏中手动导入。")
+                    } else {
+                        kind.content_hint()
+                    },
+                    cx,
+                ))
+            }))
             .children(rows.is_empty().then(|| {
                 self.detail_empty(
                     IconName::PackageOpen,
@@ -402,7 +396,14 @@ impl AppShell {
                     cx,
                 )
             }))
-            .child(div().children(rows));
+            .child(
+                div()
+                    .when(
+                        !rows.is_empty() && !self.appearance.has_backdrop(),
+                        |list| list.border_t(STROKE_DIVIDER).border_color(colors.text),
+                    )
+                    .children(rows),
+            );
         page.body_header(Some(toolbar)).body(results)
     }
 

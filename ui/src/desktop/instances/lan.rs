@@ -1,5 +1,6 @@
 use super::storage::size;
 use super::*;
+use crate::desktop::widgets::dialog_item;
 use crate::{
     design_system::{labeled_checkbox, loading_indicator, progress, text_field_on},
     minecraft::lan::{self, Profile, Progress, Scope},
@@ -287,37 +288,37 @@ impl AppShell {
     pub(super) fn lan_panel(&self, instance: &Instance, compact: bool, cx: &Context<Self>) -> Div {
         let id = instance.id;
         let busy = self.instance_busy(id);
-        let mut body = self.workspace_panel(cx).gap(SPACE_S2);
-        let mut header = row()
-            .flex_wrap()
-            .gap(SPACE_S2)
-            .justify_between()
-            .child(TEXT_H3.apply(div().child(tr!("局域网传输"))));
+        let mut body = column().gap(SPACE_S2);
         let Some(panel) = self.detail.lan.as_ref() else {
-            header = header.child(
-                row()
-                    .gap(SPACE_S2)
-                    .child(
-                        Button::new("lan-send", tr!("发送"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(busy))
-                            .on_click(cx.listener(|v, _, w, cx| v.open_lan(true, w, cx))),
+            return body
+                .child(
+                    dialog_item(
+                        "lan-send",
+                        IconName::Upload,
+                        tr!("发送"),
+                        tr!("选择要分享的内容并生成配对码"),
+                        cx,
                     )
-                    .child(
-                        Button::new("lan-get", tr!("接收"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(busy))
-                            .on_click(cx.listener(|v, _, w, cx| v.open_lan(false, w, cx))),
-                    ),
-            );
-            return body.child(header).child(TEXT_CAPTION.apply(muted(
-                tr!("在相同游戏和加载器版本的实例间传输内容，保留本机设置。"),
-                cx,
-            )));
+                    .state(ButtonState::disabled_if(busy))
+                    .on_click(cx.listener(|v, _, w, cx| v.open_lan(true, w, cx))),
+                )
+                .child(
+                    dialog_item(
+                        "lan-get",
+                        IconName::Download,
+                        tr!("接收"),
+                        tr!("输入配对码或识别二维码，核对要接收的文件"),
+                        cx,
+                    )
+                    .state(ButtonState::disabled_if(busy))
+                    .on_click(cx.listener(|v, _, w, cx| v.open_lan(false, w, cx))),
+                )
+                .child(TEXT_CAPTION.apply(muted(
+                    tr!("在相同游戏和加载器版本的实例间传输内容，保留本机设置。"),
+                    cx,
+                )));
         };
-        header = header.child(
+        let header = row().justify_end().child(
             Button::new(
                 "lan-close",
                 if matches!(panel.phase, Phase::Busy(..) | Phase::Sharing(..)) {

@@ -1,33 +1,9 @@
 use super::*;
-use crate::{design_system::labeled_checkbox, minecraft::launch::safe::Exclusions};
+use crate::design_system::labeled_checkbox;
 
 impl AppShell {
     pub(super) fn safe_launch_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
-        let expanded = self.detail.safe_launch.is_some();
-        let header = row()
-            .justify_between()
-            .child(TEXT_H3.apply(div().child(tr!("安全启动"))))
-            .child(
-                Button::new(
-                    "configure-safe-launch",
-                    if expanded {
-                        tr!("收起")
-                    } else {
-                        tr!("临时停用")
-                    },
-                )
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.detail.safe_launch =
-                        view.detail.safe_launch.is_none().then(Exclusions::default);
-                    cx.notify();
-                })),
-            );
-        let panel = self.workspace_panel(cx).child(header);
-        let Some(skip) = self.detail.safe_launch else {
-            return panel;
-        };
+        let skip = self.detail.safe_launch.unwrap_or_default();
         let blocked =
             self.launch_blocked(id) || !(skip.mods || skip.shaders || skip.resource_packs);
         let mut choices = row().flex_wrap().gap(SPACE_S3);
@@ -53,7 +29,7 @@ impl AppShell {
                 }),
             ));
         }
-        panel
+        column()
             .gap(SPACE_S2)
             .child(TEXT_CAPTION.apply(muted(
                 tr!("仅本次停用勾选项。使用独立目录，不载入原存档，不修改原实例的设置。"),

@@ -790,7 +790,9 @@ impl AppShell {
             .instance(id)
             .is_none_or(|instance| instance.directory.is_none())
         {
-            return self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx);
+            return column()
+                .child(self.detail_section("01", tr!("启动记录"), cx))
+                .child(self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx));
         }
         let history = &self.detail.logs;
         let entries = match history
@@ -818,7 +820,9 @@ impl AppShell {
                     );
             }
             Some(Ok(entries)) if entries.is_empty() => {
-                return self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx);
+                return column()
+                    .child(self.detail_section("01", tr!("启动记录"), cx))
+                    .child(self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx));
             }
             Some(Ok(entries)) => entries,
         };
@@ -832,27 +836,22 @@ impl AppShell {
         let locked = self.instance_busy(id) || history.deleting;
         if !compact || selected.is_none() {
             let current = selected.unwrap_or(&entries[0]);
-            let history_list = self
-                .workspace_panel(cx)
+            let history_list = column()
                 .when(!compact, |panel| {
                     panel.w(LAYOUT_DIALOG_WIDTH * 0.60).flex_shrink_0()
                 })
                 .gap(SPACE_S2)
                 .child(
-                    row()
-                        .flex_wrap()
-                        .justify_between()
-                        .child(TEXT_H3.apply(div().child(tr!("启动记录"))))
-                        .child(
-                            Button::new("clear-history", tr!("清空历史"))
-                                .tile()
-                                .size(ControlSize::Small)
-                                .variant(ButtonVariant::DangerOutline)
-                                .state(ButtonState::disabled_if(locked))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.confirm_log_removal(id, None, window, cx)
-                                })),
-                        ),
+                    self.detail_section("01", tr!("启动记录"), cx).child(
+                        Button::new("clear-history", tr!("清空历史"))
+                            .tile()
+                            .size(ControlSize::Small)
+                            .variant(ButtonVariant::DangerOutline)
+                            .state(ButtonState::disabled_if(locked))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.confirm_log_removal(id, None, window, cx)
+                            })),
+                    ),
                 )
                 .children(entries.iter().take(history.visible).map(|entry| {
                     let key = entry.report.id;
@@ -868,8 +867,10 @@ impl AppShell {
                     )
                     .tile()
                     .full_width()
-                    .variant(ButtonVariant::Outline)
-                    .selected_on_panel(!compact && key == current.report.id, surface)
+                    .variant(ButtonVariant::Ghost)
+                    .padding(SPACE_S3, SPACE_S2)
+                    .surface_opacity(surface.a)
+                    .selected_row(!compact && key == current.report.id)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.detail.logs.select_record(key);
                         view.analyze_record(cx);
@@ -929,43 +930,44 @@ impl AppShell {
             .preview
             .as_ref()
             .filter(|item| entry.contains(&item.path));
-        let surface = self.appearance.workspace_surface(cx);
+        let mut labels = vec![tr!("启动检查")];
+        let mut paths = Vec::new();
+        for (label, path) in [
+            (tr!("崩溃报告"), entry.crash.as_ref()),
+            (tr!("启动输出"), entry.output.as_ref()),
+            (tr!("游戏日志"), entry.game.as_ref()),
+        ] {
+            if let Some(path) = path {
+                labels.push(label);
+                paths.push(path.clone());
+            }
+        }
+        let selected = preview
+            .and_then(|item| paths.iter().position(|path| *path == item.path))
+            .map_or(0, |i| i + 1);
+        let sections = crate::design_system::tabs(
+            "launch-record-tabs",
+            &labels,
+            selected,
+            self.appearance.workspace_surface_opacity(),
+            cx.listener(move |view, index: &usize, _, cx| {
+                if *index == 0 {
+                    view.detail.logs.preview = None;
+                    reset_scroll(&view.detail.scroll);
+                    cx.notify();
+                } else if let Some(path) = paths.get(*index - 1) {
+                    view.preview_log(id, path.clone(), cx);
+                }
+            }),
+            cx,
+        );
         let log_actions = row()
             .flex_wrap()
+            .justify_between()
             .gap(SPACE_S2)
-            .child(
-                Button::new("view-launch-checks", tr!("启动检查"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .selected_on_panel(preview.is_none(), surface)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.detail.logs.preview = None;
-                        reset_scroll(&view.detail.scroll);
-                        cx.notify();
-                    })),
-            )
-            .children(
-                [
-                    ("view-crash", tr!("崩溃报告"), entry.crash.as_ref()),
-                    ("view-launch-output", tr!("启动输出"), entry.output.as_ref()),
-                    ("view-minecraft-log", tr!("游戏日志"), entry.game.as_ref()),
-                ]
-                .into_iter()
-                .filter_map(|(id, label, path)| path.map(|path| (id, label, path.clone())))
-                .map(|(button, label, path)| {
-                    Button::new(button, label)
-                        .tile()
-                        .size(ControlSize::Small)
-                        .variant(ButtonVariant::Outline)
-                        .selected_on_panel(preview.is_some_and(|item| item.path == path), surface)
-                        .on_click(
-                            cx.listener(move |view, _, _, cx| {
-                                view.preview_log(id, path.clone(), cx)
-                            }),
-                        )
-                }),
-            )
+            .border_b(STROKE_DIVIDER)
+            .border_color(self.appearance.workspace_divider(cx))
+            .child(sections)
             .child(
                 Button::new("export-diagnostics", tr!("导出诊断包"))
                     .tile()
@@ -977,21 +979,18 @@ impl AppShell {
                     ),
             );
         if let Some(preview) = preview {
-            return self
-                .workspace_panel(cx)
+            return column()
                 .flex_1()
                 .min_h_0()
                 .gap(SPACE_S2)
                 .child(log_actions.flex_shrink_0())
                 .child(self.log_preview(preview, cx));
         }
-        self.workspace_panel(cx)
+        column()
             .when(!compact, |panel| panel.flex_1())
             .min_w_0()
             .child(
-                row()
-                    .flex_wrap()
-                    .justify_between()
+                self.detail_section("02", entry.time(), cx)
                     .child(
                         row()
                             .flex_wrap()
@@ -1008,7 +1007,6 @@ impl AppShell {
                                         })),
                                 )
                             })
-                            .child(TEXT_LABEL.apply(div().child(entry.time())))
                             .child(TEXT_CAPTION.apply(status(label, tone, cx))),
                     )
                     .child(

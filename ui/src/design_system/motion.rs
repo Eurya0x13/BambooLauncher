@@ -75,6 +75,13 @@ pub(super) fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 
+// Signed translation: cross the resting position once, then settle without
+// moving the hit target again. Opacity always uses a monotonic curve.
+pub(crate) fn settle_offset(t: f32) -> f32 {
+    let remaining = 1. - t;
+    remaining * remaining * (2.5 * remaining - 1.5)
+}
+
 pub(crate) fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f32 {
     let elapsed = now.duration_since(started);
     if elapsed >= duration {

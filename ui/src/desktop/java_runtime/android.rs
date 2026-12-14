@@ -140,9 +140,10 @@ impl AppShell {
         let settings = &self.java_settings;
         let colors = palette(cx);
         let busy = settings.work.is_some() || self.game_launch.is_active();
-        column()
-            .w_full()
-            .gap(SPACE_S2)
+        self.workspace_panel(cx)
+            .gap_0()
+            .py(SPACE_S2)
+            .child(self.detail_section("01", tr!("Java 运行时"), cx))
             .children(settings.error.as_ref().map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
                     .id("java-operation-error")
@@ -154,9 +155,6 @@ impl AppShell {
                     .role(Role::Table)
                     .aria_label(tr!("Java 运行时列表"))
                     .gap_0()
-                    .border(STROKE_DIVIDER)
-                    .border_color(colors.border)
-                    .when(settings.runtimes.is_empty(), |list| list.border_0())
                     .children(
                         settings
                             .runtimes
@@ -176,9 +174,8 @@ impl AppShell {
                                 row()
                                     .id(("bundled-java", major as usize))
                                     .role(Role::Row)
-                                    .min_h(BUTTON_LARGE + SPACE_S3)
+                                    .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
                                     .px(SPACE_S3)
-                                    .bg(self.appearance.workspace_surface(cx))
                                     .border_color(colors.border)
                                     .when(index > 0, |row| row.border_t(STROKE_DIVIDER))
                                     .child(

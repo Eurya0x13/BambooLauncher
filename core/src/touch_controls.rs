@@ -410,17 +410,45 @@ impl TouchControlsStore {
         *active = fresh;
     }
 
+    pub fn can_delete_active(&self) -> bool {
+        self.profiles.len() > 1
+            && !matches!(
+                self.active().id.as_str(),
+                "two-finger" | "four-finger" | "classic-dpad"
+            )
+    }
+
+    pub fn delete_active(&mut self, expected_id: &str) -> Result<()> {
+        ensure!(
+            self.can_delete_active() && self.active().id == expected_id,
+            "无法删除该布局方案"
+        );
+        let index = self
+            .profiles
+            .iter()
+            .position(|p| p.id == expected_id)
+            .context("布局方案不存在")?;
+        self.profiles.remove(index);
+        self.active_profile_id = self.profiles[index.min(self.profiles.len() - 1)].id.clone();
+        Ok(())
+    }
+
     pub fn duplicate_active(&mut self, language: &str) -> Result<String> {
         ensure!(self.profiles.len() < MAX_PROFILES, "已达到布局方案数量上限");
         let zh = language.starts_with("zh");
         let mut copy = self.active().clone();
-        let suffix = self.profiles.len() + 1;
-        copy.id = format!("custom-{suffix}");
-        copy.name = if zh {
-            format!("自定义方案 {suffix}")
-        } else {
-            format!("Custom {suffix}")
-        };
+        // A deleted profile may still be referenced by an instance.
+        copy.id = format!("custom-{}", uuid::Uuid::new_v4());
+        copy.name = (self.profiles.len() + 1..)
+            .map(|suffix| {
+                if zh {
+                    format!("自定义方案 {suffix}")
+                } else {
+                    format!("Custom {suffix}")
+                }
+            })
+            .find(|name| self.profiles.iter().all(|item| item.name != *name))
+            .expect("a bounded profile list cannot exhaust names");
         copy.preset = PresetKind::Custom;
         let id = copy.id.clone();
         self.profiles.push(copy);
@@ -1278,6 +1306,30 @@ mod tests {
             load_store(Some(&path), "en-US").active_profile_id,
             store.active_profile_id
         );
+    }
+
+    #[test]
+    fn deletion_protects_presets_and_keeps_new_copies_distinct() {
+        let mut store = TouchControlsStore::default();
+        for profile in store.profiles.clone() {
+            store.active_profile_id = profile.id.clone();
+            assert!(store.delete_active(&profile.id).is_err());
+        }
+        let first = store.duplicate_active("zh-CN").unwrap();
+        let second = store.duplicate_active("zh-CN").unwrap();
+        assert!(store.delete_active(&first).is_err());
+        store.active_profile_id = first.clone();
+        store.delete_active(&first).unwrap();
+        assert_eq!(store.active().id, second);
+        let name = store.active().name.clone();
+        let third = store.duplicate_active("zh-CN").unwrap();
+        assert_ne!(store.active().name, name);
+        assert_ne!(third, first);
+        assert_ne!(third, second);
+        store.delete_active(&third).unwrap();
+        assert_eq!(store.active().id, second);
+        store.profiles.retain(|item| item.id == second);
+        assert!(store.delete_active(&second).is_err());
     }
 
     #[test]

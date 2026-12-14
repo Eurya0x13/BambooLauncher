@@ -4,12 +4,12 @@ mod android;
 mod desktop;
 
 use bamboo_core::update::{self, Update};
-use gpui_kit::{Context, Div, ParentElement as _, Styled as _, div};
+use gpui_kit::{Context, Div, ParentElement as _, Styled as _};
 
-use crate::design_system::{Button, ButtonState, ButtonVariant, StatusTone, status, tokens::*};
+use crate::design_system::{Button, ButtonState, ButtonVariant, StatusTone, status};
 
 use super::{
-    super::widgets::{muted, panel_on, row},
+    super::widgets::{muted, row},
     AppShell,
 };
 
@@ -103,9 +103,10 @@ impl AppShell {
             }),
             _ => None,
         };
-        let panel = panel_on(self.appearance.workspace_surface(cx), cx)
+        let panel = self
+            .workspace_panel(cx)
             .w_full()
-            .child(TEXT_H3.apply(div().child(tr!("启动器更新"))))
+            .child(self.detail_section("01", tr!("启动器更新"), cx))
             .child(muted(
                 format!("Bamboo Launcher {}", update::current_version()),
                 cx,

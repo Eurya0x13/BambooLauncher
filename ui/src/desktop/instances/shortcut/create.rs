@@ -14,7 +14,11 @@ pub(in crate::desktop::instances) struct Draft {
 }
 
 impl AppShell {
-    fn begin_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop::instances) fn begin_shortcut(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let accounts =
             std::iter::once(Choice::localized(None, "跟随启动器账户"))
                 .chain(self.library.accounts.iter().map(|a| {
@@ -34,35 +38,13 @@ impl AppShell {
         id: ItemId,
         cx: &Context<Self>,
     ) -> Div {
-        let draft = self.detail.shortcut.as_ref();
-        let saving = draft.is_some_and(|d| d.saving);
-        let top = row()
-            .flex_wrap()
-            .justify_between()
-            .child(TEXT_H3.apply(div().child(tr!("桌面快捷方式"))))
-            .child(
-                Button::new(
-                    "shortcut-configure",
-                    if draft.is_some() {
-                        tr!("取消")
-                    } else {
-                        tr!("配置")
-                    },
-                )
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .state(ButtonState::disabled_if(saving))
-                .on_click(cx.listener(|view, _, window, cx| {
-                    if view.detail.shortcut.take().is_none() {
-                        view.begin_shortcut(window, cx);
-                    }
-                    cx.notify();
-                })),
-            );
-        let panel = self.workspace_panel(cx).gap(SPACE_S2).child(top);
-        let Some(draft) = draft else { return panel };
-        let bg = self.appearance.workspace_surface(cx);
-        panel
+        let Some(draft) = self.detail.shortcut.as_ref() else {
+            return column();
+        };
+        let saving = draft.saving;
+        let bg = palette(cx).surface;
+        column()
+            .gap(SPACE_S2)
             .child(select_field_on(
                 "shortcut-account",
                 tr!("启动账户"),
@@ -156,6 +138,9 @@ impl AppShell {
                 {
                     if result.is_ok() {
                         view.detail.shortcut = None;
+                        if view.detail.tool == Some(tools::Tool::Shortcut) {
+                            view.detail.tool = None;
+                        }
                     } else {
                         d.saving = false;
                     }

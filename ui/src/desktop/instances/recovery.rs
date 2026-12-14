@@ -125,12 +125,9 @@ impl AppShell {
 
     pub(super) fn recovery_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
         let busy = self.instance_busy(id);
-        let panel = self.workspace_panel(cx).gap(SPACE_S2).child(
-            row()
-                .justify_between()
-                .flex_wrap()
-                .child(TEXT_H3.apply(div().child(tr!("实例恢复点"))))
-                .child(
+        let panel =
+            column().gap(SPACE_S2).child(
+                row().justify_end().flex_wrap().child(
                     Button::new(
                         "show-instance-points",
                         if self.detail.recovery.is_none() {
@@ -146,7 +143,7 @@ impl AppShell {
                         view.restore_points(id, None, window, cx)
                     })),
                 ),
-        );
+            );
         let (points, expanded) = match &self.detail.recovery {
             None => {
                 return panel.child(TEXT_CAPTION.apply(muted(

@@ -6,8 +6,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Choice, IconName, InputEvent, InputState, SelectEvent, SelectFieldState, bamboo_mark, icon,
-    localized_placeholder, new_select, palette, tag, tokens::*,
+    Button, ButtonVariant, Choice, IconName, InputEvent, InputState, SelectEvent, SelectFieldState,
+    bamboo_mark, icon, localized_placeholder, new_select, palette, tag, tokens::*,
 };
 
 use super::{
@@ -26,6 +26,43 @@ pub(super) fn column() -> Div {
     div().flex().flex_col().min_w_0().gap(SPACE_S3)
 }
 
+/// A full-width choice that leads to another step in a dialog.
+pub(super) fn dialog_item(
+    id: impl Into<gpui_kit::ElementId>,
+    glyph: IconName,
+    label: &'static str,
+    detail: &'static str,
+    cx: &App,
+) -> Button {
+    let colors = palette(cx);
+    let content = row()
+        .w_full()
+        .py(SPACE_S2)
+        .child(
+            div()
+                .size(BUTTON_SMALL)
+                .flex_shrink_0()
+                .bg(colors.surface_selected)
+                .text_color(colors.accent)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(glyph)),
+        )
+        .child(
+            column()
+                .flex_1()
+                .gap(SPACE_S1)
+                .child(TEXT_H3.apply(div().child(label)))
+                .child(TEXT_CAPTION.apply(muted(detail, cx))),
+        )
+        .child(icon(IconName::ChevronRight));
+    Button::with_content(id, label, content)
+        .tile()
+        .full_width()
+        .variant(ButtonVariant::Outline)
+}
+
 pub(super) fn focus_text_on_desktop(
     input: &Entity<InputState>,
     container: &FocusHandle,
@@ -40,9 +77,60 @@ pub(super) fn focus_text_on_desktop(
 }
 
 impl AppShell {
-    pub(super) fn detail_empty(&self, glyph: IconName, message: &'static str, cx: &App) -> Div {
+    pub(super) fn detail_tile(&self, compact: bool, cx: &App) -> Div {
         self.workspace_panel(cx)
-            .flex_row()
+            .p(if compact { SPACE_S2 } else { SPACE_S4 })
+            .gap_0()
+    }
+
+    pub(super) fn tile_icon(&self, glyph: IconName, compact: bool, cx: &App) -> Div {
+        let colors = palette(cx);
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .size(ui_length(if compact { SPACE_S6 } else { BUTTON_MEDIUM }))
+            .bg(colors.surface_selected)
+            .text_color(colors.accent)
+            .child(if compact {
+                crate::design_system::inline_icon(glyph).into_any_element()
+            } else {
+                icon(glyph).into_any_element()
+            })
+    }
+
+    pub(super) fn detail_section(
+        &self,
+        number: &'static str,
+        label: impl Into<SharedString>,
+        cx: &App,
+    ) -> Div {
+        let colors = palette(cx);
+        row()
+            .min_h(ui_length(BUTTON_SMALL + SPACE_S2 + STROKE_DIVIDER))
+            .flex_wrap()
+            .justify_between()
+            .gap(SPACE_S2)
+            .pb(SPACE_S2)
+            .border_b(STROKE_DIVIDER)
+            .border_color(if self.appearance.has_backdrop() {
+                gpui_kit::transparent_black()
+            } else {
+                colors.text
+            })
+            .child(
+                row()
+                    .gap(SPACE_S3)
+                    .child(TEXT_H3.apply(div().text_color(colors.accent).child(number)))
+                    .child(TEXT_H3.apply(div().child(label.into()))),
+            )
+    }
+
+    pub(super) fn detail_empty(&self, glyph: IconName, message: &'static str, cx: &App) -> Div {
+        row()
+            .border_b(STROKE_DIVIDER)
+            .border_color(self.appearance.workspace_divider(cx))
             .items_center()
             .py(SPACE_S3)
             .child(mark(None, glyph, BUTTON_SMALL, cx))
@@ -85,7 +173,6 @@ pub(super) fn mark(path: Option<&'static str>, fallback: IconName, size: Pixels,
     div()
         .size(size)
         .flex_shrink_0()
-        .bg(colors.surface_hover)
         .text_color(colors.text_muted)
         .flex()
         .items_center()
@@ -119,7 +206,6 @@ pub(super) fn instance_icon_mark(
         InstanceIcon::Bamboo => div()
             .size(size)
             .flex_shrink_0()
-            .bg(palette(cx).surface_selected)
             .flex()
             .items_center()
             .justify_center()
@@ -152,24 +238,29 @@ pub(super) fn instance_icon_mark(
     }
 }
 
-pub(super) fn labels<'a>(labels: impl IntoIterator<Item = &'a str>, cx: &App) -> impl IntoElement {
-    let border = palette(cx).border;
+pub(super) fn labels<'a>(
+    labels: impl IntoIterator<Item = &'a str>,
+    parent_selected: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let border = palette(cx).accent;
     div()
         .flex()
         .flex_wrap()
         .gap(SPACE_S1)
         .children(labels.into_iter().map(|label| {
-            tag(label.to_owned(), None::<AnyElement>, cx)
+            tag(label.to_owned(), None::<AnyElement>, parent_selected, cx)
                 .border(STROKE_DIVIDER)
                 .border_color(border)
                 .whitespace_nowrap()
         }))
 }
 
-pub(super) fn loader_tag(loader: Loader, cx: &App) -> impl IntoElement {
+pub(super) fn loader_tag(loader: Loader, parent_selected: bool, cx: &App) -> impl IntoElement {
     tag(
         loader.label(),
         loader_icon(loader).map(|path| picture(path, SPACE_S3)),
+        parent_selected,
         cx,
     )
     .border(STROKE_DIVIDER)
@@ -203,6 +294,7 @@ fn version_tag_with_icon(
     tag(
         label,
         show_icon.then(|| picture(kind.icon(), ICON_SMALL)),
+        false,
         cx,
     )
     .bg(transparent_black())
@@ -216,7 +308,7 @@ pub(super) fn instance_meta(instance: &Instance, cx: &App) -> Div {
     row()
         .gap(SPACE_S2)
         .child(TEXT_CAPTION.apply(muted(format!("Minecraft {}", instance.version), cx)))
-        .child(loader_tag(instance.loader, cx))
+        .child(loader_tag(instance.loader, false, cx))
 }
 
 pub(super) fn field_row(

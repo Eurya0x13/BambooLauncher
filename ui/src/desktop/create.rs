@@ -6,15 +6,16 @@ use std::{
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, ScrollStrategy, StatefulInteractiveElement as _, Styled as _,
-    UniformListScrollHandle, Window, div, uniform_list,
+    Animation, AnimationExt as _, AnyElement, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role, ScrollStrategy,
+    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, div,
+    uniform_list,
 };
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, choice_mark,
     form_dialog, icon, inline_icon, list_scrollbar, loading_indicator, loading_spinner, palette,
-    search_field, search_field_on, tokens::*,
+    search_field, search_field_on, settle_offset, tokens::*,
 };
 use crate::minecraft::{self, LoaderBuild, LoaderCatalog, Version};
 
@@ -168,6 +169,7 @@ pub(super) struct Wizard {
     game: Option<Version>,
     game_scroll: UniformListScrollHandle,
     loader: Loader,
+    loader_chosen: bool,
     build: Option<String>,
     loader_versions: HashMap<Loader, LoaderVersionState>,
     java_requirement: Option<u8>,
@@ -200,6 +202,7 @@ impl Wizard {
             game: None,
             game_scroll: UniformListScrollHandle::new(),
             loader: Loader::Vanilla,
+            loader_chosen: false,
             build: None,
             loader_versions: HashMap::new(),
             java_requirement: None,
@@ -226,7 +229,8 @@ impl Wizard {
     fn focus_step(&self, window: &mut Window, cx: &mut Context<AppShell>) {
         match self.step {
             Step::Game => focus_text_on_desktop(&self.query, &self.step_focus, window, cx),
-            Step::Loader => self.loader_focus.focus(window, cx),
+            Step::Loader if self.loader_chosen => self.loader_focus.focus(window, cx),
+            Step::Loader => self.step_focus.focus(window, cx),
             Step::Settings => {
                 if let Some(form) = &self.form {
                     form.focus_on_entry(&self.step_focus, window, cx);
@@ -238,7 +242,9 @@ impl Wizard {
     fn choose_game(&mut self, game: &Version) {
         if self.game.as_ref().is_none_or(|active| active.id != game.id) {
             self.loader_versions.clear();
-            self.choose_loader(Loader::Vanilla);
+            self.loader = Loader::Vanilla;
+            self.loader_chosen = false;
+            self.build = None;
             self.java_requirement = None;
             self.java_request = None;
             #[cfg(target_os = "android")]
@@ -280,6 +286,7 @@ impl Wizard {
 
     fn choose_loader(&mut self, loader: Loader) {
         self.loader = loader;
+        self.loader_chosen = true;
         let builds = self.builds(loader);
         self.build = builds
             .iter()
@@ -341,7 +348,10 @@ impl Wizard {
         self.game.is_some()
             && match self.step {
                 Step::Game => true,
-                Step::Loader => self.loader == Loader::Vanilla || self.selected_build().is_some(),
+                Step::Loader => {
+                    self.loader_chosen
+                        && (self.loader == Loader::Vanilla || self.selected_build().is_some())
+                }
                 Step::Settings => self.form.as_ref().is_some_and(|form| {
                     !form.name.read(cx).value().trim().is_empty()
                         && form.game.error(settings, cx).is_none()
@@ -531,7 +541,7 @@ impl AppShell {
 
     fn cancel_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.wizard.take().and_then(|wizard| wizard.source_focus);
-        self.navigate(self.create_origin, window, cx);
+        self.navigate_back(self.create_origin, window, cx);
         if let Some(focus) = focus {
             focus.focus(window, cx);
         }
@@ -552,6 +562,7 @@ impl AppShell {
         let mut wizard = Wizard::new(window, cx);
         wizard.step = Step::Loader;
         wizard.loader = instance.loader;
+        wizard.loader_chosen = true;
         wizard.build.clone_from(&instance.build);
         wizard.source_focus = window.focused(cx);
         wizard.loader_change = Some(LoaderChange {
@@ -825,13 +836,31 @@ impl AppShell {
                                 .px(SPACE_S3)
                                 .min_h(BUTTON_MEDIUM)
                                 .gap(SPACE_S2)
-                                .border_b(STROKE_FOCUS)
-                                .border_color(if current || passed {
-                                    colors.accent
-                                } else {
-                                    colors.border
-                                })
+                                .relative()
+                                .pb(STROKE_FOCUS)
                                 .when(current, |tile| tile.bg(selected_fill))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .h(STROKE_FOCUS)
+                                        .bg(if passed { colors.accent } else { colors.border })
+                                        .when(current, |track| {
+                                            track.child(
+                                                div().h_full().bg(colors.accent).with_animation(
+                                                    ("wizard-line", index),
+                                                    Animation::new(MOTION_NORMAL),
+                                                    |line, t| {
+                                                        line.w(gpui_kit::relative(
+                                                            t * t * (3. - 2. * t),
+                                                        ))
+                                                    },
+                                                ),
+                                            )
+                                        }),
+                                )
                                 .text_color(color)
                                 .child(
                                     div()
@@ -841,7 +870,19 @@ impl AppShell {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .child((index + 1).to_string()),
+                                        .when_else(
+                                            passed,
+                                            |badge| {
+                                                badge
+                                                    .bg(colors.accent)
+                                                    .text_color(colors.on_accent)
+                                                    .child(crate::design_system::control_glyph(
+                                                        IconName::Check,
+                                                        SPACE_S3,
+                                                    ))
+                                            },
+                                            |badge| badge.child((index + 1).to_string()),
+                                        ),
                                 )
                                 .child(tr!(label)),
                         )
@@ -872,20 +913,27 @@ impl AppShell {
         if back.is_some() || create.is_some() {
             base = base.actions(row().children(back).children(create));
         }
+        let steps = if compact_header && step != Step::Settings {
+            base = base.title_companion(Some(steps.flex_1().min_w_0()));
+            None
+        } else {
+            Some(steps.into_any_element())
+        };
         match step {
-            Step::Game => self.game_step(base, wizard, steps.into_any_element(), cx),
+            Step::Game => self.game_step(base, wizard, steps, cx),
             Step::Loader => {
                 // Android checks the selected game and loads compatible builds in parallel.
                 #[cfg(target_os = "android")]
                 let base = self.version_check_status(base, wizard, cx);
-                base.toolbar(steps).body(self.loader_step(wizard, cx))
+                base.optional_toolbar(steps)
+                    .body(self.loader_step(wizard, cx))
             }
             Step::Settings => {
                 #[cfg(target_os = "android")]
                 let base = self.version_check_status(base, wizard, cx);
                 let compact = cfg!(target_os = "android")
                     && window.viewport_size().width < gpui_kit::px(1024.);
-                base.toolbar(steps)
+                base.optional_toolbar(steps)
                     .body(self.settings_step(wizard, compact, cx))
             }
         }
@@ -929,7 +977,7 @@ impl AppShell {
         &self,
         base: PageScaffold,
         wizard: &Wizard,
-        steps: AnyElement,
+        steps: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let directory = match &self.game_versions {
@@ -937,7 +985,7 @@ impl AppShell {
                 directory.clone()
             }
             VersionCatalog::Failed(error) => {
-                return base.toolbar(steps).body(
+                return base.optional_toolbar(steps).body(
                     column()
                         .items_start()
                         .child(empty(
@@ -955,7 +1003,7 @@ impl AppShell {
                 );
             }
             VersionCatalog::Idle | VersionCatalog::Loading(_) => {
-                return base.toolbar(steps).body(loading_indicator(
+                return base.optional_toolbar(steps).body(loading_indicator(
                     "version-catalog-loading",
                     tr!("正在读取 Mojang 官方版本目录…"),
                     cx,
@@ -985,7 +1033,7 @@ impl AppShell {
         let surface = self.appearance.workspace_surface(cx);
         let toolbar = column()
             .gap(SPACE_S2)
-            .child(steps)
+            .children(steps)
             .child(
                 row()
                     .items_end()
@@ -1155,6 +1203,7 @@ impl AppShell {
             .expect("the loader step requires a game version");
         let colors = palette(cx);
         let opacity = self.appearance.workspace_surface_opacity();
+        let columns = if cfg!(target_os = "android") { 4 } else { 5 };
         let failed: Vec<_> = Loader::installable()
             .filter(|loader| {
                 matches!(
@@ -1175,10 +1224,10 @@ impl AppShell {
                 div()
                     .grid()
                     .w_full()
-                    .grid_cols(if cfg!(target_os = "android") { 4 } else { 5 })
+                    .grid_cols(columns)
                     .gap(SPACE_S3)
-                    .children(Loader::installable().map(|loader| {
-                        let selected = loader == wizard.loader;
+                    .children(Loader::installable().enumerate().map(|(index, loader)| {
+                        let selected = wizard.loader_chosen && loader == wizard.loader;
                         let available = wizard.loader_available(loader);
                         let version_state = wizard.loader_versions.get(&loader);
                         let loading = loader != Loader::Vanilla
@@ -1224,6 +1273,20 @@ impl AppShell {
                                         ),
                                     ),
                             );
+                        // Stagger content along diagonals, leaving the clickable grid fixed.
+                        let lane = index % columns as usize + index / columns as usize;
+                        let delay = (lane as f32 * 0.08).min(0.4);
+                        let content = content.with_animation(
+                            ("loader-entry", loader as u32),
+                            Animation::new(MOTION_PAGE),
+                            move |content, t| {
+                                let progress = ((t - delay) / (1. - delay)).clamp(0., 1.);
+                                content
+                                    .relative()
+                                    .top(SPACE_S3 * settle_offset(progress))
+                                    .opacity(0.56 + 0.44 * progress)
+                            },
+                        );
                         let button = Button::with_content(
                             ("loader", loader as u32),
                             format!("{} - {state}", loader.label()),
@@ -1241,7 +1304,7 @@ impl AppShell {
                                     && wizard.step == Step::Loader
                                     && wizard.loader_available(loader)
                                 {
-                                    if wizard.loader != loader {
+                                    if !wizard.loader_chosen || wizard.loader != loader {
                                         wizard.choose_loader(loader);
                                     }
                                     if wizard.loader_change.is_some() {

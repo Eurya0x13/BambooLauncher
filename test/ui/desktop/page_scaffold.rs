@@ -33,7 +33,7 @@ fn unknown_total_has_no_meter_and_zero_completed_is_real_progress() {
 #[test]
 fn page_entries_start_on_render_and_do_not_replay_after_reducing_motion() {
     let motion = PageMotion::slide_from(SPACE_S3);
-    let now = Instant::now() + MOTION_PAGE;
+    let now = Instant::now() + MOTION_PAGE_FADE;
     let entry = PageEntry::update(None, motion, now, false);
     assert_eq!(entry.remaining(now), 1.);
     let later = now + MOTION_NORMAL / 2;
@@ -47,8 +47,11 @@ fn page_entries_start_on_render_and_do_not_replay_after_reducing_motion() {
     );
 
     let main = PageEntry::update(None, PageMotion::MainPage, now, false);
-    assert_eq!(main.offset, SPACE_S3);
-    assert_eq!(main.remaining(now + MOTION_PAGE), 0.);
+    assert_eq!(main.offset, Pixels::ZERO);
+    assert_eq!(main.remaining(now + MOTION_PAGE_FADE / 4), 0.84375);
+    assert_eq!(main.remaining(now + MOTION_PAGE_FADE / 2), 0.5);
+    assert_eq!(main.remaining(now + MOTION_PAGE_FADE * 3 / 4), 0.15625);
+    assert_eq!(main.remaining(now + MOTION_PAGE_FADE), 0.);
 }
 
 #[test]
@@ -64,4 +67,53 @@ fn rapid_tab_switches_keep_position_until_settled() {
     let back = PageEntry::update(Some(rapid), PageMotion::between_tabs(1, 0), end, false);
     assert_eq!(back.offset, -SPACE_S3);
     assert_eq!(back.remaining(end), 1.);
+}
+
+#[test]
+fn landscape_reserves_the_cutout_once_on_either_edge() {
+    use gpui_kit::px;
+    let left = WorkspaceLayout::new(px(800.), px(360.), px(28.), px(0.), true);
+    let right = WorkspaceLayout::new(px(800.), px(360.), px(0.), px(28.), true);
+    assert!(left.compact && left.short);
+    assert_eq!(left.sidebar, px(172.));
+    assert_eq!(left.width, px(628.));
+    assert_eq!(right.width, left.width);
+    assert!(!left.stack_overview(1.));
+    assert!(!left.stack_account(1.));
+    assert!(left.stack_overview(1.1));
+    assert!(left.stack_account(1.25));
+}
+
+#[test]
+fn small_landscape_can_stack_independently_of_header_height() {
+    use gpui_kit::px;
+    let phone = WorkspaceLayout::new(px(640.), px(360.), px(0.), px(0.), true);
+    assert!(phone.stack_overview(1.) && phone.stack_account(1.));
+    let split = WorkspaceLayout::new(px(720.), px(440.), px(0.), px(0.), true);
+    assert!(split.compact && !split.short);
+    assert!(split.stack_overview(1.));
+    assert!(!split.stack_account(1.));
+    let tablet = WorkspaceLayout::new(px(840.), px(420.), px(0.), px(0.), true);
+    assert!(!tablet.compact && !tablet.short);
+    assert_eq!(tablet.sidebar, SHELL_SIDEBAR_WIDTH);
+    let desktop = WorkspaceLayout::new(px(1280.), px(360.), px(0.), px(0.), false);
+    assert!(!desktop.short && !desktop.compact);
+    assert_eq!(desktop.sidebar, SHELL_SIDEBAR_WIDTH);
+}
+
+#[test]
+fn child_navigation_is_symmetric_and_respects_reduced_motion() {
+    let now = Instant::now();
+    let forward = PageEntry::update(None, PageMotion::Forward, now, false);
+    let back = PageEntry::update(None, PageMotion::Back, now, false);
+    assert_eq!(forward.offset, gpui_kit::px(12.));
+    assert_eq!(back.offset, -forward.offset);
+    for entry in [forward, back] {
+        assert_eq!(entry.remaining(now + MOTION_PAGE_SLIDE / 2), 0.5);
+        assert_eq!(entry.remaining(now + MOTION_PAGE_SLIDE), 0.);
+        assert_eq!(
+            PageEntry::update(None, entry.motion, now, true).remaining(now),
+            0.
+        );
+    }
 }

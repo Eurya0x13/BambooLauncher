@@ -1,10 +1,10 @@
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
-    Styled as _, Window, div,
+    ScrollHandle, Styled as _, Window, div,
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, InputState, form_dialog, palette, text_field, tokens::*,
+    Button, ButtonVariant, InputState, form_dialog, palette, scrollable, text_field, tokens::*,
 };
 
 use super::{
@@ -21,6 +21,7 @@ enum DialogBody {
     Confirm {
         description: String,
         lines: Vec<String>,
+        scroll: ScrollHandle,
         fields: Option<PromptFields>,
         action: ConfirmAction,
     },
@@ -94,6 +95,7 @@ impl AppShell {
             body: DialogBody::Confirm {
                 description,
                 lines,
+                scroll: ScrollHandle::new(),
                 fields,
                 action: Box::new(action),
             },
@@ -214,19 +216,28 @@ impl AppShell {
             DialogBody::Confirm {
                 description,
                 lines,
+                scroll,
                 fields,
                 ..
             } => column()
-                .child(muted(description.clone(), cx))
+                .min_h_0()
+                .child(muted(description.clone(), cx).flex_shrink_0())
                 .children(fields.as_ref().map(|fields| fields(cx)))
                 .children((!lines.is_empty()).then(|| {
-                    column().gap(SPACE_S1).children(lines.iter().map(|line| {
-                        div()
-                            .py(SPACE_S2)
-                            .border_b(STROKE_DIVIDER)
-                            .border_color(colors.border)
-                            .child(line.clone())
-                    }))
+                    scrollable(
+                        "confirm-lines",
+                        scroll,
+                        column()
+                            .pr(SPACE_S3)
+                            .gap(SPACE_S1)
+                            .children(lines.iter().map(|line| {
+                                div()
+                                    .py(SPACE_S2)
+                                    .border_b(STROKE_DIVIDER)
+                                    .border_color(colors.border)
+                                    .child(line.clone())
+                            })),
+                    )
                 }))
                 .into_any_element(),
             DialogBody::Prompt {
@@ -241,8 +252,9 @@ impl AppShell {
                 .children(fields.as_ref().map(|fields| fields(cx)))
                 .into_any_element(),
         };
-        let body = column().gap(SPACE_S6).child(content).child(
+        let body = column().min_h_0().gap(SPACE_S6).child(content).child(
             row()
+                .flex_shrink_0()
                 .justify_end()
                 .child(
                     Button::new("cancel-dialog", tr!("取消"))

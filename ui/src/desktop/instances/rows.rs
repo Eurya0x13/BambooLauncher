@@ -5,6 +5,24 @@ use gpui_kit::{
     AnyElement, FontWeight, ListAlignment, ListOffset, ListState, Pixels, WeakEntity, canvas, list,
 };
 
+// Share the same column widths with the fixed header, including in multi-select.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    pub version: Pixels,
+    pub loader: Pixels,
+    pub status: Pixels,
+}
+
+impl Columns {
+    pub fn for_width(width: Pixels) -> Self {
+        Self {
+            version: (width * 0.125).max(px(72.)).min(px(112.)),
+            loader: (width * 0.14).max(px(80.)).min(px(112.)),
+            status: (width * 0.15).max(px(88.)).min(px(144.)),
+        }
+    }
+}
+
 pub(super) struct Rows {
     scroll: ListState,
     // Keep the library index for O(1) lookup and verify identity after library updates.
@@ -58,6 +76,7 @@ impl Rows {
         &mut self,
         visible: &[(usize, &Instance)],
         focus: &HashMap<ItemId, FocusHandle>,
+        columns: Columns,
         compact: bool,
         scale: f32,
         cx: &Context<AppShell>,
@@ -84,7 +103,7 @@ impl Rows {
             let Some(instance) = view.library.instances.get(slot).filter(|i| i.id == id) else {
                 return div().into_any_element();
             };
-            view.instance_row(instance, owner.clone(), cx)
+            view.instance_row(index, instance, columns, owner.clone(), cx)
         });
         div()
             .id("instance-list")
@@ -121,7 +140,14 @@ impl Rows {
 }
 
 impl AppShell {
-    fn instance_row(&self, instance: &Instance, owner: WeakEntity<Self>, cx: &App) -> AnyElement {
+    fn instance_row(
+        &self,
+        index: usize,
+        instance: &Instance,
+        columns: Columns,
+        owner: WeakEntity<Self>,
+        cx: &App,
+    ) -> AnyElement {
         let list = &self.instance_list;
         let colors = palette(cx);
         let compact = self.appearance.compact_instances();
@@ -138,43 +164,44 @@ impl AppShell {
                     .flex_shrink_0()
                     .flex()
                     .justify_center()
-                    .child(
-                        choice_mark(checked, cx)
-                            .border(STROKE_CONTROL)
-                            .border_color(colors.border_control),
-                    )
+                    .child(checkbox_mark(checked, cx))
             }))
+            .when(!list.multi_select, |r| {
+                r.child(
+                    TEXT_CAPTION.apply(
+                        muted(format!("{:02}", index + 1), cx)
+                            .w(SELECTION_COLUMN)
+                            .flex_shrink_0(),
+                    ),
+                )
+            })
             .child(instance_mark(instance, false, icon_size, cx))
             .child(
                 column()
                     .flex_1()
                     .gap(if compact { px(0.) } else { SPACE_S1 })
-                    // Reserve the same wrapping width as in multi-select.
-                    .when(!list.multi_select, |name| {
-                        name.pr(SELECTION_COLUMN + SPACE_S3)
-                    })
                     .child(
                         TEXT_BODY
                             .apply(div().child(instance.name.clone()))
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(instance_labels(instance, &list.organizer, cx)),
+                    .child(instance_labels(instance, &list.organizer, checked, cx)),
             )
             .child(
                 div()
-                    .w(VERSION_COLUMN)
+                    .w(columns.version)
                     .flex_shrink_0()
                     .child(instance.version.clone()),
             )
             .child(
                 div()
-                    .w(LOADER_COLUMN)
+                    .w(columns.loader)
                     .flex_shrink_0()
-                    .child(div().flex().child(loader_tag(instance.loader, cx))),
+                    .child(instance.loader.label()),
             )
             .child(
                 div()
-                    .w(STATUS_COLUMN)
+                    .w(columns.status)
                     .flex_shrink_0()
                     .child(self.instance_status(instance, cx)),
             )
@@ -212,25 +239,22 @@ impl AppShell {
             .id(("instance-row", id))
             .role(Role::ListItem)
             .border_b(STROKE_DIVIDER)
-            .border_color(colors.border)
+            .border_color(self.appearance.workspace_divider(cx))
             .child(button.on_click(move |_, window, cx| {
                 let _ = owner.update(cx, |view, cx| {
-                    let list = &mut view.instance_list;
-                    if list.multi_select {
-                        if !list.selected.remove(&id) {
-                            list.selected.insert(id);
-                        }
-                        cx.notify();
-                    } else {
-                        view.open_detail(id, window, cx);
-                    }
+                    view.activate_instance(id, window, cx);
                 });
             }))
             .into_any_element()
     }
 }
 
-fn instance_labels(instance: &Instance, organizer: &organize::Organizer, cx: &App) -> Div {
+fn instance_labels(
+    instance: &Instance,
+    organizer: &organize::Organizer,
+    checked: bool,
+    cx: &App,
+) -> Div {
     let colors = palette(cx);
     div()
         .flex()
@@ -238,9 +262,11 @@ fn instance_labels(instance: &Instance, organizer: &organize::Organizer, cx: &Ap
         .items_center()
         .gap(SPACE_S1)
         .children(instance.labels().map(|label| {
-            tag(label.to_owned(), None::<AnyElement>, cx)
-                .bg(gpui_kit::transparent_black())
-                .text_color(colors.text_muted)
+            tag(label.to_owned(), None::<AnyElement>, checked, cx)
+                .when(!checked, |tag| {
+                    tag.bg(gpui_kit::transparent_black())
+                        .text_color(colors.text_muted)
+                })
                 .border(STROKE_DIVIDER)
                 .border_color(colors.border)
         }))
@@ -249,10 +275,11 @@ fn instance_labels(instance: &Instance, organizer: &organize::Organizer, cx: &Ap
             tag(
                 label.to_owned(),
                 Some(control_glyph(glyph, SPACE_S3).with_size(SPACE_S3)),
+                checked,
                 cx,
             )
             .max_w_full()
-            .when(group, |group| {
+            .when(group && !checked, |group| {
                 group
                     .bg(gpui_kit::transparent_black())
                     .text_color(colors.text_muted)

@@ -33,57 +33,68 @@ pub(crate) fn tabs(
     let preview = move |style: StyleRefinement| style.bg(fill).text_color(colors.on_selected);
     let on_select = Rc::new(on_select);
     let measured = Rc::new(Cell::new(None));
-    let tabs =
-        Tabs::new(id)
-            .flex()
-            .flex_row()
-            .gap(SPACE_S1)
-            .children(labels.iter().enumerate().map(|(index, &label)| {
-                let on_select = Rc::clone(&on_select);
-                let is_selected = index == selected;
-                let measured = Rc::clone(&measured);
-                TEXT_LABEL.apply(
-                    Tab::new(index)
-                        .accessibility_label(label)
-                        .set_position(index + 1, labels.len())
-                        .selected(is_selected)
-                        .min_h(BUTTON_MEDIUM)
-                        .px(SPACE_S4)
-                        .border_b(STROKE_FOCUS)
-                        .border_color(transparent_black())
-                        .text_color(colors.text_muted)
-                        .cursor_pointer()
-                        .when(cfg!(target_os = "android"), |tab| tab.hover(preview))
-                        .when(!cfg!(target_os = "android") && !is_selected, |tab| {
-                            tab.hover(move |style| {
-                                style.bg(colors.surface_hover.opacity(surface_opacity))
-                            })
+    let tabs = Tabs::new(id)
+        .flex()
+        .flex_row()
+        .gap(SPACE_S1)
+        .when(cfg!(target_os = "android"), |tabs| tabs.flex_shrink_0())
+        .children(labels.iter().enumerate().map(|(index, &label)| {
+            let on_select = Rc::clone(&on_select);
+            let is_selected = index == selected;
+            let measured = Rc::clone(&measured);
+            TEXT_LABEL.apply(
+                Tab::new(index)
+                    .accessibility_label(label)
+                    .set_position(index + 1, labels.len())
+                    .selected(is_selected)
+                    .min_h(if cfg!(target_os = "android") {
+                        BUTTON_LARGE
+                    } else {
+                        BUTTON_MEDIUM
+                    })
+                    .px(if cfg!(target_os = "android") {
+                        SPACE_S3
+                    } else {
+                        SPACE_S4
+                    })
+                    .when(cfg!(target_os = "android"), |tab| {
+                        tab.flex_shrink_0().whitespace_nowrap()
+                    })
+                    .border_b(STROKE_FOCUS)
+                    .border_color(transparent_black())
+                    .text_color(colors.text_muted)
+                    .cursor_pointer()
+                    .when(cfg!(target_os = "android"), |tab| tab.hover(preview))
+                    .when(!cfg!(target_os = "android") && !is_selected, |tab| {
+                        tab.hover(move |style| {
+                            style.bg(colors.surface_hover.opacity(surface_opacity))
                         })
-                        .focus_visible(move |style| {
-                            let style = if cfg!(target_os = "android") {
-                                preview(style)
-                            } else {
-                                style
-                            };
-                            style.shadow(vec![BoxShadow {
-                                color: colors.focus_ring,
-                                offset: point(Pixels::ZERO, Pixels::ZERO),
-                                blur_radius: Pixels::ZERO,
-                                spread_radius: STROKE_FOCUS,
-                                inset: true,
-                            }])
-                        })
-                        .styles(|styles| {
-                            styles.selected(|style| style.bg(fill).text_color(colors.on_selected))
-                        })
-                        .when(is_selected, |tab| {
-                            tab.relative()
-                                .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
-                        })
-                        .on_click(move |_, window, cx| on_select(&index, window, cx))
-                        .child(label),
-                )
-            }));
+                    })
+                    .focus_visible(move |style| {
+                        let style = if cfg!(target_os = "android") {
+                            preview(style)
+                        } else {
+                            style
+                        };
+                        style.shadow(vec![BoxShadow {
+                            color: colors.focus_ring,
+                            offset: point(Pixels::ZERO, Pixels::ZERO),
+                            blur_radius: Pixels::ZERO,
+                            spread_radius: STROKE_FOCUS,
+                            inset: true,
+                        }])
+                    })
+                    .styles(|styles| {
+                        styles.selected(|style| style.bg(fill).text_color(colors.on_selected))
+                    })
+                    .when(is_selected, |tab| {
+                        tab.relative()
+                            .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
+                    })
+                    .on_click(move |_, window, cx| on_select(&index, window, cx))
+                    .child(label),
+            )
+        }));
     UnderlinedTabs {
         id,
         tabs,
@@ -137,53 +148,63 @@ impl RenderOnce for UnderlinedTabs {
             color,
             ..
         } = self;
-        div().relative().child(tabs).child(
-            canvas(
-                move |bounds, window, cx| {
-                    let tab = measured.get()?;
-                    let to = (tab.left() - bounds.left(), tab.size.width);
-                    let now = Instant::now();
-                    let state = position.read(cx);
-                    let underline = match state.get() {
-                        Some(previous) if !cx.reduce_motion() && previous.selected != selected => {
-                            TabUnderline {
+        div()
+            .relative()
+            .id(self.id)
+            .min_w_0()
+            .when(cfg!(target_os = "android"), |strip| {
+                strip.flex().overflow_x_scroll()
+            })
+            .child(tabs)
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let tab = measured.get()?;
+                        let to = (tab.left() - bounds.left(), tab.size.width);
+                        let now = Instant::now();
+                        let state = position.read(cx);
+                        let underline = match state.get() {
+                            Some(previous)
+                                if !cx.reduce_motion() && previous.selected != selected =>
+                            {
+                                TabUnderline {
+                                    selected,
+                                    from: previous.position(now),
+                                    to,
+                                    started: now,
+                                }
+                            }
+                            Some(previous) if !cx.reduce_motion() && previous.to == to => previous,
+                            _ => TabUnderline {
                                 selected,
-                                from: previous.position(now),
+                                from: to,
                                 to,
                                 started: now,
-                            }
+                            },
+                        };
+                        state.set(Some(underline));
+                        if underline.from != underline.to
+                            && now.duration_since(underline.started) < MOTION_NORMAL
+                        {
+                            window.request_animation_frame();
                         }
-                        Some(previous) if !cx.reduce_motion() && previous.to == to => previous,
-                        _ => TabUnderline {
-                            selected,
-                            from: to,
-                            to,
-                            started: now,
-                        },
-                    };
-                    state.set(Some(underline));
-                    if underline.from != underline.to
-                        && now.duration_since(underline.started) < MOTION_NORMAL
-                    {
-                        window.request_animation_frame();
-                    }
-                    let (left, width) = underline.position(now);
-                    Some(Bounds::new(
-                        point(bounds.left() + left, bounds.bottom() - STROKE_FOCUS),
-                        size(width, STROKE_FOCUS),
-                    ))
-                },
-                move |_, underline, window, _| {
-                    if let Some(underline) = underline {
-                        window.paint_quad(fill(underline, color));
-                    }
-                },
+                        let (left, width) = underline.position(now);
+                        Some(Bounds::new(
+                            point(bounds.left() + left, bounds.bottom() - STROKE_FOCUS),
+                            size(width, STROKE_FOCUS),
+                        ))
+                    },
+                    move |_, underline, window, _| {
+                        if let Some(underline) = underline {
+                            window.paint_quad(fill(underline, color));
+                        }
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
     }
 }
 
@@ -233,8 +254,15 @@ pub(crate) fn choice_mark(selected: bool, cx: &App) -> Div {
         .when(selected, |mark| {
             mark.bg(colors.accent)
                 .text_color(colors.on_accent)
-                .child(control_glyph(IconName::Check, SPACE_S3).with_size(SPACE_S3))
+                .child(Icon::new(IconName::Check).with_size(SPACE_S3))
         })
+}
+
+pub(crate) fn checkbox_mark(checked: bool, cx: &App) -> Div {
+    choice_mark(checked, cx).when(!checked, |mark| {
+        mark.border(STROKE_CONTROL)
+            .border_color(palette(cx).border_control)
+    })
 }
 
 pub(crate) fn toggle(
@@ -283,6 +311,7 @@ impl RenderOnce for Toggle {
             (false, false) => (colors.surface, colors.border_control, colors.border_control),
         };
         let amount = selection_amount(self.id.clone(), self.checked, window, cx);
+        let stretch = SPACE_S1 * (4. * amount * (1. - amount));
         let track = div()
             .flex()
             .items_center()
@@ -294,9 +323,10 @@ impl RenderOnce for Toggle {
             .bg(surface)
             .child(
                 div()
-                    .size(SWITCH_THUMB_SIZE)
+                    .h(SWITCH_THUMB_SIZE)
+                    .w(SWITCH_THUMB_SIZE + stretch)
                     .relative()
-                    .left((SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * amount)
+                    .left((SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * amount - stretch * 0.5)
                     .bg(thumb),
             );
         let track = div().relative().child(track).when(show_focus, |track| {
@@ -311,7 +341,11 @@ impl RenderOnce for Toggle {
             .flex()
             .items_center()
             .justify_center()
-            .size(CONTROL_DESKTOP_MIN_TARGET)
+            .when_else(
+                cfg!(target_os = "android"),
+                |switch| switch.size(CONTROL_ANDROID_MIN_TARGET_DP),
+                |switch| switch.size(CONTROL_DESKTOP_MIN_TARGET),
+            )
             .flex_shrink_0()
             .when(!self.disabled, |switch| switch.cursor_pointer())
             .child(track)
@@ -434,8 +468,7 @@ impl StatusTone {
     pub(crate) fn color(self, colors: Palette) -> Hsla {
         match self {
             Self::Neutral => colors.text_muted,
-            Self::Active => colors.accent,
-            Self::Success => colors.success,
+            Self::Active | Self::Success => colors.accent,
             Self::Warning => colors.warning,
             Self::Danger => colors.danger,
         }
@@ -478,17 +511,23 @@ pub(crate) fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App)
 pub(crate) fn tag(
     label: impl Into<SharedString>,
     glyph: Option<impl IntoElement>,
+    parent_selected: bool,
     cx: &App,
 ) -> Div {
     let colors = palette(cx);
+    let (background, foreground) = if parent_selected {
+        (colors.accent_pressed, colors.on_accent)
+    } else {
+        (colors.surface_selected, colors.on_selected)
+    };
     TEXT_CAPTION.apply(
         div()
             .flex()
             .items_center()
             .gap(SPACE_S1)
             .px(SPACE_S1)
-            .bg(colors.surface_selected)
-            .text_color(colors.on_selected)
+            .bg(background)
+            .text_color(foreground)
             .children(glyph)
             .child(label.into()),
     )

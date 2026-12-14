@@ -114,7 +114,22 @@ fn android_java(req: &Request, required: u8) -> Result<String> {
     java::android_runtime_health(selected)
 }
 
+pub enum Check<'a> {
+    Java(&'a Result<String>),
+    Files(&'a Result<usize>),
+    Assets(&'a Result<usize>),
+    Graphics(&'a Result<Graphics>),
+}
+
 pub fn inspect(req: &Request) -> Result<Report> {
+    inspect_with_progress(req, |_| {})
+}
+
+/// Publish each completed check while retaining one consistent set of directory locks.
+pub fn inspect_with_progress(
+    req: &Request,
+    mut completed: impl FnMut(Check<'_>),
+) -> Result<Report> {
     let _instance = game_directory::lock(&req.instance)?;
     let _shared = (req.instance != req.content)
         .then(|| game_directory::lock(&req.content))
@@ -134,12 +149,17 @@ pub fn inspect(req: &Request) -> Result<Report> {
         Ok(pair) => pair,
         Err(error) => {
             let skipped = tr!("请先修复游戏启动资料");
-            return Ok(Report {
+            let report = Report {
                 java: Err(anyhow::anyhow!(skipped)),
                 files: Err(error),
                 assets: Err(anyhow::anyhow!(skipped)),
                 graphics: Err(anyhow::anyhow!(skipped)),
-            });
+            };
+            completed(Check::Java(&report.java));
+            completed(Check::Files(&report.files));
+            completed(Check::Assets(&report.assets));
+            completed(Check::Graphics(&report.graphics));
+            return Ok(report);
         }
     };
     let required = java_requirement(&profile).unwrap_or(8);
@@ -158,24 +178,36 @@ pub fn inspect(req: &Request) -> Result<Report> {
         Ok(r)
     });
     #[cfg(not(target_os = "android"))]
-    let graphics = runtime
-        .as_ref()
-        .map_err(|_| anyhow::anyhow!(tr!("请先配置可用的 Java")))
-        .and_then(|r| desktop_graphics(req, r, &control));
-    #[cfg(not(target_os = "android"))]
-    let java = runtime.map(|r| format!("Java {} - {}", r.version, r.arch));
+    let (java, runtime) = match runtime {
+        Ok(r) => (Ok(format!("Java {} - {}", r.version, r.arch)), Some(r)),
+        Err(error) => (Err(error), None),
+    };
     #[cfg(target_os = "android")]
     let java = android_java(req, required);
+    completed(Check::Java(&java));
     let mut checker = inspector(&cache, &control);
     let classpath = check_files(req, &profile, &layer, &mut checker);
     #[cfg(target_os = "android")]
-    let graphics = classpath
+    let supported = classpath.as_ref().ok().map(|cp| {
+        cp.lwjgl == lwjgl::Lwjgl::V343
+            && req.loader == Loader::Vanilla
+            && layer.main_class.as_deref() == Some("net.minecraft.client.main.Main")
+    });
+    let files = classpath.map(|_| checker.checked + 1);
+    completed(Check::Files(&files));
+    let mut checker = inspector(&cache, &control);
+    let assets = game_assets(&cache, &req.content.join("game"), &profile, &mut checker)
+        .map(|_| checker.checked);
+    completed(Check::Assets(&assets));
+    #[cfg(not(target_os = "android"))]
+    let graphics = runtime
         .as_ref()
-        .map_err(|_| anyhow::anyhow!(tr!("请先修复游戏启动资料")))
-        .map(|cp| {
-            let supported = cp.lwjgl == lwjgl::Lwjgl::V343
-                && req.loader == Loader::Vanilla
-                && layer.main_class.as_deref() == Some("net.minecraft.client.main.Main");
+        .context(tr!("请先配置可用的 Java"))
+        .and_then(|r| desktop_graphics(req, r, &control));
+    #[cfg(target_os = "android")]
+    let graphics = supported
+        .context(tr!("请先修复游戏启动资料"))
+        .map(|supported| {
             let (route, mut details) =
                 android_vulkan::configure(id, &req.game, &mut Vec::new(), supported);
             let native = crate::minecraft::diagnostics::android_pack::installed(
@@ -191,10 +223,7 @@ pub fn inspect(req: &Request) -> Result<Report> {
                 warning,
             }
         });
-    let files = classpath.map(|_| checker.checked + 1);
-    let mut checker = inspector(&cache, &control);
-    let assets = game_assets(&cache, &req.content.join("game"), &profile, &mut checker)
-        .map(|_| checker.checked);
+    completed(Check::Graphics(&graphics));
     Ok(Report {
         java,
         files,
@@ -205,11 +234,15 @@ pub fn inspect(req: &Request) -> Result<Report> {
 
 /// Always verify after repair independently of the user's fast startup preference.
 pub fn repair(req: &mut Request) -> Result<Report> {
+    repair_with_progress(req, |_| {})
+}
+
+pub fn repair_with_progress(req: &mut Request, completed: impl FnMut(Check<'_>)) -> Result<Report> {
     req.check_integrity = true;
     let job = LaunchControl(Arc::new(StartupControl {
         control: Control::with_source(req.download_source),
         ..Default::default()
     }));
     run(req, &job, &|_| {}, Purpose::Repair)?;
-    inspect(req)
+    inspect_with_progress(req, completed)
 }

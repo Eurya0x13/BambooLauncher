@@ -6,17 +6,47 @@ use crate::minecraft::{
 };
 
 pub(super) enum State {
-    Running(bool),
+    Running(bool, Box<Summary>),
     Ready(Box<Summary>),
     Error(String),
 }
 
+#[derive(Default)]
 pub(super) struct Summary {
+    entries: Vec<(StatusTone, String)>,
+    mod_findings: bool,
+    failure: Option<uuid::Uuid>,
     #[cfg(target_os = "android")]
     advice: Option<minecraft::launch::android_advice::Advice>,
-    checks: health::Report,
-    mods: std::io::Result<diagnostics::Audit>,
-    failed: std::io::Result<Option<(uuid::Uuid, String)>>,
+}
+
+fn result_row(result: Result<String, &anyhow::Error>) -> (StatusTone, String) {
+    match result {
+        Ok(text) => (StatusTone::Success, text),
+        Err(error) => (StatusTone::Danger, format!("{error:#}")),
+    }
+}
+
+fn check_row(check: health::Check<'_>) -> (StatusTone, String) {
+    match check {
+        health::Check::Java(java) => result_row(java.as_ref().cloned()),
+        health::Check::Files(files) | health::Check::Assets(files) => {
+            result_row(files.as_ref().map(|n| tr_format!("已核对 {} 个文件", n)))
+        }
+        health::Check::Graphics(Ok(g)) => (
+            if g.warning {
+                StatusTone::Warning
+            } else {
+                StatusTone::Neutral
+            },
+            std::iter::once(g.route.as_str())
+                .chain(g.details.iter().map(String::as_str))
+                .chain([tr!("图形预检仅显示启动时的选择，实际驱动以游戏日志为准。")])
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        health::Check::Graphics(Err(error)) => (StatusTone::Warning, format!("{error:#}")),
+    }
 }
 
 fn discard_report(state: &mut Option<State>) -> bool {
@@ -35,14 +65,18 @@ impl AppShell {
             && discard_report(&mut self.detail.health)
             && self.route == Route::Detail(id)
             && self.detail.tab == DetailTab::Tools
-            && self.detail.tool.unwrap_or_default() == tools::Tool::Health
+            && self.detail.tool == Some(tools::Tool::Health)
         {
             self.check_health(id, false, cx);
         }
     }
 
-    fn check_health(&mut self, id: ItemId, repair: bool, cx: &mut Context<Self>) {
+    pub(super) fn check_health(&mut self, id: ItemId, repair: bool, cx: &mut Context<Self>) {
         if self.instance_busy(id) {
+            if !matches!(self.detail.health, Some(State::Running(..))) {
+                self.detail.health =
+                    Some(State::Error(tr!("实例正在使用，请稍后重新检查。").into()));
+            }
             return;
         }
         let Some(instance) = self.library.instance(id) else {
@@ -59,7 +93,8 @@ impl AppShell {
             root: match minecraft::data_dir() {
                 Ok(root) => root,
                 Err(e) => {
-                    self.notify_error(e.to_string(), cx);
+                    self.detail.health = Some(State::Error(e.to_string()));
+                    cx.notify();
                     return;
                 }
             },
@@ -84,39 +119,90 @@ impl AppShell {
             server: None,
         };
         self.repairing.insert(content.clone());
-        self.detail.health = Some(State::Running(repair));
+        self.detail.health = Some(State::Running(repair, Box::default()));
+        reset_scroll(&self.detail.scroll);
+        // Four engine checks and the mod audit stream back before the final log lookup.
+        let (send, updates) = async_channel::unbounded();
         let work = cx.background_executor().spawn(async move {
-            let checked = if repair {
-                health::repair(&mut req)
-            } else {
-                health::inspect(&req)
+            let progress = |check: health::Check<'_>| {
+                let _ = send.try_send(check_row(check));
             };
-            checked.map(|checks| Summary {
+            if repair {
+                health::repair_with_progress(&mut req, progress)?;
+            } else {
+                health::inspect_with_progress(&req, progress)?;
+            }
+            let mods = diagnostics::audit(
+                &req.content.join("game/mods"),
+                req.loader,
+                &req.version,
+                req.loader_build.as_deref(),
+            );
+            let findings = mods.as_ref().is_ok_and(|audit| !audit.findings.is_empty());
+            let _ = send.try_send(match mods {
+                Ok(audit) => (
+                    if findings {
+                        StatusTone::Warning
+                    } else {
+                        StatusTone::Success
+                    },
+                    tr_format!(
+                        "已检查 {} 个文件 - {} 条提示",
+                        audit.checked,
+                        audit.findings.len()
+                    ),
+                ),
+                Err(error) => (StatusTone::Danger, error.to_string()),
+            });
+            let failure = history::last_failure(&req.instance);
+            let record = match failure {
+                Ok(Some((record, when))) => {
+                    let _ = send.try_send((StatusTone::Warning, when));
+                    Some(record)
+                }
+                Ok(None) => {
+                    let _ = send.try_send((StatusTone::Success, tr!("未发现异常退出记录").into()));
+                    None
+                }
+                Err(error) => {
+                    let _ = send.try_send((StatusTone::Warning, error.to_string()));
+                    None
+                }
+            };
+            Ok::<_, anyhow::Error>(Summary {
+                entries: Vec::new(),
+                mod_findings: findings,
+                failure: record,
                 #[cfg(target_os = "android")]
                 advice: minecraft::launch::android_advice::Advice::read(
                     &req.instance,
                     !matches!(req.loader, minecraft::Loader::Vanilla),
                     req.game.render_percent.unwrap_or(100),
                 ),
-                checks,
-                mods: diagnostics::audit(
-                    &req.content.join("game/mods"),
-                    req.loader,
-                    &req.version,
-                    req.loader_build.as_deref(),
-                ),
-                failed: history::last_failure(&req.instance),
             })
         });
         cx.spawn(async move |view, cx| {
+            while let Ok(entry) = updates.recv().await {
+                let _ = view.update(cx, |view, cx| {
+                    if view.detail.instance == Some(id)
+                        && let Some(State::Running(_, summary)) = &mut view.detail.health
+                    {
+                        summary.entries.push(entry);
+                        cx.notify();
+                    }
+                });
+            }
             let result = work.await;
             let _ = view.update(cx, |view, cx| {
                 view.repairing.remove(&content);
                 if view.detail.instance == Some(id)
-                    && matches!(view.detail.health, Some(State::Running(_)))
+                    && let Some(State::Running(_, partial)) = &mut view.detail.health
                 {
                     view.detail.health = Some(match result {
-                        Ok(summary) => State::Ready(Box::new(summary)),
+                        Ok(mut summary) => {
+                            summary.entries = std::mem::take(&mut partial.entries);
+                            State::Ready(Box::new(summary))
+                        }
                         Err(error) => State::Error(format!("{error:#}")),
                     });
                 } else if let Err(error) = result {
@@ -131,181 +217,116 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn health_panel(&self, id: ItemId, spacious: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn health_refresh(&self, id: ItemId, cx: &Context<Self>) -> Button {
+        Button::icon_only("check-instance", tr!("重新检查"), IconName::RefreshCw)
+            .variant(ButtonVariant::Ghost)
+            .state(ButtonState::disabled_if(
+                self.instance_busy(id) || self.detail.health.is_none(),
+            ))
+            .on_click(cx.listener(move |view, _, _, cx| view.check_health(id, false, cx)))
+    }
+
+    pub(super) fn health_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
         let busy = self.instance_busy(id);
-        let mut panel = self.workspace_panel(cx).child(
-            row()
-                .justify_between()
-                .child(TEXT_H3.apply(div().child(tr!("实例健康检查"))))
-                .child(
-                    Button::new(
-                        "check-instance",
-                        if self.detail.health.is_some() {
-                            tr!("重新检查")
-                        } else {
-                            tr!("检查实例")
-                        },
-                    )
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(busy))
-                    .on_click(cx.listener(move |view, _, _, cx| view.check_health(id, false, cx))),
-                ),
-        );
+        let mut panel = column().gap(SPACE_S2);
         let Some(state) = &self.detail.health else {
-            if spacious {
-                let scope = [
-                    (
-                        IconName::Cpu,
-                        tr!("JVM 检查"),
-                        tr!("核对 Java 运行时与游戏版本是否匹配"),
-                    ),
-                    (
-                        IconName::Package,
-                        tr!("游戏与依赖"),
-                        tr!("检查游戏文件和依赖库是否完整"),
-                    ),
-                    (
-                        IconName::Layers2,
-                        tr!("游戏资源"),
-                        tr!("核对资源索引和本地资源文件"),
-                    ),
-                    (
-                        IconName::Monitor,
-                        tr!("图形配置"),
-                        tr!("预览启动时选用的图形 API 和驱动"),
-                    ),
-                    (
-                        IconName::Puzzle,
-                        tr!("模组依赖检查"),
-                        tr!("查找缺失或不兼容的模组依赖"),
-                    ),
-                    (
-                        IconName::ScrollText,
-                        tr!("最近一次异常退出"),
-                        tr!("查找可供排查的启动记录"),
-                    ),
-                ];
-                return panel.child(column().gap_0().children(scope.into_iter().map(
-                    |(glyph, label, hint)| {
-                        row()
-                            .border_t(STROKE_DIVIDER)
-                            .border_color(palette(cx).border)
-                            .py(SPACE_S3)
-                            .child(div().text_color(palette(cx).accent).child(icon(glyph)))
-                            .child(
-                                column()
-                                    .gap(SPACE_S1)
-                                    .flex_1()
-                                    .child(TEXT_LABEL.apply(div().child(label)))
-                                    .child(TEXT_DETAIL.apply(muted(hint, cx))),
-                            )
-                    },
-                )));
-            }
-            return panel.child(TEXT_CAPTION.apply(muted(
-                tr!("检查 Java、游戏文件、模组和图形配置，查看最近的异常退出。"),
-                cx,
-            )));
+            return panel.child(muted(tr!("实例还未安装完成"), cx));
         };
-        let repair=Button::new("repair-instance",tr!("修复并复检")).tile().variant(ButtonVariant::Primary)
-            .state(ButtonState::disabled_if(busy)).on_click(cx.listener(move |view,_,win,cx|{
-                view.confirm(tr!("文件与运行时修复"),tr!("按当前设置补齐 Java、游戏文件、资源与加载器，再检查一次。不会启动游戏或更改模组。").into(),Vec::new(),tr!("修复并复检"),ButtonVariant::Primary,win,cx,move|v,_,cx|v.check_health(id,true,cx));
+        let repair = Button::new("repair-instance", tr!("修复并复检"))
+            .tile().variant(ButtonVariant::Primary)
+            .state(ButtonState::disabled_if(busy)).on_click(cx.listener(move |view, _, win, cx| {
+                view.confirm(
+                    tr!("文件与运行时修复"),
+                    tr!("按当前设置补齐 Java、游戏文件、资源与加载器，再检查一次。不会启动游戏或更改模组。").into(),
+                    Vec::new(), tr!("修复并复检"), ButtonVariant::Primary, win, cx,
+                    move |v, _, cx| v.check_health(id, true, cx),
+                );
             }));
-        let settings = Button::new("health-settings", tr!("实例设置"))
-            .tile()
-            .variant(ButtonVariant::Outline)
-            .on_click(
-                cx.listener(|view, _, win, cx| view.set_detail_tab(DetailTab::Settings, win, cx)),
-            );
         let summary = match state {
-            State::Running(repair) => {
-                return panel.child(crate::design_system::loading_indicator(
-                    "instance-checking",
-                    if *repair {
+            State::Running(_, summary) | State::Ready(summary) => summary,
+            State::Error(error) => return panel.child(muted(error.clone(), cx)),
+        };
+        let labels = [
+            (IconName::Cpu, tr!("JVM 检查")),
+            (IconName::Package, tr!("游戏与依赖")),
+            (IconName::Layers2, tr!("游戏资源")),
+            (IconName::Monitor, tr!("图形配置")),
+            (IconName::Puzzle, tr!("模组依赖检查")),
+            (IconName::ScrollText, tr!("最近一次异常退出")),
+        ];
+        let colors = palette(cx);
+        for (index, (glyph, label)) in labels.into_iter().enumerate() {
+            let completed = summary.entries.get(index);
+            let active = index == summary.entries.len();
+            let (tone, description) = match completed {
+                Some((tone, text)) => (*tone, text.as_str()),
+                None if active => (
+                    StatusTone::Active,
+                    if index == 0 && matches!(state, State::Running(true, _)) {
                         tr!("正在修复并复检")
                     } else {
                         tr!("正在检查实例")
                     },
-                    cx,
-                ));
-            }
-            State::Error(error) => {
-                return panel
-                    .child(muted(error.clone(), cx))
-                    .child(row().flex_wrap().child(settings).child(repair));
-            }
-            State::Ready(summary) => summary,
-        };
-        let checks = &summary.checks;
-        let entry = |name: &'static str, tone: StatusTone, details: String| {
-            column()
-                .gap(SPACE_S1)
-                .border_t(STROKE_DIVIDER)
-                .border_color(palette(cx).border)
-                .pt(SPACE_S2)
-                .child(status(name, tone, cx))
-                .child(TEXT_CAPTION.apply(muted(details, cx)))
-        };
-        let check = |name, result: Result<String, &anyhow::Error>| match result {
-            Ok(text) => entry(name, StatusTone::Success, text),
-            Err(e) => entry(name, StatusTone::Danger, format!("{e:#}")),
-        };
-        panel = panel.child(check(tr!("JVM 检查"), checks.java.as_ref().cloned()));
-        for (name, files) in [
-            (tr!("游戏与依赖"), &checks.files),
-            (tr!("游戏资源"), &checks.assets),
-        ] {
-            panel = panel.child(check(
-                name,
-                files.as_ref().map(|n| tr_format!("已核对 {} 个文件", n)),
-            ));
-        }
-        panel = panel
-            .child(match &checks.graphics {
-                Ok(g) => entry(
-                    tr!("图形配置"),
-                    if g.warning {
-                        StatusTone::Warning
-                    } else {
-                        StatusTone::Neutral
-                    },
-                    std::iter::once(g.route.as_str())
-                        .chain(g.details.iter().map(String::as_str))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
                 ),
-                Err(e) => entry(tr!("图形配置"), StatusTone::Warning, format!("{e:#}")),
-            })
-            .child(TEXT_CAPTION.apply(muted(
-                tr!("图形预检仅显示启动时的选择，实际驱动以游戏日志为准。"),
-                cx,
-            )));
-        let mut actions = row().flex_wrap().child(settings);
-        if checks.java.is_err() || checks.files.is_err() || checks.assets.is_err() {
-            actions = actions.child(repair);
-        }
-        panel = panel.child(actions).child(match &summary.mods {
-            Ok(a) => entry(
-                tr!("模组依赖检查"),
-                if a.findings.is_empty() {
-                    StatusTone::Success
-                } else {
-                    StatusTone::Warning
-                },
-                tr_format!("已检查 {} 个文件 - {} 条提示", a.checked, a.findings.len()),
-            ),
-            Err(e) => entry(tr!("模组依赖检查"), StatusTone::Danger, e.to_string()),
-        });
-        if summary.mods.as_ref().is_ok_and(|a| !a.findings.is_empty()) {
-            panel = panel.child(
-                row().child(
+                None => (StatusTone::Neutral, tr!("等待检查")),
+            };
+            let mark = div()
+                .size(BUTTON_SMALL)
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(colors.surface_selected)
+                .text_color(colors.accent);
+            let mark = if active {
+                mark.child(crate::design_system::loading_spinner(ICON_MEDIUM, cx))
+            } else {
+                mark.child(icon(glyph))
+            };
+            let mut item = row()
+                .w_full()
+                .border(STROKE_CONTROL)
+                .border_color(colors.border)
+                .p(SPACE_S3)
+                .child(mark)
+                .child(
+                    column()
+                        .flex_1()
+                        .gap(SPACE_S1)
+                        .child(status(label, tone, cx))
+                        .child(TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
+                );
+            if index == 4 && summary.mod_findings {
+                item = item.child(
                     Button::new("health-mods", tr!("检查依赖"))
                         .tile()
                         .variant(ButtonVariant::Outline)
                         .on_click(cx.listener(move |v, _, win, cx| v.open_mod_audit(id, win, cx))),
-                ),
-            );
+                );
+            }
+            if index == 5
+                && let Some(record) = summary.failure
+            {
+                item = item.child(
+                    Button::new("health-logs", tr!("查看记录"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(move |view, _, win, cx| {
+                            view.set_detail_tab(DetailTab::Logs, win, cx);
+                            view.detail.logs.select_record(record);
+                        })),
+                );
+            }
+            panel = panel.child(item);
+        }
+        if matches!(state, State::Ready(_))
+            && summary
+                .entries
+                .iter()
+                .take(3)
+                .any(|(tone, _)| matches!(tone, StatusTone::Danger))
+        {
+            panel = panel.child(row().justify_end().child(repair));
         }
         #[cfg(target_os = "android")]
         if let Some(advice) = &summary.advice
@@ -316,35 +337,7 @@ impl AppShell {
         {
             panel = panel.child(self.advice_button(id, advice, busy, cx));
         }
-        match &summary.failed {
-            Ok(Some((record, when))) => {
-                let record = *record;
-                panel.child(
-                    row()
-                        .justify_between()
-                        .child(entry(
-                            tr!("最近一次异常退出"),
-                            StatusTone::Warning,
-                            when.clone(),
-                        ))
-                        .child(
-                            Button::new("health-logs", tr!("查看记录"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .on_click(cx.listener(move |view, _, win, cx| {
-                                    view.set_detail_tab(DetailTab::Logs, win, cx);
-                                    view.detail.logs.select_record(record);
-                                })),
-                        ),
-                )
-            }
-            Ok(None) => panel.child(TEXT_CAPTION.apply(muted(tr!("未发现异常退出记录"), cx))),
-            Err(e) => panel.child(entry(
-                tr!("最近一次异常退出"),
-                StatusTone::Warning,
-                e.to_string(),
-            )),
-        }
+        panel
     }
 }
 

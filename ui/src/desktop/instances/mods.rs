@@ -555,19 +555,13 @@ impl AppShell {
 
         let header = (!visible.is_empty()).then(|| {
             let header = row()
-                .min_h(if short {
-                    BUTTON_MEDIUM
-                } else {
-                    MODS_ROW_MIN_HEIGHT
-                })
-                .bg(if chosen.is_empty() {
-                    field_surface
-                } else {
-                    colors.surface_selected.opacity(field_surface.a)
+                .min_h(BUTTON_MEDIUM)
+                .when(!chosen.is_empty(), |row| {
+                    row.bg(colors.surface_selected.opacity(field_surface.a))
                 })
                 .px(SPACE_S3)
-                .border_y(STROKE_DIVIDER)
-                .border_color(colors.border)
+                .border_b(STROKE_DIVIDER)
+                .border_color(self.appearance.workspace_divider(cx))
                 .child(checkbox(
                     "select-visible-mods",
                     tr!("全选当前结果"),
@@ -632,97 +626,96 @@ impl AppShell {
                 )
             }
         });
-        let toolbar = column()
-            .w_full()
-            .when(short, |toolbar| toolbar.gap(SPACE_S1))
-            .child(
-                row()
-                    .items_end()
-                    .child(div().flex_1().child(search_field_on(
-                        "mod-search",
-                        tr!("搜索模组"),
-                        !short,
-                        &state.query,
-                        field_surface,
-                        cx,
-                    )))
-                    .child(
-                        Button::new("check-mod-updates", tr!("检查更新"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(!can_check))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.check_mod_updates(id, true, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("import-local-mod", tr!("导入本地模组"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .state(ButtonState::disabled_if(
-                                busy || instance.directory.is_none(),
-                            ))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.pick_local_mods(id, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::labeled_icon("add-mod", tr!("添加模组"), IconName::Plus)
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .track_focus(&state.browse_focus)
-                            .state(ButtonState::disabled_if(busy))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.browse_resources(ResourceKind::Mod, Some(id), window, cx)
-                            })),
-                    ),
-            )
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        row()
-                            .flex_shrink_0()
-                            .gap(SPACE_S2)
-                            .children(ModFilter::ALL.into_iter().map(|(filter, label)| {
-                                Button::new(("mod-filter", filter as u32), tr!(label))
-                                    .tile()
-                                    .size(ControlSize::Small)
-                                    .variant(ButtonVariant::Outline)
-                                    .surface_opacity(field_surface.a)
-                                    .selected(state.filter == filter)
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.detail.mods.filter = filter;
-                                        if filter == ModFilter::Updates {
-                                            view.check_mod_updates(id, false, cx);
-                                        }
-                                        view.prune_mod_selection(cx);
-                                        reset_scroll(&view.detail.scroll);
-                                        cx.notify();
-                                    }))
-                            }))
-                            .child(
-                                Button::new("check-mod-dependencies", tr!("检查依赖"))
-                                    .tile()
-                                    .size(ControlSize::Small)
-                                    .variant(ButtonVariant::Outline)
-                                    .state(ButtonState::disabled_if(
-                                        busy || instance.directory.is_none(),
-                                    ))
-                                    .on_click(
-                                        cx.listener(move |view, _, _, cx| view.audit_mods(id, cx)),
-                                    ),
-                            ),
-                    )
-                    .when(short, |filters| filters.gap(SPACE_S1))
-                    .children(feedback)
-                    .child(
-                        TEXT_CAPTION
-                            .apply(muted(tr_format!("共 {} 个模组", visible.len()), cx))
-                            .flex_shrink_0(),
-                    ),
-            )
-            .children(header);
+        let actions =
+            row()
+                .child(div().flex_1().min_w_0().child(search_field_on(
+                    "mod-search",
+                    tr!("搜索模组"),
+                    !short,
+                    &state.query,
+                    field_surface,
+                    cx,
+                )))
+                .child(
+                    Button::icon_only("check-mod-updates", tr!("检查更新"), IconName::RefreshCw)
+                        .tile()
+                        .variant(ButtonVariant::Ghost)
+                        .state(ButtonState::disabled_if(!can_check))
+                        .on_click(
+                            cx.listener(move |view, _, _, cx| view.check_mod_updates(id, true, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("check-mod-dependencies", tr!("检查依赖"))
+                        .tile()
+                        .variant(ButtonVariant::Ghost)
+                        .state(ButtonState::disabled_if(
+                            busy || instance.directory.is_none(),
+                        ))
+                        .on_click(cx.listener(move |view, _, _, cx| view.audit_mods(id, cx))),
+                )
+                .child(
+                    Button::new("import-local-mod", tr!("导入本地模组"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::disabled_if(
+                            busy || instance.directory.is_none(),
+                        ))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.pick_local_mods(id, window, cx)
+                        })),
+                )
+                .child(
+                    Button::labeled_icon("add-mod", tr!("添加模组"), IconName::Plus)
+                        .tile()
+                        .variant(ButtonVariant::Primary)
+                        .track_focus(&state.browse_focus)
+                        .state(ButtonState::disabled_if(busy))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.browse_resources(ResourceKind::Mod, Some(id), window, cx)
+                        })),
+                );
+        let labels = ModFilter::ALL.map(|(_, label)| tr!(label));
+        let filters = crate::design_system::tabs(
+            "mod-filters",
+            &labels,
+            ModFilter::ALL
+                .iter()
+                .position(|(filter, _)| *filter == state.filter)
+                .unwrap_or_default(),
+            field_surface.a,
+            cx.listener(move |view, index: &usize, _, cx| {
+                let filter = ModFilter::ALL[*index].0;
+                if view.detail.mods.filter == filter {
+                    return;
+                }
+                view.detail.mods.filter = filter;
+                if filter == ModFilter::Updates {
+                    view.check_mod_updates(id, false, cx);
+                }
+                view.prune_mod_selection(cx);
+                reset_scroll(&view.detail.scroll);
+                cx.notify();
+            }),
+            cx,
+        );
+        let toolbar = super::management_toolbar(
+            actions,
+            filters,
+            self.appearance.workspace_divider(cx),
+            feedback,
+            tr_format!("共 {} 个模组", visible.len()),
+            short,
+            cx,
+        )
+        .children(header.map(|header| {
+            column()
+                .gap_0()
+                .when(!self.appearance.has_backdrop(), |h| {
+                    h.border_t(STROKE_DIVIDER).border_color(colors.text)
+                })
+                .child(header)
+        }));
 
         let empty_state = (visible.is_empty() && !(checking && state.filter == ModFilter::Updates))
             .then(|| {
@@ -783,7 +776,7 @@ impl AppShell {
                             row.bg(colors.surface_selected.opacity(field_surface.a))
                         })
                         .border_b(STROKE_DIVIDER)
-                        .border_color(colors.border)
+                        .border_color(self.appearance.workspace_divider(cx))
                         .child(checkbox(
                             ("select-mod", mod_id),
                             tr_format!("选择 {}", item.record.name),

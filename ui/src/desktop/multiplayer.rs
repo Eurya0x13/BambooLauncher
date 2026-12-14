@@ -327,9 +327,7 @@ impl AppShell {
             .workspace_panel(cx)
             .w_full()
             .child(
-                row()
-                    .justify_between()
-                    .child(TEXT_H3.apply(div().child(tr!("已保存的服务器"))))
+                self.detail_section("01", tr!("已保存的服务器"), cx)
                     .children((ready && !adding).then(|| {
                         Button::new("server-add", tr!("添加服务器"))
                             .track_focus(&self.multiplayer.add_focus)

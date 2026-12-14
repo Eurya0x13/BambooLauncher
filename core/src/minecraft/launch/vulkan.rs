@@ -147,6 +147,11 @@ fn manifest_environment(command: &mut Command, path: &Path) {
 fn run_probe(path: Option<&Path>, control: &Control) -> Result<Vec<Device>> {
     control.check_cancelled()?;
     let mut output = tempfile::tempfile()?;
+    // A rebuild can unlink the running binary. Linux can still execute its inode
+    // through procfs, while current_exe() may return a stale "(deleted)" path.
+    #[cfg(target_os = "linux")]
+    let mut command = Command::new("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg(PROBE_ARGUMENT)
@@ -320,8 +325,14 @@ fn configure_from_catalog(
     }
     let renderer = if native {
         if backend_option && java_matches_host(java_arch) {
-            warnings
-                .push(tr!("Vulkan 设备未满足 Minecraft 的启动要求，已回退到系统 OpenGL。").into());
+            let warning = if catalog.is_some_and(|catalog| catalog.system.is_ok()) {
+                tr!("Vulkan 设备未满足 Minecraft 的启动要求，已回退到系统 OpenGL。")
+            } else {
+                tr!(
+                    "Vulkan 探测失败，无法确认设备兼容性，已回退到系统 OpenGL。详情请查看启动日志。"
+                )
+            };
+            warnings.push(warning.into());
         }
         OpenGlRenderer::System
     } else if opengl == OpenGlRenderer::Zink && pick.is_none() {

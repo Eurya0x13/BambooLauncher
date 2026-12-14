@@ -10,6 +10,7 @@ type RoomCommand = fn(&str, &str, &str) -> Result<String>;
 type StartGame = fn(i64, &str, &str, &str, &crate::minecraft::settings::GameOptions) -> Result<()>;
 type ProcessorExecutable = fn() -> Result<PathBuf>;
 type PublishPackExport = fn(&Path) -> Result<String>;
+type ShareProfile = fn(&str, &str) -> Result<()>;
 type OpenLayoutEditor = fn(&Path, &str) -> Result<()>;
 
 struct Host {
@@ -19,6 +20,7 @@ struct Host {
     publish_pack_export: PublishPackExport,
     room_command: RoomCommand,
     open_layout_editor: OpenLayoutEditor,
+    share_profile: ShareProfile,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -32,6 +34,7 @@ pub fn init(
     publish_pack_export: PublishPackExport,
     room_command: RoomCommand,
     open_layout_editor: OpenLayoutEditor,
+    share_profile: ShareProfile,
 ) {
     if let Some(path) = app.internal_data_path().filter(|path| path.is_absolute()) {
         PRIVATE_FILES.get_or_init(|| path);
@@ -46,6 +49,7 @@ pub fn init(
         publish_pack_export,
         room_command,
         open_layout_editor,
+        share_profile,
     });
 }
 
@@ -66,6 +70,10 @@ pub fn touch_controls_path() -> Option<PathBuf> {
         .get()
         .or_else(|| PRIVATE_FILES.get())
         .map(|dir| dir.join("touch-controls.json"))
+}
+
+pub fn share_profile(json: &str, name: &str) -> Result<()> {
+    (host()?.share_profile)(json, name)
 }
 
 pub fn open_layout_editor(path: &Path, language: &str) -> Result<()> {

@@ -162,6 +162,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &spec["icon"],
             &["small", "medium", "large", "inline", "launch"],
         ),
+        (
+            "SETTINGS",
+            &spec["layout"]["settings"],
+            &["record_min_height", "directory_size_width"],
+        ),
         ("LAYOUT", &spec["layout"], &["dialog_width"]),
         ("HOME", &spec["layout"]["home"], &["recent_tile_min_height"]),
         (
@@ -182,17 +187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (
             "INSTALL",
             &spec["layout"]["install"],
-            &[
-                "desktop_max_width",
-                "task_row_height",
-                "tile_meter_height",
-                "tile_accent_width",
-            ],
-        ),
-        (
-            "ACCOUNT",
-            &spec["layout"]["accounts"],
-            &["desktop_dialog_width"],
+            &["desktop_max_width", "task_row_height", "tile_meter_height"],
         ),
         ("DESKTOP", desktop, &["inspector_width"]),
     ] {
@@ -250,20 +245,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     let resource_toolbar = &spec["layout"]["resource_toolbar"];
-    for (name, key) in [
-        ("COLUMN_WIDTH", "column_width"),
-        ("MIN_COLUMN_WIDTH", "min_column_width"),
-    ] {
-        let width = resource_toolbar[key]
-            .as_integer()
-            .ok_or_else(|| format!("invalid resource filter width {key}"))?
-            as f64
-            * workspace_scale;
-        writeln!(
-            generated,
-            "pub(crate) const RESOURCE_FILTER_{name}: Pixels = px({width}f32);"
-        )?;
-    }
+    let width = resource_toolbar["min_column_width"]
+        .as_integer()
+        .ok_or("invalid resource filter minimum column width")? as f64
+        * workspace_scale;
+    writeln!(
+        generated,
+        "pub(crate) const RESOURCE_FILTER_MIN_COLUMN_WIDTH: Pixels = px({width}f32);"
+    )?;
     let elevation = spec["elevation"]["modal"]
         .as_array()
         .ok_or("invalid modal elevation")?;
@@ -282,6 +271,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("FAST", "fast_ms"),
         ("NORMAL", "normal_ms"),
         ("PAGE", "page_ms"),
+        ("PAGE_FADE", "page_fade_ms"),
+        ("PAGE_SLIDE", "page_slide_ms"),
     ] {
         let duration = spec["motion"][key]
             .as_integer()
@@ -362,6 +353,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let compact_header_height = android["compact_header_below_height_dp"]
         .as_integer()
         .ok_or("invalid Android compact header height")?;
+    for (name, key) in [
+        ("NARROW_SIDEBAR_WIDTH", "narrow_sidebar_content_width_dp"),
+        ("OVERVIEW_SPLIT_WIDTH", "overview_split_workspace_dp"),
+        ("ACCOUNT_INLINE_WIDTH", "account_inline_workspace_dp"),
+    ] {
+        let value = android[key]
+            .as_integer()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| format!("invalid Android width {key}"))?;
+        writeln!(
+            generated,
+            "pub(crate) const {name}: Pixels = px({value}f32);"
+        )?;
+    }
     let sidebar_padding = top_padding as f64 * sidebar_scale;
     let compact_height = android["compact_resources_height_dp"]
         .as_integer()

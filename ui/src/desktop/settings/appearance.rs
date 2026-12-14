@@ -377,6 +377,15 @@ impl AppearanceSettings {
         self.backdrop_image().is_some()
     }
 
+    // Keep the divider's space so loading a wallpaper never shifts the layout.
+    pub(crate) fn workspace_divider(&self, cx: &App) -> Hsla {
+        if self.has_backdrop() {
+            gpui_kit::transparent_black()
+        } else {
+            crate::design_system::palette(cx).border
+        }
+    }
+
     pub(crate) fn workspace_surface_opacity(&self) -> f32 {
         if self.has_backdrop() {
             crate::design_system::tokens::WALLPAPER_CONTROL_OPACITY
@@ -451,6 +460,17 @@ impl AppShell {
         self.appearance.saved.mode = mode;
         self.apply_theme(window, cx);
         self.save_appearance(cx);
+    }
+
+    pub(crate) fn set_instance_grid(&mut self, grid: bool, cx: &mut Context<Self>) {
+        if self.appearance.instance_grid() != grid {
+            self.appearance.saved.instance_view = if grid {
+                InstanceView::Grid
+            } else {
+                InstanceView::List
+            };
+            self.save_appearance(cx);
+        }
     }
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {

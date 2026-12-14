@@ -247,7 +247,7 @@ impl Roots {
                 plan.copies = copies;
             }
         }
-        lines.push(("可清理缓存", plan.bytes()));
+        // Reclaimable files are already included in the categories above.
         Ok(Report {
             roots: self,
             lines,
@@ -273,6 +273,12 @@ impl Roots {
 }
 
 impl AppShell {
+    pub(super) fn load_tool_storage(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        if self.detail.storage.is_none() {
+            self.inspect_storage(id, None, cx);
+        }
+    }
+
     fn inspect_storage(
         &mut self,
         id: ItemId,
@@ -338,31 +344,21 @@ impl AppShell {
         .detach();
     }
 
+    pub(super) fn storage_refresh(&self, id: ItemId, cx: &Context<Self>) -> Button {
+        Button::icon_only("analyze-storage", tr!("重新扫描"), IconName::RefreshCw)
+            .variant(ButtonVariant::Ghost)
+            .state(ButtonState::disabled_if(
+                self.instance_busy(id) || matches!(self.detail.storage, Some(Page::Working)),
+            ))
+            .on_click(cx.listener(move |view, _, _, cx| view.inspect_storage(id, None, cx)))
+    }
+
     pub(super) fn storage_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
         let busy = self.instance_busy(id);
-        let mut panel = self.workspace_panel(cx).gap(SPACE_S2).child(
-            row()
-                .justify_between()
-                .child(TEXT_H3.apply(div().child(tr!("存储管理"))))
-                .child(
-                    Button::new(
-                        "analyze-storage",
-                        if self.detail.storage.is_some() {
-                            tr!("重新扫描")
-                        } else {
-                            tr!("查看占用")
-                        },
-                    )
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(busy))
-                    .on_click(
-                        cx.listener(move |view, _, _, cx| view.inspect_storage(id, None, cx)),
-                    ),
-                ),
-        );
+        let colors = palette(cx);
+        let mut panel = column().gap(SPACE_S2);
         match &self.detail.storage {
-            None => panel,
+            None => panel.child(muted(tr!("此实例正在安装或运行。"), cx)),
             Some(Page::Working) => panel.child(loading_indicator(
                 "measure-instance",
                 tr!("正在检查存储空间"),
@@ -372,9 +368,51 @@ impl AppShell {
                 panel.child(TEXT_CAPTION.apply(muted(message.clone(), cx)))
             }
             Some(Page::Ready(report)) => {
-                for &(label, bytes) in &report.lines {
-                    panel = panel.child(field_row(tr!(label), size(bytes), cx));
+                let total = report
+                    .lines
+                    .iter()
+                    .fold(0u64, |sum, (_, bytes)| sum.saturating_add(*bytes));
+                panel = panel
+                    .child(TEXT_LABEL.apply(div().child(tr_format!("文件合计 {}", size(total)))));
+                let tones = [
+                    colors.accent,
+                    colors.memory_used,
+                    colors.memory_allocated,
+                    colors.warning,
+                    colors.info,
+                    colors.text_muted,
+                    colors.success,
+                ];
+                if total > 0 {
+                    panel = panel.child(
+                        row()
+                            .gap_0()
+                            .h(LINEAR_TRACK_HEIGHT)
+                            .overflow_hidden()
+                            .children(
+                                report
+                                    .lines
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, (_, bytes))| *bytes > 0)
+                                    .map(|(index, (_, bytes))| {
+                                        div()
+                                            .h_full()
+                                            .w(relative(*bytes as f32 / total as f32))
+                                            .bg(tones[index % tones.len()])
+                                    }),
+                            ),
+                    );
                 }
+                for (index, &(label, bytes)) in report.lines.iter().enumerate() {
+                    panel = panel.child(
+                        row()
+                            .gap(SPACE_S2)
+                            .child(div().size(SPACE_S2).bg(tones[index % tones.len()]))
+                            .child(div().flex_1().child(field_row(tr!(label), size(bytes), cx))),
+                    );
+                }
+                panel = panel.child(field_row(tr!("可清理缓存"), size(report.plan.bytes()), cx));
                 panel=panel.child(TEXT_CAPTION.apply(muted(tr!("按文件大小统计，共享内容无需重复计算。清理仅移除无引用备份对象和可重新下载的缓存副本。"),cx)));
                 if report.cache_busy {
                     panel = panel.child(

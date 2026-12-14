@@ -55,3 +55,15 @@ fn filtering_resets_position_even_when_the_result_count_is_unchanged() {
     assert!(rows.sync(&result, &focus, px(49.)));
     assert_eq!(rows.scroll.logical_scroll_top(), ListOffset::default());
 }
+
+#[test]
+fn narrow_instance_table_returns_space_to_the_name_column() {
+    let metadata = |width| {
+        let columns = Columns::for_width(px(width));
+        columns.version + columns.loader + columns.status
+    };
+    assert_eq!(metadata(480.), px(240.));
+    assert!(metadata(628.) < px(264.));
+    assert_eq!(metadata(1048.), px(368.));
+    assert_eq!(metadata(1440.), px(368.));
+}

@@ -10,12 +10,17 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Appearance, Button, ButtonVariant, IconName, StatusTone, loading_spinner, menu_open_up,
-    motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
+    Button, ButtonVariant, IconName, StatusTone, loading_spinner, menu_open_up, motion_progress,
+    palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
 };
 
+#[cfg(target_os = "android")]
+use super::settings::ThemePreference;
+#[cfg(target_os = "android")]
+use crate::design_system::Appearance;
+
 use super::{
-    accounts::AccountPage,
+    accounts::{AccountPage, account_head},
     create::{VersionCatalog, Wizard},
     downloads::Download,
     home::News,
@@ -25,17 +30,17 @@ use super::{
     multiplayer::Multiplayer,
     overlay::Overlay,
     pack_update::PackUpdatePage,
-    page_scaffold::PageMotion,
+    page_scaffold::{PageMotion, WorkspaceLayout},
     resources::ResourceBrowser,
     settings::{
-        SettingsTab, ThemePreference, appearance::AppearanceSettings, controls::ControlSettings,
-        game::GameSettings,
+        SettingsTab, appearance::AppearanceSettings, controls::ControlSettings, game::GameSettings,
     },
     store,
     widgets::{column, muted, row},
 };
 
-pub(super) const SIDEBAR_CARD_HEIGHT: Pixels = px(64.);
+pub(super) const SIDEBAR_CARD_HEIGHT: Pixels = px(52.);
+const SIDEBAR_LAUNCH_HEIGHT: Pixels = px(64.);
 pub(super) const SIDEBAR_SWITCH_WIDTH: Pixels = CONTROL_ANDROID_MIN_TARGET_DP;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -124,6 +129,7 @@ pub(crate) struct AppShell {
     pub(super) game_launch: super::launch::GameLaunch,
     pub(super) home_create_focus: FocusHandle,
     pub(super) home_details_focus: FocusHandle,
+    pub(super) home_tile_pressed: Option<(ItemId, Instant)>,
     pub(super) home_selection_changed: Option<Instant>,
     pub(super) appearance: AppearanceSettings,
     notice: Option<Notice>,
@@ -241,6 +247,7 @@ impl AppShell {
             multiplayer: Multiplayer::new(window, cx),
             updates: Default::default(),
             home_create_focus: cx.focus_handle(),
+            home_tile_pressed: None,
             home_selection_changed: None,
             notice: None,
             page_motion: None,
@@ -294,9 +301,18 @@ impl AppShell {
     pub(super) fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         let motion = match (self.route, route) {
             (Route::Download(_), Route::Download(_)) | (Route::Launch(_), Route::Launch(_)) => None,
-            (_, Route::Detail(_) | Route::Download(_) | Route::Launch(_)) => {
-                Some(PageMotion::slide_from(SPACE_S3))
+            (Route::Detail(_), Route::Resources) if self.resources.has_detail_origin() => {
+                Some(PageMotion::Forward)
             }
+            (
+                _,
+                Route::Create
+                | Route::ExportInstances
+                | Route::PackUpdate(_)
+                | Route::Detail(_)
+                | Route::Download(_)
+                | Route::Launch(_),
+            ) => Some(PageMotion::Forward),
             (from, to) if from.is_main_page() && to.is_main_page() => Some(PageMotion::MainPage),
             _ => None,
         };
@@ -309,7 +325,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.change_route(route, Some(PageMotion::slide_from(-SPACE_S3)), window, cx);
+        self.change_route(route, Some(PageMotion::Back), window, cx);
     }
 
     fn change_route(
@@ -332,6 +348,7 @@ impl AppShell {
             {
                 self.instance_export = None;
             }
+            self.dismiss_tool();
             self.cancel_mod_source_lookup();
             self.icon_picker = None;
             self.page_motion = motion;
@@ -387,46 +404,56 @@ impl AppShell {
     fn sidebar(
         &mut self,
         safe: Edges<Pixels>,
-        compact: bool,
-        window: &Window,
-        cx: &Context<Self>,
+        layout: WorkspaceLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = palette(cx);
+        let compact = layout.compact;
+        let inset = if compact { SPACE_S2 } else { SPACE_S4 } * SIDEBAR_SCALE;
+        let padding = if compact {
+            DESKTOP_MAIN_PADDING
+        } else {
+            SHELL_SIDEBAR_PADDING
+        };
         let sidebar = div()
             .id("app-navigation")
             .role(Role::Navigation)
             .aria_label(tr!("主导航"))
-            .w(SHELL_SIDEBAR_WIDTH)
+            .w(layout.sidebar)
             .h_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(SPACE_S2 * SIDEBAR_SCALE)
-            .px(SPACE_S4 * SIDEBAR_SCALE)
-            .pl(SPACE_S4 * SIDEBAR_SCALE + safe.left)
-            .pt(SHELL_SIDEBAR_PADDING)
-            .pb(SHELL_SIDEBAR_PADDING + safe.bottom)
+            .px(inset)
+            .pl(inset + safe.left)
+            .pt(padding)
+            .pb(padding + safe.bottom)
             .when(!self.appearance.has_backdrop(), |sidebar| {
                 sidebar.bg(colors.surface)
             })
             .border_r(STROKE_DIVIDER)
-            .border_color(colors.border)
+            .border_color(self.appearance.workspace_divider(cx))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .flex_shrink_0()
-                    .gap(if cfg!(target_os = "android") {
+                    .id("navigation-routes")
+                    .when(compact, |routes| {
+                        routes.flex_1().min_h_0().overflow_y_scroll()
+                    })
+                    .when(!compact, |routes| routes.flex_shrink_0())
+                    .gap(if cfg!(target_os = "android") && !compact {
                         SPACE_S2 * SIDEBAR_SCALE
                     } else {
                         SPACE_S1 * SIDEBAR_SCALE
                     })
-                    .children(self.navigation_buttons(cx)),
+                    .children(self.navigation_buttons(compact, cx)),
             )
-            .child(div().flex_1());
+            .when(!compact, |sidebar| sidebar.child(div().flex_1()));
         if compact {
-            let width =
-                SHELL_SIDEBAR_WIDTH - SPACE_S4 * SIDEBAR_SCALE * 2. - safe.left - STROKE_DIVIDER;
+            let width = layout.sidebar - inset * 2. - safe.left - STROKE_DIVIDER;
             sidebar.child(self.sidebar_pager(width, window, cx))
         } else {
             self.sidebar_swipe = None;
@@ -435,7 +462,11 @@ impl AppShell {
             sidebar
                 .children(self.download_tile(SIDEBAR_SCALE, cx))
                 .children(self.launch_tile(SIDEBAR_SCALE, cx))
-                .child(self.sidebar_account(false, cx))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(self.sidebar_account(false, false, window, cx)),
+                )
         }
     }
 
@@ -450,7 +481,7 @@ impl AppShell {
         }
     }
 
-    fn navigation_buttons(&self, cx: &Context<Self>) -> [Button; Route::NAV.len()] {
+    fn navigation_buttons(&self, compact: bool, cx: &Context<Self>) -> [Button; Route::NAV.len()] {
         let current = self.current_navigation();
         let surface_opacity = self.appearance.workspace_surface_opacity();
         Route::NAV.map(|(route, id, label, glyph)| {
@@ -459,7 +490,7 @@ impl AppShell {
                 .full_width()
                 .variant(ButtonVariant::Ghost)
                 .selected_row(current == route)
-                .padding(SPACE_S3, SPACE_S1)
+                .padding(SPACE_S3, if compact { SPACE_S3 } else { SPACE_S1 })
                 .surface_opacity(surface_opacity)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if route == Route::Resources {
@@ -471,43 +502,63 @@ impl AppShell {
         })
     }
 
-    fn sidebar_account(&self, with_switch: bool, cx: &Context<Self>) -> Button {
-        let account = self
-            .library
-            .selected_account()
-            .map(|account| account.name.as_str())
-            .unwrap_or(tr!("未选择账户"));
+    fn sidebar_account(
+        &self,
+        compact: bool,
+        with_switch: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let selected = self.library.selected_account();
+        let (title, subtitle) = selected
+            .map_or((tr!("账户管理"), tr!("未选择账户")), |account| {
+                (account.name.as_str(), account.kind.label())
+            });
+        let portrait = selected.map(|account| {
+            let size = if with_switch {
+                SPACE_S6
+            } else if compact {
+                BUTTON_SMALL
+            } else {
+                SPACE_S6 + SPACE_S4
+            };
+            account_head(account.uuid, size * SIDEBAR_SCALE, window, cx)
+        });
         let content = row()
             .w_full()
-            .py(SPACE_S1 * SIDEBAR_SCALE)
             .gap(SPACE_S2 * SIDEBAR_SCALE)
-            .child(
+            .children(portrait)
+            .children((selected.is_none() && !with_switch).then(|| {
                 div()
                     .flex_shrink_0()
                     .text_color(palette(cx).accent)
-                    .child(scaled_icon(IconName::UserRound, SIDEBAR_SCALE)),
-            )
+                    .child(scaled_icon(IconName::UserRound, SIDEBAR_SCALE))
+            }))
             .child(
                 column()
                     .flex_1()
-                    .gap(SPACE_S1 * SIDEBAR_SCALE)
-                    .child(div().child(tr!("账户管理")))
+                    .gap(SPACE_S1 * SIDEBAR_SCALE / 2.)
+                    .child(div().truncate().child(title.to_owned()))
                     .child(
                         TEXT_CAPTION
-                            .apply_scaled(muted(account.to_owned(), cx), SIDEBAR_SCALE)
+                            .apply_scaled(muted(subtitle, cx), SIDEBAR_SCALE)
                             .text_ellipsis(),
                     )
                     .when(with_switch, |labels| labels.pr(SIDEBAR_SWITCH_WIDTH)),
             )
-            .when(!with_switch, |content| {
+            .when(!compact, |content| {
                 content.child(scaled_icon(IconName::ChevronRight, SIDEBAR_SCALE))
             });
         Button::with_content(
             "manage-accounts",
-            tr_format!("账户管理，{account}", account = account),
+            tr_format!(
+                "账户管理，{account}",
+                account = if selected.is_some() { title } else { subtitle }
+            ),
             content,
         )
         .layout_scale(SIDEBAR_SCALE)
+        .fill_height(SIDEBAR_CARD_HEIGHT / SIDEBAR_SCALE)
         .tile()
         .full_width()
         .variant(ButtonVariant::Outline)
@@ -518,8 +569,8 @@ impl AppShell {
     fn sidebar_pager(
         &mut self,
         width: Pixels,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut launches: Vec<_> = self
             .game_launch
@@ -554,7 +605,7 @@ impl AppShell {
         let next = cards.get(index + 1).copied();
         let card: Option<AnyElement> = match self.sidebar_card {
             SidebarCard::Launch(id) => self.launch_card(id, SIDEBAR_SCALE, true, cx).map(|card| {
-                card.fill_height(SIDEBAR_CARD_HEIGHT / SIDEBAR_SCALE)
+                card.fill_height(SIDEBAR_LAUNCH_HEIGHT / SIDEBAR_SCALE)
                     .into_any_element()
             }),
             SidebarCard::Download(id) => downloads.iter().find(|job| job.id == id).map(|job| {
@@ -562,8 +613,7 @@ impl AppShell {
                     .into_any_element()
             }),
             SidebarCard::Account => Some(
-                self.sidebar_account(with_switch, cx)
-                    .fill_height(SIDEBAR_CARD_HEIGHT / SIDEBAR_SCALE)
+                self.sidebar_account(true, with_switch, window, cx)
                     .into_any_element(),
             ),
         };
@@ -791,19 +841,48 @@ impl AppShell {
         }
     }
 
-    fn topbar(
-        &self,
-        safe: Edges<Pixels>,
-        back: Option<Button>,
-        compact_resources: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let colors = palette(cx);
+    #[cfg(not(target_os = "android"))]
+    fn topbar_controls(&self, window: &Window, _cx: &Context<Self>) -> [Button; 3] {
+        let fullscreen = window.is_fullscreen();
+        let (screen_label, screen_icon) = if fullscreen {
+            (tr!("退出全屏"), IconName::Minimize)
+        } else {
+            (tr!("全屏"), IconName::Maximize)
+        };
+        [
+            Button::topbar_icon("window-minimize", tr!("最小化"), IconName::Minus)
+                .on_click(|_, window, _| window.minimize_window()),
+            Button::topbar_icon("window-fullscreen", screen_label, screen_icon)
+                .on_click(|_, window, _| window.toggle_fullscreen()),
+            Button::topbar_icon("window-close", tr!("关闭"), IconName::Close)
+                .on_click(|_, window, _| window.remove_window()),
+        ]
+    }
+
+    #[cfg(target_os = "android")]
+    fn topbar_controls(&self, _window: &Window, cx: &Context<Self>) -> [Button; 2] {
         let (next_theme, theme_label, glyph) = match Appearance::current(cx) {
             Appearance::Dark => (ThemePreference::Light, tr!("切换至浅色主题"), IconName::Sun),
             Appearance::Light => (ThemePreference::Dark, tr!("切换至深色主题"), IconName::Moon),
         };
 
+        [
+            self.layout_button(cx),
+            Button::topbar_icon("toggle-theme", theme_label, glyph).on_click(
+                cx.listener(move |view, _, window, cx| view.set_theme(next_theme, window, cx)),
+            ),
+        ]
+    }
+
+    fn topbar(
+        &self,
+        window: &Window,
+        safe: Edges<Pixels>,
+        back: Option<Button>,
+        show_filters: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let colors = palette(cx);
         let clear_filters = match self.route {
             Route::Instances => self.instance_list.filters_active(cx),
             Route::Resources => self.resources.filters_active(cx),
@@ -821,7 +900,7 @@ impl AppShell {
                 bar.bg(colors.surface)
             })
             .border_b(STROKE_DIVIDER)
-            .border_color(colors.border)
+            .border_color(self.appearance.workspace_divider(cx))
             .child(
                 row()
                     .gap(SPACE_S3 * SHELL_SCALE)
@@ -833,26 +912,37 @@ impl AppShell {
                 row()
                     .gap(SPACE_S2 * SHELL_SCALE)
                     .when(cfg!(target_os = "android"), |actions| actions.gap_0())
-                    .children(
-                        (compact_resources && self.route == Route::Resources).then(|| {
-                            let expanded = self.resources.filters_expanded;
-                            let label = if expanded {
-                                tr!("收起筛选")
+                    .children(show_filters.then(|| {
+                        let instances = self.route == Route::Instances;
+                        let expanded = if instances {
+                            self.instance_list.filters_expanded
+                        } else {
+                            self.resources.filters_expanded
+                        };
+                        let label = if expanded {
+                            tr!("收起筛选")
+                        } else {
+                            tr!("展开筛选")
+                        };
+                        Button::topbar_icon(
+                            if instances {
+                                "instance-filter-disclosure"
                             } else {
-                                tr!("展开筛选")
-                            };
-                            Button::topbar_icon(
-                                "resource-filter-disclosure",
-                                label,
-                                IconName::Funnel,
-                            )
-                            .selected(expanded)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.resources.filters_expanded = !view.resources.filters_expanded;
-                                cx.notify();
-                            }))
-                        }),
-                    )
+                                "resource-filter-disclosure"
+                            },
+                            label,
+                            IconName::Funnel,
+                        )
+                        .selected(expanded)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if instances {
+                                view.instance_list.filters_expanded = !expanded;
+                            } else {
+                                view.resources.filters_expanded = !expanded;
+                            }
+                            cx.notify();
+                        }))
+                    }))
                     .children(clear_filters.then(|| {
                         Button::topbar_icon(
                             "clear-page-filters",
@@ -869,14 +959,7 @@ impl AppShell {
                             }
                         }))
                     }))
-                    .child(self.layout_button(cx))
-                    .child(
-                        Button::topbar_icon("toggle-theme", theme_label, glyph).on_click(
-                            cx.listener(move |view, _, window, cx| {
-                                view.set_theme(next_theme, window, cx)
-                            }),
-                        ),
-                    ),
+                    .children(self.topbar_controls(window, cx)),
             )
     }
 }
@@ -906,39 +989,52 @@ impl Render for AppShell {
         let (safe, topbar_safe) = (Edges::default(), Edges::default());
         let viewport_size = window.viewport_size();
         let safe_height = viewport_size.height - safe.top - safe.bottom;
-        let compact_header = cfg!(target_os = "android")
-            && (viewport_size.width - safe.left - safe.right < COMPACT_HEADER_WIDTH
-                || safe_height < COMPACT_HEADER_HEIGHT);
-        let workspace_width =
-            (viewport_size.width - SHELL_SIDEBAR_WIDTH - safe.right).max(Pixels::ZERO);
-        let filter_width =
-            RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4. + SPACE_S4 * 3. + DESKTOP_MAIN_PADDING * 2.;
-        let compact_resources = cfg!(target_os = "android")
-            && (safe_height < COMPACT_RESOURCES_HEIGHT || workspace_width < filter_width);
+        let layout = WorkspaceLayout::new(
+            viewport_size.width,
+            safe_height,
+            safe.left,
+            safe.right,
+            cfg!(target_os = "android"),
+        );
+        let compact_header = layout.compact;
+        let workspace_width = layout.width;
+        let show_filters = match self.route {
+            Route::Instances => compact_header,
+            Route::Resources => {
+                cfg!(target_os = "android")
+                    && (safe_height < COMPACT_RESOURCES_HEIGHT
+                        || workspace_width
+                            < RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4.
+                                + SPACE_S4 * 3.
+                                + DESKTOP_MAIN_PADDING * 2.)
+            }
+            _ => false,
+        };
         let mut page = match self.route {
-            Route::Home => self.home_page(cx),
-            Route::Instances => self.instances_page(workspace_width, cx),
+            Route::Home => self.home_page(window, workspace_width, cx),
+            Route::Instances => self.instances_page(workspace_width, compact_header, cx),
             Route::ExportInstances => self.instance_export_page(cx),
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
-            Route::Detail(id) => self.instance_detail(id, compact_header, safe_height, cx),
+            Route::Detail(id) => self.instance_detail(id, layout, safe_height, cx),
             Route::Create => self.create_page(window, compact_header, cx),
             Route::Resources => {
-                self.resources_page(workspace_width, compact_resources, compact_header, cx)
+                self.resources_page(workspace_width, show_filters, compact_header, window, cx)
             }
             Route::Multiplayer => self.multiplayer_page(cx),
             Route::Download(id) => self.download_page(id, compact_header, cx),
             Route::Launch(id) => self.launch_page(id, compact_header, cx),
             Route::Settings => self.settings_page(workspace_width, cx),
-            Route::Accounts => {
-                self.accounts_page(workspace_width < COMPACT_HEADER_WIDTH, window, cx)
-            }
+            Route::Accounts => self.accounts_page(layout, window, cx),
         };
+        if matches!(
+            self.route,
+            Route::Settings | Route::Multiplayer | Route::Resources
+        ) {
+            page = page.large_title(!compact_header && safe_height >= px(720.));
+        }
         let back = page.take_topbar_back();
         let activities = page.take_activities();
-        let page = page.in_workspace(
-            self.page_motion,
-            self.appearance.workspace_surface_opacity(),
-        );
+        let page = page.in_workspace(layout, self.page_motion, self.appearance.has_backdrop());
         let shell = div()
             .id("app-shell")
             .tab_group()
@@ -960,13 +1056,13 @@ impl Render for AppShell {
                         .opacity(opacity),
                 )
             }))
-            .child(self.topbar(topbar_safe, back, compact_resources, cx))
+            .child(self.topbar(window, topbar_safe, back, show_filters, cx))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.sidebar(safe, compact_header, window, cx))
+                    .child(self.sidebar(safe, layout, window, cx))
                     .child(
                         TEXT_BODY.apply(
                             div()
@@ -1082,6 +1178,7 @@ impl Render for AppShell {
         let viewport = div()
             .size_full()
             .child(viewport)
+            .children(self.tool_dialog(window, cx))
             .children(self.overlay_view(window, cx))
             .children(self.loader_dialog(window, cx))
             .children(self.instance_icon_dialog(window, cx))

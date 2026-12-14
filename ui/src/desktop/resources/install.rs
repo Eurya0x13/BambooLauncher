@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, Context, Div, ParentElement as _, Styled as _, Window};
 
 use crate::{
-    design_system::{
-        Button, ButtonState, ButtonVariant, StatusTone, palette, progress, status, tokens::*,
-    },
+    design_system::{Button, ButtonState, ButtonVariant, StatusTone, progress, status, tokens::*},
     minecraft::modrinth::{ContentKind, PackDirectory},
 };
 
@@ -95,7 +93,7 @@ impl AppShell {
             .px(DESKTOP_INSPECTOR_PADDING)
             .py(SPACE_S3)
             .border_t(STROKE_DIVIDER)
-            .border_color(palette(cx).border);
+            .border_color(self.appearance.workspace_divider(cx));
         let job = pack_job.or_else(|| {
             matches!(issue, Some(InstallIssue::Busy))
                 .then(|| self.resources.target_id(cx))

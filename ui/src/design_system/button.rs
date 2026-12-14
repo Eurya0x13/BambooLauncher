@@ -671,8 +671,8 @@ impl RenderOnce for Button {
                     div()
                         .absolute()
                         .left_0()
-                        .top_0()
-                        .bottom_0()
+                        .top(gpui_kit::relative(0.5 * (1. - selection)))
+                        .bottom(gpui_kit::relative(0.5 * (1. - selection)))
                         .w(STROKE_SELECTION)
                         .bg(colors.accent),
                 )

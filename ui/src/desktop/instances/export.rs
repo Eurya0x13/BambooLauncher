@@ -164,7 +164,7 @@ impl AppShell {
     }
 
     fn close_instance_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.navigate(Route::Instances, window, cx);
+        self.navigate_back(Route::Instances, window, cx);
         if self.instance_list.multi_select {
             self.instance_list.export_focus.focus(window, cx);
         }

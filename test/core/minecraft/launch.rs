@@ -317,7 +317,16 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             server,
         };
         if !valid {
-            let result = health::inspect(&req)?;
+            let mut completed = Vec::new();
+            let result = health::inspect_with_progress(&req, |check| {
+                completed.push(match check {
+                    health::Check::Java(_) => "java",
+                    health::Check::Files(_) => "files",
+                    health::Check::Assets(_) => "assets",
+                    health::Check::Graphics(_) => "graphics",
+                });
+            })?;
+            assert_eq!(completed, ["java", "files", "assets", "graphics"]);
             assert!(result.java.is_ok());
             assert!(result.files.is_err() && result.assets.is_err());
             assert_eq!(fs::read(&virtual_asset)?, vec![0; asset.len()]);

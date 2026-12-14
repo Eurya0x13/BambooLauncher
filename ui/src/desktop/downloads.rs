@@ -9,9 +9,8 @@ use std::{
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    ClipboardItem, Context, Div, FontWeight, Image, ImageFormat, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window,
-    div,
+    ClipboardItem, Context, Div, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1813,97 +1812,55 @@ impl AppShell {
         } else {
             feedback
         };
-        let title = TEXT_LABEL
-            .apply_scaled(
-                div()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(job.title.clone()),
-                scale,
-            )
-            .font_weight(FontWeight::SEMIBOLD);
-        let detail = TEXT_CAPTION.apply_scaled(
-            status(subtitle.clone(), job.tone(), cx)
-                .text_ellipsis()
-                .whitespace_nowrap(),
-            scale,
-        );
-        let percent = fraction.map(|_| {
-            TEXT_LABEL.apply_scaled(
+        let title = match &job.kind {
+            DownloadKind::Instance { version, .. } | DownloadKind::LoaderChange { version, .. } => {
+                &version.id
+            }
+            _ => &job.title,
+        };
+        let detail = match (&job.state, fraction) {
+            (
+                DownloadState::Running {
+                    paused: false,
+                    cancelling: false,
+                    ..
+                },
+                Some(_),
+            ) => job.percent(),
+            _ => job.stage().to_owned(),
+        };
+        let content = row()
+            .w_full()
+            .gap(SPACE_S2 * scale)
+            .child(state_feedback(
+                job.pause_changed_at,
                 div()
                     .flex_shrink_0()
-                    .text_color(colors.accent)
-                    .child(job.percent()),
-                scale,
+                    .text_color(accent)
+                    .child(scaled_icon(IconName::Download, scale)),
+            ))
+            .child(
+                column()
+                    .flex_1()
+                    .gap(SPACE_S1 * scale / 2.)
+                    .child(div().truncate().child(title.clone()))
+                    .child(
+                        TEXT_CAPTION
+                            .apply_scaled(div().truncate().text_color(accent).child(detail), scale),
+                    )
+                    .when(compact, |labels| {
+                        labels.pr(SIDEBAR_SWITCH_WIDTH - SPACE_S3 * scale)
+                    }),
             )
-        });
-        let glyph = div()
-            .size(if compact {
-                SPACE_S6 * scale
-            } else {
-                BUTTON_SMALL * scale
-            })
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(colors.surface_selected)
-            .text_color(accent)
-            .child(scaled_icon(IconName::Download, scale));
-        let meter = fraction.map(|fraction| {
-            progress(("tile-progress", id), tr!("活动下载文件进度"), fraction, cx)
-                .h(INSTALL_TILE_METER_HEIGHT * scale)
-                .border(gpui_kit::Pixels::ZERO)
-        });
-        let content = if compact {
-            column()
-                .w_full()
-                .gap(SPACE_S1 * scale)
-                .child(title.pr(SIDEBAR_SWITCH_WIDTH))
-                .child(
-                    row()
-                        .gap(SPACE_S2 * scale)
-                        .child(glyph)
-                        .child(detail.flex_1().min_w_0())
-                        .children(percent),
-                )
-                .children(meter)
-        } else {
-            row()
-                .items_start()
-                .w_full()
-                .py(SPACE_S1 * scale)
-                .gap(SPACE_S2 * scale)
-                .child(glyph)
-                .child(
-                    column()
-                        .flex_1()
-                        .gap(SPACE_S2 * scale)
-                        .child(
-                            row()
-                                .gap(SPACE_S2 * scale)
-                                .child(
-                                    column()
-                                        .flex_1()
-                                        .gap(SPACE_S1 * scale)
-                                        .child(title)
-                                        .child(detail),
-                                )
-                                .children(percent),
-                        )
-                        .children(meter),
-                )
-        };
+            .when(!compact && extra > 0, |content| {
+                content.child(TEXT_CAPTION.apply_scaled(muted(format!("+{extra}"), cx), scale))
+            });
         div()
             .relative()
-            .when(compact, |tile| tile.flex().flex_col())
-            .bg(colors
-                .canvas
-                .opacity(self.appearance.workspace_surface_opacity()))
-            .border(STROKE_DIVIDER)
-            .border_color(colors.border)
-            .child({
-                let button = Button::with_content(
+            .flex()
+            .flex_col()
+            .child(
+                Button::with_content(
                     "active-downloads",
                     tr_format!(
                         "下载任务，{}，{subtitle}{}",
@@ -1914,28 +1871,28 @@ impl AppShell {
                     content,
                 )
                 .layout_scale(scale)
+                .fill_height(SIDEBAR_CARD_HEIGHT / scale)
                 .tile()
                 .full_width()
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Outline)
                 .on_click(
                     cx.listener(move |view, _, window, cx| view.open_download(id, window, cx)),
-                );
-                if compact {
-                    button.fill_height((SIDEBAR_CARD_HEIGHT - STROKE_DIVIDER * 2.) / scale)
-                } else {
-                    button
-                }
+                ),
+            )
+            .when_some(fraction, |tile, fraction| {
+                tile.child(
+                    div()
+                        .absolute()
+                        .bottom(STROKE_DIVIDER)
+                        .left(STROKE_DIVIDER)
+                        .right(STROKE_DIVIDER)
+                        .child(
+                            progress(("tile-progress", id), tr!("活动下载文件进度"), fraction, cx)
+                                .h(INSTALL_TILE_METER_HEIGHT * scale)
+                                .border(gpui_kit::Pixels::ZERO),
+                        ),
+                )
             })
-            .child(state_feedback(
-                job.pause_changed_at,
-                div()
-                    .absolute()
-                    .left(-STROKE_DIVIDER)
-                    .top(-STROKE_DIVIDER)
-                    .bottom(-STROKE_DIVIDER)
-                    .w(INSTALL_TILE_ACCENT_WIDTH * scale)
-                    .bg(accent),
-            ))
     }
 
     pub(super) fn download_page(

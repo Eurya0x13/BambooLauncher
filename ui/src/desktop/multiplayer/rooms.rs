@@ -236,14 +236,15 @@ impl AppShell {
         }
         if room.stop.is_none() {
             let tile = || {
-                self.workspace_panel(cx)
+                self.detail_tile(cfg!(target_os = "android"), cx)
+                    .gap(SPACE_S3)
                     .flex_grow(1.)
                     .flex_basis(ui_length(DESKTOP_INSPECTOR_WIDTH))
                     .justify_between()
             };
             let selected = self.multiplayer_instance(cx);
             let host = tile()
-                .child(TEXT_H3.apply(div().child(tr!("邀请朋友"))))
+                .child(self.detail_section("01", tr!("邀请朋友"), cx))
                 .child(muted(
                     match selected {
                         Some(id) if self.game_launch.uses(id, None) => {
@@ -267,7 +268,7 @@ impl AppShell {
                     ),
                 );
             let join = tile()
-                .child(TEXT_H3.apply(div().child(tr!("加入朋友的房间"))))
+                .child(self.detail_section("02", tr!("加入朋友的房间"), cx))
                 .child(text_field_on(
                     "terracotta-code",
                     tr!("房间邀请或房间码"),
@@ -297,14 +298,21 @@ impl AppShell {
                     ),
                 );
             return content
-                .child(row().items_stretch().flex_wrap().child(host).child(join))
+                .child(
+                    row()
+                        .gap(SPACE_S4)
+                        .items_stretch()
+                        .flex_wrap()
+                        .child(host)
+                        .child(join),
+                )
                 .child(row().child(credit));
         }
 
-        let mut card = self
-            .workspace_panel(cx)
-            .w_full()
-            .child(TEXT_H3.apply(div().child(tr!("当前房间"))));
+        let mut card =
+            self.workspace_panel(cx)
+                .w_full()
+                .child(self.detail_section("01", tr!("当前房间"), cx));
         let status = if room.leaving {
             tr!("正在关闭房间")
         } else {

@@ -11,8 +11,8 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonState, ButtonVariant, Choice, ControlSize, SelectFieldState, StatusTone,
-        loading_indicator, new_select, scrollable, select_field_on, status, tokens::*,
+        Button, ButtonVariant, Choice, SelectFieldState, StatusTone, loading_indicator, new_select,
+        scrollable, select_field_on, status, tokens::*,
     },
     minecraft::{
         curseforge::{
@@ -25,7 +25,7 @@ use crate::{
 };
 
 use super::{
-    super::widgets::{column, empty, field_row, labels, muted, reset_scroll, row},
+    super::widgets::{column, empty, field_row, labels, muted, reset_scroll},
     AppShell, Instance, Loader, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE,
     SearchAction, Sort, WorldSave,
     install::{InstallIssue, cached_data_pack},
@@ -490,7 +490,7 @@ impl AppShell {
         &self,
         compact: bool,
         cx: &Context<Self>,
-    ) -> (Option<Div>, Div) {
+    ) -> (Option<super::ResourcePager>, Div) {
         let state = &self.resources.curseforge;
         let label = self.resources.kind.label();
         let list = column().gap(SPACE_S2);
@@ -530,51 +530,18 @@ impl AppShell {
             Remote::Ready(page) => page,
         };
         let total = page.total();
-        let offset = state.offset;
-        let page_number = offset / PAGE_SIZE + 1;
-        let pages = total.div_ceil(PAGE_SIZE).max(1);
-        let controls = row()
-            .gap(SPACE_S2)
-            .child(
-                Button::new("curseforge-previous-page", tr!("上一页"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(offset == 0))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.resources.curseforge.offset = offset.saturating_sub(PAGE_SIZE);
-                        view.refresh_curseforge_search(SearchAction::Browse, window, cx);
-                    })),
-            )
-            .child(TEXT_CAPTION.apply(muted(format!("{page_number}/{pages}"), cx)))
-            .child(
-                Button::new("curseforge-next-page", tr!("下一页"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(offset + PAGE_SIZE >= total))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.resources.curseforge.offset = offset + PAGE_SIZE;
-                        view.refresh_curseforge_search(SearchAction::Browse, window, cx);
-                    })),
-            );
         let needs_game = state
             .key
             .as_ref()
             .is_some_and(|search| search.loader.is_some() && search.game.is_none());
-        let header = column()
-            .gap(SPACE_S1)
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        TEXT_CAPTION.apply(muted(tr_format!("共 {total} 项", total = total), cx)),
-                    )
-                    .child(controls),
-            )
-            .children(needs_game.then(|| {
+        let header = super::ResourcePager {
+            total,
+            offset: state.offset,
+            page_size: PAGE_SIZE,
+            hint: needs_game.then(|| {
                 TEXT_CAPTION.apply(muted(tr!("选择游戏版本后应用 CurseForge 加载器筛选。"), cx))
-            }));
+            }),
+        };
         if page.data.is_empty() {
             return (
                 Some(header),
@@ -589,6 +556,7 @@ impl AppShell {
         let list = self.resource_results_list(
             "curseforge-results",
             format!("CurseForge {label}"),
+            &header,
             move |index, _, cx| {
                 let row = owner.upgrade().and_then(|view| {
                     let state = &view.read(cx).resources.curseforge;
@@ -643,7 +611,7 @@ impl AppShell {
             return inspector.child(
                 column()
                     .p(DESKTOP_INSPECTOR_PADDING)
-                    .child(TEXT_H2.apply(div().child(tr!("资源详情"))))
+                    .child(self.detail_section("02", tr!("资源详情"), cx))
                     .child(empty(
                         tr_format!("选择{label}查看可用版本。", label = label),
                         cx,
@@ -651,12 +619,14 @@ impl AppShell {
             );
         };
         let mut body = column()
+            .child(self.detail_section("02", tr!("资源详情"), cx))
             .child(TEXT_H2.apply(div().child(project.name.clone())))
             .child(labels(
                 project
                     .categories
                     .iter()
                     .map(|category| category.name.as_str()),
+                false,
                 cx,
             ))
             .child(super::resource_source_details(

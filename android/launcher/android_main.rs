@@ -33,6 +33,9 @@ fn android_main(app: AndroidApp) {
         publish_pack_export,
         room_command,
         open_layout_editor,
+        |json, name| {
+            gpui_mobile::packages::share::share_text(json, Some(name)).map_err(anyhow::Error::msg)
+        },
     );
     if let Some(path) = app.external_data_path().filter(|path| path.is_absolute()) {
         log::info!("Android game files: {}", path.display());

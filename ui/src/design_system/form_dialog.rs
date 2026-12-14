@@ -7,8 +7,8 @@ use gpui_kit::{
 
 use super::palette;
 use super::tokens::{
-    LAYOUT_DIALOG_WIDTH, MOTION_FAST, RADIUS_NONE, SPACE_S3, SPACE_S6, STROKE_DIVIDER, TEXT_BODY,
-    TEXT_H2, modal_shadow,
+    COMPACT_HEADER_HEIGHT, LAYOUT_DIALOG_WIDTH, MOTION_FAST, MOTION_NORMAL, RADIUS_NONE, SPACE_S2,
+    SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_BODY, TEXT_H2, modal_shadow,
 };
 
 pub(crate) fn form_dialog(
@@ -25,7 +25,6 @@ pub(crate) fn form_dialog(
 pub(crate) struct FormDialog<'a> {
     title: &'static str,
     focus: &'a FocusHandle,
-    width: Pixels,
     before: Option<AnyElement>,
     after: Option<AnyElement>,
 }
@@ -35,15 +34,9 @@ impl<'a> FormDialog<'a> {
         Self {
             title,
             focus,
-            width: LAYOUT_DIALOG_WIDTH,
             before: None,
             after: None,
         }
-    }
-
-    pub(crate) fn width(mut self, width: Pixels) -> Self {
-        self.width = width;
-        self
     }
 
     pub(crate) fn leading(mut self, element: Option<impl IntoElement>) -> Self {
@@ -65,6 +58,11 @@ impl<'a> FormDialog<'a> {
     ) -> impl IntoElement {
         let colors = palette(cx);
         let viewport = window.viewport_size();
+        let inset = if cfg!(target_os = "android") && viewport.height < COMPACT_HEADER_HEIGHT {
+            SPACE_S4
+        } else {
+            SPACE_S6
+        };
         Dialog::new(cx)
             .accessibility_label(self.title)
             .focus_handle(self.focus.clone())
@@ -86,14 +84,14 @@ impl<'a> FormDialog<'a> {
                         div()
                             .id("form-dialog-panel")
                             .occlude()
-                            .w(self.width)
-                            .max_w((viewport.width - 2. * SPACE_S6).max(Pixels::ZERO))
-                            .max_h((viewport.height - 2. * SPACE_S6).max(Pixels::ZERO))
+                            .w(LAYOUT_DIALOG_WIDTH)
+                            .max_w((viewport.width - 2. * inset).max(Pixels::ZERO))
+                            .max_h((viewport.height - 2. * inset).max(Pixels::ZERO))
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap(SPACE_S6)
-                            .p(SPACE_S6)
+                            .gap(inset)
+                            .p(inset)
                             .border(STROKE_DIVIDER)
                             .border_color(colors.border)
                             .rounded(RADIUS_NONE)
@@ -103,6 +101,7 @@ impl<'a> FormDialog<'a> {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_shrink_0()
                                     .items_center()
                                     .gap(SPACE_S3)
                                     .children(self.before)
@@ -123,8 +122,13 @@ impl<'a> FormDialog<'a> {
                     )
                     .with_animation(
                         "form-dialog-enter",
-                        Animation::new(MOTION_FAST).with_easing(super::motion::ease_out),
-                        |panel, t| panel.opacity(0.8 + 0.2 * t),
+                        Animation::new(MOTION_NORMAL),
+                        |panel, t| {
+                            panel
+                                .relative()
+                                .top(SPACE_S2 * super::motion::settle_offset(t))
+                                .opacity(0.8 + 0.2 * super::motion::ease_out(t))
+                        },
                     ),
             )
     }

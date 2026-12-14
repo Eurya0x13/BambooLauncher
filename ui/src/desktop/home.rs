@@ -6,7 +6,7 @@ use std::{
 
 use gpui_kit::{
     App, Context, IntoElement, ObjectFit, ParentElement as _, RenderImage, Styled as _,
-    StyledImage as _, Window, div, img,
+    StyledImage as _, Window, div, img, relative,
 };
 use serde::Deserialize;
 use url::Url;
@@ -18,13 +18,25 @@ use crate::design_system::{
 use super::{
     app_shell::{AppShell, Route},
     assets::decode_render_thumbnail,
+    catalog::loader_icon,
     model::{Instance, ItemId},
     page_scaffold::PageScaffold,
-    widgets::{column, empty, instance_mark, instance_meta, loader_tag, muted, row},
+    widgets::{column, empty, instance_mark, loader_tag, muted, picture, row},
 };
 
 const NEWS_FEED: &str = "https://launchercontent.mojang.com/v2/news.json";
 const MINECRAFT_SITE: &str = "https://www.minecraft.net";
+
+fn active_tile_press(
+    press: Option<(ItemId, Instant)>,
+    id: ItemId,
+    now: Instant,
+) -> Option<Duration> {
+    press
+        .filter(|(pressed, _)| *pressed == id)
+        .map(|(_, started)| now.saturating_duration_since(started))
+        .filter(|elapsed| *elapsed < MOTION_PAGE)
+}
 
 #[derive(Default)]
 pub(super) enum News {
@@ -176,7 +188,7 @@ impl AppShell {
                 .limit(3 * 1024 * 1024)
                 .read_to_vec()
                 .ok()?;
-            decode_render_thumbnail(&bytes, 160, 90)
+            decode_render_thumbnail(&bytes, 480, 270)
         });
         cx.spawn(async move |view, cx| {
             let Some(thumbnail) = task.await else { return };
@@ -195,8 +207,15 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn home_page(&self, cx: &Context<Self>) -> PageScaffold {
+    pub(super) fn home_page(
+        &self,
+        window: &Window,
+        width: gpui_kit::Pixels,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
+        let width = width - DESKTOP_MAIN_PADDING * 2.;
         let mut page = PageScaffold::new("home-page", tr!("继续游玩"), DESKTOP_MAIN_PADDING)
+            .section_number("01")
             .actions(
                 row()
                     .child(
@@ -216,81 +235,124 @@ impl AppShell {
             instance.directory.is_some()
                 && self.library.local_game_versions.contains(&instance.version)
         });
-        let surface_opacity = self.appearance.workspace_surface_opacity();
+
         let mut recent: Vec<_> = installed.clone().take(3).collect();
         let current = installed
             .find(|instance| Some(instance.id) == self.library.home)
             .or_else(|| recent.first().copied());
         if let Some(instance) = current {
             let instance_id = instance.id;
+            let press = active_tile_press(self.home_tile_pressed, instance_id, Instant::now())
+                .filter(|_| !cx.reduce_motion())
+                .map(|elapsed| {
+                    window.request_animation_frame();
+                    elapsed.as_secs_f32() / MOTION_PAGE.as_secs_f32()
+                })
+                .unwrap_or(1.);
             if !recent.iter().any(|row| row.id == instance.id) {
                 recent.pop();
                 recent.push(instance);
             }
-            page = page
-                .body(
+            let stacked = width < gpui_kit::px(640.);
+            let summary = column()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .child(state_feedback(
+                    self.home_selection_changed,
                     column()
-                        .gap(SPACE_S8)
+                        .w_full()
+                        .items_start()
                         .child(
-                            row()
-                                .flex_shrink_0()
-                                .items_stretch()
-                                .gap(SPACE_S4)
-                                .children(recent.into_iter().map(|item| {
-                                    Self::recent_instance_tile(
-                                        item,
-                                        instance_id == item.id,
-                                        surface_opacity,
-                                        cx,
-                                    )
+                            TEXT_H1
+                                .apply(div().w_full().truncate().child(instance.name.clone()))
+                                .text_size(ui_length(if stacked {
+                                    SPACE_S8
+                                } else {
+                                    SPACE_S8 + SPACE_S4
+                                }))
+                                .line_height(ui_length(if stacked {
+                                    SPACE_S8 + SPACE_S2
+                                } else {
+                                    SPACE_S8 + SPACE_S6
                                 })),
                         )
-                        .child(self.news_panel(cx)),
-                )
-                .instance_footer(
-                    row()
-                        .justify_between()
-                        .gap(SPACE_S6)
-                        .child(state_feedback(
-                            self.home_selection_changed,
-                            column()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(SPACE_S1)
-                                .child(TEXT_H1.apply(div().truncate().child(instance.name.clone())))
-                                .child(
-                                    row()
-                                        .gap(SPACE_S2)
-                                        .child(instance_meta(instance, cx))
-                                        .child(
-                                            TEXT_CAPTION.apply(
-                                                self.instance_status(instance, cx).truncate(),
-                                            ),
-                                        ),
-                                ),
-                        ))
                         .child(
                             row()
-                                .flex_shrink_0()
+                                .flex_wrap()
                                 .gap(SPACE_S2)
+                                .child(muted(format!("Minecraft {}", instance.version), cx))
                                 .child(
-                                    Button::new("home-instance-detail", tr!("查看详情"))
-                                        .footer_action()
-                                        .track_focus(&self.home_details_focus)
-                                        .variant(ButtonVariant::Outline)
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.open_detail(instance_id, window, cx)
-                                        })),
+                                    row()
+                                        .flex_shrink_0()
+                                        .gap(SPACE_S1)
+                                        .child(muted("-", cx))
+                                        .children(
+                                            loader_icon(instance.loader)
+                                                .map(|path| picture(path, SPACE_S3)),
+                                        )
+                                        .child(muted(instance.loader.label(), cx)),
                                 )
-                                .child(self.launch_button("home-launch", instance_id, cx)),
+                                .child(self.instance_status(instance, cx)),
+                        ),
+                ))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .child(
+                            self.launch_button("home-launch", instance_id, cx)
+                                .min_width(gpui_kit::px(134.))
+                                .padding(SPACE_S4, SPACE_S3),
+                        )
+                        .child(
+                            Button::new("home-instance-detail", tr!("查看详情"))
+                                .footer_action()
+                                .min_width(gpui_kit::px(110.))
+                                .padding(SPACE_S4, SPACE_S3)
+                                .track_focus(&self.home_details_focus)
+                                .variant(ButtonVariant::Outline)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.open_detail(instance_id, window, cx)
+                                })),
                         ),
                 );
+            let divider = self.appearance.workspace_divider(cx);
+            let list = column()
+                .w(if stacked {
+                    relative(1.)
+                } else {
+                    relative(0.52)
+                })
+                .gap_0()
+                .border_t(STROKE_DIVIDER)
+                .border_color(divider)
+                .children(recent.into_iter().map(|item| {
+                    div().border_b(STROKE_DIVIDER).border_color(divider).child(
+                        Self::recent_instance_tile(
+                            item,
+                            instance_id == item.id,
+                            if item.id == instance_id { press } else { 1. },
+                            cx,
+                        ),
+                    )
+                }));
+            let top = if stacked {
+                column().child(summary.flex_none()).child(list)
+            } else {
+                row().items_start().gap(SPACE_S6).child(summary).child(list)
+            };
+            page = page.body(
+                column()
+                    .gap(SPACE_S6)
+                    .child(top.flex_shrink_0())
+                    .child(self.news_panel(width, cx)),
+            );
         } else {
             page = page.body(
                 column()
                     .gap(SPACE_S8)
                     .child(empty(tr!("还没有可继续游玩的实例。"), cx))
-                    .child(self.news_panel(cx)),
+                    .child(self.news_panel(width, cx)),
             );
         }
         page
@@ -299,83 +361,71 @@ impl AppShell {
     fn recent_instance_tile(
         instance: &Instance,
         selected: bool,
-        surface_opacity: f32,
+        press: f32,
+
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let colors = palette(cx);
         let id = instance.id;
+        // The icon moves inside its slot. Text and the button hit area stay fixed.
+        let lift = 16. * press * press * (1. - press) * (1. - press);
+        let reveal = 1. - (1. - press).powi(3);
         let marker = if selected {
             IconName::Check
         } else {
             IconName::ChevronRight
         };
-        let content = column()
+        let content = row()
             .w_full()
-            .gap(SPACE_S4)
-            .py(SPACE_S2)
+            .gap(SPACE_S2)
             .child(
-                row()
-                    .items_start()
-                    .justify_between()
-                    .child(instance_mark(instance, true, SPACE_S6 + SPACE_S4, cx))
-                    .child(
-                        div()
-                            .text_color(if selected {
-                                colors.on_selected
-                            } else {
-                                colors.text_muted
-                            })
-                            .child(icon(marker)),
-                    ),
-            )
-            .child(
-                column()
-                    .gap(SPACE_S1)
-                    .child(
-                        TEXT_H3.apply(div().text_color(colors.text).child(instance.name.clone())),
-                    )
-                    .child(
-                        row()
-                            .gap(SPACE_S2)
-                            .child(
-                                TEXT_CAPTION.apply(
-                                    div()
-                                        .text_color(if selected {
-                                            colors.on_selected
-                                        } else {
-                                            colors.text_muted
-                                        })
-                                        .child(instance.version.clone()),
-                                ),
-                            )
-                            .child(loader_tag(instance.loader, cx)),
-                    ),
-            );
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .child(
-                Button::with_content(("home-instance", id), instance.name.clone(), content)
-                    .tile()
-                    .full_width()
-                    .fill_height(HOME_RECENT_TILE_MIN_HEIGHT)
-                    .variant(ButtonVariant::Secondary)
-                    .surface_opacity(surface_opacity)
-                    .selected(selected)
-                    .on_click(cx.listener(move |view, _, _, cx| view.select_home_instance(id, cx))),
-            )
-            .children(selected.then(|| {
                 div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(STROKE_SELECTION)
-                    .bg(colors.accent)
-            }))
+                    .flex_shrink_0()
+                    .relative()
+                    .top(-SPACE_S2 * lift)
+                    .child(instance_mark(instance, true, SPACE_S8, cx)),
+            )
+            .child(
+                TEXT_H3.apply(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(instance.name.clone()),
+                ),
+            )
+            .child(TEXT_CAPTION.apply(muted(instance.version.clone(), cx)))
+            .child(loader_tag(instance.loader, false, cx))
+            .child(
+                div()
+                    .text_color(if selected {
+                        colors.accent
+                    } else {
+                        colors.text_muted
+                    })
+                    .opacity(0.4 + 0.6 * reveal)
+                    .child(icon(marker)),
+            );
+        div().flex().flex_col().min_w_0().child(
+            Button::with_content(("home-instance", id), instance.name.clone(), content)
+                .tile()
+                .full_width()
+                .fill_height(HOME_RECENT_TILE_MIN_HEIGHT)
+                .variant(ButtonVariant::Ghost)
+                .selected_in_content(selected)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let now = Instant::now();
+                    if active_tile_press(view.home_tile_pressed, id, now).is_some() {
+                        return;
+                    }
+                    view.home_tile_pressed = Some((id, now));
+                    if selected {
+                        cx.notify();
+                    } else {
+                        view.select_home_instance(id, cx);
+                    }
+                })),
+        )
     }
 
     pub(super) fn select_home_instance(&mut self, id: ItemId, cx: &mut Context<Self>) {
@@ -397,14 +447,20 @@ impl AppShell {
         }
     }
 
-    fn news_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let colors = palette(cx);
+    fn news_panel(&self, width: gpui_kit::Pixels, cx: &Context<Self>) -> impl IntoElement {
+        let divider = self.appearance.workspace_divider(cx);
+        let count = if width < gpui_kit::px(640.) { 2 } else { 4 };
+        let card = (width - SPACE_S4 * ((count - 1) as f32)) / (count as f32);
         let heading = row()
             .justify_between()
-            .border_b(STROKE_DIVIDER)
-            .border_color(colors.border)
-            .pb(SPACE_S1)
-            .child(TEXT_H2.apply(div().child(tr!("Minecraft 新闻"))))
+            .border_t(STROKE_DIVIDER)
+            .border_color(divider)
+            .pt(SPACE_S6)
+            .child(
+                row()
+                    .child(TEXT_H1.apply(div().text_color(palette(cx).accent).child("02")))
+                    .child(TEXT_H1.apply(div().child(tr!("Minecraft 新闻")))),
+            )
             .child(
                 Button::forward_link("more-news", tr!("更多新闻")).on_click(|_, _, cx| {
                     cx.open_url(match crate::i18n::Locale::current() {
@@ -429,32 +485,46 @@ impl AppShell {
             News::Loaded(articles) if articles.is_empty() => {
                 empty(tr!("暂无 Minecraft 新闻。"), cx).into_any_element()
             }
-            News::Loaded(articles) => div()
+            News::Loaded(articles) => row()
+                .items_start()
+                .flex_wrap()
+                .gap(SPACE_S4)
                 .children(articles.iter().map(|article| {
                     let url = article.url.to_string();
-                    let content = row()
+                    let content = column()
                         .w_full()
-                        .py(SPACE_S1)
-                        .children(article.thumbnail.as_ref().map(|image| {
-                            img(image.clone())
-                                .w(SPACE_S8 + SPACE_S8)
-                                .h(BUTTON_MEDIUM)
-                                .flex_shrink_0()
-                                .object_fit(ObjectFit::Cover)
-                        }))
-                        .child(div().flex_1().min_w_0().child(article.title.clone()))
-                        .child(TEXT_CAPTION.apply(muted(article.date.clone(), cx)))
-                        .child(icon(IconName::ChevronRight));
-                    div()
-                        .border_b(STROKE_DIVIDER)
-                        .border_color(colors.border)
                         .child(
-                            Button::with_content(url.clone(), article.title.clone(), content)
-                                .tile()
-                                .full_width()
-                                .variant(ButtonVariant::Ghost)
-                                .on_click(move |_, _, cx: &mut App| cx.open_url(&url)),
+                            div()
+                                .w_full()
+                                .h(card * 0.5625)
+                                .bg(palette(cx).surface_hover)
+                                .children(article.thumbnail.as_ref().map(|image| {
+                                    img(image.clone()).size_full().object_fit(ObjectFit::Cover)
+                                })),
                         )
+                        .child(
+                            TEXT_CAPTION.apply(
+                                div()
+                                    .text_color(palette(cx).accent)
+                                    .child(article.date.clone()),
+                            ),
+                        )
+                        .child(
+                            TEXT_H3.apply(
+                                div()
+                                    .w_full()
+                                    .whitespace_normal()
+                                    .child(article.title.clone()),
+                            ),
+                        );
+                    div().w(card).child(
+                        Button::with_content(url.clone(), article.title.clone(), content)
+                            .tile()
+                            .padding(gpui_kit::px(0.), gpui_kit::px(0.))
+                            .full_width()
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(move |_, _, cx: &mut App| cx.open_url(&url)),
+                    )
                 }))
                 .into_any_element(),
         };
@@ -473,3 +543,7 @@ impl AppShell {
             .on_click(cx.listener(|view, _, window: &mut Window, cx| view.open_create(window, cx)))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../test/ui/desktop/home.rs"]
+mod tests;

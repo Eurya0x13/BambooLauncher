@@ -10,7 +10,7 @@ use crate::design_system::{
 };
 use crate::desktop::widgets::{column, focus_text_on_desktop, mark, muted, row};
 
-use super::super::game::{card, setting_row};
+use super::super::game::setting_row;
 use super::{
     AppShell, Background, ColorDialog, InputState, InstanceView, PALETTES, RangeControl,
     ThemePreference,
@@ -100,13 +100,17 @@ impl AppShell {
         .selected_on_panel(custom.is_some(), surface)
         .track_focus(&state.color_trigger)
         .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
-        let theme = card(surface, cx)
-            .child(setting_row(
-                tr!("显示模式"),
-                tr!("跟随系统时，界面随设备外观自动切换。"),
-                modes,
-                cx,
-            ))
+        let theme = column()
+            .gap_0()
+            .child(
+                setting_row(
+                    tr!("显示模式"),
+                    tr!("跟随系统时，界面随设备外观自动切换。"),
+                    modes,
+                    cx,
+                )
+                .border_t(px(0.)),
+            )
             .child(setting_row(
                 tr!("主题配色"),
                 tr!("8 款预设颜色"),
@@ -125,8 +129,8 @@ impl AppShell {
                 cx,
             ));
 
-        let display = card(surface, cx)
-            .border_t(STROKE_DIVIDER)
+        let display = column()
+            .gap_0()
             .when(!narrow, |card| card.flex_row())
             .child(
                 div()
@@ -195,16 +199,20 @@ impl AppShell {
                     .child(self.instance_view_preview(cx)),
             );
 
-        let font_motion = card(surface, cx)
-            .child(setting_row(
-                tr!("自定义字体"),
-                tr!("Google Sans - TTF 和 OTF 支持待接入。"),
-                Button::new("appearance-font", tr!("选择字体"))
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(true)),
-                cx,
-            ))
+        let font_motion = column()
+            .gap_0()
+            .child(
+                setting_row(
+                    tr!("自定义字体"),
+                    tr!("Google Sans - TTF 和 OTF 支持待接入。"),
+                    Button::new("appearance-font", tr!("选择字体"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::disabled_if(true)),
+                    cx,
+                )
+                .border_t(px(0.)),
+            )
             .child(setting_row(
                 tr!("减弱动画"),
                 tr!("即时切换页面和控件，保留进度提示。首次使用时跟随系统。"),
@@ -223,24 +231,27 @@ impl AppShell {
                 ),
                 cx,
             ));
-        let material = card(surface, cx).child(setting_row(
-            tr!("窗口材质"),
-            tr!("当前使用默认材质。亚克力和云母待接入，需系统支持。"),
-            Button::with_content(
-                "appearance-window-material",
+        let material = column().gap_0().child(
+            setting_row(
                 tr!("窗口材质"),
-                row()
-                    .w_full()
-                    .justify_between()
-                    .child(tr!("默认"))
-                    .child(icon(IconName::ChevronDown)),
+                tr!("当前使用默认材质。亚克力和云母待接入，需系统支持。"),
+                Button::with_content(
+                    "appearance-window-material",
+                    tr!("窗口材质"),
+                    row()
+                        .w_full()
+                        .justify_between()
+                        .child(tr!("默认"))
+                        .child(icon(IconName::ChevronDown)),
+                )
+                .tile()
+                .min_width(px(150.))
+                .variant(ButtonVariant::Outline)
+                .state(ButtonState::disabled_if(true)),
+                cx,
             )
-            .tile()
-            .min_width(px(150.))
-            .variant(ButtonVariant::Outline)
-            .state(ButtonState::disabled_if(true)),
-            cx,
-        ));
+            .border_t(px(0.)),
+        );
         #[cfg(not(target_os = "android"))]
         let material = {
             use super::LaunchAction;
@@ -271,21 +282,28 @@ impl AppShell {
         };
         column()
             .w_full()
-            .gap(SPACE_S6)
-            .child(appearance_section(tr!("界面主题"), theme))
+            .gap(SPACE_S4)
+            .child(self.settings_group("01", tr!("界面主题"), cx).child(theme))
             .child(self.wallpaper_section(cx))
-            .child(appearance_section(tr!("布局与显示"), display))
-            .child(appearance_section(tr!("字体与动效"), font_motion))
-            .child(appearance_section(tr!("窗口"), material))
+            .child(
+                self.settings_group("03", tr!("布局与显示"), cx)
+                    .child(display),
+            )
+            .child(
+                self.settings_group("04", tr!("字体与动效"), cx)
+                    .child(font_motion),
+            )
+            .child(self.settings_group("05", tr!("窗口"), cx).child(material))
     }
 
     fn wallpaper_section(&self, cx: &Context<Self>) -> Div {
         let state = &self.appearance;
         let saved = state.saved;
         let enabled = saved.background != Background::Solid;
-        let content =
-            card(state.workspace_surface(cx), cx)
-                .child(setting_row(
+        let content = column()
+            .gap_0()
+            .child(
+                setting_row(
                     tr!("背景来源"),
                     match saved.background {
                         Background::Solid => tr!("使用当前主题的背景色。"),
@@ -312,30 +330,33 @@ impl AppShell {
                             cx,
                         ))),
                     cx,
-                ))
-                .child(setting_row(
-                    tr!("背景不透明度"),
-                    "",
-                    range_control(
-                        &state.opacity,
-                        "背景不透明度",
-                        format!("{}%", saved.opacity),
-                        enabled,
-                    ),
-                    cx,
-                ))
-                .child(setting_row(
-                    tr!("背景模糊"),
-                    "",
-                    range_control(
-                        &state.blur,
-                        "背景模糊",
-                        format!("{} px", saved.blur),
-                        enabled,
-                    ),
-                    cx,
-                ));
-        appearance_section(tr!("背景与壁纸"), content)
+                )
+                .border_t(px(0.)),
+            )
+            .child(setting_row(
+                tr!("背景不透明度"),
+                "",
+                range_control(
+                    &state.opacity,
+                    "背景不透明度",
+                    format!("{}%", saved.opacity),
+                    enabled,
+                ),
+                cx,
+            ))
+            .child(setting_row(
+                tr!("背景模糊"),
+                "",
+                range_control(
+                    &state.blur,
+                    "背景模糊",
+                    format!("{} px", saved.blur),
+                    enabled,
+                ),
+                cx,
+            ));
+        self.settings_group("02", tr!("背景与壁纸"), cx)
+            .child(content)
     }
 
     fn instance_view_preview(&self, cx: &Context<Self>) -> AnyElement {
@@ -373,6 +394,7 @@ impl AppShell {
             .into_any_element()
     }
 
+    #[cfg(target_os = "android")]
     pub(crate) fn layout_button(&self, cx: &Context<Self>) -> Button {
         Button::topbar_icon(
             "layout-management",
@@ -627,11 +649,4 @@ fn instance_sample(index: usize, compact: bool, grid: bool, cx: &App) -> Div {
                     muted(crate::i18n::translation(info).unwrap_or(info), cx).text_ellipsis(),
                 )),
         )
-}
-
-fn appearance_section(title: &'static str, content: Div) -> Div {
-    column()
-        .gap(SPACE_S3)
-        .child(TEXT_H3.apply(div().child(title)))
-        .child(content)
 }

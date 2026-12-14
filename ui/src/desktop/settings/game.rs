@@ -737,6 +737,28 @@ impl AdvancedForm {
         surface: Hsla,
         cx: &Context<AppShell>,
     ) -> impl IntoElement {
+        column()
+            .gap(SPACE_S1)
+            .child(TEXT_LABEL.apply(div().child(tr!("实例游戏设置"))))
+            .child(self.instance_game_rows(settings, surface, card(surface, cx), cx))
+    }
+
+    pub(in crate::desktop) fn detail_panel(
+        &self,
+        settings: &GameSettings,
+        surface: Hsla,
+        cx: &Context<AppShell>,
+    ) -> impl IntoElement {
+        self.instance_game_rows(settings, surface, column().w_full().gap_0(), cx)
+    }
+
+    fn instance_game_rows(
+        &self,
+        settings: &GameSettings,
+        surface: Hsla,
+        container: Div,
+        cx: &Context<AppShell>,
+    ) -> Div {
         let ui = self.ui.read(cx);
         let customized = self.values(cx) != InstanceOptions::default();
         let restore = customized.then(|| {
@@ -783,22 +805,17 @@ impl AdvancedForm {
             state.update(cx, |state, _| state.expanded = !state.expanded);
             cx.notify();
         }));
-        column()
-            .gap(SPACE_S1)
-            .child(TEXT_LABEL.apply(div().child(tr!("实例游戏设置"))))
-            .child(
-                card(surface, cx)
-                    .child(setting_row(
-                        tr!("高级游戏设置"),
-                        tr!("按项覆盖全局游戏设置。"),
-                        row().gap(SPACE_S1).children(restore).child(collapse),
-                        cx,
-                    ))
-                    .child(disclosure_body(
-                        "instance-game-body",
-                        ui.expanded.then(|| self.rows(settings, surface, cx)),
-                    )),
-            )
+        container
+            .child(setting_row(
+                tr!("高级游戏设置"),
+                tr!("按项覆盖全局游戏设置。"),
+                row().gap(SPACE_S1).children(restore).child(collapse),
+                cx,
+            ))
+            .child(disclosure_body(
+                "instance-game-body",
+                ui.expanded.then(|| self.rows(settings, surface, cx)),
+            ))
     }
 
     fn rows(&self, settings: &GameSettings, surface: Hsla, cx: &Context<AppShell>) -> Div {
@@ -838,7 +855,7 @@ impl AdvancedForm {
                 ui.java_open,
                 |state| &mut state.java_open,
                 cx,
-            ))
+            ).when(!self.local, |row| row.border_t(px(0.))))
             .child(disclosure_body(
                 "game-java-body",
                 ui.java_open.then(|| {
@@ -1379,6 +1396,18 @@ impl AppShell {
         self.notify_success(tr!("已保存全局游戏设置"), cx);
     }
 
+    pub(in crate::desktop) fn settings_group(
+        &self,
+        number: &'static str,
+        title: &'static str,
+        cx: &App,
+    ) -> Div {
+        self.workspace_panel(cx)
+            .gap_0()
+            .py(SPACE_S2)
+            .child(self.detail_section(number, title, cx))
+    }
+
     pub(super) fn game_settings_page(
         &self,
         mut page: PageScaffold,
@@ -1392,7 +1421,9 @@ impl AppShell {
         let surface = self.appearance.workspace_surface(cx);
         let integrity = form.integrity.clone();
         let sync_game_language = form.sync_game_language.clone();
-        let advanced = card(surface, cx).child(form.game.rows(settings, surface, cx));
+        let advanced = self
+            .settings_group("02", tr!("全局游戏设置"), cx)
+            .child(form.game.rows(settings, surface, cx));
         #[cfg(not(target_os = "android"))]
         let advanced = advanced.child(form.commands.render(cx));
         let window: AnyElement = if cfg!(target_os = "android") {
@@ -1407,15 +1438,18 @@ impl AppShell {
         };
         page = page.body(
             column()
-                .child(TEXT_H3.apply(div().child(tr!("基本设置"))))
+                .gap(SPACE_S4)
                 .child(
-                    card(surface, cx)
-                        .child(setting_row(
-                            tr!("语言"),
-                            &tr_format!("当前界面语言 - {}", Locale::current().display_name()),
-                            menu("launcher-language", tr!("语言"), &form.language, cx),
-                            cx,
-                        ))
+                    self.settings_group("01", tr!("基本设置"), cx)
+                        .child(
+                            setting_row(
+                                tr!("语言"),
+                                &tr_format!("当前界面语言 - {}", Locale::current().display_name()),
+                                menu("launcher-language", tr!("语言"), &form.language, cx),
+                                cx,
+                            )
+                            .border_t(px(0.)),
+                        )
                         .child(setting_row(
                             tr!("游戏语言跟随启动器"),
                             tr!("下次启动 Minecraft 时应用同一语言。"),
@@ -1478,7 +1512,6 @@ impl AppShell {
                             cx,
                         )),
                 )
-                .child(TEXT_H3.apply(div().child(tr!("全局游戏设置"))))
                 .child(advanced),
         );
         if value != settings.saved {
@@ -1592,7 +1625,7 @@ fn vulkan_choices(
     }
 }
 
-fn menu<T: Clone + PartialEq + 'static>(
+pub(super) fn menu<T: Clone + PartialEq + 'static>(
     id: &'static str,
     label: &'static str,
     state: &Entity<SelectFieldState<T>>,
@@ -1603,7 +1636,11 @@ fn menu<T: Clone + PartialEq + 'static>(
 
 fn fixed_menu(control: impl IntoElement) -> AnyElement {
     div()
-        .w(SETTINGS_MENU_WIDTH)
+        .w(if cfg!(target_os = "android") {
+            SETTINGS_MENU_WIDTH + SPACE_S12
+        } else {
+            SETTINGS_MENU_WIDTH
+        })
         .max_w_full()
         .flex_shrink_0()
         .child(control)
@@ -1650,6 +1687,35 @@ fn legend(label: &'static str, value: String, fill: Option<gpui_kit::Hsla>, cx: 
     )
 }
 
+fn setting_labels(title: &'static str, description: &str, cx: &App) -> Div {
+    column()
+        .gap_0()
+        .child(
+            TEXT_BODY.apply(
+                div()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(title),
+            ),
+        )
+        .children(
+            (!description.is_empty())
+                .then(|| TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
+        )
+}
+
+// A variable number of buttons needs a bounded row before flex wrapping can work.
+pub(super) fn setting_group(title: &'static str, description: &str, buttons: Div, cx: &App) -> Div {
+    column()
+        .w_full()
+        .px(SPACE_S4)
+        .py(SPACE_S2)
+        .gap(SPACE_S2)
+        .border_t(STROKE_DIVIDER)
+        .border_color(palette(cx).border)
+        .child(setting_labels(title, description, cx))
+        .child(buttons.w_full().min_w_0().flex_wrap().gap(SPACE_S2))
+}
+
 pub(super) fn setting_row(
     title: &'static str,
     description: &str,
@@ -1660,22 +1726,15 @@ pub(super) fn setting_row(
         .justify_between()
         .w_full()
         .px(SPACE_S4)
-        .py(SPACE_S2)
+        .when_else(
+            cfg!(target_os = "android"),
+            |row| row.min_h(CONTROL_ANDROID_MIN_TARGET_DP),
+            |row| row.py(SPACE_S2),
+        )
         .child(
-            column()
+            setting_labels(title, description, cx)
                 .flex_1()
-                .gap_0()
-                .child(
-                    TEXT_BODY.apply(
-                        div()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(title),
-                    ),
-                )
-                .children(
-                    (!description.is_empty())
-                        .then(|| TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
-                ),
+                .when(cfg!(target_os = "android"), |labels| labels.py(SPACE_S2)),
         )
         .child(control);
     content

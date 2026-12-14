@@ -1,10 +1,9 @@
 use super::*;
-use crate::design_system::scrollable;
+use crate::design_system::{FormDialog, scrollable};
 use gpui_kit::StyledImage as _;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tool {
-    #[default]
     Health,
     SafeLaunch,
     Recovery,
@@ -14,22 +13,32 @@ pub(super) enum Tool {
     #[cfg(any(target_os = "linux", windows))]
     Shortcut,
     #[cfg(target_os = "android")]
-    Device,
+    Pin,
+    #[cfg(target_os = "android")]
+    MoveGame,
 }
 
 impl Tool {
-    const ALL: &'static [Self] = &[
+    const MAINTENANCE: &'static [Self] = &[
         Self::Health,
         Self::SafeLaunch,
         Self::Recovery,
         Self::Storage,
+    ];
+    const SHARING: &'static [Self] = &[
         Self::Transfer,
         Self::Organize,
         #[cfg(any(target_os = "linux", windows))]
         Self::Shortcut,
         #[cfg(target_os = "android")]
-        Self::Device,
+        Self::Pin,
+        #[cfg(target_os = "android")]
+        Self::MoveGame,
     ];
+
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        Self::MAINTENANCE.iter().chain(Self::SHARING).copied()
+    }
 
     fn description(self) -> &'static str {
         match self {
@@ -42,7 +51,9 @@ impl Tool {
             #[cfg(any(target_os = "linux", windows))]
             Self::Shortcut => tr!("从桌面直接启动此实例"),
             #[cfg(target_os = "android")]
-            Self::Device => tr!("添加主屏幕入口或移动游戏目录"),
+            Self::Pin => tr!("从桌面直接启动此实例"),
+            #[cfg(target_os = "android")]
+            Self::MoveGame => tr!("迁移此实例的游戏文件和存档"),
         }
     }
 
@@ -57,71 +68,180 @@ impl Tool {
             #[cfg(any(target_os = "linux", windows))]
             Self::Shortcut => (tr!("桌面快捷方式"), IconName::Monitor),
             #[cfg(target_os = "android")]
-            Self::Device => (tr!("快捷方式与迁移"), IconName::Monitor),
+            Self::Pin => (tr!("桌面快捷方式"), IconName::Monitor),
+            #[cfg(target_os = "android")]
+            Self::MoveGame => (tr!("迁移游戏目录"), IconName::HardDrive),
         }
     }
 }
 
 impl AppShell {
-    fn tool_list(&self, selected: Option<Tool>, spacious: bool, cx: &Context<Self>) -> Div {
-        column()
-            .gap(SPACE_S1)
-            .children(Tool::ALL.iter().map(|&tool| {
-                let (label, glyph) = tool.entry();
-                let id = ("instance-tool", tool as usize);
-                let button = if spacious {
-                    let description = tool.description();
-                    Button::with_content(
-                        id,
-                        format!("{label} - {description}"),
-                        row()
-                            .w_full()
-                            .child(div().text_color(palette(cx).accent).child(icon(glyph)))
-                            .child(
-                                column()
-                                    .flex_1()
-                                    .gap(SPACE_S1)
-                                    .child(TEXT_LABEL.apply(div().child(label)))
-                                    .child(TEXT_CAPTION.apply(muted(description, cx))),
-                            ),
-                    )
-                    .padding(SPACE_S3, SPACE_S3)
-                } else {
-                    Button::labeled_icon(id, label, glyph)
-                };
-                button
-                    .tile()
-                    .full_width()
-                    .variant(ButtonVariant::Ghost)
-                    .selected_row(selected == Some(tool))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if view.detail.tool != Some(tool) {
-                            view.detail.tool = Some(tool);
-                            reset_scroll(&view.detail.scroll);
-                            cx.notify();
-                        }
-                    }))
-            }))
-    }
-
     pub(super) fn tools_page(
         &self,
         page: PageScaffold,
-        instance: &Instance,
-        compact: bool,
+        id: ItemId,
+        layout: WorkspaceLayout,
         spacious: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        if compact && self.detail.tool.is_none() {
-            return page
-                .track_scroll(&self.detail.tool_list_scroll)
-                .body(self.tool_list(None, false, cx));
+        let colors = palette(cx);
+        let stacked = layout.width < px(540.) * self.appearance.ui_scale();
+        let height = if layout.compact {
+            CONTROL_ANDROID_MIN_TARGET_DP
+        } else if spacious {
+            px(54.)
+        } else {
+            px(48.)
+        };
+        let sharing = Tool::SHARING;
+        #[cfg(target_os = "android")]
+        let sharing = if self.library.instance(id).is_some_and(|instance| {
+            instance.directory.is_some() && instance.shared_directory.is_none()
+        }) {
+            sharing
+        } else {
+            sharing.strip_suffix(&[Tool::MoveGame]).unwrap_or(sharing)
+        };
+        let group = |title: &'static str, entries: &[Tool], start: usize| {
+            self.detail_tile(!spacious, cx)
+                .flex_shrink_0()
+                .child(self.detail_section(if start == 0 { "01" } else { "02" }, title, cx))
+                .child(column().gap_0().children(entries.iter().enumerate().map(
+                    |(position, &tool)| {
+                        let index = start + position;
+                        let (name, glyph) = tool.entry();
+                        let hint = tool.description();
+                        let labels = if stacked {
+                            column().gap_0()
+                        } else {
+                            row().gap(SPACE_S4)
+                        }
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            TEXT_LABEL.apply(
+                                div()
+                                    .when(!stacked, |name| {
+                                        name.w(ui_length(px(116.))).flex_shrink_0()
+                                    })
+                                    .child(name),
+                            ),
+                        )
+                        .child(TEXT_CAPTION.apply(muted(hint, cx).min_w_0()));
+                        let content = row()
+                            .w_full()
+                            .gap(SPACE_S3)
+                            .child(self.tile_icon(glyph, !spacious, cx))
+                            .child(labels)
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(colors.text_muted)
+                                    .child(icon(IconName::ChevronRight)),
+                            );
+                        column()
+                            .flex_shrink_0()
+                            .when(position > 0, |r| {
+                                r.border_t(STROKE_DIVIDER)
+                                    .border_color(self.appearance.workspace_divider(cx))
+                            })
+                            .child(
+                                Button::with_content(
+                                    ("instance-tool", index),
+                                    format!("{name} - {hint}"),
+                                    content,
+                                )
+                                .tile()
+                                .full_width()
+                                .variant(ButtonVariant::Ghost)
+                                .padding(SPACE_S1, SPACE_S1)
+                                .fill_height(height)
+                                .track_focus(&self.detail.tool_triggers[index])
+                                .map(|button| {
+                                    #[cfg(target_os = "android")]
+                                    let button = button.state(ButtonState::disabled_if(
+                                        tool == Tool::MoveGame && self.instance_busy(id),
+                                    ));
+                                    button
+                                })
+                                .on_click(cx.listener(
+                                    move |view, _, window, cx| {
+                                        #[cfg(target_os = "android")]
+                                        match tool {
+                                            Tool::Pin => return view.confirm_pin(id, window, cx),
+                                            Tool::MoveGame => {
+                                                return view.confirm_move_game(id, window, cx);
+                                            }
+                                            _ => {}
+                                        }
+                                        view.detail.tool = Some(tool);
+                                        reset_scroll(&view.detail.scroll);
+                                        match tool {
+                                            Tool::SafeLaunch => {
+                                                view.detail
+                                                    .safe_launch
+                                                    .get_or_insert_with(Default::default);
+                                            }
+                                            Tool::Health => view.check_health(id, false, cx),
+                                            Tool::Storage => view.load_tool_storage(id, cx),
+                                            #[cfg(any(target_os = "linux", windows))]
+                                            Tool::Shortcut if view.detail.shortcut.is_none() => {
+                                                view.begin_shortcut(window, cx)
+                                            }
+                                            _ => {}
+                                        }
+                                        view.detail.tool_focus.focus(window, cx);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                    },
+                )))
+        };
+        let list = column()
+            .gap(SPACE_S6)
+            .flex_shrink_0()
+            .child(group(tr!("实例维护"), Tool::MAINTENANCE, 0))
+            .child(group(tr!("管理与共享"), sharing, Tool::MAINTENANCE.len()));
+        page.track_scroll(&self.detail.tool_list_scroll).body(list)
+    }
+
+    pub(in crate::desktop) fn dismiss_tool(&mut self) {
+        self.detail.tool = None;
+        // Dropping the transfer panel also stops advertising a LAN share.
+        self.detail.lan = None;
+        reset_scroll(&self.detail.lan_scroll);
+    }
+
+    fn close_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tool) = self.detail.tool {
+            self.dismiss_tool();
+            if let Some(index) = Tool::all().position(|entry| entry == tool) {
+                self.detail.tool_triggers[index].focus(window, cx);
+            }
+            cx.notify();
         }
-        let tool = self.detail.tool.unwrap_or_default();
-        let id = instance.id;
-        // Only the selected tool builds its controls and any result lists.
+    }
+
+    pub(in crate::desktop) fn tool_dialog(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let tool = self.detail.tool?;
+        let Route::Detail(id) = self.route else {
+            return None;
+        };
+        if self.detail.tab != DetailTab::Tools || self.overlay.is_some() {
+            return None;
+        }
+        let instance = self.library.instance(id)?;
+        let viewport = window.viewport_size();
+        let compact =
+            viewport.height < COMPACT_HEADER_HEIGHT || viewport.width < COMPACT_HEADER_WIDTH;
+        let (title, glyph) = tool.entry();
         let panel = match tool {
-            Tool::Health => self.health_panel(id, spacious, cx),
+            Tool::Health => self.health_panel(id, cx),
             Tool::SafeLaunch => self.safe_launch_panel(id, cx),
             Tool::Recovery => self.recovery_panel(id, cx),
             Tool::Storage => self.storage_panel(id, cx),
@@ -130,78 +250,76 @@ impl AppShell {
             #[cfg(any(target_os = "linux", windows))]
             Tool::Shortcut => self.shortcut_panel(id, cx),
             #[cfg(target_os = "android")]
-            Tool::Device => self
-                .workspace_panel(cx)
-                .child(TEXT_H3.apply(div().child(tool.entry().0)))
-                .child(if instance.directory.is_some() {
-                    self.mobile_actions(instance, self.instance_busy(id), cx)
-                } else {
-                    muted(tr!("实例还未安装完成"), cx)
-                }),
+            Tool::Pin | Tool::MoveGame => return None,
         };
         let scroll = if tool == Tool::Transfer {
             &self.detail.lan_scroll
         } else {
             &self.detail.scroll
         };
-        if compact {
-            let page = page.track_scroll(scroll).body_header(Some(
-                Button::back("all-instance-tools", tr!("全部工具"))
-                    .size(ControlSize::Small)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.detail.tool = None;
-                        cx.notify();
-                    })),
-            ));
-            // A landscape phone can have less vertical space than the QR itself.
-            // Fit it to the viewport and scroll only the transfer controls.
-            if tool == Tool::Transfer
-                && let Some(image) = self.detail.lan.as_ref().and_then(lan::Panel::pairing_image)
-            {
-                return page.fixed_body().body(
-                    row()
-                        .h_full()
-                        .min_h_0()
-                        .gap(SPACE_S2)
-                        .child(
-                            gpui_kit::img(image)
-                                .w(relative(0.35))
-                                .max_w(px(168.))
-                                .h_full()
-                                .max_h(px(168.))
-                                .object_fit(gpui_kit::ObjectFit::Contain)
-                                .flex_shrink_0(),
-                        )
-                        .child(
-                            scrollable("lan-share-controls", scroll, panel)
-                                .flex_1()
-                                .h_full(),
-                        ),
-                );
-            }
-            return page.body(panel);
-        }
-        let menu = scrollable(
-            "instance-tool-list",
-            &self.detail.tool_list_scroll,
-            self.tool_list(Some(tool), spacious, cx),
-        )
-        .w(relative(if spacious { 0.32 } else { 0.28 }))
-        .max_w(DESKTOP_INSPECTOR_WIDTH)
-        .h_full()
-        .flex_shrink_0();
-        page.fixed_body().body(
+        let body = if compact
+            && tool == Tool::Transfer
+            && let Some(image) = self.detail.lan.as_ref().and_then(lan::Panel::pairing_image)
+        {
             row()
-                .items_start()
-                .gap(SPACE_S4)
-                .flex_1()
                 .min_h_0()
-                .child(menu)
+                .h((viewport.height - px(124.)).max(px(80.)))
+                .gap(SPACE_S2)
                 .child(
-                    scrollable(("instance-tool-panel", tool as usize), scroll, panel)
+                    gpui_kit::img(image)
+                        .w(relative(0.35))
+                        .max_w(px(168.))
+                        .h_full()
+                        .object_fit(gpui_kit::ObjectFit::Contain)
+                        .flex_shrink_0(),
+                )
+                .child(
+                    scrollable("lan-share-controls", scroll, panel)
                         .flex_1()
                         .h_full(),
-                ),
+                )
+                .into_any_element()
+        } else {
+            // Let the scroll viewport include the focus ring without moving the fields.
+            let ring = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
+            div()
+                .id(("tool-dialog-body", tool as usize))
+                .min_h_0()
+                .m(-ring)
+                .p(ring)
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(panel)
+                .into_any_element()
+        };
+        let owner = cx.weak_entity();
+        Some(
+            FormDialog::new(title, &self.detail.tool_focus)
+                .leading(Some(
+                    div().text_color(palette(cx).accent).child(icon(glyph)),
+                ))
+                .trailing(
+                    row()
+                        .gap(SPACE_S1)
+                        .children((tool == Tool::Health).then(|| self.health_refresh(id, cx)))
+                        .children((tool == Tool::Storage).then(|| self.storage_refresh(id, cx)))
+                        .child(
+                            Button::icon_only("close-instance-tool", tr!("关闭"), IconName::Close)
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.close_tool(window, cx)),
+                                ),
+                        ),
+                )
+                .render(
+                    body,
+                    move |window, cx| {
+                        let _ = owner.update(cx, |view, cx| view.close_tool(window, cx));
+                    },
+                    window,
+                    cx,
+                )
+                .into_any_element(),
         )
     }
 }

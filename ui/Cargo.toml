@@ -8,6 +8,7 @@ name = "bamboo_ui"
 
 [dependencies]
 anyhow = "1"
+async-channel = "2"
 bamboo-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "7"
@@ -22,9 +23,6 @@ tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = "2"
 uuid = { version = "1", features = ["serde"] }
-
-[target.'cfg(any(target_os = "android", target_os = "linux", windows))'.dependencies]
-async-channel = "2"
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 raw-window-handle = "0.6"

@@ -1,4 +1,4 @@
-use super::{AppShell, PageScaffold, game::card};
+use super::{AppShell, PageScaffold};
 use crate::{
     design_system::{
         Button, ButtonState, ButtonVariant, IconName, StatusTone, disclosure_body,
@@ -39,6 +39,23 @@ pub(super) struct State {
 enum Location {
     External,
     Private,
+}
+
+impl Location {
+    fn id(&self) -> &'static str {
+        match self {
+            Self::External => "volume-data",
+            Self::Private => "volume-private",
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn title(&self) -> &'static str {
+        match self {
+            Self::External => tr!("外部存储"),
+            Self::Private => tr!("内部存储"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -139,9 +156,7 @@ impl AppShell {
 
     pub(super) fn directories_page(&self, page: PageScaffold, cx: &Context<Self>) -> PageScaffold {
         let state = &self.game_settings.directories;
-        let mut header = row()
-            .justify_between()
-            .child(TEXT_H3.apply(div().child(tr!("存储概览"))));
+        let header = self.detail_section("01", tr!("存储概览"), cx);
         let mut actions = row().gap(SPACE_S2);
         if state.working {
             actions = actions.child(loading_indicator(
@@ -157,28 +172,21 @@ impl AppShell {
                 .state(ButtonState::disabled_if(state.working))
                 .on_click(cx.listener(|v, _, _, cx| v.scan_directories(None, cx))),
         );
-        header = header.child(actions);
-        let mut body = column().child(header);
+        let mut storage = self.workspace_panel(cx).child(header.child(actions));
+        let mut body = column().gap(SPACE_S4);
         let Some(summary) = &state.result else {
-            return page.body(body);
+            return page.body(storage);
         };
         for error in &summary.errors {
-            body = body.child(status(error.clone(), StatusTone::Danger, cx));
+            storage = storage.child(status(error.clone(), StatusTone::Danger, cx));
         }
         for (location, r) in &summary.reports {
-            let id = match location {
-                Location::External => "volume-data",
-                Location::Private => "volume-private",
-            };
+            let id = location.id();
             #[cfg(target_os = "android")]
             {
-                let title = match location {
-                    Location::External => tr!("外部存储"),
-                    Location::Private => tr!("内部存储"),
-                };
-                body = body.child(TEXT_H3.apply(div().child(title)));
+                storage = storage.child(TEXT_H3.apply(div().child(location.title())));
             }
-            let mut overview = self.workspace_panel(cx).gap(SPACE_S2).child(
+            let mut overview = column().gap(SPACE_S2).child(
                 row()
                     .justify_between()
                     .child(
@@ -222,10 +230,17 @@ impl AppShell {
                     cx,
                 ));
             }
-            body = body
-                .child(overview)
-                .child(TEXT_H3.apply(div().child(tr!("目录明细"))));
-            let mut group = card(self.appearance.workspace_surface(cx), cx);
+            storage = storage.child(overview);
+        }
+        body = body.child(storage);
+        for (index, (location, r)) in summary.reports.iter().enumerate() {
+            let id = location.id();
+            let heading =
+                self.detail_section(if index == 0 { "02" } else { "03" }, tr!("目录明细"), cx);
+            #[cfg(target_os = "android")]
+            let heading = heading.child(muted(location.title(), cx));
+            let mut group = self.workspace_panel(cx).gap_0().py(SPACE_S2).child(heading);
+            let mut has_rows = false;
             for key in storage::CATEGORIES {
                 let path = r.root.join(key);
                 let entry = r.folders.iter().find(|f| f.path == path);
@@ -235,6 +250,10 @@ impl AppShell {
                 {
                     continue;
                 }
+                if has_rows {
+                    group = group.child(div().h(STROKE_DIVIDER).bg(palette(cx).border));
+                }
+                has_rows = true;
                 group = group.child(self.directory_group(
                     format!("{id}-{key}"),
                     label(key),
@@ -246,11 +265,24 @@ impl AppShell {
             if r.other.files > 0 {
                 group = group.child(
                     line(cx)
+                        .border_t(if has_rows {
+                            STROKE_DIVIDER
+                        } else {
+                            gpui_kit::px(0.)
+                        })
+                        .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
+                        // Reserve the same inset and chevron slot as the ghost buttons.
+                        .pl(ui_length(SPACE_S4 + STROKE_CONTROL))
+                        .pr(ui_length(
+                            SPACE_S4 + SPACE_S2 + ICON_INLINE + STROKE_CONTROL,
+                        ))
                         .child(TEXT_BODY.apply(div().child(tr!("其他启动器数据"))))
                         .child(amount(r.other, cx)),
                 );
             }
-            body = body.child(group);
+            if has_rows || r.other.files > 0 {
+                body = body.child(group);
+            }
         }
         body = body.child(TEXT_CAPTION.apply(muted(
             tr!("按文件大小统计。共享目录只计一次，已用空间包含磁盘上的其他文件。"),
@@ -318,7 +350,15 @@ impl AppShell {
             row()
                 .w_full()
                 .justify_between()
-                .child(TEXT_BODY.apply(div().font_weight(FontWeight::SEMIBOLD).child(title)))
+                .child(
+                    TEXT_BODY.apply(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    ),
+                )
                 .child(row().gap(SPACE_S2).child(amount(count, cx)).child(
                     crate::design_system::inline_icon(if page.is_some() {
                         IconName::ChevronDown
@@ -328,6 +368,8 @@ impl AppShell {
                 )),
         )
         .full_width()
+        .fill_height(SETTINGS_RECORD_MIN_HEIGHT)
+        .padding(SPACE_S4, SPACE_S1)
         .tile()
         .variant(ButtonVariant::Ghost)
         .on_click(cx.listener(move |v, _, _, cx| {
@@ -381,8 +423,6 @@ impl AppShell {
         });
         column()
             .gap_0()
-            .border_t(STROKE_DIVIDER)
-            .border_color(palette(cx).border)
             .child(toggle)
             .child(disclosure_body(format!("{id}-detail"), detail))
     }
@@ -472,6 +512,8 @@ fn amount(usage: Usage, cx: &App) -> Div {
             TEXT_DETAIL.apply(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .min_w(ui_length(SETTINGS_DIRECTORY_SIZE_WIDTH))
+                    .text_right()
                     .child(size(usage.bytes)),
             ),
         )
