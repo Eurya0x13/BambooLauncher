@@ -18,11 +18,13 @@ classpath="$assets/asm-9.11.1.jar:$assets/asm-tree-9.11.1.jar:$assets/asm-common
 java="$root/android/java/dev/bamboo"
 javac --release 8 -d "$stage" "$java/startup/StartupSignals.java"
 javac --release 17 -cp "$stage:$classpath" -sourcepath "$root/android/java" -d "$stage" \
+    "$java/terrain/LwjglJniTable.java" "$root/test/android/java/LwjglJniTableTest.java" \
     "$java/terrain/VulkanSurfacePatch.java" "$root/test/android/java/VulkanSurfacePatchTest.java" \
     "$java/terrain/StartupNames.java" "$java/terrain/StartupPatch.java" \
     "$java/legacy/StartupModProgress.java" "$java/terrain/StartupModProgress.java" \
     "$java/input/TextWidgetPatch.java" "$root/test/android/java/TextWidgetPatchTest.java" \
     "$root/test/android/java/StartupPatchTest.java" "$root/test/android/java/StartupModProgressTest.java"
+java -Xverify:all -cp "$stage:$classpath" dev.bamboo.terrain.LwjglJniTableTest "$assets/lwjgl-3.3.3.jar"
 java -Xverify:all -cp "$stage:$classpath" dev.bamboo.terrain.StartupPatchTest "$@"
 if (( $# > 0 )); then
     java -Xverify:all -cp "$stage:$classpath" dev.bamboo.terrain.VulkanSurfacePatchTest "$1"

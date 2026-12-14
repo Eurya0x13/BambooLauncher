@@ -11,6 +11,9 @@ public final class LauncherAgent {
     private LauncherAgent() {}
 
     public static void premain(String clientPath, Instrumentation instrumentation) {
+        // Resolve the host headless option before mods can request a desktop X11 toolkit.
+        java.awt.GraphicsEnvironment.isHeadless();
+        instrumentation.addTransformer(new LwjglJniTable());
         TextWidgetPatch.install(instrumentation, clientPath);
         ClassLoader loader = ClassLoader.getSystemClassLoader();
         String gameLoader = System.getProperty("bamboo.android.gameLoader", "vanilla");
