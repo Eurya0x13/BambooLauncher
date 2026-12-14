@@ -18,3 +18,13 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Local iteration keeps release semantics and symbols without cross-crate LTO.
+[profile.fast]
+inherits = "release"
+opt-level = 1
+lto = "off"
+codegen-units = 16
+incremental = true
+debug = 2
+strip = "none"
