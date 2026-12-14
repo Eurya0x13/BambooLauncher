@@ -2,6 +2,15 @@
 
 **设计系统 1.8 · 2026-12-15**　[组件和页面规范](../DESIGN_SYSTEM.md) · [布局与动效参数](../../assets/design/tokens.toml)
 
+## 默认深色主题
+
+桌面端使用纯色背景和 100% 界面缩放。点击页面名称查看原图。
+
+| 语言 | 首页 | 实例概览 | 资源 | 外观 |
+| --- | --- | --- | --- | --- |
+| 简体中文 | [首页](launcher-home.png) | [实例概览](launcher-overview.png) | [资源](launcher-resources.png) | [外观](launcher-theme.png) |
+| English | [Home](launcher-home-en.png) | [Overview](launcher-overview-en.png) | [Discover](launcher-resources-en.png) | [Appearance](launcher-theme-en.png) |
+
 ## 1.8 · 设置条目
 
 以下对照来自同一个 1280 × 938 的 Linux 桌面窗口，使用隔离的测试目录。扫描结果和磁盘容量取自测试环境。点击图片可查看原图。

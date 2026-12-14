@@ -2,17 +2,18 @@
   <img src="ui/docs/previews/bamboo-launcher.svg" width="100%" alt="BambooLauncher">
 </h1>
 
-<p align="center"><strong>面向桌面与 Android 的 Minecraft Java 版启动器</strong></p>
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+<p align="center">适用于 Windows、Linux 和 Android 的 Minecraft Java 版启动器</p>
 
 <p align="center">
-  <a href="https://github.com/Eurya0x13/BambooLauncher/releases"><strong>下载桌面版</strong></a>　·　
-  <a href="https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain"><strong>获取 Android 验证版</strong></a>　·　
-  <a href="#第一次启动">快速开始</a>　·　
-  <a href="ui/docs/previews/README.md">界面实拍</a>　·　
+  <a href="https://github.com/Eurya0x13/BambooLauncher/releases"><strong>下载桌面版</strong></a> ·
+  <a href="https://github.com/Eurya0x13/BambooLauncher/actions/workflows/build-test.yml?query=branch%3Amain"><strong>获取 Android 验证版</strong></a> ·
+  <a href="#第一次启动">快速开始</a> ·
+  <a href="#语言与主题">语言与主题</a> ·
   <a href="#从源码构建">源码构建</a>
 </p>
 
-朋友的生存服还在用 Fabric 1.21.4，又想试试新整合包？在 BambooLauncher 里，给它们各建一个**实例**，就能分别管理游戏版本、加载器、Java 和模组。下次打开首页，选中想玩的实例就能继续。
+给朋友的生存服保留 Fabric 1.21.4，再建一个**实例**试试新整合包。每个实例都能单独设置游戏版本、加载器、Java 和模组。下次打开首页，选中最近玩过的实例，点击「启动游戏」即可继续。
 
 [![BambooLauncher 首页，左侧显示当前实例和启动按钮，右侧可切换最近游玩的实例](ui/docs/previews/launcher-home.png)](ui/docs/previews/launcher-home.png)
 
@@ -41,9 +42,21 @@
 
 选择 PNG 后可以先查看角色正反面，再决定是否保存或上传。64×32 的旧版皮肤仅支持粗手臂。上面两个 Java 组件均按固定版本下载并校验 SHA-256。
 
-[![切换皮肤时预览正面、背面和手臂类型](ui/docs/previews/skin-pending.png)](ui/docs/previews/skin-pending.png)
+[查看皮肤预览示例](ui/docs/previews/skin-pending.png)
 
 </details>
+
+## 语言与主题
+
+本页展示的是启动器的默认深色主题，使用纯色背景和 100% 界面缩放。
+
+| 偏好 | 设置位置 |
+| --- | --- |
+| 界面语言 | 在「设置 → 游戏管理 → 语言」选择简体中文、English (US) 或自动跟随系统。 |
+| 游戏语言 | 在「设置 → 游戏管理」关闭「游戏语言跟随启动器」，即可单独设置 Minecraft 的语言。 |
+| 外观 | 在「设置 → 外观」切换深色、浅色或跟随系统，也可以更换主题色和壁纸。 |
+
+[查看默认外观设置](ui/docs/previews/launcher-theme.png)
 
 ## 管理实例
 
@@ -129,12 +142,8 @@ Bamboo 的 Microsoft Entra 应用 ID 会随程序分发，定义在 [应用配�
 | Android | [验证 APK](android/docs/README.md) · [游戏宿主](android/docs/game-host.md) · [帧同步](android/docs/frame-pacing.md) |
 | Lua 扩展 | [原生模块](core/docs/lua-modules.md) · [窗口组件](ui/docs/lua-widgets.md) · [主题](ui/docs/lua-themes.md) |
 
-## 许可与致谢
+## 项目与字体许可
 
 BambooLauncher 采用 [GNU GPL v3](LICENSE)。
-
-Bamboo 将图集动画、地形、实体和粒子绘制交给 Minecraft 或玩家安装的渲染模组。需要额外优化时，可按游戏版本选择 [Sodium（钠）](https://github.com/CaffeineMC/sodium)。
-
-感谢 Sodium 作者 JellySquid 和 CaffeineMC 的所有贡献者长期打磨这个优秀的优化模组，并把积累的经验分享给 Minecraft 社区。如果你喜欢 Sodium，或受益于这些优化，欢迎给作者买杯咖啡，支持 Sodium 持续开发。 [赞助 JellySquid](https://caffeinemc.net/donate)
 
 界面使用 [Google Sans](ui/assets/fonts/google-sans/OFL.txt)，JVM 参数使用 [Google Sans Code](ui/assets/fonts/google-sans-code/OFL.txt)。字体随应用分发，链接指向各自的许可文件。
