@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -44,6 +45,14 @@ def stage(sdk, native, resources):
         shutil.copyfile(sdk / image, native / image)
     shutil.copyfile(sdk / "libglibc_bridge.so", native / "libglibc_bridge.so")
     shutil.copyfile(catalog, resources / catalog.name)
+    # The launcher can check version requirements without mapping the SDK libraries.
+    with (resources / "versions.tsv").open("w", encoding="ascii") as table:
+        for name, image in sorted(aliases.items()):
+            output = subprocess.check_output(
+                ["readelf", "--version-info", "--wide", sdk / image],
+                text=True, env={**os.environ, "LC_ALL": "C"})
+            versions = re.findall(r"Rev:.*?Index:.*?Name: (\S+)", output)
+            print(name, *versions, sep="\t", file=table)
 
 
 if __name__ == "__main__":

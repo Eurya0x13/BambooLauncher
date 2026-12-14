@@ -192,7 +192,8 @@ impl Game<'_> {
         let native_tmp = tempfile::Builder::new()
             .prefix("jni-")
             .tempdir_in(&private)?;
-        if !jvm.iter().any(|arg| arg.starts_with("-Djava.io.tmpdir=")) {
+        let managed_tmp = !jvm.iter().any(|arg| arg.starts_with("-Djava.io.tmpdir="));
+        if managed_tmp {
             jvm.push(format!("-Djava.io.tmpdir={}", path_text(native_tmp.path())?).into());
         }
         jvm.push(format!("-Dbamboo.android.privateDir={}", path_text(&private)?).into());
@@ -250,6 +251,24 @@ impl Game<'_> {
         // Bootstrap visibility also works with loaders that rebuild the system class path.
         let glibc = unpack_jar(c"game/glibc-worker-native.jar", &private)?
             .context(tr!("APK 缺少 glibc JNI 运行时。"))?;
+        if managed_tmp
+            && let Err(error) = super::guest::prepare(
+                super::guest::Sources {
+                    game: self.directory,
+                    loader: self.loader,
+                    classpath: &classpath,
+                    libraries: &self.cache.join("libraries"),
+                },
+                glibc.path(),
+                native_tmp.path(),
+                &private,
+                self.log,
+                &mut jvm,
+            )
+            && let Ok(mut log) = OpenOptions::new().append(true).open(self.log)
+        {
+            let _ = writeln!(log, "Bamboo GNU JNI: {error:#}");
+        }
         let boot_path = [Some(&glibc), bootstrap.as_ref(), startup.as_ref()]
             .into_iter()
             .flatten()

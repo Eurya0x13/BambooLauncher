@@ -615,6 +615,7 @@ dependencies = [
  "lua-src",
  "md-5 0.11.0",
  "mlua",
+ "object",
  "qrcodegen",
  "quircs",
  "rcgen",

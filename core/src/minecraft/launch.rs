@@ -4,6 +4,8 @@ mod android;
 pub mod android_advice;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub mod android_vulkan;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod guest;
 #[cfg(target_os = "android")]
 pub(crate) use android::game_result as android_game_result;
 #[cfg(not(target_os = "android"))]
