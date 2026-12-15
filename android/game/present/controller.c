@@ -99,30 +99,44 @@ static bool above_refresh(BambooDisplayTiming timing, int64_t panel_ns) {
 static struct {
     void *library;
     int32_t (*set_rate)(struct ANativeWindow *, float, int8_t);
+    int32_t (*set_rate_strategy)(struct ANativeWindow *, float, int8_t, int8_t);
     unsigned generation, requested, applied;
     int64_t retry_after_ns;
     bool resolved;
 } display_vote;
 static atomic_uint published_display_vote;
 
-static bool send_display_vote(const BambooPacingWindow *window, unsigned rate) {
+static bool send_display_vote(struct ANativeWindow *surface, unsigned generation, unsigned rate) {
+    if (!surface) return false;
     if (!display_vote.resolved) {
-        // The host also runs on API 29, before this seamless frame-rate hint.
+        // Prefer API 31+ change strategy (ALWAYS for non-zero votes), falling back to API 30.
+        display_vote.set_rate_strategy = dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRateWithChangeStrategy");
         display_vote.set_rate = dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
-        if (!display_vote.set_rate) {
+        if (!display_vote.set_rate_strategy && !display_vote.set_rate) {
             display_vote.library = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
             if (display_vote.library) {
+                display_vote.set_rate_strategy =
+                    dlsym(display_vote.library, "ANativeWindow_setFrameRateWithChangeStrategy");
                 display_vote.set_rate = dlsym(display_vote.library, "ANativeWindow_setFrameRate");
             }
         }
         display_vote.resolved = true;
     }
-    if (!display_vote.set_rate) return false;
-    const int32_t result = display_vote.set_rate(window->surface, rate / 1000.0f,
-        ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+    int32_t result;
+    if (display_vote.set_rate_strategy) {
+        const int8_t strategy = rate > 0 ? 1 /* ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS */
+                                         : 0 /* ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS */;
+        result = display_vote.set_rate_strategy(surface, rate / 1000.0f,
+            ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT, strategy);
+    } else if (display_vote.set_rate) {
+        result = display_vote.set_rate(surface, rate / 1000.0f,
+            ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+    } else {
+        return false;
+    }
     __android_log_print(result == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, "BambooGame",
         "BAMBOO_FRAME_RATE_VOTE generation=%u requested_millihz=%u result=%d",
-        window->generation, rate, result);
+        generation, rate, result);
     return result == 0;
 }
 
@@ -137,23 +151,33 @@ static unsigned desired_display_vote(const BambooPacingWindow *window, BambooDis
     return peak > 0 ? (unsigned)peak : 0;
 }
 
-static void update_display_vote(const BambooPacingWindow *window, unsigned rate) {
+static void update_surface_vote(struct ANativeWindow *surface, unsigned generation, unsigned rate) {
+    if (display_vote.generation != generation) {
+        display_vote.generation = generation;
+        display_vote.requested = display_vote.applied = 0;
+        display_vote.retry_after_ns = 0;
+    }
     atomic_store_explicit(&published_display_vote, rate, memory_order_release);
     if (display_vote.requested != rate) {
         display_vote.requested = rate;
         display_vote.retry_after_ns = 0;
     }
-    if (display_vote.applied == rate || (display_vote.resolved && !display_vote.set_rate)) return;
+    if (display_vote.applied == rate ||
+        (display_vote.resolved && !display_vote.set_rate_strategy && !display_vote.set_rate)) return;
     if (display_vote.retry_after_ns && bamboo_monotonic_ns() < display_vote.retry_after_ns) return;
 
-    if (send_display_vote(window, rate)) {
+    if (send_display_vote(surface, generation, rate)) {
         display_vote.applied = rate;
         display_vote.retry_after_ns = 0;
     } else {
         display_vote.retry_after_ns = bamboo_monotonic_ns() + INT64_C(1000000000);
         // Retire the previous preference if Android rejects its replacement.
-        if (rate && display_vote.applied && send_display_vote(window, 0)) display_vote.applied = 0;
+        if (rate && display_vote.applied && send_display_vote(surface, generation, 0)) display_vote.applied = 0;
     }
+}
+
+static void update_display_vote(const BambooPacingWindow *window, unsigned rate) {
+    update_surface_vote(window->surface, window->generation, rate);
 }
 #endif
 
@@ -270,6 +294,38 @@ unsigned bamboo_pacing_display_vote(void) {
     return atomic_load_explicit(&published_display_vote, memory_order_acquire);
 #else
     return 0;
+#endif
+}
+
+void bamboo_pacing_vote_surface(struct ANativeWindow *surface, unsigned generation) {
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    if (!surface || active) return;
+    const BambooDisplayTiming timing = bamboo_pacing_display_timing();
+    const int peak = timing.max_millihz > 0 ? timing.max_millihz : timing.physical_millihz;
+    update_surface_vote(surface, generation, peak > 0 ? (unsigned)peak : 0);
+#else
+    (void)surface;
+    (void)generation;
+#endif
+}
+
+void bamboo_pacing_reapply_surface_vote(void) {
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    if (!active) {
+        display_vote.applied = 0;
+        display_vote.retry_after_ns = 0;
+    }
+#endif
+}
+
+void bamboo_pacing_clear_surface_vote(struct ANativeWindow *surface, unsigned generation) {
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    if (!surface || active || display_vote.generation != generation) return;
+    display_vote.retry_after_ns = 0;
+    update_surface_vote(surface, generation, 0);
+#else
+    (void)surface;
+    (void)generation;
 #endif
 }
 

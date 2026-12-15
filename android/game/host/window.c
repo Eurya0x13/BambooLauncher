@@ -841,6 +841,9 @@ static bool wait_window_locked(void) {
     return !host.stopped && !host.claimed_generation;
 }
 
+static ANativeWindow *external_vote_window;
+static unsigned external_vote_generation;
+
 #if BAMBOO_ANDROID_VULKAN_GAME
 unsigned bamboo_window_size_revision(void) {
     return atomic_load_explicit(&host.size_revision, memory_order_acquire);
@@ -852,6 +855,16 @@ bool bamboo_window_await(void) {
     pthread_mutex_unlock(&host.lock);
     return ready;
 }
+
+void bamboo_window_sync_frame_rate(bool reapply) {
+    if (reapply) {
+        bamboo_pacing_reapply_surface_vote();
+        return;
+    }
+    if (external_vote_window) {
+        bamboo_pacing_vote_surface(external_vote_window, external_vote_generation);
+    }
+}
 #endif
 
 bool bamboo_window_acquire(BambooWindowBinding *binding) {
@@ -859,11 +872,21 @@ bool bamboo_window_acquire(BambooWindowBinding *binding) {
     const bool ready = !binding->handle && wait_window_locked();
     if (ready) claim_window_locked(binding);
     pthread_mutex_unlock(&host.lock);
+    if (ready) {
+        external_vote_window = binding->handle;
+        external_vote_generation = binding->generation;
+        bamboo_pacing_vote_surface(binding->handle, binding->generation);
+    }
     return ready;
 }
 
 void bamboo_window_release(BambooWindowBinding *binding) {
     if (!binding->handle) return;
+    if (binding->handle == external_vote_window && binding->generation == external_vote_generation) {
+        bamboo_pacing_clear_surface_vote(binding->handle, binding->generation);
+        external_vote_window = NULL;
+        external_vote_generation = 0;
+    }
     ANativeWindow_release(binding->handle);
     binding->handle = NULL;
     pthread_mutex_lock(&host.lock);

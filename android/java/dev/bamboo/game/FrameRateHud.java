@@ -16,6 +16,7 @@ import android.system.OsConstants;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
@@ -78,6 +79,7 @@ final class FrameRateHud {
     private static final int ESTIMATED = 0x8000;
     private static final int UNAVAILABLE = 0xffff;
     private final PopupWindow window;
+    private final WindowManager windowManager;
     private final TextView[] values = new TextView[Metric.values().length];
     private final Options options;
     private final int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
@@ -92,6 +94,7 @@ final class FrameRateHud {
 
     FrameRateHud(GameActivity activity, View decor, Options options, ControlProfile.Profile profile) {
         this.options = options;
+        windowManager = activity.getWindowManager();
         strings = StartupPanel.localizedContext(activity, activity.getIntent());
         Locale locale = strings.getResources().getConfiguration().getLocales().get(0);
         numbers = NumberFormat.getIntegerInstance(locale);
@@ -251,6 +254,22 @@ final class FrameRateHud {
                     state.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
         } catch (SecurityException unavailable) {
             return Integer.MIN_VALUE;
+        }
+    }
+
+    void syncDisplayMode(int modeId, float refreshRate) {
+        View content = window.getContentView();
+        View root = content != null ? content.getRootView() : null;
+        if (root == null || !(root.getLayoutParams() instanceof WindowManager.LayoutParams)) return;
+        WindowManager.LayoutParams params = (WindowManager.LayoutParams) root.getLayoutParams();
+        if (params.preferredDisplayModeId == modeId && Math.abs(params.preferredRefreshRate - refreshRate) < 0.01f) {
+            return;
+        }
+        params.preferredDisplayModeId = modeId;
+        params.preferredRefreshRate = refreshRate;
+        try {
+            windowManager.updateViewLayout(root, params);
+        } catch (IllegalArgumentException ignored) {
         }
     }
 

@@ -151,6 +151,8 @@ static jint vulkan_pre_transform(JNIEnv *env, jclass cls, jint current, jint sup
         __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_VK_COMPOSITOR_ROTATION current=0x%x preTransform=0x%x revision=%u",
             (unsigned)current, (unsigned)selected, vulkan_rotation.surface_revision);
     }
+    // Re-assert the surface frame-rate vote once the new swapchain presents.
+    bamboo_window_sync_frame_rate(true);
     return selected;
 }
 
@@ -171,6 +173,7 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     if (current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) &&
         bamboo_sdl_vulkan_revision(&after) && after == revision) {
         bamboo_adpf_presented();
+        bamboo_window_sync_frame_rate(false);
     }
     static atomic_bool presented;
     static atomic_bool device_lost;

@@ -807,6 +807,17 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     bamboo_pacing_interval(&state, 1, true);
     bamboo_pacing_unbind(&state);
     assert(mock.votes == 8 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
+
+    // Non-EGL (Vulkan) surfaces still vote peak display rate, reapply after swapchain rebuild, and clear on release.
+    bamboo_pacing_vote_surface(&primary, 2);
+    assert(mock.votes == 9 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    bamboo_pacing_vote_surface(&primary, 2);
+    assert(mock.votes == 9);
+    bamboo_pacing_reapply_surface_vote();
+    bamboo_pacing_vote_surface(&primary, 2);
+    assert(mock.votes == 10 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    bamboo_pacing_clear_surface_vote(&primary, 2);
+    assert(mock.votes == 11 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
 }
 
 static void test_surplus_submissions(void) {

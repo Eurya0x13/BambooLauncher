@@ -26,6 +26,10 @@ void bamboo_pacing_interval(BambooPacingWindow *window, int interval, bool accep
 void bamboo_pacing_context_changed(void);
 BambooDisplayTiming bamboo_pacing_display_timing(void);
 unsigned bamboo_pacing_display_vote(void);
+// Vote peak display refresh rate on non-EGL surfaces (such as Vulkan swapchains).
+void bamboo_pacing_vote_surface(struct ANativeWindow *surface, unsigned generation);
+void bamboo_pacing_reapply_surface_vote(void);
+void bamboo_pacing_clear_surface_vote(struct ANativeWindow *surface, unsigned generation);
 // The requested cap is valid for this swap even when a pre-draw wait owns pacing.
 // Zero selects the display cadence. Only a handoff allows the swap to wait.
 void bamboo_pacing_offer(BambooPacingWindow *window, unsigned target_millihz, bool handoff);

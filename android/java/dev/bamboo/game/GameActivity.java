@@ -535,15 +535,42 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 targetRate = best.getRefreshRate();
             }
         }
-        if (targetModeId == appliedPreferredModeId && Math.abs(targetRate - appliedPreferredRefreshRate) < 0.01f) {
+        if (targetModeId != appliedPreferredModeId || Math.abs(targetRate - appliedPreferredRefreshRate) >= 0.01f) {
+            WindowManager.LayoutParams attributes = getWindow().getAttributes();
+            attributes.preferredDisplayModeId = targetModeId;
+            attributes.preferredRefreshRate = targetRate;
+            getWindow().setAttributes(attributes);
+            appliedPreferredModeId = targetModeId;
+            appliedPreferredRefreshRate = targetRate;
+        }
+        syncOverlayRefreshRates(appliedPreferredModeId, appliedPreferredRefreshRate);
+    }
+
+    private void applyOverlayRefreshRate(View view, int modeId, float rate) {
+        if (view == null) return;
+        View root = view.getRootView();
+        if (root == null || !(root.getLayoutParams() instanceof WindowManager.LayoutParams)) return;
+        WindowManager.LayoutParams params = (WindowManager.LayoutParams) root.getLayoutParams();
+        if (params.preferredDisplayModeId == modeId && Math.abs(params.preferredRefreshRate - rate) < 0.01f) {
             return;
         }
-        WindowManager.LayoutParams attributes = getWindow().getAttributes();
-        attributes.preferredDisplayModeId = targetModeId;
-        attributes.preferredRefreshRate = targetRate;
-        getWindow().setAttributes(attributes);
-        appliedPreferredModeId = targetModeId;
-        appliedPreferredRefreshRate = targetRate;
+        params.preferredDisplayModeId = modeId;
+        params.preferredRefreshRate = rate;
+        try {
+            getWindowManager().updateViewLayout(root, params);
+        } catch (IllegalArgumentException ignored) {
+        }
+    }
+
+    private void syncOverlayRefreshRates(int modeId, float rate) {
+        applyOverlayRefreshRate(startupPanel, modeId, rate);
+        applyOverlayRefreshRate(controlOverlay, modeId, rate);
+        if (settingsWindow != null) {
+            applyOverlayRefreshRate(settingsWindow.getContentView(), modeId, rate);
+        }
+        if (frameRateHud != null) {
+            frameRateHud.syncDisplayMode(modeId, rate);
+        }
     }
 
     private void publishDisplayModes(
@@ -614,6 +641,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         window.token = decor.getWindowToken();
         window.gravity = Gravity.FILL;
         window.setTitle("Bamboo Startup");
+        window.preferredDisplayModeId = appliedPreferredModeId;
+        window.preferredRefreshRate = appliedPreferredRefreshRate;
         // Sub-windows have their own cutout policy and insets.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -730,6 +759,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (controlOverlay != null) {
             controlOverlay.setCaptured(captured);
         }
+        syncWindowRefreshRate();
         uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
     }
 
@@ -801,6 +831,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             window.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, 0);
             controlOverlay = view;
             controlOverlayWindow = window;
+            applyOverlayRefreshRate(view, appliedPreferredModeId, appliedPreferredRefreshRate);
         } catch (WindowManager.BadTokenException ignored) {
             controlOverlay = null;
             controlOverlayWindow = null;
@@ -931,6 +962,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         try {
             window.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, 0);
             settingsWindow = window;
+            applyOverlayRefreshRate(root, appliedPreferredModeId, appliedPreferredRefreshRate);
             settingsPanel.enter(settingsPanel, 1);
             stopControlOverlay();
             stopFrameRates();
