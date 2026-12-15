@@ -2,6 +2,7 @@
 #include "host.h"
 #include "startup_state.h"
 #if BAMBOO_ANDROID_VULKAN_GAME
+#include "adpf.h"
 #include "vulkan_rates.h"
 #include "frame_rates.h"
 #include "present_timing.h"
@@ -160,11 +161,17 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     const uint64_t epoch = bamboo_frame_rates_hud_epoch();
     const bool startup_active = atomic_load_explicit(&active, memory_order_acquire);
     unsigned revision;
-    const bool current = (epoch || startup_active || vulkan_rotation.compositor_rotation) &&
-        bamboo_sdl_vulkan_revision(&revision);
+    const bool current = bamboo_sdl_vulkan_revision(&revision);
     const VkResult result = bamboo_vulkan_queue_present(current ? epoch : 0,
         (VkDevice)(uintptr_t)device, (VkQueue)(uintptr_t)queue, (const VkPresentInfoKHR *)(uintptr_t)info,
         (PFN_vkQueuePresentKHR)(uintptr_t)present_proc, (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
+    // A Surface may have retired while the driver was presenting. This also
+    // runs with the HUD hidden and after the startup overlay has gone away.
+    unsigned after;
+    if (current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) &&
+        bamboo_sdl_vulkan_revision(&after) && after == revision) {
+        bamboo_adpf_presented();
+    }
     static atomic_bool presented;
     static atomic_bool device_lost;
     if (startup_active && current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)

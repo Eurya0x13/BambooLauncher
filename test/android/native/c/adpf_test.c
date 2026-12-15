@@ -3,6 +3,7 @@
 
 #include <assert.h>
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -116,6 +117,13 @@ static void frame(void) {
     bamboo_adpf_frame_complete(8333333, now_ns, true);
 }
 
+static void *present_from_worker(void *unused) {
+    (void)unused;
+    bamboo_adpf_presented();
+    assert(render_tid == gettid());
+    return NULL;
+}
+
 int main(void) {
     frame();
     assert(!starts);
@@ -192,5 +200,30 @@ int main(void) {
     assert(target_ns == 50000000);
     bamboo_adpf_set_foreground(false, 5);
     assert(stops == 3 && closes == 3);
+    // Untimed Vulkan presents use the same foreground and ownership rules.
+    before = reports;
+    bamboo_adpf_presented();
+    assert(!render_tid);
+    bamboo_adpf_set_foreground(true, 6);
+    bamboo_adpf_presented();
+    bamboo_adpf_presented();
+    assert(render_tid == gettid() && starts == 4 && creates == 5);
+    pthread_t worker;
+    assert(pthread_create(&worker, NULL, present_from_worker, NULL) == 0);
+    assert(pthread_join(worker, NULL) == 0);
+    assert(starts == 5 && stops == 4 && reports == before);
+    bamboo_adpf_reset_session();
+    assert(!render_tid && stops == 5);
+    bamboo_adpf_presented();
+    bamboo_adpf_set_foreground(false, 7);
+    bamboo_adpf_presented();
+    assert(!render_tid && starts == 6 && stops == 6);
+    bamboo_adpf_set_foreground(true, 8);
+    bamboo_adpf_presented();
+    frame();
+    bamboo_adpf_presented();
+    frame();
+    assert(starts == 7 && creates == 6 && reports == before);
+    bamboo_adpf_reset_session();
     puts("ADPF lifecycle and membership recovery passed");
 }

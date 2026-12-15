@@ -1483,8 +1483,8 @@ bool bamboo_finish_window(void) {
 }
 
 static void destroy_window(_GLFWwindow *window) {
+    if (window == game_window) bamboo_adpf_reset_session();
     if (window == game_window && window->context.client != GLFW_NO_API) {
-        bamboo_adpf_reset_session();
 #if BAMBOO_ANDROID_LEGACY_GL
         if (legacy_zig_gl) bambooLegacyGlDestroy(window->context.egl.handle);
 #endif

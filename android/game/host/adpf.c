@@ -156,6 +156,27 @@ void bamboo_adpf_set_foreground(bool foreground, uint64_t revision) {
     pthread_mutex_unlock(&adpf.lock);
 }
 
+// The thread presenting the visible window owns scheduling for both APIs.
+// Window creation and event polling may run on a different thread.
+static void bind_presenter_locked(pid_t tid) {
+    if (adpf.render_tid == tid) return;
+    close_session_locked();
+    adpf.render_tid = tid;
+    if (!bamboo_thread_sched_start(tid)) {
+        // Keep the original display priority when the A/B switch is off.
+        (void)setpriority(PRIO_PROCESS, 0, -8);
+    }
+}
+
+void bamboo_adpf_presented(void) {
+    pthread_mutex_lock(&adpf.lock);
+    if (adpf.foreground) bind_presenter_locked(current_tid());
+    // No measured work interval. Never carry it into a later EGL sample.
+    adpf.frame_start_ns = 0;
+    adpf.sleep_ns = 0;
+    pthread_mutex_unlock(&adpf.lock);
+}
+
 void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool focused) {
     const int64_t now = monotonic_ns();
     if (now <= 0) return;
@@ -169,16 +190,8 @@ void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool foc
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
-    const bool new_render_thread = adpf.render_tid != tid;
-    if (new_render_thread) {
-        close_session_locked();
-        adpf.render_tid = tid;
-        if (!bamboo_thread_sched_start(tid)) {
-            // Keep the original display priority when the A/B switch is off.
-            (void)setpriority(PRIO_PROCESS, 0, -8);
-        }
-        load_api_locked();
-    }
+    bind_presenter_locked(tid);
+    load_api_locked();
     if (!adpf.available || target_ns <= 0) {
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
