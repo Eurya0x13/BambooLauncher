@@ -11,7 +11,7 @@
 
 typedef struct {
     int id;
-    unsigned max_khz;
+    unsigned capacity;
 } BambooCpu;
 
 typedef struct {
@@ -25,10 +25,13 @@ typedef enum {
     BAMBOO_THREAD_RENDER,
     BAMBOO_THREAD_SUBMIT,
     BAMBOO_THREAD_SERVER,
+    BAMBOO_THREAD_NORMAL,
     BAMBOO_THREAD_COMPILER,
     BAMBOO_THREAD_CONCURRENT_GC,
     BAMBOO_THREAD_WORKER,
+    BAMBOO_THREAD_BUILDER,
     BAMBOO_THREAD_STW,
+    BAMBOO_THREAD_EXEMPT,
 } BambooThreadRole;
 
 BambooCpuPools bamboo_cpu_partition(BambooCpu *cpus, size_t count);

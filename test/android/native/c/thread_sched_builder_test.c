@@ -1,0 +1,289 @@
+// Exercise the production scan loop with synthetic /proc samples and no real policy changes.
+#include "host/thread_sched.c"
+
+#include <assert.h>
+
+static const char *comm;
+static unsigned born = 42;
+static RenderPolicy policy;
+static unsigned ticks, writes, nice_writes;
+static unsigned long long sched_run_ns, sched_wait_ns;
+static bool use_schedstat;
+static int64_t sample_time;
+static bool fail_write;
+static cpu_set_t mask;
+static volatile int current_nice = -10;
+
+int __wrap_openat(int dir, const char *path, int flags, ...) {
+    (void)dir;
+    (void)flags;
+    if (atoi(path) != getpid()) return -1;
+    const char *slash = strchr(path, '/');
+    if (slash && strcmp(slash, "/schedstat") == 0) {
+        if (!use_schedstat) {
+            errno = ENOENT;
+            return -1;
+        }
+        int fds[2];
+        assert(pipe(fds) == 0);
+        assert(dprintf(fds[1], "%llu %llu 1\n", sched_run_ns, sched_wait_ns) > 0);
+        close(fds[1]);
+        return fds[0];
+    }
+    int fds[2];
+    assert(pipe(fds) == 0);
+    assert(dprintf(fds[1], "%d (%s) S 0 0 0 0 0 0 0 0 0 0 %u 0 0 0 0 0 1 0 %u\n",
+                   getpid(), comm, ticks, born) > 0);
+    close(fds[1]);
+    return fds[0];
+}
+
+int __wrap_clock_gettime(clockid_t clock, struct timespec *now) {
+    if (clock == CLOCK_BOOTTIME) { *now = (struct timespec){.tv_sec = 2}; return 0; }
+    assert(clock == CLOCK_MONOTONIC);
+    now->tv_sec = ++sample_time;
+    now->tv_nsec = 0;
+    return 0;
+}
+
+int __wrap_sched_getaffinity(pid_t tid, size_t size, cpu_set_t *current) {
+    assert(tid == getpid() && size == sizeof(mask));
+    *current = mask;
+    return 0;
+}
+
+int __wrap_sched_setaffinity(pid_t tid, size_t size, const cpu_set_t *next) {
+    assert(tid == getpid() && size == sizeof(mask));
+    ++writes;
+    if (fail_write) {
+        errno = EAGAIN;
+        return -1;
+    }
+    mask = *next;
+    return 0;
+}
+
+int __wrap_getpriority(int which, id_t tid) {
+    (void)which;
+    (void)tid;
+    return current_nice;
+}
+
+int __wrap_setpriority(int which, id_t tid, int value) {
+    assert(which == PRIO_PROCESS && tid == (id_t)getpid());
+    ++nice_writes;
+    if (fail_write) {
+        errno = EAGAIN;
+        return -1;
+    }
+    current_nice = value;
+    return 0;
+}
+
+static ManagedTask *tasks;
+static size_t count, capacity;
+static BambooCpuPools pools;
+
+static void scan(unsigned cpu_ticks, bool fail) {
+    pid_t submitters[BAMBOO_ADPF_MAX_THREADS];
+    ticks += cpu_ticks;
+    fail_write = fail;
+    assert(scan_tasks(&tasks, &count, &capacity, submitters, &pools, false, 0, 100, &policy) == 0);
+}
+
+static void scan_sched(unsigned cpu_ticks, unsigned long long run_ms, unsigned long long wait_ms, bool fail) {
+    sched_run_ns += run_ms * 1000000ULL;
+    sched_wait_ns += wait_ms * 1000000ULL;
+    scan(cpu_ticks, fail);
+}
+
+int main(void) {
+    BambooCpu cpus[] = {{0, 1}, {1, 1}, {2, 2}, {3, 2}};
+    pools = bamboo_cpu_partition(cpus, 4);
+    comm = "Render thread";
+    monitor.render_tid = getpid();
+    mask = pools.allowed;
+    scan(0, true);
+    assert(!policy.since);
+    scan(0, false);
+    assert(policy.since == 200 && policy.nice_value == -10);
+    monitor.render_tid = 0;
+    comm = "Signal Catcher";
+    born = 100;
+    writes = nice_writes = 0;
+    scan(0, false);
+    born = 200;
+    scan(0, false);
+    born = 201;
+    current_nice = -8;
+    scan(0, false);
+    current_nice = 0;
+    scan(0, false);
+    mask = pools.allowed;
+    current_nice = -10;
+    scan(0, false);
+    assert(!count && !writes && !nice_writes);
+    // Clean unknown threads are left untouched even under high CPU load.
+    mask = pools.allowed;
+    current_nice = 0;
+    comm = "Sound engine";
+    for (int i = 0; i < 5; ++i) scan(90, false);
+    assert(!count && !writes && !nice_writes);
+    // Unknown threads inheriting Render thread affinity/nice are sanitized back to allowed + nice 0,
+    // without being fenced onto background cores.
+    ++born;
+    mask = pools.high;
+    current_nice = -10;
+    scan(90, false);
+    assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
+    // Switching role restores the original affinity/nice before applying the new role.
+    comm = "DH-LOD Builder ";
+    writes = nice_writes = 0;
+    scan(0, false);
+    assert(writes == 1 && nice_writes == 2 && CPU_EQUAL(&mask, &pools.high) && current_nice == 4);
+    writes = nice_writes = 0;
+    scan(30, false);
+    scan(15, false);
+    scan(25, false);
+    assert(!writes && !nice_writes);
+    scan(25, true);
+    assert(writes == 1 && !nice_writes && CPU_EQUAL(&mask, &pools.high));
+    scan(25, false);
+    assert(writes == 2 && !nice_writes && CPU_EQUAL(&mask, &pools.background));
+    scan(0, false);
+    scan(15, false);
+    scan(0, false);
+    assert(writes == 2);
+    scan(0, true);
+    scan(0, false);
+    assert(writes == 4 && CPU_EQUAL(&mask, &pools.high) && current_nice == 4 && !nice_writes);
+    scan(70, false);
+    scan(70, false);
+    assert(writes == 5 && CPU_EQUAL(&mask, &pools.background));
+    comm = "Netty Server IO";
+    scan(70, true);
+    scan(70, false);
+    // After restoring DH-LOD Builder back to inherited high/-10, Netty Server IO is sanitized to allowed/0.
+    assert(count == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
+    // Worker-Main can start before the render policy. A failed priority write
+    // must not cancel the builder load samples or force initial placement.
+    ++born;
+    comm = "Worker-Main-1";
+    mask = pools.allowed;
+    current_nice = -10;
+    writes = nice_writes = 0;
+    scan(0, true);
+    assert(!writes && nice_writes == 1 && current_nice == -10);
+    scan(50, false);
+    assert(!writes && nice_writes == 2 && current_nice == 4);
+    scan(50, false);
+    assert(writes == 1 && CPU_EQUAL(&mask, &pools.background));
+    scan(0, false);
+    scan(0, false);
+    assert(writes == 2 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 4);
+    assert(restore_task(tasks) && current_nice == -10);
+    for (int baseline = 0; baseline <= 8; baseline += 8) {
+        ++born;
+        writes = nice_writes = 0;
+        current_nice = baseline;
+        scan(0, false);
+        assert(!writes && !nice_writes && current_nice == baseline);
+    }
+    ++born;
+    current_nice = -10;
+    for (int i = 0; i < 5; ++i) scan(0, true);
+    assert(nice_writes == 3 && !writes);
+    assert(setenv("BAMBOO_DISABLE_BUILDER_NICE", "1", 1) == 0);
+    ++born;
+    writes = nice_writes = 0;
+    scan(0, false);
+    scan(50, false);
+    scan(50, false);
+    assert(current_nice == -10 && !nice_writes && writes == 1 && CPU_EQUAL(&mask, &pools.background));
+    assert(unsetenv("BAMBOO_DISABLE_BUILDER_NICE") == 0);
+
+    // Contended builders with low execution time but high runqueue wait still count as busy.
+    use_schedstat = true;
+    sched_run_ns = sched_wait_ns = 0;
+    ++born;
+    comm = "Worker-Main-2";
+    mask = pools.allowed;
+    current_nice = -10;
+    writes = nice_writes = 0;
+    scan_sched(0, 100, 50, false);
+    assert(!writes && nice_writes == 1 && current_nice == 4);
+    // 10% run + 18% runqueue wait = 28% demand (>= 25%) restricts after two windows.
+    scan_sched(10, 100, 180, false);
+    assert(!writes);
+    scan_sched(10, 100, 180, false);
+    assert(writes == 1 && CPU_EQUAL(&mask, &pools.background));
+    // While restricted, 5% run + 12% runqueue wait = 17% (> 10%) must NOT release back to big cores.
+    scan_sched(5, 50, 120, false);
+    scan_sched(5, 50, 120, false);
+    assert(writes == 1 && CPU_EQUAL(&mask, &pools.background));
+    // Truly idle (2% run + 2% wait = 4% <= 10%) releases affinity after two windows, keeping nice = 4.
+    scan_sched(2, 20, 20, false);
+    scan_sched(2, 20, 20, false);
+    assert(writes == 2 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 4);
+    // If schedstat stays 0/0 while stat ticks advance, fall back to stat ticks.
+    ++born;
+    sched_run_ns = sched_wait_ns = 0;
+    mask = pools.allowed;
+    current_nice = 4;
+    writes = nice_writes = 0;
+    scan(0, false);
+    scan(40, false);
+    scan(40, false);
+    assert(writes == 1 && !nice_writes && CPU_EQUAL(&mask, &pools.background));
+    // A nonzero snapshot can also freeze. Fall back to ticks in both windows.
+    ++born;
+    mask = pools.allowed;
+    scan_sched(0, 1000, 100, false);
+    scan(40, false);
+    assert(!tasks->restricted);
+    scan(40, false);
+    assert(tasks->restricted);
+    scan(2, false);
+    scan(2, false);
+    assert(!tasks->restricted);
+
+    scan_sched(5, 50, 200, false);
+    scan_sched(5, 50, 200, false);
+    assert(tasks->restricted);
+    scan_sched(2, 20, 20, false);
+    use_schedstat = false;
+    scan_sched(5, 50, 200, false);
+    assert(tasks->restricted && !tasks->streak);
+    use_schedstat = true;
+    scan_sched(5, 50, 200, false);
+    assert(tasks->restricted && !tasks->streak);
+    scan_sched(2, 20, 20, false);
+    assert(tasks->restricted);
+    scan_sched(2, 20, 20, false);
+    assert(!tasks->restricted && current_nice == 4);
+
+    // No cross-reset delta. Permanent loss must still permit tick-based release.
+    scan_sched(25, 250, 0, false);
+    scan_sched(25, 250, 0, false);
+    sched_wait_ns = 0;
+    scan_sched(2, 20, 0, false);
+    assert(tasks->restricted && !tasks->streak);
+    scan_sched(5, 50, 200, false);
+    use_schedstat = false;
+    scan(1, false);
+    scan(1, false);
+    assert(tasks->restricted);
+    scan(1, false);
+    assert(!tasks->restricted);
+    assert(setenv("BAMBOO_BUILDER_TICKS_ONLY", "1", 1) == 0);
+    ++born;
+    use_schedstat = true;
+    scan(0, false);
+    scan_sched(5, 50, 200, false);
+    scan_sched(5, 50, 200, false);
+    assert(!tasks->restricted && current_nice == 4);
+    assert(unsetenv("BAMBOO_BUILDER_TICKS_ONLY") == 0);
+
+    free(tasks);
+    puts("Builder affinity recovery, retry and inheritance sanitization passed");
+}

@@ -16,6 +16,7 @@
 static char render_path[32];
 static pid_t render_tid;
 static int nice_value, writes;
+static bool fail_first_write;
 static unsigned scans;
 static sem_t scanned;
 
@@ -40,6 +41,10 @@ int __wrap_setpriority(int which, id_t who, int value) {
     if (!who) return 0;
     assert(who == (id_t)render_tid);
     ++writes;
+    if (fail_first_write && writes == 1) {
+        errno = EAGAIN;
+        return -1;
+    }
     nice_value = value;
     return 0;
 }
@@ -62,6 +67,7 @@ int main(void) {
     assert(sem_init(&scanned, 0, 0) == 0);
     assert(setenv("BAMBOO_DISABLE_THREAD_SCHED", "0", 1) == 0);
     for (int run = 0; run < 2; ++run) {
+        fail_first_write = run == 1;
         scans = 0;
         writes = 0;
         assert(bamboo_thread_sched_start(render_tid));
@@ -70,7 +76,7 @@ int main(void) {
         timeout.tv_sec += 5;
         assert(sem_timedwait(&scanned, &timeout) == 0);
         bamboo_thread_sched_stop();
-        assert(nice_value == 0 && writes == 2);
+        assert(nice_value == 0 && writes == 2 + fail_first_write);
     }
     assert(sem_destroy(&scanned) == 0);
     puts("Scheduler restart and transient task read recovery passed");

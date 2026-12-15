@@ -1,5 +1,6 @@
 #include "host/jvm_tuning.h"
 #include "host/thread_sched.h"
+#include "host/mods/thread_roles.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -33,15 +34,16 @@ static void check_pools(void) {
     } cases[] = {
         {"4+4",       {1, 1, 1, 1, 2, 2, 2, 2}, 8, 0x0f, 0xf0, 0,    "4", "4"},
         {"4+3+1",     {1, 1, 1, 1, 2, 2, 2, 3}, 8, 0x0f, 0xf0, 0x80, "4", "4"},
-        {"2+4+2",     {1, 1, 2, 2, 2, 2, 3, 3}, 8, 0x0f, 0xf0, 0xc0, "4", "4"},
-        {"2+5+1",     {1, 1, 2, 2, 2, 2, 2, 3}, 8, 0x0f, 0xf0, 0x80, "4", "4"},
-        {"3+4+1",     {1, 1, 1, 2, 2, 2, 2, 3}, 8, 0x0f, 0xf0, 0x80, "4", "4"},
+        {"2+4+2",     {1, 1, 2, 2, 2, 2, 3, 3}, 8, 0x03, 0xfc, 0xc0, "4", "2"},
+        {"2+5+1",     {1, 1, 2, 2, 2, 2, 2, 3}, 8, 0x03, 0xfc, 0x80, "4", "2"},
+        {"3+4+1",     {1, 1, 1, 2, 2, 2, 2, 3}, 8, 0x07, 0xf8, 0x80, "4", "3"},
         {"4+2+2",     {1, 1, 1, 1, 2, 2, 3, 3}, 8, 0x0f, 0xf0, 0xc0, "4", "4"},
-        {"6+2",       {1, 1, 1, 1, 1, 1, 2, 2}, 8, 0x0f, 0xf0, 0xc0, "4", "4"},
+        {"6+2",       {1, 1, 1, 1, 1, 1, 2, 2}, 8, 0x3f, 0xc0, 0,    "2", "4"},
         {"uniform 8", {1, 1, 1, 1, 1, 1, 1, 1}, 8, 0,    0,    0,    "4", "4"},
         {"2 cores",   {1, 2},                   2, 0,    0,    0,    "2", "2"},
-        {"4+2",       {1, 1, 1, 1, 2, 2},       6, 0x07, 0x38, 0x30, "3", "3"},
+        {"4+2",       {1, 1, 1, 1, 2, 2},       6, 0x0f, 0x30, 0,    "2", "4"},
         {"2+2",       {1, 1, 2, 2},             4, 0x03, 0x0c, 0,    "2", "2"},
+        {"3+1",       {1, 1, 1, 2},             4, 0,    0,    0,    "4", "2"},
         {"unknown",   {1, 0, 2, 2},             4, 0,    0,    0,    "4", "2"},
     };
     for (size_t i = 0; i < LENGTH(cases); ++i) {
@@ -76,19 +78,58 @@ static void check_pools(void) {
     assert(bits(&pools.non_prime) == 0x55);
 }
 
+static void check_mod_roles(void) {
+    static const struct { const char *name; BambooThreadRole role; } cases[] = {
+        {"Sodium Chunk", BAMBOO_THREAD_BUILDER},
+        {"DH-Chunk Update", BAMBOO_THREAD_NORMAL}, {"DH-Render Loade", BAMBOO_THREAD_NORMAL},
+        {"DH-LOD Builder ", BAMBOO_THREAD_BUILDER}, {"DH-Update Propa", BAMBOO_THREAD_OTHER},
+        {"C2ME worker #1", BAMBOO_THREAD_BUILDER}, {"Chunky-Worker-1", BAMBOO_THREAD_BUILDER},
+        {"DH-ClientTickTi", BAMBOO_THREAD_OTHER}, {"DH-GLBuffer Cle", BAMBOO_THREAD_OTHER},
+        {"C2ME network", BAMBOO_THREAD_OTHER}, {"Sodium Monitor", BAMBOO_THREAD_OTHER},
+        {"Chunky-Monitor", BAMBOO_THREAD_OTHER}, {"DH-Render Load", BAMBOO_THREAD_OTHER},
+        {"DH-Chunk UpdateX", BAMBOO_THREAD_OTHER}, {"Unrelated", BAMBOO_THREAD_OTHER},
+    };
+    for (size_t i = 0; i < LENGTH(cases); ++i) {
+        const char *name = cases[i].name;
+        assert(bamboo_mod_thread_role(name) == cases[i].role);
+        assert(bamboo_thread_role(name, false) == cases[i].role);
+        assert(bamboo_thread_role(name, true) == BAMBOO_THREAD_RENDER);
+    }
+    assert(bamboo_mod_thread_role("Worker-Main-1") == BAMBOO_THREAD_OTHER);
+    assert(bamboo_mod_thread_role("Chunk Renderer") == BAMBOO_THREAD_OTHER);
+}
+
 static void check_roles(void) {
     static const struct { const char *name; BambooThreadRole role; } expected[] = {
         {"C2 CompilerThre", BAMBOO_THREAD_COMPILER}, {"C1 CompilerThre", BAMBOO_THREAD_COMPILER},
-        {"mali-cmar-backe", BAMBOO_THREAD_SUBMIT}, {"mali-utility-wo", BAMBOO_THREAD_OTHER},
+        {"mali-cmar-backe", BAMBOO_THREAD_SUBMIT}, {"mali-utility-wo", BAMBOO_THREAD_NORMAL},
+        {"dev.bambo:zfq0", BAMBOO_THREAD_SUBMIT}, {"dev.bamb:gdrv0", BAMBOO_THREAD_SUBMIT},
+        {"dev.bamboo:gl0", BAMBOO_THREAD_SUBMIT}, {"zfq0", BAMBOO_THREAD_SUBMIT},
+        {"dev.bamb:zcfq0", BAMBOO_THREAD_NORMAL}, {"dev.bamb:shlo0", BAMBOO_THREAD_NORMAL},
+        {"dev.bambo:zcq0", BAMBOO_THREAD_WORKER}, {"dev.bam:disk$0", BAMBOO_THREAD_WORKER},
+        {"o.launcher:game", BAMBOO_THREAD_OTHER}, {"gl_worker", BAMBOO_THREAD_OTHER},
         {"mali-cmar-back", BAMBOO_THREAD_OTHER}, {"Render thread", BAMBOO_THREAD_OTHER},
-        {"Server thread", BAMBOO_THREAD_SERVER}, {"Worker-Main-1", BAMBOO_THREAD_WORKER},
-        {"IO-Worker-1", BAMBOO_THREAD_WORKER}, {"ForkJoinPool.co", BAMBOO_THREAD_WORKER},
-        {"Chunk Renderer", BAMBOO_THREAD_WORKER}, {"Sodium Chunk", BAMBOO_THREAD_WORKER},
+        {"Server thread", BAMBOO_THREAD_SERVER}, {"Worker-Main-1", BAMBOO_THREAD_BUILDER},
+        {"IO-Worker-1", BAMBOO_THREAD_WORKER}, {"ForkJoinPool.co", BAMBOO_THREAD_OTHER},
+        {"onPool-worker-3", BAMBOO_THREAD_OTHER},
+        {"Chunk Renderer", BAMBOO_THREAD_BUILDER},
+        {"Signal Catcher", BAMBOO_THREAD_OTHER}, {"hwuiTask0", BAMBOO_THREAD_OTHER},
+        {"Sound engine", BAMBOO_THREAD_OTHER}, {"Netty Server IO", BAMBOO_THREAD_OTHER},
+        {"Sweeper thread", BAMBOO_THREAD_WORKER},
         {"GC Thread#0", BAMBOO_THREAD_STW}, {"VM Thread", BAMBOO_THREAD_STW},
         {"G1 Main Marker", BAMBOO_THREAD_STW}, {"Safepoint Threa", BAMBOO_THREAD_STW},
         {"G1 Conc#0", BAMBOO_THREAD_CONCURRENT_GC}, {"G1 Refine#1", BAMBOO_THREAD_CONCURRENT_GC},
+        {"G1 Service", BAMBOO_THREAD_CONCURRENT_GC},
         {"ZWorker#0", BAMBOO_THREAD_CONCURRENT_GC}, {"ZDirector", BAMBOO_THREAD_CONCURRENT_GC},
         {"ZDriver", BAMBOO_THREAD_CONCURRENT_GC},
+        {"AudioTrack", BAMBOO_THREAD_EXEMPT}, {"RenderThread", BAMBOO_THREAD_EXEMPT},
+        {"GPU completion", BAMBOO_THREAD_EXEMPT}, {"HWC release", BAMBOO_THREAD_EXEMPT},
+        {"gw-guest-owner", BAMBOO_THREAD_EXEMPT}, {"Bamboo glibc ow", BAMBOO_THREAD_EXEMPT},
+        {"binder:21068_1", BAMBOO_THREAD_EXEMPT}, {"mali-mem-purge", BAMBOO_THREAD_EXEMPT},
+        {"AdrenoWorker", BAMBOO_THREAD_EXEMPT}, {"kgsl-3d0", BAMBOO_THREAD_EXEMPT},
+        {"esx-worker", BAMBOO_THREAD_EXEMPT}, {"qgl_async", BAMBOO_THREAD_EXEMPT},
+        {"gsl-driver", BAMBOO_THREAD_EXEMPT}, {"pvr_workqueue", BAMBOO_THREAD_EXEMPT},
+        {"WSI swapchain q", BAMBOO_THREAD_EXEMPT},
     };
     for (size_t i = 0; i < LENGTH(expected); ++i) {
         assert(bamboo_thread_role(expected[i].name, false) == expected[i].role);
@@ -152,6 +193,7 @@ static void check_jvm_defaults(void) {
 int main(void) {
     check_pools();
     check_roles();
+    check_mod_roles();
     check_jvm_defaults();
     assert(unsetenv("BAMBOO_TEST_SCHED_SWITCH") == 0);
     assert(bamboo_game_switch("BAMBOO_TEST_SCHED_SWITCH", NULL, true));

@@ -39,6 +39,11 @@ rates_source="$game/present/frame_rates.c"
     -Wl,--wrap=openat,--wrap=getpriority,--wrap=setpriority,--wrap=sched_setaffinity,--wrap=pthread_cond_timedwait \
     -o "$scratch/thread_sched_lifecycle_test"
 "$scratch/thread_sched_lifecycle_test"
+"${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
+    "$c_tests/thread_sched_builder_test.c" \
+    -Wl,--wrap=openat,--wrap=clock_gettime,--wrap=getpriority,--wrap=setpriority,--wrap=sched_getaffinity,--wrap=sched_setaffinity \
+    -o "$scratch/thread_sched_builder_test"
+"$scratch/thread_sched_builder_test"
 "${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread -I "$tests/native/support" \
     -Dclock_gettime=test_clock_gettime -Ddlopen=test_dlopen -Ddlsym=test_dlsym \
     "$game/host/adpf.c" "$c_tests/adpf_test.c" \
