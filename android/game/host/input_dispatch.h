@@ -42,7 +42,7 @@ typedef struct {
 typedef struct {
     TouchGesture gesture;
     unsigned generation;
-    bool captured, dispatching, release_controls;
+    bool captured, release_controls;
     uint8_t keys[GLFW_KEY_LAST + 1], buttons[GLFW_MOUSE_BUTTON_LAST + 1];
 } InputState;
 
@@ -54,8 +54,7 @@ static inline uint64_t bamboo_pad_session(bool ready, unsigned epoch, unsigned g
 }
 
 bool bamboo_input_push(InputQueue *queue, InputEvent event);
-void bamboo_input_cursor(InputState *state, const InputSink *sink, void *window, bool captured,
-                         unsigned generation);
+void bamboo_input_cursor(InputState *state, bool captured, unsigned generation);
 void bamboo_input_release(InputState *state, const InputSink *sink, void *window);
 void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *window,
                            const InputQueue *queue, double density, int64_t now_ns);

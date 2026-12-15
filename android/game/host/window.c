@@ -260,11 +260,12 @@ static void enqueue_input(InputEvent event) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to grow the game input queue");
         reset_input();
     }
+    // Overlay motion and menu touches must wake glfwWaitEvents just like keys.
+    bamboo_event_wake(&input_queue.wait);
 }
 
 static void enqueue_key(int key, InputType type) {
     enqueue_input((InputEvent){.type = type, .key.binding = key});
-    bamboo_event_wake(&input_queue.wait);
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeQuickKey(JNIEnv *env, jclass cls, jint key) {
@@ -341,7 +342,6 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_key(
                                    .key = {.binding = code, .mods = mods}});
         if (down && cp > 0 && cp <= 0x10ffff && !input_queue.movement_available)
             enqueue_input((InputEvent){.type = INPUT_CHARACTER, .codepoint = (unsigned)cp});
-        bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
@@ -354,7 +354,6 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_wheel(
     pthread_mutex_lock(&input_queue.lock);
     if (input_queue.enabled) {
         enqueue_input((InputEvent){.type = INPUT_SCROLL, .look = {.dx = dx, .dy = dy}});
-        bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
@@ -509,7 +508,6 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_edit(
             enqueue_input((InputEvent){.type = INPUT_CHARACTER, .codepoint = (unsigned)values[i]});
         for (jint i = 0; key && i < count; ++i)
             enqueue_input((InputEvent){.type = INPUT_EDITOR_KEY, .key = {key, mods}});
-        bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
     if (values) (*env)->ReleaseIntArrayElements(env, characters, values, JNI_ABORT);
@@ -522,7 +520,6 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_setKeyboardOffset(JNIE
     if (input_queue.keyboard_offset_y != y) {
         input_queue.keyboard_offset_y = y;
         enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch.phase = TOUCH_CANCEL});
-        bamboo_event_wake(&input_queue.wait);
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
@@ -822,9 +819,6 @@ int bamboo_on_input(AInputEvent *event) {
                  (pointers && AMotionEvent_getToolType(event, 0) == AMOTION_EVENT_TOOL_TYPE_MOUSE);
     bool handled = mouse ? enqueue_mouse(event, action, pointers)
                          : enqueue_fingers(event, raw, action, pointers);
-    if (handled) {
-        bamboo_event_wake(&input_queue.wait);
-    }
     pthread_mutex_unlock(&input_queue.lock);
     return handled;
 }
@@ -1573,7 +1567,7 @@ static void set_cursor_mode(_GLFWwindow *window, int mode) {
     if (window != game_window) return;
     const bool grabbed = mode == GLFW_CURSOR_DISABLED;
     unsigned generation = publish_movement_mode(grabbed);
-    bamboo_input_cursor(&input_state, &glfw_input, window, grabbed, generation);
+    bamboo_input_cursor(&input_state, grabbed, generation);
 }
 
 static void input_key(void *target, int key, bool pressed, int mods) {
@@ -1705,8 +1699,9 @@ static void wait_for_events(int64_t deadline_ns) {
     const bool tracing = bamboo_frame_scope_begin("BAMBOO_FHOST_WAIT");
     const int64_t wait_start_ns = monotonic_ns();
     pthread_mutex_lock(&input_queue.lock);
-    int error = bamboo_event_wait(&input_queue.wait, &input_queue.lock, deadline_ns,
-                                  precise_timeout && input_queue.enabled);
+    int error = (input_queue.enabled && input_state.release_controls) ? 0 :
+        bamboo_event_wait(&input_queue.wait, &input_queue.lock, deadline_ns,
+                          precise_timeout && input_queue.enabled);
     pthread_mutex_unlock(&input_queue.lock);
     const int64_t wait_end_ns = monotonic_ns();
     if (wait_start_ns > 0 && wait_end_ns > wait_start_ns) {

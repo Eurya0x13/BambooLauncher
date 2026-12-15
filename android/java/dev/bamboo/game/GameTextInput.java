@@ -37,6 +37,8 @@ final class GameTextInput extends SurfaceView {
     GameTextInput(Context context) {
         super(context);
         keyboard = context.getSystemService(InputMethodManager.class);
+        // The IME focuses the full game surface. Only Minecraft draws focus feedback.
+        setDefaultFocusHighlightEnabled(false);
         setFocusableInTouchMode(true);
         tapPadding = Math.round(18 * getResources().getDisplayMetrics().density);
         if (Build.VERSION.SDK_INT < 30) {

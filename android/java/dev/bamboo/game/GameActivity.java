@@ -754,6 +754,17 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             textInput.open();
             refreshControlOverlay();
         });
+        // Cursor capture can change between overlay polls. Hit-test each new finger
+        // against the live layer, without reassigning an existing drag to a new screen.
+        view.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if ((action == android.view.MotionEvent.ACTION_DOWN
+                    || action == android.view.MotionEvent.ACTION_POINTER_DOWN)
+                    && controlOverlay == view && nativePadSession() != controlSession) {
+                refreshControlOverlay();
+            }
+            return controlOverlay != view;
+        });
         view.setSink(new ControlOverlayView.Sink() {
             @Override public void onPadKey(int binding, boolean pressed, boolean menuLayer) {
                 nativePadInput(controlSession, binding, pressed, menuLayer);

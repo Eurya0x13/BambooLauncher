@@ -381,7 +381,8 @@ public final class ControlOverlayView extends View {
         Insets safe = StartupPanel.safeInsets(insets);
         if (safeLeft != safe.left || safeTop != safe.top || safeRight != safe.right || safeBottom != safe.bottom) {
             if (mode == MODE_EDIT) finishEditorDrag(false);
-            else releaseAllInputs();
+            // Transient system bars move the controls without ending the touch stream.
+            // Keep each pointer's owner and the joystick origin until UP or CANCEL.
             updateSafeInsets(insets);
             recomputeLayout();
             invalidate();

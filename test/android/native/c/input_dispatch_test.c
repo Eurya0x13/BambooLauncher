@@ -31,7 +31,7 @@ static void button(void *w, int number, bool pressed) {
     f->inside_button = true;
     record(f, pressed ? 'B' : 'b', number, 0);
     if (f->close_menu_on_click && pressed)
-        bamboo_input_cursor(&f->state, &sink, f, true, f->state.generation + 1);
+        bamboo_input_cursor(&f->state, true, f->state.generation + 1);
     f->inside_button = false;
 }
 static void move(void *w, bool relative, double x, double y) {
@@ -58,7 +58,7 @@ static InputEvent finger(TouchPhase phase, double x, unsigned generation) {
 
 static void ordered_burst(void) {
     Fixture f = {0};
-    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    bamboo_input_cursor(&f.state, true, 1);
     InputQueue queue = {0};
     assert(bamboo_input_push(&queue, finger(TOUCH_DOWN, 0, 1)));
     for (int i = 1; i <= 512; i++)
@@ -81,7 +81,7 @@ static void ordered_burst(void) {
 
 static void simultaneous_sources(void) {
     Fixture f = {0};
-    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    bamboo_input_cursor(&f.state, true, 1);
     InputEvent events[] = {
         {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = -1},
         finger(TOUCH_DOWN, 2, 1),
@@ -117,7 +117,7 @@ static void cursor_change_inside_callback(void) {
     expect(&f, 3, 'B', 0);
     expect(&f, 4, 'b', 0);
     expect(&f, 5, 'K', 'D');
-    bamboo_input_cursor(&f.state, &sink, &f, false, 2);
+    bamboo_input_cursor(&f.state, false, 2);
     dispatch(&f, events + 5, 1);
     assert(f.count == 7);
     expect(&f, 6, 'k', 'D');
@@ -148,7 +148,7 @@ static void editor_shortcut_and_repeat(void) {
 
 static void pad_look_and_menu_assist(void) {
     Fixture f = {0};
-    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    bamboo_input_cursor(&f.state, true, 1);
     InputEvent look_events[] = {
         {.type = INPUT_PAD_LOOK, .generation = 1, .look = {3.5, -1.0}},
         {.type = INPUT_PAD_LOOK, .generation = 1, .look = {6.5, 2.0}},
@@ -165,9 +165,8 @@ static void pad_look_and_menu_assist(void) {
     assert(f.calls[2].x == 4.0);
 
     // Switching to menu auto-releases captured pad keys and allows menu assist bindings.
-    bamboo_input_cursor(&f.state, &sink, &f, false, 2);
-    assert(f.count == 4);
-    expect(&f, 3, 'k', GLFW_KEY_LEFT_SHIFT);
+    bamboo_input_cursor(&f.state, false, 2);
+    assert(f.count == 3);
     InputEvent menu_events[] = {
         {.type = INPUT_MENU_PAD_PRESS, .generation = 2, .key.binding = GLFW_KEY_LEFT_SHIFT},
         {.type = INPUT_PAD_LOOK, .generation = 2, .look = {9.0, 0.0}},
@@ -175,6 +174,7 @@ static void pad_look_and_menu_assist(void) {
     };
     dispatch(&f, menu_events, sizeof(menu_events) / sizeof(*menu_events));
     assert(f.count == 6);
+    expect(&f, 3, 'k', GLFW_KEY_LEFT_SHIFT);
     expect(&f, 4, 'K', GLFW_KEY_LEFT_SHIFT);
     expect(&f, 5, 'k', GLFW_KEY_LEFT_SHIFT);
 }
@@ -190,13 +190,13 @@ static void background_and_resume(void) {
     assert(bamboo_pad_session(true, 1, 1, true) != play);
 
     Fixture f = {0};
-    bamboo_input_cursor(&f.state, &sink, &f, true, 1);
+    bamboo_input_cursor(&f.state, true, 1);
     InputEvent held[] = {
         {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = 'W'},
         {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = -1},
     };
     dispatch(&f, held, 2);
-    bamboo_input_cursor(&f.state, &sink, &f, false, 2);
+    bamboo_input_cursor(&f.state, false, 2);
     bamboo_input_release(&f.state, &sink, &f);
     assert(f.count == 4);
     expect(&f, 2, 'k', 'W');
@@ -212,8 +212,8 @@ static void background_and_resume(void) {
     assert(!f.state.gesture.active);
     expect(&f, f.count - 1, 'k', GLFW_KEY_LEFT_SHIFT);
     size_t released = f.count;
-    bamboo_input_cursor(&f.state, &sink, &f, true, 3);
-    bamboo_input_cursor(&f.state, &sink, &f, false, 4);
+    bamboo_input_cursor(&f.state, true, 3);
+    bamboo_input_cursor(&f.state, false, 4);
     dispatch(&f, menu_events, 2);
     assert(f.count == released && !f.state.gesture.active);
 }
@@ -236,7 +236,26 @@ static void external_input(void) {
     expect(&f, 2, 'k', 'W');
 }
 
+static void inventory_transition(void) {
+    Fixture f = {0};
+    bamboo_input_cursor(&f.state, true, 1);
+    InputEvent held[] = {
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = 'E'},
+        {.type = INPUT_PAD_PRESS, .generation = 1, .key.binding = -1},
+    };
+    dispatch(&f, held, 2);
+    bamboo_input_cursor(&f.state, false, 2);
+    assert(f.count == 2); // No reentrant callback during screen initialization.
+    dispatch(&f, NULL, 0);
+    assert(f.count == 4);
+    expect(&f, 2, 'k', 'E');
+    expect(&f, 3, 'b', 0);
+    dispatch(&f, NULL, 0);
+    assert(f.count == 4);
+}
+
 int main(void) {
+    inventory_transition();
     external_input();
     ordered_burst();
     simultaneous_sources();

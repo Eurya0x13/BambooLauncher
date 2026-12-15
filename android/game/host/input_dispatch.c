@@ -45,19 +45,18 @@ static void clear_bindings(InputState *state, const InputSink *sink, void *windo
 
 void bamboo_input_release(InputState *state, const InputSink *sink, void *window) {
     state->gesture = (TouchGesture){0};
+    state->release_controls = false;
     clear_bindings(state, sink, window, UINT8_MAX);
 }
 
-void bamboo_input_cursor(InputState *state, const InputSink *sink, void *window, bool captured,
-                         unsigned generation) {
+void bamboo_input_cursor(InputState *state, bool captured, unsigned generation) {
     if (state->captured == captured) return;
     state->generation = generation;
     state->captured = captured;
     state->gesture = (TouchGesture){0};
-    // GLFW clients can switch modes inside a press callback. Deliver its release
-    // after the callback returns, before dispatching the next queued input.
-    if (state->dispatching) state->release_controls = true;
-    else clear_bindings(state, sink, window, GESTURE | PAD);
+    // setScreen unlocks the cursor before the new screen's event handlers exist.
+    // Never call back into the client from glfwSetInputMode, even outside a poll.
+    state->release_controls = true;
 }
 
 static void release_old_controls(InputState *state, const InputSink *sink, void *window) {
@@ -114,7 +113,6 @@ static void editor_key(InputState *state, const InputSink *sink, void *window, i
 
 void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *window,
                            const InputQueue *queue, double density, int64_t now_ns) {
-    state->dispatching = true;
     TouchUpdate move = {0};
     for (size_t i = 0; i < queue->count; i++) {
         const InputEvent *event = &queue->events[i];
@@ -200,6 +198,5 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
     }
     flush_move(state, sink, window, &move);
     if (now_ns >= 0) apply_touch(state, sink, window, bamboo_touch_hold(&state->gesture, now_ns));
-    state->dispatching = false;
     release_old_controls(state, sink, window);
 }
