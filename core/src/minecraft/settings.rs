@@ -307,6 +307,10 @@ pub struct MemoryInfo {
 }
 
 impl MemoryInfo {
+    pub(crate) fn base_heap(modded: bool) -> u32 {
+        if modded { 4096 } else { 2560 }
+    }
+
     #[cfg(not(target_os = "android"))]
     pub fn read() -> Option<Self> {
         let mut system = sysinfo::System::new().ok()?;
@@ -350,17 +354,21 @@ impl MemoryInfo {
                 setting.limit_mib.clamp(info.minimum(), info.total_mib)
             });
         }
-        let Some(info) = info else {
-            return if modded { 4096 } else { 2048 };
-        };
-        let planned = if modded {
-            (info.total_mib / 3).clamp(3072, 8192)
+        let base = Self::base_heap(modded);
+        info.map_or(base, |host| host.heap_budget(base))
+    }
+
+    pub(crate) fn heap_budget(self, planned: u32) -> u32 {
+        // MemAvailable includes reclaimable pages. Reserve room for native allocations,
+        // graphics and the OS, but keep the existing minimum for low-memory launches.
+        let reserve = if cfg!(target_os = "android") {
+            (self.total_mib / 8).clamp(768, 2048)
         } else {
-            (info.total_mib / 4).clamp(1536, 4096)
+            (self.total_mib / 16).clamp(512, 2048)
         };
         planned
-            .min(info.available_mib.saturating_sub(512))
-            .clamp(info.minimum(), info.total_mib)
+            .min(self.available_mib.saturating_sub(reserve))
+            .clamp(self.minimum(), self.total_mib)
     }
 }
 

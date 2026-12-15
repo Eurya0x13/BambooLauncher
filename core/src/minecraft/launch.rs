@@ -17,6 +17,7 @@ mod game_agent;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod graphics;
 pub mod health;
+mod heap;
 #[cfg(not(target_os = "android"))]
 mod host;
 #[cfg(any(target_os = "android", test))]
@@ -67,7 +68,7 @@ use super::{
     java_requirement, loaders,
     manifest::{Artifact, AssetIndex, Library, Platform, Profile, Rule, library_path, safe_name},
     multiplayer::ServerAddress,
-    settings::{GAME_USE_LOCK, GameDownloadSource, GameOptions, MemoryInfo, jvm_arguments},
+    settings::{GAME_USE_LOCK, GameDownloadSource, GameOptions, jvm_arguments},
 };
 #[cfg(not(target_os = "android"))]
 pub use host::HostOptions;
@@ -719,14 +720,21 @@ fn run(
             jvm.push(logging.argument.replace("${path}", &path_text(&path)?));
         }
         let extra = jvm_arguments(&request.game.jvm_args)?;
-        let allocated = MemoryInfo::allocation(
-            MemoryInfo::read(),
-            request.game.memory,
-            request.loader != Loader::Vanilla,
-        );
-        if !extra.iter().any(|arg| arg.starts_with("-Xmx")) {
-            jvm.push(format!("-Xmx{allocated}m"));
-        }
+        #[cfg(target_os = "android")]
+        let unified_gc = !runtime.join("lib/rt.jar").is_file();
+        #[cfg(not(target_os = "android"))]
+        let unified_gc = runtime.major >= 9
+            && (runtime.vm_name.starts_with("OpenJDK ")
+                || runtime.vm_name.starts_with("Java HotSpot("));
+        heap::configure(
+            request,
+            &game,
+            required,
+            unified_gc && matches!(purpose, Purpose::Launch),
+            &mut jvm,
+            &extra,
+            &mut log,
+        )?;
         jvm.extend(extra);
         let main = layer
             .as_ref()
