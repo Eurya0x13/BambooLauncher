@@ -63,7 +63,7 @@ public final class ControlOverlayView extends View {
     private static final float SNAP_DP = 4f;
     private static final float SPRINT_TARGET_RADII = 3f;
     private static final float SPRINT_TARGET_DP = 13f;
-    private static final float SPRINT_HOLD_RADII = 0.92f;
+    private static final float SPRINT_HOLD_RADII = 1.30f;
 
     private ControlProfile.Profile profile;
     private Sink sink;
@@ -110,6 +110,14 @@ public final class ControlOverlayView extends View {
     private boolean joyW, joyA, joyS, joyD;
     private float joyTargetY;
     private boolean joySprintHeld, joySprintArmed;
+    private boolean walkPending;
+    private final Runnable resumeWalk = () -> {
+        if (!walkPending) return;
+        walkPending = false;
+        if (joystickPointerSlot < 0 || !isAttachedToWindow()) return;
+        setJoystickKey('W', true, joyW);
+        joyW = true;
+    };
 
     // Test-mode live telemetry.
     private float testLookDx, testLookDy;
@@ -348,6 +356,7 @@ public final class ControlOverlayView extends View {
         }
         joystickPointerSlot = -1;
         joystickWidgetIndex = -1;
+        cancelWalkResume();
         joyW = joyA = joyS = joyD = false;
         joySprintArmed = false;
         joySprintHeld = false;
@@ -825,8 +834,18 @@ public final class ControlOverlayView extends View {
             nextA = nx < -SECTOR_THRESHOLD;
             nextD = nx > SECTOR_THRESHOLD;
         }
-        setJoystickKey('W', nextW, joyW);
-        joyW = nextW;
+        // Leave room to walk at the rim. Sideways travel must not shorten the forward pull.
+        boolean sprint = w.sprintLock && nextW && -dy >= joyRadius * SPRINT_HOLD_RADII;
+        if (!nextW || sprint) {
+            cancelWalkResume();
+        } else if (joySprintHeld) {
+            // Vanilla can keep sprinting after Ctrl is released. Let a 50 ms game tick
+            // observe forward released before restoring only the joystick's W binding.
+            walkPending = postDelayed(resumeWalk, 65L);
+        }
+        boolean forward = nextW && !walkPending;
+        setJoystickKey('W', forward, joyW);
+        joyW = forward;
         setJoystickKey('A', nextA, joyA);
         joyA = nextA;
         setJoystickKey('S', nextS, joyS);
@@ -834,8 +853,6 @@ public final class ControlOverlayView extends View {
         setJoystickKey('D', nextD, joyD);
         joyD = nextD;
 
-        // Full forward holds sprint. Only reaching the marker allows hands-free sprint.
-        boolean sprint = w.sprintLock && nextW && norm >= SPRINT_HOLD_RADII;
         joySprintArmed = sprint && !Float.isNaN(joyTargetY) && y <= joyTargetY + SPRINT_TARGET_DP * density
                 && Math.abs(dx) <= joyRadius * 0.65f;
         if (joySprintHeld != sprint) {
@@ -845,7 +862,14 @@ public final class ControlOverlayView extends View {
         invalidate();
     }
 
+    private void cancelWalkResume() {
+        if (!walkPending) return;
+        removeCallbacks(resumeWalk);
+        walkPending = false;
+    }
+
     private void releaseJoystick(boolean completed) {
+        cancelWalkResume();
         int index = joystickWidgetIndex;
         joystickPointerSlot = -1;
         if (index < 0 || index >= profile.controlCount()) return;
