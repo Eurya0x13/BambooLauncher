@@ -74,6 +74,21 @@ size_t bamboo_display_modes(BambooDisplayMode *modes, size_t capacity, BambooDis
 
 bool bamboo_configure_mobilegl(const char *files);
 void bamboo_legacy_renderer(const char *library);
+typedef struct {
+    const char *external_dir;
+    const char *backend;
+    const char *lwjgl;
+    const char *vulkan_driver;
+    const char *renderer_library;
+    const char *gl_vendor;
+    const char *gl_renderer;
+    const char *gl_version;
+    const char *soc_manufacturer;
+    const char *soc_model;
+    const char *device_model;
+} BambooRuntimeEnv;
+void bamboo_runtime_env_record(const BambooRuntimeEnv *env);
+void bamboo_runtime_env_handoff(void);
 #if BAMBOO_ANDROID_SWAPPY
 void bamboo_swappy_init(ANativeActivity *activity);
 void bamboo_swappy_shutdown(void);

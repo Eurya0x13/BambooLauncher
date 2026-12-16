@@ -287,6 +287,7 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_game_GameActivity_nativeCompleteStart
     if (completed) atomic_store_explicit(&active, false, memory_order_release);
     pthread_mutex_unlock(&lock);
     if (completed) {
+        bamboo_runtime_env_handoff();
         __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_STARTUP_HANDOFF mode=%s revision=%u",
             expected == BAMBOO_STARTUP_READY ? "lifecycle" : "original-splash", revision);
     }
