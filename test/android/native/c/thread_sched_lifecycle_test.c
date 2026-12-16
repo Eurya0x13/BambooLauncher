@@ -17,7 +17,16 @@ static char render_path[32];
 static pid_t render_tid;
 static int nice_value, writes;
 static bool fail_first_write;
-static unsigned scans;
+static unsigned scans, clock_selections;
+static bool fallback;
+
+int __real_pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clock);
+
+int __wrap_pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clock) {
+    assert(clock == CLOCK_MONOTONIC);
+    ++clock_selections;
+    return fallback ? EINVAL : __real_pthread_condattr_setclock(attr, clock);
+}
 static sem_t scanned;
 
 int __real_openat(int directory, const char *path, int flags, ...);
@@ -55,13 +64,18 @@ int __wrap_sched_setaffinity(pid_t tid, size_t size, const cpu_set_t *mask) {
 }
 
 int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *lock, const struct timespec *deadline) {
-    (void)deadline;
+    struct timespec now;
+    assert(!clock_gettime(fallback ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now));
+    assert(labs(deadline->tv_sec - now.tv_sec) <= 2);
     if (++scans < 3) return ETIMEDOUT;
     assert(sem_post(&scanned) == 0);
     return pthread_cond_wait(cond, lock);
 }
 
-int main(void) {
+unsigned bamboo_adpf_frame_pressure(void) { return 0; }
+
+int main(int argc, char **argv) {
+    fallback = argc > 1 && !strcmp(argv[1], "fallback");
     render_tid = gettid();
     snprintf(render_path, sizeof(render_path), "%d/stat", (int)render_tid);
     assert(sem_init(&scanned, 0, 0) == 0);
@@ -76,6 +90,7 @@ int main(void) {
         timeout.tv_sec += 5;
         assert(sem_timedwait(&scanned, &timeout) == 0);
         bamboo_thread_sched_stop();
+        assert(clock_selections == 1);
         assert(nice_value == 0 && writes == 2 + fail_first_write);
     }
     assert(sem_destroy(&scanned) == 0);

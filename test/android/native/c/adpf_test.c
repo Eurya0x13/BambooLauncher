@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 static unsigned starts, stops, creates, closes, updates, reports, revision;
-static bool deny_session, refuse_update;
+static bool nohal, deny_session, refuse_update;
 static int64_t now_ns, last_report, target_ns;
 static bool reject_target, modern, partial, legacy, reject_split;
 static int64_t cpu_ns;
@@ -88,7 +88,7 @@ size_t bamboo_thread_sched_submitters(pid_t *tids, size_t capacity) {
     return 1;
 }
 
-static struct APerformanceHintManager *get_manager(void) { return &manager; }
+static struct APerformanceHintManager *get_manager(void) { return nohal ? NULL : &manager; }
 
 static void check_threads(const pid_t *tids, size_t count) {
     assert(tids[0] == render_tid);
@@ -178,6 +178,23 @@ static void present(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "nohal")) {
+        nohal = true;
+        bamboo_adpf_set_foreground(true, 1);
+        present();
+        present();
+        assert(!creates && bamboo_adpf_frame_pressure() == 960);
+        assert(!bamboo_adpf_frame_pressure());
+        bamboo_adpf_reset_frame();
+        frame();
+        bamboo_adpf_note_sleep(2000000, 0);
+        frame();
+        assert(bamboo_adpf_frame_pressure() == 720);
+        frame();
+        bamboo_adpf_set_foreground(false, 2);
+        assert(!bamboo_adpf_frame_pressure());
+        return 0;
+    }
     if (argc > 1) {
         legacy = !strcmp(argv[1], "legacy");
         partial = !strcmp(argv[1], "partial");

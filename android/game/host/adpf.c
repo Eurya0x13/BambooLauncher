@@ -82,6 +82,40 @@ static struct {
     .lock = PTHREAD_MUTEX_INITIALIZER,
 };
 
+// The render thread owns the filter under adpf.lock. Never take that lock
+// from BambooSched: closing a session joins the worker with the lock held.
+static atomic_uint pressure;
+static int64_t last_present, last_budget;
+static unsigned filtered, last_scene;
+
+unsigned bamboo_adpf_frame_pressure(void) {
+    return atomic_exchange_explicit(&pressure, 0, memory_order_relaxed);
+}
+
+static void reset_pressure(void) {
+    last_present = 0;
+    filtered = 0;
+    atomic_store_explicit(&pressure, 0, memory_order_relaxed);
+}
+
+static void measure_pressure(int64_t now, int64_t end, int64_t budget) {
+    unsigned scene = atomic_load(&scene_state);
+    int64_t work = end - last_present - adpf.sleep_ns;
+    if (!last_present || budget != last_budget || scene != last_scene ||
+        end > now || work <= 100000 || work >= 200000000) {
+        reset_pressure();
+    } else {
+        // Bound the influence of a single long frame on the 1/8 EWMA.
+        unsigned sample = (unsigned)(work * 1000 / budget);
+        if (sample > 3000) sample = 3000;
+        filtered = filtered ? (filtered * 7 + sample + 4) / 8 : sample;
+        atomic_store_explicit(&pressure, filtered, memory_order_relaxed);
+    }
+    last_present = now;
+    last_scene = scene;
+    last_budget = budget;
+}
+
 static int64_t monotonic_ns(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
@@ -153,6 +187,7 @@ static void release_work_locked(void) {
 }
 
 static void close_session_locked(void) {
+    reset_pressure();
     release_work_locked();
     bamboo_thread_sched_stop();
     if (adpf.session && adpf.close_session) {
@@ -235,6 +270,7 @@ static void bind_presenter_locked(pid_t tid) {
 void bamboo_adpf_presented(void) {
     pthread_mutex_lock(&adpf.lock);
     if (adpf.foreground) bind_presenter_locked(current_tid());
+    reset_pressure();
     // No measured work interval. Never carry it into a later EGL sample.
     adpf.frame_start_ns = 0;
     adpf.sleep_ns = 0;
@@ -284,12 +320,15 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
 
     pthread_mutex_lock(&adpf.lock);
     if (!focused || !adpf.foreground) {
+        reset_pressure();
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
     bind_presenter_locked(tid);
+    if (target_ns > 0) measure_pressure(now, work_end_ns, clamped_target);
+    else reset_pressure();
     load_api_locked();
     if (!adpf.available || target_ns <= 0 || (vk && !adpf.vulkan)) {
         adpf.frame_start_ns = 0;
@@ -306,6 +345,7 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
         apply_hint_threads_locked(tid, clamped_target, now);
     }
     if (!adpf.session) {
+        adpf.sleep_ns = 0;
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
@@ -347,7 +387,7 @@ void bamboo_adpf_note_sleep(int64_t sleep_ns, int64_t cpu_start_ns) {
     }
     const int32_t tid = current_tid();
     pthread_mutex_lock(&adpf.lock);
-    if (adpf.session && adpf.render_tid == tid) {
+    if (adpf.render_tid == tid) {
         adpf.sleep_ns += sleep_ns;
         if (cpu_start_ns > 0) {
             int64_t end = bamboo_adpf_cpu_time();
@@ -359,6 +399,7 @@ void bamboo_adpf_note_sleep(int64_t sleep_ns, int64_t cpu_start_ns) {
 
 void bamboo_adpf_reset_frame(void) {
     pthread_mutex_lock(&adpf.lock);
+    reset_pressure();
     adpf.frame_start_ns = 0;
     adpf.sleep_ns = 0;
     pthread_mutex_unlock(&adpf.lock);

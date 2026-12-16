@@ -3,12 +3,16 @@
 
 #include <assert.h>
 
+static unsigned frame_pressure;
+unsigned bamboo_adpf_frame_pressure(void) { return frame_pressure; }
+
 static const char *comm;
 static unsigned born = 42;
 static RenderPolicy policy;
 static unsigned ticks, writes, nice_writes;
 static unsigned long long sched_run_ns, sched_wait_ns;
 static bool use_schedstat;
+static unsigned long long render_run, render_wait;
 static int64_t sample_time;
 static int boot_seconds = 2;
 static bool fail_write;
@@ -18,7 +22,8 @@ static volatile int current_nice = -10;
 int __wrap_openat(int dir, const char *path, int flags, ...) {
     (void)dir;
     (void)flags;
-    if (atoi(path) != getpid()) return -1;
+    const bool renderer = atoi(path) == INT_MAX;
+    if (!renderer && atoi(path) != getpid()) return -1;
     const char *slash = strchr(path, '/');
     if (slash && strcmp(slash, "/schedstat") == 0) {
         if (!use_schedstat) {
@@ -27,7 +32,8 @@ int __wrap_openat(int dir, const char *path, int flags, ...) {
         }
         int fds[2];
         assert(pipe(fds) == 0);
-        assert(dprintf(fds[1], "%llu %llu 1\n", sched_run_ns, sched_wait_ns) > 0);
+        assert(dprintf(fds[1], "%llu %llu 1\n", renderer ? render_run : sched_run_ns,
+                       renderer ? render_wait : sched_wait_ns) > 0);
         close(fds[1]);
         return fds[0];
     }
@@ -393,6 +399,115 @@ int main(void) {
     ManagedTask gc = {.task.tid = getpid(), .attempts_left = 1};
     apply_policy(&gc, BAMBOO_THREAD_CONCURRENT_GC, &pools, true, NULL, 100);
     assert(CPU_EQUAL(&mask, &pools.non_prime) && current_nice == 10);
+    assert(!candidate(BAMBOO_THREAD_NORMAL, "mali-utility-wo"));
+    assert(!candidate(BAMBOO_THREAD_OTHER, "Sound engine"));
+    assert(!candidate(BAMBOO_THREAD_SUBMIT, "gdrv1"));
+    assert(!candidate(BAMBOO_THREAD_SERVER, "Server thread"));
+    assert(!candidate(BAMBOO_THREAD_STW, "VM Thread"));
+    const char *protected[] = {"Netty Local IO", "Netty Server IO", "Finalizer", "Reference Handl",
+        "Service Thread", "Monitor Deflati", "Common-Cleaner", "Signal Dispatch", "VsyncReceiver", "InsetsAnimation"};
+    for (size_t i = 0; i < sizeof(protected) / sizeof(*protected); ++i)
+        assert(!candidate(bamboo_thread_role(protected[i], false), protected[i]));
+    Pressure severe = {.heat = 3};
+    assert(!desired_cap(BAMBOO_THREAD_OTHER, false, &severe));
+    assert(desired_cap(BAMBOO_THREAD_OTHER, true, &severe) == 10);
+    BambooThreadRole pools_to_limit[] = {BAMBOO_THREAD_COMPILER, BAMBOO_THREAD_BUILDER,
+        BAMBOO_THREAD_CONCURRENT_GC, BAMBOO_THREAD_WORKER, BAMBOO_THREAD_NORMAL};
+    for (size_t i = 0; i < sizeof(pools_to_limit) / sizeof(*pools_to_limit); ++i)
+        assert(desired_cap(pools_to_limit[i], false, &severe) == 10);
+
+    ManagedTask short_sample = {.ticks_only = true};
+    Task busy_task = {.cpu_ticks = 18};
+    assert(demand(-1, &short_sample, &busy_task, 399, 100) < 0);
+    assert(demand(-1, &short_sample, &busy_task, 450, 100) == 0.4);
+
+    Pressure pressure = {0};
+    for (int i = 0; i < 4; ++i) update_pressure(&pressure, .01, 1500, 0);
+    assert(!pressure.contended);
+    update_pressure(&pressure, .04, 1100, 0);
+    assert(!pressure.contended);
+    update_pressure(&pressure, .04, 1100, 0);
+    assert(pressure.contended);
+    for (int i = 0; i < 3; ++i) update_pressure(&pressure, .03, 1100, 0);
+    assert(pressure.contended);
+    update_pressure(&pressure, .01, 1100, 0);
+    update_pressure(&pressure, .01, 1100, 0);
+    assert(pressure.contended);
+    update_pressure(&pressure, .02, 1100, 0);
+    assert(!pressure.contended);
+    update_pressure(&pressure, .08, 0, 0);
+    assert(!pressure.contended);
+    update_pressure(&pressure, .08, 0, 0);
+    assert(pressure.contended);
+    update_pressure(&pressure, .04, 900, 0);
+    update_pressure(&pressure, .04, 900, 0);
+    assert(pressure.contended);
+    update_pressure(&pressure, .04, 900, 0);
+    assert(!pressure.contended);
+    update_pressure(&pressure, .06, 900, 2);
+    update_pressure(&pressure, .06, 900, 2);
+    assert(pressure.contended);
+    monitor.closed_loop = true;
+    monitor.render_tid = INT_MAX;
+    policy = (RenderPolicy){0};
+    use_schedstat = true;
+    for (int builder = 0; builder < 2; ++builder) {
+        count = 0;
+        comm = builder ? "Worker-Main-1" : "Mystery Pool";
+        mask = pools.allowed;
+        current_nice = builder ? -10 : 0;
+        const int base = builder ? 4 : 0;
+        for (int i = 0; i < 4; ++i) scan_sched(5, 50, 250, false);
+        assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
+        frame_pressure = 1100;
+        render_run += 96000000;
+        render_wait += 4000000;
+        scan_sched(5, 50, 250, false);
+        assert(current_nice == base);
+        render_run += 96000000;
+        render_wait += 4000000;
+        scan_sched(5, 50, 250, false);
+        assert(current_nice == (builder ? 8 : 6) && CPU_EQUAL(&mask, &pools.background));
+        frame_pressure = 900;
+        for (int i = 0; i < 3; ++i) scan_sched(5, 50, 250, false);
+        assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
+        bamboo_thread_sched_thermal(2);
+        scan_sched(5, 50, 250, false);
+        assert(current_nice == (builder ? 8 : 6));
+        bamboo_thread_sched_thermal(3);
+        scan_sched(0, 0, 0, false);
+        assert(current_nice == 10);
+        scan_sched(0, 0, 0, false);
+        assert(current_nice == (builder ? 10 : 0));
+        if (!builder) assert(CPU_EQUAL(&mask, &pools.allowed));
+        bamboo_thread_sched_thermal(0);
+        scan_sched(0, 0, 0, false);
+        assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
+    }
+    // Thermal limits restore the post-role baseline on cooling, even after
+    // transient failures. A missing nice allowance must never strand a task.
+    ManagedTask compiler = {.task.tid = getpid(), .candidate = true};
+    mask = pools.non_prime;
+    current_nice = 10;
+    monitor.pressure.heat = 2;
+    control_task(-1, &compiler, &compiler.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
+    assert(CPU_EQUAL(&mask, &pools.background) && current_nice == 10);
+    monitor.pressure.heat = 1;
+    fail_write = true;
+    control_task(-1, &compiler, &compiler.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
+    assert(compiler.moved);
+    fail_write = false;
+    control_task(-1, &compiler, &compiler.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
+    assert(!compiler.moved && CPU_EQUAL(&mask, &pools.non_prime));
+    monitor.nice_floor = 20;
+    current_nice = 0;
+    adjust_cap(&compiler, 6, &pools);
+    assert(current_nice == 0 && compiler.moved);
+    assert(restore_task(&compiler) && CPU_EQUAL(&mask, &pools.non_prime));
+    CPU_ZERO(&mask);
+    CPU_SET(1, &mask);
+    adjust_cap(&compiler, 10, &pools);
+    assert(!compiler.moved && !compiler.lowered);
     free(tasks);
     puts("Builder affinity recovery, retry and inheritance sanitization passed");
 }

@@ -36,9 +36,10 @@ rates_source="$game/present/frame_rates.c"
 "$scratch/thread_sched_test"
 "${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
     "$game/host/thread_sched.c" "$c_tests/thread_sched_lifecycle_test.c" \
-    -Wl,--wrap=openat,--wrap=getpriority,--wrap=setpriority,--wrap=sched_setaffinity,--wrap=pthread_cond_timedwait \
+    -Wl,--wrap=openat,--wrap=getpriority,--wrap=setpriority,--wrap=sched_setaffinity,--wrap=pthread_condattr_setclock,--wrap=pthread_cond_timedwait \
     -o "$scratch/thread_sched_lifecycle_test"
 "$scratch/thread_sched_lifecycle_test"
+"$scratch/thread_sched_lifecycle_test" fallback
 "${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
     "$c_tests/thread_sched_builder_test.c" \
     -Wl,--wrap=openat,--wrap=clock_gettime,--wrap=getpriority,--wrap=setpriority,--wrap=sched_getaffinity,--wrap=sched_setaffinity \
@@ -52,6 +53,7 @@ rates_source="$game/present/frame_rates.c"
 "$scratch/adpf_test" modern
 "$scratch/adpf_test" partial
 "$scratch/adpf_test" legacy
+"$scratch/adpf_test" nohal
 "${CC:-cc}" "${cc_flags[@]}" -D_POSIX_C_SOURCE=200809L -pthread \
     "$game/host/event_wait.c" "$c_tests/event_wait_test.c" -o "$scratch/event_wait_test"
 "${CC:-cc}" "${cc_flags[@]}" "$c_tests/surface_lifecycle_test.c" -o "$scratch/surface_lifecycle_test"

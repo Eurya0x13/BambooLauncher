@@ -2,6 +2,7 @@
 #include "host.h"
 #include "startup_state.h"
 #include "adpf.h"
+#include "thread_sched.h"
 #if BAMBOO_ANDROID_VULKAN_GAME
 #include "display_timeline.h"
 #include "controller.h"
@@ -27,6 +28,12 @@ static void game_scene_changed(JNIEnv *env, jclass cls, jint scene) {
     (void)cls;
     bamboo_adpf_scene((unsigned)scene);
     atomic_store_explicit(&game_scene, scene & 7, memory_order_relaxed);
+}
+
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeThermalStatus(JNIEnv *env, jclass cls, jint status) {
+    (void)env;
+    (void)cls;
+    bamboo_thread_sched_thermal(status);
 }
 
 JNIEXPORT jint JNICALL Java_dev_bamboo_game_GameActivity_nativeGameScene(JNIEnv *env, jclass cls) {

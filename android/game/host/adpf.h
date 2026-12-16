@@ -5,6 +5,8 @@
 #include <stdint.h>
 
 void bamboo_adpf_set_foreground(bool foreground, uint64_t revision);
+// Single consumer (BambooSched). 1000 = one frame budget, 0 = no new data.
+unsigned bamboo_adpf_frame_pressure(void);
 // Accepted onscreen present without a measured work interval (Vulkan).
 void bamboo_adpf_presented(void);
 // Call after an accepted swap. work_end_ns is CLOCK_MONOTONIC at swap entry.

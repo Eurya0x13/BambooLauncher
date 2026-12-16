@@ -190,9 +190,14 @@ static void check_jvm_defaults(void) {
     assert(!contains(explicit_pools, count, "-XX:ParallelGCThreads=6"));
 }
 
+unsigned bamboo_adpf_frame_pressure(void) { return 0; }
+
 int main(void) {
     check_pools();
     check_roles();
+    // Dynamic exclusions must not reclassify ordinary threads for the static policy.
+    assert(bamboo_thread_role("Netty Local IO", false) == BAMBOO_THREAD_OTHER);
+    assert(bamboo_thread_role("Unknown Mod", false) == BAMBOO_THREAD_OTHER);
     check_mod_roles();
     check_jvm_defaults();
     assert(unsetenv("BAMBOO_TEST_SCHED_SWITCH") == 0);

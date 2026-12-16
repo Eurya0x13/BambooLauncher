@@ -41,6 +41,7 @@ bool bamboo_game_switch(const char *environment, const char *property, bool fall
 
 // The ADPF owner serializes start and stop. Snapshot readers never scan /proc.
 bool bamboo_thread_sched_start(pid_t render_tid);
+void bamboo_thread_sched_thermal(int status);
 void bamboo_thread_sched_stop(void);
 unsigned bamboo_thread_sched_revision(void);
 size_t bamboo_thread_sched_submitters(pid_t *tids, size_t capacity);

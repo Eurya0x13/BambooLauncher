@@ -78,6 +78,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private static native void nativeSurfacePaused();
     private static native void nativeBeginStartup();
     private static native int nativeGameScene();
+    private static native void nativeThermalStatus(int status);
     private static native int[] nativeStartupSnapshot();
     private static native boolean nativeCompleteStartup(int stage);
     private static native void nativeDisplayModes(
@@ -266,11 +267,18 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                     Log.w("BambooGame", "Cannot observe thermal status", error);
                 }
             }
+            try {
+                publish(power.getCurrentThermalStatus());
+            } catch (RuntimeException error) {
+                Log.w("BambooGame", "Cannot read thermal status", error);
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) run();
         }
 
         void stop() {
             uiHandler.removeCallbacks(this);
+            lastStatus = -1;
+            nativeThermalStatus(0);
             if (!registered) return;
             try {
                 power.removeThermalStatusListener(this);
@@ -281,7 +289,12 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
 
         @Override public void onThermalStatusChanged(int status) {
-            if (!resumed || !registered || status == lastStatus) return;
+            if (resumed && registered) publish(status);
+        }
+
+        private void publish(int status) {
+            if (status == lastStatus) return;
+            nativeThermalStatus(status);
             lastStatus = status;
             Log.i("BambooGame", "BAMBOO_THERMAL status=" + status);
         }
