@@ -28,3 +28,16 @@ codegen-units = 16
 incremental = true
 debug = 2
 strip = "none"
+
+# Android builds Core and UI as path dependencies in a generated workspace.
+# Keep full, separate DWARF for our code even under the dependency override.
+[profile.fast.package."*"]
+debug = "line-tables-only"
+
+[profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-launcher]
+debug = 2
+split-debuginfo = "unpacked"
