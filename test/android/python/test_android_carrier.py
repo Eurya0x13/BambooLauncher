@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts/android"
@@ -179,3 +180,19 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
         self.make_runtime(17).write_bytes(b"partial")
         with self.assertRaisesRegex(ValueError, "checksum mismatch"):
             RUNTIMES["prepare"](self.root / "dist", self.cache)
+
+    def test_verified_cache_rechecks_only_changed_runtime(self):
+        prepare = RUNTIMES["prepare"]
+        source = self.root / "dist"
+        prepare(source, self.cache)
+        with patch.object(tarfile, "open", wraps=tarfile.open) as opened:
+            prepare(source, self.cache)
+            opened.assert_not_called()
+            name = "jre17-android-arm64.tar.xz"
+            (self.cache / name).write_bytes(b"broken")
+            prepare(source, self.cache)
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual((self.cache / name).read_bytes(), (source / name).read_bytes())
+        self.make_runtime(21, libjvm="wrong")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            prepare(source, self.cache)

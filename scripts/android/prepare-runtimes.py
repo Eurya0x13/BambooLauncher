@@ -61,6 +61,7 @@ def runtime_directory(source, major):
 
 
 def prepare(source, destination):
+    verifier = digest(Path(__file__))
     with tempfile.TemporaryDirectory(dir=destination) as work:
         staging = Path(work)
         rows = []
@@ -70,18 +71,33 @@ def prepare(source, destination):
             name = f"jre{major}-android-arm64"
             manifest = folder / f"{name}.guest.json"
             archive = staging / f"{name}.tar.xz"
-            shutil.copyfile(folder / archive.name, archive)
             metadata = manifest.read_bytes()
+            original = folder / archive.name
+            expected = sums[archive.name]
             if (hashlib.sha256(metadata).hexdigest() != sums[manifest.name]
-                    or digest(archive) != sums[archive.name]):
+                    or digest(original) != expected):
+                raise ValueError(f"BambooJDK checksum mismatch: {name}")
+            rows.append(f"{expected}  {archive.name}\n")
+            # A manifest or verifier change invalidates the inner JRE checks
+            # even when the compressed archive itself is unchanged.
+            stamp = destination / f".{name}.verified"
+            token = f"{verifier} {sums[manifest.name]} {expected}\n".encode()
+            cached = destination / archive.name
+            if (stamp.is_file() and stamp.read_bytes() == token
+                    and cached.is_file() and digest(cached) == expected):
+                continue
+            shutil.copyfile(original, archive)
+            if digest(archive) != expected:
                 raise ValueError(f"BambooJDK checksum mismatch: {name}")
             verify(archive, major, json.loads(metadata))
-            rows.append(f"{sums[archive.name]}  {archive.name}\n")
+            (staging / stamp.name).write_bytes(token)
         # Leave the previous cache untouched if any member of the set failed.
         catalog = staging / "runtimes.sha256"
         catalog.write_text("".join(rows), encoding="ascii")
         for archive in staging.glob("*.tar.xz"):
             archive.replace(destination / archive.name)
+        for stamp in staging.glob(".*.verified"):
+            stamp.replace(destination / stamp.name)
         catalog.replace(destination / catalog.name)
 
 
