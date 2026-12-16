@@ -759,8 +759,17 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
          native_interval.display != display || native_interval.surface != surface);
 #if BAMBOO_ANDROID_DRAW_PACING
     const bool wants_draw = presenter.mode == BAMBOO_PRESENT_DRAW && frame.draw_started_ns > 0;
+    if (presenter.policy_changed) bamboo_frame_rates_invalidate_draw();
+    const BambooFpsPacer *pacer = bamboo_pacing_limiter();
+    // Fractional cadences often use automatic timestamps. Only measure
+    // post-swap GPU work for explicit, integer multi-refresh deadlines.
+    const bool sample_tail = presenter.mode == BAMBOO_PRESENT_DEADLINE &&
+        pacer->reported_cap_millihz && presenter.target.vblanks >= 2 && pacer->last_wake_ns > 0;
+    const int64_t entered = sample_tail ? bamboo_monotonic_ns() : 0;
     const bool sample_draw = bamboo_frame_rates_before_swap(display, surface,
-        wants_draw && !interval_unconfirmed && draw_swap_supported(display, surface));
+        !interval_unconfirmed && (sample_tail || (wants_draw && draw_swap_supported(display, surface))));
+    if (sample_draw && sample_tail)
+        bamboo_frame_rates_stage_draw(pacer->last_wake_ns, entered, 0);
 #else
     bamboo_frame_rates_before_swap(display, surface, false);
 #endif

@@ -155,6 +155,11 @@ static void account_draw_sample(const SubmittedFrame *frame, EGLnsecsANDROID pre
         if (budget > 0) {
             rates.feedback.budget_ns = bamboo_draw_gpu_budget(rates.feedback.budget_ns,
                 frame->started_ns, frame->swap_ns, gpu);
+            // Rendering complete measures readiness. Reads-done would include
+            // compositor ownership and move the wake earlier as the queue fills.
+            const int64_t tail = gpu > frame->swap_ns ? gpu - frame->swap_ns : 0;
+            rates.feedback.gpu_tail_ns = rates.gpu_sequence
+                ? rates.feedback.gpu_tail_ns + (tail - rates.feedback.gpu_tail_ns) / 8 : tail;
             rates.gpu_sequence = frame->sequence;
         }
     }

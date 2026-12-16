@@ -958,6 +958,49 @@ static void test_failed_vote_clear_retries(void) {
 }
 
 #if BAMBOO_ANDROID_DRAW_PACING
+static void test_tail_sampling(void) {
+    const int caps[] = {90, 120, 60, 40, 30};
+    for (unsigned i = 0; i < sizeof caps / sizeof caps[0]; i++) {
+        start_case();
+        timing_supported = true;
+        timing_enabled = false;
+        now_ns = INT64_C(200000000);
+        BambooFpsPacer *p = bamboo_pacing_limiter();
+        system_swap(0);
+        bamboo_fps_plan(p, caps[i], mock.timing, now_ns);
+        p->last_wake_ns = now_ns;
+        stamp_ok = true;
+        now_ns += caps[i] == 90 ? 9000000 : 5000000;
+        publish_slots(now_ns + 5000000);
+        system_swap(0);
+        assert(timing_enabled == (caps[i] <= 60));
+        if (caps[i] == 90) {
+            assert(p->deadline && !p->slot.deadline_ns);
+            assert(!bamboo_fps_plan(p, 90, mock.timing, now_ns));
+            p->last_wake_ns = now_ns;
+            now_ns += 9000000;
+            publish_slots(now_ns + 5000000);
+            system_swap(0);
+            assert(p->deadline && !p->slot.deadline_ns);
+            assert(bamboo_fps_plan(p, 90, mock.timing, now_ns) == now_ns + 2111111);
+        } else if (caps[i] == 60) {
+            assert(p->slot.deadline_ns == now_ns + 5000000);
+            for (int j = 0; j < 3; ++j) {
+                p->last_wake_ns = bamboo_fps_plan(p, 60, mock.timing, now_ns);
+                now_ns += 2 * tick_ns;
+                publish_slots(now_ns + 5000000);
+                if (j == 2) {
+                    for (unsigned k = 0; !bamboo_frame_rates_draw_feedback().gpu_tail_ns && k < 1000; ++k)
+                        nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+                }
+                system_swap(0);
+            }
+            assert(p->slot.advance_ns > 0 && p->slot.advance_ns <= tick_ns / 2);
+        }
+        bamboo_pacing_unbind(&state);
+    }
+}
+
 static void prime_draw_feedback(void) {
     start_case();
     now_ns = INT64_C(200000000);
@@ -1094,6 +1137,7 @@ int main(void) {
     test_surplus_submissions();
     test_failed_vote_clear_retries();
 #if BAMBOO_ANDROID_DRAW_PACING
+    test_tail_sampling();
     test_draw_pacing_and_fallback();
     test_draw_automatic_timestamp();
     test_draw_shortens_interval_after_overrun();

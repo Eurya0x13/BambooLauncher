@@ -29,17 +29,18 @@ int64_t bamboo_fps_plan(BambooFpsPacer *p, int fps, BambooDisplayTiming mode, in
     if (reset) p->period_ns = INT64_C(1000000000) / fps;
     const BambooFpsSlot *slot = &p->slot;
     if (slot->cap_millihz == rate && slot->revision == mode.revision && slot->period_ns > 0) {
-        // Start the next draw at this submission's cutoff. Undo fractional
-        // slot rounding so a 1/2/1 presentation pattern has evenly spaced starts.
-        const int64_t grid = slot->deadline_ns + slot->cadence_error_ns;
+        const int64_t grid = slot->deadline_ns;
         if (grid > now - slot->period_ns && grid <= now + slot->period_ns) {
             p->period_ns = slot->period_ns;
             p->next_deadline_ns = grid + p->period_ns;
-            return grid > now ? grid : 0;
+            // Only the wake moves. Never accumulate GPU lead in the phase
+            // or carry it into a frame without a verified timestamp.
+            const int64_t wake = grid - slot->advance_ns;
+            return wake > now ? wake : 0;
         }
     }
-    // Without a fresh slot, coast on the same grid. Vulkan and interval zero
-    // always use the game's period, independently of the display vote.
+    // Fractional presentation may alternate one and two ticks. Keep draw starts
+    // on the game clock so a short tick still has a full frame of CPU budget.
     if (reset || now >= p->next_deadline_ns + p->period_ns) {
         p->next_deadline_ns = now + p->period_ns;
         return 0;

@@ -293,6 +293,7 @@ static void test_shared_draw_samples(void) {
     assert(atomic_load(&first_gpu_reads) == 1 && atomic_load(&first_present_reads) == 1);
     BambooDrawFeedback feedback = bamboo_frame_rates_draw_feedback();
     assert(feedback.budget_ns == 4000000 && feedback.actual_ns == 36000000);
+    assert(feedback.gpu_tail_ns == 2000000);
 
     submit_draw_through(5);
     wait_for_value(&waited_after_query, 3);

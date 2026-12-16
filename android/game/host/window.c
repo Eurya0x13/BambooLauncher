@@ -1779,11 +1779,17 @@ static jboolean limit_fps(JNIEnv *env, jclass cls, jint fps, jboolean poll, jboo
     }
     if (!p->pending) return owned;
     const BambooDisplayTiming timing = bamboo_pacing_display_timing();
-    static _Thread_local bool logged_slot;
+    static _Thread_local bool logged_slot, logged_tail;
     const bool has_slot = p->slot.deadline_ns > 0;
     const bool changed = p->reported_cap_millihz != (unsigned)fps * 1000 ||
         p->revision != timing.revision || (has_slot && !logged_slot);
     logged_slot = has_slot || (logged_slot && !changed);
+    if (changed) logged_tail = false;
+    if (!logged_tail && p->slot.advance_ns > 0) {
+        logged_tail = true;
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_FPS_PACER advance_us=%lld",
+            (long long)(p->slot.advance_ns / 1000));
+    }
     p->owned |= owned;
     int64_t now = monotonic_ns();
     const int64_t deadline = bamboo_fps_plan(p, fps, timing, now);
@@ -1810,6 +1816,7 @@ static jboolean limit_fps(JNIEnv *env, jclass cls, jint fps, jboolean poll, jboo
         }
         now = monotonic_ns();
     }
+    p->last_wake_ns = p->next_deadline_ns ? now : 0;
     return JNI_TRUE;
 }
 

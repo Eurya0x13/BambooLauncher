@@ -3,14 +3,16 @@
 
 #include "present_timing.h"
 
+// Only integer multi-vblank schedules feed a cutoff back to the CPU clock.
 typedef struct {
-    int64_t deadline_ns, period_ns, cadence_error_ns;
+    int64_t deadline_ns, period_ns;
     unsigned revision, cap_millihz;
+    int64_t advance_ns;
 } BambooFpsSlot;
 
 typedef struct {
     unsigned reported_cap_millihz, age, revision;
-    int64_t next_deadline_ns, period_ns;
+    int64_t next_deadline_ns, period_ns, last_wake_ns;
     BambooFpsSlot slot;
     bool pending, owned, vsync, deadline;
 } BambooFpsPacer;

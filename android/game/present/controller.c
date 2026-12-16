@@ -582,14 +582,19 @@ bool bamboo_pacing_confirm_slot(unsigned binding, int64_t *timestamp) {
 void bamboo_pacing_complete_slot(bool submitted) {
     const bool verified = submitted && schedule.pending == BAMBOO_PLAN_VERIFIED;
     bamboo_frame_schedule_finish(&schedule, submitted);
-    if (verified && schedule.slot.deadline_ns > 0 && schedule.panel_ns > 0) {
+    if (verified && schedule.vblanks >= 2 && schedule.slot.deadline_ns > 0 && schedule.panel_ns > 0) {
         completed_slot = (BambooFpsSlot){
             .deadline_ns = schedule.cutoff_ns,
             .period_ns = schedule.period_ns,
             .revision = schedule.revision,
-            .cadence_error_ns = schedule.cadence_error_ns,
             .cap_millihz = schedule.target_millihz,
         };
+#if BAMBOO_ANDROID_DRAW_PACING
+        if (deadline_frame && !schedule.automatic_timestamp) {
+            const int64_t tail = bamboo_frame_rates_draw_feedback().gpu_tail_ns;
+            completed_slot.advance_ns = tail < schedule.panel_ns / 2 ? tail : schedule.panel_ns / 2;
+        }
+#endif
     } else {
         completed_slot = (BambooFpsSlot){0};
     }

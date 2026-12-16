@@ -40,14 +40,20 @@ static void test_slot_aligned_cadence(int fps, int64_t tick, int64_t work) {
         }
         last = schedule.cutoff_ns;
         assert(llabs(last - (anchor + i * period)) <= tick / 2 + 120);
-        const BambooFpsSlot slot = {last, schedule.period_ns, schedule.cadence_error_ns,
-                                    schedule.revision, schedule.target_millihz};
+        if (!schedule.vblanks) {
+            // Test fractional presentation rounding independently of the CPU clock.
+            now = anchor + i * period;
+            continue;
+        }
+        const BambooFpsSlot slot = {last, schedule.period_ns,
+                                    schedule.revision, schedule.target_millihz, 0};
         bamboo_fps_present(&p, false, true, true, &slot);
         const int64_t done = submit + 500000;
         const int64_t wake = bamboo_fps_plan(&p, fps, panel, done);
         assert(wake == anchor + i * period);
         now = wake;
     }
+    if (!schedule.vblanks) return;
     // A missing forecast must not change the period or re-anchor to swap return.
     bamboo_fps_present(&p, false, true, true, NULL);
     assert(bamboo_fps_plan(&p, fps, panel, now + work) == now + period);
@@ -59,6 +65,26 @@ static void test_slot_aligned_cadence(int fps, int64_t tick, int64_t work) {
 int main(void) {
     BambooFpsPacer p = {0};
     const int64_t t = 1000000000, d = 1000000000 / 60;
+    BambooFpsPacer late = {0};
+    bamboo_fps_present(&late, false, true, true, NULL);
+    assert(!bamboo_fps_plan(&late, 90, panel, t));
+    int64_t now = t;
+    for (int i = 1; i <= 180; ++i) {
+        bamboo_fps_present(&late, false, true, true, NULL);
+        now = bamboo_fps_plan(&late, 90, panel, now + 9000000);
+        assert(now == t + i * INT64_C(11111111));
+    }
+    assert(llabs(now - t - INT64_C(2000000000)) < 100);
+    bamboo_fps_present(&late, false, true, true, NULL);
+    assert(!bamboo_fps_plan(&late, 90, panel, now + 13000000));
+    assert(late.next_deadline_ns == now + 22222222);
+    BambooFpsPacer gpu = {0};
+    BambooFpsSlot slot = {t, d, 1, 60000, 3000000};
+    bamboo_fps_present(&gpu, false, true, true, &slot);
+    assert(bamboo_fps_plan(&gpu, 60, panel, t - 5000000) == t - 3000000);
+    assert(gpu.next_deadline_ns == t + d);
+    bamboo_fps_present(&gpu, false, true, true, NULL);
+    assert(bamboo_fps_plan(&gpu, 60, panel, t) == t + d);
     assert(!tick(&p, 60, t));
     assert(!tick(&p, 60, t + d + 3000000));
     assert(tick(&p, 60, t + d + 5000000) == t + 2 * d);

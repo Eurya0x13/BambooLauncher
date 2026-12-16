@@ -16,7 +16,7 @@ typedef struct {
 } BambooDrawPlan;
 
 typedef struct {
-    int64_t budget_ns, target_ns, actual_ns;
+    int64_t budget_ns, target_ns, actual_ns, gpu_tail_ns;
     uint64_t sequence;
 } BambooDrawFeedback;
 
