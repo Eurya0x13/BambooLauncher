@@ -87,6 +87,8 @@ static struct {
     uint64_t observed_intervals, observed_ns, last_rate_ns;
     uint16_t last_rate;
     bool missing_data, unresolved, fallback_used, vulkan;
+    bool fifo_fallback_active, logged_fifo_fallback;
+    int fifo_swap_interval, fifo_refresh_millihz;
 } rates = {
     .lock = PTHREAD_MUTEX_INITIALIZER, .changed = PTHREAD_COND_INITIALIZER,
     .hud_epoch = 1, .draw_epoch = 1,
@@ -111,6 +113,7 @@ static void clear_hud_samples(bool visible) {
     rates.latch_only_streak = rates.recovery_streak = 0;
     rates.next_probe_ns = rates.last_probe = rates.last_latch = 0;
     rates.vulkan = false;
+    rates.logged_fifo_fallback = false;
     atomic_store_explicit(&visible_epoch, visible ? rates.hud_epoch : 0, memory_order_relaxed);
     if (rates.count && !rates.querying) pthread_cond_signal(&rates.changed);
 }
@@ -518,6 +521,14 @@ void bamboo_frame_rates_reset_hud(void) {
     pthread_mutex_unlock(&rates.lock);
 }
 
+void bamboo_frame_rates_set_fifo_fallback(bool fifo_active, int swap_interval, int refresh_millihz) {
+    pthread_mutex_lock(&rates.lock);
+    rates.fifo_fallback_active = fifo_active && swap_interval >= 1 && refresh_millihz > 0;
+    rates.fifo_swap_interval = rates.fifo_fallback_active ? swap_interval : 0;
+    rates.fifo_refresh_millihz = rates.fifo_fallback_active ? refresh_millihz : 0;
+    pthread_mutex_unlock(&rates.lock);
+}
+
 void bamboo_frame_rates_detach(void) {
     pthread_mutex_lock(&rates.lock);
     // Retire the queue and wait for the single in-flight EGL call before destruction.
@@ -612,6 +623,27 @@ BambooFrameMetrics bamboo_frame_rates_snapshot(void) {
         if (rates.observed_intervals && (!rates.missing_data || has_estimate)) {
             metrics.present_interval_tenths_ms = frame_metric(
                 rates.observed_ns, rates.observed_intervals * NS_PER_TENTH_MS, rates.missing_data || estimated);
+        }
+        if (metrics.present_fps == BAMBOO_FRAME_METRIC_UNAVAILABLE &&
+            !rates.last_present && rates.fifo_fallback_active &&
+            metrics.submit_fps != BAMBOO_FRAME_METRIC_UNAVAILABLE) {
+            const uint64_t effective_millihz = (uint64_t)rates.fifo_refresh_millihz / (uint64_t)rates.fifo_swap_interval;
+            const uint64_t cap_fps = (effective_millihz + 500) / 1000;
+            if (cap_fps > 0) {
+                const uint64_t submit = metrics.submit_fps & ~BAMBOO_FRAME_METRIC_ESTIMATED;
+                const uint64_t est_fps = submit <= cap_fps ? submit : cap_fps;
+                if (est_fps < BAMBOO_FRAME_METRIC_ESTIMATED - 1) {
+                    metrics.present_fps = (uint16_t)(BAMBOO_FRAME_METRIC_ESTIMATED | est_fps);
+                    if (est_fps > 0) {
+                        metrics.present_interval_tenths_ms = frame_metric(10000, est_fps, true);
+                    }
+                    if (!rates.logged_fifo_fallback) {
+                        rates.logged_fifo_fallback = true;
+                        RATES_LOG("BAMBOO_FRAME_RATES fallback=fifo_estimate interval=%d refresh_millihz=%d",
+                                  rates.fifo_swap_interval, rates.fifo_refresh_millihz);
+                    }
+                }
+            }
         }
         rates.sampled_submitted = rates.submitted;
         rates.sampled_presented = rates.presented;

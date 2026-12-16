@@ -37,5 +37,8 @@ bool bamboo_frame_rates_uses_timestamps(void *display, void *surface);
 uint64_t bamboo_frame_rates_hud_epoch(void);
 void bamboo_frame_rates_record_vulkan(uint64_t epoch, const int64_t *present_ns, unsigned count, bool incomplete);
 void bamboo_frame_rates_reset_hud(void);
+// Last-resort present estimate used only when no compositor timestamps exist
+// and presentation is known to be FIFO-paced (swap_interval >= 1).
+void bamboo_frame_rates_set_fifo_fallback(bool fifo_active, int swap_interval, int refresh_millihz);
 
 #endif

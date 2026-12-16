@@ -44,6 +44,16 @@
      Extension("VK_KHR_win32_surface"),
      Extension("VK_EXT_swapchain_colorspace"),
  ]
+--- a/src/gallium/drivers/zink/zink_device_info.py
++++ b/src/gallium/drivers/zink/zink_device_info.py
+@@ -296,6 +296,7 @@
+               features=True,
+               conditions=["$feats.scalarBlockLayout"]),
+     Extension("VK_KHR_swapchain"),
++    Extension("VK_GOOGLE_display_timing"),
+     Extension("VK_EXT_rasterization_order_attachment_access",
+               alias="rast_order_access",
+               features=True,
 --- a/src/gallium/drivers/zink/zink_kopper.h
 +++ b/src/gallium/drivers/zink/zink_kopper.h
 @@ -65,6 +65,7 @@
@@ -111,7 +121,15 @@
  #ifdef VK_USE_PLATFORM_XCB_KHR
     case VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR: {
  #ifdef GLX_USE_APPLEGL
-@@ -227,6 +235,9 @@
+@@ -181,6 +189,7 @@
+    }
+    simple_mtx_destroy(&cswap->lock);
+    VKSCR(DestroySwapchainKHR)(screen->dev, cswap->swapchain, NULL);
++   bamboo_zink_notify_swapchain_destroyed();
+    /* the images can't be acquired again, so their presents end with the swapchain */
+    for (unsigned i = 0; i < cswap->num_images; i++) {
+       if (cswap->images[i].present)
+@@ -227,6 +236,9 @@
  {
     struct hash_entry *he = NULL;
     switch (cdt->type) {
@@ -160,7 +178,22 @@
  #ifdef VK_USE_PLATFORM_XCB_KHR
     case KOPPER_X11: {
        VkXcbSurfaceCreateInfoKHR *xcb = (VkXcbSurfaceCreateInfoKHR *)&cdt->info.bos;
-@@ -866,7 +886,10 @@
+@@ -857,16 +878,24 @@
+    simple_mtx_lock(&swapchain->lock);
+-   VkResult error2 = VKSCR(QueuePresentKHR)(screen->queue, &cpi->info);
++   VkResult error2 = cdt->type == KOPPER_ANDROID
++      ? bamboo_zink_present_khr(screen->dev, screen->queue, &cpi->info,
++                                VKSCR(QueuePresentKHR),
++                                screen->info.have_GOOGLE_display_timing
++                                   ? VKSCR(GetPastPresentationTimingGOOGLE) : NULL)
++      : VKSCR(QueuePresentKHR)(screen->queue, &cpi->info);
+    /* under the lock, so an acquire that returns the image finds it */
+    if (cpi->info.waitSemaphoreCount)
+       swapchain->images[cpi->image].present = cpi->sem;
+    simple_mtx_unlock(&swapchain->lock);
+    zink_screen_debug_marker_end(screen, screen->frame_marker_emitted);
+    zink_screen_debug_marker_begin(screen, "frame");
+    simple_mtx_unlock(screen->queue_lock);
     swapchain->last_present = cpi->image;
     if (cpi->indefinite_acquire)
        p_atomic_dec(&swapchain->num_acquires);

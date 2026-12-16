@@ -430,6 +430,51 @@ static void test_timestamp_fallbacks(void) {
     supports_latch_field = true;
 }
 
+static void test_fifo_fallback(void) {
+    const uint16_t estimated = BAMBOO_FRAME_METRIC_ESTIMATED;
+    const uint16_t unavailable = BAMBOO_FRAME_METRIC_UNAVAILABLE;
+
+    bamboo_frame_rates_detach();
+    supports_present = false;
+    stream = NORMAL;
+
+    // 1. FIFO interval=1 at 120 Hz, submit below panel refresh -> estimate equals submit.
+    bamboo_frame_rates_set_fifo_fallback(true, 1, 120000);
+    for (unsigned i = 0; i < 90; ++i) submit_frame(&surface_token, true);
+    seconds++;
+    assert_metrics(90, estimated | 90, estimated | 111);
+
+    // 2. FIFO interval=1 at 120 Hz, submit jitter above 120 -> clamped to 120.
+    for (unsigned i = 0; i < 125; ++i) submit_frame(&surface_token, true);
+    seconds++;
+    assert_metrics(125, estimated | 120, estimated | 83);
+
+    // 3. FIFO interval=2 at 120 Hz -> clamped to 60.
+    bamboo_frame_rates_set_fifo_fallback(true, 2, 120000);
+    for (unsigned i = 0; i < 80; ++i) submit_frame(&surface_token, true);
+    seconds++;
+    assert_metrics(80, estimated | 60, estimated | 167);
+
+    // 4. Mailbox (interval=0) -> NEVER fabricate present FPS.
+    bamboo_frame_rates_set_fifo_fallback(false, 0, 120000);
+    for (unsigned i = 0; i < 180; ++i) submit_frame(&surface_token, true);
+    seconds++;
+    assert_metrics(180, unavailable, unavailable);
+
+    // 5. Vulkan without display timing + FIFO -> honest clamped estimate.
+    bamboo_frame_rates_reset_hud();
+    bamboo_frame_rates_set_fifo_fallback(true, 1, 60000);
+    const uint64_t epoch = bamboo_frame_rates_hud_epoch();
+    for (unsigned i = 0; i < 62; ++i) bamboo_frame_rates_record_vulkan(epoch, NULL, 0, false);
+    seconds++;
+    assert_metrics(62, estimated | 60, estimated | 167);
+
+    // Restore defaults.
+    bamboo_frame_rates_set_fifo_fallback(false, 0, 0);
+    bamboo_frame_rates_detach();
+    supports_present = true;
+}
+
 static void test_vulkan_samples(void) {
     const uint16_t unavailable = BAMBOO_FRAME_METRIC_UNAVAILABLE;
     bamboo_frame_rates_reset_hud();
@@ -536,6 +581,7 @@ int main(void) {
     seconds++;
     assert_metrics(1, unavailable, unavailable);
     test_timestamp_fallbacks();
+    test_fifo_fallback();
     test_vulkan_samples();
     bamboo_frame_rates_stop();
 }

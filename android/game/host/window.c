@@ -539,9 +539,23 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeShowFrameRates(
     bamboo_frame_rates_show(visible == JNI_TRUE);
 }
 
+static atomic_int fifo_fallback_interval;
+
+static void sync_fifo_fallback_refresh(void) {
+    const int interval = atomic_load_explicit(&fifo_fallback_interval, memory_order_acquire);
+    if (interval < 1) {
+        bamboo_frame_rates_set_fifo_fallback(false, 0, 0);
+        return;
+    }
+    BambooDisplayMode active = {0};
+    bamboo_display_modes(NULL, 0, &active);
+    bamboo_frame_rates_set_fifo_fallback(active.refresh_millihz > 0, interval, active.refresh_millihz);
+}
+
 JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEnv *env, jclass cls, jboolean world) {
     (void)env;
     (void)cls;
+    sync_fifo_fallback_refresh();
     // FrameRateHud reads 16 bits per field in the order shown.
     const BambooFrameMetrics metrics = bamboo_frame_rates_snapshot();
     // Reuse the one-second HUD sample. Do not enable frame feedback just for advice.
@@ -960,6 +974,10 @@ static bool apply_swap_interval(int swap_interval, bool report, const char *reas
     const EGLBoolean accepted = eglSwapInterval(_glfw.egl.display, swap_interval);
     const EGLint error = accepted ? EGL_SUCCESS : eglGetError();
     *confirmed = accepted && bamboo_present_interval_confirmed(swap_interval, revision);
+    atomic_store_explicit(&fifo_fallback_interval,
+                          (accepted && swap_interval >= 1) ? swap_interval : 0,
+                          memory_order_release);
+    sync_fifo_fallback_refresh();
     if (report || !*confirmed) {
         __android_log_print(*confirmed ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, TAG,
                             "BAMBOO_SWAP_INTERVAL generation=%u requested=%d accepted=%d error=0x%x reason=%s "
@@ -1151,7 +1169,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     const EGLint outer_error = admitted && !accepted ? eglGetError() : EGL_SUCCESS;
     bamboo_frame_scope_end(tracing_egl);
     const BambooSwapResult result = bamboo_pacing_end(accepted, outer_error);
-    bamboo_frame_rates_after_swap(admitted && result.status == BAMBOO_SWAP_OK);
+    if (!use_zink || !bamboo_zink_present_hook_active())
+        bamboo_frame_rates_after_swap(admitted && result.status == BAMBOO_SWAP_OK);
     bamboo_startup_swap(drawn_revision, admitted && result.status == BAMBOO_SWAP_OK);
     if (admitted && result.status == BAMBOO_SWAP_OK) {
         bamboo_adpf_frame_complete(budget_ns, work_end_ns, window_focused(window));

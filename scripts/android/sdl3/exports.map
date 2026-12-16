@@ -1,3 +1,6 @@
 {
+    global:
+        bamboo_zink_queue_present;
+        bamboo_zink_swapchain_destroyed;
     local: JNI_OnLoad;
 };

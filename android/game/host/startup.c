@@ -198,6 +198,28 @@ static void vulkan_swapchain_destroyed(JNIEnv *env, jclass cls) {
     vulkan_rotation.compositor_rotation = false;
     bamboo_vulkan_forget_swapchain();
 }
+
+static atomic_bool zink_present_hook_seen;
+
+__attribute__((visibility("default"), used))
+VkResult bamboo_zink_queue_present(VkDevice device, VkQueue queue, const VkPresentInfoKHR *info,
+        PFN_vkQueuePresentKHR present, PFN_vkGetPastPresentationTimingGOOGLE timing) {
+    atomic_store_explicit(&zink_present_hook_seen, true, memory_order_release);
+    return bamboo_vulkan_queue_present(bamboo_frame_rates_hud_epoch(), device, queue, info, present, timing);
+}
+
+__attribute__((visibility("default"), used))
+void bamboo_zink_swapchain_destroyed(void) {
+    bamboo_vulkan_forget_swapchain();
+}
+
+bool bamboo_zink_present_hook_active(void) {
+    return atomic_load_explicit(&zink_present_hook_seen, memory_order_acquire);
+}
+#else
+bool bamboo_zink_present_hook_active(void) {
+    return false;
+}
 #endif
 
 static void text_input_clicked(JNIEnv *env, jclass cls) {

@@ -89,6 +89,7 @@ typedef struct {
 } BambooRuntimeEnv;
 void bamboo_runtime_env_record(const BambooRuntimeEnv *env);
 void bamboo_runtime_env_handoff(void);
+bool bamboo_zink_present_hook_active(void);
 #if BAMBOO_ANDROID_SWAPPY
 void bamboo_swappy_init(ANativeActivity *activity);
 void bamboo_swappy_shutdown(void);

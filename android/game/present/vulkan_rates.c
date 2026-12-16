@@ -1,6 +1,8 @@
 #include "vulkan_rates.h"
 #include "frame_rates.h"
 
+#include <stdatomic.h>
+
 #ifdef __ANDROID__
 #include <android/log.h>
 #define RATES_LOG(...) __android_log_print(ANDROID_LOG_INFO, "BambooGame", __VA_ARGS__)
@@ -13,7 +15,9 @@
 // history rolls over.
 enum { FIRST_POLL = 7, POLL_INTERVAL = 4, TIMING_CAPACITY = 16, EMPTY_POLL_LIMIT = 8 };
 
-// The host has one Vulkan window. The render thread owns all of this state.
+// The host has one Vulkan window. Present calls are serialized on the render
+// or Kopper present queue thread; swapchain destruction may happen on another thread.
+static atomic_bool swapchain_reset;
 static uint32_t present_id;
 static struct {
     VkSwapchainKHR swapchain;
@@ -26,7 +30,7 @@ static struct {
 
 void bamboo_vulkan_forget_swapchain(void) {
     // A recreated swapchain can reuse the same handle value.
-    sampling.swapchain = VK_NULL_HANDLE;
+    atomic_store_explicit(&swapchain_reset, true, memory_order_release);
 }
 
 static bool uses_game_timing(const VkPresentInfoKHR *info) {
@@ -73,7 +77,8 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, VkDevice device, VkQueu
     if (!hud_epoch || info->swapchainCount != 1) return present(queue, info);
 
     const VkSwapchainKHR swapchain = info->pSwapchains[0];
-    if (swapchain != sampling.swapchain || hud_epoch != sampling.epoch) {
+    if (atomic_exchange_explicit(&swapchain_reset, false, memory_order_acq_rel) ||
+        swapchain != sampling.swapchain || hud_epoch != sampling.epoch) {
         sampling.swapchain = swapchain;
         sampling.epoch = hud_epoch;
         sampling.base_id = present_id;
