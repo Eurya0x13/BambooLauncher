@@ -17,18 +17,18 @@ final class GameInputKeys {
                 || (external && (sources & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD);
     }
 
-    static final int ENTER = 257, BACKSPACE = 259, DELETE = 261;
+    static final int ENTER = 257, TAB = 258, BACKSPACE = 259, DELETE = 261, DOWN = 264, UP = 265;
     static int glfw(int key, boolean control) {
         if (control && key >= KEYCODE_A && key <= KEYCODE_Z) return 'A' + key - KEYCODE_A;
         switch (key) {
             case KEYCODE_ENTER: case KEYCODE_NUMPAD_ENTER: return ENTER;
-            case KEYCODE_TAB: return 258;
+            case KEYCODE_TAB: return TAB;
             case KEYCODE_DEL: return BACKSPACE;
             case KEYCODE_FORWARD_DEL: return DELETE;
             case KEYCODE_DPAD_RIGHT: return 262;
             case KEYCODE_DPAD_LEFT: return 263;
-            case KEYCODE_DPAD_DOWN: return 264;
-            case KEYCODE_DPAD_UP: return 265;
+            case KEYCODE_DPAD_DOWN: return DOWN;
+            case KEYCODE_DPAD_UP: return UP;
             case KEYCODE_MOVE_HOME: return 268;
             case KEYCODE_MOVE_END: return 269;
             default: return 0;
