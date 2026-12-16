@@ -240,10 +240,15 @@ pub(crate) struct Button {
 
 impl Button {
     pub(crate) fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self::from_parts(id.into(), label.into(), ButtonContent::Text)
+    }
+
+    // Keep the shared initializer independent of the caller's ID, label and element types.
+    fn from_parts(id: ElementId, label: SharedString, content: ButtonContent) -> Self {
         Self {
-            id: id.into(),
-            label: label.into(),
-            content: ButtonContent::Text,
+            id,
+            label,
+            content,
             focus: None,
             selection: None,
             selection_panel: None,
@@ -267,9 +272,7 @@ impl Button {
         label: impl Into<SharedString>,
         icon: IconName,
     ) -> Self {
-        let mut button = Self::new(id, label);
-        button.content = ButtonContent::Icon(icon);
-        button
+        Self::from_parts(id.into(), label.into(), ButtonContent::Icon(icon))
     }
 
     pub(crate) fn topbar_icon(
@@ -291,9 +294,11 @@ impl Button {
         label: impl Into<SharedString>,
         content: impl IntoElement,
     ) -> Self {
-        let mut button = Self::new(id, label);
-        button.content = ButtonContent::Custom(content.into_any_element());
-        button
+        Self::from_parts(
+            id.into(),
+            label.into(),
+            ButtonContent::Custom(content.into_any_element()),
+        )
     }
 
     pub(crate) fn labeled_icon(
@@ -326,12 +331,14 @@ impl Button {
         glyph: impl IntoElement,
         glyph_width: Pixels,
     ) -> Self {
-        let mut button = Self::new(id, label);
-        button.content = ButtonContent::Labeled {
-            glyph: glyph.into_any_element(),
-            glyph_width,
-        };
-        button
+        Self::from_parts(
+            id.into(),
+            label.into(),
+            ButtonContent::Labeled {
+                glyph: glyph.into_any_element(),
+                glyph_width,
+            },
+        )
     }
 
     pub(crate) fn layout_scale(mut self, scale: f32) -> Self {

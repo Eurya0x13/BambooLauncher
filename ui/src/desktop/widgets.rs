@@ -311,11 +311,11 @@ pub(super) fn instance_meta(instance: &Instance, cx: &App) -> Div {
         .child(loader_tag(instance.loader, false, cx))
 }
 
-pub(super) fn field_row(
-    label: &'static str,
-    value: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
+pub(super) fn field_row(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
+    field_row_element(label, value.into_any_element(), cx)
+}
+
+fn field_row_element(label: &'static str, value: AnyElement, cx: &App) -> Div {
     TEXT_DETAIL.apply(
         row()
             .justify_between()
@@ -328,11 +328,11 @@ pub(super) fn field_row(
     )
 }
 
-pub(super) fn configuration_row(
-    label: &'static str,
-    value: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
+pub(super) fn configuration_row(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
+    configuration_row_element(label, value.into_any_element(), cx)
+}
+
+fn configuration_row_element(label: &'static str, value: AnyElement, cx: &App) -> Div {
     TEXT_DETAIL.apply(
         row()
             .min_h(BUTTON_MEDIUM)
@@ -407,11 +407,12 @@ pub(super) fn reset_scroll(scroll: &ScrollHandle) {
     scroll.set_offset(point(Pixels::ZERO, Pixels::ZERO));
 }
 
+// These callbacks capture no state. Share the GPUI subscription across call sites.
 pub(super) fn input(
     placeholder: &'static str,
     window: &mut Window,
     cx: &mut Context<AppShell>,
-    on_change: impl Fn(&mut AppShell, &mut Context<AppShell>) + 'static,
+    on_change: fn(&mut AppShell, &mut Context<AppShell>),
 ) -> Entity<InputState> {
     let field = cx.new(|cx| {
         let placeholder = localized_placeholder(placeholder, window, cx);
@@ -432,7 +433,7 @@ pub(super) fn select<T: Clone + PartialEq + 'static>(
     value: T,
     window: &mut Window,
     cx: &mut Context<AppShell>,
-    on_change: impl Fn(&mut AppShell, &T, &mut Context<AppShell>) + 'static,
+    on_change: fn(&mut AppShell, &T, &mut Context<AppShell>),
 ) -> Entity<SelectFieldState<T>> {
     let field = new_select(choices, value, window, cx);
     cx.subscribe(&field, move |view, _, event, cx| {
