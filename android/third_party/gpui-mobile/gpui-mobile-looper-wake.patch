@@ -1,0 +1,529 @@
+diff --git a/src/android/dispatcher.rs b/src/android/dispatcher.rs
+index 5e75f6c..7df1c6d 100644
+--- a/src/android/dispatcher.rs
++++ b/src/android/dispatcher.rs
+@@ -2,9 +2,9 @@
+ //!
+ //! Mirrors the two-queue model used in `gpui_linux` and `IosDispatcher`:
+ //!
+-//! * **Foreground / main-thread tasks** — posted via a pipe-backed `ALooper`
+-//!   callback so they run on the Android native-activity main thread (the same
+-//!   thread that owns the `ANativeWindow` and processes input events).
++//! * **Foreground / main-thread tasks** — queued onto an internal mutex-backed
++//!   FIFO and woken via `ALooper_wake`, then drained on the Android
++//!   native-activity main thread by `flush_main_thread_tasks()`.
+ //!
+ //! * **Background tasks** — dispatched onto a fixed-size Rust thread-pool
+ //!   backed by `std::thread`.  The pool size defaults to
+@@ -12,10 +12,11 @@
+ //!
+ //! ## Design notes
+ //!
+-//! `ALooper` (NDK) is the native equivalent of GCD's main queue or a Linux
+-//! `epoll` loop.  We register a pipe file-descriptor with `ALooper_addFd` and
+-//! write a single byte to wake it up whenever a foreground task is enqueued.
+-//! The looper callback drains all pending tasks before returning.
++//! We wake the main thread's `ALooper` via `ALooper_wake` instead of
++//! registering a callback fd with `ALooper_addFd`: `android-activity`'s
++//! `poll_events()` treats `ALOOPER_POLL_CALLBACK` from any fd it did not
++//! register itself as an error log on every delivery, whereas `ALooper_wake`
++//! is handled silently as `PollEvent::Wake` (matching `frame_source.rs`).
+ //!
+ //! ## GPUI integration
+ //!
+@@ -26,7 +27,6 @@
+ 
+ use std::{
+     collections::VecDeque,
+-    os::unix::io::RawFd,
+     sync::{
+         atomic::{AtomicBool, Ordering},
+         Arc,
+@@ -39,29 +39,9 @@ use parking_lot::Mutex;
+ 
+ // ── NDK / libc symbols we need ────────────────────────────────────────────────
+ 
+-/// `ALOOPER_POLL_CALLBACK` — the fd was signalled and the callback fired.
+-#[allow(dead_code)]
+-const ALOOPER_POLL_CALLBACK: i32 = -2;
+-
+-/// `ALOOPER_EVENT_INPUT` — data is available to read on the fd.
+-const ALOOPER_EVENT_INPUT: i32 = 1;
+-
+ unsafe extern "C" {
+     /// Returns the looper associated with the calling thread, or null.
+     fn ALooper_forThread() -> *mut libc_looper_opaque;
+-    /// Adds a file-descriptor to the looper.
+-    fn ALooper_addFd(
+-        looper: *mut libc_looper_opaque,
+-        fd: RawFd,
+-        ident: i32,
+-        events: i32,
+-        callback: Option<
+-            unsafe extern "C" fn(fd: RawFd, events: i32, data: *mut std::ffi::c_void) -> i32,
+-        >,
+-        data: *mut std::ffi::c_void,
+-    ) -> i32;
+-    /// Removes a file-descriptor from the looper.
+-    fn ALooper_removeFd(looper: *mut libc_looper_opaque, fd: RawFd) -> i32;
+     /// Returns from a blocking poll on the looper; safe from any thread.
+     fn ALooper_wake(looper: *mut libc_looper_opaque);
+ }
+@@ -76,13 +56,6 @@ struct libc_looper_opaque {
+ 
+ type BoxedTask = Box<dyn FnOnce() + Send + 'static>;
+ 
+-/// Shared state between the dispatcher and the looper callback.
+-struct MainQueue {
+-    tasks: VecDeque<BoxedTask>,
+-    /// Write end of the wake pipe.
+-    write_fd: RawFd,
+-}
+-
+ // ── thread-pool ───────────────────────────────────────────────────────────────
+ 
+ /// A minimal fixed-size thread-pool for background tasks.
+@@ -138,12 +111,10 @@ struct DelayedTask {
+ /// * Background tasks run on a Rust thread-pool.
+ /// * Delayed tasks are checked on each `tick()` call (driven by the main loop).
+ pub struct AndroidDispatcher {
+-    /// Shared task queue + wake pipe for the main thread.
+-    main_queue: Arc<Mutex<MainQueue>>,
+-    /// Read end of the wake pipe (owned here for clean shutdown).
+-    read_fd: RawFd,
+-    /// Raw pointer to the main-thread `ALooper` (not `Send` — used only on the
+-    /// main thread).
++    /// Shared task queue for the main thread.
++    main_queue: Mutex<VecDeque<BoxedTask>>,
++    /// Raw pointer to the main-thread `ALooper` (not `Send` — only passed to
++    /// `ALooper_wake` and compared with `ALooper_forThread()`).
+     looper: *mut libc_looper_opaque,
+     /// Background thread-pool.
+     pool: ThreadPool,
+@@ -153,10 +124,9 @@ pub struct AndroidDispatcher {
+     shutdown: AtomicBool,
+ }
+ 
+-// SAFETY: The `looper` pointer is only ever used on the main thread
+-// (in `register_with_looper` and `unregister`), except for `ALooper_wake`,
+-// which is documented as safe from any thread.  The rest of the fields are
+-// `Send`-safe via `Mutex` / `Arc`.
++// SAFETY: The `looper` pointer is only compared with `ALooper_forThread()` or
++// passed to `ALooper_wake`, which is documented as safe from any thread.  The
++// rest of the fields are `Send`-safe via `Mutex` / `Arc`.
+ unsafe impl Send for AndroidDispatcher {}
+ unsafe impl Sync for AndroidDispatcher {}
+ 
+@@ -169,12 +139,8 @@ impl AndroidDispatcher {
+     /// # Panics
+     ///
+     /// Panics if:
+-    /// * `pipe(2)` fails.
+     /// * `ALooper_forThread()` returns null (i.e. not called on main thread).
+     pub fn new() -> Arc<Self> {
+-        // Create wake pipe.
+-        let (read_fd, write_fd) = create_pipe().expect("failed to create wake pipe");
+-
+         let looper = unsafe { ALooper_forThread() };
+         assert!(
+             !looper.is_null(),
+@@ -186,24 +152,14 @@ impl AndroidDispatcher {
+             .unwrap_or(4)
+             .max(2);
+ 
+-        let main_queue = Arc::new(Mutex::new(MainQueue {
+-            tasks: VecDeque::new(),
+-            write_fd,
+-        }));
+-
+         let dispatcher = Arc::new(Self {
+-            main_queue: Arc::clone(&main_queue),
+-            read_fd,
++            main_queue: Mutex::new(VecDeque::new()),
+             looper,
+             pool: ThreadPool::new(pool_threads),
+             delayed: Mutex::new(Vec::new()),
+             shutdown: AtomicBool::new(false),
+         });
+ 
+-        // Register the read end of the pipe with the looper so we get a
+-        // callback whenever a foreground task is enqueued.
+-        dispatcher.register_with_looper();
+-
+         log::debug!("AndroidDispatcher created (pool_threads={})", pool_threads);
+ 
+         dispatcher
+@@ -215,21 +171,13 @@ impl AndroidDispatcher {
+     /// and unit tests).  Foreground tasks accumulate in the queue and must
+     /// be drained manually via `flush_main_thread_tasks()`.
+     pub fn new_headless() -> Arc<Self> {
+-        let (read_fd, write_fd) = create_pipe().expect("failed to create wake pipe");
+-
+         let pool_threads = std::thread::available_parallelism()
+             .map(|n| n.get())
+             .unwrap_or(2)
+             .max(1);
+ 
+-        let main_queue = Arc::new(Mutex::new(MainQueue {
+-            tasks: VecDeque::new(),
+-            write_fd,
+-        }));
+-
+         Arc::new(Self {
+-            main_queue,
+-            read_fd,
++            main_queue: Mutex::new(VecDeque::new()),
+             looper: std::ptr::null_mut(), // no real looper in headless mode
+             pool: ThreadPool::new(pool_threads),
+             delayed: Mutex::new(Vec::new()),
+@@ -256,9 +204,15 @@ impl AndroidDispatcher {
+         if self.shutdown.load(Ordering::Relaxed) {
+             return;
+         }
+-        let mut q = self.main_queue.lock();
+-        q.tasks.push_back(Box::new(f));
+-        wake_pipe(q.write_fd);
++        let wake = {
++            let mut queue = self.main_queue.lock();
++            let was_empty = queue.is_empty();
++            queue.push_back(Box::new(f));
++            was_empty
++        };
++        if wake {
++            self.wake_looper();
++        }
+     }
+ 
+     /// Enqueue a task on the **background** thread-pool.
+@@ -327,63 +281,19 @@ impl AndroidDispatcher {
+         }
+     }
+ 
+-    /// Drain all pending **main-thread** tasks synchronously.
+-    ///
+-    /// Useful in tests or when the looper callback is not set up.
++    /// Detach one FIFO batch. The first task posted during this batch wakes
++    /// the next poll, even if the loop is paused and no frames are scheduled.
+     pub fn flush_main_thread_tasks(&self) {
+-        loop {
+-            let task = {
+-                let mut q = self.main_queue.lock();
+-                q.tasks.pop_front()
+-            };
+-            match task {
+-                Some(f) => f(),
+-                None => break,
+-            }
++        let batch = std::mem::take(&mut *self.main_queue.lock());
++        for task in batch {
++            task();
+         }
+     }
+ 
+     /// Stop accepting new tasks and signal the thread-pool to wind down.
+     pub fn shutdown(&self) {
+         self.shutdown.store(true, Ordering::SeqCst);
+-        self.unregister_from_looper();
+-    }
+-
+-    // ── private helpers ───────────────────────────────────────────────────────
+-
+-    fn register_with_looper(&self) {
+-        // We pass `main_queue` as the callback data pointer.  The callback
+-        // is a free `extern "C"` function that reconstructs the Arc from the
+-        // raw pointer.
+-        //
+-        // SAFETY: `self` outlives the looper registration because we hold an
+-        // `Arc<Self>` for the lifetime of the process (stored in
+-        // `GLOBAL_DISPATCHER`).
+-        let data_ptr = Arc::into_raw(Arc::clone(&self.main_queue)) as *mut std::ffi::c_void;
+-
+-        let ret = unsafe {
+-            ALooper_addFd(
+-                self.looper,
+-                self.read_fd,
+-                0, // ident — unused when callback is Some
+-                ALOOPER_EVENT_INPUT,
+-                Some(looper_callback),
+-                data_ptr,
+-            )
+-        };
+-
+-        if ret != 1 {
+-            log::warn!(
+-                "ALooper_addFd returned {} (expected 1); foreground dispatch may not work",
+-                ret
+-            );
+-        }
+-    }
+-
+-    fn unregister_from_looper(&self) {
+-        unsafe {
+-            ALooper_removeFd(self.looper, self.read_fd);
+-        }
++        self.wake_looper();
+     }
+ }
+ 
+@@ -399,121 +309,9 @@ impl Default for AndroidDispatcher {
+ impl Drop for AndroidDispatcher {
+     fn drop(&mut self) {
+         self.shutdown.store(true, Ordering::SeqCst);
+-        self.unregister_from_looper();
+-        // Close file descriptors.
+-        unsafe {
+-            libc_close(self.read_fd);
+-            libc_close(self.main_queue.lock().write_fd);
+-        }
+-    }
+-}
+-
+-// ── ALooper callback ──────────────────────────────────────────────────────────
+-
+-/// Called by `ALooper` on the main thread when the wake pipe becomes readable.
+-///
+-/// Drains the entire task queue before returning 1 (keep the fd registered).
+-unsafe extern "C" fn looper_callback(fd: RawFd, _events: i32, data: *mut std::ffi::c_void) -> i32 {
+-    // Reconstruct the Arc without dropping it (we'll re-leak at the end).
+-    let queue_arc = unsafe { Arc::from_raw(data as *const Mutex<MainQueue>) };
+-
+-    // Drain the wake pipe (ignore errors — just consume the byte(s)).
+-    let mut buf = [0u8; 64];
+-    loop {
+-        let n = unsafe { libc_read(fd, buf.as_mut_ptr() as *mut std::ffi::c_void, buf.len()) };
+-        if n <= 0 {
+-            break;
+-        }
+-    }
+-
+-    // Run all queued tasks.
+-    loop {
+-        let task = {
+-            let mut q = queue_arc.lock();
+-            q.tasks.pop_front()
+-        };
+-        match task {
+-            Some(f) => f(),
+-            None => break,
+-        }
+-    }
+-
+-    // Leak the Arc again so it isn't freed — the data pointer lifetime is
+-    // managed by `AndroidDispatcher`.
+-    std::mem::forget(queue_arc);
+-
+-    1 // keep fd registered
+-}
+-
+-// ── pipe helpers ──────────────────────────────────────────────────────────────
+-
+-fn create_pipe() -> std::io::Result<(RawFd, RawFd)> {
+-    let mut fds = [0i32; 2];
+-    let ret = unsafe { libc_pipe(fds.as_mut_ptr()) };
+-    if ret != 0 {
+-        return Err(std::io::Error::last_os_error());
+-    }
+-    // Set both ends non-blocking so we never block in the callback.
+-    set_nonblocking(fds[0]);
+-    set_nonblocking(fds[1]);
+-    Ok((fds[0], fds[1]))
+-}
+-
+-fn set_nonblocking(fd: RawFd) {
+-    unsafe {
+-        let flags = libc_fcntl(fd, LIBC_F_GETFL, 0);
+-        if flags >= 0 {
+-            libc_fcntl(fd, LIBC_F_SETFL, flags | LIBC_O_NONBLOCK);
+-        }
+     }
+ }
+ 
+-/// Write a single wake byte to the pipe.
+-fn wake_pipe(write_fd: RawFd) {
+-    let buf = [1u8; 1];
+-    unsafe {
+-        libc_write(write_fd, buf.as_ptr() as *const std::ffi::c_void, 1);
+-    }
+-}
+-
+-// ── minimal libc bindings ─────────────────────────────────────────────────────
+-// We declare only the symbols we actually use, keeping the dependency surface
+-// small.  The `libc` crate could be used here instead, but this avoids adding
+-// a workspace dependency just for this module.
+-
+-const LIBC_F_GETFL: i32 = 3;
+-const LIBC_F_SETFL: i32 = 4;
+-const LIBC_O_NONBLOCK: i32 = 0o4000;
+-
+-unsafe extern "C" {
+-    fn pipe(pipefd: *mut i32) -> i32;
+-    fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+-    fn write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize;
+-    fn close(fd: i32) -> i32;
+-    fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+-}
+-
+-#[inline(always)]
+-unsafe fn libc_pipe(fds: *mut i32) -> i32 {
+-    unsafe { pipe(fds) }
+-}
+-#[inline(always)]
+-unsafe fn libc_read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize {
+-    unsafe { read(fd, buf, count) }
+-}
+-#[inline(always)]
+-unsafe fn libc_write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize {
+-    unsafe { write(fd, buf, count) }
+-}
+-#[inline(always)]
+-unsafe fn libc_close(fd: i32) -> i32 {
+-    unsafe { close(fd) }
+-}
+-#[inline(always)]
+-unsafe fn libc_fcntl(fd: i32, cmd: i32, arg: i32) -> i32 {
+-    unsafe { fcntl(fd, cmd, arg) }
+-}
+-
+ // ── impl PlatformDispatcher ───────────────────────────────────────────────────
+ 
+ impl PlatformDispatcher for AndroidDispatcher {
+@@ -532,14 +330,9 @@ impl PlatformDispatcher for AndroidDispatcher {
+     }
+ 
+     fn dispatch_on_main_thread(&self, runnable: RunnableVariant, _priority: Priority) {
+-        if self.shutdown.load(Ordering::Relaxed) {
+-            return;
+-        }
+-        let mut q = self.main_queue.lock();
+-        q.tasks.push_back(Box::new(move || {
++        AndroidDispatcher::dispatch_on_main_thread(self, move || {
+             runnable.run();
+-        }));
+-        wake_pipe(q.write_fd);
++        });
+     }
+ 
+     fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
+@@ -602,22 +395,7 @@ mod tests {
+     /// Verify that delayed tasks are not dispatched before their due time.
+     #[test]
+     fn delayed_tasks_not_early() {
+-        // Build a dispatcher without a real looper by constructing state manually.
+-        let (read_fd, write_fd) = create_pipe().unwrap();
+-
+-        let main_queue = Arc::new(Mutex::new(MainQueue {
+-            tasks: VecDeque::new(),
+-            write_fd,
+-        }));
+-
+-        let dispatcher = AndroidDispatcher {
+-            main_queue,
+-            read_fd,
+-            looper: std::ptr::null_mut(),
+-            pool: ThreadPool::new(1),
+-            delayed: Mutex::new(Vec::new()),
+-            shutdown: AtomicBool::new(false),
+-        };
++        let dispatcher = AndroidDispatcher::new_headless();
+ 
+         let ran = Arc::new(AtomicBool::new(false));
+         let ran2 = Arc::clone(&ran);
+@@ -628,23 +406,38 @@ mod tests {
+ 
+         dispatcher.tick();
+         assert!(!ran.load(Ordering::Relaxed), "task should not run yet");
++    }
+ 
+-        // Cleanup — prevent Drop from calling ALooper_removeFd with a null pointer.
+-        dispatcher.shutdown.store(true, Ordering::SeqCst);
+-        std::mem::forget(dispatcher); // skip Drop (null looper)
+-        unsafe {
+-            libc_close(read_fd);
+-            libc_close(write_fd);
+-        }
++    #[test]
++    fn nested_dispatch_waits_for_next_batch() {
++        let dispatcher = AndroidDispatcher::new_headless();
++        let nested = Arc::clone(&dispatcher);
++        let order = Arc::new(Mutex::new(Vec::new()));
++        let first = Arc::clone(&order);
++        dispatcher.dispatch_on_main_thread(move || {
++            first.lock().push(1);
++            nested.dispatch_on_main_thread(move || first.lock().push(3));
++        });
++        let second = Arc::clone(&order);
++        dispatcher.dispatch_on_main_thread(move || second.lock().push(2));
++        dispatcher.flush_main_thread_tasks();
++        assert_eq!(*order.lock(), vec![1, 2]);
++        dispatcher.flush_main_thread_tasks();
++        assert_eq!(*order.lock(), vec![1, 2, 3]);
+     }
+ 
+-    /// Verify pipe creation succeeds.
++    /// Verify main-thread tasks drain in FIFO order via `flush_main_thread_tasks`.
+     #[test]
+-    fn pipe_creation() {
+-        let (r, w) = create_pipe().expect("pipe");
+-        unsafe {
+-            libc_close(r);
+-            libc_close(w);
++    fn main_thread_tasks_flush_in_order() {
++        let dispatcher = AndroidDispatcher::new_headless();
++        let order = Arc::new(Mutex::new(Vec::new()));
++        for i in 0..3 {
++            let order = Arc::clone(&order);
++            dispatcher.dispatch_on_main_thread(move || {
++                order.lock().push(i);
++            });
+         }
++        dispatcher.flush_main_thread_tasks();
++        assert_eq!(*order.lock(), vec![0, 1, 2]);
+     }
+ }
+diff --git a/src/android/platform.rs b/src/android/platform.rs
+index 7c93b06..b5a165c 100644
+--- a/src/android/platform.rs
++++ b/src/android/platform.rs
+@@ -220,8 +220,7 @@ pub struct AndroidPlatform {
+     should_quit: AtomicBool,
+     /// The system night mode, as last applied to every window. What
+     /// `Platform::window_appearance` answers, so it agrees with each window's
+-    /// `appearance()` and costs no JNI call. Not in `state`: GPUI asks for it from
+-    /// main-thread tasks, which `flush_main_thread_tasks` runs with `state` locked.
++    /// `appearance()` and costs no JNI call.
+     appearance: Mutex<super::window::WindowAppearance>,
+ }
+ 
+@@ -1062,11 +1061,14 @@ impl AndroidPlatform {
+         self.state.lock().dispatcher.next_delayed_due()
+     }
+ 
+-    /// Drain all pending main-thread tasks synchronously.
++    /// Run one batch of pending main-thread tasks synchronously.
+     ///
+-    /// Useful in headless tests where there is no real ALooper.
++    /// Clones the dispatcher handle before dropping `self.state` so foreground
++    /// tasks may safely call back into `AndroidPlatform` methods without
++    /// re-entering the state lock.
+     pub fn flush_main_thread_tasks(&self) {
+-        self.state.lock().dispatcher.flush_main_thread_tasks();
++        let dispatcher = Arc::clone(&self.state.lock().dispatcher);
++        dispatcher.flush_main_thread_tasks();
+     }
+ }
+ 
+diff --git a/src/android/jni.rs b/src/android/jni.rs
+index c72bf2f..13692b2 100644
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -899,6 +899,10 @@ pub fn run_event_loop(app: &AndroidApp) {
+                 break;
+             }
+             platform.tick();
++            // Run a batch of main-thread tasks (including while paused
++            // in the background) since `AndroidDispatcher` wakes the looper
++            // via `ALooper_wake` rather than an `ALooper_addFd` callback.
++            platform.flush_main_thread_tasks();
+         }
+ 
+         // ── Poll for events ──
