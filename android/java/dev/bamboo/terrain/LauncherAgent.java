@@ -48,15 +48,14 @@ public final class LauncherAgent {
                 System.err.println("Bamboo: NeoForge startup CPU sampling unavailable (" + error + ")");
             }
         }
-        if (!"vanilla".equals(gameLoader)) return;
         try {
-            FrameLimitPatch.install(instrumentation, loader);
+            FrameLimitPatch.install(instrumentation, loader, gameLoader, clientPath);
         } catch (Exception | LinkageError error) {
             System.err.println("Bamboo frame pacing: using original FPS limiter (" + error + ")");
         }
 
         try {
-            if (clientPath == null) return;
+            if (!"vanilla".equals(gameLoader) || clientPath == null) return;
             Path client = Path.of(clientPath);
             if (ClientPatches.matchesClientSha1(client, System.getProperty("bamboo.android.clientSha1"))) {
                 installGpuSampler(client, loader, instrumentation);
@@ -68,7 +67,7 @@ public final class LauncherAgent {
 
     static boolean isGameLoader(String mode, ClassLoader loader, Module module, ClassLoader system) {
         if (mode.equals("vanilla")) return loader == system;
-        if (mode.equals("neoforge")) return module != null && "minecraft".equals(module.getName());
+        if (mode.equals("neoforge") || mode.equals("forge")) return module != null && "minecraft".equals(module.getName());
         if (loader == null) return false;
         String knot = mode.equals("quilt") ? "org.quiltmc.loader.impl.launch.knot." : "net.fabricmc.loader.impl.launch.knot.";
         String name = loader.getClass().getName();

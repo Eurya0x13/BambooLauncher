@@ -107,12 +107,13 @@ def build(cache, output, bootstrap):
         startup = stage / "startup"
         startup.mkdir()
         jdk("javac", "--release", 8, "-d", startup, platform / "startup/StartupSignals.java",
-            platform / "terrain/GpuHudSampler.java")
+            platform / "terrain/GpuHudSampler.java", platform / "terrain/FrameLimiter.java")
         pack(output.with_name("bamboo-startup.jar"), startup, startup.rglob("*.class"))
         compile_path.append(startup)
         jdk("javac", "--release", 17, "-cp", os.pathsep.join(map(str, compile_path)),
             "-d", classes, *sorted(sources))
         (classes / "dev/bamboo/terrain/GpuHudSampler.class").unlink()
+        (classes / "dev/bamboo/terrain/FrameLimiter.class").unlink()
         embed_asm(classes, (asm, tree))
         tools = stage / "tools"
         tools.mkdir()

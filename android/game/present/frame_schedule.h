@@ -52,7 +52,7 @@ typedef struct {
     BambooDisplaySlot slot;
     int64_t cutoff_ns;
     int64_t guard_ns;
-    int64_t panel_ns;
+    int64_t panel_ns, period_ns;
     BambooFramePlanResult pending;
     bool automatic_timestamp;
 } BambooFrameSchedule;

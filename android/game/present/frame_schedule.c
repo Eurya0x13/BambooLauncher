@@ -47,6 +47,26 @@ static int64_t cutoff_for(BambooDisplaySlot slot, BambooCompositionForecast fore
     return deadline < slot.deadline_ns ? deadline : slot.deadline_ns;
 }
 
+// Choreographer publishes an ordered batch of alternative timelines. Never
+// measure across callbacks (their candidates overlap) or use a stale mode.
+static int64_t panel_period(const BambooDisplaySlot *slots, size_t count, unsigned revision,
+                            int64_t now, int64_t nominal, int64_t previous) {
+    int64_t latest = 0;
+    int64_t period = previous > 0 ? previous : nominal;
+    for (size_t i = 1; i < count; ++i) {
+        const BambooDisplaySlot a = slots[i - 1], b = slots[i];
+        if (a.revision != revision || b.revision != revision || a.token < 0 || b.token < 0 ||
+            a.observed_ns != b.observed_ns || b.observed_ns <= latest || b.observed_ns > now ||
+            now - b.observed_ns > 2 * nominal || a.deadline_ns <= 0 || b.deadline_ns <= a.deadline_ns ||
+            a.present_ns <= a.deadline_ns || b.present_ns <= b.deadline_ns) continue;
+        const int64_t delta = b.present_ns - a.present_ns;
+        if (llabs(delta - nominal) > nominal / 10) continue;
+        latest = b.observed_ns;
+        period = delta;
+    }
+    return period;
+}
+
 BambooFramePlanResult bamboo_frame_schedule_choose(
     BambooFrameSchedule *state, BambooFrameSurface surface, BambooDisplayTiming mode,
     int vsync, unsigned ceiling_millihz, int64_t now, int64_t guard_ns, const BambooCompositionForecast *forecast,
@@ -68,7 +88,9 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
     const BambooPresentTiming cadence = bamboo_deadline_timing(mode, ceiling_millihz);
     if (!cadence.period_ns) return BAMBOO_PLAN_CADENCE_UNSUPPORTED;
     state->vblanks = cadence.vblanks;
-    const int64_t panel = INT64_C(1000000000000) / mode.physical_millihz;
+    const int64_t nominal = INT64_C(1000000000000) / mode.physical_millihz;
+    const int64_t panel = forecast || !ceiling_millihz ? nominal
+        : panel_period(slots, count, mode.revision, now, nominal, state->panel_ns);
     // A prior swap can supply the EGL grid for one frame plus one refresh.
     // The chosen slot still needs a recent callback and fresh EGL verification.
     const uint64_t max_forecast_age = cadence.period_ns + (uint64_t)panel;
@@ -83,7 +105,11 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
     const bool single = !forecast && !ceiling_millihz && cadence.vblanks == 1;
     const bool fractional = cadence.vblanks == 0;
     const int64_t refresh = forecast ? forecast->period_ns : panel;
-    const int64_t target_period = fractional ? (int64_t)cadence.period_ns : refresh * cadence.vblanks;
+    // Keep the requested ratio (e.g. four refreshes per three frames) on
+    // non-nominal panels. The CPU and the EGL timestamp share this period.
+    const int64_t target_period = fractional
+        ? (int64_t)cadence.period_ns + (refresh - nominal) * mode.physical_millihz / ceiling_millihz
+        : refresh * cadence.vblanks;
     const int64_t min_gap = fractional ? (target_period / panel) * panel : target_period;
     const int64_t desired_gap = target_period + state->cadence_error_ns;
     int64_t best_distance = INT64_MAX;
@@ -95,9 +121,17 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
             slot.deadline_ns <= 0 || slot.present_ns <= slot.deadline_ns) {
             continue;
         }
-        // In the live path the game owns its clock. A present hint must stay
-        // near the ready frame; extending the queue on every miss loses frames.
-        if (!forecast && slot.present_ns - now > 2 * panel) {
+        // In the live path the game owns its clock. Bound composition queue depth
+        // without rejecting the very next target slot of a multi-refresh cadence
+        // (e.g. 60 FPS on 120 Hz) when a fast frame finishes >1 refresh early,
+        // and without penalizing panels whose compositor pipeline exceeds 1 refresh.
+        const int64_t pipeline = slot.present_ns - slot.deadline_ns;
+        const int64_t extra_pipeline = pipeline > panel ? pipeline - panel : 0;
+        int64_t horizon = 2 * panel;
+        if (state->last_present_ns > 0 && target_period > panel) {
+            horizon = target_period + panel;
+        }
+        if (!forecast && slot.present_ns - extra_pipeline - now > horizon) {
             continue;
         }
         const int64_t cutoff = forecast ? cutoff_for(slot, *forecast, slack) : slot.deadline_ns;
@@ -127,6 +161,7 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
             state->slot = slot;
             state->cutoff_ns = cutoff;
             state->panel_ns = panel;
+            state->period_ns = target_period;
             state->guard_ns = guard_ns;
             state->selected_error_ns = error;
             best_distance = distance;

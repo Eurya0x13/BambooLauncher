@@ -1234,20 +1234,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_terrain_FrameLimiter_requestPacing(
         bamboo_pacing_offer(&window->null.pacing, (unsigned)fps * 1000, handoff == JNI_TRUE);
 }
 
-JNIEXPORT jlong JNICALL Java_dev_bamboo_terrain_FrameLimiter_swapState(
-    JNIEnv *env, jclass cls, jlong window) {
-    if (!window) return 0; // ABI check at Java agent startup.
-    const BambooDisplayTiming mode = bamboo_pacing_display_timing();
-    const bool paced = bambooGlfwFrameWasPaced((GLFWwindow *)(uintptr_t)window);
-    // High word is the mode revision; low word carries physical mHz and a wait receipt.
-    return (jlong)(((uint64_t)mode.revision << 32) | ((uint64_t)mode.physical_millihz << 1) | paced);
-}
-
 #if BAMBOO_ANDROID_DRAW_PACING
-JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_supportsDraw(JNIEnv *env, jclass cls) {
-    return android_get_device_api_level() >= 33 ? JNI_TRUE : JNI_FALSE;
-}
-
 JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareDraw(
     JNIEnv *env, jclass cls, jint fps) {
     _GLFWwindow *window = _glfwPlatformGetTls(&_glfw.contextSlot);
@@ -1757,6 +1744,105 @@ static void wait_for_events(int64_t deadline_ns) {
         _glfwInputError(GLFW_PLATFORM_ERROR, "Android event wait failed: %s", strerror(error));
     }
     poll_events();
+}
+
+static void sleep_until_monotonic(int64_t deadline, int64_t now) {
+    static _Thread_local int64_t margin = 100000;
+    const int64_t alarm = deadline - margin;
+    if (alarm > now) {
+        const struct timespec until = {alarm / NS_PER_SECOND, alarm % NS_PER_SECOND};
+        int rc;
+        do {
+            rc = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL);
+        } while (rc == EINTR);
+        if (rc) return;
+        now = monotonic_ns();
+        int64_t sample = now - alarm + 20000;
+        if (sample > 300000) sample = 300000;
+        margin += (sample - margin) / 8;
+    }
+    while (now < deadline) {
+#if defined(__aarch64__)
+        __asm__ volatile("yield");
+#endif
+        now = monotonic_ns();
+    }
+}
+
+static jboolean limit_fps(JNIEnv *env, jclass cls, jint fps, jboolean poll, jboolean owned) {
+    (void)env;
+    (void)cls;
+    BambooFpsPacer *p = bamboo_pacing_limiter();
+    if (!window_focused(NULL) || fps <= 0 || fps >= 260) {
+        *p = (BambooFpsPacer){0};
+        return owned || fps <= 0;
+    }
+    if (!p->pending) return owned;
+    const BambooDisplayTiming timing = bamboo_pacing_display_timing();
+    static _Thread_local bool logged_slot;
+    const bool has_slot = p->slot.deadline_ns > 0;
+    const bool changed = p->reported_cap_millihz != (unsigned)fps * 1000 ||
+        p->revision != timing.revision || (has_slot && !logged_slot);
+    logged_slot = has_slot || (logged_slot && !changed);
+    p->owned |= owned;
+    int64_t now = monotonic_ns();
+    const int64_t deadline = bamboo_fps_plan(p, fps, timing, now);
+    if (changed) {
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+            "BAMBOO_FPS_PACER fps=%d poll=%d effective=%d vsync=%d owned=%d grid=%d slot=%d period_us=%lld",
+            fps, poll, timing.effective_millihz, p->vsync, p->owned, p->next_deadline_ns != 0,
+            has_slot, (long long)(p->period_ns / 1000));
+    }
+    while (now < deadline) {
+        // Bound lifecycle latency even for very low idle caps.
+        const int64_t until = deadline - now > 20000000 ? now + 20000000 : deadline;
+        if (poll) {
+            wait_for_events(until); // Accounts only the wait, not event dispatch.
+        } else {
+            const int64_t cpu = bamboo_adpf_cpu_time();
+            const int64_t start = monotonic_ns();
+            sleep_until_monotonic(until, start);
+            bamboo_adpf_note_sleep(monotonic_ns() - start, cpu);
+        }
+        if (!window_focused(NULL) || bamboo_display_revision() != timing.revision || !p->next_deadline_ns) {
+            p->next_deadline_ns = 0;
+            break;
+        }
+        now = monotonic_ns();
+    }
+    return JNI_TRUE;
+}
+
+void bamboo_window_register_limiter(JNIEnv *env) {
+    jclass cls = (*env)->FindClass(env, "dev/bamboo/terrain/FrameLimiter");
+    if (cls) {
+        const JNINativeMethod methods[] = {
+            {"limit0", "(IZZ)Z", (void *)limit_fps},
+            {"requestPacing", "(JIZ)V", (void *)Java_dev_bamboo_terrain_FrameLimiter_requestPacing},
+#if BAMBOO_ANDROID_DRAW_PACING
+            {"prepareDraw", "(I)Z", (void *)Java_dev_bamboo_terrain_FrameLimiter_prepareDraw},
+#endif
+#if BAMBOO_ANDROID_FILAMENT_PACING
+            {"prepareFilament", "(I)Z", (void *)Java_dev_bamboo_terrain_FrameLimiter_prepareFilament},
+#endif
+        };
+        jmethodID connected = (*env)->GetStaticMethodID(env, cls, "connected", "(ZZ)V");
+        if (connected && (*env)->RegisterNatives(env, cls, methods, sizeof(methods) / sizeof(methods[0])) == JNI_OK) {
+            bool draw = false, filament = false;
+#if BAMBOO_ANDROID_DRAW_PACING
+            draw = android_get_device_api_level() >= 33;
+#endif
+#if BAMBOO_ANDROID_FILAMENT_PACING
+            filament = true;
+#endif
+            (*env)->CallStaticVoidMethod(env, cls, connected, draw, filament);
+        }
+        (*env)->DeleteLocalRef(env, cls);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        __android_log_print(ANDROID_LOG_WARN, TAG, "BAMBOO_FPS_PACER original limiter");
+    }
 }
 
 static void wait_events(void) {

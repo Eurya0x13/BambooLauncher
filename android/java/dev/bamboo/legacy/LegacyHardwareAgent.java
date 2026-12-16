@@ -1,6 +1,7 @@
 package dev.bamboo.legacy;
 
 import dev.bamboo.agent.ClientPatches;
+import dev.bamboo.agent.FrameLimitHook;
 import dev.bamboo.input.TextWidgetPatch;
 import dev.bamboo.startup.StartupSignals;
 import java.lang.instrument.ClassFileTransformer;
@@ -33,6 +34,19 @@ public final class LegacyHardwareAgent {
 
     public static void premain(String arguments, Instrumentation instrumentation) {
         TextWidgetPatch.install(instrumentation, arguments);
+        if (!Boolean.getBoolean("bamboo.probe.pacingHandoff")) {
+            instrumentation.addTransformer(new ClassFileTransformer() {
+                public byte[] transform(ClassLoader loader, String name, Class<?> type,
+                        ProtectionDomain domain, byte[] bytes) {
+                    if (loader == null || type != null || !FrameLimitHook.matches(name)) return null;
+                    String kind = loader.getClass().getName();
+                    if (loader != ClassLoader.getSystemClassLoader() && !kind.endsWith(".KnotClassLoader")
+                            && !kind.endsWith(".KnotCompatibilityClassLoader")
+                            && !kind.startsWith("cpw.mods.modlauncher.")) return null;
+                    return FrameLimitHook.transform(bytes, false);
+                }
+            });
+        }
         if (Boolean.getBoolean("bamboo.android.textInputOnly")) return;
         final ClassLoader game = ClassLoader.getSystemClassLoader();
         String sha1 = System.getProperty("bamboo.android.clientSha1");

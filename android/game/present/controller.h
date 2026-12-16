@@ -3,6 +3,10 @@
 
 #include "present_timing.h"
 #include "presenter.h"
+#include "fps_pacer.h"
+
+BambooFpsPacer *bamboo_pacing_limiter(void);
+void bamboo_pacing_vulkan_present(bool accepted);
 #if BAMBOO_ANDROID_DEADLINE_PACING
 #include "frame_schedule.h"
 #endif
@@ -27,7 +31,8 @@ void bamboo_pacing_context_changed(void);
 BambooDisplayTiming bamboo_pacing_display_timing(void);
 unsigned bamboo_pacing_display_vote(void);
 int bamboo_pacing_target_millihz(void);
-// Vote peak display refresh rate on non-EGL surfaces (such as Vulkan swapchains).
+// Always vote the peak display refresh rate on non-EGL surfaces (such as Vulkan swapchains)
+// so FPS limiting paces on top of peak refresh granularity instead of downshifting panel modes.
 void bamboo_pacing_vote_surface(struct ANativeWindow *surface, unsigned generation);
 void bamboo_pacing_reapply_surface_vote(void);
 void bamboo_pacing_clear_surface_vote(struct ANativeWindow *surface, unsigned generation);

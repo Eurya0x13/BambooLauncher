@@ -1,12 +1,12 @@
 package dev.bamboo.terrain;
 
 import java.lang.invoke.MethodHandle;
-import java.nio.file.Path;
+
 
 /** Deadline state owned by the vanilla render thread. Times are in GLFW seconds. */
 public final class FrameLimiter {
     private static final int UNLIMITED = 260;
-    private static boolean nativeAvailable;
+    private static volatile boolean nativeAvailable;
     private static Object tracker;
     private static MethodHandle getLimit;
     private static long displayMode;
@@ -20,50 +20,31 @@ public final class FrameLimiter {
     private FrameLimiter() {}
 
     private static native void requestPacing(long window, int fps, boolean handoff);
-    private static native long swapState(long window);
     private static native boolean prepareFilament(int fps);
-    private static native boolean supportsDraw();
     private static native boolean prepareDraw(int fps);
+    private static native boolean limit0(int fps, boolean pollEvents, boolean owned);
 
-    static boolean connect() {
-        String library = System.getProperty("org.lwjgl.glfw.libname");
-        if (library == null || !Path.of(library).isAbsolute()) return false;
-        try {
-            System.load(library);
-            swapState(0);
-            requestPacing(0, 0, false);
-            nativeAvailable = true;
-        } catch (LinkageError | SecurityException error) {
-            System.err.println("Bamboo frame pacing: display timing unavailable (" + error + ")");
-        }
-        return nativeAvailable;
+    private static boolean drawAvailable, filamentAvailable;
+
+    private static void connected(boolean draw, boolean filament) {
+        drawAvailable = draw;
+        filamentAvailable = filament;
+        nativeAvailable = true;
     }
 
-    static boolean connectFilament() {
-        try {
-            // Resolve the optional JNI method without asking the native scheduler to wait.
-            prepareFilament(0);
-            return true;
-        } catch (LinkageError error) {
-            System.err.println("Bamboo frame pacing: Filament unavailable (" + error + ")");
-            return false;
-        }
-    }
-
-    static boolean connectDraw() {
-        try {
-            return supportsDraw();
-        } catch (LinkageError ignored) {
-            return false;
-        }
+    public static boolean limitDisplayFps(int fps, boolean pollEvents) {
+        if (!nativeAvailable) return false;
+        boolean owned = paced;
+        paced = false;
+        return limit0(fps, pollEvents, owned);
     }
 
     public static void beforeDraw(Object gameTracker, MethodHandle readLimit) throws Throwable {
-        preDrawOwned = prepareDraw((int)readLimit.invoke(gameTracker));
+        preDrawOwned = nativeAvailable && drawAvailable && gameTracker != null && prepareDraw((int)readLimit.invoke(gameTracker));
     }
 
     public static void beforeFilamentDraw(Object gameTracker, MethodHandle readLimit) throws Throwable {
-        preDrawOwned = prepareFilament((int)readLimit.invoke(gameTracker));
+        preDrawOwned = nativeAvailable && filamentAvailable && gameTracker != null && prepareFilament((int)readLimit.invoke(gameTracker));
     }
 
     public static void request(Object gameTracker, MethodHandle readLimit) {
@@ -82,15 +63,6 @@ public final class FrameLimiter {
             // flipFrame polls input before reaching the native swap.
             int fps = (int)getLimit.invoke(current);
             if (fps > 0 && fps < UNLIMITED) requestPacing(window, fps, !paced);
-        }
-    }
-
-    public static void afterSwap(long window) {
-        if (nativeAvailable) {
-            boolean preDrawOwned = paced;
-            updateTiming(swapState(window));
-            // The pre-draw wait still belongs to this frame if native fell back while submitting it.
-            paced |= preDrawOwned;
         }
     }
 

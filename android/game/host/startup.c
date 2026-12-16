@@ -184,6 +184,7 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     unsigned after;
     const bool accepted = current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) &&
         bamboo_sdl_vulkan_revision(&after) && after == revision;
+    bamboo_pacing_vulkan_present(accepted);
     if (accepted) {
         bamboo_window_sync_frame_rate(false);
         bamboo_adpf_vulkan_complete(bamboo_pacing_target_millihz(), work_end_ns, cpu_end_ns);
@@ -245,6 +246,11 @@ static void text_input_clicked(JNIEnv *env, jclass cls) {
 
 bool bamboo_startup_register(JNIEnv *env) {
     update(BAMBOO_STARTUP_GAME, 0, 0);
+    if (!bamboo_game_switch("BAMBOO_DISABLE_FPS_PACER", "debug.bamboo.disable_fps_pacer", false)) {
+        bamboo_window_register_limiter(env);
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_FPS_PACER disabled");
+    }
     // This JNIEnv belongs to HotSpot. The resulting state is read by ART through its own JNI.
     jclass signals = (*env)->FindClass(env, "dev/bamboo/startup/StartupSignals");
     if (signals) {

@@ -63,18 +63,18 @@ rates_source="$game/present/frame_rates.c"
     "$c_tests/frame_schedule_test.c" -o "$scratch/frame_schedule_test"
 "${CC:-cc}" "${cc_flags[@]}" -rdynamic -DBAMBOO_ANDROID_SWAPPY=1 -I "$tests/native/support" \
     -I "$game/probe/frame-context" -I "$game/performance-tuner" \
-    "$game/present/controller.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
+    "$game/present/controller.c" "$game/present/fps_pacer.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
     "$c_tests/presenter_test.c" "$rates_source" -ldl -lEGL -pthread \
     -o "$scratch/presenter_test"
 "${CC:-cc}" "${cc_flags[@]}" -rdynamic -DBAMBOO_ANDROID_DEADLINE_PACING=1 -I "$tests/native/support" \
     -I "$game/probe/frame-context" -I "$game/performance-tuner" \
-    "$game/present/controller.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
+    "$game/present/controller.c" "$game/present/fps_pacer.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
     "$game/present/frame_schedule.c" "$c_tests/presenter_test.c" "$rates_source" -ldl -lEGL -pthread \
     -o "$scratch/deadline_presenter_test"
 "${CC:-cc}" "${cc_flags[@]}" -rdynamic -DBAMBOO_ANDROID_SWAPPY=1 -DBAMBOO_ANDROID_DEADLINE_PACING=1 \
     -DBAMBOO_ANDROID_DRAW_PACING=1 \
     -I "$tests/native/support" -I "$game/probe/frame-context" -I "$game/performance-tuner" \
-    "$game/present/controller.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
+    "$game/present/controller.c" "$game/present/fps_pacer.c" "$game/present/presenter.c" "$game/present/present_timing.c" \
     "$game/present/frame_schedule.c" "$game/present/draw_pacing.c" \
     "$c_tests/presenter_test.c" "$rates_source" -ldl -lEGL -pthread -o "$scratch/launcher_presenter_test"
 "${CC:-cc}" "${cc_flags[@]}" -pthread "$rates_source" "$c_tests/frame_rates_test.c" \
@@ -132,3 +132,13 @@ java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.DownloadLifecycleTest
 javac --release 8 -d "$scratch" "$root/android/java/com/eurya0x13/bamboo/launcher/UpdatePolicy.java" \
     "$tests/java/UpdatePolicyTest.java"
 java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.UpdatePolicyTest
+
+"${CC:-cc}" "${cc_flags[@]}" "$game/present/fps_pacer.c" "$game/present/frame_schedule.c" \
+    "$game/present/present_timing.c" "$c_tests/fps_pacer_test.c" -o "$scratch/fps_pacer_test"
+"$scratch/fps_pacer_test"
+deps="${BAMBOO_PACING_TEST_CACHE:-$root/target/pacing-checks}/agent"
+bash "$root/scripts/core/prepare-agent-deps.sh" "$deps"
+classpath="$scratch:$deps/asm-9.11.1.jar:$deps/asm-tree-9.11.1.jar"
+javac --release 17 -cp "$classpath" -d "$scratch" "$root/android/java/dev/bamboo/agent/FrameLimitHook.java" \
+    "$tests/java/FrameLimitHookTest.java"
+java -ea -Xverify:all -cp "$classpath" dev.bamboo.terrain.FrameLimitHookTest "$@"

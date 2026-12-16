@@ -9,10 +9,9 @@
 仍以交接回执报告。[GLFW 接口](../game/host/glfw_pacing.h) - [Controller](../game/present/controller.c)
 
 Controller 根据原生交换间隔、显示时序和当帧上限选择候选。交换间隔确认为 0 或 1 时，
-Controller 会把游戏目标帧率（上限高于屏幕峰值刷新率时钳位到峰值，无上限或未上报上限时取屏幕峰值刷新率）
-作为无缝刷新率切换的提示交给 Android，并同步到 `GameActivity` 窗口的
-`preferredDisplayModeId` / `preferredRefreshRate`；目标变化时更新，解绑 Surface、失焦或时序不可用时清除。
-选拍使用当前实际刷新率，切档或更换绑定时清除旧相位。
+Controller 始终将屏幕峰值刷新率作为刷新率投票交给 Android，并同步到 `GameActivity` 窗口的
+`preferredDisplayModeId` / `preferredRefreshRate`（避免为限帧而降面板刷新率，防止超时惩罚加倍或触发 OEM 异常中间档位）；
+解绑 Surface、失焦或时序不可用时清除。选拍使用当前实际刷新率，切档或更换绑定时清除旧相位。
 
 整除时使用固定间隔，120 Hz 下 60 FPS 每两拍上屏一次。其余情况按游戏目标周期
 累计选拍误差，在能赶上的合成截止中选择最接近的目标。144 Hz 下 60 FPS 每 12 拍
@@ -24,7 +23,7 @@ Controller 会把游戏目标帧率（上限高于屏幕峰值刷新率时钳位
 
 Presenter 在 MobileGL 的真实 EGL Display、Draw Surface 和 Context 上复核候选。
 默认构建在 120 Hz 单拍交接满足条件时可选 Swappy。多拍和交替拍数走系统 EGL
-截止调度。Presenter 只写入呈现时间戳，游戏仍执行自己的限帧等待。写入前再次检查
+截止调度。Presenter 只写入呈现时间戳，帧尾限帧器负责安排下一帧。写入前再次检查
 Surface 代际、绑定、显示模式版本和时效。写入 EGL 的最早呈现时间最多领先当前时刻两拍。错过目标时，
 系统 EGL 按游戏请求的交换间隔提交，下一次验证成功后重新对齐。交替拍数时，
 能赶上最近一拍的帧沿用 EGL 的自动时间戳。需要跨过一拍时，EGL 的最早呈现时间
@@ -44,9 +43,16 @@ MobileGL 的 damage 参数。一个帧最多由一个后端执行最终交换。
 随 Surface 绑定与解绑，退出时销毁。系统负责选择显示模式，项目屏蔽 AGDK 自身的
 刷新率投票。[Swappy 接入](../game/swappy/presentation.c) - [刷新率投票补丁](../third_party/swappy/host-display-votes.patch)
 
-原版 1.21.4 Agent 的游戏侧补偿以实际返回时钟为基础，最多补回半个帧周期。
-切档、不限帧或延误超过一个周期时重新起算。游戏侧截止和设备实际上屏节奏
-需分别观测。[游戏限帧器](../java/dev/bamboo/terrain/FrameLimiter.java)
+Agent 按类和方法签名匹配 `RenderSystem` 或 `FramerateLimiter` 的
+`public static void limitDisplayFPS(int)`。前者等待时分发 GLFW 事件，后者只使用
+单调时钟等待。原生桥未连接时执行原方法。设置 `adb shell setprop debug.bamboo.disable_fps_pacer 1`
+并重启游戏进程可切回原版，设为 `0` 后重启恢复，也支持环境变量 `BAMBOO_DISABLE_FPS_PACER`。
+
+帧尾上报的上限用于下一帧选拍和 ADPF 预算，连续两次提交未上报就恢复峰值，但不降低显示刷新率投票。
+已在绘制前或 Swappy 等待过，或 EGL 确认间隔为 1 且上限达到有效刷新率时，帧尾跳过等待。
+在高刷面板且 Choreographer 给出有效合成截止时，限帧器按同批候选时间戳的间隔推进网格，按选拍误差校正分数拍。
+其余情况按固定周期推进截止时间，切档、显示模式变化或迟到一周期时重新起算。
+Vulkan 不推断 EGL 的同步状态。[原生限帧器](../game/present/fps_pacer.c)
 
 默认构建在 Android 13 及以上为原版 1.21.4 的 90 FPS、120 Hz、VSync 开启
 组合提供绘制前限帧。Controller 使用近期从开画到 GPU 完成的时间估计开画截止，

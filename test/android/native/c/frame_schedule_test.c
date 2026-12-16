@@ -241,6 +241,26 @@ static void test_high_refresh(void) {
     }
 }
 
+static void test_fast_frame_on_capped_cadence_keeps_slot(void) {
+    BambooFrameSchedule state = {0};
+    const int64_t d0 = MS(30);
+    const BambooDisplaySlot first = slot(5, MS(22), d0);
+    assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 60000, MS(23), MS(1), NULL, &first, 1)
+           == BAMBOO_PLAN_SELECTED);
+    assert(bamboo_frame_schedule_verify(&state, surface, display.revision, MS(24), NULL) == BAMBOO_PLAN_VERIFIED);
+    bamboo_frame_schedule_finish(&state, true);
+
+    // A fast next frame finishes 10 ms before D2 (>1 panel early, still within the
+    // 2-refresh 60 FPS horizon). It must keep slot D2 so eglPresentationTimeANDROID
+    // holds it rather than falling back to NO_SLOT and bursting at 120 FPS.
+    const int64_t d2 = d0 + 2 * tick;
+    const int64_t now = d2 - MS(10);
+    const BambooDisplaySlot next_slots[] = {slot(6, now, d0 + tick), slot(7, now, d2)};
+    assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 60000, now, MS(1), NULL, next_slots, 2)
+           == BAMBOO_PLAN_SELECTED);
+    assert(state.slot.token == 7);
+}
+
 int main(void) {
     test_gate_and_submission();
     test_exact_binding_and_deadline();
@@ -252,6 +272,7 @@ int main(void) {
     test_fractional_cadence(165000, 60000, 4, 11);
     test_fractional_cadence(120000, 90000, 3, 4);
     test_fractional_miss_does_not_push_a_buffer_out();
+    test_fast_frame_on_capped_cadence_keeps_slot();
     test_single_refresh_collision();
     test_high_refresh();
 }

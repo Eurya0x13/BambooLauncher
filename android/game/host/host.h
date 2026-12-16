@@ -19,6 +19,7 @@ void bamboo_set_resumed(bool resumed);
 void bamboo_set_focus(bool focused);
 void bamboo_set_touch_density(int density);
 void bamboo_wake_window_events(void);
+void bamboo_window_register_limiter(JNIEnv *env);
 void bamboo_stop_window(void);
 bool bamboo_finish_window(void);
 bool bamboo_surface_size(int *width, int *height);

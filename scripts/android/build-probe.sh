@@ -398,7 +398,7 @@ timed probe.host "${host_builder[@]}" \
     "$host_dir/thread_sched.c" "$host_dir/jvm_tuning.c" \
     "$host_dir/startup.c" "$host_dir/runtime_diagnostics.c" "$launch_source" "${probe_sources[@]}" \
     "${lwjgl_sources[@]}" \
-    "$present_dir/controller.c" "$present_dir/presenter.c" "$present_dir/present_timing.c" "$present_dir/frame_rates.c" "${frame_schedule_sources[@]}" \
+    "$present_dir/controller.c" "$present_dir/fps_pacer.c" "$present_dir/presenter.c" "$present_dir/present_timing.c" "$present_dir/frame_rates.c" "${frame_schedule_sources[@]}" \
     "$frame_context_dir/frame_timeline.c" "$host_dir/touch.c" "$host_dir/input_dispatch.c" "$host_dir/event_wait.c" \
     "$glue/android_native_app_glue.c" \
     "${swappy_sources[@]}" "${performance_tuner_sources[@]}" "${vulkan_sources[@]}" \

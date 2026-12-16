@@ -773,7 +773,7 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
             display_slots[slot].present_ns = display_slots[slot].deadline_ns + tick_ns / 2;
         }
         system_swap(90000);
-        assert(mock.votes == 1 && mock.requested_rate == 90.0f);
+        assert(mock.votes == 1 && mock.requested_rate == 120.0f);
         assert(mock.system_submits == i + 1 && mock.swappy_submits == 0 && native_interval == 1);
         assert(stamp_calls == stamps + (i == 2));
         now_ns += tick_ns;
@@ -793,48 +793,86 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
 
     mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 90000, .effective_millihz = 90000};
     system_swap(90000);
-    assert(mock.votes == 1 && stamp_calls == stamps + 1);
+    assert(mock.votes == 2 && mock.requested_rate == 90.0f && stamp_calls == stamps + 1);
 
     mock.reject_vote = true;
+    mock.timing = (BambooDisplayTiming){.revision = 3, .physical_millihz = 120000, .effective_millihz = 120000, .max_millihz = 120000};
     system_swap(60000);
-    assert(mock.votes == 3 && mock.requested_rate == 0);
+    assert(mock.votes == 4 && mock.requested_rate == 0);
     system_swap(60000);
-    assert(mock.votes == 3);
+    assert(mock.votes == 4);
     mock.reject_vote = false;
+    now_ns += INT64_C(1000000000);
     system_swap(30000);
-    assert(mock.votes == 4 && mock.requested_rate == 30.0f && bamboo_pacing_display_vote() == 30000);
-    assert(bamboo_pacing_target_millihz() == 30000);
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(bamboo_pacing_target_millihz() == 120000);
     system_swap(0);
-    assert(mock.votes == 5 && mock.requested_rate == 90.0f && bamboo_pacing_display_vote() == 90000);
-    system_swap(30000);
-    assert(mock.votes == 6 && mock.requested_rate == 30.0f && bamboo_pacing_display_vote() == 30000);
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
 
-    // An idle 60 Hz active mode still votes the panel's peak refresh rate when uncapped or VSync is off.
+    // An idle 60 Hz active mode still votes the panel's peak refresh rate when capped, uncapped, or VSync is off.
     mock.timing = (BambooDisplayTiming){
-        .revision = 3, .physical_millihz = 60000, .effective_millihz = 60000, .max_millihz = 120000};
+        .revision = 4, .physical_millihz = 60000, .effective_millihz = 60000, .max_millihz = 120000};
     bamboo_pacing_interval(&state, 0, true);
     system_swap(0);
-    assert(mock.votes == 7 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
-    // Caps above the peak refresh rate clamp to the peak display mode.
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
     system_swap(144000);
-    assert(mock.votes == 7 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_interval(&state, 1, true);
     bamboo_pacing_unbind(&state);
-    assert(mock.votes == 8 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
+    assert(mock.votes == 6 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
 
     assert(bamboo_pacing_target_millihz() == 120000);
     mock.reject_fixed = true;
     // Non-EGL (Vulkan) surfaces still vote peak display rate, reapply after swapchain rebuild, and clear on release.
     bamboo_pacing_vote_surface(&primary, 2);
-    assert(mock.votes == 9 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 7 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_vote_surface(&primary, 2);
-    assert(mock.votes == 9);
+    assert(mock.votes == 7);
     bamboo_pacing_reapply_surface_vote();
     bamboo_pacing_vote_surface(&primary, 2);
-    assert(mock.votes == 10 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 8 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_clear_surface_vote(&primary, 2);
-    assert(mock.votes == 11 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
+    assert(mock.votes == 9 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
     mock.reject_fixed = false;
+}
+
+static void test_tail_limit_votes(void) {
+    start_case();
+    mock.timing = (BambooDisplayTiming){.revision = 9, .physical_millihz = 120000,
+        .effective_millihz = 120000, .max_millihz = 120000};
+    BambooFpsPacer *p = bamboo_pacing_limiter();
+    system_swap(0);
+    assert(p->pending && p->vsync);
+    bamboo_fps_plan(p, 60, mock.timing, now_ns);
+    system_swap(0);
+    // Display vote stays at peak refresh rate while ADPF target tracks the cap.
+    assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 60000 && p->deadline);
+    bamboo_fps_plan(p, 90, mock.timing, now_ns);
+    system_swap(0);
+    assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 90000);
+    system_swap(0);
+    assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 120000 && !p->reported_cap_millihz);
+    bamboo_pacing_interval(&state, 0, true);
+    system_swap(0);
+    assert(!p->vsync);
+    bamboo_fps_plan(p, 60, mock.timing, now_ns);
+    assert(bamboo_pacing_begin(&state) == 16666666);
+    bamboo_pacing_end(false, EGL_BAD_SURFACE);
+    assert(!p->pending && !p->reported_cap_millihz);
+    bamboo_pacing_unbind(&state);
+    bamboo_pacing_vulkan_present(true);
+    assert(!p->vsync && p->pending);
+    bamboo_fps_plan(p, 60, mock.timing, now_ns);
+    bamboo_pacing_vote_surface(&primary, 2);
+    assert(bamboo_pacing_target_millihz() == 60000 && mock.requested_rate == 120.0f);
+    bamboo_pacing_vulkan_present(true);
+    assert(p->reported_cap_millihz == 60000);
+    bamboo_pacing_vulkan_present(true);
+    bamboo_pacing_vote_surface(&primary, 2);
+    assert(bamboo_pacing_target_millihz() == 120000 && mock.requested_rate == 120.0f);
+    bamboo_pacing_vulkan_present(false);
+    assert(!p->pending);
+    bamboo_pacing_clear_surface_vote(&primary, 2);
 }
 
 static void test_surplus_submissions(void) {
@@ -910,7 +948,7 @@ static void test_failed_vote_clear_retries(void) {
     mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 0, .effective_millihz = 0};
     mock.reject_clear = true;
     system_swap(0);
-    assert(mock.votes == 2 && mock.requested_rate == 90.0f);
+    assert(mock.votes == 2 && mock.requested_rate == 120.0f);
     mock.reject_clear = false;
     system_swap(0);
     assert(mock.votes == 2);
@@ -973,7 +1011,7 @@ static void test_draw_pacing_and_fallback(void) {
     bamboo_pacing_offer(&state, 90000, false);
     system_swap(0);
     assert(stamp_calls == interrupted_stamps && !timing_enabled && native_interval == 1);
-    assert(mock.votes == 1 && mock.requested_rate == 90.0f);
+    assert(mock.votes == 1 && mock.requested_rate == 120.0f);
 
     prime_draw_feedback();
     const int64_t entered = now_ns;
@@ -981,7 +1019,7 @@ static void test_draw_pacing_and_fallback(void) {
     assert(!bamboo_pacing_prepare_draw(&state, 90));
     assert(draw_waits == 0 && now_ns == entered);
     system_swap(90000);
-    assert(mock.votes == 1 && mock.requested_rate == 90.0f);
+    assert(mock.votes == 1 && mock.requested_rate == 120.0f);
 
     start_case();
     timing_supported = false;
@@ -1052,6 +1090,7 @@ int main(void) {
     test_native_interval_confirmation_and_replay();
 #endif
     test_fractional_swap_and_vote_lifecycle();
+    test_tail_limit_votes();
     test_surplus_submissions();
     test_failed_vote_clear_retries();
 #if BAMBOO_ANDROID_DRAW_PACING
