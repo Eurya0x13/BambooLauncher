@@ -10,6 +10,7 @@ static unsigned ticks, writes, nice_writes;
 static unsigned long long sched_run_ns, sched_wait_ns;
 static bool use_schedstat;
 static int64_t sample_time;
+static int boot_seconds = 2;
 static bool fail_write;
 static cpu_set_t mask;
 static volatile int current_nice = -10;
@@ -39,7 +40,7 @@ int __wrap_openat(int dir, const char *path, int flags, ...) {
 }
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now) {
-    if (clock == CLOCK_BOOTTIME) { *now = (struct timespec){.tv_sec = 2}; return 0; }
+    if (clock == CLOCK_BOOTTIME) { *now = (struct timespec){.tv_sec = boot_seconds}; return 0; }
     assert(clock == CLOCK_MONOTONIC);
     now->tv_sec = ++sample_time;
     now->tv_nsec = 0;
@@ -107,14 +108,46 @@ int main(void) {
     assert(!policy.since);
     scan(0, false);
     assert(policy.since == 200 && policy.nice_value == -10);
+    Task child = {.tid = getpid(), .start = 201};
+    for (int priority = -20; priority < -10; ++priority) {
+        current_nice = priority;
+        assert(!inherited_render_policy(&child, &policy, &pools));
+    }
+    current_nice = -20;
+    scan(0, false);
+    assert(policy.nice_value == -20 && inherited_render_policy(&child, &policy, &pools));
+    current_nice = -19;
+    assert(!inherited_render_policy(&child, &policy, &pools));
+    current_nice = -16;
+    assert(!inherited_render_policy(&child, &policy, &pools));
+    current_nice = -10;
+    assert(inherited_render_policy(&child, &policy, &pools));
+    scan(0, false);
+    current_nice = -20;
+    assert(!inherited_render_policy(&child, &policy, &pools));
+    current_nice = 0;
+    scan(0, false);
+    current_nice = -10;
+    assert(!inherited_render_policy(&child, &policy, &pools));
+    scan(0, false);
+    assert(inherited_render_policy(&child, &policy, &pools));
+    mask = pools.allowed;
+    scan(0, false);
+    mask = pools.high;
+    assert(!inherited_render_policy(&child, &policy, &pools));
+    boot_seconds = 3;
+    scan(0, false);
+    assert(policy.since == 300 && !inherited_render_policy(&child, &policy, &pools));
+    current_nice = -20;
+    scan(0, false);
     monitor.render_tid = 0;
     comm = "Signal Catcher";
     born = 100;
     writes = nice_writes = 0;
     scan(0, false);
-    born = 200;
+    born = 300;
     scan(0, false);
-    born = 201;
+    born = 301;
     current_nice = -8;
     scan(0, false);
     current_nice = 0;
@@ -123,6 +156,37 @@ int main(void) {
     current_nice = -10;
     scan(0, false);
     assert(!count && !writes && !nice_writes);
+    // A Java priority reset can leave just the render mask. Only release known
+    // workers, including namesakes of the real renderer, without writing nice.
+    const char *workers[] = {"HttpClient-1-Se", "Signaling", "Batterynotifier",
+                             "Netty Local IO ", "Sound engine", "Render thread"};
+    current_nice = 0;
+    mask = pools.high;
+    comm = "Custom worker";
+    scan(0, false);
+    assert(!count && !writes && !nice_writes);
+    comm = "Sound engine";
+    current_nice = -16;
+    scan(0, false);
+    current_nice = 4;
+    scan(0, false);
+    current_nice = 0;
+    mask = pools.background;
+    scan(0, false);
+    assert(!count && !writes && !nice_writes);
+    for (size_t i = 0; i < sizeof(workers) / sizeof(workers[0]); ++i) {
+        ++born;
+        comm = workers[i];
+        mask = pools.high;
+        writes = 0;
+        scan(0, false);
+        scan(0, false);
+        assert(count == 1 && writes == 1 && !nice_writes && current_nice == 0);
+        assert(CPU_EQUAL(&mask, &pools.allowed));
+        assert(restore_task(tasks) && CPU_EQUAL(&mask, &pools.high) && !nice_writes);
+    }
+    ++born;
+    writes = 0;
     // Clean unknown threads are left untouched even under high CPU load.
     mask = pools.allowed;
     current_nice = 0;
@@ -135,6 +199,15 @@ int main(void) {
     mask = pools.high;
     current_nice = -10;
     scan(90, false);
+    assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
+    // OEM boosters (e.g. HyperOS) can raise Render thread to nice -20; children inheriting -20 + high
+    // must still be sanitized back to allowed + nice 0.
+    ++born;
+    comm = "Netty Local IO ";
+    mask = pools.high;
+    current_nice = -20;
+    writes = nice_writes = 0;
+    scan(50, false);
     assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
     // Switching role restores the original affinity/nice before applying the new role.
     comm = "DH-LOD Builder ";
@@ -163,7 +236,7 @@ int main(void) {
     comm = "Netty Server IO";
     scan(70, true);
     scan(70, false);
-    // After restoring DH-LOD Builder back to inherited high/-10, Netty Server IO is sanitized to allowed/0.
+    // After restoring DH-LOD Builder back to inherited high/-20, Netty Server IO is sanitized to allowed/0.
     assert(count == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
     // Worker-Main can start before the render policy. A failed priority write
     // must not cancel the builder load samples or force initial placement.
@@ -283,6 +356,20 @@ int main(void) {
     scan_sched(5, 50, 200, false);
     assert(!tasks->restricted && current_nice == 4);
     assert(unsetenv("BAMBOO_BUILDER_TICKS_ONLY") == 0);
+
+    // Render thread already boosted to nice -20 by an OEM keeps -20 and still records RenderPolicy.
+    ++born;
+    use_schedstat = false;
+    comm = "Render thread";
+    monitor.render_tid = getpid();
+    mask = pools.allowed;
+    current_nice = -20;
+    policy = (RenderPolicy){0};
+    writes = nice_writes = 0;
+    scan(0, false);
+    assert(writes == 1 && !nice_writes && CPU_EQUAL(&mask, &pools.high) && current_nice == -20);
+    assert(policy.since == 300 && policy.nice_value == -20);
+    monitor.render_tid = 0;
 
     free(tasks);
     puts("Builder affinity recovery, retry and inheritance sanitization passed");

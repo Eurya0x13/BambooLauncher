@@ -374,7 +374,7 @@ static bool set_task_policy(ManagedTask *entry, const cpu_set_t *mask, int nice_
     const int current_nice = getpriority(PRIO_PROCESS, (id_t)tid);
     if (errno) {
         nice_error = errno;
-    } else if (negative_only && current_nice >= 0) {
+    } else if ((negative_only && current_nice >= 0) || (nice_value < 0 && current_nice < nice_value)) {
         return !affinity_error;
     } else if (current_nice != nice_value) {
         if (!entry->nice_changed) entry->nice_value = current_nice;
@@ -398,30 +398,56 @@ static bool set_task_policy(ManagedTask *entry, const cpu_set_t *mask, int nice_
 typedef struct {
     unsigned long long since;
     int nice_value;
+    int baseline_nice;
+    bool owns_affinity;
 } RenderPolicy;
 
-static void record_render_policy(RenderPolicy *policy, const ManagedTask *entry,
-                                 const BambooCpuPools *pools, long clk_tck) {
-    if (!policy) return;
-    *policy = (RenderPolicy){0};
+static void refresh_render_policy(RenderPolicy *policy, pid_t render_tid,
+                                  const BambooCpuPools *pools, long clk_tck) {
+    if (!policy || !policy->owns_affinity || clk_tck <= 0) return;
     cpu_set_t current;
-    struct timespec now;
-    if (!entry->affinity_changed || clk_tck <= 0 ||
-        sched_getaffinity(entry->task.tid, sizeof(current), &current) ||
-        !CPU_EQUAL(&current, &pools->high)) return;
     errno = 0;
-    const int nice_value = getpriority(PRIO_PROCESS, (id_t)entry->task.tid);
-    if (errno || (nice_value != -10 && nice_value != -8) || clock_gettime(CLOCK_BOOTTIME, &now)) return;
-    policy->since = (unsigned long long)now.tv_sec * clk_tck +
-                    (unsigned long long)now.tv_nsec * clk_tck / 1000000000;
+    const int nice_value = getpriority(PRIO_PROCESS, (id_t)render_tid);
+    if (errno || nice_value > -8 ||
+        sched_getaffinity(render_tid, sizeof(current), &current) ||
+        !CPU_EQUAL(&current, &pools->high)) {
+        // Reacquiring the render mask starts a new inheritance window.
+        policy->since = 0;
+        policy->baseline_nice = 0;
+        return;
+    }
+    if (!policy->since) {
+        struct timespec now;
+        if (clock_gettime(CLOCK_BOOTTIME, &now)) return;
+        policy->since = (unsigned long long)now.tv_sec * clk_tck +
+                        (unsigned long long)now.tv_nsec * clk_tck / 1000000000;
+    }
+    // Keep the observed Bamboo priority during a boost. Never infer intermediate values.
+    if (nice_value == -10 || nice_value == -8) policy->baseline_nice = nice_value;
     policy->nice_value = nice_value;
+}
+
+// Java workers can reset their priority independently of their inherited CPU mask.
+// A high mask alone is weak evidence. Limit this case to known worker comm names
+// (truncated to 15 bytes). The actual render TID is classified before this check.
+static bool known_render_child(const char *name) {
+    return starts_with(name, "Netty Local IO ") ||
+           (starts_with(name, "HttpClient-") && strstr(name, "-Se")) ||
+           strcmp(name, "Signaling") == 0 || strcmp(name, "Batterynotifier") == 0 ||
+           strcmp(name, "Sound engine") == 0 || strcmp(name, "Render thread") == 0;
 }
 
 static bool inherited_render_policy(const Task *task, const RenderPolicy *policy,
                                     const BambooCpuPools *pools) {
     if (!policy || !policy->since || task->start <= policy->since) return false;
     errno = 0;
-    if (getpriority(PRIO_PROCESS, (id_t)task->tid) != policy->nice_value || errno) return false;
+    const int nice_value = getpriority(PRIO_PROCESS, (id_t)task->tid);
+    if (errno || nice_value > 0) return false;
+    if (nice_value == 0) {
+        if (!known_render_child(task->name)) return false;
+    } else if (nice_value != policy->nice_value && nice_value != policy->baseline_nice) {
+        return false;
+    }
     cpu_set_t current;
     return !sched_getaffinity(task->tid, sizeof(current), &current) && CPU_EQUAL(&current, &pools->high);
 }
@@ -467,9 +493,13 @@ static void apply_policy(ManagedTask *entry, BambooThreadRole role, const Bamboo
     }
     // Bound retries for permanent permission errors.
     --entry->attempts_left;
-    if (set_task_policy(entry, mask, nice_value, pools, reason, role == BAMBOO_THREAD_BUILDER)) {
+    if (set_task_policy(entry, mask, nice_value, pools, reason, role == BAMBOO_THREAD_BUILDER ||
+                        role == BAMBOO_THREAD_OTHER)) {
         entry->attempts_left = 0;
-        if (role == BAMBOO_THREAD_RENDER) record_render_policy(policy, entry, pools, clk_tck);
+        if (role == BAMBOO_THREAD_RENDER && policy) {
+            *policy = (RenderPolicy){.owns_affinity = entry->affinity_changed};
+            refresh_render_policy(policy, entry->task.tid, pools, clk_tck);
+        }
     }
 }
 
@@ -506,6 +536,9 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
                          RenderPolicy *policy) {
     DIR *tasks = opendir("/proc/self/task");
     if (!tasks) return SIZE_MAX;
+    // Sample before walking /proc so directory order cannot select a stale boost.
+    if (monitor.render_tid > 0)
+        refresh_render_policy(policy, monitor.render_tid, pools, clk_tck);
     const int64_t now_ms = monotonic_ms();
     for (size_t i = 0; i < *tracked_count; ++i) (*tracked)[i].seen = false;
     size_t submitter_count = 0;
