@@ -24,6 +24,10 @@ if [[ "$(git -C "$source" rev-parse HEAD)" != "$commit" ]]; then
 fi
 git -C "$source" submodule update --init --recursive --depth 1
 
+if [[ ${3:-} == --prepare-sources ]]; then
+    exit 0
+fi
+
 archive="$cache/$archive_name"
 if ! printf '%s  %s\n' "$driver_sha256" "$archive" | sha256sum --check --status 2>/dev/null; then
     curl -fsSL --retry 2 --connect-timeout 15 --max-time 600 "$driver_url" -o "$archive.part"

@@ -31,7 +31,9 @@ cargo build-platform android PATH_TO_VALIDATION
 
 日常调试默认使用 `fast`。首次构建会生成独立缓存，之后可复用同一验证目录。Android 启动器 Rust 库继承 Release，使用一级优化、16 个代码生成单元和增量编译，关闭 LTO。游戏运行时与原生驱动的构建选项保持不变。
 
-性能验收使用 `cargo build-platform android --profile release PATH_TO_VALIDATION`。帧基线、帧时间线、性能调优探针及正式签名发布自动使用 Release。两种配置共用验证 APK 文件名，做对比时请先保留前一个 APK。完整符号保存在 `target/aarch64-linux-android/<配置>/libbamboo_launcher.so`，打包只剥离副本。内存紧张时可设置 `CARGO_BUILD_JOBS=1` 降低 Rust 构建并发。
+性能验收使用 `cargo build-platform android --profile release PATH_TO_VALIDATION`。帧基线、帧时间线、性能调优探针及正式签名发布自动使用 Release。两种配置共用验证 APK 文件名，做对比时请先保留前一个 APK。未剥离的库位于 `target/aarch64-linux-android/<配置>/libbamboo_launcher.so`，打包只剥离副本。Android `fast` 将启动器、Core 和 UI 的完整调试信息分离到构建目录下的 `.dwo` 文件中，调试时请保留这些文件。第三方依赖保留文件名和行号，局部变量调试信息不完整。Release 的符号仍在原始库中。内存紧张时可设置 `CARGO_BUILD_JOBS=1` 降低 Rust 构建并发。
+
+设置 `BAMBOO_BUILD_TIMING=1` 可在 `target/build-perf/` 查看阶段耗时和 Cargo 报告。并行阶段的时间有重叠。`fast` 的组件缓存放在验证目录的 `fast-cache/` 下。可用 `BAMBOO_ANDROID_BUILD_JOBS` 覆盖单条原生构建分支的并发数。
 
 Android 游戏仅支持 ARM64。生产包和 [LZ4 探针](game-host-tests.md#glibc-worker-的-lz4-回归) 默认下载 [固定版本](../../scripts/android/runtime-releases.sha256) 的预编译包。构建时先校验缓存，命中后可离线复用。更换版本时，按行成对设置环境变量或 GitHub 仓库变量。
 

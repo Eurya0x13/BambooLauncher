@@ -7,6 +7,9 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
+
+from build_timing import finish
 
 
 def sync(source, target):
@@ -25,17 +28,20 @@ def path(value):
 
 
 def build(work, stage, compat, ndk, clang, *args):
-    # Unpacked GLFW and generated bindings live in a different temporary
-    # directory on each invocation. Only refresh files whose bytes changed.
+    # Fast builds already have a verified, stable GLFW include/source tree.
+    # Only rewrite the random staging prefix for the remaining inputs.
     glfw = stage / "glfw-3.4"
-    for folder in ("include", "src"):
-        dest = work / glfw.name / folder
-        for old in dest.rglob("*"):
-            if old.is_file() and not (stage / old.relative_to(work)).exists():
-                old.unlink()
-        for item in (glfw / folder).rglob("*"):
-            if item.is_file():
-                sync(item, work / item.relative_to(stage))
+    if glfw.is_symlink() and os.getenv("BAMBOO_FAST_CACHE"):
+        args = tuple(a.replace(str(glfw), str(glfw.resolve())) for a in args)
+    else:
+        for folder in ("include", "src"):
+            dest = work / glfw.name / folder
+            for old in dest.rglob("*"):
+                if old.is_file() and not (stage / old.relative_to(work)).exists():
+                    old.unlink()
+            for item in (glfw / folder).rglob("*"):
+                if item.is_file():
+                    sync(item, work / item.relative_to(stage))
     sync(stage / "lwjgl-natives.inc", work / "lwjgl-natives.inc")
     native = stage / "lib/arm64-v8a"
     for name in ("libswappy.so", "libtuningfork.so"):
@@ -74,6 +80,8 @@ def build(work, stage, compat, ndk, clang, *args):
         raise RuntimeError("zig not found")
     tool_id = hashlib.sha256((ndk / "source.properties").read_bytes() +
                              subprocess.check_output([clang, "--version"])).hexdigest()
+    if os.getenv("BAMBOO_FAST_CACHE"):
+        tool_id += hashlib.sha256((Path(os.environ["BAMBOO_FAST_CACHE"]) / "tools").read_bytes()).hexdigest()
     zig_id = subprocess.check_output([zig, "version"], text=True).strip()
     lines = [
         "rule cc",
@@ -104,8 +112,19 @@ def build(work, stage, compat, ndk, clang, *args):
     env = os.environ.copy()
     env.setdefault("ZIG_GLOBAL_CACHE_DIR", str(work / "zig-global"))
     env.setdefault("ZIG_LOCAL_CACHE_DIR", str(work / "zig-local"))
+    log = work / ".ninja_log"
+    offset = log.stat().st_size if log.exists() else 0
+    start = time.time()
     subprocess.run(["ninja", "-C", work, "-j", os.getenv("BAMBOO_ANDROID_BUILD_JOBS") or "4",
                     "libbamboo_game.so"], check=True, env=env)
+    finish("probe.ninja", start)
+    if os.getenv("BAMBOO_BUILD_TIMING") == "1" and log.exists():
+        with log.open("rb") as stream:
+            stream.seek(offset if log.stat().st_size >= offset else 0)
+            for line in stream:
+                fields = line.split(b"\t")
+                if len(fields) >= 4 and fields[3] == b"libbamboo_game.so":
+                    finish("probe.ninja.link", time.time() - (int(fields[1]) - int(fields[0])) / 1000)
     shutil.copyfile(work / "libbamboo_game.so", native / "libbamboo_game.so")
 
 

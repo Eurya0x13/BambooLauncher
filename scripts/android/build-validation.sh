@@ -17,6 +17,8 @@ fi
 
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 project_dir="$(cd -- "$script_dir/../.." && pwd)"
+source "$script_dir/build-timing.sh"
+source "$script_dir/build-cache.sh"
 android_dir="$project_dir/android"
 launcher_sources="$android_dir/launcher"
 java_sources="$android_dir/java"
@@ -67,7 +69,14 @@ profile=${profile:-fast}
 cargo_profile=(--profile fast)
 if [[ "$profile" == release ]]; then
     cargo_profile=(--release)
+    export CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none
 fi
+# Cargo run exports metadata for the wrapper itself. ring tracks these
+# variables, so forwarding them invalidates an otherwise identical manual build.
+unset CARGO_MANIFEST_DIR CARGO_MANIFEST_PATH CARGO_CRATE_NAME CARGO_BIN_NAME "${!CARGO_PKG_@}"
+unset BAMBOO_FAST_CACHE
+exec {validation_lock}>"$probe_dir/build.lock"
+flock "$validation_lock"
 staging="$(mktemp -d "$apk_dir/build.XXXXXX")"
 trap 'rm -rf -- "$staging"' EXIT
 manifest="$android_dir/AndroidManifest.xml"
@@ -143,71 +152,138 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
 mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"
 game_assets="$probe_dir/game-assets"
-bash "$script_dir/prepare-terracotta.sh" "$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
+if [[ "$profile" == fast ]]; then
+    export BAMBOO_FAST_CACHE="$probe_dir/fast-cache"
+    mkdir -p "$BAMBOO_FAST_CACHE"
+    tool_start=$EPOCHREALTIME
+    # Tool identities shared by the background producers. Hash executables
+    # and SDK metadata once, even for an in-place toolchain update.
+    python3 "$script_dir/build_cache.py" tools "$ndk_dir/source.properties" "$ndk_dir/build/cmake" \
+        "$ndk_bin/"{aarch64-linux-android29-clang,clang,ld.lld,llvm-strip} \
+        "$(command -v java)" "$(command -v jar)" \
+        "$(dirname "$(readlink -f "$(command -v javac)")")/../release" > "$BAMBOO_FAST_CACHE/tools"
+    stage_end toolchain "$tool_start"
+fi
+BAMBOO_TOOLS="${BAMBOO_FAST_CACHE:-$staging}/tools"
+read -r rust_jobs native_jobs room_jobs < <(python3 "$script_dir/build_cache.py" jobs)
+export BAMBOO_ANDROID_BUILD_JOBS=${BAMBOO_ANDROID_BUILD_JOBS:-$native_jobs}
+if [[ ${BAMBOO_BUILD_TIMING:-0} == 1 ]]; then
+    printf 'parallelism: launcher=%s native/branch=%s room=%s\n' \
+        "${CARGO_BUILD_JOBS:-$rust_jobs}" "$BAMBOO_ANDROID_BUILD_JOBS" "${CARGO_BUILD_JOBS:-$room_jobs}"
+fi
 # Independent build steps. Join every writer before packaging or cleanup,
 # including when the foreground Java build fails.
 background=()
 trap 'wait; rm -rf -- "$staging"' EXIT
+# Keep the nightly LTO build out of the parallel compiler group. Its
+# verified library cache makes this a short check during local iteration.
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$room_jobs}" \
 CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none \
-cargo build --manifest-path "$launcher/Cargo.toml" --lib \
-    --target "$target" "${cargo_profile[@]}" -j "${CARGO_BUILD_JOBS:-4}" &
+timed prepare-terracotta bash "$script_dir/prepare-terracotta.sh" "$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
+cargo_command=(cargo)
+if [[ ${BAMBOO_BUILD_TIMING:-0} == 1 ]]; then
+    cargo_profile+=(--timings)
+    cargo_command=(python3 "$script_dir/build_timing.py" cargo)
+fi
+timed cargo "${cargo_command[@]}" build --manifest-path "$launcher/Cargo.toml" --lib \
+    --target "$target" "${cargo_profile[@]}" -j "${CARGO_BUILD_JOBS:-$rust_jobs}" &
 background+=("$!")
 (
-    bash "$script_dir/build-probe.sh" "$game_assets" launcher "$staging/lib/arm64-v8a"
+    timed build-probe bash "$script_dir/build-probe.sh" "$game_assets" launcher "$staging/lib/arm64-v8a"
 ) &
 background+=("$!")
 (
-    bash "$script_dir/prepare-runtimes.sh" "$game_assets/runtimes"
-    bash "$script_dir/build-terrain.sh" "$game_assets" "$staging/bamboo-terrain.jar"
+    timed prepare-runtimes bash "$script_dir/prepare-runtimes.sh" "$game_assets/runtimes"
+    build_agent() {
+        timed build-terrain bash "$script_dir/build-terrain.sh" "$game_assets" "$products/bamboo-terrain.jar"
+    }
+    cached_stage agent build_agent "$BAMBOO_TOOLS" "$script_dir/build-terrain.sh" \
+        "$project_dir/scripts/core/build-minecraft-agent.py" "$project_dir/core/java" \
+        "$java_sources/dev/bamboo/"{agent,input,startup,terrain}
+    stage_files "$products" "$staging"
 ) &
 background+=("$!")
 # The bundled Android Java 25 libjvm links against the NDK C++ runtime.
 install -m 644 "$ndk_bin/../sysroot/usr/lib/$target/libc++_shared.so" "$staging/lib/arm64-v8a/"
-"$CC_aarch64_linux_android" -O2 -fPIE -pie "-Wl,-rpath,\$ORIGIN" \
-    "$android_dir/game/host/java_processor.c" "$android_dir/game/host/jvm.c" \
-    -landroid -llog -ldl -o "$staging/lib/arm64-v8a/libbamboo_java_processor.so"
+build_processor() {
+    timed java_processor "$CC_aarch64_linux_android" -O2 -fPIE -pie "-Wl,-rpath,\$ORIGIN" \
+        "$android_dir/game/host/java_processor.c" "$android_dir/game/host/jvm.c" \
+        -landroid -llog -ldl -o "$products/libbamboo_java_processor.so"
+}
+cached_stage processor build_processor "$BAMBOO_TOOLS" "$android_dir/game/host/"{host.h,java_processor.c,jvm.c}
+stage_files "$products" "$staging/lib/arm64-v8a"
 probe=0
 if [[ -n "$glibc_worker_source" ]]; then
     probe=1
 fi
-bash "$script_dir/glibc-worker/prepare.sh" "$glibc_worker_source" "$game_assets" "$staging" "$ndk_dir" "$probe"
-"$build_tools/aapt2" compile --dir "$android_dir/res" -o "$staging/resources.zip"
-"$build_tools/aapt2" link -I "$android_jar" --manifest "$manifest" \
-    --java "$staging/generated" "$staging/resources.zip" -o "$staging/unsigned.apk"
+build_bridge() {
+    timed glibc-worker bash "$script_dir/glibc-worker/prepare.sh" "$glibc_worker_source" "$game_assets" "$products" "$ndk_dir" "$probe"
+    rm -rf "$products"/{borrowed,glibc-worker-native-classes,glibc-worker-native-host}
+}
+if [[ -n ${BAMBOO_FAST_CACHE:-} && -z "$glibc_worker_source${BAMBOO_GLIBC_WORKER_SOURCE:-}${BAMBOO_ANDROID_JNI_SDK:-}" ]]; then
+    source "$script_dir/runtime-release.sh"
+    runtime_release glibc-worker "${BAMBOO_GLIBC_WORKER_RELEASE:-}" "${BAMBOO_GLIBC_WORKER_SHA256:-}"
+    printf '%s\n' "$release_url" "$release_hash" > "$BAMBOO_FAST_CACHE/sdk"
+    cached_stage bridge build_bridge "$BAMBOO_TOOLS" "$BAMBOO_FAST_CACHE/sdk" "$script_dir/glibc-worker" \
+        "$script_dir/runtime-release.sh" "$android_dir/game/glibc-worker" "$project_dir/LICENSE" \
+        "$java_sources/dev/bamboo/game/"{GlibcWorker,GuestModImages}.java
+    stage_files "$products/lib/arm64-v8a" "$staging/lib/arm64-v8a"
+    ln -s "$products/"{glibc-licenses,glibc-worker-native.jar} "$staging/"
+else
+    timed glibc-worker bash "$script_dir/glibc-worker/prepare.sh" "$glibc_worker_source" "$game_assets" "$staging" "$ndk_dir" "$probe"
+fi
+build_resources() {
+    timed aapt2.compile "$build_tools/aapt2" compile --dir "$android_dir/res" -o "$products/resources.zip"
+    timed aapt2.link "$build_tools/aapt2" link -I "$android_jar" --manifest "$manifest" \
+        --java "$products/generated" "$products/resources.zip" -o "$products/unsigned.apk"
+}
+cached_stage resources build_resources "$android_dir/res" "$manifest" "$build_tools/aapt2" "$android_jar"
+# Packaging appends entries. Never mutate the cached aapt2 output.
+cp "$products/unsigned.apk" "$staging/"
 room_package=com/eurya0x13/bamboo/launcher
-"$build_tools/aidl" --lang=java "-I$java_sources" "-o$staging/generated" "$java_sources/$room_package/ITerracottaRoom.aidl"
-javac --release 8 -cp "$android_jar" -d "$staging/classes" \
-    "$staging/generated/com/eurya0x13/bamboo/launcher/R.java" \
-    "$staging/generated/$room_package/ITerracottaRoom.java" \
-    "$java_sources/$room_package/DownloadLifecycle.java" \
-    "$java_sources/$room_package/UpdatePolicy.java" "$java_sources/$room_package/UpdateInstaller.java" \
-    "$java_sources/$room_package/DownloadService.java" \
-    "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java" \
-    "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java" \
-    "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java" \
-    "$java_sources/dev/bamboo/game/GameActivity.java" \
-    "$java_sources/dev/bamboo/game/GamePerformanceManager.java" \
-    "$java_sources/dev/bamboo/game/CapturePermission.java" \
-    "$java_sources/dev/bamboo/game/OpenALOutput.java" \
-    "$java_sources/dev/bamboo/game/StartupPanel.java" \
-    "$java_sources/dev/bamboo/game/GameTextInput.java" \
-    "$java_sources/dev/bamboo/game/GameInputBar.java" \
-    "$java_sources/dev/bamboo/game/GameEditConnection.java" \
-    "$java_sources/dev/bamboo/game/ExternalInput.java" \
-    "$java_sources/dev/bamboo/game/GameInputKeys.java" \
-    "$java_sources/dev/bamboo/game/ControlProfile.java" \
-    "$java_sources/dev/bamboo/game/ControlOverlayView.java" \
-    "$java_sources/dev/bamboo/game/ControlSurface.java" \
-    "$java_sources/dev/bamboo/game/GameSettingsPanel.java" \
-    "$java_sources/dev/bamboo/game/ControlEditorPanel.java" \
-    "$java_sources/dev/bamboo/game/LayoutEditorActivity.java" \
-    "$java_sources/dev/bamboo/game/FrameRateHud.java" \
+resources="$products"
+java_inputs=(
+    "$java_sources/$room_package/DownloadLifecycle.java"
+    "$java_sources/$room_package/UpdatePolicy.java" "$java_sources/$room_package/UpdateInstaller.java"
+    "$java_sources/$room_package/DownloadService.java"
+    "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java"
+    "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java"
+    "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java"
+    "$java_sources/dev/bamboo/game/GameActivity.java"
+    "$java_sources/dev/bamboo/game/GamePerformanceManager.java"
+    "$java_sources/dev/bamboo/game/CapturePermission.java"
+    "$java_sources/dev/bamboo/game/OpenALOutput.java"
+    "$java_sources/dev/bamboo/game/StartupPanel.java"
+    "$java_sources/dev/bamboo/game/GameTextInput.java"
+    "$java_sources/dev/bamboo/game/GameInputBar.java"
+    "$java_sources/dev/bamboo/game/GameEditConnection.java"
+    "$java_sources/dev/bamboo/game/ExternalInput.java"
+    "$java_sources/dev/bamboo/game/GameInputKeys.java"
+    "$java_sources/dev/bamboo/game/ControlProfile.java"
+    "$java_sources/dev/bamboo/game/ControlOverlayView.java"
+    "$java_sources/dev/bamboo/game/ControlSurface.java"
+    "$java_sources/dev/bamboo/game/GameSettingsPanel.java"
+    "$java_sources/dev/bamboo/game/ControlEditorPanel.java"
+    "$java_sources/dev/bamboo/game/LayoutEditorActivity.java"
+    "$java_sources/dev/bamboo/game/FrameRateHud.java"
     "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java" "$java_host/GpuiClipboard.java"
-mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
-"$build_tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
+)
+build_dex() {
+    timed aidl "$build_tools/aidl" --lang=java "-I$java_sources" "-o$staging/generated" "$java_sources/$room_package/ITerracottaRoom.aidl"
+    timed javac javac --release 8 -cp "$android_jar" -d "$staging/classes" \
+        "$resources/generated/$room_package/R.java" \
+        "$staging/generated/$room_package/ITerracottaRoom.java" \
+        "${java_inputs[@]}"
+    mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
+    timed d8 "$build_tools/d8" --min-api 29 --lib "$android_jar" --output "$products" "${classes[@]}"
+}
+cached_stage dex build_dex "$BAMBOO_TOOLS" "$build_tools/"{aidl,d8,lib/d8.jar} "$android_jar" \
+    "$resources/generated/$room_package/R.java" "$java_sources/$room_package/"*.aidl "${java_inputs[@]}"
+stage_files "$products" "$staging"
 for pid in "${background[@]}"; do
     wait "$pid"
 done
+lwjgl_start=$EPOCHREALTIME
 # The probe supplies the verified Mojang JAR and ASM inputs.
 source "$script_dir/lwjgl2/cache.sh"
 legacy="$android_dir/third_party/lwjgl2"
@@ -224,10 +300,15 @@ else
 fi
 bash "$script_dir/lwjgl2/build-hardware-agent.sh" "$game_assets" "$staging/lwjgl2/bamboo-lwjgl2-hardware.jar" \
     "$game_assets/lwjgl2/cache"
+stage_end lwjgl2 "$lwjgl_start"
 native_lib="lib/arm64-v8a/libbamboo_launcher.so"
-"$ndk_bin/llvm-strip" --strip-unneeded -o "$staging/$native_lib" \
-    "$CARGO_TARGET_DIR/$target/$profile/libbamboo_launcher.so"
-chmod 644 "$staging/$native_lib"
+launcher_lib="$CARGO_TARGET_DIR/$target/$profile/libbamboo_launcher.so"
+strip_launcher() {
+    timed llvm-strip "$ndk_bin/llvm-strip" --strip-unneeded -o "$products/libbamboo_launcher.so" "$launcher_lib"
+    chmod 644 "$products/libbamboo_launcher.so"
+}
+cached_stage launcher strip_launcher "$BAMBOO_TOOLS" "$launcher_lib"
+ln -s "$products/libbamboo_launcher.so" "$staging/$native_lib"
 output="$apk_dir/BambooLauncher-android-arm64-validation.apk"
 if [[ -n "$release_tag" ]]; then
     output="$apk_dir/BambooLauncher-$release_tag-android-arm64.apk"
@@ -265,30 +346,34 @@ cached=
 if [[ "$profile" == fast ]]; then
     cached="$output"
 fi
-python3 "$script_dir/package-apk.py" "$staging" "$project_dir" "$game_assets" \
+timed package python3 "$script_dir/package-apk.py" "$staging" "$project_dir" "$game_assets" \
     "$frame_baseline" "$frame_timeline" "$profile" "$build_tools" "$cached"
-if [[ -f "$staging/reuse-apk" ]] && "$build_tools/apksigner" verify "$output"; then
+if [[ -f "$staging/reuse-apk" ]] && timed apksigner.verify "$build_tools/apksigner" verify "$output"; then
     echo "Reusing verified APK"
 else
     if [[ -f "$staging/reuse-apk" ]]; then
         # A failed signature must never leave the previous APK as a successful build.
-        python3 "$script_dir/package-apk.py" "$staging" "$project_dir" "$game_assets" \
+        timed package python3 "$script_dir/package-apk.py" "$staging" "$project_dir" "$game_assets" \
             "$frame_baseline" "$frame_timeline" "$profile" "$build_tools" ""
     fi
-    "$build_tools/zipalign" -P 16 -f 4 "$staging/unsigned.apk" "$staging/aligned.apk"
+    if [[ "$profile" == fast ]] && timed zipalign "$build_tools/zipalign" -c -P 16 4 "$staging/unsigned.apk"; then
+        mv -- "$staging/unsigned.apk" "$staging/aligned.apk"
+    else
+        timed zipalign "$build_tools/zipalign" -P 16 -f 4 "$staging/unsigned.apk" "$staging/aligned.apk"
+    fi
     if [[ -n "$release_tag" ]]; then
         BAMBOO_ANDROID_STORE_PASSWORD="$store_pass" BAMBOO_ANDROID_KEY_PASSWORD="$key_pass" \
-            "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$signing_key" \
+            timed apksigner.sign "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$signing_key" \
             --ks-key-alias "$signing_alias" --ks-pass env:BAMBOO_ANDROID_STORE_PASSWORD \
             --key-pass env:BAMBOO_ANDROID_KEY_PASSWORD --out "$staging/signed.apk" "$staging/aligned.apk"
     else
-        "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$apk_dir/validation.jks" \
+        timed apksigner.sign "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$apk_dir/validation.jks" \
             --ks-pass pass:android --out "$staging/signed.apk" "$staging/aligned.apk"
     fi
-    "$build_tools/apksigner" verify "$staging/signed.apk"
+    timed apksigner.verify "$build_tools/apksigner" verify "$staging/signed.apk"
     mv -- "$staging/signed.apk" "$output"
     if [[ -f "$staging/apk-key" ]]; then
-        sha256sum "$output" | cut -d' ' -f1 >> "$staging/apk-key"
+        python3 "$script_dir/build_cache.py" digest "$output" >> "$staging/apk-key"
         mv -- "$staging/apk-key" "$output.sha256"
     fi
 fi

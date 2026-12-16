@@ -3,6 +3,8 @@ set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 project_dir="$(cd -- "$script_dir/../.." && pwd)"
+source "$script_dir/build-timing.sh"
+source "$script_dir/build-cache.sh"
 android_dir="$project_dir/android"
 game_dir="$android_dir/game"
 third_party="$android_dir/third_party"
@@ -216,8 +218,15 @@ fetch() {
     fi
 }
 
+native_start=$EPOCHREALTIME
+if [[ "$variant" == launcher && -n ${BAMBOO_FAST_CACHE:-} && -z "$vulkan_driver_dir${BAMBOO_ANDROID_TURNIP_CACHE:-}" ]]; then
+    native_inputs=("$BAMBOO_FAST_CACHE/tools" "$ndk/source.properties")
+else
+    unset BAMBOO_FAST_CACHE
+    native_inputs=()
+fi
 mkdir -p "$output/lwjgl" "$output/classes"
-if [[ "$native_probe" == 0 ]]; then
+if [[ "$native_probe" == 0 && "$variant" != launcher ]]; then
     fetch https://github.com/AngelAuraMC/Amethyst-Android/releases/download/1.1.7/Amethyst.apk \
         "$output/Amethyst-1.1.7.apk" 6b5579e93f50a62f4d96279683bb447325e5a4de9015deae787eee56c248211f
 fi
@@ -231,10 +240,23 @@ native="$staging/lib/arm64-v8a"
 driver_pid=
 if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
     (
-        bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" turnip
-        bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" panvk
-        vulkan_driver_config turnip
-        bash "$script_dir/sdl3/build-zink.sh" "$turnip_cache/${archive_name%.tar.xz}" "$ndk" "$native"
+        build_drivers() {
+            timed probe.vulkan bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" turnip
+            timed probe.vulkan bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" panvk
+            vulkan_driver_config turnip
+            timed probe.zink bash "$script_dir/sdl3/build-zink.sh" "$turnip_cache/${archive_name%.tar.xz}" "$ndk" "$products"
+            for driver_dir in "${vulkan_driver_dirs[@]}"; do
+                stage_vulkan_driver "$driver_dir" "$products"
+            done
+        }
+        # Include the checkout in the very first key, even on an empty cache.
+        if [[ -n ${BAMBOO_FAST_CACHE:-} && ! -f "$turnip_cache/libadrenotools/lib/linkernsbypass/LICENSE" ]]; then
+            bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" turnip --prepare-sources
+        fi
+        cached_stage drivers build_drivers "${native_inputs[@]}" "$script_dir/sdl3" \
+            "$third_party/zink" "$game_dir/sdl3/vulkan_loader.c" "$project_dir/test/android/native/c/zink_wsi_test.c" \
+            "$turnip_cache/libadrenotools"
+        stage_files "$products" "$native"
     ) &
     driver_pid=$!
 fi
@@ -248,38 +270,64 @@ fi
 bindings=()
 if [[ "$variant" == launcher ]]; then
     lwjgl_343="$output/lwjgl3-343"
-    bash "$script_dir/openal/build.sh" "$output/openal" "$ndk" "$native"
-    bash "$script_dir/lwjgl3/build-native.sh" "$lwjgl_343" "$ndk" "$lwjgl_343/native"
-    bindings=(--built "$lwjgl_343/native")
-    cp -R -- "$lwjgl_343/native/lwjgl3-notices" "$native/"
-    mkdir -p "$output/jna" "$native/jna-notices"
-    fetch https://codeload.github.com/java-native-access/jna/tar.gz/refs/tags/3.4.0 \
-        "$output/jna/jna-3.4.0.tar.gz" 6dce5268fb8f2b5814bec9d27239161d892c68e2c812e094a785f27f9bd9c25f
-    bash "$script_dir/jna/build-legacy-dispatch.sh" "$output/jna/jna-3.4.0.tar.gz" \
-        "$ndk" "$lwjgl_343/libffi-build" "$native"
-    # Use the upstream Android binaries for the newer ABIs.
-    while read -r version packaged digest; do
-        aar="$output/jna/jna-$version.aar"
-        bash "$script_dir/fetch-maven.sh" "net/java/dev/jna/jna/$version/jna-$version.aar" "$aar" "$digest"
-        unzip -p "$aar" jni/arm64-v8a/libjnidispatch.so > "$native/$packaged"
-    done <<'JNA_NATIVE'
+    build_audio() {
+        timed probe.openal bash "$script_dir/openal/build.sh" "$output/openal" "$ndk" "$products"
+    }
+    cached_stage openal build_audio "${native_inputs[@]}" "$script_dir/openal" "$third_party/openal" "$game_dir/openal"
+    stage_files "$products" "$native"
+
+    build_bindings() {
+        mkdir -p "$products/lib"
+        fetch https://github.com/AngelAuraMC/Amethyst-Android/releases/download/1.1.7/Amethyst.apk \
+            "$output/Amethyst-1.1.7.apk" 6b5579e93f50a62f4d96279683bb447325e5a4de9015deae787eee56c248211f
+        timed probe.lwjgl3 bash "$script_dir/lwjgl3/build-native.sh" "$lwjgl_343" "$ndk" "$lwjgl_343/native"
+        bindings=(--built "$lwjgl_343/native")
+        cp -R -- "$lwjgl_343/native/lwjgl3-notices" "$products/lib/"
+        mkdir -p "$output/jna" "$products/lib/jna-notices"
+        fetch https://codeload.github.com/java-native-access/jna/tar.gz/refs/tags/3.4.0 \
+            "$output/jna/jna-3.4.0.tar.gz" 6dce5268fb8f2b5814bec9d27239161d892c68e2c812e094a785f27f9bd9c25f
+        bash "$script_dir/jna/build-legacy-dispatch.sh" "$output/jna/jna-3.4.0.tar.gz" \
+            "$ndk" "$lwjgl_343/libffi-build" "$products/lib"
+        # Use the upstream Android binaries for the newer ABIs.
+        while read -r version packaged digest; do
+            aar="$output/jna/jna-$version.aar"
+            bash "$script_dir/fetch-maven.sh" "net/java/dev/jna/jna/$version/jna-$version.aar" "$aar" "$digest"
+            unzip -p "$aar" jni/arm64-v8a/libjnidispatch.so > "$products/lib/$packaged"
+        done <<'JNA_NATIVE'
 4.4.0 libbamboo_jnidispatch_5_1.so 63d01d07a0c43fedbd2da7fede418c00bae613a85966c7ab30aa892db8664c4d
 5.13.0 libbamboo_jnidispatch_6_1.so 3a03daf5a7212201c3a9b44f734dfc9babb3addcb5cbfa639f9f535e887925c0
 5.17.0 libjnidispatch.so 4dbeffffa665d97ad5aa7eee297531d3c841a86716ab7f774fd6956422b3cf38
 JNA_NATIVE
-    unzip -p "$output/jna/jna-5.17.0.aar" classes.jar > "$staging/jna-notices.jar"
-    unzip -p "$staging/jna-notices.jar" META-INF/LICENSE > "$native/jna-notices/LICENSE"
+        unzip -p "$output/jna/jna-5.17.0.aar" classes.jar > "$staging/jna-notices.jar"
+        unzip -p "$staging/jna-notices.jar" META-INF/LICENSE > "$products/lib/jna-notices/LICENSE"
+        python3 "$script_dir/prepare-lwjgl-natives.py" launcher "$output/Amethyst-1.1.7.apk" \
+            "$third_party/lwjgl/arm64-v8a" "$products/lib" "$products/lwjgl-natives.inc" \
+            "${bindings[@]}" > "$products/legacy-name"
+    }
+    cached_stage bindings build_bindings "${native_inputs[@]}" "$script_dir/lwjgl3" "$script_dir/jna" \
+        "$script_dir/lwjgl2/cache.sh" "$script_dir/fetch-maven.sh" "$script_dir/prepare-lwjgl-natives.py" \
+        "$third_party/lwjgl" "$third_party/jna"
+    stage_files "$products/lib" "$native"
+    cp "$products/lwjgl-natives.inc" "$staging/"
+    legacy_lwjgl_name=$(<"$products/legacy-name")
+elif [[ "$native_probe" == 0 ]]; then
+    python3 "$script_dir/prepare-lwjgl-natives.py" "$variant" "$output/Amethyst-1.1.7.apk" \
+        "$third_party/lwjgl/arm64-v8a" "$native" "$staging/lwjgl-natives.inc"
 fi
 if [[ "$native_probe" == 0 ]]; then
-    legacy_lwjgl_name=$(python3 "$script_dir/prepare-lwjgl-natives.py" "$variant" \
-        "$output/Amethyst-1.1.7.apk" "$third_party/lwjgl/arm64-v8a" "$native" \
-        "$staging/lwjgl-natives.inc" "${bindings[@]}")
     lwjgl_sources=("$host_dir/lwjgl_native.c")
 fi
+stage_end probe.native "$native_start"
+glfw_start=$EPOCHREALTIME
 glue="$ndk/sources/android/native_app_glue"
-tar -xf "$output/glfw-3.4.tar.gz" -C "$staging"
+unpack_glfw() {
+    tar -xf "$output/glfw-3.4.tar.gz" -C "$products"
+    GIT_CEILING_DIRECTORIES="$products" git -C "$products/glfw-3.4" apply "$third_party/glfw/glfw-android.patch"
+}
+cached_stage glfw unpack_glfw "$output/glfw-3.4.tar.gz" "$third_party/glfw/glfw-android.patch"
 glfw="$staging/glfw-3.4"
-GIT_CEILING_DIRECTORIES="$staging" git -C "$glfw" apply "$third_party/glfw/glfw-android.patch"
+ln -s "$products/glfw-3.4" "$glfw"
+stage_end probe.glfw "$glfw_start"
 glfw_sources=(context init input monitor platform vulkan window egl_context osmesa_context
     null_init null_monitor null_window null_joystick posix_time posix_module posix_thread)
 glfw_sources=("${glfw_sources[@]/#/$glfw/src/}")
@@ -288,7 +336,13 @@ glfw_sources=("${glfw_sources[@]/%/.c}")
 if [[ "$variant" == launcher || "$variant" == sdl3 || "$variant" == sdl3-vulkan ]]; then
     probe_flags+=(-DBAMBOO_ANDROID_SDL3=1)
     sdl="$output/sdl3"
-    bash "$script_dir/sdl3/build.sh" "$sdl" "$ndk" "$glfw/include" "$sdl_vulkan" "$vulkan_game"
+    build_sdl() {
+        timed probe.sdl3 bash "$script_dir/sdl3/build.sh" "$sdl" "$ndk" "$glfw/include" "$sdl_vulkan" "$vulkan_game"
+        cp -Lr "$sdl/include" "$sdl/libSDL3.a" "$sdl/LICENSE.txt" "$products/"
+    }
+    cached_stage sdl build_sdl "${native_inputs[@]}" "$script_dir/sdl3" "$third_party/sdl3" \
+        "$third_party/glfw" "$game_dir/sdl3/video.c" "$host_dir/host.h" "$present_dir/frame_rates.h"
+    if [[ -n ${BAMBOO_FAST_CACHE:-} ]]; then sdl="$products"; fi
     # Export SDL's C API for lwjgl-sdl without running SDLActivity's Java bootstrap.
     render_libraries+=(-I "$sdl/include" "-Wl,--version-script=$script_dir/sdl3/exports.map"
         "-Wl,--whole-archive" "$sdl/libSDL3.a" "-Wl,--no-whole-archive")
@@ -297,8 +351,15 @@ fi
 
 if [[ "$swappy" == 1 ]]; then
     agdk="$output/swappy"
-    bash "$script_dir/swappy/build-swappy.sh" "$agdk" "$sdk" "$ndk" "$native" \
-        "" "$swappy_implementation" "$staging/swappy-notices"
+    build_swappy() {
+        timed probe.swappy bash "$script_dir/swappy/build-swappy.sh" "$agdk" "$sdk" "$ndk" "$products" \
+            "" "$swappy_implementation" "$products/notices"
+        cp -R "$agdk/include" "$products/"
+    }
+    cached_stage swappy build_swappy "${native_inputs[@]}" "$script_dir/swappy" "$third_party/swappy"
+    ln -s "$products/libswappy.so" "$native/"
+    ln -s "$products/notices" "$staging/swappy-notices"
+    if [[ -n ${BAMBOO_FAST_CACHE:-} ]]; then agdk="$products"; fi
     swappy_sources=("$game_dir/swappy/presentation.c")
     render_libraries+=(-I "$agdk/include" -L "$native" -lswappy)
 fi
@@ -319,7 +380,7 @@ if [[ "$variant" == launcher ]]; then
     host_builder=(python3 "$script_dir/build-game-host.py" "$output/game-host" "$staging"
         "$game_dir/lwjgl2/compat" "$ndk" "$clang")
 fi
-"${host_builder[@]}" \
+timed probe.host "${host_builder[@]}" \
     -std=c11 -D_GNU_SOURCE '-D_GLFW_GLESV2_LIBRARY="libGLESv2.so"' \
     -DBAMBOO_VANILLA_QA="$vanilla" -DBAMBOO_ANDROID_LEGACY_GL="$legacy_gl" "${probe_flags[@]}" \
     -DBAMBOO_ANDROID_SWAPPY="$swappy" \
@@ -363,7 +424,13 @@ if [[ "$variant" == embedded-session ]]; then
     javac --release 17 -d "$staging/session-classes" "$project_dir/test/android/java/EmbeddedSession.java"
     jar --create --file "$output/embedded-session.jar" -C "$staging/session-classes" .
 elif [[ "$variant" != sdl3-vulkan && "$hooked_mobilegl" == 1 ]]; then
-    bash "$script_dir/mobilegl/build-mobilegl.sh" "$mg" "$ndk" "$native"
+    build_mobilegl() {
+        timed probe.mobilegl bash "$script_dir/mobilegl/build-mobilegl.sh" "$mg" "$ndk" "$products"
+    }
+    cached_stage mobilegl build_mobilegl "${native_inputs[@]}" "$script_dir/mobilegl" "$third_party/mobilegl" \
+        "$script_dir/runtime-release.sh" "$script_dir/runtime-releases.sha256"
+    rmdir "$native/mobilegl-notices"
+    stage_files "$products" "$native"
 elif [[ "$variant" != sdl3-vulkan ]]; then
     release=v26.11-alpha.1
     apk="$mg/MobileGL-plugin-$release.apk"
@@ -386,12 +453,14 @@ elif [[ "$variant" != sdl3-vulkan ]]; then
 fi
 if [[ -n ${driver_pid:-} ]]; then
     wait "$driver_pid"
+    vulkan_driver_dirs=()
 fi
 for driver_dir in "${vulkan_driver_dirs[@]}"; do
     stage_vulkan_driver "$driver_dir" "$native"
 done
 
 if [[ "$variant" == launcher ]]; then
+    legacy_start=$EPOCHREALTIME
     lwjgl2="$output/lwjgl2"
     mkdir -p "$lwjgl2"
     fetch https://codeload.github.com/LWJGL/lwjgl/tar.gz/e4b098c5e20b9f4465e3a5efc34cc40684df259d \
@@ -406,7 +475,13 @@ if [[ "$variant" == launcher ]]; then
         sha256sum "$script_dir/lwjgl2/build-native.sh" "$lwjgl2/upstream.tar.gz" "$stock" \
             "$third_party/lwjgl2/native-only-generator.patch" "$game_dir/lwjgl2/window_jni.c" \
             "$host_dir/host.h" "$ndk/source.properties"
-        (cd "$native" && sha256sum libbamboo_game.so)
+        # Shared linking depends on the SONAME and exported ABI, not code
+        # addresses or function lengths. Keep object/TLS sizes and versions.
+        LC_ALL=C readelf -Wd "$native/libbamboo_game.so" | grep SONAME
+        LC_ALL=C readelf -W --dyn-syms "$native/libbamboo_game.so" |
+            awk '$7 != "UND" && $1 ~ /^[0-9]+:$/ {print $4, $5, $6, $8, ($4 == "FUNC" ? "-" : $3)}' |
+            LC_ALL=C sort
+        if [[ -n ${BAMBOO_FAST_CACHE:-} ]]; then cat "$BAMBOO_FAST_CACHE/tools"; fi
         (cd "$glfw/include" && sha256sum GLFW/*.h)
         "$clang" --version
     )
@@ -446,7 +521,15 @@ if [[ "$variant" == launcher ]]; then
 6.4.5 7e634fb57b8763b7803d5f9caaed46d19c3bdbe81ddd8a93e61528c700cdc09e
 6.6.5 ec2afad57aca1d362c3b313c258aa9f66b517a28c60162a70d5fab3ae1659288
 OSHI_OVERLAYS
-    install -D -m 644 -t "${3:?pass the launcher native output directory}" "$native"/*.so
+    stage_end probe.lwjgl2 "$legacy_start"
+    mkdir -p "${3:?pass the launcher native output directory}"
+    for lib in "$native"/*.so; do
+        if [[ -n ${BAMBOO_FAST_CACHE:-} && -L "$lib" ]]; then
+            ln -s "$(readlink -f "$lib")" "$3/${lib##*/}"
+        else
+            install -m 644 "$lib" "$3/"
+        fi
+    done
     install -D -m 644 -t "$3/mobilegl-notices" "$native/mobilegl-notices/"*
     install -D -m 644 -t "$3/lwjgl3-notices" "$native/lwjgl3-notices/"*
     install -D -m 644 -t "$3/openal-notices" "$native/openal-notices/"*

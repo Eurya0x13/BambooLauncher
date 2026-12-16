@@ -9,7 +9,12 @@ lwjgl_cache_lookup() {
         {
             printf '%s\0' "$group" "$@" "${JAVA_HOME:-}" "${JAVA_TOOL_OPTIONS:-}"
             sha256sum "${BASH_SOURCE[0]}" "$0"
-            javac -version 2>&1
+            if [[ -n ${BAMBOO_FAST_CACHE:-} ]]; then
+                # Validation already hashed the JDK and queried javac once.
+                cat "$BAMBOO_FAST_CACHE/tools" || exit 1
+            else
+                javac -version 2>&1
+            fi
             printf '%s\n' "$inputs"
         } | sha256sum | cut -d' ' -f1
     ) || exit 1
