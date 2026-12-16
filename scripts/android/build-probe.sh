@@ -114,8 +114,6 @@ case "$variant" in
         launcher_filament="${BAMBOO_ANDROID_FILAMENT_PACING:-0}"
         if [[ -z "$vulkan_driver_dir" ]]; then
             turnip_cache="${BAMBOO_ANDROID_TURNIP_CACHE:-$output/turnip}"
-            bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" turnip
-            bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" panvk
             vulkan_driver_dirs=("$turnip_cache/package-turnip" "$turnip_cache/package")
         fi
         sdl_vulkan=ON
@@ -227,9 +225,19 @@ fetch https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4 \
     "$output/glfw-3.4.tar.gz" c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01
 
 staging="$(mktemp -d "$output/build.XXXXXX")"
-trap 'rm -rf -- "$staging"' EXIT
+trap 'wait; rm -rf -- "$staging"' EXIT
 mkdir -p "$staging/lib/arm64-v8a"
 native="$staging/lib/arm64-v8a"
+driver_pid=
+if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
+    (
+        bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" turnip
+        bash "$script_dir/sdl3/build-vulkan-probe-driver.sh" "$turnip_cache" panvk
+        vulkan_driver_config turnip
+        bash "$script_dir/sdl3/build-zink.sh" "$turnip_cache/${archive_name%.tar.xz}" "$ndk" "$native"
+    ) &
+    driver_pid=$!
+fi
 if [[ "$variant" == sdl3-vulkan && "${BAMBOO_VULKAN_PROBE_TEST_FEATURES:-0}" == 1 ]]; then
     for stage in vert frag; do
         "$ndk/shader-tools/linux-x86_64/glslc" --target-env=vulkan1.2 -O -mfmt=c \
@@ -303,13 +311,15 @@ fi
 
 clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
 legacy_gl=0
+host_builder=("$clang")
 if [[ "$variant" == launcher ]]; then
     legacy_gl=1
     legacy_objects=("$staging/legacy-gl.o")
-    zig build-obj "$game_dir/lwjgl2/compat/compat.zig" -lc -O ReleaseFast -fPIC \
-        -target aarch64-linux-android "-femit-bin=${legacy_objects[0]}"
+    mkdir -p "$output/game-host"
+    host_builder=(python3 "$script_dir/build-game-host.py" "$output/game-host" "$staging"
+        "$game_dir/lwjgl2/compat" "$ndk" "$clang")
 fi
-"$clang" \
+"${host_builder[@]}" \
     -std=c11 -D_GNU_SOURCE '-D_GLFW_GLESV2_LIBRARY="libGLESv2.so"' \
     -DBAMBOO_VANILLA_QA="$vanilla" -DBAMBOO_ANDROID_LEGACY_GL="$legacy_gl" "${probe_flags[@]}" \
     -DBAMBOO_ANDROID_SWAPPY="$swappy" \
@@ -374,9 +384,8 @@ elif [[ "$variant" != sdl3-vulkan ]]; then
         https://github.com/MobileGL-Dev/MobileGL/actions/runs/44864389283/artifacts/14693160770 \
         "https://github.com/MobileGL-Dev/MobileGL/releases/tag/$release" > "$native/mobilegl-notices/SOURCE.txt"
 fi
-if [[ "$variant" == launcher && -z "$vulkan_driver_dir" ]]; then
-    vulkan_driver_config turnip
-    bash "$script_dir/sdl3/build-zink.sh" "$turnip_cache/${archive_name%.tar.xz}" "$ndk" "$native"
+if [[ -n ${driver_pid:-} ]]; then
+    wait "$driver_pid"
 fi
 for driver_dir in "${vulkan_driver_dirs[@]}"; do
     stage_vulkan_driver "$driver_dir" "$native"
