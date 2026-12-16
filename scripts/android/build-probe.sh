@@ -340,7 +340,7 @@ if [[ "$variant" == launcher || "$variant" == sdl3 || "$variant" == sdl3-vulkan 
         timed probe.sdl3 bash "$script_dir/sdl3/build.sh" "$sdl" "$ndk" "$glfw/include" "$sdl_vulkan" "$vulkan_game"
         cp -Lr "$sdl/include" "$sdl/libSDL3.a" "$sdl/LICENSE.txt" "$products/"
     }
-    cached_stage sdl build_sdl "${native_inputs[@]}" "$script_dir/sdl3" "$third_party/sdl3" \
+    cached_stage sdl build_sdl "${native_inputs[@]}" "$script_dir/sdl3" "$third_party/sdl3" "$host_dir/adpf.h" \
         "$third_party/glfw" "$game_dir/sdl3/video.c" "$host_dir/host.h" "$present_dir/frame_rates.h"
     if [[ -n ${BAMBOO_FAST_CACHE:-} ]]; then sdl="$products"; fi
     # Export SDL's C API for lwjgl-sdl without running SDLActivity's Java bootstrap.

@@ -1,0 +1,16 @@
+--- a/src/events/SDL_events.c
++++ b/src/events/SDL_events.c
+@@ -21,1 +21,2 @@
+ #include "SDL_internal.h"
++#include "adpf.h"
+@@ -1786,7 +1787,10 @@
+             }
+             delay = SDL_min((expiration - now), delay);
+         }
++        const Uint64 sleep_start = SDL_GetTicksNS();
++        const int64_t cpu_start = bamboo_adpf_cpu_time();
+         SDL_DelayNS(delay);
++        bamboo_adpf_note_sleep((int64_t)(SDL_GetTicksNS() - sleep_start), cpu_start);
+     }
+ #endif // SDL_PLATFORM_ANDROID
+ }

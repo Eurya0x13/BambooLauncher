@@ -1126,6 +1126,7 @@ static bool prepare_surface(_GLFWwindow *window) {
 
 static const char *swap_buffers_inner(_GLFWwindow *window) {
     const int64_t work_end_ns = monotonic_ns();
+    const int64_t cpu_end_ns = bamboo_adpf_cpu_time();
     const unsigned drawn_revision = egl_binding.revision;
     const bool discard = discard_pending_swap;
     discard_pending_swap = false;
@@ -1173,7 +1174,7 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
         bamboo_frame_rates_after_swap(admitted && result.status == BAMBOO_SWAP_OK);
     bamboo_startup_swap(drawn_revision, admitted && result.status == BAMBOO_SWAP_OK);
     if (admitted && result.status == BAMBOO_SWAP_OK) {
-        bamboo_adpf_frame_complete(budget_ns, work_end_ns, window_focused(window));
+        bamboo_adpf_frame_complete(budget_ns, work_end_ns, cpu_end_ns, window_focused(window));
     } else {
         bamboo_adpf_reset_frame();
     }
@@ -1740,6 +1741,7 @@ static void wait_for_events(int64_t deadline_ns) {
 
     const bool tracing = bamboo_frame_scope_begin("BAMBOO_FHOST_WAIT");
     const int64_t wait_start_ns = monotonic_ns();
+    const int64_t cpu_start_ns = bamboo_adpf_cpu_time();
     pthread_mutex_lock(&input_queue.lock);
     int error = (input_queue.enabled && input_state.release_controls) ? 0 :
         bamboo_event_wait(&input_queue.wait, &input_queue.lock, deadline_ns,
@@ -1747,7 +1749,7 @@ static void wait_for_events(int64_t deadline_ns) {
     pthread_mutex_unlock(&input_queue.lock);
     const int64_t wait_end_ns = monotonic_ns();
     if (wait_start_ns > 0 && wait_end_ns > wait_start_ns) {
-        bamboo_adpf_note_sleep(wait_end_ns - wait_start_ns);
+        bamboo_adpf_note_sleep(wait_end_ns - wait_start_ns, cpu_start_ns);
     }
     bamboo_frame_scope_end(tracing);
 

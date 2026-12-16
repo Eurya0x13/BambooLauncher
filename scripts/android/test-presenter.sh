@@ -49,6 +49,9 @@ rates_source="$game/present/frame_rates.c"
     "$game/host/adpf.c" "$c_tests/adpf_test.c" \
     -o "$scratch/adpf_test"
 "$scratch/adpf_test"
+"$scratch/adpf_test" modern
+"$scratch/adpf_test" partial
+"$scratch/adpf_test" legacy
 "${CC:-cc}" "${cc_flags[@]}" -D_POSIX_C_SOURCE=200809L -pthread \
     "$game/host/event_wait.c" "$c_tests/event_wait_test.c" -o "$scratch/event_wait_test"
 "${CC:-cc}" "${cc_flags[@]}" "$c_tests/surface_lifecycle_test.c" -o "$scratch/surface_lifecycle_test"

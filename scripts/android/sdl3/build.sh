@@ -25,7 +25,8 @@ if [[ ! -f "$source/LICENSE.txt" ]]; then
     tar -xf "$archive" -C "$cache"
 fi
 for sdl_patch in "$script_dir/native-activity.patch" \
-    "$root/android/third_party/sdl3/native-activity-focus.patch"; do
+    "$root/android/third_party/sdl3/native-activity-focus.patch" \
+    "$root/android/third_party/sdl3/adpf-wait.patch"; do
     if ! patch -d "$source" -p1 --reverse --forward --dry-run --batch < "$sdl_patch" >/dev/null 2>&1; then
         patch -d "$source" -p1 --forward --batch < "$sdl_patch"
     fi

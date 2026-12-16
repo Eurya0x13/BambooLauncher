@@ -12,7 +12,38 @@
 static unsigned starts, stops, creates, closes, updates, reports, revision;
 static bool deny_session, refuse_update;
 static int64_t now_ns, last_report, target_ns;
-static bool reject_target;
+static bool reject_target, modern, partial, legacy, reject_split;
+static int64_t cpu_ns;
+static unsigned resets, changes, releases, splits;
+static bool efficiency;
+typedef struct { int64_t start, total, cpu, gpu; } Work;
+static Work work;
+static Work *allocate_work(void) { return &work; }
+static void release_work(Work *w) { assert(w == &work); ++releases; }
+static void start(Work *w, int64_t n) { w->start = n; }
+static void total(Work *w, int64_t n) { w->total = n; }
+static void cpu(Work *w, int64_t n) { w->cpu = n; }
+static void gpu(Work *w, int64_t n) { w->gpu = n; }
+static int split(void *session, Work *w) {
+    assert(session && w == &work);
+    ++splits;
+    return reject_split ? -1 : 0;
+}
+static int prefer(void *session, bool value) {
+    assert(session);
+    ++changes;
+    efficiency = value;
+    return 0;
+}
+static int reset(void *session, bool c, bool g, const char *reason) {
+    assert(session && c && g && reason);
+    ++resets;
+    return 0;
+}
+bool bamboo_game_switch(const char *env, const char *property, bool fallback) {
+    assert(property);
+    return !strcmp(env, "BAMBOO_SCHED_LEGACY") ? legacy : fallback;
+}
 static pid_t render_tid, submit_tid;
 static struct APerformanceHintManager { int id; } manager;
 static struct APerformanceHintSession { int id; } sessions[8];
@@ -25,6 +56,11 @@ int __android_log_print(int priority, const char *tag, const char *format, ...) 
 }
 
 int test_clock_gettime(clockid_t clock, struct timespec *now) {
+    if (clock == CLOCK_THREAD_CPUTIME_ID) {
+        now->tv_sec = 0;
+        now->tv_nsec = cpu_ns;
+        return 0;
+    }
     assert(clock == CLOCK_MONOTONIC);
     now->tv_sec = now_ns / 1000000000;
     now->tv_nsec = now_ns % 1000000000;
@@ -103,6 +139,17 @@ void *test_dlopen(const char *name, int flags) {
 
 void *test_dlsym(void *handle, const char *name) {
     assert(handle == &manager);
+    if (modern) {
+        if (!strcmp(name, "APerformanceHint_notifyWorkloadReset")) return reset;
+        if (!strcmp(name, "APerformanceHint_setPreferPowerEfficiency")) return prefer;
+        if (!strcmp(name, "APerformanceHint_reportActualWorkDuration2")) return split;
+        if (!strcmp(name, "AWorkDuration_create")) return allocate_work;
+        if (!strcmp(name, "AWorkDuration_release")) return release_work;
+        if (!strcmp(name, "AWorkDuration_setWorkPeriodStartTimestampNanos")) return start;
+        if (!strcmp(name, "AWorkDuration_setActualTotalDurationNanos")) return total;
+        if (!strcmp(name, "AWorkDuration_setActualCpuDurationNanos")) return cpu;
+        if (!partial && !strcmp(name, "AWorkDuration_setActualGpuDurationNanos")) return gpu;
+    }
     if (!strcmp(name, "APerformanceHint_getManager")) return get_manager;
     if (!strcmp(name, "APerformanceHint_createSession")) return create;
     if (!strcmp(name, "APerformanceHint_setThreads")) return set_threads;
@@ -114,7 +161,7 @@ void *test_dlsym(void *handle, const char *name) {
 
 static void frame(void) {
     now_ns += 8000000;
-    bamboo_adpf_frame_complete(8333333, now_ns, true);
+    bamboo_adpf_frame_complete(8333333, now_ns, 0, true);
 }
 
 static void *present_from_worker(void *unused) {
@@ -124,15 +171,60 @@ static void *present_from_worker(void *unused) {
     return NULL;
 }
 
-int main(void) {
+static void present(void) {
+    now_ns += 16000000;
+    cpu_ns += 4000000;
+    bamboo_adpf_vulkan_complete(120000, now_ns - 8000000, bamboo_adpf_cpu_time());
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1) {
+        legacy = !strcmp(argv[1], "legacy");
+        partial = !strcmp(argv[1], "partial");
+        modern = true;
+        bamboo_adpf_set_foreground(true, 1);
+        bamboo_adpf_scene(1);
+        present();
+        cpu_ns += 1000000;
+        bamboo_adpf_note_sleep(2000000, 4000000);
+        present();
+        if (legacy) {
+            assert(starts == 1 && !creates && !reports && !splits);
+            return 0;
+        }
+        assert(efficiency && changes == 1 && !resets);
+        if (partial) assert(!splits && reports == 1 && last_report == 6000000);
+        else assert(splits == 1 && work.total == 6000000 && work.cpu == 4000000 &&
+                    work.start == 16000000 && !work.gpu && !reports);
+        bamboo_adpf_scene(2);
+        present();
+        assert(!efficiency && changes == 2 && resets == 1);
+        bamboo_adpf_scene(2 | 4);
+        present();
+        assert(!efficiency && resets == 1);
+        bamboo_adpf_scene(2);
+        present();
+        assert(!efficiency && resets == 2);
+        bamboo_adpf_set_foreground(false, 2);
+        bamboo_adpf_set_foreground(true, 3);
+        present();
+        assert(resets == 3);
+        reject_split = true;
+        present();
+        present();
+        assert(resets == 3 && reports == (partial ? 3u : 2u));
+        bamboo_adpf_reset_session();
+        assert(releases == (partial ? 0u : 2u));
+        return 0;
+    }
     frame();
     assert(!starts);
     bamboo_adpf_set_foreground(true, 1);
-    bamboo_adpf_frame_complete(0, now_ns, true);
+    bamboo_adpf_frame_complete(0, now_ns, 0, true);
     assert(starts == 1 && !creates);
     frame();
     assert(starts == 1 && creates == 1 && !reports);
-    bamboo_adpf_note_sleep(2000000);
+    bamboo_adpf_note_sleep(2000000, 0);
     frame();
     assert(reports == 1 && last_report == 6000000);
 
@@ -172,31 +264,31 @@ int main(void) {
     assert(starts == 3 && creates == 5);
     // Exclude an 8 ms swap and 2 ms of GLFW wait from a 16 ms cycle.
     unsigned before = reports;
-    bamboo_adpf_note_sleep(1500000);
-    bamboo_adpf_note_sleep(500000);
+    bamboo_adpf_note_sleep(1500000, 0);
+    bamboo_adpf_note_sleep(500000, 0);
     now_ns += 16000000;
-    bamboo_adpf_frame_complete(8333333, now_ns - 8000000, true);
+    bamboo_adpf_frame_complete(8333333, now_ns - 8000000, 0, true);
     assert(reports == before + 1 && last_report == 6000000);
 
     // A transition should not train a new budget with an old frame.
     before = reports;
     reject_target = true;
     now_ns += 16000000;
-    bamboo_adpf_frame_complete(16666666, now_ns, true);
+    bamboo_adpf_frame_complete(16666666, now_ns, 0, true);
     assert(!target_ns && reports == before);
     reject_target = false;
     now_ns += 16000000;
-    bamboo_adpf_frame_complete(16666666, now_ns, true);
+    bamboo_adpf_frame_complete(16666666, now_ns, 0, true);
     assert(target_ns == 16666666 && reports == before);
     now_ns += 16000000;
-    bamboo_adpf_frame_complete(16666666, now_ns - 3000000, true);
+    bamboo_adpf_frame_complete(16666666, now_ns - 3000000, 0, true);
     assert(reports == before + 1 && last_report == 13000000);
     bamboo_adpf_reset_frame();
     now_ns += 16000000;
-    bamboo_adpf_frame_complete(16666666, now_ns, true);
+    bamboo_adpf_frame_complete(16666666, now_ns, 0, true);
     assert(reports == before + 1);
     now_ns += 50000000;
-    bamboo_adpf_frame_complete(50000000, now_ns, true);
+    bamboo_adpf_frame_complete(50000000, now_ns, 0, true);
     assert(target_ns == 50000000);
     bamboo_adpf_set_foreground(false, 5);
     assert(stops == 3 && closes == 3);

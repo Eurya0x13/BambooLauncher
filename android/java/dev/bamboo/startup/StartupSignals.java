@@ -11,6 +11,7 @@ public final class StartupSignals {
     // for the rest of the JVM lifetime, including later resource reloads.
     private static boolean hostReady;
     private static int scene;
+    private static java.lang.ref.WeakReference<Object> lastLevel;
     private static final int MENU = 1, WORLD = 2, RELOADING = 4;
     private static native void gameScene0(int snapshot);
 
@@ -27,6 +28,10 @@ public final class StartupSignals {
     }
 
     public static synchronized void levelChanged(Object level) {
+        // A dimension change may replace a world without an intervening menu.
+        if (level != null && lastLevel != null && lastLevel.get() != level && hostReady)
+            gameScene0(scene | 8);
+        lastLevel = level == null ? null : new java.lang.ref.WeakReference<>(level);
         publishScene((scene & RELOADING) | (level == null ? MENU : WORLD));
     }
 

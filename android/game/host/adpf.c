@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -23,6 +24,28 @@ typedef int (*UpdateTargetFn)(APerformanceHintSession *, int64_t);
 typedef int (*ReportActualFn)(APerformanceHintSession *, int64_t);
 typedef void (*CloseSessionFn)(APerformanceHintSession *);
 
+typedef struct AWorkDuration AWorkDuration;
+typedef void (*WorkSetter)(AWorkDuration *, int64_t);
+
+// Scene bits match StartupSignals. A generation preserves short transitions
+// (including replacing one world with another) between two presents.
+static atomic_uint scene_state;
+static atomic_bool measure_cpu;
+
+void bamboo_adpf_scene(unsigned scene) {
+    unsigned old = atomic_load(&scene_state);
+    unsigned next = (old & ~7u) | (scene & 7u);
+    if ((scene & 8u) || ((scene & 7u) == 2 && (old & 7u) != 2)) next += 8;
+    atomic_store(&scene_state, next);
+}
+
+int64_t bamboo_adpf_cpu_time(void) {
+    struct timespec t;
+    if (!atomic_load_explicit(&measure_cpu, memory_order_relaxed) ||
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return 0;
+    return (int64_t)t.tv_sec * INT64_C(1000000000) + t.tv_nsec;
+}
+
 static struct {
     pthread_mutex_t lock;
     bool loaded;
@@ -33,6 +56,17 @@ static struct {
     UpdateTargetFn update_target;
     ReportActualFn report_actual;
     CloseSessionFn close_session;
+    int (*report2)(APerformanceHintSession *, AWorkDuration *);
+    int (*prefer)(APerformanceHintSession *, bool);
+    int (*reset)(APerformanceHintSession *, bool, bool, const char *);
+    AWorkDuration *(*create_work)(void);
+    void (*release_work)(AWorkDuration *);
+    WorkSetter start, total, cpu, gpu;
+    AWorkDuration *work;
+    int64_t cpu_start_ns, sleep_cpu_ns;
+    unsigned scene;
+    int preference;
+    bool resume, reported, vulkan, modern;
     APerformanceHintManager *manager;
     APerformanceHintSession *session;
     pid_t render_tid;
@@ -77,6 +111,9 @@ static void load_api_locked(void) {
         return;
     }
     adpf.loaded = true;
+    const bool legacy = bamboo_game_switch("BAMBOO_SCHED_LEGACY", "debug.bamboo.sched_legacy", false);
+    adpf.vulkan = !legacy && bamboo_game_switch("BAMBOO_ADPF_VULKAN", "debug.bamboo.adpf_vulkan", true);
+    adpf.modern = !legacy && bamboo_game_switch("BAMBOO_ADPF_MODERN", "debug.bamboo.adpf_modern", true);
     void *lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         return;
@@ -93,9 +130,30 @@ static void load_api_locked(void) {
     }
     adpf.manager = adpf.get_manager();
     adpf.available = adpf.manager != NULL;
+    if (!adpf.available || !adpf.modern) return;
+#define LOAD(field, name) adpf.field = (__typeof__(adpf.field))dlsym(lib, name)
+    LOAD(prefer, "APerformanceHint_setPreferPowerEfficiency");
+    LOAD(reset, "APerformanceHint_notifyWorkloadReset");
+    LOAD(report2, "APerformanceHint_reportActualWorkDuration2");
+    LOAD(create_work, "AWorkDuration_create");
+    LOAD(release_work, "AWorkDuration_release");
+    LOAD(start, "AWorkDuration_setWorkPeriodStartTimestampNanos");
+    LOAD(total, "AWorkDuration_setActualTotalDurationNanos");
+    LOAD(cpu, "AWorkDuration_setActualCpuDurationNanos");
+    LOAD(gpu, "AWorkDuration_setActualGpuDurationNanos");
+#undef LOAD
+    if (!adpf.create_work || !adpf.release_work || !adpf.start || !adpf.total ||
+        !adpf.cpu || !adpf.gpu) adpf.report2 = NULL;
+}
+
+static void release_work_locked(void) {
+    atomic_store(&measure_cpu, false);
+    if (adpf.work) adpf.release_work(adpf.work);
+    adpf.work = NULL;
 }
 
 static void close_session_locked(void) {
+    release_work_locked();
     bamboo_thread_sched_stop();
     if (adpf.session && adpf.close_session) {
         adpf.close_session(adpf.session);
@@ -126,7 +184,12 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
             return;
         }
         if (adpf.session) adpf.close_session(adpf.session);
+        release_work_locked();
         adpf.session = replacement;
+        adpf.preference = -1;
+        adpf.reported = false;
+        if (adpf.report2) adpf.work = adpf.create_work();
+        atomic_store(&measure_cpu, adpf.work != NULL);
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         adpf.target_ns = target_ns;
@@ -149,6 +212,7 @@ void bamboo_adpf_set_foreground(bool foreground, uint64_t revision) {
     pthread_mutex_lock(&adpf.lock);
     // Activity and render callbacks can reach this lock in either order.
     if (revision > adpf.window_revision) {
+        if (foreground && !adpf.foreground && adpf.window_revision) adpf.resume = true;
         adpf.window_revision = revision;
         adpf.foreground = foreground;
         if (!foreground && adpf.render_tid) close_session_locked();
@@ -177,7 +241,42 @@ void bamboo_adpf_presented(void) {
     pthread_mutex_unlock(&adpf.lock);
 }
 
-void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool focused) {
+static void scene_locked(void) {
+    if (!adpf.modern) return;
+    unsigned state = atomic_load(&scene_state);
+    // Cursor release is ambiguous on touch devices. Only trust explicit MENU.
+    int prefer = (state & 7u) == 1;
+    if (prefer != adpf.preference || state != adpf.scene || adpf.resume)
+        adpf.frame_start_ns = 0;
+    if (adpf.prefer && prefer != adpf.preference) (void)adpf.prefer(adpf.session, prefer);
+    if (adpf.reset && (adpf.resume || (state >> 3) != (adpf.scene >> 3)))
+        (void)adpf.reset(adpf.session, true, true, adpf.resume ? "resume" : "world");
+    adpf.resume = false;
+    adpf.preference = prefer;
+    adpf.scene = state;
+}
+
+static void report_locked(int64_t work_ns, int64_t cpu_end_ns) {
+    int64_t cpu = cpu_end_ns - adpf.cpu_start_ns - adpf.sleep_cpu_ns;
+    bool split = false;
+    if (adpf.work && adpf.cpu_start_ns > 0 && cpu > 0) {
+        adpf.start(adpf.work, adpf.frame_start_ns);
+        adpf.total(adpf.work, work_ns);
+        adpf.cpu(adpf.work, cpu > work_ns ? work_ns : cpu);
+        // Waiting for a queue or a fence is not a measurement of GPU time.
+        adpf.gpu(adpf.work, 0);
+        split = adpf.report2(adpf.session, adpf.work) == 0;
+        if (!split) release_work_locked();
+    }
+    if (!split && adpf.report_actual(adpf.session, work_ns)) return;
+    if (!adpf.reported) {
+        adpf.reported = true;
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_ADPF_REPORT split=%d work_ns=%lld",
+                            split, (long long)work_ns);
+    }
+}
+
+static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns, bool focused, bool vk) {
     const int64_t now = monotonic_ns();
     if (now <= 0) return;
     const pid_t tid = current_tid();
@@ -192,7 +291,7 @@ void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool foc
     }
     bind_presenter_locked(tid);
     load_api_locked();
-    if (!adpf.available || target_ns <= 0) {
+    if (!adpf.available || target_ns <= 0 || (vk && !adpf.vulkan)) {
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         pthread_mutex_unlock(&adpf.lock);
@@ -210,6 +309,7 @@ void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool foc
         pthread_mutex_unlock(&adpf.lock);
         return;
     }
+    scene_locked();
     if (adpf.target_ns != clamped_target) {
         if (adpf.update_target(adpf.session, clamped_target) == 0) {
             adpf.target_ns = clamped_target;
@@ -222,15 +322,26 @@ void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, bool foc
         int64_t work_ns = (work_end_ns - adpf.frame_start_ns) - adpf.sleep_ns;
         // Guard against clock/pause outliers (>200 ms) and tiny negative jitter.
         if (work_ns > INT64_C(100000) && work_ns < INT64_C(200000000)) {
-            (void)adpf.report_actual(adpf.session, work_ns);
+            report_locked(work_ns, cpu_end_ns);
         }
     }
+    adpf.cpu_start_ns = bamboo_adpf_cpu_time();
+    adpf.sleep_cpu_ns = 0;
     adpf.frame_start_ns = now;
     adpf.sleep_ns = 0;
     pthread_mutex_unlock(&adpf.lock);
 }
 
-void bamboo_adpf_note_sleep(int64_t sleep_ns) {
+void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns, bool focused) {
+    complete(target_ns, work_end_ns, cpu_end_ns, focused, false);
+}
+
+void bamboo_adpf_vulkan_complete(int refresh_millihz, int64_t work_end_ns, int64_t cpu_end_ns) {
+    int64_t period = refresh_millihz > 0 ? INT64_C(1000000000000) / refresh_millihz : 0;
+    complete(period, work_end_ns, cpu_end_ns, true, true);
+}
+
+void bamboo_adpf_note_sleep(int64_t sleep_ns, int64_t cpu_start_ns) {
     if (sleep_ns <= 0) {
         return;
     }
@@ -238,6 +349,10 @@ void bamboo_adpf_note_sleep(int64_t sleep_ns) {
     pthread_mutex_lock(&adpf.lock);
     if (adpf.session && adpf.render_tid == tid) {
         adpf.sleep_ns += sleep_ns;
+        if (cpu_start_ns > 0) {
+            int64_t end = bamboo_adpf_cpu_time();
+            if (end > cpu_start_ns) adpf.sleep_cpu_ns += end - cpu_start_ns;
+        }
     }
     pthread_mutex_unlock(&adpf.lock);
 }

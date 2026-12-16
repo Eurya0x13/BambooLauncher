@@ -1,8 +1,9 @@
 #include "startup.h"
 #include "host.h"
 #include "startup_state.h"
-#if BAMBOO_ANDROID_VULKAN_GAME
 #include "adpf.h"
+#if BAMBOO_ANDROID_VULKAN_GAME
+#include "display_timeline.h"
 #include "vulkan_rates.h"
 #include "frame_rates.h"
 #include "present_timing.h"
@@ -23,7 +24,8 @@ static atomic_int game_scene;
 static void game_scene_changed(JNIEnv *env, jclass cls, jint scene) {
     (void)env;
     (void)cls;
-    atomic_store_explicit(&game_scene, scene, memory_order_relaxed);
+    bamboo_adpf_scene((unsigned)scene);
+    atomic_store_explicit(&game_scene, scene & 7, memory_order_relaxed);
 }
 
 JNIEXPORT jint JNICALL Java_dev_bamboo_game_GameActivity_nativeGameScene(JNIEnv *env, jclass cls) {
@@ -164,16 +166,23 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     const bool startup_active = atomic_load_explicit(&active, memory_order_acquire);
     unsigned revision;
     const bool current = bamboo_sdl_vulkan_revision(&revision);
+    const int64_t work_end_ns = bamboo_monotonic_ns();
+    const int64_t cpu_end_ns = bamboo_adpf_cpu_time();
     const VkResult result = bamboo_vulkan_queue_present(current ? epoch : 0,
         (VkDevice)(uintptr_t)device, (VkQueue)(uintptr_t)queue, (const VkPresentInfoKHR *)(uintptr_t)info,
         (PFN_vkQueuePresentKHR)(uintptr_t)present_proc, (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
     // A Surface may have retired while the driver was presenting. This also
     // runs with the HUD hidden and after the startup overlay has gone away.
     unsigned after;
-    if (current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) &&
-        bamboo_sdl_vulkan_revision(&after) && after == revision) {
-        bamboo_adpf_presented();
+    const bool accepted = current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) &&
+        bamboo_sdl_vulkan_revision(&after) && after == revision;
+    if (accepted) {
         bamboo_window_sync_frame_rate(false);
+        BambooDisplayMode mode = {0};
+        bamboo_display_modes(NULL, 0, &mode);
+        bamboo_adpf_vulkan_complete(mode.refresh_millihz, work_end_ns, cpu_end_ns);
+    } else {
+        bamboo_adpf_reset_frame();
     }
     static atomic_bool presented;
     static atomic_bool device_lost;
@@ -185,7 +194,7 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     if (startup_active && current) bamboo_startup_swap(revision, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
     // Android can repeat this advisory whenever the compositor rotates an
     // identity swapchain. Keep usable images until the window configuration changes.
-    if (result == VK_SUBOPTIMAL_KHR && vulkan_rotation.compositor_rotation && current &&
+    if (result == VK_SUBOPTIMAL_KHR && vulkan_rotation.compositor_rotation && accepted &&
         revision == vulkan_rotation.surface_revision &&
         bamboo_window_size_revision() == vulkan_rotation.size_revision &&
         bamboo_display_revision() == vulkan_rotation.display_revision) return VK_SUCCESS;
