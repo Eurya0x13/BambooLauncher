@@ -351,7 +351,8 @@ int bamboo_launch(ANativeActivity *activity) {
     char renderer_library[PATH_MAX];
     bamboo_use_zink(zink);
     if (snprintf(renderer_library, sizeof(renderer_library), "%s/%s", libraries, bamboo_glfw_egl_library())
-        >= (int)sizeof(renderer_library) || (!zink && !bamboo_configure_mobilegl(activity->internalDataPath))) {
+        >= (int)sizeof(renderer_library) || (!zink && !bamboo_configure_mobilegl(activity->externalDataPath && activity->externalDataPath[0]
+                ? activity->externalDataPath : activity->internalDataPath))) {
         goto finish;
     }
     configure_openal(activity->internalDataPath);
