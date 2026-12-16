@@ -390,23 +390,48 @@ if [[ "$variant" == launcher ]]; then
     stock="$lwjgl2/lwjgl-2.9.4-nightly-20150209.jar"
     fetch https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar \
         "$stock" 833e721817f70d1445eec13d8ce5a86e12af70efac5014356302e2bbc68b3fe2
-    bash "$script_dir/lwjgl2/build-native.sh" "$lwjgl2/upstream.tar.gz" "$stock" "$glfw/include" \
-        "$clang" "$native" "$legacy_lwjgl_name"
+    source "$script_dir/lwjgl2/cache.sh"
+    # GLFW is unpacked into a random staging directory. Hash relative paths.
+    inputs=$(
+        set -e
+        sha256sum "$script_dir/lwjgl2/build-native.sh" "$lwjgl2/upstream.tar.gz" "$stock" \
+            "$third_party/lwjgl2/native-only-generator.patch" "$game_dir/lwjgl2/window_jni.c" \
+            "$host_dir/host.h" "$ndk/source.properties"
+        (cd "$native" && sha256sum libbamboo_game.so)
+        (cd "$glfw/include" && sha256sum GLFW/*.h)
+        "$clang" --version
+    )
+    if lwjgl_cache_lookup "$lwjgl2/cache" native "$inputs" "$legacy_lwjgl_name" "$clang"; then
+        install -m 644 "$entry/$legacy_lwjgl_name" "$entry/LWJGL2-LICENSE.txt" "$native/"
+    else
+        bash "$script_dir/lwjgl2/build-native.sh" "$lwjgl2/upstream.tar.gz" "$stock" "$glfw/include" \
+            "$clang" "$native" "$legacy_lwjgl_name"
+        lwjgl_cache_store "$native/$legacy_lwjgl_name" "$native/LWJGL2-LICENSE.txt"
+    fi
     install -m 644 "$native/LWJGL2-LICENSE.txt" "$lwjgl2/LWJGL2-LICENSE.txt"
     asm="$output/asm-9.6.jar"
     fetch https://libraries.minecraft.net/org/ow2/asm/asm/9.6/asm-9.6.jar \
         "$asm" 3c6fac2424db3d4a853b669f4e3d1d9c3c552235e19a319673f887083c2303a1
-    mkdir -p "$staging/hardware-tools"
-    javac --release 17 -cp "$asm" -d "$staging/hardware-tools" "$java_dir/tools/PatchOshi.java"
     while read -r version digest; do
         oshi="$output/oshi-core-$version.jar"
         fetch "https://libraries.minecraft.net/com/github/oshi/oshi-core/$version/oshi-core-$version.jar" "$oshi" "$digest"
+        inputs=$(sha256sum "$oshi" "$asm" "$java_dir/tools/PatchOshi.java" \
+            "$java_dir/dev/bamboo/game/AndroidHardware.java" "$third_party/oshi/OSHI-LICENSE")
+        if lwjgl_cache_lookup "$lwjgl2/cache" "oshi-$version" "$inputs"; then
+            install -C -m 644 "$entry/oshi-android-$version.jar" "$output/"
+            continue
+        fi
+        if [[ ! -d "$staging/hardware-tools" ]]; then
+            mkdir -p "$staging/hardware-tools"
+            javac --release 17 -cp "$asm" -d "$staging/hardware-tools" "$java_dir/tools/PatchOshi.java"
+        fi
         classes="$staging/oshi-$version"
         mkdir -p "$classes/META-INF"
         javac --release 8 -cp "$oshi" -d "$classes" "$java_dir/dev/bamboo/game/AndroidHardware.java"
         java -cp "$asm:$staging/hardware-tools" PatchOshi "$oshi" "$classes"
         install -m 644 "$third_party/oshi/OSHI-LICENSE" "$classes/META-INF/OSHI-LICENSE"
-        jar --create --file "$staging/oshi-android-$version.jar" -C "$classes" .
+        jar --create --date=2000-01-01T00:00:00Z --file "$staging/oshi-android-$version.jar" -C "$classes" .
+        lwjgl_cache_store "$staging/oshi-android-$version.jar"
         mv -- "$staging/oshi-android-$version.jar" "$output/"
     done <<'OSHI_OVERLAYS'
 6.4.5 7e634fb57b8763b7803d5f9caaed46d19c3bdbe81ddd8a93e61528c700cdc09e
