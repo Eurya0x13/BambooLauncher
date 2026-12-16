@@ -21,7 +21,11 @@ runtime_release() {
 runtime_asset() {
     local path=$1 hash=$2 part
     [[ $hash =~ ^[a-f0-9]{64}$ ]] || { echo "Missing or invalid SHA-256 for $path" >&2; return 1; }
-    if [[ -f $path ]] && printf '%s  %s\n' "$hash" "$path" | sha256sum --check --status; then
+    if [[ -n ${BAMBOO_FAST_CACHE:-} && -f $path && $path == *.tar.xz ]]; then
+        if python3 "$(dirname "${BASH_SOURCE[0]}")/build_cache.py" verify "$path" "$hash"; then
+            return 0
+        fi
+    elif [[ -f $path ]] && printf '%s  %s\n' "$hash" "$path" | sha256sum --check --status; then
         return 0
     fi
     mkdir -p -- "$(dirname "$path")"

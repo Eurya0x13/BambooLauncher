@@ -2,7 +2,7 @@ import runpy
 from pathlib import Path
 import tempfile
 import unittest
-from zipfile import ZIP_DEFLATED, ZIP_STORED
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -14,6 +14,22 @@ class ApkCacheTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(dir=ROOT / "target")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_fast_alignment_after_compressed_and_stored_entries(self):
+        apk = self.root / "app.apk"
+        source = self.root / "payload"
+        source.write_bytes(b"content")
+        with ZipFile(apk, "w") as archive:
+            archive.writestr("manifest", b"xml", compress_type=ZIP_DEFLATED)
+        with ZipFile(apk, "a", compression=ZIP_DEFLATED) as archive:
+            for name in ("lib/arm64-v8a/liba.so", "assets/一.tar", "lib/arm64-v8a/libb.so"):
+                APK["append_aligned"](archive, source, name)
+        with ZipFile(apk) as archive:
+            for entry in archive.infolist()[1:]:
+                self.assertEqual(entry.compress_type, ZIP_STORED)
+                offset = entry.header_offset + len(entry.FileHeader())
+                self.assertEqual(offset % (16384 if entry.filename.endswith(".so") else 4), 0)
+                self.assertEqual(archive.read(entry), b"content")
 
     def test_fingerprint_tracks_inputs_without_staging_paths(self):
         source = self.root / "classes.dex"

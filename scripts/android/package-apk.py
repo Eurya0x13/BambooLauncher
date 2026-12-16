@@ -1,11 +1,17 @@
 """Collect the APK payload once for both fast-build fingerprinting and packaging."""
 
-import hashlib
 from hashlib import sha256
 import json
 from pathlib import Path
+import shutil
+import struct
 import sys
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+import time
+
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+
+from build_cache import digest
+from build_timing import finish
 
 
 def payload(staging, project, game_assets, baseline, frame_timeline):
@@ -95,11 +101,6 @@ def payload(staging, project, game_assets, baseline, frame_timeline):
     return files
 
 
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def fingerprint(files, inputs):
     # Ignore staging paths and mtimes. Names, order and compression affect
     # the archive just as much as the contents of each entry.
@@ -115,25 +116,51 @@ def matches(apk, key):
     return len(fields) == 2 and fields[0] == key.encode() and fields[1] == digest(apk).encode()
 
 
+def append_aligned(archive, source, name):
+    # Android's 0xd935 alignment field contains a uint16 alignment and zero padding.
+    # The staging APK is seekable and well below the ZIP64 threshold.
+    info = ZipInfo.from_file(source, name)
+    info.compress_type = ZIP_STORED
+    alignment = 16384 if name.endswith(".so") else 4
+    offset = archive.fp.tell() + 30 + len(info.filename.encode("utf-8"))  # ZIP local header and name
+    if offset % alignment:
+        padding = -(offset + 6) % alignment
+        info.extra = struct.pack("<HHH", 0xd935, 2 + padding, alignment) + bytes(padding)
+    with source.open("rb") as src, archive.open(info, "w") as dst:
+        shutil.copyfileobj(src, dst, 1024 * 1024)
+
+
 def main(stage, project, assets, baseline, timeline, profile, tools, cached):
     stage, project, tools = map(Path, (stage, project, tools))
     unsigned = stage / "unsigned.apk"
     files = payload(stage, project, Path(assets), baseline, timeline == "1")
+    if profile == "fast":
+        files = [(source, name, ZIP_STORED if name.endswith(".so") else mode)
+                 for source, name, mode in files]
     if cached:
         apk = Path(cached)
+        start = time.time()
         key = fingerprint(files, [
             unsigned, Path(__file__), Path(__file__).with_name("build-validation.sh"),
             tools / "zipalign", tools / "apksigner", tools / "lib/apksigner.jar",
             apk.parent / "validation.jks",
         ])
-        if matches(apk, key):
+        finish("package.fingerprint", start)
+        start = time.time()
+        hit = matches(apk, key)
+        finish("package.check", start)
+        if hit:
             (stage / "reuse-apk").touch()
             return
         (stage / "apk-key").write_text(key + " ")
+    start = time.time()
     with ZipFile(unsigned, "a", compression=ZIP_DEFLATED) as archive:
         for source, name, mode in files:
-            level = 1 if profile == "fast" and name.endswith("/libbamboo_launcher.so") else None
-            archive.write(source, name, mode, compresslevel=level)
+            if profile == "fast" and mode == ZIP_STORED:
+                append_aligned(archive, source, name)
+                continue
+            archive.write(source, name, mode)
+    finish("package.zip", start)
 
 
 if __name__ == "__main__":

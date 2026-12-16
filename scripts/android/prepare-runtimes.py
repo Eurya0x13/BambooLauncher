@@ -8,6 +8,8 @@ import sys
 import tarfile
 import tempfile
 
+from build_cache import digest
+
 
 MAJORS = (8, 17, 21, 25)
 REQUIRED = (
@@ -15,11 +17,6 @@ REQUIRED = (
     "guest_owner", "guest_process_init", "guest_detach", "guest_exit", "guest_stubs",
     "guest_inline_v5", "guest_slot_router", "guest_peer_router", "guest_array_cache",
 )
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def runtime_files(major, profile):
