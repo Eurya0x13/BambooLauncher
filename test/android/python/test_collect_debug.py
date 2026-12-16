@@ -36,3 +36,14 @@ class DebugCollectorTest(unittest.TestCase):
         recorder.stop()
         adb.run.assert_not_called()
         self.assertIn(adb.shell.return_value, popen.call_args.args[0])
+
+    def test_thread_windows_require_matching_identity_and_counters(self):
+        sample = collector["ThreadSample"](42, 10.0, -10, "3-7", "Render thread", (100, 200, 1))
+        updated = sample._replace(uptime=12.25, counters=(1000100, 2000200, 4))
+        first = {i: sample for i in range(4)}
+        second = {0: updated, 1: updated._replace(start=43), 2: updated._replace(counters=None),
+                  3: updated._replace(counters=(0, 200, 2)), 4: updated}
+        report = collector["format_thread_delta"](first, second)
+        self.assertIn("skipped=4", report)
+        self.assertEqual(report.splitlines()[-1].split(),
+                         ["0", "-10", "3-7", "1.00", "2.00", "3", "2.25", "Render", "thread"])

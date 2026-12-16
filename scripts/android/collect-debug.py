@@ -33,7 +33,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import NamedTuple, Dict, List, Optional, Tuple
 
 DEFAULT_PACKAGE = "com.eurya0x13.bamboo.launcher"
 MAX_PULLED_LOG_BYTES = 8 * 1024 * 1024  # 8 MiB per pulled log file
@@ -359,85 +359,88 @@ printf 'game=%s\nmain=%s\n' "$game_pid" "$main_pid"
     return result
 
 
-def capture_threads_once(adb: AdbClient, pid: int) -> Tuple[str, Dict[int, Tuple[int, int, int, str, str, str]]]:
-    """Capture ps -T + Cpus_allowed_list + schedstat for a PID.
+class ThreadSample(NamedTuple):
+    start: int
+    uptime: float
+    nice: int
+    cpus: str
+    name: str
+    counters: Optional[Tuple[int, int, int]]
 
-    Returns (raw_text, parsed_map[tid] = (run_ns, wait_ns, slices, cpus, nice, comm)).
-    """
-    script = rf"""
-echo "=== PS THREADS (PID={pid}) ==="
-ps -T -p {pid} -o tid,ni,psr,s,pcpu,comm 2>/dev/null || ps -T -p {pid} -o tid,ni,psr,s,comm 2>/dev/null || true
-echo "=== AFFINITY + SCHEDSTAT (PID={pid}) ==="
-for t in /proc/{pid}/task/*; do
+
+def capture_threads_once(adb: AdbClient, pid: int) -> Tuple[str, Dict[int, ThreadSample]]:
+    # Shell builtins avoid spawning several processes per thread. Strip through
+    # the final ')' in comm before indexing stat fields 19 (nice) and 22 (start).
+    script = r"""
+sample() {
+  IFS= read -r stat < "$1/stat" || return
+  dir=$1
+  set -- ${stat##*) }
+  [ "$#" -ge 20 ] || return
+  nice=${17}
+  start=${20}
+  cpus=?; voluntary=?; involuntary=?
+  while read -r key value rest; do
+    case "$key" in
+      Cpus_allowed_list:) cpus=$value ;;
+      voluntary_ctxt_switches:) voluntary=$value ;;
+      nonvoluntary_ctxt_switches:) involuntary=$value ;;
+    esac
+  done < "$dir/status"
+  read -r uptime rest < /proc/uptime || return
+  IFS= read -r ss < "$dir/schedstat" || ss=?
+  IFS= read -r name < "$dir/comm" || return
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${dir##*/}" "$start" "$uptime" "$nice" "$cpus" "$ss" "$voluntary" "$involuntary" "$name"
+}
+for t in /proc/%PID%/task/*; do
   [ -d "$t" ] || continue
-  tid=${{t##*/}}
-  cpus=$(grep '^Cpus_allowed_list:' "$t/status" 2>/dev/null | awk '{{print $2}}')
-  vctx=$(grep '^voluntary_ctxt_switches:' "$t/status" 2>/dev/null | awk '{{print $2}}')
-  nvctx=$(grep '^nonvoluntary_ctxt_switches:' "$t/status" 2>/dev/null | awk '{{print $2}}')
-  ss=$(cat "$t/schedstat" 2>/dev/null || echo "0 0 0")
-  comm=$(tr '\n' ' ' < "$t/comm" 2>/dev/null)
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$tid" "${{cpus:-?}}" "$ss" "${{vctx:-?}}" "${{nvctx:-?}}" "$comm"
+  sample "$t" 2>/dev/null
 done
-"""
+""".replace("%PID%", str(pid))
     raw = adb.shell(script, timeout=20.0)
-    ni_map: Dict[int, str] = {}
-    parsed: Dict[int, Tuple[int, int, int, str, str, str]] = {}
-    section = ""
+    parsed: Dict[int, ThreadSample] = {}
     for line in raw.splitlines():
-        if line.startswith("=== PS THREADS"):
-            section = "ps"
+        fields = line.split("\t", 8)
+        if len(fields) != 9:
             continue
-        if line.startswith("=== AFFINITY + SCHEDSTAT"):
-            section = "aff"
+        tid, start, uptime, nice, cpus, ss, _, _, name = fields
+        try:
+            counters = None
+            parts = ss.split()
+            if len(parts) == 3 and all(part.isdigit() for part in parts):
+                counters = (int(parts[0]), int(parts[1]), int(parts[2]))
+            parsed[int(tid)] = ThreadSample(int(start), float(uptime), int(nice), cpus, name, counters)
+        except ValueError:
             continue
-        if section == "ps":
-            parts = line.split()
-            if len(parts) >= 2 and parts[0].isdigit():
-                ni_map[int(parts[0])] = parts[1]
-        elif section == "aff":
-            parts = line.split("\t")
-            if len(parts) >= 6 and parts[0].isdigit():
-                tid = int(parts[0])
-                cpus = parts[1]
-                ss_parts = parts[2].split()
-                try:
-                    run_ns = int(ss_parts[0])
-                    wait_ns = int(ss_parts[1])
-                    slices = int(ss_parts[2])
-                except (IndexError, ValueError):
-                    run_ns = wait_ns = slices = 0
-                comm = parts[5].strip()
-                parsed[tid] = (run_ns, wait_ns, slices, cpus, ni_map.get(tid, "?"), comm)
-    return raw, parsed
+    header = "TID\tSTART_TICKS\tUPTIME_S\tNI\tCPUS\tSCHEDSTAT\tVCTX\tNVCTX\tCOMM\n"
+    return header + raw, parsed
 
 
-def format_thread_delta(
-    first: Dict[int, Tuple[int, int, int, str, str, str]],
-    second: Dict[int, Tuple[int, int, int, str, str, str]],
-    elapsed_s: float,
-) -> str:
-    rows: List[Tuple[float, float, int, int, str, str, str]] = []
-    for tid, (r2, w2, s2, cpus, ni, comm) in second.items():
-        if tid in first:
-            r1, w1, s1, _, _, _ = first[tid]
-            dr = max(0, r2 - r1) / 1e6
-            dw = max(0, w2 - w1) / 1e6
-            ds = max(0, s2 - s1)
-        else:
-            dr = r2 / 1e6
-            dw = w2 / 1e6
-            ds = s2
-        rows.append((dr, dw, ds, tid, ni, cpus, comm))
+def format_thread_delta(first: Dict[int, ThreadSample], second: Dict[int, ThreadSample]) -> str:
+    rows = []
+    skipped = 0
+    for tid, sample in second.items():
+        old = first.get(tid)
+        if (old is None or old.start != sample.start or old.counters is None or
+                sample.counters is None or sample.uptime <= old.uptime):
+            skipped += 1
+            continue
+        dr, dw, ds = (end - begin for begin, end in zip(old.counters, sample.counters))
+        if min(dr, dw, ds) < 0:
+            skipped += 1
+            continue
+        rows.append((dr / 1e6, dw / 1e6, ds, tid, sample.nice, sample.cpus,
+                     sample.name, sample.uptime - old.uptime))
 
     rows.sort(key=lambda item: (item[0] + item[1]), reverse=True)
     lines = [
-        f"=== THREAD SCHEDSTAT DELTA (window={elapsed_s:.2f}s, sorted by run+wait ms) ===",
-        f"{'TID':>7} {'NI':>4} {'CPUS':<8} {'RUN_MS':>9} {'WAIT_MS':>9} {'SLICES':>8} COMM",
+        f"=== THREAD SCHEDSTAT DELTA (skipped={skipped}, sorted by run+wait ms) ===",
+        f"{'TID':>7} {'NI':>4} {'CPUS':<8} {'RUN_MS':>9} {'WAIT_MS':>9} {'SLICES':>8} WINDOW_S COMM",
     ]
-    for dr, dw, ds, tid, ni, cpus, comm in rows:
+    for dr, dw, ds, tid, ni, cpus, comm, window in rows:
         if dr < 0.05 and dw < 0.05 and ds == 0:
             continue
-        lines.append(f"{tid:>7} {ni:>4} {cpus:<8} {dr:>9.2f} {dw:>9.2f} {ds:>8} {comm}")
+        lines.append(f"{tid:>7} {ni:>4} {cpus:<8} {dr:>9.2f} {dw:>9.2f} {ds:>8} {window:>8.2f} {comm}")
     return "\n".join(lines) + "\n"
 
 
@@ -631,7 +634,7 @@ def build_summary(
     props: Dict[str, str],
     pids: Dict[str, Optional[int]],
     gpu_display: str,
-    game_threads: Optional[Dict[int, Tuple[int, int, int, str, str, str]]],
+    game_threads: Optional[Dict[int, ThreadSample]],
     bamboo_log: str,
     live_log: Optional[str],
     runtime_env_txt: Optional[str],
@@ -678,10 +681,10 @@ def build_summary(
     if game_threads is not None:
         lines.append(f"=== GAME THREAD HIGHLIGHTS (total={len(game_threads)}) ===")
         sched_threads = [
-            (tid, ni, cpus, comm)
-            for tid, (_, _, _, cpus, ni, comm) in sorted(game_threads.items())
-            if comm in ("BambooSched", "Render thread", "Server thread", "Sound engine")
-            or comm.startswith(("Worker-Main", "C1 ", "C2 ", "G1 ", "IO-Worker", "Netty", "mali", "adreno", "zfq", "gdrv"))
+            (tid, sample.nice, sample.cpus, sample.name)
+            for tid, sample in sorted(game_threads.items())
+            if sample.name in ("BambooSched", "Render thread", "Server thread", "Sound engine")
+            or sample.name.startswith(("Worker-Main", "C1 ", "C2 ", "G1 ", "IO-Worker", "Netty", "mali", "adreno", "zfq", "gdrv"))
         ]
         for tid, ni, cpus, comm in sched_threads[:40]:
             lines.append(f"  tid={tid:<6} ni={ni:<4} cpus={cpus:<7} {comm}")
@@ -778,13 +781,12 @@ def main() -> int:
         "gpu-display.txt": gpu_txt.encode("utf-8"),
     }
 
-    game_threads_latest: Optional[Dict[int, Tuple[int, int, int, str, str, str]]] = None
+    game_threads_latest: Optional[Dict[int, ThreadSample]] = None
     for role in ("game", "main"):
         pid = pids.get(role)
         if not pid:
             continue
         print_status(f"Capturing {role} process (PID={pid}) threads, affinity & schedstat...")
-        t0 = time.monotonic()
         raw1, parsed1 = capture_threads_once(adb, pid)
         content = raw1
         latest = parsed1
@@ -792,9 +794,8 @@ def main() -> int:
             print_status(f"Waiting {args.interval:.1f}s for second schedstat sample (CPU/wait delta)...")
             time.sleep(args.interval)
             raw2, parsed2 = capture_threads_once(adb, pid)
-            elapsed = time.monotonic() - t0
-            delta_txt = format_thread_delta(parsed1, parsed2, elapsed)
-            content = delta_txt + "\n" + raw2
+            delta_txt = format_thread_delta(parsed1, parsed2)
+            content = delta_txt + "\n=== FIRST ===\n" + raw1 + "\n=== SECOND ===\n" + raw2
             latest = parsed2
         if role == "game":
             game_threads_latest = latest
