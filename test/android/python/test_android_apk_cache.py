@@ -1,0 +1,49 @@
+import runpy
+from pathlib import Path
+import tempfile
+import unittest
+from zipfile import ZIP_DEFLATED, ZIP_STORED
+
+
+ROOT = Path(__file__).resolve().parents[3]
+APK = runpy.run_path(str(ROOT / "scripts/android/package-apk.py"))
+
+
+class ApkCacheTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=ROOT / "target")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def test_fingerprint_tracks_inputs_without_staging_paths(self):
+        source = self.root / "classes.dex"
+        source.write_bytes(b"dex")
+        key = self.root / "validation.jks"
+        key.write_bytes(b"key")
+        files = [(source, "classes.dex", ZIP_DEFLATED)]
+        fingerprint = APK["fingerprint"]
+        expected = fingerprint(files, [key])
+        copy = self.root / "another.dex"
+        copy.write_bytes(source.read_bytes())
+        self.assertEqual(expected, fingerprint([(copy, "classes.dex", ZIP_DEFLATED)], [key]))
+        self.assertNotEqual(expected, fingerprint([(copy, "classes.dex", ZIP_STORED)], [key]))
+        self.assertNotEqual(expected, fingerprint([(copy, "other.dex", ZIP_DEFLATED)], [key]))
+        source.write_bytes(b"changed")
+        self.assertNotEqual(expected, fingerprint(files, [key]))
+        source.write_bytes(b"dex")
+        key.write_bytes(b"new key")
+        self.assertNotEqual(expected, fingerprint(files, [key]))
+
+    def test_changed_or_incomplete_output_is_not_reused(self):
+        apk = self.root / "app.apk"
+        stamp = self.root / "app.apk.sha256"
+        matches = APK["matches"]
+        apk.write_bytes(b"apk")
+        self.assertFalse(matches(apk, "key"))
+        stamp.write_bytes(b"key")
+        self.assertFalse(matches(apk, "key"))
+        stamp.write_text("key " + APK["digest"](apk))
+        self.assertTrue(matches(apk, "key"))
+        self.assertFalse(matches(apk, "another"))
+        apk.write_bytes(b"broken")
+        self.assertFalse(matches(apk, "key"))

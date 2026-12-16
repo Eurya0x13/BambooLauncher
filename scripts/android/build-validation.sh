@@ -141,24 +141,31 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project_dir/target}"
 export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android29-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
-CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none \
-cargo build --manifest-path "$launcher/Cargo.toml" --lib \
-    --target "$target" "${cargo_profile[@]}" -j "${CARGO_BUILD_JOBS:-4}"
-
 mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"
 game_assets="$probe_dir/game-assets"
 bash "$script_dir/prepare-terracotta.sh" "$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
-bash "$script_dir/prepare-runtimes.sh" "$game_assets/runtimes"
-bash "$script_dir/build-probe.sh" "$game_assets" launcher "$staging/lib/arm64-v8a"
-bash "$script_dir/build-terrain.sh" "$game_assets" "$staging/bamboo-terrain.jar"
+# Independent build steps. Join every writer before packaging or cleanup,
+# including when the foreground Java build fails.
+background=()
+trap 'wait; rm -rf -- "$staging"' EXIT
+CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none \
+cargo build --manifest-path "$launcher/Cargo.toml" --lib \
+    --target "$target" "${cargo_profile[@]}" -j "${CARGO_BUILD_JOBS:-4}" &
+background+=("$!")
+(
+    bash "$script_dir/build-probe.sh" "$game_assets" launcher "$staging/lib/arm64-v8a"
+) &
+background+=("$!")
+(
+    bash "$script_dir/prepare-runtimes.sh" "$game_assets/runtimes"
+    bash "$script_dir/build-terrain.sh" "$game_assets" "$staging/bamboo-terrain.jar"
+) &
+background+=("$!")
 # The bundled Android Java 25 libjvm links against the NDK C++ runtime.
 install -m 644 "$ndk_bin/../sysroot/usr/lib/$target/libc++_shared.so" "$staging/lib/arm64-v8a/"
 "$CC_aarch64_linux_android" -O2 -fPIE -pie "-Wl,-rpath,\$ORIGIN" \
     "$android_dir/game/host/java_processor.c" "$android_dir/game/host/jvm.c" \
     -landroid -llog -ldl -o "$staging/lib/arm64-v8a/libbamboo_java_processor.so"
-bash "$script_dir/lwjgl2/prepare.sh" \
-    "$game_assets/lwjgl2/lwjgl-2.9.4-nightly-20150209.jar" "$staging/lwjgl2" "$game_assets/asm-9.6.jar"
-bash "$script_dir/lwjgl2/build-hardware-agent.sh" "$game_assets" "$staging/lwjgl2/bamboo-lwjgl2-hardware.jar"
 probe=0
 if [[ -n "$glibc_worker_source" ]]; then
     probe=1
@@ -198,113 +205,33 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_host/GpuiInputActivity.java" "$java_host/GpuiPathPicker.java" "$java_host/GpuiClipboard.java"
 mapfile -d '' classes < <(find "$staging/classes" -name '*.class' -print0)
 "$build_tools/d8" --min-api 29 --lib "$android_jar" --output "$staging" "${classes[@]}"
-native_lib="lib/arm64-v8a/libbamboo_launcher.so"
-install -m 644 "$CARGO_TARGET_DIR/$target/$profile/libbamboo_launcher.so" "$staging/$native_lib"
-"$ndk_bin/llvm-strip" --strip-unneeded "$staging/$native_lib"
-python3 - "$staging" "$project_dir" "$native_lib" "$game_assets" "$frame_baseline" "$frame_timeline" <<'PYZIP'
-from hashlib import sha256
-import json
-from pathlib import Path
-import sys
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
-
-staging, project = map(Path, sys.argv[1:3])
-third_party = project / "android/third_party"
-native_lib = sys.argv[3]
-baseline = sys.argv[5]
-frame_timeline = sys.argv[6] == "1"
-with ZipFile(staging / "unsigned.apk", "a", compression=ZIP_DEFLATED) as archive:
-    native = staging / "lib/arm64-v8a"
-    for name in ("classes.dex", native_lib):
-        archive.write(staging / name, name)
-    for library in sorted(native.glob("*.so")):
-        name = str(library.relative_to(staging))
-        if name != native_lib:
-            archive.write(library, name, ZIP_STORED)
-    game_assets = Path(sys.argv[4])
-    runtimes = game_assets / "runtimes"
-    catalog = runtimes / "runtimes.sha256"
-    for line in catalog.read_text().splitlines():
-        _, name = line.split("  ", 1)
-        archive.write(runtimes / name, "assets/runtimes/" + name, ZIP_STORED)
-    archive.write(catalog, "assets/runtimes/" + catalog.name)
-    for version in ("6.4.5", "6.6.5"):
-        name = f"oshi-android-{version}.jar"
-        archive.write(game_assets / name, f"assets/game/{name}")
-    archive.write(staging / "bamboo-terrain.jar", "assets/game/bamboo-terrain.jar")
-    archive.write(staging / "bamboo-neoforge-bootstrap.jar", "assets/game/bamboo-neoforge-bootstrap.jar")
-    archive.write(staging / "bamboo-startup.jar", "assets/game/bamboo-startup.jar")
-    archive.write(project / "core/java/third_party/asm/ASM-LICENSE", "assets/licenses/terrain/ASM-LICENSE")
-    legacy = staging / "lwjgl2/bamboo-lwjgl2.jar"
-    archive.write(legacy, "assets/game/lwjgl2/" + legacy.name)
-    archive.write(staging / "lwjgl2/bamboo-lwjgl2-hardware.jar", "assets/game/lwjgl2/bamboo-lwjgl2-hardware.jar")
-    archive.write(game_assets / "lwjgl2/LWJGL2-LICENSE.txt", "assets/licenses/lwjgl2/LWJGL2-LICENSE.txt")
-    for dependency in ("lwjgl3", "jna", "sdl3", "openal"):
-        for notice in sorted((native / (dependency + "-notices")).iterdir()):
-            archive.write(notice, f"assets/licenses/{dependency}/{notice.name}")
-    for notice in sorted((native / "vulkan-notices").glob("*")):
-        archive.write(notice, f"assets/licenses/vulkan/{notice.name}")
-    if (native / "libMobileGL.so").is_file():
-        notices = native / "mobilegl-notices"
-        for notice in sorted(notices.rglob("*")):
-            if notice.is_file():
-                archive.write(notice, "assets/licenses/mobilegl/" + notice.relative_to(notices).as_posix())
-    if (native / "libswappy.so").is_file():
-        for notice in sorted((native / "swappy-notices").iterdir()):
-            archive.write(notice, "assets/licenses/swappy/" + notice.name)
-    filament_notices = native / "filament-notices"
-    if filament_notices.is_dir():
-        for name in ("LICENSE", "NOTICE"):
-            archive.write(filament_notices / name, "assets/licenses/filament/" + name)
-    tuner_assets = native / "performance-tuner"
-    if tuner_assets.is_dir():
-        for asset in sorted(tuner_assets.rglob("*")):
-            if asset.is_file():
-                archive.write(asset, "assets/" + asset.relative_to(tuner_assets).as_posix())
-    if baseline:
-        metadata = {"schema_version": 1, "baseline": baseline, "native_sha256": {}}
-        if (native / "swappy-notices/fence-status.patch").is_file():
-            metadata["qa_fence_status"] = True
-        if (native / "swappy-notices/fence-trace.patch").is_file():
-            metadata["fence_trace"] = True
-        if tuner_assets.is_dir():
-            metadata["performance_tuner"] = True
-        if frame_timeline:
-            metadata["frame_timeline"] = True
-        for library in sorted(native.glob("*.so")):
-            metadata["native_sha256"][library.name] = sha256(library.read_bytes()).hexdigest()
-        archive.writestr("assets/game/frame-baseline.json", json.dumps(metadata, indent=2) + "\n")
-    for name in ("LICENSE", "NOTICE", "android-no-tun.patch", "Cargo.lock"):
-        archive.write(third_party / "terracotta" / name, "assets/licenses/terracotta/" + name)
-    archive.write(project / "scripts/android/prepare-terracotta.sh",
-                  "assets/licenses/terracotta/prepare-terracotta.sh")
-    for license_file in (third_party / "lwjgl").glob("*LICENSE*"):
-        archive.write(license_file, "assets/licenses/" + license_file.name)
-    bridge = staging / "glibc-worker-native.jar"
-    archive.write(bridge, "assets/game/" + bridge.name)
-    for license_file in sorted((staging / "glibc-licenses").iterdir()):
-        archive.write(license_file, "assets/licenses/glibc-worker/" + license_file.name)
-    if (staging / "glibc-worker-probe.jar").is_file():
-        for name in ("glibc-worker-native.jar", "glibc-worker-probe.jar"):
-            archive.write(staging / name, "assets/tests/glibc/" + name)
-        archive.write(game_assets / "lz4-java-1.8.0.jar", "assets/tests/glibc/lz4-java-1.8.0.jar")
-    for font in ("GoogleSans-Regular.ttf", "GoogleSans-SemiBold.ttf"):
-        archive.write(project / "ui/assets/fonts/google-sans" / font, "assets/" + font)
-PYZIP
-
-"$build_tools/zipalign" -P 16 -f 4 "$staging/unsigned.apk" "$staging/aligned.apk"
-if [[ -n "$release_tag" ]]; then
-    BAMBOO_ANDROID_STORE_PASSWORD="$store_pass" BAMBOO_ANDROID_KEY_PASSWORD="$key_pass" \
-        "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$signing_key" \
-        --ks-key-alias "$signing_alias" --ks-pass env:BAMBOO_ANDROID_STORE_PASSWORD \
-        --key-pass env:BAMBOO_ANDROID_KEY_PASSWORD --out "$staging/signed.apk" "$staging/aligned.apk"
-    output="$apk_dir/BambooLauncher-$release_tag-android-arm64.apk"
+for pid in "${background[@]}"; do
+    wait "$pid"
+done
+# The probe supplies the verified Mojang JAR and ASM inputs.
+source "$script_dir/lwjgl2/cache.sh"
+legacy="$android_dir/third_party/lwjgl2"
+stock="$game_assets/lwjgl2/lwjgl-2.9.4-nightly-20150209.jar"
+inputs=$(sha256sum "$script_dir/lwjgl2/prepare.sh" "$stock" "$game_assets/asm-9.6.jar" \
+    "$legacy/java/org/lwjgl/opengl/"*.java "$legacy/zig-gl-entries.txt" \
+    "$android_dir/game/lwjgl2/compat/BambooLegacyCapabilities.java" \
+    "$java_sources/tools/"{PatchDesktopDisplayMode,PatchLegacyGlCapabilities}.java)
+if lwjgl_cache_lookup "$game_assets/lwjgl2/cache" java "$inputs"; then
+    install -D -m 644 "$entry/bamboo-lwjgl2.jar" "$staging/lwjgl2/bamboo-lwjgl2.jar"
 else
-    "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$apk_dir/validation.jks" \
-        --ks-pass pass:android --out "$staging/signed.apk" "$staging/aligned.apk"
-    output="$apk_dir/BambooLauncher-android-arm64-validation.apk"
+    bash "$script_dir/lwjgl2/prepare.sh" "$stock" "$staging/lwjgl2" "$game_assets/asm-9.6.jar"
+    lwjgl_cache_store "$staging/lwjgl2/bamboo-lwjgl2.jar"
 fi
-"$build_tools/apksigner" verify "$staging/signed.apk"
+bash "$script_dir/lwjgl2/build-hardware-agent.sh" "$game_assets" "$staging/lwjgl2/bamboo-lwjgl2-hardware.jar" \
+    "$game_assets/lwjgl2/cache"
+native_lib="lib/arm64-v8a/libbamboo_launcher.so"
+"$ndk_bin/llvm-strip" --strip-unneeded -o "$staging/$native_lib" \
+    "$CARGO_TARGET_DIR/$target/$profile/libbamboo_launcher.so"
+chmod 644 "$staging/$native_lib"
+output="$apk_dir/BambooLauncher-android-arm64-validation.apk"
+if [[ -n "$release_tag" ]]; then
+    output="$apk_dir/BambooLauncher-$release_tag-android-arm64.apk"
+fi
 if [[ -n "$glibc_worker_source" ]]; then
     output="$apk_dir/BambooLauncher-android-arm64-glibc-worker-validation.apk"
 fi
@@ -334,6 +261,36 @@ if [[ -n "${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-}" ]]; then
     vulkan_driver_package "$BAMBOO_VULKAN_PROBE_DRIVER_DIR"
     output="${output%.apk}-$driver_kind.apk"
 fi
-mv -- "$staging/signed.apk" "$output"
+cached=
+if [[ "$profile" == fast ]]; then
+    cached="$output"
+fi
+python3 "$script_dir/package-apk.py" "$staging" "$project_dir" "$game_assets" \
+    "$frame_baseline" "$frame_timeline" "$profile" "$build_tools" "$cached"
+if [[ -f "$staging/reuse-apk" ]] && "$build_tools/apksigner" verify "$output"; then
+    echo "Reusing verified APK"
+else
+    if [[ -f "$staging/reuse-apk" ]]; then
+        # A failed signature must never leave the previous APK as a successful build.
+        python3 "$script_dir/package-apk.py" "$staging" "$project_dir" "$game_assets" \
+            "$frame_baseline" "$frame_timeline" "$profile" "$build_tools" ""
+    fi
+    "$build_tools/zipalign" -P 16 -f 4 "$staging/unsigned.apk" "$staging/aligned.apk"
+    if [[ -n "$release_tag" ]]; then
+        BAMBOO_ANDROID_STORE_PASSWORD="$store_pass" BAMBOO_ANDROID_KEY_PASSWORD="$key_pass" \
+            "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$signing_key" \
+            --ks-key-alias "$signing_alias" --ks-pass env:BAMBOO_ANDROID_STORE_PASSWORD \
+            --key-pass env:BAMBOO_ANDROID_KEY_PASSWORD --out "$staging/signed.apk" "$staging/aligned.apk"
+    else
+        "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$apk_dir/validation.jks" \
+            --ks-pass pass:android --out "$staging/signed.apk" "$staging/aligned.apk"
+    fi
+    "$build_tools/apksigner" verify "$staging/signed.apk"
+    mv -- "$staging/signed.apk" "$output"
+    if [[ -f "$staging/apk-key" ]]; then
+        sha256sum "$output" | cut -d' ' -f1 >> "$staging/apk-key"
+        mv -- "$staging/apk-key" "$output.sha256"
+    fi
+fi
 "$build_tools/aapt2" dump badging "$output" | rg '^(package:|minSdkVersion:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:)'
 printf '%s\n' "$output"
