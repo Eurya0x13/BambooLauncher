@@ -47,3 +47,14 @@ class DebugCollectorTest(unittest.TestCase):
         self.assertIn("skipped=4", report)
         self.assertEqual(report.splitlines()[-1].split(),
                          ["0", "-10", "3-7", "1.00", "2.00", "3", "2.25", "Render", "thread"])
+
+    def test_maps_retries_denied_read_and_keeps_only_library_names(self):
+        adb = Mock()
+        adb.run.side_effect = [Mock(returncode=1), Mock(returncode=0, stdout=(
+            "1-2 r-xp 0 00:01 2 /private/path/libMobileGL.so\n"
+            "3-4 r--p 0 00:01 3 /private/path/world.dat\n"))]
+        result = collector["try_collect_maps"](adb, "example.app", 123)
+        self.assertIn("RUN-AS", result)
+        self.assertIn("libMobileGL.so", result)
+        self.assertNotIn("private", result)
+        self.assertNotIn("world.dat", result)

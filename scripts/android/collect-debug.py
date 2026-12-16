@@ -445,24 +445,21 @@ def format_thread_delta(first: Dict[int, ThreadSample], second: Dict[int, Thread
 
 
 def try_collect_maps(adb: AdbClient, package: str, pid: int) -> str:
-    script = rf"""
-if [ -r /proc/{pid}/maps ]; then
-  echo "=== DIRECT /proc/{pid}/maps (GPU / GL / VK / BAMBOO) ==="
-  grep -iE 'adreno|kgsl|vulkan|gles|egl|mali|mesa|zink|turnip|mobilegl|bamboo|swappy|openal|lwjgl|sdl3' /proc/{pid}/maps | awk '{{print $NF}}' | sort -u
-else
-  out=$(run-as {package} sh -c "grep -iE 'adreno|kgsl|vulkan|gles|egl|mali|mesa|zink|turnip|mobilegl|bamboo|swappy|openal|lwjgl|sdl3' /proc/{pid}/maps 2>/dev/null | awk '{{print \$NF}}' | sort -u" 2>&1)
-  rc=$?
-  if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
-    echo "=== RUN-AS /proc/{pid}/maps (GPU / GL / VK / BAMBOO) ==="
-    printf '%s\n' "$out"
-  else
-    echo "=== /proc/{pid}/maps UNAVAILABLE ==="
-    echo "Non-root adb shell cannot read /proc/{pid}/maps for a non-debuggable APK (expected on release builds)."
-    echo "Use gpu-display.txt, game-logs/mobilegl.log, and logcat-bamboo.txt for GPU/driver details instead."
-  fi
-fi
-"""
-    return adb.shell(script, timeout=15.0)
+    # SELinux can reject the actual read even when the shell's -r test succeeds.
+    for label, prefix in (("DIRECT", []), ("RUN-AS", ["run-as", package])):
+        result = adb.run(["shell", *prefix, "cat", f"/proc/{pid}/maps"], timeout=15.0)
+        if result.returncode:
+            continue
+        libraries = set()
+        for line in result.stdout.splitlines():
+            parts = line.split(None, 5)
+            if len(parts) == 6 and parts[5].startswith("/"):
+                name = parts[5].rsplit("/", 1)[-1]
+                if ".so" in name:
+                    libraries.add(name)
+        if libraries:
+            return f"=== {label} mapped libraries (PID={pid}) ===\n" + "\n".join(sorted(libraries)) + "\n"
+    return f"Maps unavailable for PID={pid}. See game-logs/runtime-env.txt for the game process.\n"
 
 
 def collect_logcat_dump(adb: AdbClient, pids: Dict[str, Optional[int]], include_private: bool = False) -> Tuple[str, str]:
@@ -749,7 +746,7 @@ def main() -> int:
     live_log: Optional[str] = None
     if args.watch:
         recorder = LiveLogcatRecorder(adb)
-        print_status("Starting live logcat recorder (filtered to BambooGame / BambooVulkan / Swappy / Crashes)...")
+        print_status("Starting live logcat recorder (filtered to BambooGame / BambooVulkan / Swappy)...")
         recorder.start(args.include_private_logs)
         print()
         print("  >>> Now launch BambooLauncher / enter the game and reproduce the issue.")
