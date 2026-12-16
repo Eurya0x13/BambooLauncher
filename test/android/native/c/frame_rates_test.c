@@ -13,14 +13,19 @@ static int display_token, surface_token, replacement_surface_token;
 static pthread_t render;
 static atomic_uint last_query, waited_after_query, reader_signals, pending_queries;
 static atomic_uint submitted_id, late_queries;
-static enum { NORMAL, DELAYED, SHORT_HISTORY, DROPPED } stream;
+static enum { NORMAL, DELAYED, SHORT_HISTORY, DROPPED, LATCH_ONLY, START_ONLY, INTERMITTENT, BROKEN_HWC } stream;
 static atomic_uint held_query, detach_waiting;
-static unsigned seconds = 1;
+static atomic_uint seconds = 1;
 static EGLuint64KHR next_frame = 1;
 static bool supports_present = true;
+static bool supports_display_field = true;
+static bool supports_latch_field = true;
+static bool supports_comp_start_field = false;
+static bool supports_reads_done_field = false;
+static atomic_uint fallback_single_field_queries;
 static bool incomplete;
 static bool hold_query;
-static bool combined;
+static atomic_bool combined;
 static unsigned id_reads;
 static atomic_uint first_present_reads, first_gpu_reads;
 
@@ -82,8 +87,12 @@ EGLBoolean eglSurfaceAttrib(EGLDisplay display, EGLSurface surface, EGLint field
 static EGLBoolean supported(EGLDisplay display, EGLSurface surface, EGLint field) {
     check_handles(display, surface);
     if (field == EGL_RENDERING_COMPLETE_TIME_ANDROID) return combined;
-    assert(field == EGL_DISPLAY_PRESENT_TIME_ANDROID || field == EGL_COMPOSITION_LATCH_TIME_ANDROID);
-    return EGL_TRUE;
+    if (field == EGL_DISPLAY_PRESENT_TIME_ANDROID) return supports_display_field;
+    if (field == EGL_COMPOSITION_LATCH_TIME_ANDROID) return supports_latch_field;
+    if (field == EGL_FIRST_COMPOSITION_START_TIME_ANDROID) return supports_comp_start_field;
+    if (field == EGL_READS_DONE_TIME_ANDROID) return supports_reads_done_field;
+    assert(false);
+    return EGL_FALSE;
 }
 
 static EGLBoolean next_id(EGLDisplay display, EGLSurface surface, EGLuint64KHR *frame) {
@@ -115,6 +124,40 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
                 default:
                     assert(false);
             }
+        }
+        atomic_store(&last_query, (unsigned)id);
+        return EGL_TRUE;
+    }
+    if (stream == LATCH_ONLY) {
+        assert(count == 1 && fields[0] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
+        values[0] = (EGLnsecsANDROID)id * 16666667;
+        atomic_store(&last_query, (unsigned)id);
+        return EGL_TRUE;
+    }
+    if (stream == START_ONLY) {
+        assert(count == 1 && fields[0] == EGL_FIRST_COMPOSITION_START_TIME_ANDROID);
+        values[0] = (EGLnsecsANDROID)id * 16666667;
+        atomic_store(&last_query, (unsigned)id);
+        return EGL_TRUE;
+    }
+    if (stream == INTERMITTENT) {
+        // Five misses followed by an invalid frame must never reach six.
+        assert(count == 2 && fields[0] == EGL_DISPLAY_PRESENT_TIME_ANDROID);
+        values[0] = id % 6 ? EGL_TIMESTAMP_PENDING_ANDROID : EGL_TIMESTAMP_INVALID_ANDROID;
+        values[1] = id % 6 ? (EGLnsecsANDROID)id * 16666667 : EGL_TIMESTAMP_INVALID_ANDROID;
+        atomic_store(&last_query, (unsigned)id);
+        return EGL_TRUE;
+    }
+    if (stream == BROKEN_HWC) {
+        if (count == 2) {
+            assert(fields[0] == EGL_DISPLAY_PRESENT_TIME_ANDROID &&
+                   fields[1] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
+            values[0] = id > 120 ? (EGLnsecsANDROID)id * 16666667 + 5000000 : EGL_TIMESTAMP_PENDING_ANDROID;
+            values[1] = (EGLnsecsANDROID)id * 16666667;
+        } else {
+            assert(count == 1 && fields[0] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
+            atomic_fetch_add(&fallback_single_field_queries, 1);
+            values[0] = (EGLnsecsANDROID)id * 16666667;
         }
         atomic_store(&last_query, (unsigned)id);
         return EGL_TRUE;
@@ -267,6 +310,126 @@ static void test_shared_draw_samples(void) {
     bamboo_frame_rates_show(true);
 }
 
+static void test_timestamp_fallbacks(void) {
+    const uint16_t estimated = BAMBOO_FRAME_METRIC_ESTIMATED;
+    const uint16_t unavailable = BAMBOO_FRAME_METRIC_UNAVAILABLE;
+
+    // 1. Static fallback: DISPLAY_PRESENT unsupported -> COMPOSITION_LATCH.
+    bamboo_frame_rates_detach();
+    reset_queries();
+    supports_present = true;
+    supports_display_field = false;
+    supports_latch_field = true;
+    supports_comp_start_field = false;
+    supports_reads_done_field = false;
+    stream = LATCH_ONLY;
+    // Draw pacing must stay disabled when DISPLAY_PRESENT is absent.
+    assert(!bamboo_frame_rates_before_swap(&display_token, &surface_token, true));
+    bamboo_frame_rates_after_swap(true);
+    next_frame = 2;
+    for (; next_frame <= 60; ++next_frame) {
+        submit_frame(&surface_token, true);
+        if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+    }
+    seconds++;
+    assert_metrics(60, estimated | 60, estimated | 167);
+
+    // 2. Only composition start is available.
+    bamboo_frame_rates_detach();
+    reset_queries();
+    supports_display_field = false;
+    supports_latch_field = false;
+    supports_comp_start_field = true;
+    supports_reads_done_field = false;
+    stream = START_ONLY;
+    for (; next_frame <= 60; ++next_frame) {
+        submit_frame(&surface_token, true);
+        if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+    }
+    seconds++;
+    assert_metrics(60, estimated | 60, estimated | 167);
+
+    // 3. Dynamic fallback: DISPLAY_PRESENT advertises support but stays permanently
+    //    PENDING while COMPOSITION_LATCH advances cleanly every vsync.
+    bamboo_frame_rates_detach();
+    reset_queries();
+    atomic_store(&fallback_single_field_queries, 0);
+    supports_display_field = true;
+    supports_latch_field = true;
+    supports_comp_start_field = false;
+    supports_reads_done_field = false;
+    stream = INTERMITTENT;
+    for (; next_frame <= 40; ++next_frame) {
+        submit_frame(&surface_token, true);
+        if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+    }
+    seconds++;
+    assert_metrics(40, unavailable, unavailable);
+    bamboo_frame_rates_detach();
+    reset_queries();
+    stream = BROKEN_HWC;
+    for (; next_frame <= 60; ++next_frame) {
+        submit_frame(&surface_token, true);
+        if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+    }
+    seconds++;
+    assert(atomic_load(&fallback_single_field_queries) > 0);
+    assert_metrics(60, estimated | 60, estimated | 167);
+
+    // Second window after switching runs cleanly on latch-only queries.
+    for (; next_frame <= 120; ++next_frame) {
+        submit_frame(&surface_token, true);
+        wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+    }
+    seconds++;
+    assert_metrics(60, estimated | 60, estimated | 167);
+
+    // Two successful probes restore scanout without a surface rebind.
+    for (unsigned window = 3; window <= 5; ++window) {
+        for (; next_frame <= window * 60; ++next_frame) {
+            submit_frame(&surface_token, true);
+            wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+        }
+        seconds++;
+        if (window == 5) assert_metrics(60, 60, 167);
+        else assert_metrics(60, estimated | 60, estimated | 167);
+    }
+
+    // Trigger fallback again, then request draw feedback while the HUD is estimating.
+    bamboo_frame_rates_detach();
+    atomic_store(&fallback_single_field_queries, 0);
+    reset_queries();
+    for (; next_frame <= 40; ++next_frame) {
+        submit_frame(&surface_token, true);
+        if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
+    }
+    assert(atomic_load(&fallback_single_field_queries) > 0);
+    combined = true;
+    submit_draw_through(44);
+    wait_for_value(&waited_after_query, 42);
+    assert(bamboo_frame_rates_draw_feedback().actual_ns == 43 * 12000000);
+    bamboo_frame_rates_detach();
+    combined = false;
+
+    // Reads-done alone says nothing about scanout.
+    bamboo_frame_rates_detach();
+    reset_queries();
+    supports_display_field = false;
+    supports_latch_field = false;
+    supports_comp_start_field = false;
+    supports_reads_done_field = true;
+    stream = NORMAL;
+    submit_frame(&surface_token, true);
+    seconds++;
+    assert_metrics(1, unavailable, unavailable);
+
+    supports_reads_done_field = false;
+    // Restore defaults.
+    bamboo_frame_rates_detach();
+    supports_display_field = true;
+    supports_latch_field = true;
+}
+
 static void test_vulkan_samples(void) {
     const uint16_t unavailable = BAMBOO_FRAME_METRIC_UNAVAILABLE;
     bamboo_frame_rates_reset_hud();
@@ -372,6 +535,7 @@ int main(void) {
     submit_frame(&surface_token, true);
     seconds++;
     assert_metrics(1, unavailable, unavailable);
+    test_timestamp_fallbacks();
     test_vulkan_samples();
     bamboo_frame_rates_stop();
 }

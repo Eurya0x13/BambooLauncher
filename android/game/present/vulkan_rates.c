@@ -1,6 +1,13 @@
 #include "vulkan_rates.h"
 #include "frame_rates.h"
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#define RATES_LOG(...) __android_log_print(ANDROID_LOG_INFO, "BambooGame", __VA_ARGS__)
+#else
+#define RATES_LOG(...) ((void)0)
+#endif
+
 // Android's loader keeps ten tagged presents and checks timestamps at least
 // five frames back. Batch reads on the swapchain's owning thread before its
 // history rolls over.
@@ -14,6 +21,7 @@ static struct {
     uint32_t base_id;
     unsigned until_poll, empty_polls;
     bool game_timing;
+    bool logged_unavailable, logged_empty, logged_active;
 } sampling;
 
 void bamboo_vulkan_forget_swapchain(void) {
@@ -50,6 +58,13 @@ static void record_present_times(VkDevice device, uint64_t hud_epoch, PFN_vkGetP
         }
     }
     sampling.empty_polls = count ? 0 : sampling.empty_polls + 1;
+    if (count && !sampling.logged_active) {
+        sampling.logged_active = true;
+        RATES_LOG("BAMBOO_FRAME_RATES vulkan_timing=active");
+    } else if (!count && sampling.empty_polls == EMPTY_POLL_LIMIT && !sampling.logged_empty) {
+        sampling.logged_empty = true;
+        RATES_LOG("BAMBOO_FRAME_RATES vulkan_timing=empty_history polls=%u", sampling.empty_polls);
+    }
     bamboo_frame_rates_record_vulkan(hud_epoch, timestamps, count, result != VK_SUCCESS);
 }
 
@@ -65,6 +80,13 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, VkDevice device, VkQueu
         sampling.until_poll = FIRST_POLL;
         sampling.empty_polls = 0;
         sampling.game_timing = false;
+        sampling.logged_unavailable = false;
+        sampling.logged_empty = false;
+        sampling.logged_active = false;
+    }
+    if (!timing && !sampling.logged_unavailable) {
+        sampling.logged_unavailable = true;
+        RATES_LOG("BAMBOO_FRAME_RATES vulkan_timing=unavailable");
     }
     // Some WSI implementations advertise the extension and leave history empty.
     const bool sampling_available = timing && sampling.empty_polls < EMPTY_POLL_LIMIT;

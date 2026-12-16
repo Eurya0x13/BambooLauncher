@@ -690,7 +690,7 @@ def build_summary(
     # Key log lines (renderer, scheduler, present FPS, crashes)
     combined_log = (live_log or "") + "\n" + bamboo_log
     key_re = re.compile(
-        r"BambooSched|Thread scheduler|present|Swappy|ADPF|Vulkan|Zink|MobileGL|GL_RENDERER|OpenGL|"
+        r"BambooSched|Thread scheduler|BAMBOO_FRAME_RATES|present|Swappy|ADPF|Vulkan|Zink|MobileGL|GL_RENDERER|OpenGL|"
         r"refresh|FPS|FATAL|AndroidRuntime|SIGSEGV|SIGABRT|ANR|Exception",
         re.IGNORECASE,
     )
