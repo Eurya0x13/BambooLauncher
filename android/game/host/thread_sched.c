@@ -49,7 +49,7 @@ BambooCpuPools bamboo_cpu_partition(BambooCpu *cpus, size_t count) {
     size_t highest = count - 1;
     while (highest && cpus[highest - 1].capacity == cpus[count - 1].capacity) --highest;
     const size_t fastest_count = count - highest;
-    if (fastest_count < pools.high_count && fastest_count <= 2) {
+    if (fastest_count <= 2 && (fastest_count < pools.high_count || highest >= 6)) {
         for (size_t i = highest; i < count; ++i) CPU_SET(cpus[i].id, &pools.prime);
         for (size_t i = 0; i < highest; ++i) CPU_SET(cpus[i].id, &pools.non_prime);
     }
@@ -203,7 +203,7 @@ static struct {
     pthread_mutex_t lock;
     pthread_cond_t wake;
     pthread_t worker;
-    bool started, stopping;
+    bool started, stopping, pin_high, gc_non_prime;
     pid_t render_tid;
     pid_t submitters[BAMBOO_ADPF_MAX_THREADS - 1];
     size_t submitter_count;
@@ -399,18 +399,18 @@ typedef struct {
     unsigned long long since;
     int nice_value;
     int baseline_nice;
-    bool owns_affinity;
+    bool owns_affinity, owns_priority;
 } RenderPolicy;
 
 static void refresh_render_policy(RenderPolicy *policy, pid_t render_tid,
                                   const BambooCpuPools *pools, long clk_tck) {
-    if (!policy || !policy->owns_affinity || clk_tck <= 0) return;
+    if (!policy || (!policy->owns_affinity && !policy->owns_priority) || clk_tck <= 0) return;
     cpu_set_t current;
     errno = 0;
     const int nice_value = getpriority(PRIO_PROCESS, (id_t)render_tid);
     if (errno || nice_value > -8 ||
         sched_getaffinity(render_tid, sizeof(current), &current) ||
-        !CPU_EQUAL(&current, &pools->high)) {
+        !CPU_EQUAL(&current, policy->owns_affinity ? &pools->high : &pools->allowed)) {
         // Reacquiring the render mask starts a new inheritance window.
         policy->since = 0;
         policy->baseline_nice = 0;
@@ -443,13 +443,16 @@ static bool inherited_render_policy(const Task *task, const RenderPolicy *policy
     errno = 0;
     const int nice_value = getpriority(PRIO_PROCESS, (id_t)task->tid);
     if (errno || nice_value > 0) return false;
+    // An unrestricted mask alone proves nothing. Only correct a known
+    // child inheriting the exact priority we assigned, never its affinity.
+    if (!policy->owns_affinity && (nice_value >= 0 || !known_render_child(task->name))) return false;
     if (nice_value == 0) {
         if (!known_render_child(task->name)) return false;
     } else if (nice_value != policy->nice_value && nice_value != policy->baseline_nice) {
         return false;
     }
     cpu_set_t current;
-    return !sched_getaffinity(task->tid, sizeof(current), &current) && CPU_EQUAL(&current, &pools->high);
+    return !sched_getaffinity(task->tid, sizeof(current), &current) && CPU_EQUAL(&current, policy->owns_affinity ? &pools->high : &pools->allowed);
 }
 
 static void apply_policy(ManagedTask *entry, BambooThreadRole role, const BambooCpuPools *pools,
@@ -458,8 +461,8 @@ static void apply_policy(ManagedTask *entry, BambooThreadRole role, const Bamboo
     int nice_value = 0;
     const char *reason = "role";
     switch (role) {
-        case BAMBOO_THREAD_RENDER: mask = &pools->high; nice_value = -10; break;
-        case BAMBOO_THREAD_SUBMIT: mask = &pools->high; nice_value = -8; break;
+        case BAMBOO_THREAD_RENDER: mask = monitor.pin_high ? &pools->high : NULL; nice_value = -10; break;
+        case BAMBOO_THREAD_SUBMIT: mask = monitor.pin_high ? &pools->high : NULL; nice_value = -8; break;
         case BAMBOO_THREAD_SERVER:
         case BAMBOO_THREAD_NORMAL:
             mask = CPU_COUNT(&pools->non_prime) ? &pools->non_prime : &pools->allowed;
@@ -470,7 +473,11 @@ static void apply_policy(ManagedTask *entry, BambooThreadRole role, const Bamboo
                 ? &pools->non_prime : &pools->background;
             nice_value = 10;
             break;
-        case BAMBOO_THREAD_CONCURRENT_GC: mask = &pools->background; nice_value = 10; break;
+        case BAMBOO_THREAD_CONCURRENT_GC:
+            mask = monitor.gc_non_prime && CPU_COUNT(&pools->non_prime)
+                ? &pools->non_prime : &pools->background;
+            nice_value = 10;
+            break;
         case BAMBOO_THREAD_WORKER: mask = &pools->background; nice_value = 8; break;
         case BAMBOO_THREAD_BUILDER:
             if (bamboo_game_switch("BAMBOO_DISABLE_BUILDER_NICE", "debug.bamboo.disable_builder", false)) {
@@ -485,7 +492,7 @@ static void apply_policy(ManagedTask *entry, BambooThreadRole role, const Bamboo
         case BAMBOO_THREAD_OTHER:
             // Never retry a heuristic match after the thread may have set its own policy.
             entry->attempts_left = 1;
-            mask = &pools->allowed;
+            mask = policy && policy->owns_affinity ? &pools->allowed : NULL;
             nice_value = 0;
             reason = "sanitize";
             break;
@@ -497,7 +504,8 @@ static void apply_policy(ManagedTask *entry, BambooThreadRole role, const Bamboo
                         role == BAMBOO_THREAD_OTHER)) {
         entry->attempts_left = 0;
         if (role == BAMBOO_THREAD_RENDER && policy) {
-            *policy = (RenderPolicy){.owns_affinity = entry->affinity_changed};
+            *policy = (RenderPolicy){.owns_affinity = entry->affinity_changed,
+                                     .owns_priority = !monitor.pin_high && entry->nice_changed};
             refresh_render_policy(policy, entry->task.tid, pools, clk_tck);
         }
     }
@@ -621,6 +629,16 @@ static void *watch_tasks(void *unused) {
     pthread_setname_np(pthread_self(), "BambooSched");
     (void)setpriority(PRIO_PROCESS, 0, 12);
     const BambooCpuPools *pools = bamboo_cpu_pools();
+    const bool legacy = bamboo_game_switch("BAMBOO_SCHED_LEGACY", "debug.bamboo.sched_legacy", false);
+    monitor.pin_high = legacy || bamboo_game_switch("BAMBOO_RENDER_HIGH_AFFINITY", "debug.bamboo.render_high_affinity", false);
+    monitor.gc_non_prime = !legacy && bamboo_game_switch("BAMBOO_GC_NON_PRIME", "debug.bamboo.gc_non_prime", true);
+    // Preserve the old two-cluster partition for the same-package baseline.
+    BambooCpuPools original = *pools;
+    if (legacy && (unsigned)CPU_COUNT(&pools->prime) == pools->high_count) {
+        CPU_ZERO(&original.prime);
+        CPU_ZERO(&original.non_prime);
+        pools = &original;
+    }
     const bool compiler_non_prime = CPU_COUNT(&pools->non_prime) &&
         bamboo_game_switch("BAMBOO_C2_NON_PRIME", "debug.bamboo.c2_non_prime", true);
     const pid_t main_tid = getpid();
@@ -629,8 +647,8 @@ static void *watch_tasks(void *unused) {
     format_set(&pools->background, bg, sizeof(bg));
     format_set(&pools->high, high, sizeof(high));
     format_set(&pools->prime, prime, sizeof(prime));
-    SCHED_LOG("BAMBOO_THREAD_SCHED bg=%s high=%s prime=%s render_tid=%d c2_non_prime=%d",
-              bg, high, prime, (int)monitor.render_tid, compiler_non_prime);
+    SCHED_LOG("BAMBOO_THREAD_SCHED bg=%s high=%s prime=%s render_tid=%d c2_non_prime=%d pin_high=%d gc_non_prime=%d",
+              bg, high, prime, (int)monitor.render_tid, compiler_non_prime, monitor.pin_high, monitor.gc_non_prime);
 
     ManagedTask *tracked = NULL;
     size_t tracked_count = 0, capacity = 0, previous_count = SIZE_MAX;

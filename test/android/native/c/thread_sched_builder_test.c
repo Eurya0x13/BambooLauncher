@@ -101,6 +101,7 @@ static void scan_sched(unsigned cpu_ticks, unsigned long long run_ms, unsigned l
 int main(void) {
     BambooCpu cpus[] = {{0, 1}, {1, 1}, {2, 2}, {3, 2}};
     pools = bamboo_cpu_partition(cpus, 4);
+    monitor.pin_high = true;
     comm = "Render thread";
     monitor.render_tid = getpid();
     mask = pools.allowed;
@@ -371,6 +372,27 @@ int main(void) {
     assert(policy.since == 300 && policy.nice_value == -20);
     monitor.render_tid = 0;
 
+    monitor.pin_high = false;
+    mask = pools.allowed;
+    current_nice = 0;
+    writes = nice_writes = 0;
+    ManagedTask render = {.task.tid = getpid(), .attempts_left = 1};
+    apply_policy(&render, BAMBOO_THREAD_RENDER, &pools, true, &policy, 100);
+    assert(!writes && current_nice == -10 && policy.owns_priority && !policy.owns_affinity);
+    Task worker = {.tid = getpid(), .start = 301, .name = "Sound engine"};
+    assert(inherited_render_policy(&worker, &policy, &pools));
+    current_nice = 0;
+    assert(!inherited_render_policy(&worker, &policy, &pools));
+    ManagedTask submit = {.task.tid = getpid(), .attempts_left = 1};
+    apply_policy(&submit, BAMBOO_THREAD_SUBMIT, &pools, true, NULL, 100);
+    assert(!writes && current_nice == -8);
+    BambooCpu tri[] = {{0,1},{1,1},{2,2},{3,2},{4,3}};
+    pools = bamboo_cpu_partition(tri, 5);
+    monitor.gc_non_prime = true;
+    mask = pools.allowed;
+    ManagedTask gc = {.task.tid = getpid(), .attempts_left = 1};
+    apply_policy(&gc, BAMBOO_THREAD_CONCURRENT_GC, &pools, true, NULL, 100);
+    assert(CPU_EQUAL(&mask, &pools.non_prime) && current_nice == 10);
     free(tasks);
     puts("Builder affinity recovery, retry and inheritance sanitization passed");
 }
