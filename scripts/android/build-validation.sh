@@ -367,7 +367,12 @@ else
             --ks-key-alias "$signing_alias" --ks-pass env:BAMBOO_ANDROID_STORE_PASSWORD \
             --key-pass env:BAMBOO_ANDROID_KEY_PASSWORD --out "$staging/signed.apk" "$staging/aligned.apk"
     else
-        timed apksigner.sign "$build_tools/apksigner" sign --v4-signing-enabled false --ks "$apk_dir/validation.jks" \
+        validation_schemes=()
+        if [[ "$profile" == fast ]]; then
+            validation_schemes=(--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false)
+        fi
+        timed apksigner.sign "$build_tools/apksigner" sign --v4-signing-enabled false "${validation_schemes[@]}" \
+            --ks "$apk_dir/validation.jks" \
             --ks-pass pass:android --out "$staging/signed.apk" "$staging/aligned.apk"
     fi
     timed apksigner.verify "$build_tools/apksigner" verify "$staging/signed.apk"
