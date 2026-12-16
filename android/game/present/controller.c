@@ -35,9 +35,9 @@ BambooFpsPacer *bamboo_pacing_limiter(void) {
     return &limiter;
 }
 
-void bamboo_pacing_vulkan_present(bool accepted) {
+void bamboo_pacing_vulkan_present(bool accepted, const BambooFpsSlot *slot) {
     completed_slot = (BambooFpsSlot){0};
-    if (accepted) bamboo_fps_present(&limiter, false, false, false, NULL);
+    if (accepted) bamboo_fps_present(&limiter, false, false, slot != NULL, slot);
     else limiter = (BambooFpsPacer){0};
 }
 static _Thread_local BambooPacingWindow *offer;

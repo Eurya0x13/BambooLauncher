@@ -136,6 +136,22 @@ java -ea -cp "$scratch" com.eurya0x13.bamboo.launcher.UpdatePolicyTest
 "${CC:-cc}" "${cc_flags[@]}" "$game/present/fps_pacer.c" "$game/present/frame_schedule.c" \
     "$game/present/present_timing.c" "$c_tests/fps_pacer_test.c" -o "$scratch/fps_pacer_test"
 "$scratch/fps_pacer_test"
+sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+ndk="${ANDROID_NDK_HOME:-$sdk/ndk/30.0.16138531}"
+vk_headers="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
+if [[ -f "$vk_headers/vulkan/vulkan_core.h" ]]; then
+    mkdir "$scratch/vk"
+    ln -s "$vk_headers/vulkan" "$vk_headers/vk_video" "$scratch/vk/"
+    cc_flags+=(-I "$scratch/vk")
+fi
+if "${CC:-cc}" "${cc_flags[@]}" -E -include vulkan/vulkan_core.h -x c /dev/null &>/dev/null; then
+    "${CC:-cc}" "${cc_flags[@]}" -DBAMBOO_ANDROID_DEADLINE_PACING=1 \
+        "$game/present/vulkan_rates.c" "$game/present/frame_schedule.c" "$game/present/present_timing.c" \
+        "$c_tests/vulkan_rates_test.c" -o "$scratch/vulkan_rates_test"
+    "$scratch/vulkan_rates_test"
+else
+    echo "Skipping Vulkan cadence test (no Vulkan headers)"
+fi
 deps="${BAMBOO_PACING_TEST_CACHE:-$root/target/pacing-checks}/agent"
 bash "$root/scripts/core/prepare-agent-deps.sh" "$deps"
 classpath="$scratch:$deps/asm-9.11.1.jar:$deps/asm-tree-9.11.1.jar"

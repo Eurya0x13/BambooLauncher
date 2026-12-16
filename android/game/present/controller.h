@@ -6,7 +6,7 @@
 #include "fps_pacer.h"
 
 BambooFpsPacer *bamboo_pacing_limiter(void);
-void bamboo_pacing_vulkan_present(bool accepted);
+void bamboo_pacing_vulkan_present(bool accepted, const BambooFpsSlot *slot);
 #if BAMBOO_ANDROID_DEADLINE_PACING
 #include "frame_schedule.h"
 #endif

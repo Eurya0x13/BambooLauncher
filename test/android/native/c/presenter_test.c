@@ -860,17 +860,17 @@ static void test_tail_limit_votes(void) {
     bamboo_pacing_end(false, EGL_BAD_SURFACE);
     assert(!p->pending && !p->reported_cap_millihz);
     bamboo_pacing_unbind(&state);
-    bamboo_pacing_vulkan_present(true);
+    bamboo_pacing_vulkan_present(true, NULL);
     assert(!p->vsync && p->pending);
     bamboo_fps_plan(p, 60, mock.timing, now_ns);
     bamboo_pacing_vote_surface(&primary, 2);
     assert(bamboo_pacing_target_millihz() == 60000 && mock.requested_rate == 120.0f);
-    bamboo_pacing_vulkan_present(true);
+    bamboo_pacing_vulkan_present(true, NULL);
     assert(p->reported_cap_millihz == 60000);
-    bamboo_pacing_vulkan_present(true);
+    bamboo_pacing_vulkan_present(true, NULL);
     bamboo_pacing_vote_surface(&primary, 2);
     assert(bamboo_pacing_target_millihz() == 120000 && mock.requested_rate == 120.0f);
-    bamboo_pacing_vulkan_present(false);
+    bamboo_pacing_vulkan_present(false, NULL);
     assert(!p->pending);
     bamboo_pacing_clear_surface_vote(&primary, 2);
 }

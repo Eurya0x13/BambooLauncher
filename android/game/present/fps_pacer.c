@@ -3,7 +3,7 @@
 void bamboo_fps_present(BambooFpsPacer *p, bool owned, bool vsync, bool deadline, const BambooFpsSlot *slot) {
     if (p->reported_cap_millihz && ++p->age >= 2) *p = (BambooFpsPacer){0};
     if (p->vsync != vsync || p->deadline != deadline) p->next_deadline_ns = 0;
-    p->slot = (vsync && deadline && slot) ? *slot : (BambooFpsSlot){0};
+    p->slot = (deadline && slot) ? *slot : (BambooFpsSlot){0};
     p->pending = true;
     p->owned = owned;
     p->vsync = vsync;

@@ -217,6 +217,12 @@ void bamboo_legacy_renderer(const char *library) {
 }
 
 static bool use_zink;
+// Kopper may present on a different thread. Never read GLFW or render TLS there.
+static atomic_uint zink_frame_cap;
+
+unsigned bamboo_zink_frame_cap(void) {
+    return atomic_load_explicit(&zink_frame_cap, memory_order_acquire);
+}
 
 void bamboo_use_zink(bool enabled) {
     use_zink = enabled;
@@ -936,6 +942,7 @@ static void detach_surface(_GLFWwindow *window) {
     cancel_game_filament();
 #endif
     if (window->context.egl.surface) {
+        if (use_zink) atomic_store(&zink_frame_cap, 0);
         bamboo_pacing_unbind(&window->null.pacing);
         if (window == _glfwPlatformGetTls(&_glfw.contextSlot)) {
             if (!eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
@@ -1163,6 +1170,12 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     if (game_filament.owned && game_filament.revision != bamboo_display_revision()) cancel_game_filament();
 #endif
     const int64_t budget_ns = bamboo_pacing_begin(&window->null.pacing);
+    if (use_zink) {
+        const BambooPacingWindow *w = &window->null.pacing;
+        const unsigned cap = w->accepted && w->binding_confirmed && w->interval == 1
+            ? bamboo_pacing_limiter()->reported_cap_millihz : 0;
+        atomic_store_explicit(&zink_frame_cap, cap, memory_order_release);
+    }
     const bool tracing_egl = bamboo_frame_scope_begin(use_zink ? "BAMBOO_FHOST_EGL bridge=zink"
                                                               : "BAMBOO_FHOST_EGL bridge=mobilegl");
     const bool admitted = bamboo_surface_current(&host.surface, egl_binding.revision);
@@ -1522,6 +1535,7 @@ static void destroy_window(_GLFWwindow *window) {
         cancel_game_filament();
         game_filament.owned = false;
 #endif
+        if (use_zink) atomic_store(&zink_frame_cap, 0);
         bamboo_pacing_unbind(&window->null.pacing);
     }
     _glfwDestroyWindowNull(window);

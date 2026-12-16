@@ -70,6 +70,18 @@ final class VulkanSurfacePatch {
             throw new IllegalArgumentException("Unexpected Vulkan swapchain transform selection");
         configure.instructions.set(transform, new MethodInsnNode(INVOKESTATIC, PRESENTATION, "preTransform", "(L" + CAPS + ";)I"));
 
+        // Observe successful creation only. Unknown overloads keep the fixed grid.
+        for (AbstractInsnNode instruction : configure.instructions) {
+            if (instruction instanceof MethodInsnNode create && create.getOpcode() == INVOKESTATIC
+                    && create.owner.equals("org/lwjgl/vulkan/KHRSwapchain")
+                    && create.name.equals("vkCreateSwapchainKHR")
+                    && create.desc.equals("(Lorg/lwjgl/vulkan/VkDevice;Lorg/lwjgl/vulkan/VkSwapchainCreateInfoKHR;"
+                            + "Lorg/lwjgl/vulkan/VkAllocationCallbacks;Ljava/nio/LongBuffer;)I")) {
+                create.owner = PRESENTATION;
+                create.name = "createSwapchain";
+            }
+        }
+
         MethodNode present = method(node, "present", "()V");
         MethodInsnNode queue = call(present, "org/lwjgl/vulkan/KHRSwapchain", "vkQueuePresentKHR");
         if (!queue.desc.equals("(Lorg/lwjgl/vulkan/VkQueue;Lorg/lwjgl/vulkan/VkPresentInfoKHR;)I"))

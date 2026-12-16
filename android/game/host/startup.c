@@ -167,7 +167,7 @@ static jint vulkan_pre_transform(JNIEnv *env, jclass cls, jint current, jint sup
 }
 
 static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, jlong info,
-        jlong present_proc, jlong timing_proc) {
+        jlong present_proc, jlong timing_proc, jboolean fifo) {
     (void)env;
     (void)cls;
     const uint64_t epoch = bamboo_frame_rates_hud_epoch();
@@ -176,7 +176,9 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     const bool current = bamboo_sdl_vulkan_revision(&revision);
     const int64_t work_end_ns = bamboo_monotonic_ns();
     const int64_t cpu_end_ns = bamboo_adpf_cpu_time();
-    const VkResult result = bamboo_vulkan_queue_present(current ? epoch : 0,
+    const unsigned cap = current && fifo ? bamboo_pacing_limiter()->reported_cap_millihz : 0;
+    BambooFpsSlot receipt = {0};
+    const VkResult result = bamboo_vulkan_queue_present(current ? epoch : 0, cap, &receipt,
         (VkDevice)(uintptr_t)device, (VkQueue)(uintptr_t)queue, (const VkPresentInfoKHR *)(uintptr_t)info,
         (PFN_vkQueuePresentKHR)(uintptr_t)present_proc, (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
     // A Surface may have retired while the driver was presenting. This also
@@ -184,7 +186,7 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     unsigned after;
     const bool accepted = current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) &&
         bamboo_sdl_vulkan_revision(&after) && after == revision;
-    bamboo_pacing_vulkan_present(accepted);
+    bamboo_pacing_vulkan_present(accepted, receipt.period_ns ? &receipt : NULL);
     if (accepted) {
         bamboo_window_sync_frame_rate(false);
         bamboo_adpf_vulkan_complete(bamboo_pacing_target_millihz(), work_end_ns, cpu_end_ns);
@@ -212,6 +214,9 @@ static void vulkan_swapchain_destroyed(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
     vulkan_rotation.compositor_rotation = false;
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    bamboo_request_display_timeline(false);
+#endif
     bamboo_vulkan_forget_swapchain();
 }
 
@@ -221,7 +226,8 @@ __attribute__((visibility("default"), used))
 VkResult bamboo_zink_queue_present(VkDevice device, VkQueue queue, const VkPresentInfoKHR *info,
         PFN_vkQueuePresentKHR present, PFN_vkGetPastPresentationTimingGOOGLE timing) {
     atomic_store_explicit(&zink_present_hook_seen, true, memory_order_release);
-    return bamboo_vulkan_queue_present(bamboo_frame_rates_hud_epoch(), device, queue, info, present, timing);
+    return bamboo_vulkan_queue_present(bamboo_frame_rates_hud_epoch(), bamboo_zink_frame_cap(), NULL,
+        device, queue, info, present, timing);
 }
 
 __attribute__((visibility("default"), used))
@@ -267,7 +273,7 @@ bool bamboo_startup_register(JNIEnv *env) {
             {"vulkanSurfaceStale", "()Z", (void *)vulkan_surface_stale},
             {"awaitVulkanWindow", "()Z", (void *)await_vulkan_window},
             {"vulkanPreTransform", "(II)I", (void *)vulkan_pre_transform},
-            {"vulkanPresent", "(JJJJJ)I", (void *)vulkan_present},
+            {"vulkanPresent", "(JJJJJZ)I", (void *)vulkan_present},
             {"vulkanSwapchainDestroyed", "()V", (void *)vulkan_swapchain_destroyed},
 #endif
         };
