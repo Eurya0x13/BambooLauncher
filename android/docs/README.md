@@ -2,6 +2,8 @@
 
 本目录说明 APK 构建、Android 平台接口和游戏呈现的验证方法。
 
+排查启动失败、闪退或线程调度问题时，参见[采集 Android 诊断包](collect-debug.md)。
+
 ## 源码
 
 - [Java 源码](../java/)按包名组织 Activity、运行时适配、注入代码和构建工具。
