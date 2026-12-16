@@ -18,7 +18,7 @@ fi
 # Build an app-private KGSL HAL. Keep NDK imports compatible with Android 10.
 # Mesa's platform setting controls the KHR extension list: synchronization2
 # requires 31, dynamic_rendering 33 and Zink requires maintenance5 (35).
-cat > "$work/android.ini" <<INI
+cat > "$work/android.ini.new" <<INI
 [binaries]
 c = '$bin/aarch64-linux-android29-clang'
 cpp = '$bin/aarch64-linux-android29-clang++'
@@ -36,8 +36,11 @@ cpu_family = 'aarch64'
 cpu = 'armv8'
 endian = 'little'
 INI
+install -C -m 644 "$work/android.ini.new" "$work/android.ini"
+rm "$work/android.ini.new"
 
-meson setup --reconfigure "$build" "$src" --cross-file "$work/android.ini" --wrap-mode=nofallback \
+source "$(dirname -- "$0")/mesa-setup.sh"
+mesa_setup \
     -Dbuildtype=release -Dplatforms=android -Dplatform-sdk-version=35 \
     -Dandroid-stub=true -Dandroid-libbacktrace=disabled \
     -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl \

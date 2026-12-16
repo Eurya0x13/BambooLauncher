@@ -30,7 +30,8 @@ install -C -m 644 "$project/bamboo_wsi.h" "$src/src/gallium/drivers/zink/"
 "$work/zink_wsi_test"
 # Selecting KGSL here enables Mesa's fd-less DRI configuration. Ninja builds
 # only the EGL and Gallium targets. Both GPU families use this same binary.
-meson setup --reconfigure "$build" "$src" --cross-file "$work/android.ini" --wrap-mode=nofallback \
+source "$(dirname -- "$0")/mesa-setup.sh"
+mesa_setup \
     -Dbuildtype=release -Dplatforms=android -Dplatform-sdk-version=33 \
     -Dandroid-stub=true -Dandroid-libbacktrace=disabled \
     -Dgallium-drivers=zink -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl \

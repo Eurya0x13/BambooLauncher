@@ -95,6 +95,9 @@ configure shaderc-2026.3 shaderc-build -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EX
     -DSHADERC_SKIP_COPYRIGHT_CHECK=ON -DSHADERC_ENABLE_WGSL_OUTPUT=OFF \
     -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON
 cmake --build shaderc-build --target shaderc_shared --parallel "$jobs"
+# SPIRV-Cross embeds CMake's configure time in gitversion.h. Use the
+# pinned archive's source timestamp so no-op builds keep the same header.
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(stat -c %Y "$spvc/CMakeLists.txt")}" \
 configure "$spvc" spvc-build -DSPIRV_CROSS_SHARED=ON -DSPIRV_CROSS_STATIC=OFF \
     -DSPIRV_CROSS_CLI=OFF -DSPIRV_CROSS_ENABLE_TESTS=OFF
 cmake --build spvc-build --target spirv-cross-c-shared --parallel "$jobs"

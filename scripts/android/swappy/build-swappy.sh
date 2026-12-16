@@ -109,21 +109,38 @@ fi
 
 android_jar="$sdk/platforms/android-34/android.jar"
 tools="$sdk/build-tools/36.0.0"
-java_sources="$source/extras/src/main/java/com/google/androidgamesdk"
-dex_dir="$source/extras/out/intermediates/dex/release/mergeDexRelease"
-mkdir -p "$dex_dir"
-javac --release 8 -cp "$android_jar" -d "$staging/classes" "$java_sources"/*.java
-jar --create --file "$staging/extras.jar" -C "$staging/classes" .
-"$tools/d8" --min-api 26 --lib "$android_jar" --output "$dex_dir" "$staging/extras.jar"
+# Source archives have already passed their pinned content checks. Include the
+# build recipe, toolchain and every variant flag before reusing a stripped DSO.
+variant="$implementation-$fence_deadline-${BAMBOO_ANDROID_FRAME_TIMELINE:-0}-$fence_trace-$fence_status"
+key=$(
+    {
+        printf '%s\n' "$variant" "$sdk" "$ndk" "${CFLAGS:-}" "${CXXFLAGS:-}" "${LDFLAGS:-}"
+        sha256sum "$0" "$here"/*.patch "$ndk/source.properties" "$android_jar" "$tools/lib/d8.jar"
+        javac -version 2>&1
+        cmake --version
+    } | sha256sum | cut -d' ' -f1
+)
+artifact="$cache/libswappy-$key.so"
+if [[ -f "$artifact" && -f "$artifact.sha256" ]] &&
+    cp "$artifact" "$staging/libswappy.so" &&
+    (cd "$staging" && sha256sum --check --status "$artifact.sha256"); then
+    printf 'Reusing Swappy %s\n' "$variant"
+else
+    java_sources="$source/extras/src/main/java/com/google/androidgamesdk"
+    dex_dir="$source/extras/out/intermediates/dex/release/mergeDexRelease"
+    mkdir -p "$dex_dir"
+    javac --release 8 -cp "$android_jar" -d "$staging/classes" "$java_sources"/*.java
+    jar --create --file "$staging/extras.jar" -C "$staging/classes" .
+    "$tools/d8" --min-api 26 --lib "$android_jar" --output "$dex_dir" "$staging/extras.jar"
 
-# The upstream Vulkan source uses a Clang VLA extension that NDK r30 warns about.
-cxx_flags="-Wno-error=vla -Wno-error=thread-safety"
-if [[ "$implementation" == bamboo ]]; then
-    cxx_flags+=" -DBAMBOO_SWAPPY_FENCE_DEADLINE=$fence_deadline"
-fi
-# The pinned shim uses the same names for API 33 function-pointer aliases.
-# Keep the dlsym names and rename the declarations pulled in from the NDK.
-cat > "$staging/ndk-choreographer.h" <<'HEADER'
+    # The upstream Vulkan source uses a Clang VLA extension that NDK r30 warns about.
+    cxx_flags="-Wno-error=vla -Wno-error=thread-safety"
+    if [[ "$implementation" == bamboo ]]; then
+        cxx_flags+=" -DBAMBOO_SWAPPY_FENCE_DEADLINE=$fence_deadline"
+    fi
+    # The pinned shim uses the same names for API 33 function-pointer aliases.
+    # Keep the dlsym names and rename the declarations pulled in from the NDK.
+    cat > "$staging/ndk-choreographer.h" <<'HEADER'
 #define AChoreographer_postVsyncCallback Ndk_AChoreographer_postVsyncCallback
 #define AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex Ndk_getPreferredFrameTimelineIndex
 #define AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos Ndk_getFrameTimelineExpectedPresentationTimeNanos
@@ -134,15 +151,20 @@ cat > "$staging/ndk-choreographer.h" <<'HEADER'
 #undef AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos
 #undef AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos
 HEADER
-cxx_flags+=" -include \"$staging/ndk-choreographer.h\""
-cmake -S "$source" -B "$staging/build" -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="$cxx_flags"
-cmake --build "$staging/build" --parallel 6 --target swappy
-
-install -D -m 644 "$staging/build/libswappy.so" "$output/libswappy.so"
-"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$output/libswappy.so"
+    cxx_flags+=" -include \"$staging/ndk-choreographer.h\""
+    cmake -S "$source" -B "$staging/build" -G Ninja \
+        -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+        -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="$cxx_flags"
+    cmake --build "$staging/build" --parallel 6 --target swappy
+    "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded \
+        -o "$staging/libswappy.so" "$staging/build/libswappy.so"
+    (cd "$staging" && sha256sum libswappy.so > libswappy.sha256)
+    cp "$staging/libswappy.so" "$staging/cached.so"
+    mv -f "$staging/cached.so" "$artifact"
+    mv -f "$staging/libswappy.sha256" "$artifact.sha256"
+fi
+install -D -m 644 "$staging/libswappy.so" "$output/libswappy.so"
 mkdir -p "$cache/include"
 cp -a "$staging/include/." "$cache/include/"
 install -D -m 644 "$cache/notices/LICENSE" "$notices/LICENSE"
