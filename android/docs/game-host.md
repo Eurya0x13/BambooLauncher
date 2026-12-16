@@ -58,7 +58,18 @@ Activity 暂停时撤销当前窗口的提交资格，失焦时释放按键和�
 
 Android 10 起在前台监听热状态，Android 11 起最多每 10 秒读取一次[当前热余量](https://developer.android.com/reference/android/os/PowerManager#getThermalHeadroom(int))。1.0 表示达到严重节流阈值，读数不可用时记为 unavailable。这些信号只用于诊断，不改变限帧、刷新率或调度策略。
 
-GLFW 和 SDL3 的 EGL 路径共用 [ADPF](../game/host/adpf.c) 工作时间提示。目标取当帧可确认的游戏上限和有效显示节奏中更慢的一项，不对非整数比取整。没有游戏上限信号时按显示节奏估算。实际工作区间从上次交换返回到本次交换入口，扣除 GLFW 事件等待，排除交换内的提交与阻塞。该数值不代表 GPU 时间。设备不支持性能提示会话时继续使用原有呈现路径。
+EGL 和原生 Vulkan 共用 [ADPF](../game/host/adpf.c) 会话。EGL 取可确认的游戏上限和显示节奏中较慢的一项，Vulkan 优先取投票目标，其次取同分辨率峰值，最后取当前显示周期。仅统计上次呈现返回至本次提交入口的工作，扣除 GLFW 和 SDL 事件等待。支持工作时长拆分时另报渲染线程 CPU 时间，不把阻塞推算为 GPU 时间。仅明确的菜单场景请求省电，进世界、换维度和恢复前台时通知负载变化。缺少可选接口时保留基础上报。
+
+[线程调度](../game/host/thread_sched.c) 默认让系统为渲染和提交线程选核。有独立超大核时，服务器、编译和并发 GC 线程优先使用其余核心。下列开关在游戏进程启动前设置，环境变量优先于同名用途的 Android 属性。
+
+| 环境变量 | Android 属性 | 默认值 | 用途 |
+| --- | --- | --- | --- |
+| `BAMBOO_SCHED_LEGACY` | `debug.bamboo.sched_legacy` | 0 | 恢复旧绑核、GC 和基础 EGL 上报 |
+| `BAMBOO_RENDER_HIGH_AFFINITY` | `debug.bamboo.render_high_affinity` | 0 | 单独恢复渲染和提交线程的大核绑定 |
+| `BAMBOO_GC_NON_PRIME` | `debug.bamboo.gc_non_prime` | 1 | 允许并发 GC 使用非超大核 |
+| `BAMBOO_ADPF_VULKAN` | `debug.bamboo.adpf_vulkan` | 1 | 原生 Vulkan 工作时间上报 |
+| `BAMBOO_ADPF_MODERN` | `debug.bamboo.adpf_modern` | 1 | 工作时长拆分、省电偏好和负载重置 |
+| `BAMBOO_FIXED_SOURCE` | `debug.bamboo.fixed_source` | 1 | 非零帧率投票优先请求固定源，调用失败时回退默认兼容模式 |
 
 ## 触控
 

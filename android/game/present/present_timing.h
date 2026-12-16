@@ -21,6 +21,7 @@ typedef struct {
 // The renderer can observe changes with one atomic read. Copy the coherent
 // snapshot when the revision changes or when binding a new Surface.
 unsigned bamboo_display_revision(void);
+unsigned bamboo_display_geometry_revision(void);
 BambooDisplayTiming bamboo_display_timing(void);
 
 // An optional trusted FPS ceiling can narrow the fixed cadence. Zero means the

@@ -4,6 +4,7 @@
 #include "adpf.h"
 #if BAMBOO_ANDROID_VULKAN_GAME
 #include "display_timeline.h"
+#include "controller.h"
 #include "vulkan_rates.h"
 #include "frame_rates.h"
 #include "present_timing.h"
@@ -124,7 +125,7 @@ static jboolean progress(JNIEnv *env, jclass cls, jint stage, jint completed, ji
 #if BAMBOO_ANDROID_VULKAN_GAME
 // The renderer configures and presents on the same thread.
 static _Thread_local struct {
-    unsigned surface_revision, size_revision, display_revision;
+    unsigned surface_revision, size_revision, geometry_revision;
     bool compositor_rotation;
 } vulkan_rotation;
 
@@ -149,7 +150,7 @@ static jint vulkan_pre_transform(JNIEnv *env, jclass cls, jint current, jint sup
         bamboo_sdl_vulkan_revision(&vulkan_rotation.surface_revision);
     if (vulkan_rotation.compositor_rotation) {
         vulkan_rotation.size_revision = bamboo_window_size_revision();
-        vulkan_rotation.display_revision = bamboo_display_revision();
+        vulkan_rotation.geometry_revision = bamboo_display_geometry_revision();
         __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_VK_COMPOSITOR_ROTATION current=0x%x preTransform=0x%x revision=%u",
             (unsigned)current, (unsigned)selected, vulkan_rotation.surface_revision);
     }
@@ -178,9 +179,7 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
         bamboo_sdl_vulkan_revision(&after) && after == revision;
     if (accepted) {
         bamboo_window_sync_frame_rate(false);
-        BambooDisplayMode mode = {0};
-        bamboo_display_modes(NULL, 0, &mode);
-        bamboo_adpf_vulkan_complete(mode.refresh_millihz, work_end_ns, cpu_end_ns);
+        bamboo_adpf_vulkan_complete(bamboo_pacing_target_millihz(), work_end_ns, cpu_end_ns);
     } else {
         bamboo_adpf_reset_frame();
     }
@@ -197,7 +196,7 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     if (result == VK_SUBOPTIMAL_KHR && vulkan_rotation.compositor_rotation && accepted &&
         revision == vulkan_rotation.surface_revision &&
         bamboo_window_size_revision() == vulkan_rotation.size_revision &&
-        bamboo_display_revision() == vulkan_rotation.display_revision) return VK_SUCCESS;
+        bamboo_display_geometry_revision() == vulkan_rotation.geometry_revision) return VK_SUCCESS;
     return result;
 }
 

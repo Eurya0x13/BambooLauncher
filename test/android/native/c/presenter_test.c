@@ -52,7 +52,7 @@ typedef struct {
 #if BAMBOO_ANDROID_DEADLINE_PACING
     unsigned votes;
     float requested_rate;
-    bool reject_vote, reject_clear;
+    bool reject_vote, reject_clear, reject_fixed;
 #endif
 #if BAMBOO_ANDROID_SWAPPY
     int64_t timestamp;
@@ -538,11 +538,24 @@ static EGLBoolean read_timestamps(EGLDisplay display, EGLSurface surface, EGLuin
 #endif
 
 int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float rate, int8_t compatibility) {
-    assert(window == &primary && compatibility == ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+    assert(window == &primary);
+    if (rate && compatibility == ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) {
+        if (mock.reject_vote || mock.reject_fixed) return -1;
+    } else {
+        assert(compatibility == ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
+        assert(!rate || mock.reject_vote || mock.reject_fixed);
+    }
     mock.votes++;
     if (rate ? mock.reject_vote : mock.reject_clear) return -1;
     mock.requested_rate = rate;
     return 0;
+}
+
+int32_t ANativeWindow_setFrameRateWithChangeStrategy(ANativeWindow *window, float rate,
+                                                     int8_t compatibility, int8_t strategy) {
+    assert(strategy == (rate ? ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS :
+                        ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS));
+    return ANativeWindow_setFrameRate(window, rate, compatibility);
 }
 
 int64_t bamboo_monotonic_ns(void) { return now_ns; }
@@ -790,6 +803,7 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     mock.reject_vote = false;
     system_swap(30000);
     assert(mock.votes == 4 && mock.requested_rate == 30.0f && bamboo_pacing_display_vote() == 30000);
+    assert(bamboo_pacing_target_millihz() == 30000);
     system_swap(0);
     assert(mock.votes == 5 && mock.requested_rate == 90.0f && bamboo_pacing_display_vote() == 90000);
     system_swap(30000);
@@ -808,6 +822,8 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     bamboo_pacing_unbind(&state);
     assert(mock.votes == 8 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
 
+    assert(bamboo_pacing_target_millihz() == 120000);
+    mock.reject_fixed = true;
     // Non-EGL (Vulkan) surfaces still vote peak display rate, reapply after swapchain rebuild, and clear on release.
     bamboo_pacing_vote_surface(&primary, 2);
     assert(mock.votes == 9 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
@@ -818,6 +834,7 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     assert(mock.votes == 10 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_clear_surface_vote(&primary, 2);
     assert(mock.votes == 11 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
+    mock.reject_fixed = false;
 }
 
 static void test_surplus_submissions(void) {

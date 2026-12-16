@@ -26,6 +26,7 @@ void bamboo_pacing_interval(BambooPacingWindow *window, int interval, bool accep
 void bamboo_pacing_context_changed(void);
 BambooDisplayTiming bamboo_pacing_display_timing(void);
 unsigned bamboo_pacing_display_vote(void);
+int bamboo_pacing_target_millihz(void);
 // Vote peak display refresh rate on non-EGL surfaces (such as Vulkan swapchains).
 void bamboo_pacing_vote_surface(struct ANativeWindow *surface, unsigned generation);
 void bamboo_pacing_reapply_surface_vote(void);

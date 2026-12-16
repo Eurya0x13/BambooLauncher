@@ -15,8 +15,12 @@ static struct {
     size_t count;
     BambooDisplayMode active;
     int id, rotation, refresh_millihz, max_millihz;
-    atomic_uint revision;
+    atomic_uint revision, geometry_revision;
 } display = {.lock = PTHREAD_MUTEX_INITIALIZER, .id = -1};
+
+unsigned bamboo_display_geometry_revision(void) {
+    return atomic_load_explicit(&display.geometry_revision, memory_order_acquire);
+}
 
 unsigned bamboo_display_revision(void) {
     return atomic_load_explicit(&display.revision, memory_order_acquire);
@@ -61,6 +65,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayModes(
         display.refresh_millihz = 0;
         display.max_millihz = 0;
         if (old) {
+            atomic_fetch_add_explicit(&display.geometry_revision, 1, memory_order_release);
             atomic_fetch_add_explicit(&display.revision, 1, memory_order_release);
         }
         pthread_mutex_unlock(&display.lock);
@@ -126,6 +131,11 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayModes(
         return;
     }
     BambooDisplayMode *old = display.modes;
+    // Refresh-only mode switches invalidate pacing predictions, not the
+    // transform of an already usable identity swapchain.
+    if (display.rotation != rotation || display.active.width != active.width ||
+        display.active.height != active.height)
+        atomic_fetch_add_explicit(&display.geometry_revision, 1, memory_order_release);
     display.modes = modes;
     display.count = valid;
     display.active = active;

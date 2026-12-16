@@ -7,6 +7,9 @@
 #include "display_timeline.h"
 #include <android/log.h>
 #include <android/native_window.h>
+#ifdef __ANDROID__
+#include "../host/thread_sched.h"
+#endif
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -102,7 +105,7 @@ static struct {
     int32_t (*set_rate_strategy)(struct ANativeWindow *, float, int8_t, int8_t);
     unsigned generation, requested, applied;
     int64_t retry_after_ns;
-    bool resolved;
+    bool resolved, fixed_source;
 } display_vote;
 static atomic_uint published_display_vote;
 
@@ -120,23 +123,29 @@ static bool send_display_vote(struct ANativeWindow *surface, unsigned generation
                 display_vote.set_rate = dlsym(display_vote.library, "ANativeWindow_setFrameRate");
             }
         }
+#ifdef __ANDROID__
+        display_vote.fixed_source = bamboo_game_switch("BAMBOO_FIXED_SOURCE", "debug.bamboo.fixed_source", true);
+#else
+        display_vote.fixed_source = true;
+#endif
         display_vote.resolved = true;
     }
+    if (!display_vote.set_rate_strategy && !display_vote.set_rate) return false;
+    // API 31 strategy enum is availability-guarded even for dynamic calls.
+    const int8_t strategy = rate ? 1 /* ALWAYS */ : 0 /* ONLY_IF_SEAMLESS */;
+    int8_t compatibility = rate && display_vote.fixed_source ? ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+                                : ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT;
     int32_t result;
-    if (display_vote.set_rate_strategy) {
-        const int8_t strategy = rate > 0 ? 1 /* ANATIVEWINDOW_CHANGE_FRAME_RATE_ALWAYS */
-                                         : 0 /* ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS */;
-        result = display_vote.set_rate_strategy(surface, rate / 1000.0f,
-            ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT, strategy);
-    } else if (display_vote.set_rate) {
-        result = display_vote.set_rate(surface, rate / 1000.0f,
-            ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT);
-    } else {
-        return false;
+    for (;;) {
+        result = display_vote.set_rate_strategy
+            ? display_vote.set_rate_strategy(surface, rate / 1000.0f, compatibility, strategy)
+            : display_vote.set_rate(surface, rate / 1000.0f, compatibility);
+        if (!result || compatibility == ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT) break;
+        compatibility = ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT;
     }
     __android_log_print(result == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, "BambooGame",
-        "BAMBOO_FRAME_RATE_VOTE generation=%u requested_millihz=%u result=%d",
-        generation, rate, result);
+        "BAMBOO_FRAME_RATE_VOTE generation=%u requested_millihz=%u result=%d compatibility=%d",
+        generation, rate, result, compatibility);
     return result == 0;
 }
 
@@ -295,6 +304,13 @@ unsigned bamboo_pacing_display_vote(void) {
 #else
     return 0;
 #endif
+}
+
+int bamboo_pacing_target_millihz(void) {
+    const unsigned vote = bamboo_pacing_display_vote();
+    if (vote && vote != BAMBOO_FRAME_RATE_UNKNOWN) return (int)vote;
+    const BambooDisplayTiming timing = bamboo_pacing_display_timing();
+    return timing.max_millihz > 0 ? timing.max_millihz : timing.physical_millihz;
 }
 
 void bamboo_pacing_vote_surface(struct ANativeWindow *surface, unsigned generation) {
