@@ -32,6 +32,7 @@ def release_manifest(tag):
     root.set(A + "versionName", version)
     app = root.find("application")
     app.set(A + "debuggable", "false")
+    ET.SubElement(app, "profileable", {A + "shell": "true"})
     root.insert(list(root).index(app), ET.Element("uses-permission", {
         A + "name": "android.permission.REQUEST_INSTALL_PACKAGES",
     }))

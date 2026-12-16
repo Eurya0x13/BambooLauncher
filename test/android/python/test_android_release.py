@@ -21,6 +21,8 @@ class AndroidReleaseTest(unittest.TestCase):
             receivers = [r.get(A + "exported") for r in app.findall("receiver")
                          if r.get(A + "name") == ".UpdateInstaller"]
             self.assertEqual(receivers, [] if debug else ["false"])
+            profileable = [p.get(A + "shell") for p in app.findall("profileable")]
+            self.assertEqual(profileable, [] if debug else ["true"])
 
     def test_requires_matching_stable_tag_and_monotonic_code(self):
         with self.assertRaises(ValueError):
