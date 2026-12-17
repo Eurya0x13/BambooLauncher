@@ -9,6 +9,7 @@
 
 static pthread_mutex_t runtime_env_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool handoff_started;
+static const char *actual_backend;
 static char runtime_env_path[PATH_MAX];
 static char runtime_env_header[2048];
 
@@ -37,6 +38,7 @@ static void write_runtime_env_locked(const char *stage) {
 
     fprintf(out, "pid=%d\nstage=%s\ntime_epoch=%lld\n%s",
             (int)getpid(), stage ? stage : "unknown", (long long)time(NULL), runtime_env_header);
+    if (actual_backend) fprintf(out, "backend=%s\n", actual_backend);
     FILE *maps = handoff_started ? fopen("/proc/self/maps", "r") : NULL;
     if (maps) {
         fputs("=== Mapped libraries ===\n", out);
@@ -78,10 +80,10 @@ void bamboo_runtime_env_record(const BambooRuntimeEnv *env) {
              "device=%s\n"
              "soc_manufacturer=%s\n"
              "soc_model=%s\n"
-             "backend=%s\n"
+             "requested_backend=%s\n"
              "lwjgl=%s\n"
              "vulkan_driver=%s\n"
-             "renderer_library=%s\n"
+             "opengl_library=%s\n"
              "gl_vendor=%s\n"
              "gl_renderer=%s\n"
              "gl_version=%s\n",
@@ -95,6 +97,7 @@ void bamboo_runtime_env_record(const BambooRuntimeEnv *env) {
              env->gl_vendor ? env->gl_vendor : "",
              env->gl_renderer ? env->gl_renderer : "",
              env->gl_version ? env->gl_version : "");
+    actual_backend = NULL;
     handoff_started = false;
     write_runtime_env_locked("launch");
     pthread_mutex_unlock(&runtime_env_lock);
@@ -108,9 +111,11 @@ static void *refresh_maps(void *unused) {
     return NULL;
 }
 
-void bamboo_runtime_env_handoff(void) {
+void bamboo_runtime_env_handoff(bool native_vulkan) {
     pthread_mutex_lock(&runtime_env_lock);
     if (runtime_env_path[0] && !handoff_started) {
+        actual_backend = native_vulkan ? "NativeVulkan" :
+            (!strcmp(bamboo_glfw_egl_library(), BAMBOO_ZINK_LIBRARY) ? "Zink" : "MobileGL");
         pthread_t thread;
         handoff_started = pthread_create(&thread, NULL, refresh_maps, NULL) == 0;
         if (handoff_started) pthread_detach(thread);

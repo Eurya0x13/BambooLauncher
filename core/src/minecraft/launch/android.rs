@@ -87,7 +87,7 @@ pub(super) struct Game<'a> {
     pub log: &'a Path,
     pub classpath: &'a str,
     pub jna_dispatch: Option<&'static str>,
-    pub vulkan: super::android_vulkan::Route,
+    pub vulkan: super::android_vulkan::Plan,
     pub lwjgl: Lwjgl,
     pub natives: &'a Path,
     pub main: &'a str,
@@ -329,7 +329,8 @@ impl Game<'_> {
             self.lwjgl.version().into(),
             path_text(self.natives)?,
             self.jna_dispatch.unwrap_or_default().into(),
-            self.vulkan.wire().into(),
+            self.vulkan.native.wire().into(),
+            self.vulkan.opengl.wire().into(),
             jvm.len().to_string(),
         ];
         for field in fields
@@ -361,12 +362,36 @@ impl Game<'_> {
             self.options,
         )
         .context(tr!("无法打开 Android 游戏窗口。"))?;
+        let report_graphics = || {
+            // The launch log is recreated for this attempt. Bound both I/O and
+            // allocations even when a mod has produced a very large log.
+            if let Ok(mut log) = File::open(self.log) {
+                use std::io::{Seek, SeekFrom};
+                let mut bytes = Vec::new();
+                let _ = (&mut log).take(1024 * 1024).read_to_end(&mut bytes);
+                if let Ok(size) = log.metadata().map(|m| m.len())
+                    && size > bytes.len() as u64
+                {
+                    let offset = size.saturating_sub(128 * 1024).max(bytes.len() as u64);
+                    if offset > bytes.len() as u64 {
+                        bytes.push(b'\n');
+                    }
+                    if log.seek(SeekFrom::Start(offset)).is_ok() {
+                        let _ = log.take(128 * 1024).read_to_end(&mut bytes);
+                    }
+                }
+                report(Event::GraphicsRuntime(
+                    super::android_vulkan::runtime_details(self.vulkan.primary(), &bytes),
+                ));
+            }
+        };
         report(Event::ProcessSpawned);
         let (result, started) = loop {
             match receive.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(result) => break (result, ready.as_file().metadata()?.len() != 0),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if ready.as_file().metadata()?.len() != 0 {
+                        report_graphics();
                         report(Event::Started);
                         break (receive.recv()?, true);
                     }
@@ -374,27 +399,7 @@ impl Game<'_> {
                 Err(error) => return Err(error.into()),
             }
         };
-        // The launch log is recreated for this attempt. Bound both I/O and
-        // allocations even when a mod has produced a very large log.
-        if let Ok(mut log) = File::open(self.log) {
-            use std::io::{Seek, SeekFrom};
-            let mut bytes = Vec::new();
-            let _ = (&mut log).take(256 * 1024).read_to_end(&mut bytes);
-            if let Ok(size) = log.metadata().map(|m| m.len())
-                && size > bytes.len() as u64
-            {
-                let offset = size.saturating_sub(128 * 1024).max(bytes.len() as u64);
-                if offset > bytes.len() as u64 {
-                    bytes.push(b'\n');
-                }
-                if log.seek(SeekFrom::Start(offset)).is_ok() {
-                    let _ = log.take(128 * 1024).read_to_end(&mut bytes);
-                }
-            }
-            report(Event::GraphicsRuntime(
-                super::android_vulkan::runtime_details(self.vulkan, &bytes),
-            ));
-        }
+        report_graphics();
         if result == -1 {
             ensure!(started, tr!("Minecraft 在提交首帧前退出。"));
             return Ok(()); // Activity.RESULT_OK

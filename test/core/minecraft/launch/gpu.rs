@@ -1,4 +1,5 @@
 use super::*;
+use crate::minecraft::settings::GameOptions;
 
 fn add(root: &Path, n: u32, slot: &str, driver: &str) -> Result<()> {
     let dir = root.join(format!("renderD{n}/device"));

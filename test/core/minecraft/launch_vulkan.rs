@@ -1,7 +1,7 @@
 use super::*;
 use crate::minecraft::{
     Loader,
-    settings::{GameOptions, WindowMode},
+    settings::{GameOptions, GraphicsApi, WindowMode},
 };
 use ash::vk;
 
@@ -146,6 +146,7 @@ fn request(
 fn plan(request: Request, catalog: Catalog) -> (Command, Vec<String>, Vec<String>, Vec<String>) {
     let host = HostOptions {
         zink: true,
+        software_gl: true,
         ..Default::default()
     };
     let mut command = Command::new("java");
@@ -196,7 +197,7 @@ fn automatic_api_follows_the_client_and_keeps_explicit_preferences() {
 }
 
 #[test]
-fn native_backend_applies_validated_driver_without_zink() {
+fn native_backend_prepares_zink_for_runtime_fallback() {
     let path = PathBuf::from("/etc/vulkan/icd.d/test.json");
     let (command, args, warnings, _) = plan(
         request(
@@ -214,7 +215,7 @@ fn native_backend_applies_validated_driver_without_zink() {
         },
     );
     assert_eq!(env(&command, "VK_DRIVER_FILES"), Some(path.as_os_str()));
-    assert_eq!(env(&command, "GALLIUM_DRIVER"), None);
+    assert_eq!(env(&command, "GALLIUM_DRIVER"), Some("zink".as_ref()));
     assert_eq!(args, ["--gameDir", "/game", "--graphicsBackend", "vulkan"]);
     assert!(warnings.is_empty());
 }
@@ -240,7 +241,7 @@ fn failed_icd_tries_system_then_falls_back_to_opengl_if_it_lacks_features() {
         );
         assert_eq!(args.last().unwrap(), expected);
         assert_eq!(env(&command, "VK_DRIVER_FILES"), None);
-        assert_eq!(env(&command, "GALLIUM_DRIVER"), None);
+        assert_eq!(env(&command, "GALLIUM_DRIVER"), Some("zink".as_ref()));
         assert_eq!(warnings.len(), if native_features { 1 } else { 2 });
         assert_eq!(warnings[0].contains("改用系统默认 Vulkan"), native_features);
         assert!(
@@ -321,4 +322,27 @@ fn failed_probe_does_not_report_incompatible_hardware() {
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("探测失败"));
     assert!(details[0].contains("os error 2"));
+}
+
+#[test]
+fn software_fallback_is_ready_before_and_after_native_preflight() {
+    for capable in [false, true] {
+        let (command, args, _, _) = plan(
+            request(
+                GraphicsApi::Auto,
+                OpenGlRenderer::LlvmPipe,
+                VulkanDriver::System,
+                "26.4",
+            ),
+            Catalog {
+                system: Ok(vec![device(vk::API_VERSION_1_2, capable)]),
+                candidates: vec![],
+            },
+        );
+        assert_eq!(
+            args.last().unwrap(),
+            if capable { "vulkan" } else { "opengl" }
+        );
+        assert_eq!(env(&command, "GALLIUM_DRIVER"), Some("llvmpipe".as_ref()));
+    }
 }

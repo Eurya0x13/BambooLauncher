@@ -81,13 +81,8 @@ fn desktop_graphics(req: &Request, runtime: &java::Runtime, control: &Control) -
     )?;
     #[cfg(not(target_os = "linux"))]
     let (renderer, mut details) = {
-        use crate::minecraft::settings::{GraphicsApi, OpenGlRenderer};
         let _ = control;
-        let opengl = match req.game.api {
-            GraphicsApi::Auto | GraphicsApi::OpenGl => req.game.opengl,
-            GraphicsApi::LegacyZink => OpenGlRenderer::Zink,
-            GraphicsApi::Vulkan => OpenGlRenderer::System,
-        };
+        let opengl = req.game.requested_opengl();
         (
             host.apply_opengl(&mut command, opengl, &mut warnings),
             Vec::new(),
@@ -214,11 +209,11 @@ pub fn inspect_with_progress(
                 &req.content.join("game/mods"),
             );
             let warning = !native.is_empty()
-                || route == android_vulkan::Route::OpenGl
+                || route.native == android_vulkan::Route::OpenGl
                     && graphics::prefers_vulkan(req.game.api, graphics::native_requirements(id));
             details.extend(native);
             Graphics {
-                route: route.wire().into(),
+                route: route.primary().wire().into(),
                 details,
                 warning,
             }

@@ -20,6 +20,8 @@
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool active;
+static bool last_submission_vulkan;
+static void startup_submit(unsigned revision, bool accepted, bool vulkan);
 // HotSpot and ART share only this value. No cross-VM references or render waits.
 static atomic_int game_scene;
 
@@ -200,7 +202,7 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
         fprintf(stderr, "Bamboo graphics frame: Vulkan\n");
     if (result == VK_ERROR_DEVICE_LOST && !atomic_exchange(&device_lost, true))
         fprintf(stderr, "Bamboo graphics error: VK_ERROR_DEVICE_LOST\n");
-    if (startup_active && current) bamboo_startup_swap(revision, result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
+    if (startup_active && current) startup_submit(revision, accepted, true);
     // Android can repeat this advisory whenever the compositor rotates an
     // identity swapchain. Keep usable images until the window configuration changes.
     if (result == VK_SUBOPTIMAL_KHR && vulkan_rotation.compositor_rotation && accepted &&
@@ -292,10 +294,15 @@ bool bamboo_startup_register(JNIEnv *env) {
 }
 
 void bamboo_startup_swap(unsigned revision, bool accepted) {
+    startup_submit(revision, accepted, false);
+}
+
+static void startup_submit(unsigned revision, bool accepted, bool vulkan) {
     if (!atomic_load_explicit(&active, memory_order_acquire)) return;
     pthread_mutex_lock(&lock);
     bool submitted = bamboo_startup_submit(&startup, &draw, revision,
         accepted && revision == bamboo_startup_surface_revision());
+    if (submitted) last_submission_vulkan = vulkan;
     const bool ready = startup.handoff == BAMBOO_STARTUP_READY;
     pthread_mutex_unlock(&lock);
     if (submitted) {
@@ -333,10 +340,11 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_game_GameActivity_nativeCompleteStart
     pthread_mutex_lock(&lock);
     const unsigned revision = bamboo_startup_surface_revision();
     const bool completed = bamboo_startup_complete(&startup, revision, expected);
+    const bool vulkan = last_submission_vulkan;
     if (completed) atomic_store_explicit(&active, false, memory_order_release);
     pthread_mutex_unlock(&lock);
     if (completed) {
-        bamboo_runtime_env_handoff();
+        bamboo_runtime_env_handoff(vulkan);
         __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_STARTUP_HANDOFF mode=%s revision=%u",
             expected == BAMBOO_STARTUP_READY ? "lifecycle" : "original-splash", revision);
     }

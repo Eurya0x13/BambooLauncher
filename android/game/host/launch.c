@@ -46,7 +46,7 @@ static bool register_vulkan_game(JNIEnv *env) {
     if ((*env)->CallStaticBooleanMethod(env, type, get, key)) {
         strlcpy(graphics_backend, "vulkan", sizeof(graphics_backend));
     } else {
-        fprintf(stderr, "Bamboo graphics: Vulkan surface lifecycle unavailable - MobileGL\n");
+        fprintf(stderr, "Bamboo graphics: Vulkan surface lifecycle unavailable - OpenGL\n");
         __android_log_print(ANDROID_LOG_WARN, TAG, "Vulkan surface lifecycle unavailable, using OpenGL");
     }
     return prepare_game(env);
@@ -231,7 +231,7 @@ int bamboo_launch(ANativeActivity *activity) {
     fclose(request);
 
     enum { HOME, DIRECTORY, LOCK, LOG, EXIT_STATUS, CLASSPATH, MAIN,
-           LWJGL, LWJGL_NATIVES, JNA_DISPATCH, VULKAN_DRIVER, JAVA_COUNT, FIRST_ARG };
+           LWJGL, LWJGL_NATIVES, JNA_DISPATCH, VULKAN_DRIVER, OPENGL_RENDERER, JAVA_COUNT, FIRST_ARG };
     const char *fields[FIRST_ARG + BAMBOO_MAX_JAVA_ARGS + BAMBOO_MAX_GAME_ARGS];
     size_t count = 0;
     size_t offset = 0;
@@ -268,12 +268,7 @@ int bamboo_launch(ANativeActivity *activity) {
     const char *mesa_loader = NULL;
     bool (*before_main)(JNIEnv *) = prepare_game;
 #if BAMBOO_ANDROID_VULKAN_GAME
-    const BambooZinkRoute plan = bamboo_zink_route(fields[VULKAN_DRIVER]);
-    if (plan.first) {
-        zink = bamboo_probe_zink(plan, legacy, &graphics, fields[LOG]);
-    } else {
-        vulkan_game = strcmp(fields[VULKAN_DRIVER], "opengl") != 0;
-    }
+    vulkan_game = strcmp(fields[VULKAN_DRIVER], "opengl") != 0;
     if (vulkan_game) {
         if (!strcmp(fields[VULKAN_DRIVER], "turnip")) mesa_loader = "libbamboo_vulkan_turnip.so";
         if (!strcmp(fields[VULKAN_DRIVER], "panvk")) mesa_loader = "libbamboo_vulkan_panvk.so";
@@ -287,6 +282,14 @@ int bamboo_launch(ANativeActivity *activity) {
         strlcpy(graphics_backend, "opengl", sizeof(graphics_backend));
         fields[count - 1] = graphics_backend;
         before_main = register_vulkan_game;
+    }
+    // LWJGL resolves its GL provider before Minecraft can retry a failed Vulkan device.
+    const BambooZinkRoute plan = bamboo_zink_route(fields[OPENGL_RENDERER]);
+    if (plan.first) {
+        zink = bamboo_probe_zink(plan, legacy, &graphics, fields[LOG]);
+    } else if (strcmp(fields[OPENGL_RENDERER], "opengl")) {
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "Invalid OpenGL renderer");
+        goto finish;
     }
 #endif
     const char loader_key[] = "-Dbamboo.android.gameLoader=";
@@ -417,7 +420,7 @@ int bamboo_launch(ANativeActivity *activity) {
         .backend = vulkan_game ? "NativeVulkan" : (zink ? "Zink" : (legacy ? "LegacyGLES" : "GLES")),
         .lwjgl = fields[LWJGL],
         .vulkan_driver = fields[VULKAN_DRIVER],
-        .renderer_library = vulkan_game ? "" : bamboo_glfw_egl_library(),
+        .renderer_library = bamboo_glfw_egl_library(),
         .gl_vendor = graphics.vendor,
         .gl_renderer = graphics.renderer,
         .gl_version = graphics.version,

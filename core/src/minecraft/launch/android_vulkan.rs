@@ -15,6 +15,38 @@ pub(super) enum Route {
     Zink(Drivers),
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Plan {
+    pub native: Route,
+    pub opengl: Route,
+}
+
+impl Plan {
+    fn new(
+        native: Route,
+        zink: bool,
+        mut candidates: Drivers,
+        available: impl Fn(Hal) -> bool,
+    ) -> Self {
+        let mut opengl = Route::OpenGl;
+        if zink {
+            candidates.mesa = candidates.mesa.filter(|hal| available(*hal));
+            if candidates.system || candidates.mesa.is_some() {
+                opengl = Route::Zink(candidates);
+            }
+        }
+        Self { native, opengl }
+    }
+
+    pub(super) fn primary(self) -> Route {
+        if self.native == Route::OpenGl {
+            self.opengl
+        } else {
+            self.native
+        }
+    }
+}
+
 impl Route {
     pub(super) fn wire(self) -> &'static str {
         match self {
@@ -212,13 +244,16 @@ pub(super) fn configure(
     game: &GameOptions,
     args: &mut Vec<String>,
     supported: bool,
-) -> (Route, Vec<String>) {
+) -> (Plan, Vec<String>) {
     use crate::minecraft::settings::{GraphicsApi, OpenGlRenderer};
     let requirements = native_requirements(version);
-    let zink = game.opengl == OpenGlRenderer::Zink || game.api == GraphicsApi::LegacyZink;
-    if requirements.is_none() && !zink {
+    let zink = game.requested_opengl() == OpenGlRenderer::Zink;
+    if requirements.is_none() && !zink && game.api != GraphicsApi::Vulkan {
         return (
-            Route::OpenGl,
+            Plan {
+                native: Route::OpenGl,
+                opengl: Route::OpenGl,
+            },
             vec![format!("Minecraft {version} - OpenGL / MobileGL")],
         );
     }
@@ -240,20 +275,20 @@ pub(super) fn configure(
         requirements.filter(|_| requested),
         &mut details,
     );
-    let (mut route, name) =
-        if let Some(requirements) = requirements.filter(|_| supported && requested) {
-            choose(&system, requirements, &game.vulkan, |hal| {
-                if !packaged(hal) {
-                    return Vec::new();
-                }
-                inspect(bundled(hal), Some(requirements), &mut details)
-            })
-        } else {
-            (Route::OpenGl, None)
-        };
+    let (native, name) = if let Some(requirements) = requirements.filter(|_| supported && requested)
+    {
+        choose(&system, requirements, &game.vulkan, |hal| {
+            if !packaged(hal) {
+                return Vec::new();
+            }
+            inspect(bundled(hal), Some(requirements), &mut details)
+        })
+    } else {
+        (Route::OpenGl, None)
+    };
     if requested && name.is_none() {
         details.push(
-            if !supported {
+            if !supported || requirements.is_none() {
                 tr!("当前窗口或加载器不支持原生 Vulkan，已选择 OpenGL。")
             } else {
                 tr!("所选驱动未通过 Vulkan 能力检查，已选择 OpenGL。")
@@ -263,20 +298,26 @@ pub(super) fn configure(
     }
     if let Some(name) = name {
         details.push(tr_format!("选用 Vulkan 驱动 - {}", name));
-    } else if zink {
-        let mut plan = drivers(&system, &game.vulkan);
-        plan.mesa = plan.mesa.filter(|hal| packaged(*hal));
-        if plan.system || plan.mesa.is_some() {
-            route = Route::Zink(plan);
-        }
-        details.push(format!("OpenGL - {}", route.wire()));
+    }
+    let plan = Plan::new(native, zink, drivers(&system, &game.vulkan), packaged);
+    let opengl = plan.opengl;
+    if zink && opengl == Route::OpenGl {
+        details.push(tr!("所选 Vulkan 驱动不可用，Zink 将回退到 MobileGL。").into());
+    }
+    let gl = if opengl == Route::OpenGl {
+        "MobileGL"
     } else {
-        details.push("OpenGL - MobileGL".into());
-    }
+        opengl.wire()
+    };
+    details.push(if native == Route::OpenGl {
+        format!("OpenGL - {gl}")
+    } else {
+        tr_format!("备用 OpenGL 渲染器 - {}", gl)
+    });
     if requirements.is_some() && (supported || requested) {
-        apply(args, route);
+        apply(args, plan.primary());
     }
-    (route, details)
+    (plan, details)
 }
 
 /// Settings only identify the installed Mesa package for this GPU. Do not
@@ -289,28 +330,36 @@ pub fn mesa_driver_label() -> Option<&'static str> {
         .map(Hal::label)
 }
 
-// Read only host records from the launch log. A probe or a JVM exit alone
+// Read host records and Minecraft backend messages from the launch log. A probe or a JVM exit alone
 // never establishes that a renderer presented a frame or caused a crash.
 pub(super) fn runtime_details(route: Route, bytes: &[u8]) -> Vec<String> {
     let mut details = Vec::new();
+    let mut runtime = super::graphics_runtime::RuntimeGraphics::default();
     let mut frame = None;
     let mut failure = None;
     for line in String::from_utf8_lossy(bytes)
         .lines()
         .filter(|line| line.len() <= 512)
     {
+        runtime.read_line(line.trim());
         if let Some(info) = line.strip_prefix("Bamboo graphics: ") {
             if details.len() < 6 {
-                details.push(info.to_string());
+                if info.starts_with("GLES - ") || info.starts_with("Zink - ") {
+                    details.push(tr_format!("OpenGL 探测 - {}", info));
+                } else {
+                    details.push(info.to_string());
+                }
             }
         } else if let Some(value) = line.strip_prefix("Bamboo graphics frame: ") {
             frame = Some(value.to_string());
         } else if let Some(error) = line.strip_prefix("Bamboo graphics error: ") {
             failure = Some(error.to_string());
-        } else if line.starts_with("Zink ") && details.len() < 6 && matches!(route, Route::Zink(_))
-        {
+        } else if line.starts_with("Zink ") && details.len() < 6 {
             details.push(line.to_string());
         }
+    }
+    if runtime.has_evidence() {
+        details.extend(runtime.details());
     }
     if let Some(name) = frame {
         let actual = if name == "Vulkan" {

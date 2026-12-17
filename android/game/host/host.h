@@ -89,7 +89,7 @@ typedef struct {
     const char *device_model;
 } BambooRuntimeEnv;
 void bamboo_runtime_env_record(const BambooRuntimeEnv *env);
-void bamboo_runtime_env_handoff(void);
+void bamboo_runtime_env_handoff(bool native_vulkan);
 bool bamboo_zink_present_hook_active(void);
 unsigned bamboo_zink_frame_cap(void);
 #if BAMBOO_ANDROID_SWAPPY

@@ -1,22 +1,28 @@
-use std::{
-    io::BufRead,
-    process::Child,
-    time::{Duration, Instant},
-};
-
-const STARTUP_LOG_LIMIT: u64 = 1024 * 1024;
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
-
 #[derive(Default)]
-struct RuntimeGraphics {
+pub(super) struct RuntimeGraphics {
     backend: Option<String>,
     driver: Option<String>,
     device: Option<String>,
     failures: Vec<String>,
+    error: Option<String>,
 }
 
 impl RuntimeGraphics {
-    fn read_line(&mut self, line: &str) {
+    pub(super) fn read_line(&mut self, line: &str) {
+        if self.backend.is_none()
+            && self.error.is_none()
+            && self.failures.iter().any(|backend| backend == "Vulkan")
+            && let Some((_, rest)) = line.split_once("VK_ERROR_")
+        {
+            let code: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                .take(80)
+                .collect();
+            if !code.is_empty() {
+                self.error = Some(format!("VK_ERROR_{code}"));
+            }
+        }
         // The official Log4j console config uses XML. A custom console config
         // may emit the same message as plain text after the log prefix.
         let message = if let Some((_, message)) = line.split_once("<log4j:Message><![CDATA[") {
@@ -50,7 +56,11 @@ impl RuntimeGraphics {
         }
     }
 
-    fn details(self) -> Vec<String> {
+    pub(super) fn has_evidence(&self) -> bool {
+        self.backend.is_some() || self.device.is_some() || !self.failures.is_empty()
+    }
+
+    pub(super) fn details(self) -> Vec<String> {
         let mut result = Vec::new();
         if let Some(backend) = self.backend {
             result.push(tr_format!("图形后端 - {}", backend));
@@ -70,48 +80,11 @@ impl RuntimeGraphics {
                 .into_iter()
                 .map(|backend| tr_format!("Minecraft 初始化 {} 失败，错误栈见游戏日志。", backend)),
         );
+        if let Some(error) = self.error {
+            result.push(tr_format!("运行时图形错误 - {}", error));
+        }
         result
     }
-}
-
-/// Read only this child's startup output from the offset captured before spawn.
-pub(in crate::minecraft::launch) fn observe_runtime(
-    child: &mut Child,
-    output: Option<impl BufRead>,
-    mut poll: impl FnMut(&mut Child) -> std::io::Result<Option<std::process::ExitStatus>>,
-) -> Vec<String> {
-    let mut graphics = RuntimeGraphics::default();
-    let Some(output) = output else {
-        return graphics.details();
-    };
-    let mut output = output.take(STARTUP_LOG_LIMIT);
-    let mut line = Vec::new();
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    while Instant::now() < deadline && output.limit() > 0 {
-        match output.read_until(b'\n', &mut line) {
-            Ok(0) => {
-                if !matches!(poll(child), Ok(None)) {
-                    // Drain the bytes written between reaching EOF and child exit.
-                    while matches!(output.read_until(b'\n', &mut line), Ok(1..)) {
-                        graphics.read_line(String::from_utf8_lossy(&line).trim());
-                        line.clear();
-                    }
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Ok(_) if line.ends_with(b"\n") => {
-                graphics.read_line(String::from_utf8_lossy(&line).trim());
-                if graphics.backend.is_some() && graphics.device.is_some() {
-                    break;
-                }
-                line.clear();
-            }
-            Ok(_) => {}
-            Err(_) => break,
-        }
-    }
-    graphics.details()
 }
 
 #[cfg(test)]

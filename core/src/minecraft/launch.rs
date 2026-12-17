@@ -16,6 +16,7 @@ use super::settings::LaunchCommands;
 mod game_agent;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod graphics;
+mod graphics_runtime;
 pub mod health;
 mod heap;
 #[cfg(not(target_os = "android"))]
@@ -868,12 +869,7 @@ fn run(
             }
             #[cfg(not(target_os = "linux"))]
             let renderer = {
-                use super::settings::{GraphicsApi, OpenGlRenderer};
-                let opengl = match request.game.api {
-                    GraphicsApi::Auto | GraphicsApi::OpenGl => request.game.opengl,
-                    GraphicsApi::LegacyZink => OpenGlRenderer::Zink,
-                    GraphicsApi::Vulkan => OpenGlRenderer::System,
-                };
+                let opengl = request.game.requested_opengl();
                 host.apply_opengl(&mut command, opengl, &mut warnings)
             };
             #[cfg(any(target_os = "linux", windows))]
@@ -1035,17 +1031,6 @@ fn spawn_and_wait(
     let result = (|| {
         let mut startup_output = File::open(log_path(&request.instance))?;
         startup_output.seek(SeekFrom::End(0))?;
-        #[cfg(target_os = "linux")]
-        let observe_graphics =
-            graphics::accepts_graphics_backend(&request.version) || !request.game.gpu.is_empty();
-        #[cfg(target_os = "linux")]
-        let graphics_output = observe_graphics
-            .then(|| {
-                let mut output = File::open(log_path(&request.instance)).ok()?;
-                output.seek(SeekFrom::End(0)).ok()?;
-                Some(BufReader::new(output))
-            })
-            .flatten();
         let mut child = command.spawn().context("创建 Minecraft 进程")?;
         spawned = true;
         let _attached = process.attach(child.id());
@@ -1075,22 +1060,27 @@ fn spawn_and_wait(
             let _ = writeln!(log, "{warning}");
             report(Event::Warning(warning));
         }
-        wait_for_game_start(&mut child, BufReader::new(startup_output), process, report)?;
-        #[cfg(any(target_os = "linux", windows))]
-        if let Some(monitor) = &monitor {
-            monitor.game_ready();
-        }
-        report(Event::Started);
-        #[cfg(target_os = "linux")]
-        if observe_graphics {
-            let details = vulkan::observe_runtime(&mut child, graphics_output, |child| {
-                process.poll(child, report)
-            });
+        let mut graphics = graphics_runtime::RuntimeGraphics::default();
+        let started = wait_for_game_start(
+            &mut child,
+            BufReader::new(startup_output),
+            process,
+            report,
+            &mut graphics,
+        );
+        if graphics.has_evidence() {
+            let details = graphics.details();
             for detail in &details {
                 let _ = writeln!(log, "Minecraft - {detail}");
             }
             report(Event::GraphicsRuntime(details));
         }
+        started?;
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(monitor) = &monitor {
+            monitor.game_ready();
+        }
+        report(Event::Started);
         let exit = process
             .wait(&mut child, report)
             .context("获取 Minecraft 退出状态")?;
@@ -1124,6 +1114,7 @@ fn wait_for_game_start(
     mut output: impl BufRead,
     process: &process::Controller,
     report: &impl Fn(Event),
+    graphics: &mut graphics_runtime::RuntimeGraphics,
 ) -> Result<()> {
     let mut line = Vec::new();
     loop {
@@ -1142,6 +1133,9 @@ fn wait_for_game_start(
         }
         if line.ends_with(b"\n") {
             let message = String::from_utf8_lossy(&line);
+            if line.len() <= 1024 {
+                graphics.read_line(message.trim());
+            }
             // Modern and legacy clients log texture atlas creation after renderer initialization.
             if message.contains("Created: ") && message.contains("atlas") {
                 return Ok(());

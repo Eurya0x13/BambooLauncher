@@ -195,6 +195,16 @@ pub struct GameOptions {
     pub jvm_args: String,
 }
 
+impl GameOptions {
+    pub(crate) fn requested_opengl(&self) -> OpenGlRenderer {
+        if self.api == GraphicsApi::LegacyZink {
+            OpenGlRenderer::Zink
+        } else {
+            self.opengl
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct InstanceOptions {

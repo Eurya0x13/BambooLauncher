@@ -14,11 +14,9 @@ use super::{
         prefers_vulkan, set_backend,
     },
 };
-use crate::minecraft::settings::{GameOptions, GraphicsApi, OpenGlRenderer, VulkanDriver};
+use crate::minecraft::settings::{OpenGlRenderer, VulkanDriver};
 
 pub mod gpu;
-mod runtime;
-pub(super) use runtime::observe_runtime;
 
 pub const PROBE_ARGUMENT: &str = "--bamboo-vulkan-probe";
 const RESULT_PREFIX: &str = "BAMBOO_VULKAN_RESULT ";
@@ -219,21 +217,11 @@ fn java_matches_host(arch: &str) -> bool {
     }
 }
 
-fn requested_opengl(game: &GameOptions) -> OpenGlRenderer {
-    if game.api == GraphicsApi::LegacyZink {
-        OpenGlRenderer::Zink
-    } else {
-        game.opengl
-    }
-}
-
 fn needs_vulkan_probe(host: &HostOptions, request: &Request, java_arch: &str) -> bool {
     java_matches_host(java_arch)
-        && if prefers_vulkan(request.game.api, native_requirements(&request.version)) {
-            accepts_graphics_backend(&request.version)
-        } else {
-            host.zink && requested_opengl(&request.game) == OpenGlRenderer::Zink
-        }
+        && ((prefers_vulkan(request.game.api, native_requirements(&request.version))
+            && accepts_graphics_backend(&request.version))
+            || (host.zink && request.game.requested_opengl() == OpenGlRenderer::Zink))
 }
 
 pub(super) fn configure(
@@ -276,21 +264,44 @@ fn configure_from_catalog(
     let mut diagnostics = catalog
         .map(|catalog| catalog.diagnostics(requirements))
         .unwrap_or_default();
-    let opengl = requested_opengl(game);
-    let zink = !native && opengl == OpenGlRenderer::Zink && host.zink;
-    let pick = if native && !backend_option {
-        warnings.push(
-            tr!("原生 Vulkan 检查从 Minecraft 26.2 正式版起生效，本次使用系统 OpenGL。").into(),
-        );
-        None
-    } else if (native || zink) && !java_matches_host(java_arch) {
-        warnings
-            .push(tr!("Java 与启动器架构不同，无法验证 Vulkan 驱动，已回退到系统 OpenGL。").into());
-        None
-    } else {
+    let opengl = game.requested_opengl();
+    let compatible = java_matches_host(java_arch);
+    let zink = opengl == OpenGlRenderer::Zink && host.zink && compatible;
+    let pick = if native && backend_option && compatible {
         catalog.and_then(|catalog| catalog.pick(&game.vulkan, requirements, warnings))
+    } else {
+        None
     };
+    let use_native = pick.is_some();
+    if native && !backend_option {
+        warnings
+            .push(tr!("原生 Vulkan 检查从 Minecraft 26.2 正式版起生效，本次使用 OpenGL。").into());
+    } else if (native || zink) && !compatible {
+        warnings.push(tr!("Java 与启动器架构不同，无法验证 Vulkan 驱动，已回退到 OpenGL。").into());
+    } else if native && !use_native {
+        warnings.push(
+            if catalog.is_some_and(|catalog| catalog.system.is_ok()) {
+                tr!("Vulkan 设备未满足 Minecraft 的启动要求，已回退到 OpenGL。")
+            } else {
+                tr!("Vulkan 探测失败，无法确认设备兼容性，已回退到 OpenGL。详情请查看启动日志。")
+            }
+            .into(),
+        );
+    }
 
+    // Zink can work even when the ICD lacks Minecraft's native extensions.
+    let pick = pick.or_else(|| {
+        if !zink {
+            return None;
+        }
+        let mut gl_warnings = Vec::new();
+        let choice = catalog?.pick(&game.vulkan, None, &mut gl_warnings);
+        if !native || !backend_option {
+            warnings.extend(gl_warnings);
+        }
+        choice
+    });
+    let requirements = requirements.filter(|_| use_native);
     if let Some(pick) = pick {
         if let Some(path) = pick.manifest {
             manifest_environment(command, path);
@@ -307,35 +318,11 @@ fn configure_from_catalog(
                 .collect::<Vec<_>>()
                 .join(" / ")
         ));
-        if native {
-            set_backend(args, "vulkan");
-            gpu::configure(
-                command,
-                &game.gpu,
-                gpu::Backend::Vulkan,
-                &mut diagnostics,
-                warnings,
-            );
-            return (tr!("原生 Vulkan 优先"), diagnostics);
-        }
     }
-
     if backend_option {
-        set_backend(args, "opengl");
+        set_backend(args, if use_native { "vulkan" } else { "opengl" });
     }
-    let renderer = if native {
-        if backend_option && java_matches_host(java_arch) {
-            let warning = if catalog.is_some_and(|catalog| catalog.system.is_ok()) {
-                tr!("Vulkan 设备未满足 Minecraft 的启动要求，已回退到系统 OpenGL。")
-            } else {
-                tr!(
-                    "Vulkan 探测失败，无法确认设备兼容性，已回退到系统 OpenGL。详情请查看启动日志。"
-                )
-            };
-            warnings.push(warning.into());
-        }
-        OpenGlRenderer::System
-    } else if opengl == OpenGlRenderer::Zink && pick.is_none() {
+    let renderer = if opengl == OpenGlRenderer::Zink && (!zink || pick.is_none()) {
         warnings.push(
             tr!("当前宿主没有检测到 Mesa Zink 与可用 Vulkan 驱动，已回退到系统 OpenGL。").into(),
         );
@@ -343,12 +330,24 @@ fn configure_from_catalog(
     } else {
         opengl
     };
+    // Minecraft retries OpenGL inside the same JVM after vkCreateDevice fails.
+    let label = host.apply_opengl(command, renderer, warnings);
+    if use_native {
+        diagnostics.push(tr_format!("备用 OpenGL 渲染器 - {}", label));
+        gpu::configure(
+            command,
+            &game.gpu,
+            gpu::Backend::Vulkan,
+            &mut diagnostics,
+            warnings,
+        );
+        return (tr!("原生 Vulkan 优先"), diagnostics);
+    }
     let backend = match renderer {
         OpenGlRenderer::LlvmPipe if host.software_gl => gpu::Backend::Software,
         OpenGlRenderer::Zink if host.zink => gpu::Backend::Zink,
         _ => gpu::Backend::OpenGl,
     };
-    let label = host.apply_opengl(command, renderer, warnings);
     gpu::configure(command, &game.gpu, backend, &mut diagnostics, warnings);
     (label, diagnostics)
 }
