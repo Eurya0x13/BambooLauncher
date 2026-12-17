@@ -255,7 +255,7 @@ java_inputs=(
     "$java_sources/dev/bamboo/game/OpenALOutput.java"
     "$java_sources/dev/bamboo/game/StartupPanel.java"
     "$java_sources/dev/bamboo/game/GameTextInput.java"
-    "$java_sources/dev/bamboo/game/GameInputBar.java"
+    "$java_sources/dev/bamboo/game/GameInputControls.java"
     "$java_sources/dev/bamboo/game/GameEditConnection.java"
     "$java_sources/dev/bamboo/game/ExternalInput.java"
     "$java_sources/dev/bamboo/game/GameInputKeys.java"

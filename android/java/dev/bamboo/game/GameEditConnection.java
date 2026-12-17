@@ -17,29 +17,21 @@ final class GameEditConnection extends BaseInputConnection {
         void edit(int[] codePoints, int key, int mods, int count);
     }
 
-    interface Listener {
-        void onComposingChanged(String composing);
-    }
-
     private final View target;
     private final InputMethodManager imm;
     private final Destination destination;
-    private final Listener listener;
     private boolean active = true;
     private int batchDepth;
-    private String lastComposing = "";
 
-    GameEditConnection(View target, Destination destination, Listener listener) {
+    GameEditConnection(View target, Destination destination) {
         super(target, true);
         this.target = target;
         this.imm = target.getContext().getSystemService(InputMethodManager.class);
         this.destination = destination;
-        this.listener = listener;
         resetToSentinel(false);
     }
 
     void invalidate() {
-        notifyComposing("");
         active = false;
     }
 
@@ -66,7 +58,6 @@ final class GameEditConnection extends BaseInputConnection {
         removeComposingSpans(ed);
         ed.replace(0, ed.length(), String.valueOf(SENTINEL));
         Selection.setSelection(ed, SENTINEL_CURSOR);
-        notifyComposing("");
         if (sync) maybeSyncSelection();
     }
 
@@ -79,12 +70,6 @@ final class GameEditConnection extends BaseInputConnection {
             if (c != SENTINEL) builder.append(c);
         }
         return builder.toString();
-    }
-
-    private void notifyComposing(String value) {
-        if (!active || listener == null || lastComposing.equals(value)) return;
-        lastComposing = value;
-        listener.onComposingChanged(value);
     }
 
     private void maybeSyncSelection() {
@@ -126,7 +111,6 @@ final class GameEditConnection extends BaseInputConnection {
         ensureSentinel();
         boolean result = super.setComposingText(text, newCursorPosition);
         ensureSentinel();
-        notifyComposing(currentUserText());
         maybeSyncSelection();
         return result;
     }
@@ -137,7 +121,6 @@ final class GameEditConnection extends BaseInputConnection {
         int clampedStart = Math.max(SENTINEL_CURSOR, start);
         int clampedEnd = Math.max(SENTINEL_CURSOR, end);
         boolean result = super.setComposingRegion(clampedStart, clampedEnd);
-        notifyComposing(currentUserText());
         maybeSyncSelection();
         return result;
     }
@@ -222,9 +205,9 @@ final class GameEditConnection extends BaseInputConnection {
         }
         if (right > hi) ed.delete(hi, right);
         if (left < lo) ed.delete(left, lo);
-        if (ed.length() == SENTINEL_CURSOR) resetToSentinel(true);
-        else {
-            notifyComposing(currentUserText());
+        if (ed.length() == SENTINEL_CURSOR) {
+            resetToSentinel(true);
+        } else {
             maybeSyncSelection();
         }
         return true;

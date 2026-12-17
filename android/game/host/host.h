@@ -45,7 +45,6 @@ void bamboo_sdl_release_vulkan_window(void);
 #endif
 
 // Geometry is in game-window pixels. A negative bottom means no reported area.
-void bamboo_text_input_start(int bottom);
 void bamboo_text_input_area(int bottom);
 void bamboo_text_input_stop(void);
 void bamboo_text_input_clicked(void);

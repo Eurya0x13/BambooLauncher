@@ -13,7 +13,7 @@ cd "$scratch"
 mkdir classes
 javac --release 8 -cp "$platform" -d classes \
     "$root/android/java/dev/bamboo/game/GameTextInput.java" \
-    "$root/android/java/dev/bamboo/game/GameInputBar.java" \
+    "$root/android/java/dev/bamboo/game/GameInputControls.java" \
     "$root/android/java/dev/bamboo/game/GameInputKeys.java" \
     "$root/android/java/dev/bamboo/game/GameEditConnection.java" "$root/test/android/java/GameEditConnectionTest.java"
 jar cf classes.jar -C classes .

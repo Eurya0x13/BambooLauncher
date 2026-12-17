@@ -1,7 +1,5 @@
 package dev.bamboo.game;
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
@@ -10,11 +8,9 @@ import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.SurfaceView;
 import android.view.WindowInsets;
-import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
-import java.util.List;
 
 /**
  * The game surface is the IME target. Only the current composition belongs to Android.
@@ -38,33 +34,22 @@ final class GameTextInput extends SurfaceView {
     private boolean sawKeyboard, imeVisible;
     private int imeHeight;
     private int bottom = -1;
-    private boolean zh = true;
-    private int preferredModeId;
-    private float preferredRefreshRate;
+    final GameInputControls controls;
     private GameEditConnection connection;
-    private GameInputBar inputBar;
     private String commandDraft;
 
-    GameTextInput(Context context) {
+    GameTextInput(Context context, boolean zh) {
         super(context);
         keyboard = context.getSystemService(InputMethodManager.class);
         // The IME focuses the full game surface. Only Minecraft draws focus feedback.
         setDefaultFocusHighlightEnabled(false);
         setFocusableInTouchMode(true);
-        if (Build.VERSION.SDK_INT >= 30) {
-            setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
-                    WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-                @Override public WindowInsets onProgress(WindowInsets insets,
-                        List<WindowInsetsAnimation> running) {
-                    int bottomInset = insets.getInsets(WindowInsets.Type.ime()).bottom;
-                    boolean visible = insets.isVisible(WindowInsets.Type.ime());
-                    if (inputBar != null && session != 0) {
-                        inputBar.updatePosition(GameTextInput.this, bottomInset, visible);
-                    }
-                    return insets;
-                }
-            });
-        } else {
+        controls = new GameInputControls(context, zh, key -> {
+            if (session == 0) return;
+            if (connection != null) connection.finishComposingText();
+            edit(session, null, key, 0, 1);
+        });
+        if (Build.VERSION.SDK_INT < 30) {
             Rect visible = new Rect();
             getViewTreeObserver().addOnGlobalLayoutListener(() -> {
                 getWindowVisibleDisplayFrame(visible);
@@ -76,16 +61,6 @@ final class GameTextInput extends SurfaceView {
                 keyboardBounds(hidden > navigation ? hidden : 0, hidden > navigation);
             });
         }
-    }
-
-    void setLanguage(boolean zh) {
-        this.zh = zh;
-    }
-
-    void syncDisplayMode(int modeId, float refreshRate) {
-        preferredModeId = modeId;
-        preferredRefreshRate = refreshRate;
-        if (inputBar != null) inputBar.syncDisplayMode(modeId, refreshRate);
     }
 
     void command(String draft) {
@@ -105,7 +80,7 @@ final class GameTextInput extends SurfaceView {
     private void openAt(int anchor, boolean openChat) {
         bottom = anchor;
         if (session != 0) {
-            showInputBar();
+            applyOffset();
             return;
         }
         if (awaitingChatUntil != 0) return;
@@ -121,57 +96,8 @@ final class GameTextInput extends SurfaceView {
                 endSession();
                 return;
             }
-            showInputBar();
+            applyOffset();
         }
-    }
-
-    private void showInputBar() {
-        if (session == 0) return;
-        if (inputBar == null) {
-            inputBar = new GameInputBar(getContext(), zh, new GameInputBar.Callbacks() {
-                @Override public void onKey(int glfwKey) {
-                    if (session == 0) return;
-                    if (connection != null) connection.finishComposingText();
-                    edit(session, null, glfwKey, 0, 1);
-                }
-
-                @Override public void onPaste() {
-                    pasteFromClipboard();
-                }
-
-                @Override public void onEnter() {
-                    if (session == 0) return;
-                    if (connection != null) {
-                        connection.flushAndEnter();
-                    } else {
-                        edit(session, null, GameInputKeys.ENTER, 0, 1);
-                    }
-                }
-
-                @Override public void onClose() {
-                    cancel();
-                }
-            });
-            inputBar.syncDisplayMode(preferredModeId, preferredRefreshRate);
-        }
-        applyOffset();
-        inputBar.show(this, imeHeight, imeVisible);
-    }
-
-    private void pasteFromClipboard() {
-        if (session == 0) return;
-        ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
-        if (clipboard == null || !clipboard.hasPrimaryClip()) return;
-        ClipData clip = clipboard.getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0) return;
-        CharSequence raw = clip.getItemAt(0).coerceToText(getContext());
-        if (raw == null || raw.length() == 0) return;
-        if (connection != null) connection.finishComposingText();
-        int[] points = raw.toString().codePoints()
-                .filter(c -> c != GameEditConnection.SENTINEL && GameInputKeys.printable(c))
-                .toArray();
-        if (points.length == 0) return;
-        edit(session, points, 0, 0, 0);
     }
 
     void cursorChanged(boolean captured) {
@@ -198,7 +124,7 @@ final class GameTextInput extends SurfaceView {
         if (!captured && kind == START) openAt(position, false);
         else if (session != 0 && kind == AREA) {
             bottom = position;
-            showInputBar();
+            applyOffset();
         }
     }
 
@@ -221,10 +147,12 @@ final class GameTextInput extends SurfaceView {
             return;
         }
         applyOffset();
-        if (inputBar != null) inputBar.updatePosition(this, imeHeight, imeVisible);
     }
 
     private void applyOffset() {
+        boolean show = session != 0 && imeVisible;
+        if (show && controls.getVisibility() != VISIBLE) controls.requestApplyInsets();
+        controls.setVisibility(show ? VISIBLE : GONE);
         float density = getResources().getDisplayMetrics().density;
         int next = session == 0 ? 0 : editorOffset(getHeight(), imeHeight, imeVisible, bottom, density);
         if (next == offset) return;
@@ -234,12 +162,14 @@ final class GameTextInput extends SurfaceView {
     }
 
     static int editorOffset(int height, int imeHeight, boolean visible, int bottom, float density) {
-        int obscured = GameInputBar.occupiedHeight(height, imeHeight, visible, density);
+        // Floating keyboards may report zero or only the navigation inset.
+        if (!visible || imeHeight < Math.round(100 * Math.max(1f, density)) ||
+                imeHeight >= height) return 0;
         int padding = Math.round(18 * density);
-        if (obscured == 0 || bottom < 0) return 0;
+        if (bottom < 0) return 0;
         int target = Math.min(height, bottom);
         target += Math.min(Math.max(0, padding), height - target);
-        return Math.max(0, target - (height - obscured));
+        return Math.max(0, target - (height - imeHeight));
     }
 
     private void endSession() {
@@ -249,10 +179,6 @@ final class GameTextInput extends SurfaceView {
         bottom = -1;
         applyOffset();
         discardConnection();
-        if (inputBar != null) {
-            inputBar.dismiss();
-            inputBar = null;
-        }
     }
 
     private void discardConnection() {
@@ -282,9 +208,7 @@ final class GameTextInput extends SurfaceView {
         discardConnection();
         final long ticket = session;
         connection = new GameEditConnection(this, (characters, key, mods, count) ->
-                edit(ticket, characters, key, mods, count), composing -> {
-            if (session == ticket && inputBar != null) inputBar.setComposing(composing);
-        });
+                edit(ticket, characters, key, mods, count));
         return connection;
     }
 

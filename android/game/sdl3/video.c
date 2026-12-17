@@ -475,7 +475,9 @@ static int text_input_bottom(SDL_Window *window) {
 static bool start_text_input(SDL_VideoDevice *device, SDL_Window *window, SDL_PropertiesID props) {
     (void)device;
     (void)props;
-    bamboo_text_input_start(text_input_bottom(window));
+    // SDL starts text input for autofocus too. Only an editor click or the
+    // explicit keyboard control may open the IME. Keep the caret anchor.
+    bamboo_text_input_area(text_input_bottom(window));
     return true;
 }
 

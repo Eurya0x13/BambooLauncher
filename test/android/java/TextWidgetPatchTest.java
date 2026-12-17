@@ -12,6 +12,7 @@ import org.objectweb.asm.tree.MethodNode;
 
 public final class TextWidgetPatchTest {
     public static void main(String[] args) throws Exception {
+        for (String client : args) checkClient(client);
         ClassNode editor = new ClassNode();
         try (InputStream fixture = Editor.class.getResourceAsStream("TextWidgetPatchTest$Editor.class")) {
             new ClassReader(fixture).accept(editor, 0);
@@ -43,6 +44,32 @@ public final class TextWidgetPatchTest {
             }
         }
         if (hooks != 1) throw new AssertionError("Expected one click notification, got " + hooks);
+    }
+
+    private static void checkClient(String client) throws Exception {
+        try (java.util.zip.ZipFile jar = new java.util.zip.ZipFile(client)) {
+            for (String name : new String[]{"EditBox", "MultiLineEditBox"}) {
+                String path = "net/minecraft/client/gui/components/" + name + ".class";
+                try (InputStream input = jar.getInputStream(jar.getEntry(path))) {
+                    byte[] patched = TextWidgetPatch.transform(input.readAllBytes());
+                    if (patched == null) throw new AssertionError("No click hook in " + name);
+                    ClassNode widget = new ClassNode();
+                    new ClassReader(patched).accept(widget, 0);
+                    int hooks = 0;
+                    for (MethodNode method : widget.methods) {
+                        for (AbstractInsnNode op : method.instructions) {
+                            if (op instanceof MethodInsnNode call &&
+                                    call.name.equals("textInputClicked")) {
+                                if (!method.name.equals("onClick"))
+                                    throw new AssertionError(method.name);
+                                hooks++;
+                            }
+                        }
+                    }
+                    if (hooks != 1) throw new AssertionError(name + " hooks=" + hooks);
+                }
+            }
+        }
     }
 
     private static MethodNode clickMethod(ClassNode widget) {

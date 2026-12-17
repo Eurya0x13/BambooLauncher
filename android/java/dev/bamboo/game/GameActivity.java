@@ -188,8 +188,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             boolean zh = lang == null || lang.startsWith("zh");
             controlProfile = ControlProfile.parseProfile(getIntent().getStringExtra(TOUCH_LAYOUT), zh);
             hudOptions = new FrameRateHud.Options(this);
-            textInput = new GameTextInput(this);
-            textInput.setLanguage(zh);
+            textInput = new GameTextInput(this, zh);
             external = new ExternalInput(textInput);
             int scale = getIntent().getIntExtra(RENDER_PERCENT, 100);
             if (scale >= 50 && scale < 100) {
@@ -201,6 +200,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             }
             textInput.getHolder().addCallback(this);
             addContentView(textInput, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            addContentView(textInput.controls, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -584,9 +585,6 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
         if (frameRateHud != null) {
             frameRateHud.syncDisplayMode(modeId, rate);
-        }
-        if (textInput != null) {
-            textInput.syncDisplayMode(modeId, rate);
         }
     }
 

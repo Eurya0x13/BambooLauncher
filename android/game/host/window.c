@@ -423,15 +423,6 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeViewport(
     pthread_mutex_unlock(&input_queue.lock);
 }
 
-void bamboo_text_input_start(int bottom) {
-    pthread_mutex_lock(&input_queue.lock);
-    if (input_queue.enabled && input_queue.text_window) {
-        input_queue.text_request = TEXT_INPUT_START;
-        input_queue.text_bottom = bamboo_view_bottom(bottom, input_queue.view_height, input_queue.buffer_height);
-    }
-    pthread_mutex_unlock(&input_queue.lock);
-}
-
 void bamboo_text_input_area(int bottom) {
     pthread_mutex_lock(&input_queue.lock);
     bottom = bamboo_view_bottom(bottom, input_queue.view_height, input_queue.buffer_height);

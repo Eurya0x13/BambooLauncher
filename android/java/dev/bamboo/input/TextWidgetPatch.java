@@ -1,16 +1,12 @@
 package dev.bamboo.input;
 
 import dev.bamboo.startup.StartupSignals;
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -37,11 +33,6 @@ public final class TextWidgetPatch implements Opcodes {
 
     public static void install(Instrumentation agent, String client) {
         if (!StartupSignals.available() || client == null) return;
-        try (ZipFile jar = new ZipFile(client)) {
-            if (usesSdlTextInput(jar)) return;
-        } catch (IOException unavailable) {
-            return;
-        }
         agent.addTransformer(new ClassFileTransformer() {
             @Override public byte[] transform(ClassLoader loader, String name, Class<?> redefining,
                     ProtectionDomain domain, byte[] bytes) {
@@ -56,17 +47,6 @@ public final class TextWidgetPatch implements Opcodes {
         });
     }
 
-    static boolean usesSdlTextInput(ZipFile client) throws IOException {
-        ZipEntry manager = client.getEntry("com/mojang/blaze3d/platform/TextInputManager.class");
-        if (manager == null || manager.getSize() <= 0 || manager.getSize() > 65536) return false;
-        byte[] code = new byte[(int) manager.getSize()];
-        try (InputStream input = client.getInputStream(manager);
-                java.io.DataInputStream data = new java.io.DataInputStream(input)) {
-            data.readFully(code);
-        }
-        return contains(code, token("org/lwjgl/sdl/SDLKeyboard")) && contains(code, token("SDL_StartTextInput"));
-    }
-
     static byte[] transform(byte[] bytes) {
         boolean multiline = contains(bytes, MULTILINE);
         boolean namedEditor = multiline || contains(bytes, SINGLE);
@@ -77,7 +57,7 @@ public final class TextWidgetPatch implements Opcodes {
         ClassNode widget = new ClassNode(ASM9);
         reader.accept(widget, 0);
         FieldInsnNode editable = editableField(widget, multiline);
-        if (editable == null) return null;
+        if (editable == null && !(multiline && delegatesTextInsertion(widget))) return null;
         MethodNode click = null;
         AbstractInsnNode placedCaret = null;
         int legacyHitSlot = -1;
@@ -108,6 +88,32 @@ public final class TextWidgetPatch implements Opcodes {
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         widget.accept(writer);
         return writer.toByteArray();
+    }
+
+    // Newer multiline widgets delegate insertion to a text model without an
+    // editable flag. Only accept the direct, unconditional insertion path.
+    private static boolean delegatesTextInsertion(ClassNode widget) {
+        for (MethodNode method : widget.methods) {
+            Type[] args = Type.getArgumentTypes(method.desc);
+            if (args.length != 1 || args[0].getSort() != Type.OBJECT ||
+                    Type.getReturnType(method.desc).getSort() != Type.BOOLEAN) continue;
+            List<AbstractInsnNode> ops = instructions(method);
+            int i = ops.size() - 7;
+            if (i < 0 || ops.get(i).getOpcode() != ALOAD ||
+                    ops.get(i + 1).getOpcode() != GETFIELD || ops.get(i + 2).getOpcode() != ALOAD ||
+                    !(ops.get(i + 3) instanceof MethodInsnNode) ||
+                    !(ops.get(i + 4) instanceof MethodInsnNode) ||
+                    ops.get(i + 5).getOpcode() != ICONST_1 ||
+                    ops.get(i + 6).getOpcode() != IRETURN) continue;
+            FieldInsnNode model = (FieldInsnNode) ops.get(i + 1);
+            MethodInsnNode text = (MethodInsnNode) ops.get(i + 3);
+            MethodInsnNode insert = (MethodInsnNode) ops.get(i + 4);
+            if (model.owner.equals(widget.name) && model.desc.equals("L" + insert.owner + ";") &&
+                    text.owner.equals(args[0].getInternalName()) &&
+                    text.desc.equals("()Ljava/lang/String;") &&
+                    insert.desc.equals("(Ljava/lang/String;)V")) return true;
+        }
+        return false;
     }
 
     private static FieldInsnNode editableField(ClassNode widget, boolean multiline) {
@@ -182,8 +188,12 @@ public final class TextWidgetPatch implements Opcodes {
 
     private static InsnList notifyClick(FieldInsnNode field, int hitSlot) {
         InsnList hook = new InsnList();
-        hook.add(new VarInsnNode(ALOAD, 0));
-        hook.add(new FieldInsnNode(GETFIELD, field.owner, field.name, field.desc));
+        if (field == null) {
+            hook.add(new InsnNode(ICONST_1));
+        } else {
+            hook.add(new VarInsnNode(ALOAD, 0));
+            hook.add(new FieldInsnNode(GETFIELD, field.owner, field.name, field.desc));
+        }
         if (hitSlot >= 0) {
             hook.add(new VarInsnNode(ILOAD, hitSlot));
             hook.add(new InsnNode(IAND));
