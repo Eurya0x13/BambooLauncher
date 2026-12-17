@@ -9,8 +9,8 @@ vulkan_driver_config() {
             driver_library=libvulkan_panfrost.so
             driver_notice=PANVK-NOTICE
             archive_name=jmvk.zip
-            driver_url=https://github.com/JimVulkan/mali-panvk/releases/download/v1.6.0/mali-panvk-27.0.0-devel-r10.zip
-            driver_sha256=7e97db4d79d81ec9461d1e0676b62a865561cb56e21c151693aa25ffbe749f1c
+            driver_url=https://github.com/JimVulkan/mali-panvk/releases/download/v1.7.0/mali-panvk-27.0.0-devel-r11.zip
+            driver_sha256=fb2ddaa2456988e458fc39ece5ede507729c22f138477f481e185d38596b8dc3
             ;;
         turnip)
             driver_id=VK_DRIVER_ID_MESA_TURNIP
