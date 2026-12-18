@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="update_install_failed">The system could not install the update. Your current version is unchanged.</string>
+    <string name="update_install_failed">
+        The system could not install the update. Your current version is unchanged.
+    </string>
     <string name="startup_wordmark" translatable="false">Bamboo Launcher</string>
-    <string name="startup_copyright">Minecraft copyright belongs to Mojang Studios and Microsoft.</string>
-    <string name="startup_affiliation">Unofficial Minecraft launcher. Not approved by or associated with Mojang or Microsoft.</string>
+    <string name="startup_copyright">
+        Minecraft copyright belongs to Mojang Studios and Microsoft.
+    </string>
+    <string name="startup_affiliation">
+        Unofficial Minecraft launcher. Not approved by or associated with Mojang or Microsoft.
+    </string>
     <string name="startup_overall_progress">Overall progress</string>
     <string name="startup_stage_progress">Current stage progress</string>
     <string name="startup_stages_complete">%1$d / %2$d stages complete</string>
@@ -55,8 +61,12 @@
     <string name="game_current_layout">Active layout</string>
     <string name="game_sensitivity_x">Horizontal sensitivity</string>
     <string name="game_sensitivity_y">Vertical sensitivity</string>
-    <string name="game_layout_hint">Adjust the position, size and bindings of touch controls.</string>
-    <string name="game_sensitivity_failed">Could not save sensitivity. Restored the previous value.</string>
+    <string name="game_layout_hint">
+        Adjust the position, size and bindings of touch controls.
+    </string>
+    <string name="game_sensitivity_failed">
+        Could not save sensitivity. Restored the previous value.
+    </string>
     <string name="game_device_info">Device information</string>
     <string name="game_device">Device model</string>
     <string name="game_system">System and architecture</string>

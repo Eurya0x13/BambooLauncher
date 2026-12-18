@@ -4,7 +4,7 @@
     android:versionCode="1"
     android:versionName="1">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
-    <!-- The pinned Android OpenJDK 21 build loses heap pointer tags during VM allocation cleanup. -->
+    <!-- The pinned OpenJDK 21 build loses heap pointer tags during VM allocation cleanup. -->
     <application android:label="Bamboo Game Runtime"
         android:appCategory="game"
         android:debuggable="true" android:allowBackup="false"
@@ -15,7 +15,8 @@
             android:process=":game"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges=
+                "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
             android:screenOrientation="sensorLandscape">
             <meta-data android:name="android.app.lib_name" android:value="bamboo_game" />
             <intent-filter>

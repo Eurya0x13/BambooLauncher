@@ -26,13 +26,16 @@
         <service android:name=".RoomService" android:process=":terracotta"
             android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-initiated Minecraft room hosting and peer port forwarding during gameplay" />
+                android:value=
+                    "User-initiated Minecraft room hosting and peer port forwarding during gameplay"
+                />
         </service>
         <activity
             android:name=".LauncherActivity"
             android:exported="true"
             android:theme="@style/BambooLauncherTheme"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges=
+                "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
             android:screenOrientation="landscape"
             android:windowSoftInputMode="adjustResize">
             <meta-data android:name="android.app.lib_name" android:value="bamboo_launcher" />
@@ -48,7 +51,8 @@
         <activity
             android:name="dev.bamboo.game.LayoutEditorActivity"
             android:exported="false"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges=
+                "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <activity
@@ -56,7 +60,8 @@
             android:process=":game"
             android:exported="false"
             android:enableOnBackInvokedCallback="true"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges=
+                "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
             android:screenOrientation="sensorLandscape">
             <meta-data android:name="android.app.lib_name" android:value="bamboo_game" />
         </activity>
