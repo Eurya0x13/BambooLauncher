@@ -32,7 +32,9 @@ static void game_scene_changed(JNIEnv *env, jclass cls, jint scene) {
     atomic_store_explicit(&game_scene, scene & 7, memory_order_relaxed);
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeThermalStatus(JNIEnv *env, jclass cls, jint status) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeThermalStatus(JNIEnv *env,
+                                                                             jclass cls,
+                                                                             jint status) {
     (void)env;
     (void)cls;
     bamboo_thread_sched_thermal(status);
@@ -160,8 +162,11 @@ static jint vulkan_pre_transform(JNIEnv *env, jclass cls, jint current, jint sup
     if (vulkan_rotation.compositor_rotation) {
         vulkan_rotation.size_revision = bamboo_window_size_revision();
         vulkan_rotation.geometry_revision = bamboo_display_geometry_revision();
-        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_VK_COMPOSITOR_ROTATION current=0x%x preTransform=0x%x revision=%u",
-            (unsigned)current, (unsigned)selected, vulkan_rotation.surface_revision);
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+                            "BAMBOO_VK_COMPOSITOR_ROTATION current=0x%x "
+                            "preTransform=0x%x revision=%u",
+                            (unsigned)current, (unsigned)selected,
+                            vulkan_rotation.surface_revision);
     }
     // Re-assert the surface frame-rate vote once the new swapchain presents.
     bamboo_window_sync_frame_rate(true);
@@ -180,9 +185,12 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
     const int64_t cpu_end_ns = bamboo_adpf_cpu_time();
     const unsigned cap = current && fifo ? bamboo_pacing_limiter()->reported_cap_millihz : 0;
     BambooFpsSlot receipt = {0};
-    const VkResult result = bamboo_vulkan_queue_present(current ? epoch : 0, cap, &receipt,
-        (VkDevice)(uintptr_t)device, (VkQueue)(uintptr_t)queue, (const VkPresentInfoKHR *)(uintptr_t)info,
-        (PFN_vkQueuePresentKHR)(uintptr_t)present_proc, (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
+    const VkResult result =
+                            bamboo_vulkan_queue_present(current ? epoch : 0, cap, &receipt,
+                                (VkDevice)(uintptr_t)device, (VkQueue)(uintptr_t)queue,
+                                (const VkPresentInfoKHR *)(uintptr_t)info,
+                                (PFN_vkQueuePresentKHR)(uintptr_t)present_proc,
+                                (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
     // A Surface may have retired while the driver was presenting. This also
     // runs with the HUD hidden and after the startup overlay has gone away.
     unsigned after;
@@ -228,8 +236,8 @@ __attribute__((visibility("default"), used))
 VkResult bamboo_zink_queue_present(VkDevice device, VkQueue queue, const VkPresentInfoKHR *info,
         PFN_vkQueuePresentKHR present, PFN_vkGetPastPresentationTimingGOOGLE timing) {
     atomic_store_explicit(&zink_present_hook_seen, true, memory_order_release);
-    return bamboo_vulkan_queue_present(bamboo_frame_rates_hud_epoch(), bamboo_zink_frame_cap(), NULL,
-        device, queue, info, present, timing);
+    return bamboo_vulkan_queue_present(bamboo_frame_rates_hud_epoch(), bamboo_zink_frame_cap(),
+                                       NULL, device, queue, info, present, timing);
 }
 
 __attribute__((visibility("default"), used))
@@ -306,23 +314,28 @@ static void startup_submit(unsigned revision, bool accepted, bool vulkan) {
     const bool ready = startup.handoff == BAMBOO_STARTUP_READY;
     pthread_mutex_unlock(&lock);
     if (submitted) {
-        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_STARTUP_FRAME_QUEUED kind=%s revision=%u",
-            ready ? "game-frame" : "unclassified", revision);
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+                            "BAMBOO_STARTUP_FRAME_QUEUED kind=%s revision=%u",
+                            ready ? "game-frame" : "unclassified", revision);
     }
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBeginStartup(JNIEnv *env, jclass cls) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBeginStartup(JNIEnv *env,
+                                                                            jclass cls) {
     (void)env;
     (void)cls;
     atomic_store_explicit(&game_scene, 0, memory_order_relaxed);
     reset_startup();
 }
 
-JNIEXPORT jintArray JNICALL Java_dev_bamboo_game_GameActivity_nativeStartupSnapshot(JNIEnv *env, jclass cls) {
+JNIEXPORT jintArray JNICALL Java_dev_bamboo_game_GameActivity_nativeStartupSnapshot(JNIEnv *env,
+                                                                                    jclass cls) {
     (void)cls;
     pthread_mutex_lock(&lock);
-    const BambooStartupProgress status = bamboo_startup_read(&startup, bamboo_startup_surface_revision());
-    const BambooStartupStage progress = status.stage == BAMBOO_STARTUP_SPLASH ? startup.progress.stage : status.stage;
+    const BambooStartupProgress status = bamboo_startup_read(&startup,
+                                                             bamboo_startup_surface_revision());
+    const BambooStartupStage progress = status.stage == BAMBOO_STARTUP_SPLASH
+        ? startup.progress.stage : status.stage;
     const jint values[] = {status.stage, status.completed, status.total,
         bamboo_startup_milestones(&startup, progress),
         startup.plan_known ? bamboo_startup_milestones(&startup, BAMBOO_STARTUP_READY) : 0};

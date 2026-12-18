@@ -13,7 +13,8 @@ constexpr Pixel green{0, 255, 0, 255};
 
 void check(bool ok, const char* operation) {
     if (!ok) {
-        std::fprintf(stderr, "%s failed (GL %#x, EGL %#x)\n", operation, glGetError(), eglGetError());
+        std::fprintf(stderr, "%s failed (GL %#x, EGL %#x)\n", operation, glGetError(),
+                     eglGetError());
         std::exit(EXIT_FAILURE);
     }
 }
@@ -82,8 +83,8 @@ void expect_color(GLuint vao, const Pixel& want) {
     Pixel actual{};
     glReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, actual.data());
     if (actual != want) {
-        std::fprintf(stderr, "VAO %u produced %u %u %u %u, expected %u %u %u %u\n", vao,
-                     actual[0], actual[1], actual[2], actual[3], want[0], want[1], want[2], want[3]);
+        std::fprintf(stderr, "VAO %u produced %u %u %u %u, expected %u %u %u %u\n", vao, actual[0],
+                     actual[1], actual[2], actual[3], want[0], want[1], want[2], want[3]);
     }
     check(actual == want && glGetError() == GL_NO_ERROR, "VAO pixel readback");
 }
@@ -92,7 +93,8 @@ void run_draws(bool reverse_colors) {
     glViewport(0, 0, 4, 4);
     const GLuint program = use_program();
     constexpr std::array<GLfloat, 15> red_vertices{-1, -1, 1, 0, 0, 3, -1, 1, 0, 0, -1, 3, 1, 0, 0};
-    constexpr std::array<GLfloat, 15> green_vertices{-1, -1, 0, 1, 0, 3, -1, 0, 1, 0, -1, 3, 0, 1, 0};
+    constexpr std::array<GLfloat, 15> green_vertices{-1, -1, 0, 1, 0, 3, -1, 0, 1, 0, -1, 3, 0, 1,
+        0};
     constexpr std::array<GLushort, 3> indices{0, 1, 2};
     const std::array vertices{red_vertices, green_vertices};
     const std::array colors{red, green};
@@ -126,7 +128,8 @@ void run_draws(bool reverse_colors) {
     for (std::size_t i = 0; i < arrays.size(); i += 3) {
         glDeleteVertexArrays(1, &arrays[i]);
         glGenVertexArrays(1, &arrays[i]);
-        configure_array(arrays[i], vertex_buffers[(i + reverse_colors + 1) % colors.size()], index_buffer);
+        configure_array(arrays[i], vertex_buffers[(i + reverse_colors + 1) % colors.size()],
+                        index_buffer);
     }
     for (std::size_t i = arrays.size(); i-- > 0;) {
         const auto index = (i + reverse_colors + (i % 3 == 0)) % colors.size();
@@ -149,17 +152,20 @@ int main() {
         EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
     EGLConfig config{};
     EGLint count = 0;
-    check(eglChooseConfig(display, config_attributes.data(), &config, 1, &count) && count > 0, "eglChooseConfig");
+    check(eglChooseConfig(display, config_attributes.data(), &config, 1, &count) && count > 0,
+          "eglChooseConfig");
     constexpr EGLint surface_attributes[]{EGL_WIDTH, 4, EGL_HEIGHT, 4, EGL_NONE};
     EGLSurface surface = eglCreatePbufferSurface(display, config, surface_attributes);
     check(surface != EGL_NO_SURFACE, "eglCreatePbufferSurface");
-    constexpr EGLint context_attributes[]{EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3, EGL_NONE};
+    constexpr EGLint context_attributes[]{EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION,
+        3, EGL_NONE};
     for (bool reverse_colors : {false, true}) {
         EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, context_attributes);
         check(context != EGL_NO_CONTEXT, "eglCreateContext");
         check(eglMakeCurrent(display, surface, surface, context), "eglMakeCurrent");
         run_draws(reverse_colors);
-        check(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT), "eglMakeCurrent without context");
+        check(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT),
+              "eglMakeCurrent without context");
         check(eglDestroyContext(display, context), "eglDestroyContext");
     }
     check(eglDestroySurface(display, surface), "eglDestroySurface");

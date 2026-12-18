@@ -82,13 +82,15 @@ typedef struct {
 } Probe;
 
 static bool check(VkResult result, const char *operation) {
-    return result == VK_SUCCESS || SDL_SetError("%s failed with Vulkan result %d", operation, result);
+    return result == VK_SUCCESS ||
+       SDL_SetError("%s failed with Vulkan result %d", operation, result);
 }
 
 static bool create_instance(Probe *probe) {
     probe->get = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
     if (!probe->get) return false;
-    PFN_vkCreateInstance create = (PFN_vkCreateInstance)probe->get(VK_NULL_HANDLE, "vkCreateInstance");
+    PFN_vkCreateInstance create = (PFN_vkCreateInstance)probe->get(VK_NULL_HANDLE,
+                                                                   "vkCreateInstance");
     if (!create) return SDL_SetError("Missing vkCreateInstance");
 
     uint32_t count;
@@ -117,7 +119,8 @@ static bool create_instance(Probe *probe) {
 
 static bool choose_device(Probe *probe) {
     uint32_t count = 0;
-    if (!check(probe->EnumeratePhysicalDevices(probe->instance, &count, NULL), "vkEnumeratePhysicalDevices"))
+    if (!check(probe->EnumeratePhysicalDevices(probe->instance, &count, NULL),
+               "vkEnumeratePhysicalDevices"))
         return false;
     VkPhysicalDevice *devices = calloc(count, sizeof(*devices));
     if (!count || !devices) {
@@ -134,8 +137,8 @@ static bool choose_device(Probe *probe) {
         for (uint32_t j = 0; j < families; ++j) {
             VkBool32 present = VK_FALSE;
             if ((queues[j].queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
-                probe->GetPhysicalDeviceSurfaceSupportKHR(devices[i], j, probe->surface, &present) == VK_SUCCESS &&
-                present) {
+                probe->GetPhysicalDeviceSurfaceSupportKHR(devices[i], j, probe->surface,
+                    &present) == VK_SUCCESS && present) {
                 probe->physical = devices[i];
                 probe->family = j;
                 break;
@@ -144,8 +147,8 @@ static bool choose_device(Probe *probe) {
         free(queues);
     }
     free(devices);
-    return check(result, "vkEnumeratePhysicalDevices") &&
-           (probe->physical || SDL_SetError("No Vulkan graphics queue can present to the Android surface"));
+    return check(result, "vkEnumeratePhysicalDevices") && (probe->physical ||
+        SDL_SetError("No Vulkan graphics queue can present to the Android surface"));
 }
 
 static bool check_device_support(Probe *probe, uint32_t api) {
@@ -155,7 +158,8 @@ static bool check_device_support(Probe *probe, uint32_t api) {
     if (!count) return SDL_SetError("No Vulkan device extensions");
     VkExtensionProperties *extensions = calloc(count, sizeof(*extensions));
     if (!extensions) return SDL_OutOfMemory();
-    VkResult result = probe->EnumerateDeviceExtensionProperties(probe->physical, NULL, &count, extensions);
+    VkResult result = probe->EnumerateDeviceExtensionProperties(probe->physical, NULL, &count,
+                                                                extensions);
     bool swapchain = false, push = false, divisor = false, rendering = false, sync2 = false;
     for (uint32_t i = 0; result == VK_SUCCESS && i < count; i++) {
         const char *name = extensions[i].extensionName;
@@ -178,8 +182,10 @@ static bool check_device_support(Probe *probe, uint32_t api) {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
     };
     VkPhysicalDeviceFeatures2 features = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-    VkPhysicalDeviceVulkan11Features core11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
-    VkPhysicalDeviceVulkan12Features core12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan11Features core11 =
+        {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features core12 =
+        {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     if (api >= VK_API_VERSION_1_2) {
         core11.pNext = &core12;
         features.pNext = &core11;
@@ -199,33 +205,41 @@ static bool check_device_support(Probe *probe, uint32_t api) {
     probe->GetPhysicalDeviceFeatures2(probe->physical, &features);
     __android_log_print(ANDROID_LOG_INFO, TAG,
         "SUPPORT swapchain=%d pushDescriptor=%d divisorEXT=%d dynamicRenderingKHR=%d "
-        "instanceRateDivisor=%u dynamicRendering=%u multiDrawIndirect=%u synchronization2KHR=%d synchronization2=%u",
+        "instanceRateDivisor=%u dynamicRendering=%u multiDrawIndirect=%u synchronization2KHR=%d "
+        "synchronization2=%u",
         swapchain, push, divisor, rendering, instance_rate.vertexAttributeInstanceRateDivisor,
-        dynamic.dynamicRendering, features.features.multiDrawIndirect, sync2, sync.synchronization2);
+        dynamic.dynamicRendering, features.features.multiDrawIndirect, sync2,
+            sync.synchronization2);
     if (api >= VK_API_VERSION_1_2)
         __android_log_print(ANDROID_LOG_INFO, TAG,
-            "CORE samplerAnisotropy=%u shaderDrawParameters=%u timelineSemaphore=%u hostQueryReset=%u "
-            "drawIndirectFirstInstance=%u fillModeNonSolid=%u",
-            features.features.samplerAnisotropy, core11.shaderDrawParameters, core12.timelineSemaphore,
-            core12.hostQueryReset, features.features.drawIndirectFirstInstance, features.features.fillModeNonSolid);
+                            "CORE samplerAnisotropy=%u shaderDrawParameters=%u timelineSemaphore=%u"
+                            " hostQueryReset=%u drawIndirectFirstInstance=%u fillModeNonSolid=%u",
+                            features.features.samplerAnisotropy, core11.shaderDrawParameters,
+                            core12.timelineSemaphore,
+                            core12.hostQueryReset, features.features.drawIndirectFirstInstance,
+                            features.features.fillModeNonSolid);
     if (!swapchain) return SDL_SetError("Missing VK_KHR_swapchain");
 #if BAMBOO_VULKAN_PROBE_TEST_FEATURES
     if (!push || !instance_rate.vertexAttributeInstanceRateDivisor || !dynamic.dynamicRendering ||
-        !features.features.multiDrawIndirect) return SDL_SetError("Required Vulkan draw features unavailable");
+        !features.features.multiDrawIndirect)
+        return SDL_SetError("Required Vulkan draw features unavailable");
 #endif
     return true;
 }
 
 static bool create_device(Probe *probe) {
     if (!choose_device(probe)) return false;
-    VkPhysicalDeviceDriverProperties driver = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
-    VkPhysicalDeviceProperties2 properties = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
-                                               .pNext = &driver};
+    VkPhysicalDeviceDriverProperties driver =
+        {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties =
+        {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,.pNext = &driver};
     probe->GetPhysicalDeviceProperties2(probe->physical, &properties);
     const uint32_t api = properties.properties.apiVersion;
-    __android_log_print(ANDROID_LOG_INFO, TAG, "DEVICE name=%s driver=%s id=%u api=%u.%u.%u info=%s",
-        properties.properties.deviceName, driver.driverName, (unsigned)driver.driverID,
-        VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api), driver.driverInfo);
+    __android_log_print(ANDROID_LOG_INFO, TAG,
+                        "DEVICE name=%s driver=%s id=%u api=%u.%u.%u info=%s",
+                        properties.properties.deviceName, driver.driverName,
+                        (unsigned)driver.driverID, VK_API_VERSION_MAJOR(api),
+                        VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api), driver.driverInfo);
 #if BAMBOO_VULKAN_PROBE_CUSTOM_DRIVER
     if (driver.driverID != BAMBOO_VULKAN_EXPECTED_DRIVER)
         return SDL_SetError("Expected Vulkan driver ID %u, received %u",
@@ -247,7 +261,8 @@ static bool create_device(Probe *probe) {
     };
 #if BAMBOO_VULKAN_PROBE_TEST_FEATURES
     VkPhysicalDeviceDynamicRenderingFeatures rendering = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES, .dynamicRendering = VK_TRUE,
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
+            .dynamicRendering = VK_TRUE,
     };
     const VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisor = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT,
@@ -256,13 +271,15 @@ static bool create_device(Probe *probe) {
     const VkPhysicalDeviceFeatures features = {.multiDrawIndirect = VK_TRUE};
 #endif
     const VkDeviceCreateInfo info = {
-        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &queue,
-        .enabledExtensionCount = SDL_arraysize(extensions), .ppEnabledExtensionNames = extensions,
+        .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = &queue,.enabledExtensionCount = SDL_arraysize(extensions),
+            .ppEnabledExtensionNames = extensions,
 #if BAMBOO_VULKAN_PROBE_TEST_FEATURES
         .pNext = &divisor, .pEnabledFeatures = &features,
 #endif
     };
-    if (!check(probe->CreateDevice(probe->physical, &info, NULL, &probe->device), "vkCreateDevice")) return false;
+    if (!check(probe->CreateDevice(probe->physical, &info, NULL, &probe->device), "vkCreateDevice"))
+        return false;
 #define LOAD_DEVICE(name) \
     probe->name = (PFN_vk##name)probe->GetDeviceProcAddr(probe->device, "vk" #name); \
     if (!probe->name) return SDL_SetError("Missing vk" #name);
@@ -277,12 +294,14 @@ static bool create_device(Probe *probe) {
 
 static bool surface_format(Probe *probe, VkSurfaceFormatKHR *format) {
     uint32_t count = 0;
-    VkResult result = probe->GetPhysicalDeviceSurfaceFormatsKHR(probe->physical, probe->surface, &count, NULL);
+    VkResult result = probe->GetPhysicalDeviceSurfaceFormatsKHR(probe->physical, probe->surface,
+                                                                &count, NULL);
     if (!check(result, "vkGetPhysicalDeviceSurfaceFormatsKHR")) return false;
     if (!count) return SDL_SetError("The Android Vulkan surface has no formats");
     VkSurfaceFormatKHR *formats = calloc(count, sizeof(*formats));
     if (!formats) return SDL_OutOfMemory();
-    result = probe->GetPhysicalDeviceSurfaceFormatsKHR(probe->physical, probe->surface, &count, formats);
+    result = probe->GetPhysicalDeviceSurfaceFormatsKHR(probe->physical, probe->surface, &count,
+                                                       formats);
     if (result == VK_SUCCESS && count) {
         *format = formats[0];
         if (format->format == VK_FORMAT_UNDEFINED) format->format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -305,31 +324,38 @@ static bool create_draw_buffer(Probe *probe, unsigned frame) {
                  VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };
-    if (!check(probe->CreateBuffer(probe->device, &info, NULL, &probe->draw_buffer), "vkCreateBuffer"))
+    if (!check(probe->CreateBuffer(probe->device, &info, NULL, &probe->draw_buffer),
+               "vkCreateBuffer"))
         return false;
     VkMemoryRequirements requirements;
     probe->GetBufferMemoryRequirements(probe->device, probe->draw_buffer, &requirements);
     VkPhysicalDeviceMemoryProperties properties;
     probe->GetPhysicalDeviceMemoryProperties(probe->physical, &properties);
-    const VkMemoryPropertyFlags mapped = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const VkMemoryPropertyFlags mapped = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     uint32_t index = 0;
     while (index < properties.memoryTypeCount &&
            (!(requirements.memoryTypeBits & (1u << index)) ||
             (properties.memoryTypes[index].propertyFlags & mapped) != mapped)) ++index;
-    if (index == properties.memoryTypeCount) return SDL_SetError("No coherent memory for the Vulkan draw probe");
+    if (index == properties.memoryTypeCount)
+        return SDL_SetError("No coherent memory for the Vulkan draw probe");
     const VkMemoryAllocateInfo memory = {
-        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = requirements.size, .memoryTypeIndex = index,
+        .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = requirements.size,
+            .memoryTypeIndex = index,
     };
-    if (!check(probe->AllocateMemory(probe->device, &memory, NULL, &probe->draw_memory), "vkAllocateMemory") ||
+    if (!check(probe->AllocateMemory(probe->device, &memory, NULL, &probe->draw_memory),
+               "vkAllocateMemory") ||
         !check(probe->BindBufferMemory(probe->device, probe->draw_buffer, probe->draw_memory, 0),
-               "vkBindBufferMemory")) return false;
+            "vkBindBufferMemory"))
+        return false;
     void *data;
-    if (!check(probe->MapMemory(probe->device, probe->draw_memory, 0, sizeof(DrawData), 0, &data), "vkMapMemory"))
+    if (!check(probe->MapMemory(probe->device, probe->draw_memory, 0, sizeof(DrawData), 0, &data),
+               "vkMapMemory"))
         return false;
     const DrawData input = {
-        .tint = {frame % 2 ? 0.0f : 1.0f, 0.f, 0.f, 1.f},
-        .colors = {{1.f, 1.f, 1.f, 1.f}, {0.f, 0.f, 0.f, 1.f}},
-        .draws = {{.vertexCount = 3, .instanceCount = 2}, {.vertexCount = 3, .instanceCount = 2, .firstVertex = 3}},
+        .tint = {frame % 2 ? 0.0f : 1.0f, 0.f, 0.f, 1.f},.colors = {{1.f, 1.f, 1.f, 1.f}, {0.f, 0.f,
+            0.f, 1.f}},.draws = {{.vertexCount = 3, .instanceCount = 2},
+                {.vertexCount = 3, .instanceCount = 2, .firstVertex = 3}},
     };
     memcpy(data, &input, sizeof(input));
     probe->UnmapMemory(probe->device, probe->draw_memory);
@@ -343,29 +369,39 @@ static bool create_draw_pipeline(Probe *probe, VkFormat format) {
     };
     const VkDescriptorSetLayoutCreateInfo descriptors = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 1, .pBindings = &ubo,
+            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 1,
+            .pBindings = &ubo,
     };
-    if (!check(probe->CreateDescriptorSetLayout(probe->device, &descriptors, NULL, &probe->descriptors),
-               "vkCreateDescriptorSetLayout")) return false;
+    if (!check(probe->CreateDescriptorSetLayout(probe->device, &descriptors, NULL,
+                                                &probe->descriptors),
+               "vkCreateDescriptorSetLayout"))
+        return false;
     const VkPipelineLayoutCreateInfo layout = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &probe->descriptors,
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
+            .pSetLayouts = &probe->descriptors,
     };
-    if (!check(probe->CreatePipelineLayout(probe->device, &layout, NULL, &probe->layout), "vkCreatePipelineLayout"))
+    if (!check(probe->CreatePipelineLayout(probe->device, &layout, NULL, &probe->layout),
+               "vkCreatePipelineLayout"))
         return false;
 
     const VkShaderModuleCreateInfo sources[] = {
-        {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(vertex_spirv), .pCode = vertex_spirv},
-        {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(fragment_spirv), .pCode = fragment_spirv},
+        {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(vertex_spirv),
+            .pCode = vertex_spirv},
+        {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(fragment_spirv),
+            .pCode = fragment_spirv},
     };
     VkPipelineShaderStageCreateInfo shaders[] = {
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .pName = "main"},
-        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_VERTEX_BIT, .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .pName = "main"},
     };
     VkResult result = VK_SUCCESS;
     for (unsigned i = 0; i < SDL_arraysize(shaders) && result == VK_SUCCESS; i++)
         result = probe->CreateShaderModule(probe->device, &sources[i], NULL, &shaders[i].module);
 
-    const VkVertexInputBindingDescription binding = {.stride = sizeof(float[4]), .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE};
+    const VkVertexInputBindingDescription binding = {.stride = sizeof(float[4]),
+        .inputRate = VK_VERTEX_INPUT_RATE_INSTANCE};
     const VkVertexInputAttributeDescription color = {.format = VK_FORMAT_R32G32B32A32_SFLOAT};
     const VkVertexInputBindingDivisorDescriptionEXT divisor = {.divisor = 2};
     const VkPipelineVertexInputDivisorStateCreateInfoEXT divisors = {
@@ -378,29 +414,34 @@ static bool create_draw_pipeline(Probe *probe, VkFormat format) {
         .vertexAttributeDescriptionCount = 1, .pVertexAttributeDescriptions = &color,
     };
     const VkPipelineInputAssemblyStateCreateInfo assembly = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
     };
-    const VkViewport viewport = {.width = (float)probe->extent.width, .height = (float)probe->extent.height, .maxDepth = 1.f};
+    const VkViewport viewport = {.width = (float)probe->extent.width,
+        .height = (float)probe->extent.height, .maxDepth = 1.f};
     const VkRect2D rect = {.extent = probe->extent};
     const VkPipelineViewportStateCreateInfo view = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .pViewports = &viewport,
-        .scissorCount = 1, .pScissors = &rect,
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1,
+            .pViewports = &viewport,.scissorCount = 1, .pScissors = &rect,
     };
     const VkPipelineRasterizationStateCreateInfo raster = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1.f,
     };
     const VkPipelineMultisampleStateCreateInfo samples = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
     };
     const VkPipelineColorBlendAttachmentState write = {
-        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-                          VK_COLOR_COMPONENT_A_BIT,
+        .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+            VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
     };
     const VkPipelineColorBlendStateCreateInfo blend = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &write,
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1,
+            .pAttachments = &write,
     };
     const VkPipelineRenderingCreateInfo attachment = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &format,
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1,
+            .pColorAttachmentFormats = &format,
     };
     const VkGraphicsPipelineCreateInfo pipeline = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &attachment,
@@ -411,7 +452,8 @@ static bool create_draw_pipeline(Probe *probe, VkFormat format) {
     const char *operation = "vkCreateShaderModule";
     if (result == VK_SUCCESS) {
         operation = "vkCreateGraphicsPipelines";
-        result = probe->CreateGraphicsPipelines(probe->device, VK_NULL_HANDLE, 1, &pipeline, NULL, &probe->pipeline);
+        result = probe->CreateGraphicsPipelines(probe->device, VK_NULL_HANDLE, 1, &pipeline, NULL,
+                                                &probe->pipeline);
     }
     for (unsigned i = 0; i < SDL_arraysize(shaders); i++)
         if (shaders[i].module) probe->DestroyShaderModule(probe->device, shaders[i].module, NULL);
@@ -427,7 +469,8 @@ static bool create_draw_views(Probe *probe, VkFormat format, uint32_t count) {
             .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
             .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
         };
-        if (!check(probe->CreateImageView(probe->device, &view, NULL, &probe->views[i]), "vkCreateImageView"))
+        if (!check(probe->CreateImageView(probe->device, &view, NULL, &probe->views[i]),
+                   "vkCreateImageView"))
             return false;
         ++probe->view_count;
     }
@@ -442,7 +485,8 @@ static void destroy_draw_resources(Probe *probe) {
     probe->view_count = 0;
     if (probe->pipeline) probe->DestroyPipeline(probe->device, probe->pipeline, NULL);
     if (probe->layout) probe->DestroyPipelineLayout(probe->device, probe->layout, NULL);
-    if (probe->descriptors) probe->DestroyDescriptorSetLayout(probe->device, probe->descriptors, NULL);
+    if (probe->descriptors)
+        probe->DestroyDescriptorSetLayout(probe->device, probe->descriptors, NULL);
     if (probe->draw_buffer) probe->DestroyBuffer(probe->device, probe->draw_buffer, NULL);
     if (probe->draw_memory) probe->FreeMemory(probe->device, probe->draw_memory, NULL);
     probe->pipeline = VK_NULL_HANDLE;
@@ -455,8 +499,9 @@ static void destroy_draw_resources(Probe *probe) {
 static void draw_feature_pattern(Probe *probe, uint32_t index) {
     const VkRenderingAttachmentInfo attachment = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = probe->views[index],
-        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-        .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .clearValue.color = {{0.f, 0.f, 0.f, 1.f}},
+            .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue.color = {{0.f, 0.f, 0.f, 1.f}},
     };
     const VkRenderingInfo render = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea.extent = probe->extent,
@@ -470,9 +515,11 @@ static void draw_feature_pattern(Probe *probe, uint32_t index) {
     const VkDeviceSize colors = offsetof(DrawData, colors);
     probe->CmdBeginRenderingKHR(probe->command, &render);
     probe->CmdBindPipeline(probe->command, VK_PIPELINE_BIND_POINT_GRAPHICS, probe->pipeline);
-    probe->CmdPushDescriptorSetKHR(probe->command, VK_PIPELINE_BIND_POINT_GRAPHICS, probe->layout, 0, 1, &descriptor);
+    probe->CmdPushDescriptorSetKHR(probe->command, VK_PIPELINE_BIND_POINT_GRAPHICS, probe->layout,
+                                   0, 1, &descriptor);
     probe->CmdBindVertexBuffers(probe->command, 0, 1, &probe->draw_buffer, &colors);
-    probe->CmdDrawIndirect(probe->command, probe->draw_buffer, offsetof(DrawData, draws), 2, sizeof(VkDrawIndirectCommand));
+    probe->CmdDrawIndirect(probe->command, probe->draw_buffer, offsetof(DrawData, draws), 2,
+                           sizeof(VkDrawIndirectCommand));
     probe->CmdEndRenderingKHR(probe->command);
 }
 #endif
@@ -480,8 +527,10 @@ static void draw_feature_pattern(Probe *probe, uint32_t index) {
 static bool create_swapchain(Probe *probe, unsigned frame) {
     VkSurfaceCapabilitiesKHR caps;
     VkSurfaceFormatKHR format;
-    if (!check(probe->GetPhysicalDeviceSurfaceCapabilitiesKHR(probe->physical, probe->surface, &caps),
-               "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") || !surface_format(probe, &format)) return false;
+    if (!check(probe->GetPhysicalDeviceSurfaceCapabilitiesKHR(probe->physical,
+                                                              probe->surface, &caps),
+               "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") || !surface_format(probe, &format))
+        return false;
 #if BAMBOO_VULKAN_PROBE_TEST_FEATURES
     const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 #else
@@ -500,16 +549,20 @@ static bool create_swapchain(Probe *probe, unsigned frame) {
         };
     }
     const uint32_t alpha = caps.supportedCompositeAlpha;
-    const VkSurfaceTransformFlagBitsKHR transform = caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
-        ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
+    const VkSurfaceTransformFlagBitsKHR transform = caps.supportedTransforms &
+        VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+        : caps.currentTransform;
     const VkSwapchainCreateInfoKHR info = {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = probe->surface,
-        .minImageCount = caps.minImageCount, .imageFormat = format.format, .imageColorSpace = format.colorSpace,
-        .imageExtent = probe->extent, .imageArrayLayers = 1, .imageUsage = usage,
-        .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = transform,
-        .compositeAlpha = alpha & (0u - alpha), .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE,
+            .minImageCount = caps.minImageCount, .imageFormat = format.format,
+            .imageColorSpace = format.colorSpace,
+            .imageExtent = probe->extent, .imageArrayLayers = 1, .imageUsage = usage,
+            .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = transform,
+            .compositeAlpha = alpha & (0u - alpha), .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+            .clipped = VK_TRUE,
     };
-    if (!check(probe->CreateSwapchainKHR(probe->device, &info, NULL, &probe->swapchain), "vkCreateSwapchainKHR"))
+    if (!check(probe->CreateSwapchainKHR(probe->device, &info, NULL, &probe->swapchain),
+               "vkCreateSwapchainKHR"))
         return false;
     __android_log_print(ANDROID_LOG_INFO, TAG, "SWAPCHAIN currentTransform=0x%x preTransform=0x%x",
                         caps.currentTransform, transform);
@@ -531,15 +584,19 @@ static bool create_swapchain(Probe *probe, unsigned frame) {
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = probe->family,
     };
     const VkSemaphoreCreateInfo semaphore = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    if (!check(probe->CreateCommandPool(probe->device, &pool, NULL, &probe->pool), "vkCreateCommandPool") ||
-        !check(probe->CreateSemaphore(probe->device, &semaphore, NULL, &probe->available), "vkCreateSemaphore") ||
-        !check(probe->CreateSemaphore(probe->device, &semaphore, NULL, &probe->complete), "vkCreateSemaphore"))
+    if (!check(probe->CreateCommandPool(probe->device, &pool, NULL, &probe->pool),
+               "vkCreateCommandPool") ||
+        !check(probe->CreateSemaphore(probe->device, &semaphore, NULL, &probe->available),
+            "vkCreateSemaphore") ||
+        !check(probe->CreateSemaphore(probe->device, &semaphore, NULL, &probe->complete),
+            "vkCreateSemaphore"))
         return false;
     const VkCommandBufferAllocateInfo buffer = {
-        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-        .commandPool = probe->pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1,
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,.commandPool = probe->pool,
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1,
     };
-    return check(probe->AllocateCommandBuffers(probe->device, &buffer, &probe->command), "vkAllocateCommandBuffers");
+    return check(probe->AllocateCommandBuffers(probe->device, &buffer, &probe->command),
+                 "vkAllocateCommandBuffers");
 }
 
 static void release_surface(Probe *probe) {
@@ -565,8 +622,9 @@ static void release_surface(Probe *probe) {
 
 static VkResult render_frame(Probe *probe, unsigned frame) {
     uint32_t index;
-    VkResult result = probe->AcquireNextImageKHR(probe->device, probe->swapchain, UINT64_C(50000000),
-                                                probe->available, VK_NULL_HANDLE, &index);
+    VkResult result = probe->AcquireNextImageKHR(probe->device, probe->swapchain,
+                                                 UINT64_C(50000000), probe->available,
+                                                 VK_NULL_HANDLE, &index);
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) return result;
     const VkCommandBufferBeginInfo begin = {
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -587,18 +645,20 @@ static VkResult render_frame(Probe *probe, unsigned frame) {
 #endif
     VkImageMemoryBarrier barrier = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = write,
-        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = layout,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = probe->images[index], .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = layout,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,.image = probe->images[index],
+            .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
     probe->CmdPipelineBarrier(probe->command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, stage,
                               0, 0, NULL, 0, NULL, 1, &barrier);
 #if BAMBOO_VULKAN_PROBE_TEST_FEATURES
     draw_feature_pattern(probe, index);
 #else
-    const VkClearColorValue color = frame % 2
-        ? (VkClearColorValue){{0.0f, 0.0f, 1.0f, 1.0f}} : (VkClearColorValue){{0.0f, 1.0f, 0.0f, 1.0f}};
-    probe->CmdClearColorImage(probe->command, barrier.image, barrier.newLayout, &color, 1, &barrier.subresourceRange);
+    const VkClearColorValue color = frame % 2 ? (VkClearColorValue){{0.0f, 0.0f, 1.0f, 1.0f}}
+        : (VkClearColorValue){{0.0f, 1.0f, 0.0f, 1.0f}};
+    probe->CmdClearColorImage(probe->command, barrier.image, barrier.newLayout, &color, 1,
+                              &barrier.subresourceRange);
 #endif
     barrier.srcAccessMask = write;
     barrier.dstAccessMask = 0;
@@ -610,16 +670,18 @@ static VkResult render_frame(Probe *probe, unsigned frame) {
     if (result != VK_SUCCESS) return result;
 
     const VkSubmitInfo submit = {
-        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1, .pWaitSemaphores = &probe->available,
-        .pWaitDstStageMask = &stage, .commandBufferCount = 1, .pCommandBuffers = &probe->command,
-        .signalSemaphoreCount = 1, .pSignalSemaphores = &probe->complete,
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &probe->available,.pWaitDstStageMask = &stage,
+            .commandBufferCount = 1, .pCommandBuffers = &probe->command,.signalSemaphoreCount = 1,
+            .pSignalSemaphores = &probe->complete,
     };
     result = probe->QueueSubmit(probe->queue, 1, &submit, VK_NULL_HANDLE);
     if (result != VK_SUCCESS) return result;
     if (!bamboo_sdl_vulkan_surface_current(probe->window, NULL)) return VK_ERROR_SURFACE_LOST_KHR;
     const VkPresentInfoKHR present = {
-        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &probe->complete,
-        .swapchainCount = 1, .pSwapchains = &probe->swapchain, .pImageIndices = &index,
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &probe->complete,.swapchainCount = 1,
+            .pSwapchains = &probe->swapchain, .pImageIndices = &index,
     };
     return probe->QueuePresentKHR(probe->queue, &present);
 }
@@ -660,7 +722,8 @@ int bamboo_launch(ANativeActivity *activity) {
                 goto finish;
             }
             const VkResult frame = render_frame(&probe, frames);
-            if (frame == VK_ERROR_OUT_OF_DATE_KHR || frame == VK_ERROR_SURFACE_LOST_KHR || frame == VK_TIMEOUT) {
+            if (frame == VK_ERROR_OUT_OF_DATE_KHR || frame == VK_ERROR_SURFACE_LOST_KHR ||
+                frame == VK_TIMEOUT) {
                 release_surface(&probe);
                 if (++retries < 5) continue;
             }
@@ -671,9 +734,9 @@ int bamboo_launch(ANativeActivity *activity) {
 #else
             const char *pattern = frames % 2 ? "blue" : "green";
 #endif
-            __android_log_print(ANDROID_LOG_INFO, TAG, "PRESENT generation=%u frame=%u size=%ux%u pattern=%s",
-                                generation, frames + 1, probe.extent.width, probe.extent.height,
-                                pattern);
+            __android_log_print(ANDROID_LOG_INFO, TAG,
+                                "PRESENT generation=%u frame=%u size=%ux%u pattern=%s", generation,
+                                frames + 1, probe.extent.width, probe.extent.height, pattern);
 #if BAMBOO_VULKAN_PROBE_TEST_FEATURES
             __android_log_print(ANDROID_LOG_INFO, TAG,
                 "DRAW push_descriptor=1 multi_draw_count=2 divisor=2 instances_per_draw=2");
@@ -683,7 +746,8 @@ int bamboo_launch(ANativeActivity *activity) {
         SDL_Event event;
         if (SDL_WaitEventTimeout(&event, 20) &&
             (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
-             (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE))) break;
+                (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE)))
+            break;
     }
     status = frames ? 0 : 1;
 

@@ -23,7 +23,8 @@ typedef struct {
 
 void bamboo_pacing_start(struct ANativeActivity *activity, const char *renderer);
 void bamboo_pacing_stop(void);
-void bamboo_pacing_bind(BambooPacingWindow *window, struct ANativeWindow *surface, unsigned generation);
+void bamboo_pacing_bind(BambooPacingWindow *window, struct ANativeWindow *surface,
+                        unsigned generation);
 void bamboo_pacing_unbind(BambooPacingWindow *window);
 void bamboo_pacing_reapplied(BambooPacingWindow *window, bool accepted);
 void bamboo_pacing_interval(BambooPacingWindow *window, int interval, bool accepted);

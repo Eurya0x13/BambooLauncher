@@ -64,14 +64,16 @@ static void test_queued_long_press(void) {
     assert(bamboo_touch_before_event(&gesture, &move, false).button == TOUCH_BUTTON_PRESS);
     TouchUpdate pending = {0};
     assert(bamboo_touch_coalesce_move(&pending, bamboo_touch_update(&gesture, &move, false, 4)));
-    assert(bamboo_touch_coalesce_move(&pending, input(&gesture, TOUCH_MOVE, 8, 520, 260, 3370, false)));
+    assert(bamboo_touch_coalesce_move(&pending, input(&gesture, TOUCH_MOVE, 8, 520, 260, 3370,
+                                                      false)));
     assert(pending.moved && !pending.relative && pending.x == 520 && pending.y == 260);
     assert(bamboo_touch_cancel(&gesture).button == TOUCH_BUTTON_RELEASE);
 
     input(&gesture, TOUCH_DOWN, 8, 500, 250, 4000, false);
     TouchUpdate drag = input(&gesture, TOUCH_MOVE, 8, 510, 250, 4010, false);
     assert(drag.button == TOUCH_BUTTON_PRESS && !bamboo_touch_coalesce_move(&pending, drag));
-    assert(bamboo_touch_coalesce_move(&pending, input(&gesture, TOUCH_MOVE, 8, 500, 250, 4020, false)));
+    assert(bamboo_touch_coalesce_move(&pending, input(&gesture, TOUCH_MOVE, 8, 500, 250, 4020,
+                                                      false)));
     assert(input(&gesture, TOUCH_UP, 8, 500, 250, 4030, false).button == TOUCH_BUTTON_RELEASE);
 }
 
@@ -102,7 +104,8 @@ int main(void) {
     assert(input(&gesture, TOUCH_UP, 4, 100, 730, 600, true).button == TOUCH_BUTTON_NONE);
 
     update = input(&gesture, TOUCH_DOWN, 8, 500, 250, 700, false);
-    assert(update.moved && !update.relative && update.x == 500 && update.button == TOUCH_BUTTON_NONE);
+    assert(update.moved && !update.relative && update.x == 500 &&
+           update.button == TOUCH_BUTTON_NONE);
     assert(!input(&gesture, TOUCH_MOVE, 8, 501, 251, 710, false).moved);
     assert(input(&gesture, TOUCH_UP, 8, 501, 251, 720, false).button == TOUCH_BUTTON_CLICK);
     assert(input(&gesture, TOUCH_UP, 8, 501, 251, 721, false).button == TOUCH_BUTTON_NONE);

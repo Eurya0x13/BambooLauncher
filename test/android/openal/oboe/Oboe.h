@@ -37,7 +37,10 @@ struct AudioStreamBuilder {
 struct LatencyTuner {
     AudioStream& stream;
     explicit LatencyTuner(AudioStream& s) : stream(s) {}
-    Result tune() { ++stream.tuneCalls; return Result::OK; }
+    Result tune() {
+        ++stream.tuneCalls;
+        return Result::OK;
+    }
     bool isAtMaximumBufferSize() const { return false; }
 };
 }

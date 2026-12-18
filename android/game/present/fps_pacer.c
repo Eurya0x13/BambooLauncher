@@ -1,6 +1,7 @@
 #include "fps_pacer.h"
 
-void bamboo_fps_present(BambooFpsPacer *p, bool owned, bool vsync, bool deadline, const BambooFpsSlot *slot) {
+void bamboo_fps_present(BambooFpsPacer *p, bool owned, bool vsync, bool deadline,
+                        const BambooFpsSlot *slot) {
     if (p->reported_cap_millihz && ++p->age >= 2) *p = (BambooFpsPacer){0};
     if (p->vsync != vsync || p->deadline != deadline) p->next_deadline_ns = 0;
     p->slot = (deadline && slot) ? *slot : (BambooFpsSlot){0};
@@ -16,12 +17,14 @@ int64_t bamboo_fps_plan(BambooFpsPacer *p, int fps, BambooDisplayTiming mode, in
         return 0;
     }
     const unsigned rate = (unsigned)fps * 1000;
-    const bool reset = p->reported_cap_millihz != rate || p->revision != mode.revision || !p->next_deadline_ns;
+    const bool reset = p->reported_cap_millihz != rate || p->revision != mode.revision ||
+        !p->next_deadline_ns;
     p->reported_cap_millihz = rate;
     p->age = 0;
     p->pending = false;
     p->revision = mode.revision;
-    if (p->owned || (p->vsync && mode.effective_millihz > 0 && fps * 1000 >= mode.effective_millihz - 500)) {
+    if (p->owned || (p->vsync && mode.effective_millihz > 0 &&
+                     fps * 1000 >= mode.effective_millihz - 500)) {
         p->next_deadline_ns = 0;
         return 0;
     }

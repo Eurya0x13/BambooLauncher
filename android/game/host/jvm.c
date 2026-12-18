@@ -55,7 +55,8 @@ static void *load_library(const char *directory, const char *relative) {
     return handle;
 }
 
-static bool fill_arguments(JNIEnv *env, jobjectArray args, const char *const *values, size_t count) {
+static bool fill_arguments(JNIEnv *env, jobjectArray args, const char *const *values,
+                           size_t count) {
     for (size_t index = 0; index < count; index++) {
         jstring value = (*env)->NewStringUTF(env, values[index]);
         if (!value) {
@@ -87,7 +88,8 @@ static int invoke_main(JNIEnv *env, const char *main_class, const char *const *g
 
     jclass main = (*env)->FindClass(env, main_class);
     jclass string = main ? (*env)->FindClass(env, "java/lang/String") : NULL;
-    jmethodID entry = string ? (*env)->GetStaticMethodID(env, main, "main", "([Ljava/lang/String;)V") : NULL;
+    jmethodID entry = string
+        ? (*env)->GetStaticMethodID(env, main, "main", "([Ljava/lang/String;)V") : NULL;
     jobjectArray args = entry ? (*env)->NewObjectArray(env, (jsize)game_count, string, NULL) : NULL;
     if (args && fill_arguments(env, args, game_args, game_count)) {
         (*env)->CallStaticVoidMethod(env, main, entry, args);
@@ -137,7 +139,8 @@ static int run_java(const char *home, const char *library_dir, const char *class
 
     char lib[PATH_MAX], java8_lib[PATH_MAX], rt_jar[PATH_MAX];
     if (snprintf(lib, sizeof(lib), "%s/lib", home) >= (int)sizeof(lib) ||
-        snprintf(java8_lib, sizeof(java8_lib), "%s/lib/%s", home, java8_arch) >= (int)sizeof(java8_lib) ||
+        snprintf(java8_lib, sizeof(java8_lib), "%s/lib/%s", home,
+            java8_arch) >= (int)sizeof(java8_lib) ||
         snprintf(rt_jar, sizeof(rt_jar), "%s/lib/rt.jar", home) >= (int)sizeof(rt_jar)) {
         return 1;
     }

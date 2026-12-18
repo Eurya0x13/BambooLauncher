@@ -55,7 +55,8 @@ static bool check_windowless_wait(void) {
     return woke && glfwGetError(NULL) == GLFW_NO_ERROR;
 }
 
-static bool run(GLFWwindow *window, FILE *samples, bool offer, unsigned seconds, const char *label) {
+static bool run(GLFWwindow *window, FILE *samples, bool offer, unsigned seconds,
+                const char *label) {
     void (*clear_color)(float, float, float, float) = (void *)glfwGetProcAddress("glClearColor");
     void (*clear)(unsigned) = (void *)glfwGetProcAddress("glClear");
     if (!clear_color || !clear) return false;
@@ -85,9 +86,10 @@ static bool run(GLFWwindow *window, FILE *samples, bool offer, unsigned seconds,
     __android_log_print(ANDROID_LOG_INFO, "BambooGame",
         "BFP_ROUND name=%s offer=%d frames=%u swappy=%u client_waits=%u tick_hz_milli=%d",
         label, offer, frames, paced, waits, bamboo_display_timing().physical_millihz);
-    if (fprintf(samples, "%s\t%" PRId64 "\t%" PRId64 "\t%u\t%u\t%u\t%d\n",
-                label, start, previous, frames, paced, waits, bamboo_display_timing().physical_millihz) < 0 ||
-        fflush(samples) != 0) return false;
+    if (fprintf(samples, "%s\t%" PRId64 "\t%" PRId64 "\t%u\t%u\t%u\t%d\n", label, start, previous,
+                frames, paced, waits, bamboo_display_timing().physical_millihz) < 0 ||
+        fflush(samples) != 0)
+        return false;
     return !glfwWindowShouldClose(window);
 }
 
@@ -103,7 +105,8 @@ static bool check_swap(GLFWwindow *window, void (*clear)(unsigned), FILE *report
     return ok;
 }
 
-static bool wait_for_surface_cycle(GLFWwindow *window, const char *directory, FILE *report, unsigned cycle) {
+static bool wait_for_surface_cycle(GLFWwindow *window, const char *directory, FILE *report,
+                                   unsigned cycle) {
     char path[PATH_MAX];
     int n = snprintf(path, sizeof(path), "%s/resumed-%u", directory, cycle);
     if (n < 0 || (size_t)n >= sizeof(path)) return false;
@@ -134,7 +137,8 @@ static bool run_checks(GLFWwindow *window, const char *directory, bool windowles
         // On 120 Hz this exercises the game's explicit 30 FPS cap. Accommodate
         // devices that expose a lower effective refresh rate to the app.
         unsigned physical = (unsigned)display.physical_millihz;
-        unsigned effective = display.effective_millihz > 0 ? (unsigned)display.effective_millihz : physical;
+        unsigned effective = display.effective_millihz > 0 ? (unsigned)display.effective_millihz
+            : physical;
         unsigned ticks = (physical + effective - 1) / effective;
         if (ticks < 4) ticks = 4;
         const unsigned cap = physical / ticks;
@@ -146,13 +150,17 @@ static bool run_checks(GLFWwindow *window, const char *directory, bool windowles
         bambooGlfwOfferFramePacing(window, cap);
         fprintf(report, "explicit_cap_millihz\t%u\n", cap);
         ok &= check_swap(window, clear, report, "explicit_game_cap_accepted", true);
-        if (!BAMBOO_ANDROID_FRAME_BASELINE[0] && bamboo_present_timing(display, 1, physical).vblanks == 1) {
+        if (!BAMBOO_ANDROID_FRAME_BASELINE[0] &&
+            bamboo_present_timing(display, 1, physical).vblanks == 1) {
             const BambooPresentTiming target_120 = bamboo_present_timing(display, 1, 120000);
-            const bool handoff_120 = target_120.vblanks == 1 && bamboo_present_matches_rate(display, target_120, 120000);
+            const bool handoff_120 = target_120.vblanks == 1 &&
+                bamboo_present_matches_rate(display, target_120, 120000);
             bambooGlfwOfferFramePacing(window, handoff_120 ? 120000 : physical);
             ok &= check_swap(window, clear, report,
-                             handoff_120 ? "one_beat_120_handoff" : "one_beat_keeps_client_limiter", handoff_120);
-            if (handoff_120) ok &= check_swap(window, clear, report, "one_beat_offer_consumed_once", false);
+                             handoff_120 ? "one_beat_120_handoff" : "one_beat_keeps_client_limiter",
+                             handoff_120);
+            if (handoff_120)
+                ok &= check_swap(window, clear, report, "one_beat_offer_consumed_once", false);
             bambooGlfwOfferFramePacing(window, cap);
             ok &= check_swap(window, clear, report, "multi_beat_handoff_recovers", true);
         }
@@ -191,10 +199,12 @@ static bool run_checks(GLFWwindow *window, const char *directory, bool windowles
         // Rebuild again with no context current. The game does not repeat its VSync request.
         bambooGlfwOfferFramePacing(window, cap);
         glfwMakeContextCurrent(NULL);
-        if (glfwGetCurrentContext() == NULL && wait_for_surface_cycle(window, directory, report, 2)) {
+        if (glfwGetCurrentContext() == NULL &&
+            wait_for_surface_cycle(window, directory, report, 2)) {
             glfwMakeContextCurrent(window);
             if (glfwGetCurrentContext() == window) {
-                ok &= check_swap(window, clear, report, "unbound_rebuild_discards_old_frame", false);
+                ok &= check_swap(window, clear, report, "unbound_rebuild_discards_old_frame",
+                                 false);
                 ok &= check_swap(window, clear, report, "unbound_rebuild_drops_old_offer", false);
                 bambooGlfwOfferFramePacing(window, cap);
                 ok &= check_swap(window, clear, report, "unbound_rebuild_preserves_vsync", true);
@@ -240,8 +250,12 @@ int bamboo_launch(ANativeActivity *activity) {
         for (unsigned i = 0; ok && i < rounds; ++i) {
             bool offer = i == 1 || i == 2;
             char hold[PATH_MAX];
-            int n = snprintf(hold, sizeof(hold), "%s/pacing-hold-%u", activity->internalDataPath, i);
-            if (n < 0 || (size_t)n >= sizeof(hold)) { ok = false; break; }
+            int n = snprintf(hold, sizeof(hold), "%s/pacing-hold-%u", activity->internalDataPath,
+                             i);
+            if (n < 0 || (size_t)n >= sizeof(hold)) {
+                ok = false;
+                break;
+            }
             // A thermal measurement can keep this exact workload running until it is steady.
             int64_t timeout = now_ns() + INT64_C(1200000000000);
             do {

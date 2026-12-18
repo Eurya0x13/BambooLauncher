@@ -27,14 +27,16 @@ static BambooLegacyGlProc resolve(const char *name) {
 static void expect_pixel(int x, int y, int r, int g, int b) {
     GLubyte pixel[4];
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
-    if (abs(pixel[0] - r) > 1 || abs(pixel[1] - g) > 1 || abs(pixel[2] - b) > 1 || pixel[3] != 255) {
+    if (abs(pixel[0] - r) > 1 || abs(pixel[1] - g) > 1 || abs(pixel[2] - b) > 1 ||
+        pixel[3] != 255) {
         fprintf(stderr, "pixel %d,%d expected %d,%d,%d and got %u,%u,%u,%u\n",
                 x, y, r, g, b, pixel[0], pixel[1], pixel[2], pixel[3]);
         abort();
     }
 }
 
-static void emit_quad(void (*vertex)(GLfloat, GLfloat, GLfloat), GLfloat x0, GLfloat y0, GLfloat x1, GLfloat y1) {
+static void emit_quad(void (*vertex)(GLfloat, GLfloat, GLfloat), GLfloat x0, GLfloat y0, GLfloat x1,
+                      GLfloat y1) {
     vertex(x0, y0, 0);
     vertex(x1, y0, 0);
     vertex(x1, y1, 0);
@@ -43,7 +45,8 @@ static void emit_quad(void (*vertex)(GLfloat, GLfloat, GLfloat), GLfloat x0, GLf
 
 static void expect_upload(GLsizeiptr size) {
     if (writes != 1 || bytes != size) {
-        fprintf(stderr, "expected one upload of %td bytes and got %u uploads of %td bytes\n", size, writes, bytes);
+        fprintf(stderr, "expected one upload of %td bytes and got %u uploads of %td bytes\n", size,
+                writes, bytes);
         abort();
     }
     writes = 0;
@@ -51,7 +54,8 @@ static void expect_upload(GLsizeiptr size) {
 }
 
 #define LOAD(result, name, arguments) \
-    result (APIENTRY *name) arguments = (result (APIENTRY *) arguments)bambooLegacyGlGetProcAddress(#name); \
+    result (APIENTRY *name) arguments = \
+        (result (APIENTRY *) arguments)bambooLegacyGlGetProcAddress(#name); \
     assert(name)
 
 int main(void) {
@@ -73,7 +77,8 @@ int main(void) {
     const EGLint size_attrs[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
     EGLSurface surface = eglCreatePbufferSurface(display, config, size_attrs);
     assert(context != EGL_NO_CONTEXT && surface != EGL_NO_SURFACE);
-    assert(eglMakeCurrent(display, surface, surface, context) && bambooLegacyGlBind(context, resolve));
+    assert(eglMakeCurrent(display, surface, surface, context) &&
+           bambooLegacyGlBind(context, resolve));
 
     LOAD(void, glBegin, (GLenum));
     LOAD(void, glEnd, (void));
@@ -159,5 +164,6 @@ int main(void) {
     eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
     eglTerminate(display);
-    puts("Legacy immediate positions, constant attributes, packed format growth and flat quad pixels passed");
+    puts("Legacy immediate positions, constant attributes, packed format growth and "
+         "flat quad pixels passed");
 }

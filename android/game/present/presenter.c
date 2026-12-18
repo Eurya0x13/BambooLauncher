@@ -168,7 +168,8 @@ void bamboo_present_start_frame_observers(const char *renderer_library) {
     observed_renderer = dlopen(renderer_library, RTLD_NOW | RTLD_LOCAL);
     if (observed_renderer) {
         set_renderer_observer = dlsym(observed_renderer, "MobileGL_SetAndroidWindowSwapObserver");
-        bamboo_frame_set_work_sampler(dlsym(observed_renderer, "MobileGL_SetAndroidFrameTraceSample"));
+        bamboo_frame_set_work_sampler(dlsym(observed_renderer,
+                                            "MobileGL_SetAndroidFrameTraceSample"));
     }
     if (set_renderer_observer) {
         set_renderer_observer(observe_native_frame);
@@ -210,7 +211,8 @@ static _Thread_local struct {
     uint64_t revision;
 } native_interval;
 
-static void observe_interval(EGLDisplay display, EGLSurface surface, EGLint interval, EGLBoolean accepted) {
+static void observe_interval(EGLDisplay display, EGLSurface surface, EGLint interval,
+                             EGLBoolean accepted) {
     native_interval.display = display;
     native_interval.surface = surface;
     native_interval.interval = interval;
@@ -223,15 +225,17 @@ uint64_t bamboo_present_interval_revision(void) {
 }
 
 bool bamboo_present_interval_confirmed(int interval, uint64_t previous_revision) {
-    return !set_interval_observer || (native_interval.revision != previous_revision &&
-                                    native_interval.accepted && native_interval.interval == interval);
+    return !set_interval_observer ||
+       (native_interval.revision != previous_revision && native_interval.accepted &&
+           native_interval.interval == interval);
 }
 
 static bool observe_swap(EGLDisplay display, EGLSurface surface, struct ANativeWindow *window,
                          bool full_frame, EGLBoolean *result) {
     (void)full_frame;
     (void)result;
-    if (frame_open && window == presenter.window) bamboo_frame_rates_before_swap(display, surface, false);
+    if (frame_open && window == presenter.window)
+        bamboo_frame_rates_before_swap(display, surface, false);
     return false;
 }
 
@@ -252,7 +256,8 @@ bool bamboo_present_start_native_hook(const char *renderer_library, bool observe
     }
 #if BAMBOO_ANDROID_SWAPPY
     if (!set_native_hook && !observe_only) {
-        __android_log_print(ANDROID_LOG_WARN, TAG, "Swappy renderer has no native window swap hook");
+        __android_log_print(ANDROID_LOG_WARN, TAG,
+                            "Swappy renderer has no native window swap hook");
     }
 #endif
     return set_native_hook != NULL;
@@ -291,8 +296,9 @@ static bool supports_zero(EGLDisplay display, EGLSurface surface, bool require_i
     if (!eglQuerySurface(display, surface, EGL_CONFIG_ID, &id)) return false;
     const EGLint attrs[] = {EGL_CONFIG_ID, id, EGL_NONE};
     return eglChooseConfig(display, attrs, &config, 1, &count) && count == 1 &&
-           eglGetConfigAttrib(display, config, EGL_MIN_SWAP_INTERVAL, &minimum) && minimum == 0 &&
-           (!require_interval_one || (eglGetConfigAttrib(display, config, EGL_MAX_SWAP_INTERVAL, &maximum) && maximum >= 1));
+       eglGetConfigAttrib(display, config, EGL_MIN_SWAP_INTERVAL, &minimum) && minimum == 0 &&
+        (!require_interval_one ||
+            (eglGetConfigAttrib(display, config, EGL_MAX_SWAP_INTERVAL, &maximum) && maximum >= 1));
 }
 #endif
 
@@ -312,7 +318,8 @@ static TimestampRestore restore_presentation_time(EGLDisplay display, EGLSurface
     struct timespec clock;
     if (clock_gettime(CLOCK_MONOTONIC, &clock) != 0) return TIMESTAMP_RESTORE_FAILED;
     const int64_t now = (int64_t)clock.tv_sec * INT64_C(1000000000) + clock.tv_nsec;
-    return now > 0 && set_target(display, surface, now) ? TIMESTAMP_RESTORE_IMMEDIATE : TIMESTAMP_RESTORE_FAILED;
+    return now > 0 && set_target(display, surface, now) ? TIMESTAMP_RESTORE_IMMEDIATE
+       : TIMESTAMP_RESTORE_FAILED;
 }
 
 static bool restore_pending_timestamp(void) {
@@ -409,7 +416,8 @@ static bool swap_swappy(EGLDisplay display, EGLSurface surface, ANativeWindow *w
     }
     // MobileGL reports every replay of the game's interval, including rebinds.
     // Older renderer builds still require a real interval-zero write per swap.
-    if (!set_interval_observer || !presenter.zero_confirmed || presenter.zero_revision != native_interval.revision) {
+    if (!set_interval_observer || !presenter.zero_confirmed ||
+        presenter.zero_revision != native_interval.revision) {
         if (!eglSwapInterval(display, 0)) {
             (void)eglGetError();
             presenter.blocked = "egl_interval_zero_failed";
@@ -438,7 +446,8 @@ static bool swap_swappy(EGLDisplay display, EGLSurface surface, ANativeWindow *w
         // swap on this frame, even when Swappy left no system EGL error.
         frame.skip_on_failure = frame.error == EGL_SUCCESS;
         __android_log_print(ANDROID_LOG_WARN, TAG,
-                            "BAMBOO_PRESENT_SWAP_FAILED generation=%u backend=swappy egl=0x%x next=system-egl",
+                            "BAMBOO_PRESENT_SWAP_FAILED generation=%u backend=swappy "
+                            "egl=0x%x next=system-egl",
                             presenter.generation, frame.error);
     }
     return true;
@@ -449,7 +458,8 @@ static bool swap_swappy(EGLDisplay display, EGLSurface surface, ANativeWindow *w
 static bool has_extension(const char *extensions, const char *wanted) {
     const size_t length = strlen(wanted);
     for (const char *at = strstr(extensions, wanted); at; at = strstr(at + length, wanted)) {
-        if ((at == extensions || at[-1] == ' ') && (at[length] == '\0' || at[length] == ' ')) return true;
+        if ((at == extensions || at[-1] == ' ') && (at[length] == '\0' || at[length] == ' '))
+            return true;
     }
     return false;
 }
@@ -462,7 +472,8 @@ static bool presentation_available(EGLDisplay display) {
         if (!extensions) {
             (void)eglGetError();
         } else if (has_extension(extensions, "EGL_ANDROID_presentation_time")) {
-            presenter.set_target = (PFNEGLPRESENTATIONTIMEANDROIDPROC)eglGetProcAddress("eglPresentationTimeANDROID");
+            presenter.set_target = (PFNEGLPRESENTATIONTIMEANDROIDPROC)eglGetProcAddress(
+                "eglPresentationTimeANDROID");
         }
     }
     return presenter.set_target != NULL;
@@ -509,12 +520,11 @@ static bool draw_swap_supported(EGLDisplay display, EGLSurface surface) {
 
     EGLint id, count, minimum, maximum;
     EGLConfig config;
-    presenter.draw_supported =
-        eglQuerySurface(display, surface, EGL_CONFIG_ID, &id) &&
-        eglChooseConfig(display, (EGLint[]){EGL_CONFIG_ID, id, EGL_NONE}, &config, 1, &count) && count == 1 &&
-        eglGetConfigAttrib(display, config, EGL_MIN_SWAP_INTERVAL, &minimum) && minimum <= 1 &&
-        eglGetConfigAttrib(display, config, EGL_MAX_SWAP_INTERVAL, &maximum) && maximum >= 1 &&
-        (set_interval_observer || eglSwapInterval(display, 1));
+    presenter.draw_supported = eglQuerySurface(display, surface, EGL_CONFIG_ID, &id) &&
+        eglChooseConfig(display, (EGLint[]){EGL_CONFIG_ID, id, EGL_NONE}, &config, 1, &count) &&
+        count == 1 && eglGetConfigAttrib(display, config, EGL_MIN_SWAP_INTERVAL, &minimum) &&
+        minimum <= 1 && eglGetConfigAttrib(display, config, EGL_MAX_SWAP_INTERVAL, &maximum) &&
+        maximum >= 1 && (set_interval_observer || eglSwapInterval(display, 1));
     if (!presenter.draw_supported) (void)eglGetError();
     return presenter.draw_supported;
 }
@@ -526,7 +536,8 @@ static void prepare_draw_swap(EGLDisplay display, EGLSurface surface, bool sampl
     const BambooDisplaySlot slot = frame.draw_plan.slot;
     // A target between refreshes avoids sensitivity to small differences
     // in the app and SurfaceFlinger clocks.
-    if (sample_draw && slot.present_ns > 0 && slot.revision == bamboo_display_revision() && presenter.set_target) {
+    if (sample_draw && slot.present_ns > 0 && slot.revision == bamboo_display_revision() &&
+        presenter.set_target) {
         const int64_t requested = slot.present_ns - frame.draw_panel_ns / 2;
         // Once the preceding composition deadline has passed, let BLAST retain
         // pending buffers on this layer instead of replacing them in one commit.
@@ -585,8 +596,10 @@ static void mark_minecraft_filament(const char *name) {
 
 static bool restore_filament(EGLDisplay display, EGLSurface surface) {
     if (!presenter.filament_overridden) return true;
-    if (!eglSwapInterval(display, presenter.restore_interval) || !presentation_available(display)) return false;
-    const TimestampRestore restore = restore_presentation_time(display, surface, presenter.set_target);
+    if (!eglSwapInterval(display, presenter.restore_interval) || !presentation_available(display))
+        return false;
+    const TimestampRestore restore = restore_presentation_time(display, surface,
+                                                               presenter.set_target);
     if (restore == TIMESTAMP_RESTORE_FAILED) return false;
     if (restore == TIMESTAMP_RESTORE_IMMEDIATE) {
         mark_minecraft_filament("BFP Minecraft filament restore immediate");
@@ -618,11 +631,12 @@ static bool decline_filament_swap(EGLDisplay display, EGLSurface surface, const 
     bamboo_filament_cancel_frame();
     presenter.filament_ready = false;
     presenter.filament_blocked |= blocked;
-    __android_log_print(ANDROID_LOG_WARN, TAG, "BFP Minecraft filament hand-back reason=%s egl=0x%x",
-                        reason, error);
+    __android_log_print(ANDROID_LOG_WARN, TAG,
+                        "BFP Minecraft filament hand-back reason=%s egl=0x%x", reason, error);
     if (!restore_filament(display, surface)) {
         const EGLint restore_error = eglGetError();
-        return fail_filament_swap("restore_failed", restore_error == EGL_SUCCESS ? EGL_BAD_SURFACE : restore_error,
+        return fail_filament_swap("restore_failed",
+                                  restore_error == EGL_SUCCESS ? EGL_BAD_SURFACE : restore_error,
                                   result);
     }
     mark_minecraft_filament("BFP Minecraft filament native fallback");
@@ -632,14 +646,17 @@ static bool decline_filament_swap(EGLDisplay display, EGLSurface surface, const 
 static bool filament_swap(BambooFilamentFrame *pacing, EGLDisplay display, EGLSurface surface,
                           EGLBoolean *result) {
     if (!filament_supports_zero(display, surface)) {
-        return decline_filament_swap(display, surface, "zero_unsupported", eglGetError(), true, result);
+        return decline_filament_swap(display, surface, "zero_unsupported", eglGetError(), true,
+                                     result);
     }
     if (!presentation_available(display)) {
-        return decline_filament_swap(display, surface, "timestamp_unsupported", EGL_BAD_MATCH, true, result);
+        return decline_filament_swap(display, surface, "timestamp_unsupported", EGL_BAD_MATCH, true,
+                                     result);
     }
     // MobileGL can reapply its requested interval when its native context is rebound.
     if (!eglSwapInterval(display, 0)) {
-        return decline_filament_swap(display, surface, "zero_rejected", eglGetError(), true, result);
+        return decline_filament_swap(display, surface, "zero_rejected", eglGetError(), true,
+                                     result);
     }
     if (presenter.filament_requested) presenter.filament_overridden = true;
     pacing->native_zero = true;
@@ -652,7 +669,8 @@ static bool filament_swap(BambooFilamentFrame *pacing, EGLDisplay display, EGLSu
 #if BAMBOO_ANDROID_FRAME_TIMELINE
         bamboo_frame_end(trace, false, EGL_BAD_MATCH);
 #endif
-        return decline_filament_swap(display, surface, "timeline_invalidated", EGL_BAD_MATCH, false, result);
+        return decline_filament_swap(display, surface, "timeline_invalidated", EGL_BAD_MATCH, false,
+                                     result);
     }
     if (!presenter.set_target(display, surface, pacing->requested_ns)) {
         const EGLint error = eglGetError();
@@ -754,9 +772,10 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
         presenter.native_surface = surface;
         presenter.native_context = context;
     }
-    const bool interval_unconfirmed = presenter.mode != BAMBOO_PRESENT_EGL && set_interval_observer &&
-        (!native_interval.accepted || native_interval.interval != presenter.interval ||
-         native_interval.display != display || native_interval.surface != surface);
+    const bool interval_unconfirmed = presenter.mode != BAMBOO_PRESENT_EGL &&
+        set_interval_observer && (!native_interval.accepted ||
+            native_interval.interval != presenter.interval || native_interval.display != display ||
+            native_interval.surface != surface);
 #if BAMBOO_ANDROID_DRAW_PACING
     const bool wants_draw = presenter.mode == BAMBOO_PRESENT_DRAW && frame.draw_started_ns > 0;
     if (presenter.policy_changed) bamboo_frame_rates_invalidate_draw();
@@ -766,8 +785,10 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
     const bool sample_tail = presenter.mode == BAMBOO_PRESENT_DEADLINE &&
         pacer->reported_cap_millihz && presenter.target.vblanks >= 2 && pacer->last_wake_ns > 0;
     const int64_t entered = sample_tail ? bamboo_monotonic_ns() : 0;
-    const bool sample_draw = bamboo_frame_rates_before_swap(display, surface,
-        !interval_unconfirmed && (sample_tail || (wants_draw && draw_swap_supported(display, surface))));
+    const bool sample_draw =
+                             bamboo_frame_rates_before_swap(display, surface,
+                                 !interval_unconfirmed && (sample_tail || (wants_draw &&
+                                     draw_swap_supported(display, surface))));
     if (sample_draw && sample_tail)
         bamboo_frame_rates_stage_draw(pacer->last_wake_ns, entered, 0);
 #else
@@ -786,7 +807,8 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
     if (filament) {
         if (!full_frame || (presenter.filament_requested &&
                             (!presenter.filament_ready || presenter.interval != 1))) {
-            return decline_filament_swap(display, surface, full_frame ? "binding_or_interval_changed" : "partial_damage",
+            return decline_filament_swap(display, surface, full_frame
+                                         ? "binding_or_interval_changed" : "partial_damage",
                                          EGL_BAD_MATCH, false, result);
         }
         return filament_swap(filament, display, surface, result);
@@ -794,16 +816,19 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
     if (presenter.filament_requested) {
         if (!restore_filament(display, surface)) {
             const EGLint error = eglGetError();
-            return fail_filament_swap("restore_failed", error == EGL_SUCCESS ? EGL_BAD_SURFACE : error, result);
+            return fail_filament_swap("restore_failed",
+                                      error == EGL_SUCCESS ? EGL_BAD_SURFACE : error, result);
         }
         if (full_frame && !presenter.filament_blocked) {
-            frame.filament_compatible = filament_supports_zero(display, surface) && presentation_available(display);
+            frame.filament_compatible = filament_supports_zero(display, surface) &&
+                presentation_available(display);
             if (!frame.filament_compatible) (void)eglGetError();
         }
     }
 #endif
 #if BAMBOO_ANDROID_SWAPPY
-    if (presenter.mode == BAMBOO_PRESENT_SWAPPY) return swap_swappy(display, surface, window, full_frame, result);
+    if (presenter.mode == BAMBOO_PRESENT_SWAPPY)
+        return swap_swappy(display, surface, window, full_frame, result);
     const bool leaving_swappy = presenter.interval_overridden;
     if (!restore_system_interval(result)) return true;
     if (leaving_swappy) restore_pending_timestamp();
@@ -826,7 +851,8 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
                 presenter.target.vblanks ? "composition_deadline" : "fractional_deadline");
             return false;
         }
-        if (!presenter.reported_backend || presenter.policy_changed) fallback = "deadline_unavailable";
+        if (!presenter.reported_backend || presenter.policy_changed)
+            fallback = "deadline_unavailable";
     }
 #endif
     restore_pending_timestamp();
@@ -870,15 +896,18 @@ void bamboo_present_detach(void) {
     release_swappy();
     if (presenter.interval_overridden && eglGetCurrentDisplay() == presenter.native_display &&
         eglGetCurrentSurface(EGL_DRAW) == presenter.native_surface && !restore_interval()) {
-        __android_log_print(ANDROID_LOG_WARN, TAG, "Unable to restore retiring EGL interval: 0x%x", eglGetError());
+        __android_log_print(ANDROID_LOG_WARN, TAG, "Unable to restore retiring EGL interval: 0x%x",
+                            eglGetError());
     }
     presenter.interval_overridden = false;
 #endif
 #if BAMBOO_ANDROID_FILAMENT_PACING
     if (presenter.filament_overridden && eglGetCurrentContext() == presenter.native_context &&
-        eglGetCurrentDisplay() == presenter.native_display && eglGetCurrentSurface(EGL_DRAW) == presenter.native_surface &&
+        eglGetCurrentDisplay() == presenter.native_display &&
+        eglGetCurrentSurface(EGL_DRAW) == presenter.native_surface &&
         !restore_filament(presenter.native_display, presenter.native_surface)) {
-        __android_log_print(ANDROID_LOG_WARN, TAG, "Unable to restore retiring Filament binding: 0x%x", eglGetError());
+        __android_log_print(ANDROID_LOG_WARN, TAG,
+                            "Unable to restore retiring Filament binding: 0x%x", eglGetError());
     }
     presenter.filament_ready = false;
 #endif
@@ -897,10 +926,12 @@ void bamboo_present_detach(void) {
     presenter.window = NULL;
 }
 
-void bamboo_present_begin_frame(int interval, BambooDisplayTiming display, BambooPresentTiming target,
-                                BambooPresentMode mode, const char *reason) {
-    presenter.policy_changed = presenter.interval != interval || presenter.display.revision != display.revision ||
-                               presenter.target.period_ns != target.period_ns || presenter.mode != mode;
+void bamboo_present_begin_frame(int interval, BambooDisplayTiming display,
+                                BambooPresentTiming target, BambooPresentMode mode,
+                                const char *reason) {
+    presenter.policy_changed = presenter.interval != interval ||
+        presenter.display.revision != display.revision ||
+        presenter.target.period_ns != target.period_ns || presenter.mode != mode;
 #if BAMBOO_ANDROID_SWAPPY
     if (presenter.interval != interval) presenter.blocked = NULL;
 #endif
@@ -952,8 +983,8 @@ BambooSwapResult bamboo_present_end_frame(bool outer_ok, int outer_error) {
         filament->outer_ok = outer_ok;
     }
     if (presenter.filament_requested) {
-        presenter.filament_ready = outer_ok && (filament ? filament->native_ok
-                                                        : frame.filament_compatible && presenter.set_target);
+        presenter.filament_ready = outer_ok &&
+            (filament ? filament->native_ok : frame.filament_compatible && presenter.set_target);
     }
     if (frame.filament_error != EGL_SUCCESS) {
         return (BambooSwapResult){.status = BAMBOO_SWAP_ERROR, .error = frame.filament_error};
@@ -961,7 +992,8 @@ BambooSwapResult bamboo_present_end_frame(bool outer_ok, int outer_error) {
 #endif
 #if BAMBOO_ANDROID_PERFORMANCE_TUNER
 #if BAMBOO_ANDROID_SWAPPY
-    bamboo_performance_tuner_end_swap(outer_ok && (!frame.handled || frame.ok), frame.handled && frame.ok);
+    bamboo_performance_tuner_end_swap(outer_ok && (!frame.handled || frame.ok),
+                                      frame.handled && frame.ok);
 #else
     bamboo_performance_tuner_end_swap(outer_ok, false);
 #endif
@@ -984,7 +1016,8 @@ BambooSwapResult bamboo_present_end_frame(bool outer_ok, int outer_error) {
 #endif
 #if BAMBOO_ANDROID_SWAPPY
     if (!frame.dispatched) {
-        report_route("system-egl", bamboo_swappy_available() ? "renderer_bypass" : "swappy_unavailable");
+        report_route("system-egl",
+                     bamboo_swappy_available() ? "renderer_bypass" : "swappy_unavailable");
     }
 #elif BAMBOO_ANDROID_DEADLINE_PACING
     if (!frame.dispatched) report_route("system-egl", "renderer_bypass");

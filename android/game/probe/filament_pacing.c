@@ -51,11 +51,14 @@ static _Thread_local struct {
 
 void bamboo_filament_publish_timelines(int64_t frame_time_ns, BambooDisplaySlot preferred,
                                       const BambooDisplaySlot *slots, size_t count) {
-    if (frame_time_ns <= 0 || preferred.observed_ns <= 0 || preferred.deadline_ns <= frame_time_ns ||
-        preferred.present_ns <= preferred.deadline_ns || !count || count > BAMBOO_DISPLAY_SLOTS) return;
+    if (frame_time_ns <= 0 || preferred.observed_ns <= 0 ||
+        preferred.deadline_ns <= frame_time_ns || preferred.present_ns <= preferred.deadline_ns ||
+        !count || count > BAMBOO_DISPLAY_SLOTS)
+        return;
 
     pthread_mutex_lock(&source.lock);
-    if (preferred.revision != source.latest.preferred.revision || frame_time_ns > source.latest.frame_time_ns) {
+    if (preferred.revision != source.latest.preferred.revision ||
+        frame_time_ns > source.latest.frame_time_ns) {
         source.latest.frame_time_ns = frame_time_ns;
         source.latest.preferred = preferred;
         source.latest.count = count;
@@ -97,7 +100,8 @@ static int64_t target_step(int64_t requested, int64_t period) {
 
 static bool fresh(const FrameTimelines *timelines, int64_t period, unsigned revision, int64_t now) {
     return timelines->count && timelines->preferred.revision == revision &&
-           timelines->preferred.observed_ns <= now && now - timelines->preferred.observed_ns <= 2 * period;
+       timelines->preferred.observed_ns <= now &&
+        now - timelines->preferred.observed_ns <= 2 * period;
 }
 
 static bool has_live_timeline(const FrameTimelines *timelines, int64_t now) {
@@ -118,9 +122,9 @@ bool bamboo_filament_has_panel_timelines(int64_t panel_ns, unsigned revision) {
     return valid;
 }
 
-static PresentationTarget choose_target(const FrameTimelines *timelines, int64_t period, int64_t step,
-                                        int64_t last_present, int64_t projection, int64_t now,
-                                        int64_t render_budget) {
+static PresentationTarget choose_target(const FrameTimelines *timelines, int64_t period,
+                                        int64_t step, int64_t last_present, int64_t projection,
+                                        int64_t now, int64_t render_budget) {
     PresentationTarget target = {0};
     int64_t closest = INT64_MAX;
     const int64_t preferred = timelines->preferred.present_ns;
@@ -151,7 +155,8 @@ static bool prepare_from_latest(const FrameTimelines *timelines, BambooFilamentP
                                 int64_t requested, int64_t panel_ns, unsigned revision,
                                 int64_t now, int64_t render_budget) {
     const int64_t period = observed_period(timelines, panel_ns);
-    if (!fresh(timelines, period, revision, now) || !has_live_timeline(timelines, now)) return false;
+    if (!fresh(timelines, period, revision, now) || !has_live_timeline(timelines, now))
+        return false;
     if (state.revision != revision) state = (BambooFilamentPacing){.revision = revision};
     const int64_t base = timelines->frame_time_ns;
     if (base <= state.last_frame_time_ns) return false;
@@ -178,9 +183,11 @@ static bool prepare_from_latest(const FrameTimelines *timelines, BambooFilamentP
     pending.state.step_ns = step;
     pending.frame = (BambooFilamentFrame){
         .frame_time_ns = base, .observed_ns = preferred.observed_ns,
-        .preferred_deadline_ns = preferred.deadline_ns, .preferred_present_ns = preferred.present_ns,
-        .planned_deadline_ns = plan.slot.deadline_ns, .planned_present_ns = plan.slot.present_ns,
-        .planned_vsync_id = plan.request_ns ? plan.slot.token : -1, .submitted_vsync_id = -1,
+            .preferred_deadline_ns = preferred.deadline_ns,
+            .preferred_present_ns = preferred.present_ns,
+            .planned_deadline_ns = plan.slot.deadline_ns,
+            .planned_present_ns = plan.slot.present_ns,
+            .planned_vsync_id = plan.request_ns ? plan.slot.token : -1, .submitted_vsync_id = -1,
     };
     return true;
 }
@@ -191,7 +198,9 @@ bool bamboo_filament_prepare_frame(BambooFilamentPacing *state, int64_t period_n
     frame->waited = false;
     GLFWwindow *window = glfwGetCurrentContext();
     const int64_t start = bamboo_monotonic_ns();
-    if (!window || pending.active || start < 0 || period_ns <= 0 || panel_ns <= 0 || render_budget_ns < 0) return false;
+    if (!window || pending.active || start < 0 || period_ns <= 0 || panel_ns <= 0 ||
+        render_budget_ns < 0)
+        return false;
     const int64_t limit = start + watchdog_ns;
     bool ready = false, waited = false;
 
@@ -200,7 +209,8 @@ bool bamboo_filament_prepare_frame(BambooFilamentPacing *state, int64_t period_n
            bamboo_display_revision() == revision) {
         const int64_t now = bamboo_monotonic_ns();
         if (now < 0 || now >= limit) break;
-        if (prepare_from_latest(&source.latest, *state, period_ns, panel_ns, revision, now, render_budget_ns)) {
+        if (prepare_from_latest(&source.latest, *state, period_ns, panel_ns, revision, now,
+                                render_budget_ns)) {
             ready = true;
             break;
         }
@@ -250,7 +260,8 @@ bool bamboo_filament_recheck_frame(void) {
             const int64_t step = target_step(pending.period_ns, period);
             const int64_t projection = frame->planned_present_ns ? frame->planned_present_ns
                                                                  : timelines->preferred.present_ns;
-            target = choose_target(timelines, period, step, pending.state.last_present_ns, projection, now, 0);
+            target = choose_target(timelines, period, step, pending.state.last_present_ns,
+                                   projection, now, 0);
         }
         pthread_mutex_unlock(&source.lock);
     }
@@ -274,7 +285,8 @@ bool bamboo_filament_finish_frame(BambooFilamentPacing *state, BambooFilamentFra
     if (!pending.active) return false;
     pending.active = false;
     *frame = pending.frame;
-    if (!frame->native_zero || !frame->requested_ns || !frame->native_ok || !frame->outer_ok) return false;
+    if (!frame->native_zero || !frame->requested_ns || !frame->native_ok || !frame->outer_ok)
+        return false;
     *state = pending.state;
     state->reanchor = frame->fallback || frame->retargeted;
     if (!frame->fallback) state->last_present_ns = frame->submitted_present_ns;

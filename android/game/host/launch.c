@@ -40,14 +40,16 @@ static _Thread_local char graphics_backend[sizeof("opengl")];
 
 static bool register_vulkan_game(JNIEnv *env) {
     jclass type = (*env)->FindClass(env, "java/lang/Boolean");
-    jmethodID get = type ? (*env)->GetStaticMethodID(env, type, "getBoolean", "(Ljava/lang/String;)Z") : NULL;
+    jmethodID get = type
+        ? (*env)->GetStaticMethodID(env, type, "getBoolean", "(Ljava/lang/String;)Z") : NULL;
     jstring key = get ? (*env)->NewStringUTF(env, "bamboo.android.vulkanPatched") : NULL;
     if (!key) return false;
     if ((*env)->CallStaticBooleanMethod(env, type, get, key)) {
         strlcpy(graphics_backend, "vulkan", sizeof(graphics_backend));
     } else {
         fprintf(stderr, "Bamboo graphics: Vulkan surface lifecycle unavailable - OpenGL\n");
-        __android_log_print(ANDROID_LOG_WARN, TAG, "Vulkan surface lifecycle unavailable, using OpenGL");
+        __android_log_print(ANDROID_LOG_WARN, TAG,
+                            "Vulkan surface lifecycle unavailable, using OpenGL");
     }
     return prepare_game(env);
 }
@@ -68,7 +70,8 @@ static void strip_newline(char *line) {
     }
 }
 
-static bool load_cached_graphics(const char *data_dir, const char *fingerprint, GraphicsInfo *info) {
+static bool load_cached_graphics(const char *data_dir, const char *fingerprint,
+                                 GraphicsInfo *info) {
     if (!data_dir || !data_dir[0] || !fingerprint[0]) {
         return false;
     }
@@ -101,7 +104,8 @@ static bool load_cached_graphics(const char *data_dir, const char *fingerprint, 
     return true;
 }
 
-static void save_cached_graphics(const char *data_dir, const char *fingerprint, const GraphicsInfo *info) {
+static void save_cached_graphics(const char *data_dir, const char *fingerprint,
+                                 const GraphicsInfo *info) {
     if (!data_dir || !data_dir[0] || !fingerprint[0] || !info->renderer[0]) {
         return;
     }
@@ -114,7 +118,8 @@ static void save_cached_graphics(const char *data_dir, const char *fingerprint, 
     if (!file) {
         return;
     }
-    int written = fprintf(file, "%s\n%s\n%s\n%s\n", fingerprint, info->renderer, info->vendor, info->version);
+    int written = fprintf(file, "%s\n%s\n%s\n%s\n", fingerprint, info->renderer, info->vendor,
+                          info->version);
     if (fclose(file) == 0 && written > 0) {
         if (rename(tmp, path) != 0) {
             unlink(tmp);
@@ -200,7 +205,8 @@ static char *request_path(ANativeActivity *activity) {
     }
     char *path = NULL;
     jclass cls = (*env)->GetObjectClass(env, activity->clazz);
-    jmethodID read = cls ? (*env)->GetMethodID(env, cls, "bambooLaunchFile", "()Ljava/lang/String;") : NULL;
+    jmethodID read = cls ? (*env)->GetMethodID(env, cls, "bambooLaunchFile", "()Ljava/lang/String;")
+        : NULL;
     jstring value = read ? (*env)->CallObjectMethod(env, activity->clazz, read) : NULL;
     if (value && !(*env)->ExceptionCheck(env)) {
         const char *utf = (*env)->GetStringUTFChars(env, value, NULL);
@@ -230,8 +236,8 @@ int bamboo_launch(ANativeActivity *activity) {
     bool ready = size > 0 && size <= REQUEST_LIMIT && !ferror(request);
     fclose(request);
 
-    enum { HOME, DIRECTORY, LOCK, LOG, EXIT_STATUS, CLASSPATH, MAIN,
-           LWJGL, LWJGL_NATIVES, JNA_DISPATCH, VULKAN_DRIVER, OPENGL_RENDERER, JAVA_COUNT, FIRST_ARG };
+    enum { HOME, DIRECTORY, LOCK, LOG, EXIT_STATUS, CLASSPATH, MAIN, LWJGL, LWJGL_NATIVES,
+        JNA_DISPATCH, VULKAN_DRIVER, OPENGL_RENDERER, JAVA_COUNT, FIRST_ARG };
     const char *fields[FIRST_ARG + BAMBOO_MAX_JAVA_ARGS + BAMBOO_MAX_GAME_ARGS];
     size_t count = 0;
     size_t offset = 0;
@@ -255,7 +261,8 @@ int bamboo_launch(ANativeActivity *activity) {
     char *end = NULL;
     unsigned long java_count = strtoul(fields[JAVA_COUNT], &end, 10);
     if (end == fields[JAVA_COUNT] || *end || java_count > count - FIRST_ARG ||
-        java_count > BAMBOO_MAX_JAVA_ARGS || count - FIRST_ARG - java_count > BAMBOO_MAX_GAME_ARGS) {
+        java_count > BAMBOO_MAX_JAVA_ARGS ||
+        count - FIRST_ARG - java_count > BAMBOO_MAX_GAME_ARGS) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Invalid launch argument counts");
         goto finish;
     }
@@ -311,15 +318,18 @@ int bamboo_launch(ANativeActivity *activity) {
 
     lock = open(fields[LOCK], O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "Game directory is already in use or unavailable");
+        __android_log_print(ANDROID_LOG_ERROR, TAG,
+                            "Game directory is already in use or unavailable");
         goto finish;
     }
     char runtime_lock_path[PATH_MAX];
-    if (snprintf(runtime_lock_path, sizeof(runtime_lock_path), "%s/../.lock", fields[HOME]) >= (int)sizeof(runtime_lock_path)) {
+    if (snprintf(runtime_lock_path, sizeof(runtime_lock_path), "%s/../.lock",
+                 fields[HOME]) >= (int)sizeof(runtime_lock_path)) {
         goto finish;
     }
     runtime_lock = open(runtime_lock_path, O_RDONLY | O_CLOEXEC);
-    if (runtime_lock < 0 || flock(runtime_lock, LOCK_SH | LOCK_NB) != 0 || access(fields[HOME], F_OK) != 0) {
+    if (runtime_lock < 0 || flock(runtime_lock, LOCK_SH | LOCK_NB) != 0 ||
+        access(fields[HOME], F_OK) != 0) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Java runtime is unavailable or being updated");
         goto finish;
     }
@@ -353,9 +363,11 @@ int bamboo_launch(ANativeActivity *activity) {
 
     char renderer_library[PATH_MAX];
     bamboo_use_zink(zink);
-    if (snprintf(renderer_library, sizeof(renderer_library), "%s/%s", libraries, bamboo_glfw_egl_library())
-        >= (int)sizeof(renderer_library) || (!zink && !bamboo_configure_mobilegl(activity->externalDataPath && activity->externalDataPath[0]
-                ? activity->externalDataPath : activity->internalDataPath))) {
+    if (snprintf(renderer_library, sizeof(renderer_library), "%s/%s",
+                 libraries, bamboo_glfw_egl_library()) >= (int)sizeof(renderer_library) ||
+        (!zink && !bamboo_configure_mobilegl(activity->externalDataPath &&
+            activity->externalDataPath[0] ? activity->externalDataPath
+            : activity->internalDataPath))) {
         goto finish;
     }
     configure_openal(activity->internalDataPath);
@@ -382,11 +394,13 @@ int bamboo_launch(ANativeActivity *activity) {
         char installed[PATH_MAX], alias[PATH_MAX];
         jna_directory = fields[LWJGL_NATIVES];
         if (strchr(fields[JNA_DISPATCH], '/') ||
-            snprintf(installed, sizeof(installed), "%s/%s", libraries, fields[JNA_DISPATCH]) >= (int)sizeof(installed) ||
-            snprintf(alias, sizeof(alias), "%s/libjnidispatch.so", jna_directory) >= (int)sizeof(alias) ||
+            snprintf(installed, sizeof(installed), "%s/%s", libraries,
+                fields[JNA_DISPATCH]) >= (int)sizeof(installed) || snprintf(alias, sizeof(alias),
+                    "%s/libjnidispatch.so", jna_directory) >= (int)sizeof(alias) ||
             access(installed, R_OK) != 0 || (unlink(alias) != 0 && errno != ENOENT) ||
             symlink(installed, alias) != 0) {
-            __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to stage JNA dispatch %s", fields[JNA_DISPATCH]);
+            __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to stage JNA dispatch %s",
+                                fields[JNA_DISPATCH]);
             goto finish;
         }
         __android_log_print(ANDROID_LOG_INFO, TAG, "JNA dispatch: %s", fields[JNA_DISPATCH]);
@@ -396,7 +410,8 @@ int bamboo_launch(ANativeActivity *activity) {
     snprintf(freetype, sizeof(freetype), "-Dorg.lwjgl.freetype.libname=%s/libfreetype.so",
              fields[LWJGL_NATIVES]);
     if (lwjgl->sdl && !bamboo_sdl_prepare()) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to initialize the Bamboo SDL video driver");
+        __android_log_print(ANDROID_LOG_ERROR, TAG,
+                            "Unable to initialize the Bamboo SDL video driver");
         goto finish;
     }
 
@@ -417,38 +432,40 @@ int bamboo_launch(ANativeActivity *activity) {
         fclose(diagnostics);
     }
     const BambooRuntimeEnv runtime_env = {
-        .external_dir = activity->externalDataPath,
-        .backend = vulkan_game ? "NativeVulkan" : (zink ? "Zink" : (legacy ? "LegacyGLES" : "GLES")),
-        .lwjgl = fields[LWJGL],
-        .vulkan_driver = fields[VULKAN_DRIVER],
-        .renderer_library = bamboo_glfw_egl_library(),
-        .gl_vendor = graphics.vendor,
-        .gl_renderer = graphics.renderer,
-        .gl_version = graphics.version,
-        .soc_manufacturer = manufacturer,
-        .soc_model = model,
-        .device_model = device,
+        .external_dir = activity->externalDataPath,.backend = vulkan_game ? "NativeVulkan"
+            : (zink ? "Zink" : (legacy ? "LegacyGLES" : "GLES")),.lwjgl = fields[LWJGL],
+            .vulkan_driver = fields[VULKAN_DRIVER],.renderer_library = bamboo_glfw_egl_library(),
+            .gl_vendor = graphics.vendor,.gl_renderer = graphics.renderer,
+            .gl_version = graphics.version,.soc_manufacturer = manufacturer,.soc_model = model,
+            .device_model = device,
     };
     bamboo_runtime_env_record(&runtime_env);
     if (legacy) {
-        __android_log_print(ANDROID_LOG_INFO, TAG, "LWJGL 2 renderer: %s with Bamboo GL compatibility", bamboo_glfw_egl_library());
+        __android_log_print(ANDROID_LOG_INFO, TAG,
+                            "LWJGL 2 renderer: %s with Bamboo GL compatibility",
+                            bamboo_glfw_egl_library());
         bamboo_legacy_renderer(renderer_library);
     } else {
-        __android_log_print(ANDROID_LOG_INFO, TAG, "LWJGL %s renderer: %s", fields[LWJGL], bamboo_glfw_egl_library());
+        __android_log_print(ANDROID_LOG_INFO, TAG, "LWJGL %s renderer: %s", fields[LWJGL],
+                            bamboo_glfw_egl_library());
         // Kopper presents through Vulkan WSI and has no native GLES swap to pace.
         if (!zink) bamboo_pacing_start(activity, renderer_library);
     }
     char cpu_option[PROP_VALUE_MAX + 32], manufacturer_option[PROP_VALUE_MAX + 40];
     char logical_cpus_option[64];
-    char renderer_option[sizeof(graphics.renderer) + 32], vendor_option[sizeof(graphics.vendor) + 32];
+    char renderer_option[sizeof(graphics.renderer) + 32],
+        vendor_option[sizeof(graphics.vendor) + 32];
     char version_option[sizeof(graphics.version) + 32];
     snprintf(cpu_option, sizeof(cpu_option), "-Dbamboo.android.soc=%s", model);
-    snprintf(manufacturer_option, sizeof(manufacturer_option), "-Dbamboo.android.socManufacturer=%s", manufacturer);
+    snprintf(manufacturer_option, sizeof(manufacturer_option),
+             "-Dbamboo.android.socManufacturer=%s", manufacturer);
     snprintf(logical_cpus_option, sizeof(logical_cpus_option), "-Dbamboo.android.logicalCpus=%ld",
              sysconf(_SC_NPROCESSORS_CONF));
-    snprintf(renderer_option, sizeof(renderer_option), "-Dbamboo.android.glRenderer=%s", graphics.renderer);
+    snprintf(renderer_option, sizeof(renderer_option), "-Dbamboo.android.glRenderer=%s",
+             graphics.renderer);
     snprintf(vendor_option, sizeof(vendor_option), "-Dbamboo.android.glVendor=%s", graphics.vendor);
-    snprintf(version_option, sizeof(version_option), "-Dbamboo.android.glVersion=%s", graphics.version);
+    snprintf(version_option, sizeof(version_option), "-Dbamboo.android.glVersion=%s",
+             graphics.version);
     __android_log_print(ANDROID_LOG_INFO, TAG, "Android hardware: %s %s, GPU %s (%s)",
                         manufacturer, model, graphics.renderer, graphics.vendor);
     const char *host[] = {
@@ -474,7 +491,8 @@ int bamboo_launch(ANativeActivity *activity) {
     BambooJvmTuning tuning;
     if (!legacy) {
         const BambooCpuPools *pools = bamboo_cpu_pools();
-        if (bamboo_game_switch("BAMBOO_DISABLE_JVM_TUNING", "debug.bamboo.disable_jvm_tuning", false)) {
+        if (bamboo_game_switch("BAMBOO_DISABLE_JVM_TUNING", "debug.bamboo.disable_jvm_tuning",
+                               false)) {
             __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_JVM_TUNING disabled=1");
         } else {
             const size_t initial_count = options_count;
@@ -499,7 +517,8 @@ int bamboo_launch(ANativeActivity *activity) {
     if (legacy) {
         int width, height;
         if (game_count > ARRAY_LENGTH(legacy_args) - 4 || !bamboo_surface_size(&width, &height)) {
-            __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to set the LWJGL 2 startup framebuffer size");
+            __android_log_print(ANDROID_LOG_ERROR, TAG,
+                                "Unable to set the LWJGL 2 startup framebuffer size");
             goto finish;
         }
         snprintf(width_text, sizeof(width_text), "%d", width);
@@ -515,9 +534,11 @@ int bamboo_launch(ANativeActivity *activity) {
     // Minecraft initially owns the wait. A cooperating game can offer its
     // current cap to the presenter for each individual frame.
     __android_log_print(ANDROID_LOG_INFO, TAG,
-                        "BAMBOO_FRAME_POLICY lwjgl=%s window_api=%s software_cap_owner=game swap_interval_owner=game "
+                        "BAMBOO_FRAME_POLICY lwjgl=%s window_api=%s software_cap_owner=game "
+                        "swap_interval_owner=game "
                         "swappy_path_compiled=%d",
-                        fields[LWJGL], lwjgl->sdl ? "SDL3" : "GLFW", !legacy && BAMBOO_ANDROID_SWAPPY);
+                        fields[LWJGL], lwjgl->sdl ? "SDL3" : "GLFW",
+                            !legacy && BAMBOO_ANDROID_SWAPPY);
     if (BAMBOO_ANDROID_FRAME_BASELINE[0]) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_FRAME_BASELINE name=%s",
                             BAMBOO_ANDROID_FRAME_BASELINE);
@@ -530,9 +551,9 @@ int bamboo_launch(ANativeActivity *activity) {
 #endif
 #endif
     bamboo_startup_enter_jvm();
-    result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY], fields[LOG],
-                             fields[MAIN], options, options_count,
-                             game_args, game_count, before_main, bamboo_finish_guest, true, exit_status_fd);
+    result = bamboo_run_java(fields[HOME], libraries, fields[CLASSPATH], fields[DIRECTORY],
+                             fields[LOG], fields[MAIN], options, options_count, game_args,
+                             game_count, before_main, bamboo_finish_guest, true, exit_status_fd);
 
 finish:
     bamboo_pacing_stop();

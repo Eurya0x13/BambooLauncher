@@ -123,7 +123,8 @@ static bool read_benchmark_mode(const char *path, ReplayMode *mode) {
     }
     static const char present[] = "present 90\n";
     if (length == sizeof(present) - 1 && memcmp(setting, present, length) == 0) {
-        *mode = (ReplayMode){.target_fps = 90, .phase_only = true, .deadline = true, .present_feedback = true};
+        *mode = (ReplayMode){.target_fps = 90, .phase_only = true, .deadline = true,
+            .present_feedback = true};
         return true;
     }
 #endif
@@ -431,11 +432,13 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
                 const int64_t budget = bamboo_frame_ball_render_budget();
                 BambooDrawPlan plan;
                 bool waited = false;
-                valid = budget > 0 && bamboo_draw_wait(&deadline_state, period_ns, panel_ns, display.revision,
-                                                       budget + BAMBOO_DRAW_GUARD_NS, &plan, &waited);
+                valid = budget > 0 &&
+                    bamboo_draw_wait(&deadline_state, period_ns, panel_ns, display.revision,
+                        budget + BAMBOO_DRAW_GUARD_NS, &plan, &waited);
                 if (valid) {
                     sample.begin = (BambooReplayBeginFrame){plan.start_ns, plan.slot.observed_ns,
-                        plan.slot.deadline_ns, plan.slot.present_ns, plan.slot.token, plan.slot.revision};
+                        plan.slot.deadline_ns, plan.slot.present_ns, plan.slot.token,
+                        plan.slot.revision};
                 }
             } else
 #endif
@@ -445,7 +448,8 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
             }
             if (tracing) ATrace_endSection();
             if (!valid) {
-                failure = mode.deadline ? "no GPU budget or eligible draw deadline" : "no eligible Android begin frame";
+                failure = mode.deadline ? "no GPU budget or eligible draw deadline"
+                    : "no eligible Android begin frame";
                 break;
             }
         }
@@ -509,8 +513,8 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
         int width, height;
         glfwGetFramebufferSize(window, &width, &height);
         if (width != ball->width || height != ball->height ||
-            display.revision != bamboo_display_revision() || !glfwGetWindowAttrib(window, GLFW_FOCUSED) ||
-            glfwWindowShouldClose(window)) {
+            display.revision != bamboo_display_revision() ||
+            !glfwGetWindowAttrib(window, GLFW_FOCUSED) || glfwWindowShouldClose(window)) {
             failure = "window or display changed during replay";
             break;
         }
@@ -555,8 +559,8 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
             sample.begin.present_ns = sample.filament.planned_present_ns;
         }
 #endif
-        if (sample.swap_enter_ns < 0 || sample.swap_return_ns < 0 || glfwGetError(NULL) != GLFW_NO_ERROR ||
-            glfwWindowShouldClose(window)) {
+        if (sample.swap_enter_ns < 0 || sample.swap_return_ns < 0 ||
+            glfwGetError(NULL) != GLFW_NO_ERROR || glfwWindowShouldClose(window)) {
             failure = "failed GLFW swap";
             break;
         }
@@ -566,14 +570,18 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
             int64_t observed = sample.swap_enter_ns - sample.work_start_ns;
             if (observed < 100000) observed = 100000;
             if (observed > panel_ns) observed = panel_ns;
-            if (!*render_budget_ns) *render_budget_ns = observed;
-            else *render_budget_ns += (observed - *render_budget_ns) / 8;
+            if (!*render_budget_ns) {
+                *render_budget_ns = observed;
+            } else {
+                *render_budget_ns += (observed - *render_budget_ns) / 8;
+            }
         }
         if (measured) {
             frame->samples[arm] = sample;
             ++result->completed;
         }
-        if (!begin_frame && arm == POST_SWAP && !limit_after_swap(window, &limiter, period_ns, panel_ns, tracing)) {
+        if (!begin_frame && arm == POST_SWAP &&
+            !limit_after_swap(window, &limiter, period_ns, panel_ns, tracing)) {
             failure = "failed GLFW event wait";
             break;
         }
@@ -612,28 +620,32 @@ static bool wait_for_display(GLFWwindow *window, BambooDisplayTiming *display, R
         glfwPollEvents();
         *display = bamboo_pacing_display_timing();
         const BambooPresentTiming present = bamboo_present_timing(*display, 1, rate);
-        const bool supported = mode.deadline ? abs(display->physical_millihz - PANEL_HZ * 1000) <= 200 &&
-                                                abs(display->effective_millihz - PANEL_HZ * 1000) <= 200
-                                             : display->physical_millihz > 0 && present.vblanks == beats &&
-                                               bamboo_present_matches_rate(*display, present, rate);
+        const bool supported = mode.deadline
+            ? abs(display->physical_millihz - PANEL_HZ * 1000) <= 200 &&
+            abs(display->effective_millihz - PANEL_HZ * 1000) <= 200
+            : display->physical_millihz > 0 && present.vblanks == beats &&
+            bamboo_present_matches_rate(*display, present, rate);
         if (supported && glfwGetWindowAttrib(window, GLFW_FOCUSED)) return true;
         glfwWaitEventsTimeout(.05);
     } while (!glfwWindowShouldClose(window) && bamboo_monotonic_ns() < timeout);
     return false;
 }
 
-static bool write_report(FILE *report, const ReplayFrame *frames, const ReplayArmResult results[ARM_COUNT],
-                         const BallRenderer *ball, BambooDisplayTiming display, ReplayMode mode,
-                         const char *failure) {
+static bool write_report(FILE *report, const ReplayFrame *frames,
+                         const ReplayArmResult results[ARM_COUNT], const BallRenderer *ball,
+                         BambooDisplayTiming display, ReplayMode mode, const char *failure) {
     if (fputs("arm\tframe\twork_us\tbegin_frame_ns\tdeadline_ns\tpresent_ns\t"
-              "work_start_ns\tdraw_start_ns\tswap_enter_ns\tswap_return_ns", report) < 0) return false;
+              "work_start_ns\tdraw_start_ns\tswap_enter_ns\tswap_return_ns", report) < 0)
+        return false;
 #if BAMBOO_ANDROID_BALL_GAME
     if (mode.filament && fputs("\tc_preferred_deadline_ns\tc_preferred_present_ns"
                               "\tc_submitted_deadline_ns\tc_submitted_present_ns\tc_requested_ns"
-                              "\tc_native_zero\tc_fallback\tc_retargeted\tc_waited", report) < 0) return false;
+                              "\tc_native_zero\tc_fallback\tc_retargeted\tc_waited",
+                                  report) < 0) return false;
 #endif
 #if BAMBOO_ANDROID_BALL_GAME && BAMBOO_ANDROID_FRAME_TIMELINE
-    if (mode.present_feedback && fputs("\tpresent_feedback_sequence\tpresent_error_ns", report) < 0) return false;
+    if (mode.present_feedback && fputs("\tpresent_feedback_sequence\tpresent_error_ns", report) < 0)
+        return false;
 #endif
     if (fputc('\n', report) < 0) return false;
 #if BAMBOO_ANDROID_BALL_GAME
@@ -649,30 +661,35 @@ static bool write_report(FILE *report, const ReplayFrame *frames, const ReplayAr
         for (size_t i = 0; i < sizeof(arms) / sizeof(arms[0]); ++i) {
             const ReplayArm arm = arms[i];
             if (fprintf(report, "# geometry\t%c\t%u\t%u\n", arm_names[arm],
-                        results[arm].submitted.draws, results[arm].submitted.triangles) < 0) return false;
+                        results[arm].submitted.draws, results[arm].submitted.triangles) < 0)
+                return false;
         }
     }
 #else
     (void)mode;
 #endif
     if (fprintf(report, "# display\t%dx%d\t%d\t%d\t%u\n", ball->width, ball->height,
-                display.physical_millihz, display.effective_millihz, display.revision) < 0) return false;
+                display.physical_millihz, display.effective_millihz, display.revision) < 0)
+        return false;
     for (ReplayArm arm = POST_SWAP; arm < ARM_COUNT; ++arm) {
         for (size_t i = 0; i < results[arm].completed; ++i) {
             const ReplaySample *sample = &frames[i].samples[arm];
             if (fprintf(report, "%c\t%zu\t%u\t%" PRId64 "\t%" PRId64 "\t%" PRId64
                         "\t%" PRId64 "\t%" PRId64 "\t%" PRId64 "\t%" PRId64,
                         arm_names[arm], i, frames[i].work_us,
-                        sample->begin.frame_time_ns, sample->begin.deadline_ns, sample->begin.present_ns,
+                        sample->begin.frame_time_ns, sample->begin.deadline_ns,
+                            sample->begin.present_ns,
                         sample->work_start_ns, sample->draw_start_ns,
                         sample->swap_enter_ns, sample->swap_return_ns) < 0) return false;
 #if BAMBOO_ANDROID_BALL_GAME
             const BambooFilamentFrame *c = &sample->filament;
             if (mode.filament && fprintf(report,
-                    "\t%" PRId64 "\t%" PRId64 "\t%" PRId64 "\t%" PRId64 "\t%" PRId64 "\t%d\t%d\t%d\t%d",
-                    c->preferred_deadline_ns, c->preferred_present_ns,
-                    c->submitted_deadline_ns, c->submitted_present_ns, c->requested_ns,
-                    c->native_zero, c->fallback, c->retargeted, c->waited) < 0) return false;
+                "\t%" PRId64 "\t%" PRId64 "\t%" PRId64 "\t%" PRId64 "\t%" PRId64 "\t%d\t%d\t%d\t%d",
+                                         c->preferred_deadline_ns, c->preferred_present_ns,
+                                         c->submitted_deadline_ns, c->submitted_present_ns,
+                                         c->requested_ns, c->native_zero, c->fallback,
+                                         c->retargeted, c->waited) < 0)
+                return false;
 #endif
 #if BAMBOO_ANDROID_BALL_GAME && BAMBOO_ANDROID_FRAME_TIMELINE
             if (mode.present_feedback && fprintf(report, "\t%" PRIu64 "\t%" PRId64,
@@ -807,7 +824,8 @@ int bamboo_launch(ANativeActivity *activity) {
 #endif
     for (size_t i = 0; !failure && i < sizeof(order) / sizeof(order[0]); ++i) {
         const ReplayArm arm = order[i];
-        failure = replay(window, &ball, frames, count, display, mode, arm, &results[arm], &render_budget_ns);
+        failure = replay(window, &ball, frames, count, display, mode, arm, &results[arm],
+                         &render_budget_ns);
     }
 
 finish:

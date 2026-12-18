@@ -34,7 +34,8 @@ static bool interval_fails;
 #if BAMBOO_ANDROID_SWAPPY && BAMBOO_ANDROID_DEADLINE_PACING
 static void (*interval_observer)(EGLDisplay, EGLSurface, EGLint, EGLBoolean);
 
-void MobileGL_SetAndroidSwapIntervalObserver(void (*observer)(EGLDisplay, EGLSurface, EGLint, EGLBoolean)) {
+void MobileGL_SetAndroidSwapIntervalObserver(void (*observer)(EGLDisplay, EGLSurface, EGLint,
+                                                              EGLBoolean)) {
     interval_observer = observer;
 }
 #endif
@@ -82,15 +83,22 @@ void bamboo_swappy_init(struct ANativeActivity *activity) { (void)activity; }
 void bamboo_swappy_shutdown(void) {}
 EGLDisplay eglGetCurrentDisplay(void) { return &display_token; }
 EGLContext eglGetCurrentContext(void) { return &display_token; }
-EGLSurface eglGetCurrentSurface(EGLint which) { assert(which == EGL_DRAW); return current_surface; }
+EGLSurface eglGetCurrentSurface(EGLint which) {
+    assert(which == EGL_DRAW);
+    return current_surface;
+}
 EGLint eglGetError(void) { return EGL_BAD_MATCH; }
 EGLBoolean eglQuerySurface(EGLDisplay d, EGLSurface s, EGLint key, EGLint *out) {
     assert(d == &display_token && s == current_surface && key == EGL_CONFIG_ID);
-    *out = 1; return EGL_TRUE;
+    *out = 1;
+    return EGL_TRUE;
 }
-EGLBoolean eglChooseConfig(EGLDisplay d, const EGLint *attrs, EGLConfig *config, EGLint n, EGLint *count) {
+EGLBoolean eglChooseConfig(EGLDisplay d, const EGLint *attrs, EGLConfig *config, EGLint n,
+                           EGLint *count) {
     assert(d == &display_token && attrs[0] == EGL_CONFIG_ID && n == 1);
-    *config = &display_token; *count = 1; return EGL_TRUE;
+    *config = &display_token;
+    *count = 1;
+    return EGL_TRUE;
 }
 EGLBoolean eglGetConfigAttrib(EGLDisplay d, EGLConfig config, EGLint key, EGLint *value) {
     assert(d == &display_token && config == &display_token);
@@ -146,7 +154,10 @@ EGLBoolean bamboo_swappy_submit(EGLDisplay display, EGLSurface surface, EGLint *
 static void start_case(void) {
     bamboo_pacing_unbind(&state);
     state = (BambooPacingWindow){0};
-    native_interval = 1; min_interval = 0; interval_fails = false; current_surface = &surface_token;
+    native_interval = 1;
+    min_interval = 0;
+    interval_fails = false;
+    current_surface = &surface_token;
     mock = (PresenterMock){
         .timing = {.revision = 1, .physical_millihz = 120000, .effective_millihz = 120000},
         .available = true, .submit_ok = true, .submit_error = EGL_SUCCESS,
@@ -191,10 +202,12 @@ static void test_work_budget(void) {
 }
 
 #if BAMBOO_ANDROID_SWAPPY && !BAMBOO_ANDROID_DEADLINE_PACING
-static EGLBoolean reset_timestamp(EGLDisplay display, EGLSurface surface, EGLnsecsANDROID timestamp) {
+static EGLBoolean reset_timestamp(EGLDisplay display, EGLSurface surface,
+                                  EGLnsecsANDROID timestamp) {
     assert(display == &display_token && surface == current_surface);
     mock.timestamp_resets++;
-    if (mock.reject_all_timestamps || (mock.reject_auto_timestamp && timestamp == INT64_MIN)) return EGL_FALSE;
+    if (mock.reject_all_timestamps || (mock.reject_auto_timestamp && timestamp == INT64_MIN))
+        return EGL_FALSE;
     mock.timestamp = timestamp;
     mock.timestamp_order = ++mock.order;
     return EGL_TRUE;
@@ -280,7 +293,8 @@ static void test_native_surface_replacement(void) {
     begin(30000);
     EGLBoolean result = EGL_TRUE;
     current_surface = &replacement_surface;
-    assert(!bamboo_present_native_swap(&display_token, &replacement_surface, &primary, false, &result));
+    assert(!bamboo_present_native_swap(&display_token, &replacement_surface, &primary, false,
+                                       &result));
     assert(bamboo_pacing_end(true, EGL_SUCCESS).status == BAMBOO_SWAP_OK);
     assert(mock.swappy_submits == 1 && mock.bound == NULL);
 }
@@ -373,7 +387,8 @@ static void test_display_cadence(void) {
     for (size_t i = 0; i < sizeof(refresh_rates) / sizeof(refresh_rates[0]); ++i) {
         start_case();
         const int millihz = refresh_rates[i];
-        mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = millihz, .effective_millihz = millihz};
+        mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = millihz,
+            .effective_millihz = millihz};
         const BambooSwapResult explicit = swap_at(true, (unsigned)millihz);
         const BambooSwapResult implicit = swap_at(true, 0);
         const unsigned expected_swaps = millihz == 120000;
@@ -386,8 +401,10 @@ static void test_display_cadence(void) {
     start_case();
     assert(swap(true).paced && native_interval == 0);
     assert(!swap_at(true, 0).paced && native_interval == 1 && !mock.bound);
-    assert(mock.swappy_submits == 1 && mock.system_submits == 1 && mock.detach_order < mock.clear_order);
-    assert(mock.timestamp_resets == 1 && mock.timestamp == INT64_MIN && mock.clear_order < mock.timestamp_order);
+    assert(mock.swappy_submits == 1 && mock.system_submits == 1 &&
+           mock.detach_order < mock.clear_order);
+    assert(mock.timestamp_resets == 1 && mock.timestamp == INT64_MIN &&
+           mock.clear_order < mock.timestamp_order);
     assert(swap_at(true, 60000).paced && native_interval == 0);
     assert(mock.swappy_submits == 2 && mock.system_submits == 1 && mock.target == 16666666);
 }
@@ -445,7 +462,8 @@ static void test_wait_owner(void) {
     assert(mobilegl_swap(true));
     assert(!bamboo_pacing_end(true, EGL_SUCCESS).paced);
     start_case();
-    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 90000, .effective_millihz = 90000};
+    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 90000,
+        .effective_millihz = 90000};
     bamboo_pacing_offer(&state, 60000, true);
     bamboo_pacing_begin(&state);
     assert(mobilegl_swap(true));
@@ -496,7 +514,10 @@ static bool timing_supported, timing_enabled, change_mode_during_wait;
 static unsigned draw_waits, next_id_calls;
 
 GLFWwindow *glfwGetCurrentContext(void) { return (GLFWwindow *)&state; }
-int glfwWindowShouldClose(GLFWwindow *window) { assert(window == glfwGetCurrentContext()); return 0; }
+int glfwWindowShouldClose(GLFWwindow *window) {
+    assert(window == glfwGetCurrentContext());
+    return 0;
+}
 int glfwGetWindowAttrib(GLFWwindow *window, int attribute) {
     assert(window == glfwGetCurrentContext() && attribute == GLFW_FOCUSED);
     return 1;
@@ -508,8 +529,10 @@ void glfwWaitEventsTimeout(double seconds) {
     if (change_mode_during_wait) ++mock.timing.revision;
 }
 
-EGLBoolean eglSurfaceAttrib(EGLDisplay display, EGLSurface surface, EGLint attribute, EGLint value) {
-    assert(display == &display_token && surface == current_surface && attribute == EGL_TIMESTAMPS_ANDROID);
+EGLBoolean eglSurfaceAttrib(EGLDisplay display, EGLSurface surface, EGLint attribute,
+                            EGLint value) {
+    assert(display == &display_token && surface == current_surface &&
+           attribute == EGL_TIMESTAMPS_ANDROID);
     timing_enabled = value == EGL_TRUE;
     return EGL_TRUE;
 }
@@ -517,7 +540,8 @@ EGLBoolean eglSurfaceAttrib(EGLDisplay display, EGLSurface surface, EGLint attri
 static EGLBoolean timestamps_supported(EGLDisplay display, EGLSurface surface, EGLint field) {
     assert(display == &display_token && surface == current_surface);
     if (field == EGL_COMPOSITION_LATCH_TIME_ANDROID) return EGL_FALSE;
-    assert(field == EGL_RENDERING_COMPLETE_TIME_ANDROID || field == EGL_DISPLAY_PRESENT_TIME_ANDROID);
+    assert(field == EGL_RENDERING_COMPLETE_TIME_ANDROID ||
+           field == EGL_DISPLAY_PRESENT_TIME_ANDROID);
     return timing_supported;
 }
 
@@ -532,7 +556,8 @@ static EGLBoolean read_timestamps(EGLDisplay display, EGLSurface surface, EGLuin
                                  EGLint count, const EGLint *fields, EGLnsecsANDROID *values) {
     assert(display == &display_token && surface == current_surface && timing_enabled && count > 0);
     for (EGLint i = 0; i < count; ++i)
-        values[i] = (int64_t)id + (fields[i] == EGL_RENDERING_COMPLETE_TIME_ANDROID ? 10000000 : 2 * tick_ns);
+        values[i] = (int64_t)id + (fields[i] == EGL_RENDERING_COMPLETE_TIME_ANDROID ? 10000000
+                                   : 2 * tick_ns);
     return EGL_TRUE;
 }
 #endif
@@ -596,8 +621,10 @@ __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name) {
 #if BAMBOO_ANDROID_DRAW_PACING
     if (!strcmp(name, "eglGetFrameTimestampSupportedANDROID"))
         return (__eglMustCastToProperFunctionPointerType)timestamps_supported;
-    if (!strcmp(name, "eglGetNextFrameIdANDROID")) return (__eglMustCastToProperFunctionPointerType)next_id;
-    if (!strcmp(name, "eglGetFrameTimestampsANDROID")) return (__eglMustCastToProperFunctionPointerType)read_timestamps;
+    if (!strcmp(name, "eglGetNextFrameIdANDROID"))
+        return (__eglMustCastToProperFunctionPointerType)next_id;
+    if (!strcmp(name, "eglGetFrameTimestampsANDROID"))
+        return (__eglMustCastToProperFunctionPointerType)read_timestamps;
 #endif
     assert(!strcmp(name, "eglPresentationTimeANDROID"));
     return (__eglMustCastToProperFunctionPointerType)set_target;
@@ -650,7 +677,8 @@ static void test_production_120_handoff(void) {
     assert(handed_off.status == BAMBOO_SWAP_OK && handed_off.paced && state.paced);
     assert(!timeline_requested);
     assert(mock.swappy_submits == 1 && mock.system_submits == 1 && native_interval == 0);
-    assert(mock.target == (uint64_t)tick_ns && stamp_calls == stamps + 1 && reset_calls == resets + 1);
+    assert(mock.target == (uint64_t)tick_ns && stamp_calls == stamps + 1 &&
+           reset_calls == resets + 1);
 
     system_swap(60000);
     assert(stamp_calls == stamps + 2 && reset_calls == resets + 2 && native_interval == 1);
@@ -670,10 +698,12 @@ static void test_production_120_handoff(void) {
     assert(mock.swappy_submits == 0 && native_interval == 1);
 
     start_case();
-    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 144000, .effective_millihz = 144000};
+    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 144000,
+        .effective_millihz = 144000};
     system_swap(120000);
     system_swap(144000);
-    mock.timing = (BambooDisplayTiming){.revision = 3, .physical_millihz = 0, .effective_millihz = 120000};
+    mock.timing = (BambooDisplayTiming){.revision = 3, .physical_millihz = 0,
+        .effective_millihz = 120000};
     system_swap(120000);
     assert(mock.swappy_submits == 0 && mock.binds == 0);
     bamboo_pacing_unbind(&state);
@@ -791,12 +821,14 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     assert(mock.votes == 1 && stamp_calls == stamps + 1 && native_interval == 1);
     assert(reset_calls == resets + 1 && target_ns == INT64_MIN);
 
-    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 90000, .effective_millihz = 90000};
+    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 90000,
+        .effective_millihz = 90000};
     system_swap(90000);
     assert(mock.votes == 2 && mock.requested_rate == 90.0f && stamp_calls == stamps + 1);
 
     mock.reject_vote = true;
-    mock.timing = (BambooDisplayTiming){.revision = 3, .physical_millihz = 120000, .effective_millihz = 120000, .max_millihz = 120000};
+    mock.timing = (BambooDisplayTiming){.revision = 3, .physical_millihz = 120000,
+        .effective_millihz = 120000, .max_millihz = 120000};
     system_swap(60000);
     assert(mock.votes == 4 && mock.requested_rate == 0);
     system_swap(60000);
@@ -804,20 +836,25 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     mock.reject_vote = false;
     now_ns += INT64_C(1000000000);
     system_swap(30000);
-    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f &&
+           bamboo_pacing_display_vote() == 120000);
     assert(bamboo_pacing_target_millihz() == 120000);
     system_swap(0);
-    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f &&
+           bamboo_pacing_display_vote() == 120000);
 
     // An idle 60 Hz active mode still votes the panel's peak refresh rate when capped, uncapped, or
     // VSync is off.
     mock.timing = (BambooDisplayTiming){
-        .revision = 4, .physical_millihz = 60000, .effective_millihz = 60000, .max_millihz = 120000};
+        .revision = 4, .physical_millihz = 60000, .effective_millihz = 60000,
+            .max_millihz = 120000};
     bamboo_pacing_interval(&state, 0, true);
     system_swap(0);
-    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f &&
+           bamboo_pacing_display_vote() == 120000);
     system_swap(144000);
-    assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 5 && mock.requested_rate == 120.0f &&
+           bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_interval(&state, 1, true);
     bamboo_pacing_unbind(&state);
     assert(mock.votes == 6 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
@@ -827,12 +864,14 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     // Non-EGL (Vulkan) surfaces still vote peak display rate, reapply after swapchain rebuild, and
     // clear on release.
     bamboo_pacing_vote_surface(&primary, 2);
-    assert(mock.votes == 7 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 7 && mock.requested_rate == 120.0f &&
+           bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_vote_surface(&primary, 2);
     assert(mock.votes == 7);
     bamboo_pacing_reapply_surface_vote();
     bamboo_pacing_vote_surface(&primary, 2);
-    assert(mock.votes == 8 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
+    assert(mock.votes == 8 && mock.requested_rate == 120.0f &&
+           bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_clear_surface_vote(&primary, 2);
     assert(mock.votes == 9 && mock.requested_rate == 0 && bamboo_pacing_display_vote() == 0);
     mock.reject_fixed = false;
@@ -848,12 +887,14 @@ static void test_tail_limit_votes(void) {
     bamboo_fps_plan(p, 60, mock.timing, now_ns);
     system_swap(0);
     // Display vote stays at peak refresh rate while ADPF target tracks the cap.
-    assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 60000 && p->deadline);
+    assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 60000 &&
+           p->deadline);
     bamboo_fps_plan(p, 90, mock.timing, now_ns);
     system_swap(0);
     assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 90000);
     system_swap(0);
-    assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 120000 && !p->reported_cap_millihz);
+    assert(bamboo_pacing_display_vote() == 120000 && bamboo_pacing_target_millihz() == 120000 &&
+           !p->reported_cap_millihz);
     bamboo_pacing_interval(&state, 0, true);
     system_swap(0);
     assert(!p->vsync);
@@ -947,7 +988,8 @@ static void test_failed_vote_clear_retries(void) {
     start_case();
     now_ns = INT64_C(100000000);
     system_swap(90000);
-    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 0, .effective_millihz = 0};
+    mock.timing = (BambooDisplayTiming){.revision = 2, .physical_millihz = 0,
+        .effective_millihz = 0};
     mock.reject_clear = true;
     system_swap(0);
     assert(mock.votes == 2 && mock.requested_rate == 120.0f);
@@ -992,7 +1034,8 @@ static void test_tail_sampling(void) {
                 now_ns += 2 * tick_ns;
                 publish_slots(now_ns + 5000000);
                 if (j == 2) {
-                    for (unsigned k = 0; !bamboo_frame_rates_draw_feedback().gpu_tail_ns && k < 1000; ++k)
+                    for (unsigned k = 0; !bamboo_frame_rates_draw_feedback().gpu_tail_ns &&
+                         k < 1000; ++k)
                         nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
                 }
                 system_swap(0);
@@ -1115,12 +1158,15 @@ static void test_draw_shortens_interval_after_overrun(void) {
     BambooDrawPlan plan;
     bool waited = false;
     publish_slots(cutoff);
-    assert(bamboo_draw_wait(&pacing, period, tick_ns, mock.timing.revision, 4000000, &plan, &waited));
-    assert(!waited && plan.slot.present_ns == first_possible && pacing.next_present_ns == first_possible);
+    assert(bamboo_draw_wait(&pacing, period, tick_ns, mock.timing.revision, 4000000, &plan,
+                            &waited));
+    assert(!waited && plan.slot.present_ns == first_possible &&
+           pacing.next_present_ns == first_possible);
 
     now_ns += INT64_C(4000000);
     publish_slots(cutoff + tick_ns);
-    assert(bamboo_draw_wait(&pacing, period, tick_ns, mock.timing.revision, 4000000, &plan, &waited));
+    assert(bamboo_draw_wait(&pacing, period, tick_ns, mock.timing.revision, 4000000, &plan,
+                            &waited));
     assert(waited && draw_waits == 1 && plan.slot.present_ns == first_possible + tick_ns);
     assert(pacing.next_present_ns == first_possible + period);
     bamboo_pacing_unbind(&state);

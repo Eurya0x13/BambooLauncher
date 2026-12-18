@@ -127,20 +127,25 @@ void bamboo_frame_set_work_sampler(void (*sample)(bool)) {
 // The explicit Java QA agent checks this symbol before transforming game classes.
 JNIEXPORT void JNICALL Java_dev_bamboo_probe_FramePacing_checkNative(JNIEnv *env, jclass cls) {}
 
-JNIEXPORT void JNICALL Java_dev_bamboo_probe_FramePacing_offer(JNIEnv *env, jclass cls, jlong window, jint fps) {
+JNIEXPORT void JNICALL Java_dev_bamboo_probe_FramePacing_offer(JNIEnv *env, jclass cls,
+                                                               jlong window, jint fps) {
     if (fps > 0 && fps < 260)
         bambooGlfwOfferFramePacing((GLFWwindow *)(uintptr_t)window, (unsigned)fps * 1000);
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_bamboo_probe_FramePacing_receipt(JNIEnv *env, jclass cls, jlong window) {
+JNIEXPORT jboolean JNICALL Java_dev_bamboo_probe_FramePacing_receipt(JNIEnv *env, jclass cls,
+                                                                     jlong window) {
     return bambooGlfwFrameWasPaced((GLFWwindow *)(uintptr_t)window) ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_bamboo_probe_FramePacing_focused(JNIEnv *env, jclass cls, jlong window) {
-    return glfwGetWindowAttrib((GLFWwindow *)(uintptr_t)window, GLFW_FOCUSED) ? JNI_TRUE : JNI_FALSE;
+JNIEXPORT jboolean JNICALL Java_dev_bamboo_probe_FramePacing_focused(JNIEnv *env, jclass cls,
+                                                                     jlong window) {
+    return glfwGetWindowAttrib((GLFWwindow *)(uintptr_t)window, GLFW_FOCUSED) ? JNI_TRUE
+       : JNI_FALSE;
 }
 
-JNIEXPORT jint JNICALL Java_dev_bamboo_probe_FrameLifecycle_nativeVersion(JNIEnv *env, jclass type) {
+JNIEXPORT jint JNICALL Java_dev_bamboo_probe_FrameLifecycle_nativeVersion(JNIEnv *env,
+                                                                          jclass type) {
     (void)env;
     (void)type;
     return 1;
@@ -227,8 +232,8 @@ void bamboo_host_pick_frame(unsigned generation, int accepted_swap_interval) {
     }
     const BambooFrameSurface surface = {generation, timeline.binding};
     const BambooDisplayTiming mode = bamboo_display_timing();
-    const unsigned fps = draw_ready && completed_fps_frame && game_frame_id - 1 == completed_fps_frame
-        ? completed_fps : 0;
+    const unsigned fps = draw_ready && completed_fps_frame &&
+        game_frame_id - 1 == completed_fps_frame ? completed_fps : 0;
     draw_ready = false;
     BambooDisplaySlot slots[BAMBOO_DISPLAY_SLOTS];
     const size_t count = fps && accepted_swap_interval == 1 ? bamboo_display_slots(slots) : 0;
@@ -245,8 +250,10 @@ void bamboo_host_pick_frame(unsigned generation, int accepted_swap_interval) {
              fps, accepted_swap_interval, frame_schedule.vblanks);
     mark(marker);
     if (result == BAMBOO_PLAN_SELECTED) {
-        snprintf(marker, sizeof(marker), "BAMBOO_FCHOICE v=%" PRId64 " p=%" PRId64 " d=%" PRId64 " t=%" PRId64,
-                 frame_schedule.slot.token, frame_schedule.slot.present_ns, frame_schedule.cutoff_ns, now);
+        snprintf(marker, sizeof(marker),
+                 "BAMBOO_FCHOICE v=%" PRId64 " p=%" PRId64 " d=%" PRId64 " t=%" PRId64,
+                 frame_schedule.slot.token, frame_schedule.slot.present_ns,
+                 frame_schedule.cutoff_ns, now);
         mark(marker);
     }
 }
@@ -340,11 +347,13 @@ static const char *probe_timestamps(void) {
     if (!has_extension(extensions, "EGL_ANDROID_get_frame_timestamps")) {
         return "extension";
     }
-    timeline.next_id = (PFNEGLGETNEXTFRAMEIDANDROIDPROC)eglGetProcAddress("eglGetNextFrameIdANDROID");
+    timeline.next_id = (PFNEGLGETNEXTFRAMEIDANDROIDPROC)eglGetProcAddress(
+        "eglGetNextFrameIdANDROID");
     timeline.timestamps =
         (PFNEGLGETFRAMETIMESTAMPSANDROIDPROC)eglGetProcAddress("eglGetFrameTimestampsANDROID");
     const PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC supported =
-        (PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC)eglGetProcAddress("eglGetFrameTimestampSupportedANDROID");
+        (PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC)eglGetProcAddress(
+            "eglGetFrameTimestampSupportedANDROID");
     if (!timeline.next_id || !timeline.timestamps || !supported) {
         return "entries";
     }
@@ -384,7 +393,8 @@ static void record_compositor_timing(uint64_t sequence) {
         timeline.compositor_timing = NULL;
         return;
     }
-    if (revision != bamboo_display_revision() || values[0] <= 0 || values[1] <= 0 || values[2] <= 0) {
+    if (revision != bamboo_display_revision() || values[0] <= 0 || values[1] <= 0 ||
+        values[2] <= 0) {
         return;
     }
     timeline.forecast = (BambooCompositionForecast){
@@ -410,7 +420,8 @@ static void poll_one(PendingFrame *pending) {
             tokens[count++] = fields[i].token;
         }
     }
-    if (!timeline.timestamps(timeline.display, timeline.surface, pending->frame_id, count, tokens, values)) {
+    if (!timeline.timestamps(timeline.display, timeline.surface, pending->frame_id, count, tokens,
+                             values)) {
         const EGLint error = eglGetError();
         char marker[MARKER_SIZE];
         snprintf(marker, sizeof(marker), "BAMBOO_FQUERY g=%u b=%u s=%" PRIu64 " e=%d",
@@ -434,7 +445,8 @@ static void poll_one(PendingFrame *pending) {
                                                            pending->swap_start_ns, values[result]);
                 }
                 if (fields[i].token == EGL_DISPLAY_PRESENT_TIME_ANDROID && values[result] > 0 &&
-                    pending->target_present_ns > 0 && pending->sequence > ball_present_feedback.sequence) {
+                    pending->target_present_ns > 0 &&
+                    pending->sequence > ball_present_feedback.sequence) {
                     ball_present_feedback.sequence = pending->sequence;
                     ball_present_feedback.target_ns = pending->target_present_ns;
                     ball_present_feedback.actual_ns = values[result];
@@ -452,7 +464,8 @@ static void poll_one(PendingFrame *pending) {
 }
 
 static void poll_pending(void) {
-    for (unsigned scanned = 0, polls = 0; scanned < MAX_PENDING && polls < MAX_POLLS_PER_ATTEMPT; scanned++) {
+    for (unsigned scanned = 0,
+         polls = 0; scanned < MAX_PENDING && polls < MAX_POLLS_PER_ATTEMPT; scanned++) {
         PendingFrame *pending = &timeline.pending[timeline.poll_pos];
         timeline.poll_pos = (timeline.poll_pos + 1) % MAX_PENDING;
         if (!pending->sequence || timeline.sequence - pending->sequence < MIN_POLL_AGE) {
@@ -476,7 +489,8 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
         if (timeline.tracing) {
             // The recorder owns this attribute on its validation Surface.
             // Restore the disabled state only if these are still live handles.
-            if (timeline.timestamps_enabled && timeline.display == display && timeline.surface == surface &&
+            if (timeline.timestamps_enabled && timeline.display == display &&
+                timeline.surface == surface &&
                 !bamboo_frame_rates_uses_timestamps(display, surface) &&
                 !eglSurfaceAttrib(display, surface, EGL_TIMESTAMPS_ANDROID, EGL_FALSE)) {
                 (void)eglGetError();
@@ -527,10 +541,13 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
     record_compositor_timing(sequence);
     if (frame_schedule.pending == BAMBOO_PLAN_SELECTED) {
         const BambooFrameSurface surface = {generation, timeline.binding};
-        const BambooFramePlanResult result = bamboo_frame_schedule_verify(
-            &frame_schedule, surface, bamboo_display_revision(), bamboo_monotonic_ns(), &timeline.forecast);
+        const BambooFramePlanResult result = bamboo_frame_schedule_verify(&frame_schedule, surface,
+                                                                          bamboo_display_revision(),
+                                                                          bamboo_monotonic_ns(),
+                                                                          &timeline.forecast);
         snprintf(marker, sizeof(marker), "BAMBOO_FVERIFY g=%u b=%u s=%" PRIu64 " q=%s v=%" PRId64,
-                 generation, timeline.binding, sequence, bamboo_frame_plan_name(result), frame_schedule.slot.token);
+                 generation, timeline.binding, sequence, bamboo_frame_plan_name(result),
+                 frame_schedule.slot.token);
         mark(marker);
     }
     timeline.started_mono_ns = bamboo_monotonic_ns();
@@ -541,7 +558,8 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
     BambooBallPresentRequest *const request = ball_present_request;
     ball_present_request = NULL;
     if (request && timeline.presentation_time) {
-        request->applied = timeline.presentation_time(display, surface, request->requested_ns) == EGL_TRUE;
+        request->applied = timeline.presentation_time(display, surface,
+                                                      request->requested_ns) == EGL_TRUE;
         if (request->applied) {
             timeline.current.target_present_ns = request->target_ns;
             bamboo_frame_target(trace, request->requested_ns, request->deadline_ns);
@@ -555,7 +573,8 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
 
 void bamboo_frame_apply_verified_target(BambooFrameTrace trace) {
     if (!atomic_load(&apply_presentation_target) || !trace.sequence ||
-        trace.sequence != timeline.current.sequence || frame_schedule.pending != BAMBOO_PLAN_VERIFIED) {
+        trace.sequence != timeline.current.sequence ||
+        frame_schedule.pending != BAMBOO_PLAN_VERIFIED) {
         return;
     }
     if (!timeline.presentation_time) {
@@ -573,7 +592,8 @@ void bamboo_frame_apply_verified_target(BambooFrameTrace trace) {
     }
 }
 
-void bamboo_frame_target(BambooFrameTrace trace, int64_t desired_mono_ns, int64_t deadline_mono_ns) {
+void bamboo_frame_target(BambooFrameTrace trace, int64_t desired_mono_ns,
+                         int64_t deadline_mono_ns) {
     if (trace.sequence && trace.sequence == timeline.current.sequence && desired_mono_ns > 0) {
         timeline.desired_mono_ns = desired_mono_ns;
         timeline.deadline_mono_ns = deadline_mono_ns > 0 ? deadline_mono_ns : 0;
@@ -585,7 +605,8 @@ void bamboo_frame_end(BambooFrameTrace trace, bool success, int egl_error) {
         return;
     }
     const int64_t returned_ns = bamboo_monotonic_ns();
-    const bool applied_or_shadow = !atomic_load(&apply_presentation_target) || timeline.desired_mono_ns > 0;
+    const bool applied_or_shadow = !atomic_load(&apply_presentation_target) ||
+        timeline.desired_mono_ns > 0;
     bamboo_frame_schedule_finish(&frame_schedule, success && applied_or_shadow);
     ATrace_endSection();
     char marker[MARKER_SIZE];
@@ -593,12 +614,14 @@ void bamboo_frame_end(BambooFrameTrace trace, bool success, int egl_error) {
              timeline.generation, timeline.binding, trace.sequence, timeline.started_mono_ns);
     mark(marker);
     snprintf(marker, sizeof(marker), "BAMBOO_FRET g=%u b=%u s=%" PRIu64 " ok=%u e=%d t=%" PRId64,
-             timeline.generation, timeline.binding, trace.sequence, success ? 1u : 0u, egl_error, returned_ns);
+             timeline.generation, timeline.binding, trace.sequence, success ? 1u : 0u, egl_error,
+             returned_ns);
     mark(marker);
     if (timeline.desired_mono_ns) {
-        snprintf(marker, sizeof(marker), "BAMBOO_FTARGET g=%u b=%u s=%" PRIu64 " t=%" PRId64 " d=%" PRId64,
-                 timeline.generation, timeline.binding, trace.sequence,
-                 timeline.desired_mono_ns, timeline.deadline_mono_ns);
+        snprintf(marker, sizeof(marker),
+                 "BAMBOO_FTARGET g=%u b=%u s=%" PRIu64 " t=%" PRId64 " d=%" PRId64,
+                 timeline.generation, timeline.binding, trace.sequence, timeline.desired_mono_ns,
+                 timeline.deadline_mono_ns);
         mark(marker);
     }
     if (success && timeline.current.waiting) {

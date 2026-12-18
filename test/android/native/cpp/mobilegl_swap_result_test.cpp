@@ -24,9 +24,11 @@ struct VirtualErrors {
 
 int main() {
     // Mesa's headless platform supplies a real EGL display and drawable on Linux.
-    const EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+    const EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,
+                                                     EGL_DEFAULT_DISPLAY, nullptr);
     assert(display != EGL_NO_DISPLAY && eglInitialize(display, nullptr, nullptr));
-    const EGLint config_attrs[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE};
+    const EGLint config_attrs[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
+        EGL_OPENGL_ES2_BIT, EGL_NONE};
     EGLConfig config;
     EGLint count;
     assert(eglChooseConfig(display, config_attrs, &config, 1, &count) && count == 1);
@@ -34,17 +36,19 @@ int main() {
     const EGLSurface surface = eglCreatePbufferSurface(display, config, size);
     const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     const EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
-    assert(surface != EGL_NO_SURFACE && context != EGL_NO_CONTEXT && eglMakeCurrent(display, surface, surface, context));
+    assert(surface != EGL_NO_SURFACE && context != EGL_NO_CONTEXT &&
+           eglMakeCurrent(display, surface, surface, context));
 
     const auto swap = [](EGLDisplay dpy, EGLSurface drawable) {
-        return AndroidWindowSwap::attempt([&] { return eglSwapBuffers(dpy, drawable); }, eglGetError);
+        return AndroidWindowSwap::attempt([&] { return eglSwapBuffers(dpy, drawable); },
+                                          eglGetError);
     };
     const auto damage = reinterpret_cast<PFNEGLSWAPBUFFERSWITHDAMAGEEXTPROC>(
         eglGetProcAddress("eglSwapBuffersWithDamageEXT"));
     assert(damage);
     const auto refused_damage = [&] {
-        return AndroidWindowSwap::attempt([&] { return damage(EGL_NO_DISPLAY, EGL_NO_SURFACE, nullptr, 0); },
-                                          eglGetError);
+        return AndroidWindowSwap::attempt([&] { return damage(EGL_NO_DISPLAY, EGL_NO_SURFACE,
+                                                              nullptr, 0); }, eglGetError);
     };
     VirtualErrors state;
 

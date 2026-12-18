@@ -78,7 +78,8 @@ static bool initialize_swappy(ANativeActivity *activity) {
         status = (*activity->vm)->AttachCurrentThread(activity->vm, &env, NULL);
     }
     if (status != JNI_OK) {
-        __android_log_print(ANDROID_LOG_WARN, TAG, "Unable to attach to ART for Swappy: %d", status);
+        __android_log_print(ANDROID_LOG_WARN, TAG, "Unable to attach to ART for Swappy: %d",
+                            status);
         return false;
     }
     bool initialized = SwappyGL_init(env, activity->clazz);

@@ -11,7 +11,8 @@
 
 // Probe in the game process, before GLFW or SDL has selected an EGL provider.
 // No window, BufferQueue or game frame is consumed during driver selection.
-static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info, char reason[128]) {
+static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info,
+                  char reason[128]) {
     if (setenv("BAMBOO_ZINK_VULKAN", loader, 1)) return false;
 #define RESOLVE(name) __typeof__(&egl##name) name = dlsym(lib, "egl" #name); if (!name) return false
     RESOLVE(GetError);
@@ -29,7 +30,8 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
 #undef RESOLVE
     EGLDisplay display = GetDisplay(EGL_DEFAULT_DISPLAY);
     if (!display || !Initialize(display, NULL, NULL)) {
-        snprintf(reason, 128, "%s (EGL 0x%04x)", display ? "eglInitialize" : "eglGetDisplay", GetError());
+        snprintf(reason, 128, "%s (EGL 0x%04x)", display ? "eglInitialize" : "eglGetDisplay",
+                 GetError());
         return false;
     }
     const EGLint format[] = {
@@ -63,11 +65,13 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
                 strlcpy(info->version, version, sizeof(info->version));
                 ok = true;
             } else {
-                snprintf(reason, 128, "Unexpected GL renderer: %.90s", renderer ? renderer : "unknown");
+                snprintf(reason, 128, "Unexpected GL renderer: %.90s",
+                         renderer ? renderer : "unknown");
             }
             MakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         } else {
-            const char *stage = !context ? "eglCreateContext" : !surface ? "eglCreatePbufferSurface" : "eglMakeCurrent";
+            const char *stage = !context ? "eglCreateContext" : !surface ? "eglCreatePbufferSurface"
+                : "eglMakeCurrent";
             snprintf(reason, 128, "%s OpenGL %d.3 (EGL 0x%04x)", stage, legacy ? 4 : 3, GetError());
         }
         if (surface) DestroySurface(display, surface);
@@ -77,7 +81,8 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
     return ok;
 }
 
-bool bamboo_probe_zink(BambooZinkRoute route, bool legacy, GraphicsInfo *info, const char *log_path) {
+bool bamboo_probe_zink(BambooZinkRoute route, bool legacy, GraphicsInfo *info,
+                       const char *log_path) {
     const char *drivers[] = {route.first, route.fallback};
     void *lib = dlopen(BAMBOO_ZINK_LIBRARY, RTLD_NOW | RTLD_LOCAL);
     if (!lib) __android_log_print(ANDROID_LOG_WARN, "BambooGame", "Zink: %s", dlerror());

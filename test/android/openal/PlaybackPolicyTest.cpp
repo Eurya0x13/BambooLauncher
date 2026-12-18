@@ -21,8 +21,10 @@ int main()
     builder.apiAttempts.clear();
     using oboe::AudioApi;
     assert(bamboo::audio::openPlayback(builder, device) == Result::OK);
-    assert((builder.apiAttempts == std::vector{AudioApi::Unspecified, AudioApi::Unspecified, AudioApi::OpenSLES}));
-    assert((builder.attempts == std::vector{SharingMode::Exclusive, SharingMode::Shared, SharingMode::Shared}));
+    assert((builder.apiAttempts == std::vector{AudioApi::Unspecified, AudioApi::Unspecified,
+        AudioApi::OpenSLES}));
+    assert((builder.attempts == std::vector{SharingMode::Exclusive, SharingMode::Shared,
+        SharingMode::Shared}));
     assert(builder.getAudioApi() == AudioApi::Unspecified);
     builder.opensl = Result::ErrorUnavailable;
     assert(bamboo::audio::openPlayback(builder, device) == Result::ErrorUnavailable);

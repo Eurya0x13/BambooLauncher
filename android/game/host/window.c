@@ -105,7 +105,8 @@ bool bamboo_startup_draw_revision(unsigned *revision) {
     if (!egl_binding.handle) return bamboo_sdl_vulkan_revision(revision);
 #endif
     if (!_glfw.initialized || !egl_binding.handle || !game_window ||
-        game_window != _glfwPlatformGetTls(&_glfw.contextSlot) || discard_pending_swap) return false;
+        game_window != _glfwPlatformGetTls(&_glfw.contextSlot) || discard_pending_swap)
+        return false;
     *revision = egl_binding.revision;
     return bamboo_surface_current(&host.surface, *revision);
 }
@@ -161,7 +162,8 @@ GLFWAPI PreeditCandidateCallback glfwSetPreeditCandidateCallback(GLFWwindow *win
     return previous;
 }
 
-GLFWAPI void glfwSetPreeditCursorRectangle(GLFWwindow *window, int x, int y, int width, int height) {
+GLFWAPI void glfwSetPreeditCursorRectangle(GLFWwindow *window, int x, int y, int width,
+                                           int height) {
     _GLFW_REQUIRE_INIT();
     ime.x = x;
     ime.y = y;
@@ -171,7 +173,8 @@ GLFWAPI void glfwSetPreeditCursorRectangle(GLFWwindow *window, int x, int y, int
         bamboo_text_input_area(y + height);
 }
 
-GLFWAPI void glfwGetPreeditCursorRectangle(GLFWwindow *window, int *x, int *y, int *width, int *height) {
+GLFWAPI void glfwGetPreeditCursorRectangle(GLFWwindow *window, int *x, int *y, int *width,
+                                           int *height) {
     _GLFW_REQUIRE_INIT();
     if (x) *x = ime.x;
     if (y) *y = ime.y;
@@ -274,8 +277,10 @@ static void enqueue_key(int key, InputType type) {
     enqueue_input((InputEvent){.type = type, .key.binding = key});
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeQuickKey(JNIEnv *env, jclass cls, jint key) {
-    if (key != GLFW_KEY_F1 && key != GLFW_KEY_F2 && key != GLFW_KEY_F3 && key != GLFW_KEY_F5) return;
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeQuickKey(JNIEnv *env, jclass cls,
+                                                                        jint key) {
+    if (key != GLFW_KEY_F1 && key != GLFW_KEY_F2 && key != GLFW_KEY_F3 && key != GLFW_KEY_F5)
+        return;
     pthread_mutex_lock(&input_queue.lock);
     if (input_queue.enabled) enqueue_key(key, INPUT_KEY_TAP);
     pthread_mutex_unlock(&input_queue.lock);
@@ -284,10 +289,12 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeQuickKey(JNIEnv *
 // Both the cursor grab and Surface/focus epoch identify the visible pad.
 static jlong pad_session_locked(void) {
     return (jlong)bamboo_pad_session(input_queue.enabled && input_queue.controls_ready,
-                                     input_queue.epoch, movement_generation, input_queue.movement_available);
+                                     input_queue.epoch, movement_generation,
+                                     input_queue.movement_available);
 }
 
-JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativePadSession(JNIEnv *env, jclass cls) {
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativePadSession(JNIEnv *env,
+                                                                           jclass cls) {
     pthread_mutex_lock(&input_queue.lock);
     jlong session = pad_session_locked();
     pthread_mutex_unlock(&input_queue.lock);
@@ -296,9 +303,10 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativePadSession(JNIEn
 
 static bool allowed_pad_binding(jint binding) {
     if (binding == -1 || binding == -2 || binding == -3) return true;
-    if (binding == GLFW_KEY_SPACE || binding == GLFW_KEY_ESCAPE ||
-        binding == GLFW_KEY_ENTER || binding == GLFW_KEY_TAB || binding == GLFW_KEY_BACKSPACE ||
-        binding == GLFW_KEY_LEFT_SHIFT || binding == GLFW_KEY_LEFT_CONTROL || binding == GLFW_KEY_LEFT_ALT) {
+    if (binding == GLFW_KEY_SPACE || binding == GLFW_KEY_ESCAPE || binding == GLFW_KEY_ENTER ||
+        binding == GLFW_KEY_TAB || binding == GLFW_KEY_BACKSPACE ||
+        binding == GLFW_KEY_LEFT_SHIFT || binding == GLFW_KEY_LEFT_CONTROL ||
+        binding == GLFW_KEY_LEFT_ALT) {
         return true;
     }
     if (binding >= GLFW_KEY_A && binding <= GLFW_KEY_Z) return true;
@@ -314,8 +322,11 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativePadInput(
     if (!allowed_pad_binding(binding)) return;
     pthread_mutex_lock(&input_queue.lock);
     if (session && session == pad_session_locked() && menu != input_queue.movement_available) {
-        if (menu) enqueue_key(binding, pressed ? INPUT_MENU_PAD_PRESS : INPUT_MENU_PAD_RELEASE);
-        else enqueue_key(binding, pressed ? INPUT_PAD_PRESS : INPUT_PAD_RELEASE);
+        if (menu) {
+            enqueue_key(binding, pressed ? INPUT_MENU_PAD_PRESS : INPUT_MENU_PAD_RELEASE);
+        } else {
+            enqueue_key(binding, pressed ? INPUT_PAD_PRESS : INPUT_PAD_RELEASE);
+        }
     }
     pthread_mutex_unlock(&input_queue.lock);
 }
@@ -364,8 +375,10 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_ExternalInput_wheel(
     pthread_mutex_unlock(&input_queue.lock);
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuTouch(
-        JNIEnv *env, jclass cls, jlong session, jint phase, jint id, jfloat x, jfloat y, jlong time_ns) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuTouch(JNIEnv *env, jclass cls,
+                                                                         jlong session, jint phase,
+                                                                         jint id, jfloat x,
+                                                                         jfloat y, jlong time_ns) {
     (void)env;
     (void)cls;
     if (phase < TOUCH_DOWN || phase > TOUCH_CANCEL) return;
@@ -389,7 +402,8 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeMenuMouse(
     pthread_mutex_lock(&input_queue.lock);
     // A physical mouse can be released after the cursor changes modes.
     // Only a change of window/focus invalidates its button stream.
-    if (session && input_queue.enabled && (uint32_t)((uint64_t)session >> 32) == input_queue.epoch) {
+    if (session && input_queue.enabled &&
+        (uint32_t)((uint64_t)session >> 32) == input_queue.epoch) {
         if (kind == 0) {
             enqueue_input((InputEvent){.type = INPUT_HOVER, .mouse = {
                 .x = x, .y = y + input_queue.keyboard_offset_y,
@@ -428,7 +442,8 @@ void bamboo_text_input_area(int bottom) {
     bottom = bamboo_view_bottom(bottom, input_queue.view_height, input_queue.buffer_height);
     if (input_queue.enabled && input_queue.text_window && input_queue.text_bottom != bottom &&
         input_queue.text_request != TEXT_INPUT_STOP) {
-        if (input_queue.text_request != TEXT_INPUT_START) input_queue.text_request = TEXT_INPUT_AREA;
+        if (input_queue.text_request != TEXT_INPUT_START)
+            input_queue.text_request = TEXT_INPUT_AREA;
         input_queue.text_bottom = bottom;
     }
     pthread_mutex_unlock(&input_queue.lock);
@@ -473,7 +488,8 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_takeRequest(JNIEnv *e
 }
 
 // The UI thread only enqueues edits. Touches and edits reach MC on its event thread in order.
-JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_begin(JNIEnv *env, jclass cls, jboolean open_chat) {
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_begin(JNIEnv *env, jclass cls,
+                                                                 jboolean open_chat) {
     (void)env;
     (void)cls;
     jlong ticket = 0;
@@ -492,8 +508,9 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameTextInput_begin(JNIEnv *env, jc
     return ticket;
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_edit(
-        JNIEnv *env, jclass cls, jlong ticket, jintArray characters, jint key, jint mods, jint count) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_edit(JNIEnv *env, jclass cls,
+                                                               jlong ticket, jintArray characters,
+                                                               jint key, jint mods, jint count) {
     (void)cls;
     jsize length = characters ? (*env)->GetArrayLength(env, characters) : 0;
     jint *values = length ? (*env)->GetIntArrayElements(env, characters, NULL) : NULL;
@@ -510,7 +527,8 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_edit(
     if (values) (*env)->ReleaseIntArrayElements(env, characters, values, JNI_ABORT);
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_setKeyboardOffset(JNIEnv *env, jclass cls, jint y) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameTextInput_setKeyboardOffset(JNIEnv *env, jclass cls,
+                                                                            jint y) {
     (void)env;
     (void)cls;
     pthread_mutex_lock(&input_queue.lock);
@@ -546,10 +564,12 @@ static void sync_fifo_fallback_refresh(void) {
     }
     BambooDisplayMode active = {0};
     bamboo_display_modes(NULL, 0, &active);
-    bamboo_frame_rates_set_fifo_fallback(active.refresh_millihz > 0, interval, active.refresh_millihz);
+    bamboo_frame_rates_set_fifo_fallback(active.refresh_millihz > 0, interval,
+                                         active.refresh_millihz);
 }
 
-JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEnv *env, jclass cls, jboolean world) {
+JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEnv *env, jclass cls,
+                                                                           jboolean world) {
     (void)env;
     (void)cls;
     sync_fifo_fallback_refresh();
@@ -562,7 +582,8 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_game_GameActivity_nativeFrameRates(JNIEn
                    ((uint64_t)metrics.present_fps << 16) | metrics.present_interval_tenths_ms);
 }
 
-JNIEXPORT jint JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayVoteMilliHz(JNIEnv *env, jclass cls) {
+JNIEXPORT jint JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayVoteMilliHz(JNIEnv *env,
+                                                                                  jclass cls) {
     (void)env;
     (void)cls;
     return (jint)bamboo_pacing_display_vote();
@@ -611,7 +632,8 @@ void bamboo_set_window(ANativeWindow *window) {
     host.generation++;
     bamboo_surface_invalidate(&host.surface);
     sync_input(true);
-    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_PUBLISHED generation=%u", host.generation);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_PUBLISHED generation=%u",
+                        host.generation);
     pthread_cond_broadcast(&host.changed);
     unlock_and_update_scheduling();
 }
@@ -661,7 +683,8 @@ void bamboo_set_resumed(bool resumed) {
     unlock_and_update_scheduling();
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeSurfacePaused(JNIEnv *env, jclass cls) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeSurfacePaused(JNIEnv *env,
+                                                                             jclass cls) {
     (void)env;
     (void)cls;
     bamboo_set_resumed(false);
@@ -727,12 +750,14 @@ static bool enqueue_fingers(AInputEvent *event, int raw, int action, size_t poin
         case AMOTION_EVENT_ACTION_POINTER_DOWN:
         case AMOTION_EVENT_ACTION_UP:
         case AMOTION_EVENT_ACTION_POINTER_UP: {
-            size_t index = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+            size_t index = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK)
+                >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
             if (index < pointers) {
                 if (action == AMOTION_EVENT_ACTION_DOWN) {
                     enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch.phase = TOUCH_CANCEL});
                 }
-                bool down = action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN;
+                bool down = action == AMOTION_EVENT_ACTION_DOWN ||
+                    action == AMOTION_EVENT_ACTION_POINTER_DOWN;
                 enqueue_pointer(event, index, down ? TOUCH_DOWN : TOUCH_UP);
             }
             return true;
@@ -743,11 +768,10 @@ static bool enqueue_fingers(AInputEvent *event, int raw, int action, size_t poin
                 int64_t time_ns = AMotionEvent_getHistoricalEventTime(event, history);
                 for (size_t i = 0; i < pointers; i++) {
                     enqueue_input((InputEvent){.type = INPUT_TOUCH, .touch = {
-                        .phase = TOUCH_MOVE,
-                        .id = AMotionEvent_getPointerId(event, i),
-                        .x = AMotionEvent_getHistoricalX(event, i, history),
-                        .y = AMotionEvent_getHistoricalY(event, i, history) + input_queue.keyboard_offset_y,
-                        .time_ns = time_ns,
+                        .phase = TOUCH_MOVE,.id = AMotionEvent_getPointerId(event, i),
+                            .x = AMotionEvent_getHistoricalX(event, i, history),
+                            .y = AMotionEvent_getHistoricalY(event, i,
+                                history) + input_queue.keyboard_offset_y,.time_ns = time_ns,
                     }});
                 }
             }
@@ -810,7 +834,8 @@ int bamboo_on_input(AInputEvent *event) {
         if (action != AKEY_EVENT_ACTION_DOWN && action != AKEY_EVENT_ACTION_UP) return 1;
         pthread_mutex_lock(&input_queue.lock);
         if (input_queue.enabled)
-            enqueue_key(GLFW_KEY_ESCAPE, action == AKEY_EVENT_ACTION_DOWN ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
+            enqueue_key(GLFW_KEY_ESCAPE,
+                        action == AKEY_EVENT_ACTION_DOWN ? INPUT_KEY_PRESS : INPUT_KEY_RELEASE);
         pthread_mutex_unlock(&input_queue.lock);
         return 1;
     }
@@ -893,7 +918,8 @@ bool bamboo_window_acquire(BambooWindowBinding *binding) {
 
 void bamboo_window_release(BambooWindowBinding *binding) {
     if (!binding->handle) return;
-    if (binding->handle == external_vote_window && binding->generation == external_vote_generation) {
+    if (binding->handle == external_vote_window &&
+        binding->generation == external_vote_generation) {
         bamboo_pacing_clear_surface_vote(binding->handle, binding->generation);
         external_vote_window = NULL;
         external_vote_generation = 0;
@@ -936,18 +962,22 @@ static void detach_surface(_GLFWwindow *window) {
         if (use_zink) atomic_store(&zink_frame_cap, 0);
         bamboo_pacing_unbind(&window->null.pacing);
         if (window == _glfwPlatformGetTls(&_glfw.contextSlot)) {
-            if (!eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
-                __android_log_print(ANDROID_LOG_ERROR, TAG, "EGL unbind failed: 0x%x", eglGetError());
+            if (!eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                                EGL_NO_CONTEXT)) {
+                __android_log_print(ANDROID_LOG_ERROR, TAG, "EGL unbind failed: 0x%x",
+                                    eglGetError());
             }
 #if BAMBOO_ANDROID_LEGACY_GL
             if (legacy_zig_gl) bambooLegacyGlBind(NULL, NULL);
 #endif
         }
         if (!eglDestroySurface(_glfw.egl.display, window->context.egl.surface)) {
-            __android_log_print(ANDROID_LOG_ERROR, TAG, "EGL surface destroy failed: 0x%x", eglGetError());
+            __android_log_print(ANDROID_LOG_ERROR, TAG, "EGL surface destroy failed: 0x%x",
+                                eglGetError());
         }
         window->context.egl.surface = EGL_NO_SURFACE;
-        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DETACHED generation=%u", egl_binding.generation);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DETACHED generation=%u",
+                            egl_binding.generation);
     }
     bamboo_window_release(&egl_binding);
 }
@@ -967,7 +997,8 @@ static GLFWbool window_focused(_GLFWwindow *window) {
     return focused ? GLFW_TRUE : GLFW_FALSE;
 }
 
-static bool apply_swap_interval(int swap_interval, bool report, const char *reason, bool *confirmed) {
+static bool apply_swap_interval(int swap_interval, bool report, const char *reason,
+                                bool *confirmed) {
     const uint64_t revision = bamboo_present_interval_revision();
     const EGLBoolean accepted = eglSwapInterval(_glfw.egl.display, swap_interval);
     const EGLint error = accepted ? EGL_SUCCESS : eglGetError();
@@ -978,9 +1009,10 @@ static bool apply_swap_interval(int swap_interval, bool report, const char *reas
     sync_fifo_fallback_refresh();
     if (report || !*confirmed) {
         __android_log_print(*confirmed ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, TAG,
-                            "BAMBOO_SWAP_INTERVAL generation=%u requested=%d accepted=%d error=0x%x reason=%s "
-                            "native_confirmed=%d",
-                            egl_binding.generation, swap_interval, accepted, error, reason, *confirmed);
+                            "BAMBOO_SWAP_INTERVAL generation=%u requested=%d accepted=%d error=0x%x"
+                            " reason=%s native_confirmed=%d",
+                            egl_binding.generation, swap_interval, accepted, error, reason,
+                            *confirmed);
     }
     return accepted != 0;
 }
@@ -1022,8 +1054,9 @@ void bamboo_glfw_context_changed(_GLFWwindow *window) {
 static bool request_swap_interval(_GLFWwindow *window, int interval) {
     const BambooPacingWindow *state = &window->null.pacing;
     bool confirmed;
-    const bool accepted = apply_swap_interval(interval, !state->requested || state->interval != interval, "game",
-                                              &confirmed);
+    const bool accepted = apply_swap_interval(interval,
+                                              !state->requested || state->interval != interval,
+                                              "game", &confirmed);
     bamboo_pacing_interval(&window->null.pacing, interval, accepted);
     bamboo_pacing_reapplied(&window->null.pacing, confirmed);
 #if BAMBOO_ANDROID_FILAMENT_PACING
@@ -1062,7 +1095,8 @@ static EGLint reattach_surface(_GLFWwindow *window) {
             return error;
         }
 #if BAMBOO_ANDROID_LEGACY_GL
-        if (legacy_zig_gl && !bambooLegacyGlBind(window->context.egl.handle, legacy_zig_backend_proc)) {
+        if (legacy_zig_gl &&
+            !bambooLegacyGlBind(window->context.egl.handle, legacy_zig_backend_proc)) {
             eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             eglDestroySurface(_glfw.egl.display, surface);
             return EGL_BAD_CONTEXT;
@@ -1073,7 +1107,8 @@ static EGLint reattach_surface(_GLFWwindow *window) {
     bamboo_pacing_bind(&window->null.pacing, egl_binding.handle, egl_binding.generation);
     if (current) reapply_swap_interval(window, "reattach");
     first_swap = true;
-    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=reattach", egl_binding.generation);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=reattach",
+                        egl_binding.generation);
     return EGL_SUCCESS;
 }
 
@@ -1082,8 +1117,8 @@ static EGLint reattach_surface(_GLFWwindow *window) {
 static bool prepare_surface_inner(_GLFWwindow *window) {
     for (;;) {
         pthread_mutex_lock(&host.lock);
-        switch (bamboo_surface_action(&host.surface, egl_binding.handle != NULL, egl_binding.revision,
-                                      host.pending != NULL, host.stopped)) {
+        switch (bamboo_surface_action(&host.surface, egl_binding.handle != NULL,
+                                      egl_binding.revision, host.pending != NULL, host.stopped)) {
             case BAMBOO_SURFACE_DETACH:
                 pthread_mutex_unlock(&host.lock);
                 detach_surface(window);
@@ -1149,7 +1184,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     if (discard || egl_binding.revision != drawn_revision) {
         bamboo_startup_swap(drawn_revision, false);
         // The old buffer was drawn before the rebind. The next frame draws on the new surface.
-        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DISCARDED_SWAP generation=%u", egl_binding.generation);
+        __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_DISCARDED_SWAP generation=%u",
+                            egl_binding.generation);
 #if BAMBOO_ANDROID_FILAMENT_PACING
         cancel_game_filament();
 #endif
@@ -1158,7 +1194,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
         return "discarded";
     }
 #if BAMBOO_ANDROID_FILAMENT_PACING
-    if (game_filament.owned && game_filament.revision != bamboo_display_revision()) cancel_game_filament();
+    if (game_filament.owned && game_filament.revision != bamboo_display_revision())
+        cancel_game_filament();
 #endif
     const int64_t budget_ns = bamboo_pacing_begin(&window->null.pacing);
     if (use_zink) {
@@ -1170,7 +1207,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
     const bool tracing_egl = bamboo_frame_scope_begin(use_zink ? "BAMBOO_FHOST_EGL bridge=zink"
                                                               : "BAMBOO_FHOST_EGL bridge=mobilegl");
     const bool admitted = bamboo_surface_current(&host.surface, egl_binding.revision);
-    const bool accepted = admitted && eglSwapBuffers(_glfw.egl.display, window->context.egl.surface) != 0;
+    const bool accepted = admitted &&
+        eglSwapBuffers(_glfw.egl.display, window->context.egl.surface) != 0;
     const EGLint outer_error = admitted && !accepted ? eglGetError() : EGL_SUCCESS;
     bamboo_frame_scope_end(tracing_egl);
     const BambooSwapResult result = bamboo_pacing_end(accepted, outer_error);
@@ -1192,7 +1230,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
             first_swap = false;
             fprintf(stderr, "Bamboo graphics frame: %s %dx%d\n",
                     use_zink ? "Zink" : "MobileGL", window->null.width, window->null.height);
-            __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_FIRST_SWAP generation=%u", egl_binding.generation);
+            __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_FIRST_SWAP generation=%u",
+                                egl_binding.generation);
         }
         retried_surface = false;
     } else if (result.status == BAMBOO_SWAP_ERROR) {
@@ -1202,7 +1241,8 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
             detach_surface(window);
         } else if (!retried_surface && error == EGL_BAD_SURFACE) {
             retried_surface = true;
-            __android_log_print(ANDROID_LOG_WARN, TAG, "Rebinding invalid EGL surface %u", egl_binding.generation);
+            __android_log_print(ANDROID_LOG_WARN, TAG, "Rebinding invalid EGL surface %u",
+                                egl_binding.generation);
             detach_surface(window);
         } else {
             fail_surface(egl_binding.generation, error, "swap");
@@ -1242,18 +1282,19 @@ JNIEXPORT void JNICALL Java_dev_bamboo_terrain_FrameLimiter_requestPacing(
 JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareDraw(
     JNIEnv *env, jclass cls, jint fps) {
     _GLFWwindow *window = _glfwPlatformGetTls(&_glfw.contextSlot);
-    const bool ready = window && window == game_window && egl_binding.handle && !discard_pending_swap &&
-                       !window->shouldClose && window_focused(window);
-    return bamboo_pacing_prepare_draw(ready ? &window->null.pacing : NULL, fps) ? JNI_TRUE : JNI_FALSE;
+    const bool ready = window && window == game_window && egl_binding.handle &&
+        !discard_pending_swap && !window->shouldClose && window_focused(window);
+    return bamboo_pacing_prepare_draw(ready ? &window->null.pacing : NULL, fps) ? JNI_TRUE
+       : JNI_FALSE;
 }
 #endif
 
 #if BAMBOO_ANDROID_FILAMENT_PACING
 static bool filament_window_ready(_GLFWwindow *window) {
     return window && window == game_window && window == _glfwPlatformGetTls(&_glfw.contextSlot) &&
-           egl_binding.handle && !discard_pending_swap && !window->shouldClose && window_focused(window) &&
-           window->null.pacing.requested && window->null.pacing.accepted &&
-           window->null.pacing.binding_confirmed && window->null.pacing.interval == 1;
+       egl_binding.handle && !discard_pending_swap && !window->shouldClose &&
+        window_focused(window) && window->null.pacing.requested && window->null.pacing.accepted &&
+        window->null.pacing.binding_confirmed && window->null.pacing.interval == 1;
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareFilament(
@@ -1278,7 +1319,8 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareFilament(
         return JNI_FALSE;
     }
     const int64_t panel_ns = (int64_t)(cadence.period_ns / cadence.vblanks);
-    if (game_filament.generation != egl_binding.generation || game_filament.revision != display.revision) {
+    if (game_filament.generation != egl_binding.generation ||
+        game_filament.revision != display.revision) {
         cancel_game_filament();
         game_filament.generation = egl_binding.generation;
         game_filament.revision = display.revision;
@@ -1295,11 +1337,13 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_terrain_FrameLimiter_prepareFilament(
     const bool tracing = ATrace_isEnabled();
     if (tracing) ATrace_beginSection("BFP Minecraft filament prepare");
     BambooFilamentFrame frame;
-    const bool staged = bamboo_filament_prepare_frame(&game_filament.pacing, NS_PER_SECOND / fps, panel_ns,
-                                                        display.revision, game_filament.budget_ns, tracing, &frame);
-    const bool valid = staged && filament_window_ready(window) && egl_binding.generation == game_filament.generation &&
-                       bamboo_display_revision() == display.revision && bamboo_present_request_filament() &&
-                       bamboo_filament_has_panel_timelines(panel_ns, display.revision);
+    const bool staged = bamboo_filament_prepare_frame(&game_filament.pacing, NS_PER_SECOND / fps,
+                                                      panel_ns, display.revision,
+                                                      game_filament.budget_ns, tracing, &frame);
+    const bool valid = staged && filament_window_ready(window) &&
+        egl_binding.generation == game_filament.generation &&
+        bamboo_display_revision() == display.revision && bamboo_present_request_filament() &&
+        bamboo_filament_has_panel_timelines(panel_ns, display.revision);
     if (!valid) {
         bamboo_filament_cancel_frame();
         game_filament.pacing = (BambooFilamentPacing){0};
@@ -1327,8 +1371,11 @@ static void update_filament_budget(void) {
     int64_t observed = now - start;
     if (observed < 100000) observed = 100000;
     if (observed > game_filament.panel_ns) observed = game_filament.panel_ns;
-    if (game_filament.budget_ns) game_filament.budget_ns += (observed - game_filament.budget_ns) / 8;
-    else game_filament.budget_ns = observed;
+    if (game_filament.budget_ns) {
+        game_filament.budget_ns += (observed - game_filament.budget_ns) / 8;
+    } else {
+        game_filament.budget_ns = observed;
+    }
 }
 #endif
 
@@ -1339,7 +1386,8 @@ static const char *present_window(_GLFWwindow *window) {
         cancel_game_filament();
         game_filament.owned = false;
 #endif
-        _glfwInputError(GLFW_PLATFORM_ERROR, "The Android EGL context must be current to present a frame");
+        _glfwInputError(GLFW_PLATFORM_ERROR,
+                        "The Android EGL context must be current to present a frame");
         return "error";
     }
 #if BAMBOO_ANDROID_FILAMENT_PACING
@@ -1348,7 +1396,8 @@ static const char *present_window(_GLFWwindow *window) {
     if (filament_trace) ATrace_beginSection("BFP Minecraft filament swap");
 #endif
     window->null.pacing.paced = false;
-    const bool tracing = bamboo_host_swap_begin(egl_binding.generation, window->null.pacing.interval);
+    const bool tracing = bamboo_host_swap_begin(egl_binding.generation,
+                                                window->null.pacing.interval);
     const char *result = swap_buffers_inner(window);
     bamboo_host_swap_end(tracing, egl_binding.generation, result);
 #if BAMBOO_ANDROID_FILAMENT_PACING
@@ -1383,7 +1432,8 @@ void *bamboo_sdl_create_pbuffer(GLFWwindow *handle, int width, int height) {
     const EGLint attributes[] = {EGL_WIDTH, width, EGL_HEIGHT, height, EGL_NONE};
     if (!create) return EGL_NO_SURFACE;
     EGLSurface surface = create(_glfw.egl.display, window->context.egl.config, attributes);
-    if (!surface) __android_log_print(ANDROID_LOG_ERROR, TAG, "SDL EGL pbuffer failed: 0x%x", eglGetError());
+    if (!surface)
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "SDL EGL pbuffer failed: 0x%x", eglGetError());
     return surface;
 }
 
@@ -1395,7 +1445,8 @@ bool bamboo_sdl_bind_pbuffer(GLFWwindow *handle, void *surface) {
     _GLFWwindow *window = (_GLFWwindow *)handle;
     const EGLContext context = surface ? window->context.egl.handle : EGL_NO_CONTEXT;
     if (!eglMakeCurrent(_glfw.egl.display, surface, surface, context)) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "SDL EGL context switch failed: 0x%x", eglGetError());
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "SDL EGL context switch failed: 0x%x",
+                            eglGetError());
         return false;
     }
     // GLFW owns the Android surface binding. SDL can keep the same context on
@@ -1496,7 +1547,8 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
     first_swap = true;
     discard_pending_swap = false;
     bamboo_pacing_bind(&window->null.pacing, egl_binding.handle, egl_binding.generation);
-    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=initial", egl_binding.generation);
+    __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_BOUND generation=%u reason=initial",
+                        egl_binding.generation);
     window->context.swapBuffers = swap_buffers;
     window->context.swapInterval = set_swap_interval;
     return prepare_surface(window) ? GLFW_TRUE : GLFW_FALSE;
@@ -1685,10 +1737,11 @@ static void poll_events_inner(void) {
     }
     if (stopped) {
         bamboo_input_release(&input_state, &glfw_input, window);
-        if (window->context.client != GLFW_NO_API)
+        if (window->context.client != GLFW_NO_API) {
             prepare_surface(window);
-        else if (!window->shouldClose)
+        } else if (!window->shouldClose) {
             _glfwInputWindowCloseRequest(window);
+        }
         return;
     }
     report_focus(window, focused);
@@ -1801,9 +1854,10 @@ static jboolean limit_fps(JNIEnv *env, jclass cls, jint fps, jboolean poll, jboo
     const int64_t deadline = bamboo_fps_plan(p, fps, timing, now);
     if (changed) {
         __android_log_print(ANDROID_LOG_INFO, TAG,
-            "BAMBOO_FPS_PACER fps=%d poll=%d effective=%d vsync=%d owned=%d grid=%d slot=%d period_us=%lld",
-            fps, poll, timing.effective_millihz, p->vsync, p->owned, p->next_deadline_ns != 0,
-            has_slot, (long long)(p->period_ns / 1000));
+                            "BAMBOO_FPS_PACER fps=%d poll=%d effective=%d vsync=%d owned=%d "
+                            "grid=%d slot=%d period_us=%lld",
+                            fps, poll, timing.effective_millihz, p->vsync, p->owned,
+                            p->next_deadline_ns != 0, has_slot, (long long)(p->period_ns / 1000));
     }
     while (now < deadline) {
         // Bound lifecycle latency even for very low idle caps.
@@ -1816,7 +1870,8 @@ static jboolean limit_fps(JNIEnv *env, jclass cls, jint fps, jboolean poll, jboo
             sleep_until_monotonic(until, start);
             bamboo_adpf_note_sleep(monotonic_ns() - start, cpu);
         }
-        if (!window_focused(NULL) || bamboo_display_revision() != timing.revision || !p->next_deadline_ns) {
+        if (!window_focused(NULL) || bamboo_display_revision() != timing.revision ||
+            !p->next_deadline_ns) {
             p->next_deadline_ns = 0;
             break;
         }
@@ -1836,11 +1891,13 @@ void bamboo_window_register_limiter(JNIEnv *env) {
             {"prepareDraw", "(I)Z", (void *)Java_dev_bamboo_terrain_FrameLimiter_prepareDraw},
 #endif
 #if BAMBOO_ANDROID_FILAMENT_PACING
-            {"prepareFilament", "(I)Z", (void *)Java_dev_bamboo_terrain_FrameLimiter_prepareFilament},
+            {"prepareFilament", "(I)Z",
+                (void *)Java_dev_bamboo_terrain_FrameLimiter_prepareFilament},
 #endif
         };
         jmethodID connected = (*env)->GetStaticMethodID(env, cls, "connected", "(ZZ)V");
-        if (connected && (*env)->RegisterNatives(env, cls, methods, sizeof(methods) / sizeof(methods[0])) == JNI_OK) {
+        if (connected && (*env)->RegisterNatives(env, cls, methods,
+                                                 sizeof(methods) / sizeof(methods[0])) == JNI_OK) {
             bool draw = false, filament = false;
 #if BAMBOO_ANDROID_DRAW_PACING
             draw = android_get_device_api_level() >= 33;
@@ -1891,7 +1948,8 @@ static GLFWvidmode video_mode(BambooDisplayMode mode) {
 static GLFWbool get_video_mode(_GLFWmonitor *monitor, GLFWvidmode *mode) {
     (void)monitor;
     BambooDisplayMode active;
-    if (!bamboo_display_modes(NULL, 0, &active) && !bamboo_surface_size(&active.width, &active.height)) {
+    if (!bamboo_display_modes(NULL, 0, &active) &&
+        !bamboo_surface_size(&active.width, &active.height)) {
         _glfwInputError(GLFW_PLATFORM_ERROR, "The Android display mode is unavailable");
         return GLFW_FALSE;
     }
@@ -1972,7 +2030,8 @@ void bamboo_glfw_platform(_GLFWplatform *platform) {
     platform->postEmptyEvent = bamboo_wake_window_events;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_bamboo_game_SurfaceProbe_draw(JNIEnv *env, jclass cls, jint color, jboolean get_version) {
+JNIEXPORT jstring JNICALL Java_dev_bamboo_game_SurfaceProbe_draw(JNIEnv *env, jclass cls,
+                                                                 jint color, jboolean get_version) {
     (void)cls;
     typedef void (*ClearColor)(float, float, float, float);
     typedef void (*Clear)(unsigned int);

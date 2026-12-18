@@ -64,7 +64,8 @@ static inline void bamboo_host_swap_end(bool active, unsigned generation, const 
     (void)result;
 }
 
-static inline BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned generation) {
+static inline BambooFrameTrace bamboo_frame_begin(void *display, void *surface,
+                                                  unsigned generation) {
     (void)display;
     (void)surface;
     (void)generation;
@@ -77,7 +78,8 @@ static inline void bamboo_frame_end(BambooFrameTrace trace, bool success, int eg
     (void)egl_error;
 }
 
-static inline void bamboo_frame_target(BambooFrameTrace trace, int64_t desired_mono_ns, int64_t deadline_mono_ns) {
+static inline void bamboo_frame_target(BambooFrameTrace trace, int64_t desired_mono_ns,
+                                       int64_t deadline_mono_ns) {
     (void)trace;
     (void)desired_mono_ns;
     (void)deadline_mono_ns;

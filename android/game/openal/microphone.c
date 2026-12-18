@@ -10,7 +10,8 @@ static jclass game_activity;
 static jmethodID allow_capture;
 
 // Called on the Activity thread. Keep only the class for the process lifetime.
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBindOpenAL(JNIEnv *env, jclass type) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBindOpenAL(JNIEnv *env,
+                                                                          jclass type) {
     if (atomic_load(&art)) return;
     JavaVM *vm;
     if ((*env)->GetJavaVM(env, &vm) != JNI_OK) return;

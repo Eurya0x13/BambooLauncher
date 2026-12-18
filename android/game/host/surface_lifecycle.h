@@ -23,7 +23,8 @@ static inline unsigned bamboo_surface_revision(const BambooSurfaceLifecycle *sur
     return atomic_load_explicit(&surface->revision, memory_order_acquire);
 }
 
-static inline bool bamboo_surface_current(const BambooSurfaceLifecycle *surface, unsigned revision) {
+static inline bool bamboo_surface_current(const BambooSurfaceLifecycle *surface,
+                                          unsigned revision) {
     return bamboo_surface_revision(surface) == revision;
 }
 
@@ -41,7 +42,8 @@ static inline bool bamboo_surface_set_resumed(BambooSurfaceLifecycle *surface, b
 static inline BambooSurfaceAction bamboo_surface_action(const BambooSurfaceLifecycle *surface,
                                                         bool attached, unsigned revision,
                                                         bool available, bool stopped) {
-    if (attached && (stopped || !bamboo_surface_current(surface, revision))) return BAMBOO_SURFACE_DETACH;
+    if (attached && (stopped || !bamboo_surface_current(surface, revision)))
+        return BAMBOO_SURFACE_DETACH;
     if (stopped) return BAMBOO_SURFACE_STOP;
     if (!surface->resumed) return BAMBOO_SURFACE_WAIT;
     if (attached) return BAMBOO_SURFACE_READY;

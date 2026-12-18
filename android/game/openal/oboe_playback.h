@@ -46,7 +46,8 @@ public:
             std::unique_lock<std::mutex> lock{mMutex};
             int steady_ticks = 0;
             int32_t last_frames = mFrames.load(std::memory_order_relaxed);
-            while (!mWake.wait_for(lock, std::chrono::milliseconds{250}, [this] { return mStopping; })) {
+            while (!mWake.wait_for(lock, std::chrono::milliseconds{250},
+                                   [this] { return mStopping; })) {
                 if (mTuner.tune() != oboe::Result::OK) break;
                 const auto frames = mStream.getBufferSizeInFrames();
                 if (frames > 0) {

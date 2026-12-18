@@ -5,7 +5,8 @@
 
 static void expect(int physical, int effective, int interval, unsigned ceiling,
                    unsigned vblanks, uint64_t period_ns) {
-    const BambooDisplayTiming display = {.physical_millihz = physical, .effective_millihz = effective};
+    const BambooDisplayTiming display = {.physical_millihz = physical,
+        .effective_millihz = effective};
     const BambooPresentTiming target = bamboo_present_timing(display, interval, ceiling);
     assert(target.vblanks == vblanks);
     assert(target.period_ns == period_ns);

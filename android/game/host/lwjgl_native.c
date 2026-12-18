@@ -55,7 +55,8 @@ bool bamboo_lwjgl_stage(const BambooLwjglProfile *profile, const char *installed
         const BambooLwjglLibrary *library = &profile->libraries[staged];
         char file[PATH_MAX];
         int length = snprintf(file, sizeof(file), "%s/%s", installed, library->packaged_name);
-        int status = length < 0 || (size_t)length >= sizeof(file) ? ENAMETOOLONG : readable_library(file);
+        int status = length < 0 || (size_t)length >= sizeof(file) ? ENAMETOOLONG
+            : readable_library(file);
         if (status != 0) {
             snprintf(error, error_size, "LWJGL %s requires %s in %s (%s)",
                      profile->version, library->packaged_name, installed, strerror(status));

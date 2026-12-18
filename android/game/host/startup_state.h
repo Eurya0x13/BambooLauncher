@@ -47,7 +47,8 @@ static inline void bamboo_startup_update(BambooStartupState *state, BambooStartu
     if (stage == BAMBOO_STARTUP_RESOURCES) state->has_resources = true;
 }
 
-static inline int bamboo_startup_milestones(const BambooStartupState *state, BambooStartupStage stage) {
+static inline int bamboo_startup_milestones(const BambooStartupState *state,
+                                            BambooStartupStage stage) {
     return (stage >= BAMBOO_STARTUP_JVM) + (stage >= BAMBOO_STARTUP_GAME) +
         (state->has_mods && stage >= BAMBOO_STARTUP_RESOURCES) +
         (state->has_resources && stage >= BAMBOO_STARTUP_WAITING_FRAME) +

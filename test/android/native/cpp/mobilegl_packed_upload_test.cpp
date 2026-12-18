@@ -59,10 +59,12 @@ static void atlasReplay() {
         assert(copy.x >= 0 && copy.x + region.width <= packedPage.width);
         assert(copy.y >= 0 && copy.y + region.height <= packedPage.height);
         const auto pitch = packed::BytesPerTexel * (atlasWidth >> region.level);
-        auto* dest = original[region.level].data() + region.y * pitch + region.x * packed::BytesPerTexel;
+        auto* dest = original[region.level].data() + region.y * pitch +
+            region.x * packed::BytesPerTexel;
         for (int row = 0; row < region.height; ++row) {
             const auto pixel = static_cast<std::size_t>(copy.y + row) * packed::PageSide + copy.x;
-            std::memcpy(dest + row * pitch, page.data() + (copy.y + row) * pagePitch + copy.x * packed::BytesPerTexel,
+            std::memcpy(dest + row * pitch,
+                        page.data() + (copy.y + row) * pagePitch + copy.x * packed::BytesPerTexel,
                         region.width * packed::BytesPerTexel);
             for (int column = 0; column < region.width; ++column) {
                 assert(!occupied[pixel + column]);
@@ -71,7 +73,8 @@ static void atlasReplay() {
         }
     }
     assert(original == expected);
-    std::cout << regionCount << " atlas regions packed into " << packedPage.width << "x" << packedPage.height
+    std::cout << regionCount << " atlas regions packed into " << packedPage.width << "x" <<
+        packedPage.height
               << " page\n";
 }
 
@@ -105,7 +108,8 @@ static void splitMipUploads() {
         auto actual = before;
         std::array<boxes::Box, boxes::MaxRegions> footprint;
         const auto shift = [level](boxes::Box rect) {
-            return boxes::Box{rect.left >> level, rect.top >> level, rect.right >> level, rect.bottom >> level};
+            return boxes::Box{rect.left >> level, rect.top >> level, rect.right >> level,
+                rect.bottom >> level};
         };
         auto bounds = shift(sprites[0]);
         for (std::size_t i = 0; i < count; ++i) {

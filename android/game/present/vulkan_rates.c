@@ -93,7 +93,8 @@ static bool uses_game_timing(const VkPresentInfoKHR *info) {
     return false;
 }
 
-static void record_present_times(VkDevice device, uint64_t hud_epoch, PFN_vkGetPastPresentationTimingGOOGLE timing) {
+static void record_present_times(VkDevice device, uint64_t hud_epoch,
+                                 PFN_vkGetPastPresentationTimingGOOGLE timing) {
     VkPastPresentationTimingGOOGLE history[TIMING_CAPACITY];
     uint32_t size = TIMING_CAPACITY;
     const VkResult result = timing(device, sampling.swapchain, &size, history);
@@ -105,7 +106,8 @@ static void record_present_times(VkDevice device, uint64_t hud_epoch, PFN_vkGetP
             // timestamp sentinels. Unsigned differences also handle ID wrap.
             const uint32_t offset = history[i].presentID - sampling.base_id;
             const uint64_t actual = history[i].actualPresentTime;
-            if (!offset || offset > present_id - sampling.base_id || !actual || actual > INT64_MAX) continue;
+            if (!offset || offset > present_id - sampling.base_id || !actual || actual > INT64_MAX)
+                continue;
 #if BAMBOO_ANDROID_DEADLINE_PACING
             correct_phase(history[i].presentID, (int64_t)actual);
 #endif
@@ -125,12 +127,14 @@ static void record_present_times(VkDevice device, uint64_t hud_epoch, PFN_vkGetP
         sampling.logged_empty = true;
         RATES_LOG("BAMBOO_FRAME_RATES vulkan_timing=empty_history polls=%u", sampling.empty_polls);
     }
-    if (hud_epoch) bamboo_frame_rates_record_vulkan(hud_epoch, timestamps, count, result != VK_SUCCESS);
+    if (hud_epoch)
+        bamboo_frame_rates_record_vulkan(hud_epoch, timestamps, count, result != VK_SUCCESS);
 }
 
 VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFpsSlot *receipt,
         VkDevice device, VkQueue queue,
-        const VkPresentInfoKHR *info, PFN_vkQueuePresentKHR present, PFN_vkGetPastPresentationTimingGOOGLE timing) {
+        const VkPresentInfoKHR *info, PFN_vkQueuePresentKHR present,
+            PFN_vkGetPastPresentationTimingGOOGLE timing) {
     if (receipt) *receipt = (BambooFpsSlot){0};
     if (info->swapchainCount != 1 || (!hud_epoch && !(cap && timing))) {
 #if BAMBOO_ANDROID_DEADLINE_PACING
@@ -168,7 +172,8 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFps
 #if BAMBOO_ANDROID_DEADLINE_PACING
     desired = choose_time(tagged ? cap : 0, receipt != NULL);
 #endif
-    const VkPresentTimeGOOGLE stamp = {.presentID = tagged ? ++present_id : 0, .desiredPresentTime = desired};
+    const VkPresentTimeGOOGLE stamp = {.presentID = tagged ? ++present_id : 0,
+        .desiredPresentTime = desired};
     const VkPresentTimesInfoGOOGLE times = {
         .sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE,
         .pNext = info->pNext, .swapchainCount = 1, .pTimes = &stamp,

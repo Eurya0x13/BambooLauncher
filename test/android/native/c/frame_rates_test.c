@@ -13,7 +13,8 @@ static int display_token, surface_token, replacement_surface_token;
 static pthread_t render;
 static atomic_uint last_query, waited_after_query, reader_signals, pending_queries;
 static atomic_uint submitted_id, late_queries;
-static enum { NORMAL, DELAYED, SHORT_HISTORY, DROPPED, LATCH_ONLY, START_ONLY, INTERMITTENT, BROKEN_HWC } stream;
+static enum { NORMAL, DELAYED, SHORT_HISTORY, DROPPED, LATCH_ONLY, START_ONLY, INTERMITTENT,
+    BROKEN_HWC } stream;
 static atomic_uint held_query, detach_waiting;
 static atomic_uint seconds = 1;
 static EGLuint64KHR next_frame = 1;
@@ -76,7 +77,10 @@ const char *eglQueryString(EGLDisplay display, EGLint name) {
 
 EGLint eglGetError(void) { return EGL_BAD_ACCESS; }
 EGLDisplay eglGetCurrentDisplay(void) { return &display_token; }
-EGLSurface eglGetCurrentSurface(EGLint which) { assert(which == EGL_DRAW); return &surface_token; }
+EGLSurface eglGetCurrentSurface(EGLint which) {
+    assert(which == EGL_DRAW);
+    return &surface_token;
+}
 
 EGLBoolean eglSurfaceAttrib(EGLDisplay display, EGLSurface surface, EGLint field, EGLint value) {
     check_handles(display, surface);
@@ -152,7 +156,8 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
         if (count == 2) {
             assert(fields[0] == EGL_DISPLAY_PRESENT_TIME_ANDROID &&
                    fields[1] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
-            values[0] = id > 120 ? (EGLnsecsANDROID)id * 16666667 + 5000000 : EGL_TIMESTAMP_PENDING_ANDROID;
+            values[0] = id > 120 ? (EGLnsecsANDROID)id * 16666667 + 5000000
+                : EGL_TIMESTAMP_PENDING_ANDROID;
             values[1] = (EGLnsecsANDROID)id * 16666667;
         } else {
             assert(count == 1 && fields[0] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
@@ -197,8 +202,10 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
         return id == 3 ? EGL_FALSE : EGL_TRUE;
     }
     // The original surface drops frame 2 and both surfaces repeat frame 1's timestamp.
-    const EGLnsecsANDROID present[] = {8333333, EGL_TIMESTAMP_PENDING_ANDROID, 8333333, 16666666, 33333333};
-    values[0] = id <= sizeof(present) / sizeof(*present) ? present[id - 1] : EGL_TIMESTAMP_INVALID_ANDROID;
+    const EGLnsecsANDROID present[] = {8333333, EGL_TIMESTAMP_PENDING_ANDROID, 8333333, 16666666,
+        33333333};
+    values[0] = id <= sizeof(present) / sizeof(*present) ? present[id - 1]
+        : EGL_TIMESTAMP_INVALID_ANDROID;
     if (id == 2) {
         const unsigned previous_reads = atomic_fetch_add(&pending_queries, 1);
         if (surface == &replacement_surface_token && previous_reads) values[0] = 10000000;
@@ -255,12 +262,14 @@ static void test_high_rate_receipts(void) {
                 if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
             }
             seconds++;
-            if (stream == DELAYED) assert_metrics(135, 120, 83);
-            else {
+            if (stream == DELAYED) {
+                assert_metrics(135, 120, 83);
+            } else {
                 // The first snapshot covers slots 1..117. The second includes
                 // the cross-snapshot interval and all 120 refresh opportunities.
                 const uint16_t flag = stream == SHORT_HISTORY ? estimate : 0;
-                assert_metrics(135, flag | (second == 1 ? 109 : 108), flag | (second == 1 ? 92 : 93));
+                assert_metrics(135, flag | (second == 1 ? 109 : 108),
+                               flag | (second == 1 ? 92 : 93));
             }
         }
         if (stream == SHORT_HISTORY) assert(atomic_load(&late_queries) == 1);
@@ -392,8 +401,11 @@ static void test_timestamp_fallbacks(void) {
             wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
         }
         seconds++;
-        if (window == 5) assert_metrics(60, 60, 167);
-        else assert_metrics(60, estimated | 60, estimated | 167);
+        if (window == 5) {
+            assert_metrics(60, 60, 167);
+        } else {
+            assert_metrics(60, estimated | 60, estimated | 167);
+        }
     }
 
     // Trigger fallback again, then request draw feedback while the HUD is estimating.

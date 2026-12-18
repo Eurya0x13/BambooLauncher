@@ -6,7 +6,8 @@
 
 VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFpsSlot *receipt,
     VkDevice device, VkQueue queue,
-    const VkPresentInfoKHR *info, PFN_vkQueuePresentKHR present, PFN_vkGetPastPresentationTimingGOOGLE timing);
+    const VkPresentInfoKHR *info, PFN_vkQueuePresentKHR present,
+        PFN_vkGetPastPresentationTimingGOOGLE timing);
 void bamboo_vulkan_forget_swapchain(void);
 
 #endif

@@ -48,7 +48,8 @@ typedef struct {
 
 // A popup can outlive its Surface or a complete menu -> game -> menu
 // transition. Zero means unavailable. Bit 0 identifies the displayed layout.
-static inline uint64_t bamboo_pad_session(bool ready, unsigned epoch, unsigned generation, bool captured) {
+static inline uint64_t bamboo_pad_session(bool ready, unsigned epoch, unsigned generation,
+                                          bool captured) {
     if (!ready) return 0;
     return ((uint64_t)epoch << 32) | ((generation & 0x3fffffffu) << 2) | 2u | captured;
 }

@@ -36,7 +36,8 @@ static bool check_cursor_resume(SDL_Window *window) {
 int bamboo_launch(ANativeActivity *activity) {
     if (!bamboo_configure_mobilegl(activity->internalDataPath)) return 1;
     char report_path[PATH_MAX];
-    int length = snprintf(report_path, sizeof(report_path), "%s/sdl3-probe.txt", activity->internalDataPath);
+    int length = snprintf(report_path, sizeof(report_path), "%s/sdl3-probe.txt",
+                          activity->internalDataPath);
     if (length < 0 || (size_t)length >= sizeof(report_path)) return 1;
     FILE *report = fopen(report_path, "w");
     if (!report) return 1;
@@ -64,7 +65,8 @@ int bamboo_launch(ANativeActivity *activity) {
     const char *(*get_string)(unsigned) = (void *)SDL_GL_GetProcAddress("glGetString");
     void (*clear_color)(float, float, float, float) = (void *)SDL_GL_GetProcAddress("glClearColor");
     void (*clear)(unsigned) = (void *)SDL_GL_GetProcAddress("glClear");
-    void (*read_pixels)(int, int, int, int, unsigned, unsigned, void *) = (void *)SDL_GL_GetProcAddress("glReadPixels");
+    void (*read_pixels)(int, int, int, int, unsigned, unsigned,
+                        void *) = (void *)SDL_GL_GetProcAddress("glReadPixels");
     if (!get_string || !clear_color || !clear || !read_pixels) goto finish;
 
     int width, height;
@@ -97,7 +99,8 @@ int bamboo_launch(ANativeActivity *activity) {
         fprintf(report, "SDL focus and GLFW cursor mode diverged\n");
         goto finish;
     }
-    if (!SDL_SetWindowFullscreen(window, true) || !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
+    if (!SDL_SetWindowFullscreen(window, true) ||
+        !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
         goto finish;
 
     clear_color(0.0f, 0.5f, 1.0f, 1.0f);
@@ -123,11 +126,13 @@ int bamboo_launch(ANativeActivity *activity) {
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
                 open = false;
-            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
                 event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 fprintf(report, "event type=%u\n", event.type);
                 fflush(report);
-                __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SDL_PROBE_EVENT type=%u", event.type);
+                __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SDL_PROBE_EVENT type=%u",
+                                    event.type);
             }
         }
         clear(0x4000);

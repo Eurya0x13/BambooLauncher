@@ -35,8 +35,9 @@ void bamboo_present_detach(void);
 void bamboo_present_set_restore_interval(int interval);
 uint64_t bamboo_present_interval_revision(void);
 bool bamboo_present_interval_confirmed(int interval, uint64_t previous_revision);
-void bamboo_present_begin_frame(int interval, BambooDisplayTiming display, BambooPresentTiming target,
-                                BambooPresentMode mode, const char *system_reason);
+void bamboo_present_begin_frame(int interval, BambooDisplayTiming display,
+                                BambooPresentTiming target, BambooPresentMode mode,
+                                const char *system_reason);
 BambooSwapResult bamboo_present_end_frame(bool outer_ok, int outer_error);
 
 #if BAMBOO_ANDROID_DRAW_PACING

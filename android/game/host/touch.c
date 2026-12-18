@@ -25,7 +25,8 @@ TouchUpdate bamboo_touch_hold(TouchGesture *gesture, int64_t now_ns) {
     return (TouchUpdate){0};
 }
 
-TouchUpdate bamboo_touch_before_event(TouchGesture *gesture, const TouchEvent *event, bool looking) {
+TouchUpdate bamboo_touch_before_event(TouchGesture *gesture, const TouchEvent *event,
+                                      bool looking) {
     if (!looking && gesture->id == event->id &&
         (event->phase == TOUCH_MOVE || event->phase == TOUCH_UP)) {
         return bamboo_touch_hold(gesture, event->time_ns);

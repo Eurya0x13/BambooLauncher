@@ -61,7 +61,8 @@ typedef struct {
 // The optional EGL forecast cross-checks the Android deadlines in QA builds.
 BambooFramePlanResult bamboo_frame_schedule_choose(
     BambooFrameSchedule *state, BambooFrameSurface surface, BambooDisplayTiming mode,
-    int vsync, unsigned ceiling_millihz, int64_t now, int64_t guard_ns, const BambooCompositionForecast *forecast,
+    int vsync, unsigned ceiling_millihz, int64_t now, int64_t guard_ns,
+        const BambooCompositionForecast *forecast,
     const BambooDisplaySlot *slots, size_t count);
 BambooFramePlanResult bamboo_frame_schedule_verify(
     BambooFrameSchedule *state, BambooFrameSurface surface, unsigned revision,

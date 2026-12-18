@@ -14,7 +14,8 @@ int main(int argc, char **argv) {
     }
 
     char lock_path[PATH_MAX];
-    if (snprintf(lock_path, sizeof(lock_path), "%s/../.lock", argv[JAVA_HOME]) >= (int)sizeof(lock_path)) {
+    if (snprintf(lock_path, sizeof(lock_path), "%s/../.lock",
+                 argv[JAVA_HOME]) >= (int)sizeof(lock_path)) {
         fputs("Java runtime lock path is too long\n", stderr);
         return 1;
     }

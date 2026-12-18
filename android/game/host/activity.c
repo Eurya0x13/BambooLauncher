@@ -59,7 +59,8 @@ static void *run_session(void *opaque) {
         result = 1;
     }
     bamboo_startup_stop();
-    __android_log_print(result ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, TAG, "Game JVM exit %d", result);
+    __android_log_print(result ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, TAG, "Game JVM exit %d",
+                        result);
     finish_session(session->app->activity, result);
     return NULL;
 }
@@ -137,7 +138,8 @@ void android_main(struct android_app *app) {
     app->onAppCmd = app_command;
     app->onInputEvent = app_input;
     bamboo_set_touch_density(AConfiguration_getDensity(app->config));
-    ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+    ANativeActivity_setWindowFlags(app->activity,
+                                   AWINDOW_FLAG_FULLSCREEN | AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
 
 #if BAMBOO_ANDROID_DEADLINE_PACING || BAMBOO_ANDROID_FRAME_TIMELINE
     const bool has_display_timeline = android_get_device_api_level() >= 33;

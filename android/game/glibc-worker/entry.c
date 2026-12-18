@@ -62,7 +62,8 @@ static bool start_probe(JNIEnv *env) {
 int main(int argc, char **argv) {
     if (argc != 5 || argv[1][0] != '/' || argv[2][0] != '/' ||
         argv[3][0] != '/' || argv[4][0] != '/') {
-        fprintf(stderr, "Usage: %s <jre-home> <native-dir> <private-storage> <probe-jar>\n", argv[0]);
+        fprintf(stderr, "Usage: %s <jre-home> <native-dir> <private-storage> <probe-jar>\n",
+                argv[0]);
         return 2;
     }
     char boot[sizeof("-Xbootclasspath/a:") + PATH_MAX];
@@ -82,7 +83,8 @@ int main(int argc, char **argv) {
     char private_option[sizeof("-Dbamboo.android.privateDir=") + PATH_MAX];
     snprintf(private_option, sizeof(private_option), "-Dbamboo.android.privateDir=%s", argv[3]);
     const char *java_args[] = {
-        "-Xmx256m", "-XX:-UsePerfData", "-Djava.awt.headless=true", temporary_option, private_option, boot,
+        "-Xmx256m", "-XX:-UsePerfData", "-Djava.awt.headless=true", temporary_option,
+            private_option, boot,
         NULL,
     };
     size_t java_count = sizeof(java_args) / sizeof(java_args[0]) - 1;

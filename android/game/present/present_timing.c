@@ -8,7 +8,8 @@ static uint64_t ceil_div(uint64_t numerator, uint64_t denominator) {
 
 BambooPresentTiming bamboo_present_timing(BambooDisplayTiming display, int interval,
                                           unsigned trusted_fps_millihz) {
-    const int base = display.physical_millihz > 0 ? display.physical_millihz : display.effective_millihz;
+    const int base = display.physical_millihz > 0 ? display.physical_millihz
+        : display.effective_millihz;
     if (base <= 0 || interval <= 0) {
         return (BambooPresentTiming){0};
     }

@@ -10,8 +10,9 @@ static jint (*arm_exit)(JNIEnv *);
 static int start_worker(JNIEnv *env, const char *native_dir, const char *library_path,
                         const char *catalog) {
     char loader[PATH_MAX], service[PATH_MAX];
-    if (snprintf(loader, sizeof(loader), "%s/libguest_loader.so", native_dir) >= (int)sizeof(loader) ||
-        snprintf(service, sizeof(service), "%s/libguest_service.so", native_dir) >= (int)sizeof(service)) {
+    if (snprintf(loader, sizeof(loader), "%s/libguest_loader.so",
+                 native_dir) >= (int)sizeof(loader) || snprintf(service, sizeof(service),
+                     "%s/libguest_service.so", native_dir) >= (int)sizeof(service)) {
         return ENAMETOOLONG;
     }
 

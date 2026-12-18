@@ -10,7 +10,8 @@ typedef struct {
 } BambooJvmTuning;
 
 // Generated option strings remain in storage until JNI_CreateJavaVM returns.
-size_t bamboo_jvm_append_defaults(const char **options, size_t user_count, size_t count, size_t capacity,
-                                 const BambooCpuPools *pools, BambooJvmTuning *storage);
+size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
+                                  size_t count, size_t capacity, const BambooCpuPools *pools,
+                                  BambooJvmTuning *storage);
 
 #endif

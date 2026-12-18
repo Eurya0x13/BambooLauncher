@@ -44,7 +44,8 @@ JNIEXPORT jstring JNICALL Java_dev_bamboo_audioqa_ProbeActivity_openPlayer(
 }
 
 JNIEXPORT jlong JNICALL Java_dev_bamboo_audioqa_ProbeActivity_play(JNIEnv *env, jclass cls) {
-    (void)env; (void)cls;
+    (void)env;
+    (void)cls;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     alSourcePlay(pulse);
@@ -52,7 +53,8 @@ JNIEXPORT jlong JNICALL Java_dev_bamboo_audioqa_ProbeActivity_play(JNIEnv *env, 
 }
 
 JNIEXPORT void JNICALL Java_dev_bamboo_audioqa_ProbeActivity_closePlayer(JNIEnv *env, jclass cls) {
-    (void)env; (void)cls;
+    (void)env;
+    (void)cls;
     if (context) {
         if (pulse) alDeleteSources(1, &pulse);
         if (bed[0]) alDeleteSources(BED_VOICES, bed);

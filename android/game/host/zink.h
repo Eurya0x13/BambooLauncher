@@ -9,6 +9,7 @@ typedef struct {
     char version[256];
 } GraphicsInfo;
 
-bool bamboo_probe_zink(BambooZinkRoute route, bool legacy, GraphicsInfo *info, const char *log_path);
+bool bamboo_probe_zink(BambooZinkRoute route, bool legacy, GraphicsInfo *info,
+                       const char *log_path);
 
 #endif

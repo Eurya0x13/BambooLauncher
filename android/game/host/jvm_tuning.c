@@ -13,7 +13,7 @@ static unsigned clamp_threads(unsigned count) {
 
 static bool has_gc_choice(const char *const *options, size_t count) {
     const char *const selectors[] = {"UseG1GC", "UseZGC", "UseShenandoahGC", "UseSerialGC",
-                                    "UseParallelGC", "UseEpsilonGC", "UseConcMarkSweepGC", "UseParallelOldGC"};
+        "UseParallelGC", "UseEpsilonGC", "UseConcMarkSweepGC", "UseParallelOldGC"};
     for (size_t i = 0; i < count; ++i) {
         const char *arg = options[i];
         if (strncmp(arg, "-XX:+", 5) && strncmp(arg, "-XX:-", 5)) continue;
@@ -34,7 +34,8 @@ static bool has_option(const char *const *options, size_t count, const char *val
 }
 
 // Follow HotSpot's last-value rule. Leave malformed options for the VM to diagnose.
-static uint64_t numeric_option(const char *const *options, size_t count, const char *prefix, bool bytes) {
+static uint64_t numeric_option(const char *const *options, size_t count, const char *prefix,
+                               bool bytes) {
     const size_t length = strlen(prefix);
     for (size_t i = count; i > 0; --i) {
         if (strncmp(options[i - 1], prefix, length) != 0) continue;
@@ -58,17 +59,19 @@ static uint64_t numeric_option(const char *const *options, size_t count, const c
     return 0;
 }
 
-size_t bamboo_jvm_append_defaults(const char **options, size_t user_count, size_t count, size_t capacity,
-                                 const BambooCpuPools *pools, BambooJvmTuning *storage) {
+size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
+                                  size_t count, size_t capacity, const BambooCpuPools *pools,
+                                  BambooJvmTuning *storage) {
     const unsigned high = pools->split ? pools->high_count : pools->count;
     const unsigned background = pools->split ? pools->background_count : pools->count / 2;
     // G1 requires ParallelGCThreads >= ConcGCThreads.
     const uint64_t concurrent = numeric_option(options, user_count, "-XX:ConcGCThreads=", false);
     unsigned parallel = clamp_threads(high);
     if (concurrent > parallel && concurrent <= UINT32_MAX) parallel = (unsigned)concurrent;
-    snprintf(storage->parallel_gc, sizeof(storage->parallel_gc), "-XX:ParallelGCThreads=%u", parallel);
-    snprintf(storage->background_threads, sizeof(storage->background_threads), "-Dmax.bg.threads=%u",
-             clamp_threads(background));
+    snprintf(storage->parallel_gc, sizeof(storage->parallel_gc), "-XX:ParallelGCThreads=%u",
+             parallel);
+    snprintf(storage->background_threads, sizeof(storage->background_threads),
+             "-Dmax.bg.threads=%u", clamp_threads(background));
     const bool use_g1_defaults = !has_gc_choice(options, user_count);
     // Let the VM size individually configured heaps. Otherwise even its own
     // default reservation can be smaller than the requested initial cache.
@@ -78,7 +81,8 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count, size_
     const uint64_t initial = numeric_option(options, user_count, "-XX:InitialCodeCacheSize=", true);
     const char *reservation = "-XX:ReservedCodeCacheSize=128m";
     if (initial > (128u << 20)) {
-        snprintf(storage->reserved_cache, sizeof(storage->reserved_cache), "-XX:ReservedCodeCacheSize=%" PRIu64, initial);
+        snprintf(storage->reserved_cache, sizeof(storage->reserved_cache),
+                 "-XX:ReservedCodeCacheSize=%" PRIu64, initial);
         reservation = storage->reserved_cache;
     }
     const char *const defaults[] = {
@@ -91,7 +95,8 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count, size_
         "-XX:CICompilerCount=2", custom_heaps ? NULL : reservation, storage->background_threads,
     };
     for (size_t i = 0; i < sizeof(defaults) / sizeof(defaults[0]) && count < capacity; ++i) {
-        if (defaults[i] && !has_option(options, user_count, defaults[i])) options[count++] = defaults[i];
+        if (defaults[i] && !has_option(options, user_count, defaults[i]))
+            options[count++] = defaults[i];
     }
     return count;
 }

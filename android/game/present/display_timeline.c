@@ -141,8 +141,9 @@ static void display_callback(const AChoreographerFrameCallbackData *data, void *
 #if BAMBOO_ANDROID_FRAME_TIMELINE
         if (tracing) {
             char marker[128];
-            snprintf(marker, sizeof(marker), "BAMBOO_FVSYNC r=%u v=%" PRId64 " d=%" PRId64 " p=%" PRId64,
-                     revision, id, deadline, expected);
+            snprintf(marker, sizeof(marker),
+                     "BAMBOO_FVSYNC r=%u v=%" PRId64 " d=%" PRId64 " p=%" PRId64, revision, id,
+                     deadline, expected);
             ATrace_beginSection(marker);
             ATrace_endSection();
         }
@@ -186,14 +187,19 @@ void bamboo_observe_display(bool foreground) {
         choreographer.checked = true;
         if (android_get_device_api_level() < 33) return;
         choreographer.post = dlsym(RTLD_DEFAULT, "AChoreographer_postVsyncCallback");
-        choreographer.count = dlsym(RTLD_DEFAULT, "AChoreographerFrameCallbackData_getFrameTimelinesLength");
-        choreographer.id = dlsym(RTLD_DEFAULT, "AChoreographerFrameCallbackData_getFrameTimelineVsyncId");
-        choreographer.deadline = dlsym(RTLD_DEFAULT, "AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos");
-        choreographer.expected =
-            dlsym(RTLD_DEFAULT, "AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos");
+        choreographer.count = dlsym(RTLD_DEFAULT,
+                                    "AChoreographerFrameCallbackData_getFrameTimelinesLength");
+        choreographer.id = dlsym(RTLD_DEFAULT,
+                                 "AChoreographerFrameCallbackData_getFrameTimelineVsyncId");
+        choreographer.deadline = dlsym(RTLD_DEFAULT,
+            "AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos");
+        choreographer.expected = dlsym(RTLD_DEFAULT,
+            "AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos");
 #if BAMBOO_ANDROID_FRAME_REPLAY || BAMBOO_ANDROID_FILAMENT_PACING
-        choreographer.frame_time = dlsym(RTLD_DEFAULT, "AChoreographerFrameCallbackData_getFrameTimeNanos");
-        choreographer.preferred = dlsym(RTLD_DEFAULT, "AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex");
+        choreographer.frame_time = dlsym(RTLD_DEFAULT,
+                                         "AChoreographerFrameCallbackData_getFrameTimeNanos");
+        choreographer.preferred = dlsym(RTLD_DEFAULT,
+            "AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex");
 #endif
         if (choreographer.post && choreographer.count && choreographer.id &&
             choreographer.deadline && choreographer.expected) {

@@ -24,19 +24,24 @@ bool bamboo_input_push(InputQueue *queue, InputEvent event) {
 // denote mouse buttons (-1 = left). Update ownership before invoking client code.
 enum { PAD = 1, DEVICE = 2, GESTURE = 4, SYNTHETIC = 8, EXTERNAL = 16 };
 
-static void binding(InputState *state, const InputSink *sink, void *window, int code, uint8_t source,
-                    bool down, int mods) {
+static void binding(InputState *state, const InputSink *sink, void *window, int code,
+                    uint8_t source, bool down, int mods) {
     if (code < -1 - GLFW_MOUSE_BUTTON_LAST || code > GLFW_KEY_LAST) return;
     uint8_t *owners = code < 0 ? &state->buttons[-1 - code] : &state->keys[code];
     uint8_t before = *owners;
     *owners = down ? before | source : before & ~source;
-    bool repeat = code >= 0 && (source == DEVICE || source == EXTERNAL) && down && (before & source);
+    bool repeat = code >= 0 && (source == DEVICE || source == EXTERNAL) && down &&
+        (before & source);
     if ((before != 0) == (*owners != 0) && !repeat) return;
-    if (code < 0) sink->button(window, -1 - code, down);
-    else sink->key(window, code, down, mods);
+    if (code < 0) {
+        sink->button(window, -1 - code, down);
+    } else {
+        sink->key(window, code, down, mods);
+    }
 }
 
-static void clear_bindings(InputState *state, const InputSink *sink, void *window, uint8_t sources) {
+static void clear_bindings(InputState *state, const InputSink *sink, void *window,
+                           uint8_t sources) {
     for (int i = 0; i <= GLFW_KEY_LAST; i++)
         if (state->keys[i] & sources) binding(state, sink, window, i, sources, false, 0);
     for (int i = 0; i <= GLFW_MOUSE_BUTTON_LAST; i++)
@@ -71,7 +76,8 @@ static void tap(InputState *state, const InputSink *sink, void *window, int key,
     binding(state, sink, window, key, SYNTHETIC, false, mods);
 }
 
-static void apply_touch(InputState *state, const InputSink *sink, void *window, TouchUpdate update) {
+static void apply_touch(InputState *state, const InputSink *sink, void *window,
+                        TouchUpdate update) {
     unsigned generation = state->generation;
     if (update.button == TOUCH_BUTTON_PRESS) {
         // Drag starts at the initial touch position before the cursor moves.
@@ -97,18 +103,23 @@ static void flush_move(InputState *state, const InputSink *sink, void *window, T
     }
 }
 
-static void mouse_buttons(InputState *state, const InputSink *sink, void *window, unsigned buttons) {
+static void mouse_buttons(InputState *state, const InputSink *sink, void *window,
+                          unsigned buttons) {
     for (int i = 0; i < 3; i++)
         binding(state, sink, window, -1 - i, DEVICE, (buttons & (1u << i)) != 0, 0);
 }
 
 static void editor_key(InputState *state, const InputSink *sink, void *window, int key, int mods) {
     // The game queries modifier state as well as the modifier mask supplied with the GLFW callback.
-    if (mods & GLFW_MOD_SHIFT) binding(state, sink, window, GLFW_KEY_LEFT_SHIFT, SYNTHETIC, true, mods);
-    if (mods & GLFW_MOD_CONTROL) binding(state, sink, window, GLFW_KEY_LEFT_CONTROL, SYNTHETIC, true, mods);
+    if (mods & GLFW_MOD_SHIFT)
+        binding(state, sink, window, GLFW_KEY_LEFT_SHIFT, SYNTHETIC, true, mods);
+    if (mods & GLFW_MOD_CONTROL)
+        binding(state, sink, window, GLFW_KEY_LEFT_CONTROL, SYNTHETIC, true, mods);
     tap(state, sink, window, key, mods);
-    if (mods & GLFW_MOD_CONTROL) binding(state, sink, window, GLFW_KEY_LEFT_CONTROL, SYNTHETIC, false, 0);
-    if (mods & GLFW_MOD_SHIFT) binding(state, sink, window, GLFW_KEY_LEFT_SHIFT, SYNTHETIC, false, 0);
+    if (mods & GLFW_MOD_CONTROL)
+        binding(state, sink, window, GLFW_KEY_LEFT_CONTROL, SYNTHETIC, false, 0);
+    if (mods & GLFW_MOD_SHIFT)
+        binding(state, sink, window, GLFW_KEY_LEFT_SHIFT, SYNTHETIC, false, 0);
 }
 
 void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *window,
@@ -123,7 +134,8 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
         switch (event->type) {
         case INPUT_TOUCH: {
             if (event->generation != state->generation) break;
-            TouchUpdate held = bamboo_touch_before_event(&state->gesture, &event->touch, state->captured);
+            TouchUpdate held = bamboo_touch_before_event(&state->gesture, &event->touch,
+                                                         state->captured);
             if (held.button != TOUCH_BUTTON_NONE) {
                 flush_move(state, sink, window, &move);
                 if (event->generation != state->generation) break;
@@ -131,10 +143,12 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
                 if (event->generation != state->generation) break;
             }
             double slop = (state->captured ? 2.0 : 4.0) * density;
-            TouchUpdate update = bamboo_touch_update(&state->gesture, &event->touch, state->captured, slop);
+            TouchUpdate update = bamboo_touch_update(&state->gesture, &event->touch,
+                                                     state->captured, slop);
             if (event->touch.phase != TOUCH_MOVE || !bamboo_touch_coalesce_move(&move, update)) {
                 flush_move(state, sink, window, &move);
-                if (event->generation == state->generation) apply_touch(state, sink, window, update);
+                if (event->generation == state->generation)
+                    apply_touch(state, sink, window, update);
             }
             break;
         }
@@ -159,40 +173,47 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
             break;
         case INPUT_KEY_PRESS:
         case INPUT_KEY_RELEASE:
-            binding(state, sink, window, event->key.binding, DEVICE, event->type == INPUT_KEY_PRESS, 0);
+            binding(state, sink, window, event->key.binding, DEVICE, event->type == INPUT_KEY_PRESS,
+                    0);
             break;
         case INPUT_KEY_TAP:
             tap(state, sink, window, event->key.binding, 0);
             break;
         case INPUT_OPEN_CHAT:
-            if (state->captured && event->generation == state->generation) tap(state, sink, window, GLFW_KEY_T, 0);
+            if (state->captured && event->generation == state->generation)
+                tap(state, sink, window, GLFW_KEY_T, 0);
             break;
         case INPUT_PAD_PRESS:
         case INPUT_PAD_RELEASE:
             if (state->captured && event->generation == state->generation)
-                binding(state, sink, window, event->key.binding, PAD, event->type == INPUT_PAD_PRESS, 0);
+                binding(state, sink, window, event->key.binding, PAD,
+                        event->type == INPUT_PAD_PRESS, 0);
             break;
         case INPUT_PAD_LOOK:
             if (state->captured && event->generation == state->generation &&
                 (event->look.dx != 0.0 || event->look.dy != 0.0)) {
-                TouchUpdate delta = {.moved = true, .relative = true, .x = event->look.dx, .y = event->look.dy};
+                TouchUpdate delta = {.moved = true, .relative = true, .x = event->look.dx,
+                    .y = event->look.dy};
                 if (!bamboo_touch_coalesce_move(&move, delta)) {
                     flush_move(state, sink, window, &move);
-                    if (event->generation == state->generation) apply_touch(state, sink, window, delta);
+                    if (event->generation == state->generation)
+                        apply_touch(state, sink, window, delta);
                 }
             }
             break;
         case INPUT_MENU_PAD_PRESS:
         case INPUT_MENU_PAD_RELEASE:
             if (!state->captured && event->generation == state->generation)
-                binding(state, sink, window, event->key.binding, PAD, event->type == INPUT_MENU_PAD_PRESS, 0);
+                binding(state, sink, window, event->key.binding, PAD,
+                        event->type == INPUT_MENU_PAD_PRESS, 0);
             break;
         case INPUT_EDITOR_KEY:
             if (!state->captured && event->generation == state->generation)
                 editor_key(state, sink, window, event->key.binding, event->key.mods);
             break;
         case INPUT_CHARACTER:
-            if (!state->captured && event->generation == state->generation) sink->character(window, event->codepoint);
+            if (!state->captured && event->generation == state->generation)
+                sink->character(window, event->codepoint);
             break;
         }
     }

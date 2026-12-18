@@ -77,7 +77,8 @@ static const TuningFork_Cache local_cache = {
 };
 
 void bamboo_performance_tuner_start(ANativeActivity *activity, bool swappy) {
-    const int length = snprintf(output_path, sizeof(output_path), "%s/performance-tuner-%ld-%" PRIu64 ".jsonl",
+    const int length = snprintf(output_path, sizeof(output_path),
+                                "%s/performance-tuner-%ld-%" PRIu64 ".jsonl",
                                 activity->internalDataPath, (long)getpid(), monotonic_ns());
     if (length < 0 || length >= (int)sizeof(output_path)) {
         __android_log_print(ANDROID_LOG_WARN, TAG, "APT report path is too long");

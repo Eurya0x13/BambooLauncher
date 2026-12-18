@@ -20,11 +20,13 @@ typedef struct {
     uint64_t sequence;
 } BambooDrawFeedback;
 
-void bamboo_draw_note_present(BambooDrawPacing *state, BambooDrawFeedback feedback, int64_t panel_ns);
+void bamboo_draw_note_present(BambooDrawPacing *state, BambooDrawFeedback feedback,
+                              int64_t panel_ns);
 bool bamboo_draw_wait(BambooDrawPacing *state, int64_t target_period_ns, int64_t panel_ns,
                       unsigned revision, int64_t budget_ns, BambooDrawPlan *plan, bool *waited);
 
-static inline int64_t bamboo_draw_gpu_budget(int64_t previous, int64_t draw, int64_t swap, int64_t gpu) {
+static inline int64_t bamboo_draw_gpu_budget(int64_t previous, int64_t draw, int64_t swap,
+                                             int64_t gpu) {
     const int64_t elapsed = (gpu > swap ? gpu : swap) - draw;
     if (draw <= 0 || gpu <= 0 || elapsed <= 0 || elapsed >= INT64_C(100000000)) return previous;
     return previous ? previous + (elapsed - previous) / 8 : elapsed;

@@ -18,7 +18,8 @@ typedef struct {
 } BambooFpsPacer;
 
 // A receipt belongs to one completed present on this render thread only.
-void bamboo_fps_present(BambooFpsPacer *p, bool owned, bool vsync, bool deadline, const BambooFpsSlot *slot);
+void bamboo_fps_present(BambooFpsPacer *p, bool owned, bool vsync, bool deadline,
+                        const BambooFpsSlot *slot);
 int64_t bamboo_fps_plan(BambooFpsPacer *p, int fps, BambooDisplayTiming mode, int64_t now);
 
 #endif

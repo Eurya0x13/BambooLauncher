@@ -51,8 +51,11 @@ size_t bamboo_display_modes(BambooDisplayMode *modes, size_t capacity, BambooDis
     return count;
 }
 
-JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayModes(
-    JNIEnv *env, jclass cls, jint id, jint rotation, jint refresh_millihz, jintArray packed, jint active_id) {
+JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeDisplayModes(JNIEnv *env, jclass cls,
+                                                                            jint id, jint rotation,
+                                                                            jint refresh_millihz,
+                                                                            jintArray packed,
+                                                                            jint active_id) {
     (void)cls;
     if (id < 0) {
         pthread_mutex_lock(&display.lock);

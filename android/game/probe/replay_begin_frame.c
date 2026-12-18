@@ -20,7 +20,8 @@ static struct {
 
 static bool eligible(BambooReplayBeginFrame frame) {
     return frame.revision == gate.revision && frame.frame_time_ns > gate.last_frame_time_ns &&
-           (!gate.last_frame_time_ns || frame.frame_time_ns - gate.last_frame_time_ns > gate.cadence_threshold_ns);
+       (!gate.last_frame_time_ns ||
+           frame.frame_time_ns - gate.last_frame_time_ns > gate.cadence_threshold_ns);
 }
 
 void bamboo_replay_publish_begin_frame(BambooReplayBeginFrame frame) {

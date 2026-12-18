@@ -5,7 +5,8 @@
 #include <GLFW/glfw3.h>
 #include <stdlib.h>
 
-void bamboo_draw_note_present(BambooDrawPacing *state, BambooDrawFeedback feedback, int64_t panel_ns) {
+void bamboo_draw_note_present(BambooDrawPacing *state, BambooDrawFeedback feedback,
+                              int64_t panel_ns) {
     if (feedback.sequence <= state->feedback_sequence || feedback.target_ns <= 0 ||
         feedback.actual_ns <= 0 || panel_ns <= 0) return;
     state->feedback_sequence = feedback.sequence;
@@ -21,7 +22,8 @@ bool bamboo_draw_wait(BambooDrawPacing *state, int64_t target_period_ns, int64_t
                      unsigned revision, int64_t budget_ns, BambooDrawPlan *plan, bool *waited) {
     GLFWwindow *window = glfwGetCurrentContext();
     const int64_t entered = bamboo_monotonic_ns();
-    if (!window || entered < 0 || budget_ns <= 0 || panel_ns <= 0 || target_period_ns <= 0) return false;
+    if (!window || entered < 0 || budget_ns <= 0 || panel_ns <= 0 || target_period_ns <= 0)
+        return false;
     const int64_t expires = entered + 3 * panel_ns;
     BambooDisplaySlot target = {0};
     while (glfwGetCurrentContext() == window && !glfwWindowShouldClose(window) &&
@@ -42,7 +44,8 @@ bool bamboo_draw_wait(BambooDrawPacing *state, int64_t target_period_ns, int64_t
                 if (state->next_present_ns ? slot.present_ns < desired - panel_ns / 2
                                           : slot.deadline_ns - now < budget_ns) continue;
                 const int64_t error = llabs(slot.present_ns - desired);
-                if (error < distance || (error == distance && slot.present_ns < target.present_ns)) {
+                if (error < distance || (error == distance &&
+                                         slot.present_ns < target.present_ns)) {
                     distance = error;
                     target = slot;
                 }

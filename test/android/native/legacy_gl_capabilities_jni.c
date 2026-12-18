@@ -36,25 +36,31 @@ static BambooLegacyGlProc resolve(const char *name) {
     return (BambooLegacyGlProc)eglGetProcAddress(name);
 }
 
-JNIEXPORT jint JNICALL Java_org_lwjgl_DefaultSysImplementation_getJNIVersion(JNIEnv *env, jobject self) {
+JNIEXPORT jint JNICALL Java_org_lwjgl_DefaultSysImplementation_getJNIVersion(JNIEnv *env,
+                                                                             jobject self) {
     return 19;
 }
 
-JNIEXPORT jint JNICALL Java_org_lwjgl_DefaultSysImplementation_getPointerSize(JNIEnv *env, jobject self) {
+JNIEXPORT jint JNICALL Java_org_lwjgl_DefaultSysImplementation_getPointerSize(JNIEnv *env,
+                                                                              jobject self) {
     return sizeof(void *);
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_DefaultSysImplementation_setDebug(JNIEnv *env, jobject self, jboolean debug) {}
+JNIEXPORT void JNICALL Java_org_lwjgl_DefaultSysImplementation_setDebug(JNIEnv *env, jobject self,
+                                                                        jboolean debug) {}
 
-JNIEXPORT jlong JNICALL Java_org_lwjgl_BufferUtils_getBufferAddress(JNIEnv *env, jclass type, jobject buffer) {
+JNIEXPORT jlong JNICALL Java_org_lwjgl_BufferUtils_getBufferAddress(JNIEnv *env, jclass type,
+                                                                    jobject buffer) {
     return (jlong)(intptr_t)(*env)->GetDirectBufferAddress(env, buffer);
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GLContext_nLoadOpenGLLibrary(JNIEnv *env, jclass type) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GLContext_nLoadOpenGLLibrary(JNIEnv *env,
+                                                                          jclass type) {
     display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     assert(display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL));
     assert(eglBindAPI(EGL_OPENGL_API));
-    const EGLint formats[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
+    const EGLint formats[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
+        EGL_OPENGL_BIT, EGL_NONE};
     EGLConfig format;
     EGLint count;
     assert(eglChooseConfig(display, formats, &format, 1, &count) && count == 1);
@@ -70,7 +76,8 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GLContext_nLoadOpenGLLibrary(JNIEnv
     assert(bambooLegacyGlBind(context, resolve));
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GLContext_nUnloadOpenGLLibrary(JNIEnv *env, jclass type) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GLContext_nUnloadOpenGLLibrary(JNIEnv *env,
+                                                                            jclass type) {
     bambooLegacyGlDestroy(context);
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(display, surface);
@@ -78,25 +85,29 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GLContext_nUnloadOpenGLLibrary(JNIE
     eglTerminate(display);
 }
 
-JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_GLContext_ngetFunctionAddress(JNIEnv *env, jclass type, jlong text) {
+JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_GLContext_ngetFunctionAddress(JNIEnv *env,
+                                                                            jclass type,
+                                                                            jlong text) {
     const char *name = (const char *)(intptr_t)text;
     if (reject_draw && strcmp(name, "glDrawArrays") == 0) return 0;
     return (jlong)(intptr_t)bambooLegacyGlGetProcAddress(name);
 }
 
-JNIEXPORT jstring JNICALL Java_org_lwjgl_opengl_GL11_nglGetString(JNIEnv *env, jclass type, jint pname, jlong address) {
+JNIEXPORT jstring JNICALL Java_org_lwjgl_opengl_GL11_nglGetString(JNIEnv *env, jclass type,
+                                                                  jint pname, jlong address) {
     const GLubyte *(*get_string)(GLenum) = (void *)(intptr_t)address;
     return (*env)->NewStringUTF(env, (const char *)get_string(pname));
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglGetIntegerv(JNIEnv *env, jclass type, jint pname,
-                                                               jlong buffer, jlong address) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglGetIntegerv(JNIEnv *env, jclass type,
+                                                                 jint pname, jlong buffer,
+                                                                 jlong address) {
     void (*get_integer)(GLenum, GLint *) = (void *)(intptr_t)address;
     get_integer(pname, (GLint *)(intptr_t)buffer);
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglTranslatef(JNIEnv *env, jclass type,
-                                                              jfloat x, jfloat y, jfloat z, jlong address) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglTranslatef(JNIEnv *env, jclass type, jfloat x,
+                                                                jfloat y, jfloat z, jlong address) {
     void (*translate)(GLfloat, GLfloat, GLfloat) = (void *)(intptr_t)address;
     translate(x, y, z);
 }
@@ -113,13 +124,15 @@ JNIEXPORT void JNICALL Java_LegacyGlCapabilitiesTest_rejectDrawArrays(JNIEnv *en
 
 // Control timer readiness independently of Mesa's execution time.
 JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL15_nglGetQueryiv(JNIEnv *env, jclass type,
-                                                               jint target, jint pname, jlong value, jlong address) {
+                                                                jint target, jint pname,
+                                                                jlong value, jlong address) {
     assert(address && target == GL_TIME_ELAPSED && pname == GL_QUERY_COUNTER_BITS);
     *(GLint *)(intptr_t)value = 64;
 }
 
 JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL15_nglGenQueries(JNIEnv *env, jclass type,
-                                                              jint count, jlong ids, jlong address) {
+                                                                jint count, jlong ids,
+                                                                jlong address) {
     assert(address && count == 1 && !gpu_query_active);
     *(GLuint *)(intptr_t)ids = ++gpu_query_id;
 }
@@ -131,27 +144,32 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL15_nglBeginQuery(JNIEnv *env, jcl
     gpu_begins++;
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL15_nglEndQuery(JNIEnv *env, jclass type, jint target, jlong address) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL15_nglEndQuery(JNIEnv *env, jclass type, jint target,
+                                                              jlong address) {
     assert(address && target == GL_TIME_ELAPSED && gpu_query_active);
     gpu_query_active = false;
     gpu_ends++;
 }
 
 JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL15_nglGetQueryObjectiv(JNIEnv *env, jclass type,
-                                                                    jint id, jint pname, jlong value, jlong address) {
-    assert(address && (GLuint)id == gpu_query_id && pname == GL_QUERY_RESULT_AVAILABLE && !gpu_query_active);
+                                                                      jint id, jint pname,
+                                                                      jlong value, jlong address) {
+    assert(address && (GLuint)id == gpu_query_id && pname == GL_QUERY_RESULT_AVAILABLE &&
+           !gpu_query_active);
     *(GLint *)(intptr_t)value = gpu_query_ready;
     gpu_polls++;
 }
 
 JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL33_nglGetQueryObjectui64v(
         JNIEnv *env, jclass type, jint id, jint pname, jlong value, jlong address) {
-    assert(address && (GLuint)id == gpu_query_id && pname == GL_QUERY_RESULT_NO_WAIT && gpu_query_ready);
+    assert(address && (GLuint)id == gpu_query_id && pname == GL_QUERY_RESULT_NO_WAIT &&
+           gpu_query_ready);
     *(GLuint64 *)(intptr_t)value = 8000000; // 8 ms
     gpu_reads++;
 }
 
-JNIEXPORT void JNICALL Java_LegacyGlCapabilitiesTest_setGpuQueryReady(JNIEnv *env, jclass type, jboolean ready) {
+JNIEXPORT void JNICALL Java_LegacyGlCapabilitiesTest_setGpuQueryReady(JNIEnv *env, jclass type,
+                                                                      jboolean ready) {
     gpu_query_ready = ready;
 }
 
@@ -162,11 +180,13 @@ JNIEXPORT jintArray JNICALL Java_LegacyGlCapabilitiesTest_gpuQueryCalls(JNIEnv *
     return array;
 }
 
-JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_getProcessCpuTime(JNIEnv *env, jclass type) {
+JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_getProcessCpuTime(JNIEnv *env,
+                                                                             jclass type) {
     return 0;
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglBegin(JNIEnv *env, jclass type, jint mode, jlong address) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglBegin(JNIEnv *env, jclass type, jint mode,
+                                                           jlong address) {
     void (*begin)(GLenum) = (void *)(intptr_t)address;
     begin(mode);
 }
@@ -182,8 +202,8 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglTexCoord2f(JNIEnv *env, jcl
     tex_coord(u, v);
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglVertex3f(JNIEnv *env, jclass type,
-                                                             jfloat x, jfloat y, jfloat z, jlong address) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GL11_nglVertex3f(JNIEnv *env, jclass type, jfloat x,
+                                                              jfloat y, jfloat z, jlong address) {
     void (*vertex)(GLfloat, GLfloat, GLfloat) = (void *)(intptr_t)address;
     vertex(x, y, z);
 }

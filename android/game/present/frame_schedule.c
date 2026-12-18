@@ -17,7 +17,8 @@ static bool compatible(BambooCompositionForecast forecast, unsigned revision, in
 
 // Align the Choreographer candidate with the grid from a real EGL binding.
 // A forecast cannot establish a deadline or token for an actual buffer.
-static int64_t cutoff_for(BambooDisplaySlot slot, BambooCompositionForecast forecast, int64_t slack) {
+static int64_t cutoff_for(BambooDisplaySlot slot, BambooCompositionForecast forecast,
+                          int64_t slack) {
     if (forecast.deadline_ns <= 0 || forecast.latency_ns <= 0 ||
         forecast.deadline_ns > INT64_MAX - forecast.latency_ns ||
         slot.deadline_ns <= 0 || slot.present_ns <= slot.deadline_ns) {
@@ -57,8 +58,10 @@ static int64_t panel_period(const BambooDisplaySlot *slots, size_t count, unsign
         const BambooDisplaySlot a = slots[i - 1], b = slots[i];
         if (a.revision != revision || b.revision != revision || a.token < 0 || b.token < 0 ||
             a.observed_ns != b.observed_ns || b.observed_ns <= latest || b.observed_ns > now ||
-            now - b.observed_ns > 2 * nominal || a.deadline_ns <= 0 || b.deadline_ns <= a.deadline_ns ||
-            a.present_ns <= a.deadline_ns || b.present_ns <= b.deadline_ns) continue;
+            now - b.observed_ns > 2 * nominal || a.deadline_ns <= 0 ||
+            b.deadline_ns <= a.deadline_ns || a.present_ns <= a.deadline_ns ||
+            b.present_ns <= b.deadline_ns)
+            continue;
         const int64_t delta = b.present_ns - a.present_ns;
         if (llabs(delta - nominal) > nominal / 10) continue;
         latest = b.observed_ns;
@@ -69,7 +72,8 @@ static int64_t panel_period(const BambooDisplaySlot *slots, size_t count, unsign
 
 BambooFramePlanResult bamboo_frame_schedule_choose(
     BambooFrameSchedule *state, BambooFrameSurface surface, BambooDisplayTiming mode,
-    int vsync, unsigned ceiling_millihz, int64_t now, int64_t guard_ns, const BambooCompositionForecast *forecast,
+    int vsync, unsigned ceiling_millihz, int64_t now, int64_t guard_ns,
+        const BambooCompositionForecast *forecast,
     const BambooDisplaySlot *slots, size_t count) {
     state->pending = BAMBOO_PLAN_NONE;
     if (vsync != 1) {
@@ -82,7 +86,8 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
             .surface = surface, .revision = mode.revision, .target_millihz = ceiling_millihz,
         };
     }
-    if (ceiling_millihz == BAMBOO_FRAME_RATE_UNKNOWN || now <= 0 || guard_ns < 0 || mode.physical_millihz <= 0) {
+    if (ceiling_millihz == BAMBOO_FRAME_RATE_UNKNOWN || now <= 0 || guard_ns < 0 ||
+        mode.physical_millihz <= 0) {
         return BAMBOO_PLAN_NO_CONTEXT;
     }
     const BambooPresentTiming cadence = bamboo_deadline_timing(mode, ceiling_millihz);
@@ -180,11 +185,12 @@ BambooFramePlanResult bamboo_frame_schedule_choose(
         for (size_t i = 0; i < count; ++i) {
             const BambooDisplaySlot next = slots[i];
             if (next.revision != mode.revision || next.observed_ns != first.observed_ns ||
-                next.token < 0 || next.token == first.token || next.present_ns <= next.deadline_ns ||
-                next.deadline_ns <= first.deadline_ns ||
+                next.token < 0 || next.token == first.token ||
+                next.present_ns <= next.deadline_ns || next.deadline_ns <= first.deadline_ns ||
                 llabs(next.deadline_ns - first.deadline_ns - panel) > slack ||
                 llabs(next.present_ns - first.present_ns - panel) > slack ||
-                next.present_ns - panel / 2 - now > 2 * panel) continue;
+                next.present_ns - panel / 2 - now > 2 * panel)
+                continue;
             // Verify against the FIRST cutoff. Once it passes, an automatic
             // submission already targets the next refresh.
             state->slot = next;
@@ -211,13 +217,15 @@ BambooFramePlanResult bamboo_frame_schedule_verify(
     if (revision != state->revision) {
         return BAMBOO_PLAN_MODE_CHANGED;
     }
-    if (now <= 0 || (forecast && (forecast->observed_ns > now || forecast->observed_ns < state->slot.observed_ns))) {
+    if (now <= 0 || (forecast && (forecast->observed_ns > now ||
+                                  forecast->observed_ns < state->slot.observed_ns))) {
         return BAMBOO_PLAN_NO_FORECAST;
     }
     if (forecast && !compatible(*forecast, revision, state->panel_ns)) {
         return BAMBOO_PLAN_MODE_CHANGED;
     }
-    const int64_t cutoff = forecast ? cutoff_for(state->slot, *forecast, tolerance(state->panel_ns)) : state->cutoff_ns;
+    const int64_t cutoff = forecast ? cutoff_for(state->slot, *forecast, tolerance(state->panel_ns))
+        : state->cutoff_ns;
     if (!cutoff) {
         return BAMBOO_PLAN_FORECAST_CHANGED;
     }

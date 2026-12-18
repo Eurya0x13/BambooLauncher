@@ -37,7 +37,8 @@ static void count_buffer_data(GLenum target, GLsizeiptr size, const void *data, 
     glBufferData(target, size, data, usage);
 }
 
-static void count_buffer_storage(GLenum target, GLsizeiptr size, const void *data, GLbitfield flags) {
+static void count_buffer_storage(GLenum target, GLsizeiptr size, const void *data,
+                                 GLbitfield flags) {
     assert(target == GL_ARRAY_BUFFER && data == NULL);
     immutable_allocations++;
     glBufferStorage(target, size, data, flags);
@@ -89,14 +90,17 @@ static void count_vertex_array(GLuint array) {
 static BambooLegacyGlProc resolve(const char *name) {
     if (strcmp(name, "glBufferData") == 0) return (BambooLegacyGlProc)count_buffer_data;
     if (strcmp(name, "glBufferStorage") == 0)
-        return mapping_mode == MAPPING_UNAVAILABLE ? NULL : (BambooLegacyGlProc)count_buffer_storage;
+        return mapping_mode == MAPPING_UNAVAILABLE ? NULL
+       : (BambooLegacyGlProc)count_buffer_storage;
     if (strcmp(name, "glMapBufferRange") == 0) return (BambooLegacyGlProc)count_buffer_map;
     if (strcmp(name, "glBufferSubData") == 0) return (BambooLegacyGlProc)count_subdata;
     if (strcmp(name, "glBindBuffer") == 0) return (BambooLegacyGlProc)count_buffer_bind;
     if (strcmp(name, "glBindVertexArray") == 0) return (BambooLegacyGlProc)count_vertex_array;
     if (strcmp(name, "glBindVertexBuffer") == 0) return (BambooLegacyGlProc)count_vertex_buffer;
-    if (strcmp(name, "glEnableVertexAttribArray") == 0) return (BambooLegacyGlProc)count_attribute_enable;
-    if (strcmp(name, "glVertexAttribFormat") == 0) return (BambooLegacyGlProc)count_attribute_format;
+    if (strcmp(name, "glEnableVertexAttribArray") == 0)
+        return (BambooLegacyGlProc)count_attribute_enable;
+    if (strcmp(name, "glVertexAttribFormat") == 0)
+        return (BambooLegacyGlProc)count_attribute_format;
     return (BambooLegacyGlProc)eglGetProcAddress(name);
 }
 
@@ -104,7 +108,8 @@ static void expect_pixel(int x, int y, int r, int g, int b, int a) {
     GLubyte pixel[4];
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     if (pixel[0] != r || pixel[1] != g || pixel[2] != b || pixel[3] != a) {
-        fprintf(stderr, "pixel %d,%d was %u %u %u %u\n", x, y, pixel[0], pixel[1], pixel[2], pixel[3]);
+        fprintf(stderr, "pixel %d,%d was %u %u %u %u\n", x, y, pixel[0], pixel[1], pixel[2],
+                pixel[3]);
         assert(0);
     }
 }
@@ -125,8 +130,9 @@ static void stamp_quad(GLfloat (*positions)[2], GLubyte (*colors)[4], GLfloat x,
 int main(int argc, char **argv) {
     assert(argc <= 2);
     if (argc == 2) {
-        if (strcmp(argv[1], "--fail-map") == 0) mapping_mode = MAPPING_FAILS;
-        else {
+        if (strcmp(argv[1], "--fail-map") == 0) {
+            mapping_mode = MAPPING_FAILS;
+        } else {
             assert(strcmp(argv[1], "--no-map") == 0);
             mapping_mode = MAPPING_UNAVAILABLE;
         }
@@ -158,15 +164,18 @@ int main(int argc, char **argv) {
         (PFNGLBINDFRAMEBUFFERPROC)bambooLegacyGlGetProcAddress("glBindFramebuffer");
     void (*enable)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glEnable");
     void (*disable)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glDisable");
-    void (*enable_array)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glEnableClientState");
-    void (*disable_array)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glDisableClientState");
-    void (*client_texture)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glClientActiveTexture");
-    void (*vertex)(GLint, GLenum, GLsizei, const void *) =
-        (void (*)(GLint, GLenum, GLsizei, const void *))bambooLegacyGlGetProcAddress("glVertexPointer");
-    void (*color)(GLint, GLenum, GLsizei, const void *) =
-        (void (*)(GLint, GLenum, GLsizei, const void *))bambooLegacyGlGetProcAddress("glColorPointer");
-    void (*uv)(GLint, GLenum, GLsizei, const void *) =
-        (void (*)(GLint, GLenum, GLsizei, const void *))bambooLegacyGlGetProcAddress("glTexCoordPointer");
+    void (*enable_array)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress(
+        "glEnableClientState");
+    void (*disable_array)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress(
+        "glDisableClientState");
+    void (*client_texture)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress(
+        "glClientActiveTexture");
+    void (*vertex)(GLint, GLenum, GLsizei, const void *) = (void (*)(GLint, GLenum, GLsizei,
+        const void *))bambooLegacyGlGetProcAddress("glVertexPointer");
+    void (*color)(GLint, GLenum, GLsizei, const void *) = (void (*)(GLint, GLenum, GLsizei,
+        const void *))bambooLegacyGlGetProcAddress("glColorPointer");
+    void (*uv)(GLint, GLenum, GLsizei, const void *) = (void (*)(GLint, GLenum, GLsizei,
+        const void *))bambooLegacyGlGetProcAddress("glTexCoordPointer");
     void (*draw)(GLenum, GLint, GLsizei) =
         (void (*)(GLenum, GLint, GLsizei))bambooLegacyGlGetProcAddress("glDrawArrays");
     void (*solid_color)(GLfloat, GLfloat, GLfloat, GLfloat) =
@@ -218,7 +227,9 @@ int main(int argc, char **argv) {
     client_texture(GL_TEXTURE0);
     bind_buffer(GL_ARRAY_BUFFER, buffers[1]);
     const unsigned binds_before_draw = array_buffer_binds;
-    void (*get_integer)(GLenum, GLint *) = (void (*)(GLenum, GLint *))bambooLegacyGlGetProcAddress("glGetIntegerv");
+    void (*get_integer)(GLenum,
+                        GLint *) = (void (*)(GLenum,
+                            GLint *))bambooLegacyGlGetProcAddress("glGetIntegerv");
     assert(get_integer);
 
     draw(GL_QUADS, 1, 4);
@@ -286,7 +297,8 @@ int main(int argc, char **argv) {
         draw(GL_QUADS, 1, 4);
         assert(position_buffer == initial_upload && position_offset > previous_offset);
     }
-    assert(vertex_buffer_binds == binds_before_client + 65 && attribute_formats == formats_before_repeat);
+    assert(vertex_buffer_binds == binds_before_client + 65 &&
+           attribute_formats == formats_before_repeat);
     const bool mapped = mapping_mode == MAPPING_AVAILABLE;
     assert(mutable_allocations == (mapped ? 0 : 1));
     assert(subdata_uploads == (mapped ? 0 : 65));
@@ -349,7 +361,8 @@ int main(int argc, char **argv) {
     assert(get_error() == GL_NO_ERROR);
 
     static const GLubyte magenta[5][4] = {
-        {0, 0, 0, 0}, {255, 0, 255, 255}, {255, 0, 255, 255}, {255, 0, 255, 255}, {255, 0, 255, 255},
+        {0, 0, 0, 0}, {255, 0, 255, 255}, {255, 0, 255, 255}, {255, 0, 255, 255}, {255, 0, 255,
+            255},
     };
     bind_buffer(GL_ARRAY_BUFFER, buffers[0]);
     vertex(2, GL_FLOAT, sizeof(Vertex), (const void *)offsetof(Vertex, position));
@@ -371,7 +384,8 @@ int main(int argc, char **argv) {
         (void (*)(GLenum, GLenum, GLint))bambooLegacyGlGetProcAddress("glTexParameteri");
     PFNGLFRAMEBUFFERTEXTURE2DPROC attach_texture =
         (PFNGLFRAMEBUFFERTEXTURE2DPROC)bambooLegacyGlGetProcAddress("glFramebufferTexture2DEXT");
-    assert(gen_texture && delete_texture && bind_texture && tex_param && attach_texture && get_integer);
+    assert(gen_texture && delete_texture && bind_texture && tex_param && attach_texture &&
+           get_integer);
     GLuint texture_name;
     gen_texture(1, &texture_name);
     assert(texture_name != 0);
@@ -400,6 +414,9 @@ int main(int argc, char **argv) {
     eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
     eglTerminate(display);
-    const char *path = mapped ? "coherent mapping" : (mapping_mode == MAPPING_FAILS ? "failed-map fallback" : "mutable fallback");
-    printf("Legacy VBO, indexed quads, FBO and client upload reuse, rollover and oversize passed (%s)\n", path);
+    const char *path = mapped ? "coherent mapping" : (mapping_mode == MAPPING_FAILS
+                                                      ? "failed-map fallback" : "mutable fallback");
+    printf("Legacy VBO, indexed quads, FBO and client upload reuse, rollover and "
+           "oversize passed (%s)\n",
+           path);
 }

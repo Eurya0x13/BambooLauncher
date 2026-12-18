@@ -29,10 +29,13 @@ static void open_loader(void) {
         get_proc = (PFN_vkGetInstanceProcAddr)dlsym(loader, "vkGetInstanceProcAddr");
         get_device_proc = (PFN_vkGetDeviceProcAddr)dlsym(loader, "vkGetDeviceProcAddr");
     }
-    if (!get_proc) __android_log_print(ANDROID_LOG_ERROR, "BambooVulkan", "Cannot load %s", BAMBOO_VULKAN_DRIVER_LIBRARY);
+    if (!get_proc)
+        __android_log_print(ANDROID_LOG_ERROR, "BambooVulkan", "Cannot load %s",
+                            BAMBOO_VULKAN_DRIVER_LIBRARY);
 }
 
-VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name) {
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance,
+                                                               const char *name) {
     pthread_once(&once, open_loader);
     return get_proc ? get_proc(instance, name) : NULL;
 }

@@ -32,7 +32,8 @@ static void count_program(GLuint program) {
     glUseProgram(program);
 }
 
-static void count_shader_source(GLuint shader, GLsizei count, const GLchar *const *strings, const GLint *sizes) {
+static void count_shader_source(GLuint shader, GLsizei count, const GLchar *const *strings,
+                                const GLint *sizes) {
     assert(count == 3);
     GLint type;
     glGetShaderiv(shader, GL_SHADER_TYPE, &type);
@@ -66,7 +67,8 @@ static void expect_center_rgba(int r, int g, int b, int a) {
     glReadPixels(8, 8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     for (int i = 0; i < 4; ++i) {
         if (abs((int)pixel[i] - expected[i]) > 1) {
-            fprintf(stderr, "expected %d %d %d %d, saw %u %u %u %u\n", r, g, b, a, pixel[0], pixel[1], pixel[2], pixel[3]);
+            fprintf(stderr, "expected %d %d %d %d, saw %u %u %u %u\n", r, g, b, a, pixel[0],
+                    pixel[1], pixel[2], pixel[3]);
             abort();
         }
     }
@@ -105,22 +107,28 @@ int main(void) {
     const EGLint size_attrs[] = { EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE };
     EGLSurface surface = eglCreatePbufferSurface(display, config, size_attrs);
     assert(context != EGL_NO_CONTEXT && surface != EGL_NO_SURFACE);
-    assert(eglMakeCurrent(display, surface, surface, context) && bambooLegacyGlBind(context, resolve));
+    assert(eglMakeCurrent(display, surface, surface, context) &&
+           bambooLegacyGlBind(context, resolve));
 
     void (*enable)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glEnable");
     void (*disable)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glDisable");
-    PFNGLACTIVETEXTUREPROC active = (PFNGLACTIVETEXTUREPROC)bambooLegacyGlGetProcAddress("glActiveTexture");
+    PFNGLACTIVETEXTUREPROC active = (PFNGLACTIVETEXTUREPROC)bambooLegacyGlGetProcAddress(
+        "glActiveTexture");
     PFNGLUSEPROGRAMPROC use = (PFNGLUSEPROGRAMPROC)bambooLegacyGlGetProcAddress("glUseProgram");
     void (*shade)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glShadeModel");
-    void (*draw)(GLenum, GLint, GLsizei) = (void (*)(GLenum, GLint, GLsizei))bambooLegacyGlGetProcAddress("glDrawArrays");
-    void (*pointer)(GLint, GLenum, GLsizei, const void *) =
-        (void (*)(GLint, GLenum, GLsizei, const void *))bambooLegacyGlGetProcAddress("glVertexPointer");
+    void (*draw)(GLenum, GLint, GLsizei) = (void (*)(GLenum,
+                                                     GLint, GLsizei))bambooLegacyGlGetProcAddress(
+                                                         "glDrawArrays");
+    void (*pointer)(GLint, GLenum, GLsizei, const void *) = (void (*)(GLint, GLenum, GLsizei,
+        const void *))bambooLegacyGlGetProcAddress("glVertexPointer");
     void (*array)(GLenum) = (void (*)(GLenum))bambooLegacyGlGetProcAddress("glEnableClientState");
     void (*color)(GLfloat, GLfloat, GLfloat, GLfloat) =
         (void (*)(GLfloat, GLfloat, GLfloat, GLfloat))bambooLegacyGlGetProcAddress("glColor4f");
-    void (*alpha)(GLenum, GLfloat) = (void (*)(GLenum, GLfloat))bambooLegacyGlGetProcAddress("glAlphaFunc");
+    void (*alpha)(GLenum, GLfloat) = (void (*)(GLenum,
+                                               GLfloat))bambooLegacyGlGetProcAddress("glAlphaFunc");
     void (*fogi)(GLenum, GLint) = (void (*)(GLenum, GLint))bambooLegacyGlGetProcAddress("glFogi");
-    void (*fogf)(GLenum, GLfloat) = (void (*)(GLenum, GLfloat))bambooLegacyGlGetProcAddress("glFogf");
+    void (*fogf)(GLenum, GLfloat) = (void (*)(GLenum,
+                                              GLfloat))bambooLegacyGlGetProcAddress("glFogf");
     void (*fogfv)(GLenum, const GLfloat *) =
         (void (*)(GLenum, const GLfloat *))bambooLegacyGlGetProcAddress("glFogfv");
     void (*normal)(GLfloat, GLfloat, GLfloat) =
@@ -131,10 +139,13 @@ int main(void) {
         (void (*)(GLenum, const GLfloat *))bambooLegacyGlGetProcAddress("glLightModelfv");
     void (*texenv)(GLenum, GLenum, GLint) =
         (void (*)(GLenum, GLenum, GLint))bambooLegacyGlGetProcAddress("glTexEnvi");
-    void (*material)(GLenum, GLenum) = (void (*)(GLenum, GLenum))bambooLegacyGlGetProcAddress("glColorMaterial");
+    void (*material)(GLenum,
+                     GLenum) = (void (*)(GLenum,
+                         GLenum))bambooLegacyGlGetProcAddress("glColorMaterial");
     GLenum (*error)(void) = (GLenum (*)(void))bambooLegacyGlGetProcAddress("glGetError");
-    assert(enable && disable && active && use && shade && draw && pointer && array && color && alpha && fogi && fogf &&
-           fogfv && normal && light && ambient && texenv && material && error);
+    assert(enable && disable && active && use && shade && draw && pointer && array && color &&
+           alpha && fogi && fogf && fogfv && normal && light && ambient && texenv && material &&
+           error);
 
     static const GLfloat quad[] = { -1, -1, -.5f, 1, -1, -.5f, 1, 1, -.5f, -1, 1, -.5f };
     pointer(3, GL_FLOAT, 0, quad);
@@ -148,7 +159,8 @@ int main(void) {
     color(1, 1, 1, .25f);
     draw(GL_QUADS, 0, 4);
     expect_center(0, 0, 0);
-    assert(alpha_updates == 1 && vector_updates == 0 && specialized_attempts == 1 && generic_attempts == 0);
+    assert(alpha_updates == 1 && vector_updates == 0 && specialized_attempts == 1 &&
+           generic_attempts == 0);
     GLint alpha_program;
     glGetIntegerv(GL_CURRENT_PROGRAM, &alpha_program);
     alpha(GL_GREATER, .125f);
@@ -263,8 +275,11 @@ int main(void) {
     expect_center(0, 255, 0);
     void (*push_matrix)(void) = (void (*)(void))bambooLegacyGlGetProcAddress("glPushMatrix");
     void (*pop_matrix)(void) = (void (*)(void))bambooLegacyGlGetProcAddress("glPopMatrix");
-    void (*scale)(GLfloat, GLfloat, GLfloat) = (void (*)(GLfloat, GLfloat, GLfloat))bambooLegacyGlGetProcAddress("glScalef");
-    void (*push_attrib)(GLbitfield) = (void (*)(GLbitfield))bambooLegacyGlGetProcAddress("glPushAttrib");
+    void (*scale)(GLfloat, GLfloat, GLfloat) = (void (*)(GLfloat, GLfloat,
+                                                         GLfloat))bambooLegacyGlGetProcAddress(
+                                                             "glScalef");
+    void (*push_attrib)(GLbitfield) = (void (*)(GLbitfield))bambooLegacyGlGetProcAddress(
+        "glPushAttrib");
     void (*pop_attrib)(void) = (void (*)(void))bambooLegacyGlGetProcAddress("glPopAttrib");
     assert(push_matrix && pop_matrix && scale && push_attrib && pop_attrib);
     push_matrix();
@@ -313,9 +328,13 @@ int main(void) {
     glLinkProgram(program);
     const GLint tint = glGetUniformLocation(program, "tint");
     assert(tint >= 0);
-    void (*query)(GLenum, GLint *) = (void (*)(GLenum, GLint *))bambooLegacyGlGetProcAddress("glGetIntegerv");
-    PFNGLUNIFORM4FVPROC uniform = (PFNGLUNIFORM4FVPROC)bambooLegacyGlGetProcAddress("glUniform4fvARB");
-    PFNGLUSEPROGRAMPROC use_arb = (PFNGLUSEPROGRAMPROC)bambooLegacyGlGetProcAddress("glUseProgramObjectARB");
+    void (*query)(GLenum,
+                  GLint *) = (void (*)(GLenum,
+                      GLint *))bambooLegacyGlGetProcAddress("glGetIntegerv");
+    PFNGLUNIFORM4FVPROC uniform = (PFNGLUNIFORM4FVPROC)bambooLegacyGlGetProcAddress(
+        "glUniform4fvARB");
+    PFNGLUSEPROGRAMPROC use_arb = (PFNGLUSEPROGRAMPROC)bambooLegacyGlGetProcAddress(
+        "glUseProgramObjectARB");
     assert(query && uniform && use_arb);
     GLuint unlinked = glCreateProgram();
     use(unlinked);
@@ -388,5 +407,6 @@ int main(void) {
     eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
     eglTerminate(display);
-    puts("Legacy fixed pipeline pixels, derived fog and light parameters, variant reuse and bounded fallback passed");
+    puts("Legacy fixed pipeline pixels, derived fog and light parameters, variant reuse and "
+         "bounded fallback passed");
 }

@@ -70,7 +70,8 @@ static void expect_pixel(int x, int y, int red, int green, int blue) {
     GLubyte pixel[4];
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     if (pixel[0] != red || pixel[1] != green || pixel[2] != blue || pixel[3] != 255) {
-        fprintf(stderr, "pixel %d,%d was %u %u %u %u\n", x, y, pixel[0], pixel[1], pixel[2], pixel[3]);
+        fprintf(stderr, "pixel %d,%d was %u %u %u %u\n", x, y, pixel[0], pixel[1], pixel[2],
+                pixel[3]);
         assert(0);
     }
 }
@@ -80,7 +81,8 @@ static void emit_quad(void (*vertex)(GLfloat, GLfloat, GLfloat), const GLfloat c
 }
 
 #define LOAD(result, name, arguments) \
-    result (APIENTRY *name) arguments = (result (APIENTRY *) arguments)bambooLegacyGlGetProcAddress(#name); \
+    result (APIENTRY *name) arguments = \
+        (result (APIENTRY *) arguments)bambooLegacyGlGetProcAddress(#name); \
     assert(name)
 
 int main(void) {
@@ -412,7 +414,8 @@ int main(void) {
     expect_pixel(12, 8, 0, 255, 0);
 
     // A programmable restart index applies to each original index range.
-    void (APIENTRY *restart_index)(GLuint) = (void (APIENTRY *)(GLuint))resolve("glPrimitiveRestartIndex");
+    void (APIENTRY *restart_index)(GLuint) = (void (APIENTRY *)(GLuint))resolve(
+        "glPrimitiveRestartIndex");
     assert(restart_index);
     const GLenum primitive_restart = 0x8F9D;
     glEnable(primitive_restart);
@@ -470,7 +473,8 @@ int main(void) {
     glEndList();
     glDeleteLists(run, 9);
     assert(glGetError() == GL_NO_ERROR);
-    puts("Adjacent display-list draws 3 -> 1, contiguous and reversed nested indices matched every pixel");
+    puts("Adjacent display-list draws 3 -> 1, contiguous and reversed nested indices "
+         "matched every pixel");
 
     // Fill one page, then start another. Each draw owns a frozen slice.
     GLfloat vertices[SNAPSHOT_BYTES / sizeof(GLfloat)] = {0};
@@ -567,7 +571,8 @@ int main(void) {
     glCallList(fallback);
     expect_pixel(4, 8, 0, 255, 0);
     assert(glGetError() == GL_NO_ERROR);
-    printf("%d retained draws used %d shared VBOs before standalone fallback\n", pooled_draws, PAGE_LIMIT);
+    printf("%d retained draws used %d shared VBOs before standalone fallback\n", pooled_draws,
+           PAGE_LIMIT);
 
     const GLuint pending = glGenLists(1);
     glNewList(pending, GL_COMPILE);
@@ -581,5 +586,6 @@ int main(void) {
     eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
     eglTerminate(display);
-    puts("Legacy list snapshots, inherited attributes, ordered batches, offsets, nested replay and lifetime passed");
+    puts("Legacy list snapshots, inherited attributes, ordered batches, offsets, nested replay "
+         "and lifetime passed");
 }

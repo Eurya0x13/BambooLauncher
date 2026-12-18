@@ -25,7 +25,8 @@ static void test_slot_aligned_cadence(int fps, int64_t tick, int64_t work) {
         BambooDisplaySlot slots[6];
         for (int j = 0; j < 6; ++j) {
             const int64_t cutoff = (first + j) * tick;
-            slots[j] = (BambooDisplaySlot){submit, cutoff, cutoff + tick, first + j, panel.revision};
+            slots[j] = (BambooDisplaySlot){submit, cutoff, cutoff + tick, first + j,
+                panel.revision};
         }
         assert(bamboo_frame_schedule_choose(&schedule, surface, panel, 1, fps * 1000, submit,
             1000000, NULL, slots, 6) == BAMBOO_PLAN_SELECTED);

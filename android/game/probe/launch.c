@@ -24,7 +24,8 @@ static int run_probe(const char *files, const char *jre, const char *libraries,
     char classpath[16384];
     if (snprintf(game, sizeof(game), "%s/minecraft", files) >= (int)sizeof(game) ||
         snprintf(assets, sizeof(assets), "%s/assets", game) >= (int)sizeof(assets) ||
-        snprintf(classpath_file, sizeof(classpath_file), "%s/classpath.txt", game) >= (int)sizeof(classpath_file)) {
+        snprintf(classpath_file, sizeof(classpath_file), "%s/classpath.txt",
+            game) >= (int)sizeof(classpath_file)) {
         return 1;
     }
     FILE *classpath_stream = fopen(classpath_file, "r");
@@ -41,7 +42,8 @@ static int run_probe(const char *files, const char *jre, const char *libraries,
     }
     classpath[strcspn(classpath, "\r\n")] = '\0';
     char opengl[PATH_MAX + 50], openal[PATH_MAX + 50], jna[PATH_MAX + 30];
-    snprintf(opengl, sizeof(opengl), "-Dorg.lwjgl.opengl.libname=%s/" BAMBOO_MOBILEGL_LIBRARY, libraries);
+    snprintf(opengl, sizeof(opengl), "-Dorg.lwjgl.opengl.libname=%s/" BAMBOO_MOBILEGL_LIBRARY,
+             libraries);
     snprintf(openal, sizeof(openal), "-Dorg.lwjgl.openal.libname=%s/libopenal.so", libraries);
     snprintf(jna, sizeof(jna), "-Djna.boot.library.path=%s", libraries);
     const char *java_args[] = {
@@ -54,7 +56,8 @@ static int run_probe(const char *files, const char *jre, const char *libraries,
         "--accessToken", "0", "--userType", "legacy", "--versionType", "release", "--demo",
     };
     return bamboo_run_java(jre, libraries, classpath, game, NULL, "net/minecraft/client/main/Main",
-                           java_args, ARRAY_LENGTH(java_args), game_args, ARRAY_LENGTH(game_args), NULL, NULL, true, -1);
+                           java_args, ARRAY_LENGTH(java_args), game_args, ARRAY_LENGTH(game_args),
+                           NULL, NULL, true, -1);
 #else
     char classpath[PATH_MAX];
     if (snprintf(classpath, sizeof(classpath), "%s/probe.jar:%s/lwjgl.jar:%s/lwjgl-glfw.jar",
@@ -66,7 +69,8 @@ static int run_probe(const char *files, const char *jre, const char *libraries,
     };
     const char *probe_args[] = {host_library};
     return bamboo_run_java(jre, libraries, classpath, files, NULL, "dev/bamboo/game/SurfaceProbe",
-                           java_args, ARRAY_LENGTH(java_args), probe_args, ARRAY_LENGTH(probe_args), NULL, NULL, true, -1);
+                           java_args, ARRAY_LENGTH(java_args), probe_args, ARRAY_LENGTH(probe_args),
+                           NULL, NULL, true, -1);
 #endif
 }
 
@@ -96,7 +100,8 @@ int bamboo_launch(ANativeActivity *activity) {
         return 1;
     }
     if (!mkdtemp(aliases)) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "Creating probe LWJGL directory failed (%s)", strerror(errno));
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "Creating probe LWJGL directory failed (%s)",
+                            strerror(errno));
         return 1;
     }
     char error[PATH_MAX + 256];

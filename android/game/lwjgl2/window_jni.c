@@ -83,8 +83,8 @@ static void key_callback(GLFWwindow *window, int key, int scan_code, int action,
     JNIEnv *env = event_env();
     if (env) {
         (*env)->CallStaticVoidMethod(env, input.type, input.key, key,
-                                     (jboolean)(action != GLFW_RELEASE), (jboolean)(action == GLFW_REPEAT),
-                                     event_time());
+                                     (jboolean)(action != GLFW_RELEASE),
+                                     (jboolean)(action == GLFW_REPEAT), event_time());
     }
 }
 
@@ -92,7 +92,8 @@ static void char_callback(GLFWwindow *window, unsigned int code_point) {
     (void)window;
     JNIEnv *env = event_env();
     if (env) {
-        (*env)->CallStaticVoidMethod(env, input.type, input.character, (jint)code_point, event_time());
+        (*env)->CallStaticVoidMethod(env, input.type, input.character, (jint)code_point,
+                                     event_time());
     }
 }
 
@@ -110,7 +111,8 @@ static bool attach_input(JNIEnv *env, jclass type, GLFWwindow *window) {
         {"onChar", "(IJ)V", &input.character},
     };
     for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); i++) {
-        *callbacks[i].method = (*env)->GetStaticMethodID(env, type, callbacks[i].name, callbacks[i].descriptor);
+        *callbacks[i].method = (*env)->GetStaticMethodID(env, type, callbacks[i].name,
+                                                         callbacks[i].descriptor);
         if (!*callbacks[i].method) {
             return false;
         }
@@ -136,10 +138,12 @@ static bool attach_input(JNIEnv *env, jclass type, GLFWwindow *window) {
 }
 
 static void glfw_error(int code, const char *description) {
-    __android_log_print(ANDROID_LOG_ERROR, "BambooGame", "LWJGL 2 GLFW error %d: %s", code, description);
+    __android_log_print(ANDROID_LOG_ERROR, "BambooGame", "LWJGL 2 GLFW error %d: %s", code,
+                        description);
 }
 
-JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getWindowSize(JNIEnv *env, jclass type) {
+JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getWindowSize(JNIEnv *env,
+                                                                             jclass type) {
     (void)type;
     int width = 0, height = 0;
     if (!bamboo_surface_size(&width, &height)) {
@@ -154,7 +158,8 @@ JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getWindowSize(JNI
     return result;
 }
 
-JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_getProcessCpuTime(JNIEnv *env, jclass type) {
+JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_getProcessCpuTime(JNIEnv *env,
+                                                                             jclass type) {
     (void)env;
     (void)type;
     struct timespec now;
@@ -191,8 +196,9 @@ static jintArray pack_display_modes(JNIEnv *env, const BambooDisplayMode *modes,
     return result;
 }
 
-JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getDisplayModes(JNIEnv *env, jclass type,
-                                                                            jboolean current_only) {
+JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getDisplayModes(JNIEnv *env,
+                                                                               jclass type,
+    jboolean current_only) {
     (void)type;
     if (current_only) {
         BambooDisplayMode active;
@@ -240,7 +246,8 @@ JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_createWindow(JNIEnv *
     return (jlong)(intptr_t)window;
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_destroyWindow(JNIEnv *env, jclass type, jlong handle) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_destroyWindow(JNIEnv *env, jclass type,
+                                                                        jlong handle) {
     (void)type;
     glfwDestroyWindow(window_from(handle));
     glfwTerminate();
@@ -251,27 +258,31 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_destroyWindow(JNIEnv *
     input.vm = NULL;
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_pollEvents(JNIEnv *env, jclass type, jlong handle) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_pollEvents(JNIEnv *env, jclass type,
+                                                                     jlong handle) {
     (void)env;
     (void)type;
     (void)handle;
     glfwPollEvents();
 }
 
-JNIEXPORT jboolean JNICALL Java_org_lwjgl_opengl_BambooWindow_shouldClose(JNIEnv *env, jclass type, jlong handle) {
+JNIEXPORT jboolean JNICALL Java_org_lwjgl_opengl_BambooWindow_shouldClose(JNIEnv *env, jclass type,
+                                                                          jlong handle) {
     (void)env;
     (void)type;
     return (jboolean)glfwWindowShouldClose(window_from(handle));
 }
 
-JNIEXPORT jboolean JNICALL Java_org_lwjgl_opengl_BambooWindow_isActive(JNIEnv *env, jclass type, jlong handle) {
+JNIEXPORT jboolean JNICALL Java_org_lwjgl_opengl_BambooWindow_isActive(JNIEnv *env, jclass type,
+                                                                       jlong handle) {
     (void)env;
     (void)type;
     return (jboolean)glfwGetWindowAttrib(window_from(handle), GLFW_FOCUSED);
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_grabMouse(JNIEnv *env, jclass type, jlong handle,
-                                                                 jboolean grabbed) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_grabMouse(JNIEnv *env,
+                                                                    jclass type, jlong handle,
+                                                                    jboolean grabbed) {
     (void)env;
     (void)type;
     GLFWwindow *window = window_from(handle);
@@ -281,8 +292,10 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_grabMouse(JNIEnv *env,
     cursor_callback(window, x, y);
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_setCursorPosition(JNIEnv *env, jclass type, jlong handle,
-                                                                          jint x, jint y) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_setCursorPosition(JNIEnv *env,
+                                                                            jclass type,
+                                                                            jlong handle, jint x,
+                                                                            jint y) {
     (void)env;
     (void)type;
     GLFWwindow *window = window_from(handle);
@@ -293,31 +306,36 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_setCursorPosition(JNIE
     cursor_callback(window, x, top);
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_makeCurrent(JNIEnv *env, jclass type, jlong handle) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_makeCurrent(JNIEnv *env, jclass type,
+                                                                      jlong handle) {
     (void)env;
     (void)type;
     glfwMakeContextCurrent(window_from(handle));
 }
 
-JNIEXPORT jboolean JNICALL Java_org_lwjgl_opengl_BambooWindow_isCurrent(JNIEnv *env, jclass type, jlong handle) {
+JNIEXPORT jboolean JNICALL Java_org_lwjgl_opengl_BambooWindow_isCurrent(JNIEnv *env, jclass type,
+                                                                        jlong handle) {
     (void)env;
     (void)type;
     return (jboolean)(glfwGetCurrentContext() == window_from(handle));
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_swapBuffers(JNIEnv *env, jclass type, jlong handle) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_swapBuffers(JNIEnv *env, jclass type,
+                                                                      jlong handle) {
     (void)env;
     (void)type;
     glfwSwapBuffers(window_from(handle));
 }
 
-JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_setSwapInterval(JNIEnv *env, jclass type, jint interval) {
+JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_setSwapInterval(JNIEnv *env, jclass type,
+                                                                          jint interval) {
     (void)env;
     (void)type;
     glfwSwapInterval(interval);
 }
 
-JNIEXPORT jint JNICALL Java_org_lwjgl_DefaultSysImplementation_getJNIVersion(JNIEnv *env, jobject self) {
+JNIEXPORT jint JNICALL Java_org_lwjgl_DefaultSysImplementation_getJNIVersion(JNIEnv *env,
+                                                                             jobject self) {
     (void)env;
     (void)self;
     return 19;
