@@ -179,7 +179,8 @@ pub(crate) fn serve(
 }
 
 pub(crate) const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc";
-const BUSY: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const BUSY: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: \
+    0\r\nConnection: close\r\n\r\n";
 const MISSING: &str = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 #[test]
@@ -340,8 +341,10 @@ fn java_archive_retries_with_the_same_verified_prefix() {
         split: true,
     };
     let (url, server) = serve(vec![
-        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 4-7/8\r\nConnection: close\r\n\r\nefgh",
+        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n\
+            Content-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: \
+            bytes 4-7/8\r\nConnection: close\r\n\r\nefgh",
     ]);
     let control = Control::default();
     let source = endpoint(&url);
@@ -402,7 +405,8 @@ fn catalog_bridge_follows_checked_redirects_and_bounds_the_stream() -> anyhow::R
     assert_eq!(origin.join().unwrap().len(), 1);
     for response in [
         OK,
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: \
+            close\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
     ] {
         let (url, server) = serve(vec![response]);
         let error = run(metadata(

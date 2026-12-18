@@ -195,15 +195,24 @@ impl AppShell {
             .map(|s| s.text().to_owned());
         panel.child(muted(tr!("日志取末尾，崩溃报告取开头，各最多 32 KiB。已过滤常见敏感信息，分享前请逐项核对。"),cx))
             .child(row().justify_between().flex_wrap().gap(SPACE_S2).child(options)
-                .child(Button::new("save-diagnostic-zip",if busy{tr!("正在导出")}else{tr!("导出 ZIP")}).tile()
-                    .state(ButtonState::disabled_if(selected.is_empty()||busy)).on_click(cx.listener(move|view,_,window,cx|{
+                .child(Button::new(
+                    "save-diagnostic-zip",
+                    if busy { tr!("正在导出") } else { tr!("导出 ZIP") },
+                )
+                    .tile()
+                    .state(ButtonState::disabled_if(selected.is_empty() || busy))
+                    .on_click(cx.listener(move|view,_,window,cx|{
                         let sections=sections.clone();
                         let selected=selected.clone();
-                        view.export_archive(window,cx,move |folder| export(folder,&sections,&selected));
+                        view.export_archive(window, cx, move |folder| {
+                            export(folder, &sections, &selected)
+                        });
                     }))))
             .child(tabs)
             .child(match active{
-                Some(text)=>self.log_viewport("bundle-log-preview", &page.scroll, text, cx).h(BUTTON_LIST_ROW * 5.),
+                Some(text) => self
+                    .log_viewport("bundle-log-preview", &page.scroll, text, cx)
+                    .h(BUTTON_LIST_ROW * 5.),
                 None=>muted(tr!("请选择要导出的内容"),cx)
             })
     }

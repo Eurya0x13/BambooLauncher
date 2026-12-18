@@ -105,8 +105,14 @@ mod tests {
     fn reads_minecraft_backend_device_and_failed_attempt_from_console() {
         let mut graphics = RuntimeGraphics::default();
         graphics.read_line("[07:35:47] [Render thread/ERROR]: Failed to create backend Vulkan");
-        graphics.read_line("<log4j:Message><![CDATA[Using graphics backend OpenGL, using drivers: 4.6 Mesa 26.2.7]]></log4j:Message>");
-        graphics.read_line("[07:35:47] [Render thread/INFO]: Using graphics device: zink Vulkan 1.4(NVIDIA GeForce GTX 960) (Mesa)");
+        graphics.read_line(
+            "<log4j:Message><![CDATA[Using graphics backend OpenGL, using \
+            drivers: 4.6 Mesa 26.2.7]]></log4j:Message>",
+        );
+        graphics.read_line(
+            "[07:35:47] [Render thread/INFO]: Using graphics device: zink Vulkan \
+            1.4(NVIDIA GeForce GTX 960) (Mesa)",
+        );
         graphics.read_line("Using graphics device extensions: VK_KHR_swapchain (D)");
         assert_eq!(graphics.backend.as_deref(), Some("OpenGL"));
         assert_eq!(graphics.driver.as_deref(), Some("4.6 Mesa 26.2.7"));

@@ -73,7 +73,8 @@ fn download_content(url: &str, path: &Path, expected: &[u8]) -> Result<u64> {
 }
 
 const FULL: &str = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nabcdefgh";
-const REMAINING: &str = "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 4-7/8\r\nConnection: close\r\n\r\nefgh";
+const REMAINING: &str = "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: \
+    bytes 4-7/8\r\nConnection: close\r\n\r\nefgh";
 
 #[test]
 fn interrupted_transfer_resumes_and_complete_cache_needs_no_network() {
@@ -141,7 +142,8 @@ fn invalid_content_range_is_never_appended() {
     let (url, server) = server(vec![
         (
             Some("bytes=4-"),
-            "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nContent-Range: bytes 3-7/8\r\nConnection: close\r\n\r\ndefgh",
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nContent-Range: \
+                bytes 3-7/8\r\nConnection: close\r\n\r\ndefgh",
         ),
         (None, FULL),
     ]);

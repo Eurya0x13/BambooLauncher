@@ -52,7 +52,11 @@ fn main() {
         Some("--help" | "-h")
     ) {
         println!(
-            "bamboo-launcher [--launch <name> | --launch-id <folder>] [--account <name-or-uuid>] [--server <host[:port]>] [--safe]\n  --safe  Run without mods, resource packs, shaders or original saves in a private game directory.\n  --open <file>...  Review local files for import.\n  --run-lua <file> | --run-lua-ui <file>"
+            "bamboo-launcher [--launch <name> | --launch-id <folder>] [--account \
+                <name-or-uuid>] [--server <host[:port]>] [--safe]\n  --safe  Run \
+                without mods, resource packs, shaders or original saves in a private \
+                game directory.\n  --open <file>...  Review local files for \
+                import.\n  --run-lua <file> | --run-lua-ui <file>"
         );
         return;
     }

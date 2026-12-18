@@ -1270,7 +1270,8 @@ impl ArtifactChecker<'_> {
             }
             record.downloads
         } else {
-            // Installations made before the integrity record existed still list known generated artifacts in the profile.
+            // Installations made before the integrity record existed still list known generated
+            // artifacts in the profile.
             for library in &layer.libraries {
                 let Some((regular, native)) = library.launch_files(platform, os)? else {
                     continue;

@@ -1,8 +1,12 @@
 use super::*;
 
 const CATALOG: &[u8] = br#"{"versions":[
-  {"id":"1.21.4","type":"release","releaseTime":"2024-12-03T10:00:00Z","url":"https://piston-meta.mojang.com/test","sha1":"0123456789012345678901234567890123456789"},
-  {"id":"bogus","type":"release","releaseTime":"2024-12-03T10:00:00Z","url":"https://example.invalid/test","sha1":"0123456789012345678901234567890123456789"}
+  {"id":"1.21.4","type":"release","releaseTime":"2024-12-03T10:00:00Z",
+   "url":"https://piston-meta.mojang.com/test",
+   "sha1":"0123456789012345678901234567890123456789"},
+  {"id":"bogus","type":"release","releaseTime":"2024-12-03T10:00:00Z",
+   "url":"https://example.invalid/test",
+   "sha1":"0123456789012345678901234567890123456789"}
 ]}"#;
 
 #[test]

@@ -66,7 +66,12 @@ fn unreadable_account_data_is_kept_on_failed_registration() -> Result<()> {
 fn first_edit_migrates_legacy_offline_profiles() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path();
-    let original = br#"{"profiles":[{"name":"BambooPlayer","uuid":"32a264b1-e0b8-33d6-8528-11849a528a7c"}],"active":null}"#;
+    let original = concat!(
+        r#"{"profiles":[{"name":"BambooPlayer","#,
+        r#""uuid":"32a264b1-e0b8-33d6-8528-11849a528a7c"}],"#,
+        r#""active":null}"#,
+    )
+    .as_bytes();
     fs::write(path.join(LEGACY_FILE), original)?;
     let initial = read_accounts(path)?;
     assert_eq!(initial.active, Some(initial.profiles[0].uuid));

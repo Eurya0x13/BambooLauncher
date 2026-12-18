@@ -217,7 +217,8 @@ fn core_modules_compose_in_one_main_lua_without_a_window() {
                 assert(settings.resolve({jvm_args = "-Xmx2G"}, default.game).jvm_args == "-Xmx2G")
                 assert(settings.jvm_arguments('-Xmx2G "-Dkey=a b"')[2] == "-Dkey=a b")
                 local player = accounts.offline(" Steve ")
-                assert(player.name == "Steve" and player.uuid == "5627dd98-e6be-3c21-b8a8-e92344183641")
+                assert(player.name == "Steve"
+                    and player.uuid == "5627dd98-e6be-3c21-b8a8-e92344183641")
                 assert(i18n.resolve("en-US") == "en-US")
                 assert(minecraft.has_version("1.21.4"))
                 assert(not minecraft.has_version("../1.21.4"))

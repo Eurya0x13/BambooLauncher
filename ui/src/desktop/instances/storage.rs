@@ -413,7 +413,10 @@ impl AppShell {
                     );
                 }
                 panel = panel.child(field_row(tr!("可清理缓存"), size(report.plan.bytes()), cx));
-                panel=panel.child(TEXT_CAPTION.apply(muted(tr!("按文件大小统计，共享内容无需重复计算。清理仅移除无引用备份对象和可重新下载的缓存副本。"),cx)));
+                panel = panel.child(TEXT_CAPTION.apply(muted(
+                    tr!("按文件大小统计，共享内容无需重复计算。清理仅移除无引用备份对象和可重新下载的缓存副本。"),
+                    cx,
+                )));
                 if report.cache_busy {
                     panel = panel.child(
                         TEXT_CAPTION
@@ -421,15 +424,28 @@ impl AppShell {
                     );
                 }
                 if report.plan.count() > 0 {
-                    panel=panel.child(row().justify_end().child(Button::new("storage-review",tr!("预览清理"))
-                        .tile().variant(ButtonVariant::Outline).state(ButtonState::disabled_if(busy))
-                        .on_click(cx.listener(move|view,_,window,cx|{
-                            let Some(Page::Ready(report))=&view.detail.storage else{return;};
-                            let approved=(report.roots.clone(),report.plan.clone());
-                            view.confirm(tr!("清理缓存"),tr!("清理后重新下载相同内容可能需要联网。不会删除游戏文件、存档、备份记录或未完成的下载。").into(),
-                                approved.1.preview(),tr!("清理缓存"),ButtonVariant::Danger,window,cx,
-                                move|view,_,cx|view.inspect_storage(id,Some(approved),cx));
-                        }))));
+                    panel = panel.child(row().justify_end().child(
+                        Button::new("storage-review", tr!("预览清理"))
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .state(ButtonState::disabled_if(busy))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let Some(Page::Ready(report)) = &view.detail.storage else {
+                                    return;
+                                };
+                                let approved = (report.roots.clone(), report.plan.clone());
+                                view.confirm(
+                                    tr!("清理缓存"),
+                                    tr!("清理后重新下载相同内容可能需要联网。不会删除游戏文件、存档、备份记录或未完成的下载。").into(),
+                                    approved.1.preview(),
+                                    tr!("清理缓存"),
+                                    ButtonVariant::Danger,
+                                    window,
+                                    cx,
+                                    move |view, _, cx| view.inspect_storage(id, Some(approved), cx),
+                                );
+                            })),
+                    ));
                 }
                 panel
             }

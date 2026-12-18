@@ -62,13 +62,18 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
         "libraries": [{"name": "fixture:processor:1", "downloads": {"artifact": {
             "path": processor_path, "url": "", "sha1": sha(&processor), "size": processor.len(),
         }}}],
-        "processors": [{"jar": "fixture:processor:1", "args": ["--output", coordinates], "outputs": {coordinates: sha(output)}}],
+        "processors": [{"jar": "fixture:processor:1",
+        "args": ["--output", coordinates],
+        "outputs": {coordinates: sha(output)}}],
     }))?)?;
     install_zip.start_file("version.json", options)?;
     install_zip.write_all(&serde_json::to_vec(&json!({
         "id": id, "inheritsFrom": game, "mainClass": "test.Game",
         "libraries": [{"name": "fixture:generated:1", "downloads": {"artifact": {
-            "path": generated_path.strip_prefix("libraries")?, "url": "", "sha1": sha(output), "size": output.len(),
+            "path": generated_path.strip_prefix("libraries")?,
+            "url": "",
+            "sha1": sha(output),
+            "size": output.len(),
         }}}],
     }))?)?;
     install_zip.start_file(format!("maven/{processor_path}"), options)?;
@@ -129,7 +134,11 @@ fn bmcl_catalogs_preserve_installer_coordinates_and_reject_missing_games() -> Re
     assert_eq!(builds.len(), 2);
     assert_eq!(builds[0].version, "10.13.4.1614-1.7.10");
     assert!(mirror_builds(entries, "1.21.4", None).is_err());
-    let promos = br#"[{"name":"other","build":null},{"name":"1.7.10-recommended","build":{"version":"10.13.4.1614"}}]"#;
+    let promos = concat!(
+        r#"[{"name":"other","build":null},{"name":"1.7.10-recommended","#,
+        r#""build":{"version":"10.13.4.1614"}}]"#,
+    )
+    .as_bytes();
     assert_eq!(
         mirror_recommendation(promos, "1.7.10-recommended")?.as_deref(),
         Some("10.13.4.1614")

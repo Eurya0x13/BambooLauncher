@@ -263,7 +263,11 @@ fn runtime_requires_a_frame_and_does_not_blame_the_driver_for_an_unrelated_exit(
         runtime_details(Route::System, probe),
         ["OpenGL 探测 - GLES - Mali / ES 3.2"]
     );
-    let fallback = runtime_details(Route::System, b"Bamboo graphics: Vulkan surface lifecycle unavailable - MobileGL\nBamboo graphics frame: MobileGL 1920x864\n");
+    let fallback = runtime_details(
+        Route::System,
+        b"Bamboo graphics: Vulkan surface lifecycle unavailable - MobileGL\n\
+        Bamboo graphics frame: MobileGL 1920x864\n",
+    );
     assert_eq!(fallback.len(), 2);
     assert!(fallback[1].ends_with("MobileGL 1920x864"));
     let lost = runtime_details(
@@ -302,7 +306,13 @@ fn native_and_gl_choices_survive_both_failure_stages() {
             }
         );
     }
-    let log = b"Zink libbamboo_vulkan_panvk.so - eglInitialize 0x3001\nZink unavailable - MobileGL\n  <log4j:Message><![CDATA[Failed to create backend Vulkan]]></log4j:Message>\n  <log4j:Throwable><![CDATA[BackendCreationException: VK_ERROR_INITIALIZATION_FAILED: Failed to create device\nUsing graphics backend OpenGL, using drivers: MobileGL 26\nUsing graphics device: Espryt (MobileGL Core)\n";
+    let log = b"Zink libbamboo_vulkan_panvk.so - eglInitialize 0x3001\nZink \
+        unavailable - MobileGL\n  <log4j:Message><![CDATA[Failed to create \
+        backend Vulkan]]></log4j:Message>\n  <log4j:\
+        Throwable><![CDATA[BackendCreationException: \
+        VK_ERROR_INITIALIZATION_FAILED: Failed to create device\nUsing \
+        graphics backend OpenGL, using drivers: MobileGL 26\nUsing graphics \
+        device: Espryt (MobileGL Core)\n";
     let report = runtime_details(Route::Mesa(Hal::PanVk), log).join("\n");
     for value in [
         "eglInitialize",

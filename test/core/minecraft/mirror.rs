@@ -178,7 +178,8 @@ fn loader_catalogs_use_current_mirror_indexes_and_official_mode_bypasses_them() 
 
 #[test]
 fn metadata_and_installer_routes_do_not_share_failed_sidecars() {
-    let jar = "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.4.161/neoforge-21.4.161-installer.jar";
+    let jar = "https://maven.neoforged.net/releases/net/neoforged/neoforge/\
+        21.4.161/neoforge-21.4.161-installer.jar";
     let sidecar = format!("{jar}.sha1");
     assert!(mirror_url(&sidecar).unwrap().1 != mirror_url(jar).unwrap().1);
     let control = Control::with_source(GameDownloadSource::Bmclapi);

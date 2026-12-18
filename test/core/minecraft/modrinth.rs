@@ -64,7 +64,8 @@ fn checks_the_exact_minecraft_and_loader_pair_and_selects_an_installable_jar() -
             {"filename": "../test.jar", "primary": true, "size": 5,
               "url": "https://cdn.modrinth.com/data/test.jar", "hashes": {"sha1": "a".repeat(40)}},
             {"filename": "test-sources.jar", "primary": false, "size": 5,
-              "url": "https://cdn.modrinth.com/data/test-sources.jar", "hashes": {"sha1": "a".repeat(40)}},
+              "url": "https://cdn.modrinth.com/data/test-sources.jar",
+              "hashes": {"sha1": "a".repeat(40)}},
             {"filename": "test.jar", "primary": false, "size": 5,
               "url": "https://cdn.modrinth.com/data/test.jar", "hashes": {"sha1": "a".repeat(40)}}
         ]
@@ -90,9 +91,14 @@ fn checks_content_game_versions_and_selects_the_primary_pack_zip() -> Result<()>
         "game_versions": ["1.20.1", "1.20.2"],
         "files": [
             {"filename": "fallback.zip", "primary": false, "size": 128,
-              "url": "https://cdn.modrinth.com/data/fallback.zip", "hashes": {"sha1": "a".repeat(40)}},
-            {"filename": "材质.ZIP", "primary": true, "size": 128, "file_type": "required-resource-pack",
-              "url": "https://cdn.modrinth.com/data/texture.zip", "hashes": {"sha1": "a".repeat(40)}}
+              "url": "https://cdn.modrinth.com/data/fallback.zip",
+              "hashes": {"sha1": "a".repeat(40)}},
+            {"filename": "材质.ZIP",
+            "primary": true,
+            "size": 128,
+            "file_type": "required-resource-pack",
+              "url": "https://cdn.modrinth.com/data/texture.zip",
+              "hashes": {"sha1": "a".repeat(40)}}
         ]
     }))?;
     assert!(version.supports_game("1.20.1"));

@@ -78,8 +78,12 @@ impl Form {
                     .child(technical_field("game-command-after", tr!("退出后命令"), &self.after, cx))
                     .child(muted(tr!("每条命令最多等待 60 秒。启动前命令失败会中止启动。退出后命令需要启动器保持打开。"), cx))
                     .children((draft != *saved).then(|| row().justify_end().child(
-                        Button::new("apply-launch-commands", tr!("应用更改")).tile().variant(ButtonVariant::Primary)
-                        .on_click(cx.listener(|view, _, window, cx| view.apply_commands(window, cx)))
+                        Button::new("apply-launch-commands", tr!("应用更改"))
+                            .tile()
+                            .variant(ButtonVariant::Primary)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.apply_commands(window, cx)
+                            }))
                     )))
                     .children(draft.validate().err().map(|e| error_label(format!("{e:#}"), cx)))
             })))

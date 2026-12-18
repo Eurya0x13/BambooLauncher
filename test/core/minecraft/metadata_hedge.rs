@@ -101,7 +101,14 @@ async fn serve(listener: TcpListener, response: Response, traffic: &Traffic) -> 
     traffic.requests.set(traffic.requests.get() + 1);
     let mut socket = stream.into_inner();
     let mut body = if response.valid {
-        br#"{"versions":[{"id":"test","type":"release","url":"https://piston-meta.mojang.com/test","sha1":"0123456789abcdef0123456789abcdef01234567","releaseTime":"2025-01-01T00:00:00Z"}]}"#.to_vec()
+        concat!(
+            r#"{"versions":[{"id":"test","type":"release","#,
+            r#""url":"https://piston-meta.mojang.com/test","#,
+            r#""sha1":"0123456789abcdef0123456789abcdef01234567","#,
+            r#""releaseTime":"2025-01-01T00:00:00Z"}]}"#,
+        )
+        .as_bytes()
+        .to_vec()
     } else {
         br#"{"versions":[]}"#.to_vec()
     };

@@ -192,7 +192,9 @@ impl Requests {
                 let total = data.len() + usize::from(matches!(self.behavior, Behavior::WrongTotal));
                 write!(
                     socket,
-                    "HTTP/1.1 206 Partial Content\r\n{tag}Content-Range: bytes {header_start}-{end}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 206 Partial Content\r\n{tag}Content-Range: bytes \
+                        {header_start}-{end}/{total}\r\nContent-Length: {}\r\nConnection: \
+                        close\r\n\r\n",
                     end - start + 1
                 )?;
                 socket.flush()?;
@@ -669,7 +671,8 @@ fn cross_origin_benchmark() -> Result<()> {
                         .as_ref()
                         .map_or(0, |f| f.records.ranges.lock().unwrap().len());
                 eprintln!(
-                    "origins {case} multi={multi} us={} primary={first} peer={second} requests={requests}",
+                    "origins {case} multi={multi} us={} primary={first} peer={second} \
+                        requests={requests}",
                     elapsed.as_micros()
                 );
             }

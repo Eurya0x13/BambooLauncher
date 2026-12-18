@@ -27,7 +27,12 @@ pub(crate) struct LauncherAssets;
 macro_rules! images {
     ($($file:literal),* $(,)?) => {
         const IMAGES: &[(&str, &[u8])] = &[
-            $( (concat!("desktop/", $file), include_bytes!(concat!("../../assets/desktop/", $file))), )*
+            $(
+                (
+                    concat!("desktop/", $file),
+                    include_bytes!(concat!("../../assets/desktop/", $file)),
+                ),
+            )*
         ];
     };
 }

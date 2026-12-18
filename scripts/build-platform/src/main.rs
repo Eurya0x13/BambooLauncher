@@ -8,7 +8,8 @@ use std::{
 const USAGE: &str = "\
 Usage:
   cargo build-platform desktop [cargo build options]
-  cargo build-platform android [--profile fast|release] <validation directory> [glibc-worker checkout]";
+  cargo build-platform android [--profile fast|release] <validation directory> \
+    [glibc-worker checkout]";
 
 fn main() {
     let mut args = env::args_os().skip(1).peekable();

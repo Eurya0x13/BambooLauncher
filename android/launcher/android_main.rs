@@ -422,7 +422,8 @@ fn start_game(
             &activity,
             jni::jni_str!("bambooStartGame"),
             jni::jni_sig!(
-                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZ)V"
+                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/\
+                    String;Ljava/lang/String;Ljava/lang/String;IZ)V"
             ),
             &[
                 JValue::Long(id),

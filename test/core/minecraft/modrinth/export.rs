@@ -142,7 +142,7 @@ fn offline_export_previews_local_files_and_rejects_changed_content() -> Result<(
             &output,
             ExportOptions {
                 saves: false,
-                local: true
+                local: true,
             },
         )
         .expect_err("changed local content must be rejected");

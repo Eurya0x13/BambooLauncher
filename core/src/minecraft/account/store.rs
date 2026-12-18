@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+use super::microsoft::Session;
 use super::{OfflineProfile, external, microsoft};
 use crate::minecraft;
 
@@ -237,7 +238,7 @@ static SESSIONS: LazyLock<Sessions> = LazyLock::new(Sessions::default);
 
 struct CachedSession {
     credential: [u8; 32],
-    session: microsoft::Session,
+    session: Session,
 }
 
 fn credential(account: &microsoft::Account) -> [u8; 32] {
@@ -257,7 +258,7 @@ pub fn forget_microsoft_session(uuid: Uuid) {
     }
 }
 
-pub(crate) fn minecraft_session(uuid: Uuid) -> Result<microsoft::Session> {
+pub(crate) fn minecraft_session(uuid: Uuid) -> Result<Session> {
     SESSIONS.session(
         &minecraft::private_data_dir()?,
         uuid,
@@ -270,8 +271,8 @@ impl Sessions {
         &self,
         directory: &Path,
         uuid: Uuid,
-        refresh: impl FnOnce(&microsoft::Account) -> Result<(microsoft::Account, microsoft::Session)>,
-    ) -> Result<microsoft::Session> {
+        refresh: impl FnOnce(&microsoft::Account) -> Result<(microsoft::Account, Session)>,
+    ) -> Result<Session> {
         // A startup restore and a game launch can request the same account.
         // Serialize the exchange for that account without blocking other accounts.
         let slot = self

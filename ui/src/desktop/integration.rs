@@ -106,7 +106,9 @@ fn register(data: &Path, exe: &Path, enable: bool) -> Result<()> {
 </mime-info>
 "#;
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Bamboo Launcher\nExec={} %f\nTerminal=false\nNoDisplay=true\nMimeType=application/x-modrinth-modpack+zip;\nX-Bamboo-Mrpack=true\n",
+        "[Desktop Entry]\nType=Application\nName=Bamboo Launcher\nExec={} \
+            %f\nTerminal=false\nNoDisplay=true\nMimeType=application/\
+            x-modrinth-modpack+zip;\nX-Bamboo-Mrpack=true\n",
         command(exe, &["--open".to_owned()])?
     );
     let read = |path: &Path| -> Result<Option<String>> {
@@ -181,7 +183,9 @@ $classes = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classe
 $prog = 'BambooLauncher.ModrinthPack'
 $list = '.mrpack\OpenWithProgids'
 $existing = $classes.OpenSubKey($prog)
-if ($existing -and $existing.GetValue('BambooManaged') -ne '1') { throw 'Existing ProgID is not owned by Bamboo' }
+if ($existing -and $existing.GetValue('BambooManaged') -ne '1') {
+    throw 'Existing ProgID is not owned by Bamboo'
+}
 if ($existing) { $existing.Close() }
 if ($env:BAMBOO_ASSOCIATE -eq '1') {
     $app = $classes.CreateSubKey($prog)

@@ -109,7 +109,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     writeln!(
         generated,
-        "#[cfg(any(test, not(target_os = \"android\")))]\npub(super) fn set_role(&mut self, role: &str, value: Hsla) -> bool {{ match role {{"
+        "#[cfg(any(test, not(target_os = \"android\")))]\npub(super) fn \
+            set_role(&mut self, role: &str, value: Hsla) -> bool {{ match role {{"
     )?;
     for color in COLORS {
         writeln!(generated, "{color:?} => self.{color} = value,")?;
@@ -264,7 +265,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "modal elevation needs four values")?;
     writeln!(
         generated,
-        "pub(crate) fn modal_shadow(color: Hsla) -> BoxShadow {{ BoxShadow {{ color, offset: point(px({x}f32), px({y}f32)), blur_radius: px({blur}f32), spread_radius: px({spread}f32), inset: false }} }}"
+        "pub(crate) fn modal_shadow(color: Hsla) -> BoxShadow {{ BoxShadow \
+            {{ color, offset: point(px({x}f32), px({y}f32)), blur_radius: \
+            px({blur}f32), spread_radius: px({spread}f32), inset: false }} }}"
     )?;
 
     for (name, key) in [
@@ -280,7 +283,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or_else(|| format!("invalid motion duration {key}"))?;
         writeln!(
             generated,
-            "pub(crate) const MOTION_{name}: std::time::Duration = std::time::Duration::from_millis({duration});"
+            "pub(crate) const MOTION_{name}: std::time::Duration = std::time::\
+                Duration::from_millis({duration});"
         )?;
     }
 
@@ -381,7 +385,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         generated,
         "pub(crate) const SHELL_TOPBAR_PADDING: Pixels = px({topbar_padding}f32);\n\
         pub(crate) const SHELL_TOPBAR_BUTTON: Pixels = px({topbar_button}f32);\n\
-        pub(crate) const SHELL_TOPBAR_ICON_TARGET_WIDTH: Pixels = px({topbar_icon_target_width}f32);\n\
+        pub(crate) const SHELL_TOPBAR_ICON_TARGET_WIDTH: Pixels = \
+               px({topbar_icon_target_width}f32);\n\
         pub(crate) const COMPACT_HEADER_WIDTH: Pixels = px({compact_header_width}f32);\n\
         pub(crate) const COMPACT_HEADER_HEIGHT: Pixels = px({compact_header_height}f32);\n\
         pub(crate) const SHELL_SIDEBAR_PADDING: Pixels = px({sidebar_padding}f32);\n\
@@ -395,7 +400,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         + 2 * main_padding;
     if width < required_width {
         return Err(format!(
-            "desktop.minimum_client_area width {width} is below the {required_width} px needed for the sidebar, main content and inspector"
+            "desktop.minimum_client_area width {width} is below the \
+                {required_width} px needed for the sidebar, main content and inspector"
         )
         .into());
     }
@@ -446,7 +452,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let constant = role.to_ascii_uppercase();
         writeln!(
             generated,
-            "pub(crate) const TEXT_{constant}: TextStyle = TextStyle {{ size: px({size}f32), line_height: px({line_height}f32), weight: FontWeight({weight}f32) }};"
+            "pub(crate) const TEXT_{constant}: TextStyle = TextStyle {{ size: \
+                px({size}f32), line_height: px({line_height}f32), weight: \
+                FontWeight({weight}f32) }};"
         )?;
     }
 

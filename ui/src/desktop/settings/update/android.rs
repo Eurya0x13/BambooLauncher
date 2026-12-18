@@ -121,7 +121,11 @@ impl AppShell {
                     .await;
                 if !view
                     .update(cx, |view, cx| {
-                        if matches!(&view.updates, State::Android(Phase::Downloading(_, _, current)) if Arc::ptr_eq(current, &observed)) {
+                        if matches!(
+                            &view.updates,
+                            State::Android(Phase::Downloading(_, _, current))
+                                if Arc::ptr_eq(current, &observed)
+                        ) {
                             cx.notify();
                             return true;
                         }

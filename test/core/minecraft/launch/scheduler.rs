@@ -163,7 +163,9 @@ public class SchedulingTest {
         Thread.currentThread().setName("Render thread");
         java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(6);
-        for (String name : new String[] {"Server thread","Worker-Main-1","IO-Worker-1","IO-Worker-2","GC Thread#99","Mod thread"}) {
+        for (String name : new String[] {
+            "Server thread","Worker-Main-1","IO-Worker-1",
+            "IO-Worker-2","GC Thread#99","Mod thread"}) {
             Thread thread = new Thread(() -> {
                 ready.countDown();
                 try {

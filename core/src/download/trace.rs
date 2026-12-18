@@ -84,7 +84,10 @@ pub(crate) fn scan(start: Option<Instant>, hits: usize, bytes: u64, misses: usiz
             "cache.scan",
             None,
             json!({
-                "us": start.elapsed().as_micros() as u64, "hits": hits, "bytes": bytes, "misses": misses,
+                "us": start.elapsed().as_micros() as u64,
+                "hits": hits,
+                "bytes": bytes,
+                "misses": misses,
             }),
         );
     }
@@ -171,7 +174,9 @@ impl Drop for Http {
             self.file,
             json!({
                 "host": self.host, "remote": self.remote, "range": self.range,
-                "admit_us": self.admitted, "headers_us": self.headers, "first_data_us": self.first_data,
+                "admit_us": self.admitted,
+                "headers_us": self.headers,
+                "first_data_us": self.first_data,
                 "status": self.status, "protocol": self.protocol, "body_bytes": self.bytes,
                 "eof": self.eof, "elapsed_us": self.start.elapsed().as_micros() as u64,
             }),

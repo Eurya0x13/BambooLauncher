@@ -255,7 +255,8 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
                 })
         });
         if target.replace.as_ref() != Some(&target.requester) {
-            // Prefer releases matching the constraint, but labels often include MC or loader prefixes.
+            // Prefer releases matching the constraint, but labels often include MC or loader
+            // prefixes.
             releases.sort_by_key(|v| match target.accepts(&v.version_number) {
                 Some(true) => 0,
                 None => 1,

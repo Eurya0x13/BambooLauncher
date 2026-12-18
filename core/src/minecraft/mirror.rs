@@ -305,7 +305,9 @@ impl Choice {
         tokio::pin!(primary);
         tokio::select! {
             biased;
-            result = &mut primary => return fallback(result, first, async || fetch(next, None).await).await,
+            result = &mut primary => {
+                return fallback(result, first, async || fetch(next, None).await).await;
+            }
             _ = activity.stalled(METADATA_STALL) => (),
         }
 
@@ -423,7 +425,9 @@ pub(super) fn secure_node(url: &Url) -> bool {
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none()
-        && matches!(url.host(), Some(Host::Domain(host)) if !host.ends_with('.') && host.contains('.') && !host.ends_with(".localhost") && !host.ends_with(".local"))
+        && matches!(url.host(), Some(Host::Domain(host))
+                if !host.ends_with('.') && host.contains('.')
+                    && !host.ends_with(".localhost") && !host.ends_with(".local"))
 }
 
 fn mirror_url(raw: &str) -> Option<(Url, Route)> {

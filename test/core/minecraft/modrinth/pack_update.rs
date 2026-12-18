@@ -126,7 +126,13 @@ fn ignores_pack_worlds_and_uses_client_override_hash() -> Result<()> {
     let archive = tempfile::NamedTempFile::new()?;
     let mut zip = ZipWriter::new(archive.reopen()?);
     zip.start_file(INDEX_NAME, SimpleFileOptions::default())?;
-    zip.write_all(br#"{"name":"QA","formatVersion":1,"game":"minecraft","dependencies":{"minecraft":"1.21.4"},"files":[]}"#)?;
+    zip.write_all(
+        concat!(
+            r#"{"name":"QA","formatVersion":1,"game":"minecraft","#,
+            r#""dependencies":{"minecraft":"1.21.4"},"files":[]}"#,
+        )
+        .as_bytes(),
+    )?;
     for (path, data) in [
         ("overrides/config/test", "common"),
         ("client-overrides/config/test", "client"),

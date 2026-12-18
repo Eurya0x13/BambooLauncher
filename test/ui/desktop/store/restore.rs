@@ -11,7 +11,11 @@ fn omitted_optional_settings_do_not_create_changes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     let empty = json!({});
-    let nulls = json!({"kind":null, "build":null, "required_java":null, "launch_version":null, "pack":null});
+    let nulls = json!({"kind":null,
+    "build":null,
+    "required_java":null,
+    "launch_version":null,
+    "pack":null});
     capture(dir, Operation::Loader, [], None, Some((&empty, &nulls)))?.complete();
     assert!(list(dir, dir)?.is_empty());
     assert_ne!(setting_value("version", Some(&Value::Null)), None);

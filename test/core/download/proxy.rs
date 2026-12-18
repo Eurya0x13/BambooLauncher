@@ -127,7 +127,8 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
                 let body = r#"{"version":"ok"}"#;
                 write!(
                     reader.get_mut(),
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n{body}",
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: \
+                        {connection}\r\n\r\n{body}",
                     body.len()
                 )?;
                 reader.get_mut().flush()?;
@@ -175,7 +176,8 @@ fn metadata_proxy_benchmark() -> Result<()> {
 fn query_limits_chunked_and_declared_bodies() -> Result<()> {
     for response in [
         "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n1234",
-        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n12\r\n2\r\n34\r\n0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: \
+            close\r\n\r\n2\r\n12\r\n2\r\n34\r\n0\r\n\r\n",
     ] {
         let (url, server) = crate::download::serve(vec![response]);
         let result = crate::download::run(query(

@@ -37,12 +37,14 @@ impl Section {
         // Drop whole lines for sensitive fields, including values containing spaces.
         static DROP: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
-            r"(?i)token|authorization|bearer |xbl3|password|passwd|cookie|secret|session(?:id|[-_ ]id|:)|",
-            r"user(?:name|properties| id)|client[-_ ]?id|uuid|xuid|profileid|setting user|",
-            r"玩家名称|账户|账号|令牌|用户名|登录|密码|\[chat\]|chat message|",
-            r"command line|jvm (?:flags|args|arguments)|--gameDir|environment variables|",
-            r"server (?:ip|address)|connecting to |multiplayer server|access key|private key"
-        )).unwrap()
+                r"(?i)token|authorization|bearer |xbl3|password|passwd|cookie|secret|",
+                r"session(?:id|[-_ ]id|:)|",
+                r"user(?:name|properties| id)|client[-_ ]?id|uuid|xuid|profileid|setting user|",
+                r"玩家名称|账户|账号|令牌|用户名|登录|密码|\[chat\]|chat message|",
+                r"command line|jvm (?:flags|args|arguments)|--gameDir|environment variables|",
+                r"server (?:ip|address)|connecting to |multiplayer server|access key|private key"
+            ))
+            .unwrap()
         });
         static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(

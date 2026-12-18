@@ -15,7 +15,11 @@ fn discovers_multiple_versions_with_shared_or_isolated_content() -> Result<()> {
     fs::write(original.join("1.20.1.json"), br#"{"id":"1.20.1"}"#)?;
     fs::write(
         forge.join("Forge Test.json"),
-        br#"{"id":"Forge-Test","inheritsFrom":"1.20.1","libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.1.106"}]}"#,
+        concat!(
+            r#"{"id":"Forge-Test","inheritsFrom":"1.20.1","#,
+            r#""libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.1.106"}]}"#,
+        )
+        .as_bytes(),
     )?;
     fs::write(
         custom.join("Unknown.json"),
@@ -38,7 +42,12 @@ fn prism_metadata_is_detected_from_instance_or_game_folder() -> Result<()> {
     let from = tempfile::tempdir()?;
     fs::write(
         from.path().join("mmc-pack.json"),
-        br#"{"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"org.lwjgl3","version":"3.3.3"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.5"}]}"#,
+        concat!(
+            r#"{"components":[{"uid":"net.minecraft","version":"1.21.1"},"#,
+            r#"{"uid":"org.lwjgl3","version":"3.3.3"},"#,
+            r#"{"uid":"net.fabricmc.fabric-loader","version":"0.16.5"}]}"#,
+        )
+        .as_bytes(),
     )?;
     let game = from.path().join(".minecraft");
     fs::create_dir(&game)?;
@@ -123,7 +132,12 @@ fn xmcl_discovery_uses_the_selected_directory_and_ignores_stored_paths() -> Resu
     let from = tempfile::tempdir()?;
     fs::write(
         from.path().join("instance.json"),
-        br#"{"name":"Realm","path":"/somewhere/else","runtime":{"minecraft":"1.21.1","neoForged":"21.1.85","forge":""}}"#,
+        concat!(
+            r#"{"name":"Realm","path":"/somewhere/else","#,
+            r#""runtime":{"minecraft":"1.21.1","neoForged":"21.1.85","#,
+            r#""forge":""}}"#,
+        )
+        .as_bytes(),
     )?;
     let found = discover(&WorldSource::from(from.path().to_owned()))?;
     let profile = &found.profiles[0];
@@ -161,7 +175,18 @@ fn local_pack_summary_reads_both_manifest_formats_and_counts_only_required_files
         "modrinth.index.json",
         zip::write::SimpleFileOptions::default(),
     )?;
-    zip.write_all(br#"{"name":"Local Modrinth","versionId":"1.0","formatVersion":1,"game":"minecraft","dependencies":{"minecraft":"1.20.1","fabric-loader":"0.18.4"},"files":[{"path":"mods/local.jar","hashes":{"sha1":"","sha512":""},"downloads":[],"fileSize":1},{"path":"mods/server.jar","hashes":{"sha1":"","sha512":""},"downloads":[],"fileSize":1,"env":{"client":"unsupported"}}]}"#)?;
+    zip.write_all(
+        concat!(
+            r#"{"name":"Local Modrinth","versionId":"1.0","formatVersion":1,"#,
+            r#""game":"minecraft","dependencies":{"minecraft":"1.20.1","#,
+            r#""fabric-loader":"0.18.4"},"files":[{"path":"mods/local.jar","#,
+            r#""hashes":{"sha1":"","sha512":""},"downloads":[],"#,
+            r#""fileSize":1},{"path":"mods/server.jar","hashes":{"sha1":"","#,
+            r#""sha512":""},"downloads":[],"fileSize":1,"#,
+            r#""env":{"client":"unsupported"}}]}"#,
+        )
+        .as_bytes(),
+    )?;
     zip.finish()?;
     let mrpack = LocalPack::open(modrinth.into())?;
     assert!(matches!(mrpack.format, PackFormat::Modrinth));
@@ -176,7 +201,18 @@ fn local_pack_summary_reads_both_manifest_formats_and_counts_only_required_files
     let curseforge = from.path().join("test.zip");
     let mut zip = zip::ZipWriter::new(File::create(&curseforge)?);
     zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())?;
-    zip.write_all(br#"{"name":"Local CurseForge","version":"2.0","manifestType":"minecraftModpack","manifestVersion":1,"minecraft":{"version":"1.20.1","modLoaders":[{"id":"forge-47.1.106","primary":true}]},"overrides":"overrides","files":[{"projectID":123,"fileID":456,"required":true},{"projectID":124,"fileID":457,"required":false}]}"#)?;
+    zip.write_all(
+        concat!(
+            r#"{"name":"Local CurseForge","version":"2.0","#,
+            r#""manifestType":"minecraftModpack","manifestVersion":1,"#,
+            r#""minecraft":{"version":"1.20.1","#,
+            r#""modLoaders":[{"id":"forge-47.1.106","primary":true}]},"#,
+            r#""overrides":"overrides","files":[{"projectID":123,"#,
+            r#""fileID":456,"required":true},{"projectID":124,"fileID":457,"#,
+            r#""required":false}]}"#,
+        )
+        .as_bytes(),
+    )?;
     zip.finish()?;
     let cf = LocalPack::open(curseforge.into())?;
     assert!(matches!(cf.format, PackFormat::CurseForge));

@@ -72,9 +72,18 @@ fn nested_providers_aliases_and_disabled_files() {
         "fabric.mod.json",
         br#"{"id":"api","version":"1.1","provides":["alias"]}"#,
     )]);
-    let wrapper=jar(&[
-        ("fabric.mod.json",br#"{"id":"outer","jars":[{"file":"lib.jar"}],"depends":{"alias":"*","api":[">=2","1.x"],"minecraft":"1.20.x","fabricloader":">=0.16","missing":"*"},"breaks":{"bad":"*"},"suggests":{"opt":"*"}}"#),
-        ("lib.jar",&inner),
+    let wrapper = jar(&[
+        (
+            "fabric.mod.json",
+            concat!(
+                r#"{"id":"outer","jars":[{"file":"lib.jar"}],"#,
+                r#""depends":{"alias":"*","api":[">=2","1.x"],"#,
+                r#""minecraft":"1.20.x","fabricloader":">=0.16","missing":"*"},"#,
+                r#""breaks":{"bad":"*"},"suggests":{"opt":"*"}}"#,
+            )
+            .as_bytes(),
+        ),
+        ("lib.jar", &inner),
     ]);
     std::fs::write(dir.path().join("outer.jar"), wrapper).unwrap();
     std::fs::write(dir.path().join("disabled.jar.disabled"), b"no").unwrap();
@@ -149,7 +158,18 @@ fn malformed_invalid_and_server_files_are_distinguished() {
         jar(&[("META-INF/mods.toml", b"")]),
     )
     .unwrap();
-    std::fs::write(dir.path().join("d.jar"),jar(&[("quilt.mod.json",br#"{"quilt_loader":{"id":"example","depends":[{"id":"minecraft","versions":">=1.21"}]}}"#)])).unwrap();
+    std::fs::write(
+        dir.path().join("d.jar"),
+        jar(&[(
+            "quilt.mod.json",
+            concat!(
+                r#"{"quilt_loader":{"id":"example","depends":[{"id":"minecraft","#,
+                r#""versions":">=1.21"}]}}"#,
+            )
+            .as_bytes(),
+        )]),
+    )
+    .unwrap();
     let result = audit(dir.path(), crate::minecraft::Loader::Quilt, "1.20.1", None).unwrap();
     assert_eq!(
         result
@@ -188,7 +208,14 @@ fn quilt_all_conditions_and_loader_bundles() {
     let loader = crate::minecraft::Loader::Quilt;
     let m = mods::loader_metadata(dir.path(), loader, Some("0.24.0")).unwrap();
     assert!(m.aliases.contains(&("mixinextras".into(), "0.3.5".into())));
-    let data = jar(&[("quilt.mod.json",br#"{"quilt_loader":{"id":"example","depends":[{"id":"minecraft","versions":{"all":[">=1.20-","<1.20.2-"]}}]}}"#)]);
+    let data = jar(&[(
+        "quilt.mod.json",
+        concat!(
+            r#"{"quilt_loader":{"id":"example","depends":[{"id":"minecraft","#,
+            r#""versions":{"all":[">=1.20-","<1.20.2-"]}}]}}"#,
+        )
+        .as_bytes(),
+    )]);
     std::fs::write(dir.path().join("example.jar"), data).unwrap();
     assert!(
         audit(dir.path(), loader, "1.20.1", None)

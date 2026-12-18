@@ -94,7 +94,8 @@ pub(in crate::desktop) fn install(root: &Path, files: Vec<Item>) -> Result<Vec<C
         item.verify_source()?;
         temp.flush()?;
         ensure!(
-            matches!(incoming::inspect(vec![temp.path().to_owned()])?,Selection::Items(v) if v[0].kind==item.kind),
+            matches!(incoming::inspect(vec![temp.path().to_owned()])?,
+                Selection::Items(v) if v[0].kind == item.kind),
             tr!("目标文件已变化，请重新核对。")
         );
         pending.push((temp, target.join(&item.name)));

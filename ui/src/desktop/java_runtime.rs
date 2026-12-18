@@ -203,7 +203,10 @@ impl AppShell {
         self.workspace_panel(cx)
             .gap_0()
             .py(SPACE_S2)
-            .child(self.detail_section("01", tr!("Java 运行时"), cx).child(counter))
+            .child(
+                self.detail_section("01", tr!("Java 运行时"), cx)
+                    .child(counter),
+            )
             .children(settings.error.as_ref().map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
                     .id("java-operation-error")
@@ -216,17 +219,35 @@ impl AppShell {
                     .aria_label(tr!("Java 运行时列表"))
                     .gap_0()
                     .child(heading)
-                    .children(settings.runtimes.iter().filter(|entry| {
-                        !matches!(&entry.origin, RuntimeOrigin::Managed(key) if self.java_downloads().any(|(_, release, _, _)| release.installation() == *key))
-                    }).map(|entry| self.java_runtime_row(entry, cx)))
+                    .children(
+                        settings
+                            .runtimes
+                            .iter()
+                            .filter(|entry| {
+                                !matches!(
+                                    &entry.origin,
+                                    RuntimeOrigin::Managed(key) if self.java_downloads()
+                                        .any(|(_, release, _, _)| release.installation() == *key)
+                                )
+                            })
+                            .map(|entry| self.java_runtime_row(entry, cx)),
+                    )
                     .children(jobs)
-                    .children((count == 0 && settings.work.is_none() && settings.error.is_none()).then(|| {
-                        TEXT_BODY.apply(muted(tr!("暂无 Java 运行时。可添加自定义路径或下载 JRE。"), cx))
-                            .px(SPACE_S4)
-                            .py(SPACE_S4)
-                            .border_t(STROKE_DIVIDER)
-                            .border_color(colors.border)
-                    })),
+                    .children(
+                        (count == 0 && settings.work.is_none() && settings.error.is_none()).then(
+                            || {
+                                TEXT_BODY
+                                    .apply(muted(
+                                        tr!("暂无 Java 运行时。可添加自定义路径或下载 JRE。"),
+                                        cx,
+                                    ))
+                                    .px(SPACE_S4)
+                                    .py(SPACE_S4)
+                                    .border_t(STROKE_DIVIDER)
+                                    .border_color(colors.border)
+                            },
+                        ),
+                    ),
             )
     }
 

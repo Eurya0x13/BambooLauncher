@@ -40,7 +40,8 @@ fn only_offers_a_newer_supported_file_in_the_installed_channel() -> Result<()> {
 
 #[test]
 fn lookup_retries_only_one_confirmed_rate_limit_and_preserves_the_json() -> Result<()> {
-    const BUSY: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const BUSY: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: \
+        0\r\nConnection: close\r\n\r\n";
     const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
     let body = br#"{"hashes":["fixture"]}"#;
     for last in [OK, BUSY] {

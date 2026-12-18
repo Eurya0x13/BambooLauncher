@@ -673,7 +673,8 @@ impl FileSpec {
             }
         }
         control.check_cancelled()?;
-        // Ticket caches survive a restart. Downloads without a ticket stage beside their destination.
+        // Ticket caches survive a restart. Downloads without a ticket stage beside their
+        // destination.
         let partial = if let Some(cache) = &control.download_cache {
             tokio::fs::create_dir_all(cache).await?;
             cache.join(key).with_extension("part")

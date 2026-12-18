@@ -27,7 +27,10 @@ fn tarball(binary: &[u8]) -> Result<Vec<u8>> {
 #[test]
 fn only_one_exact_uploaded_asset_with_sha256_is_installable() -> Result<()> {
     let version = Version::parse("1.0.1")?;
-    let mut valid = json!({"name":format!("BambooLauncher-v{version}-{LINUX}"),"size":200,"state":"uploaded","digest":format!("sha256:{}","a".repeat(64))});
+    let mut valid = json!({"name":format!("BambooLauncher-v{version}-{LINUX}"),
+    "size":200,
+    "state":"uploaded",
+    "digest":format!("sha256:{}","a".repeat(64))});
     let check = |v| {
         Package::select(
             &serde_json::from_value::<Vec<Asset>>(v).unwrap(),
@@ -105,7 +108,8 @@ fn child_must_signal_the_requested_version_or_rollback() -> Result<()> {
         ("#!/bin/sh\nexit 1\n", false),
         ("#!/bin/sh\necho BAMBOO_WINDOW_READY 0.1.0\n", false),
         (
-            "#!/bin/sh\n[ \"$1\" = '--bamboo-update-started' ] || exit 1\necho BAMBOO_WINDOW_READY 1.0.1\nexec sleep 1\n",
+            "#!/bin/sh\n[ \"$1\" = '--bamboo-update-started' ] || exit 1\necho \
+                BAMBOO_WINDOW_READY 1.0.1\nexec sleep 1\n",
             true,
         ),
     ] {

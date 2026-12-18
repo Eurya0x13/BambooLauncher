@@ -221,7 +221,8 @@ fn write_link(
     let command = crate::desktop::integration::command(exe, args)?;
     writeln!(
         file,
-        "[Desktop Entry]\nType=Application\nName={title}\nExec={command}\nTerminal=false\nCategories=Game;"
+        "[Desktop Entry]\nType=Application\nName={title}\nExec={command}\n\
+            Terminal=false\nCategories=Game;"
     )?;
     file.as_file()
         .set_permissions(std::fs::Permissions::from_mode(0o755))?;
@@ -247,9 +248,23 @@ fn write_link(
         .join(" ");
     let dir = tempfile::tempdir()?;
     let link = dir.path().join("Bamboo.lnk");
-    let out=Command::new("powershell.exe").creation_flags(0x08000000)
-        .args(["-NoProfile","-NonInteractive","-Command",r#"$ErrorActionPreference='Stop'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:BAMBOO_LINK); $s.TargetPath=$env:BAMBOO_APP; $s.Arguments=$env:BAMBOO_ARGS; $s.Save()"#])
-        .env("BAMBOO_LINK",&link).env("BAMBOO_APP",exe).env("BAMBOO_ARGS",parameters).output()?;
+    let out = Command::new("powershell.exe")
+        .creation_flags(0x08000000)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            concat!(
+                r#"$ErrorActionPreference='Stop'; "#,
+                r#"$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:BAMBOO_LINK); "#,
+                r#"$s.TargetPath=$env:BAMBOO_APP; $s.Arguments=$env:BAMBOO_ARGS; "#,
+                r#"$s.Save()"#,
+            ),
+        ])
+        .env("BAMBOO_LINK", &link)
+        .env("BAMBOO_APP", exe)
+        .env("BAMBOO_ARGS", parameters)
+        .output()?;
     ensure!(
         out.status.success(),
         "{}",

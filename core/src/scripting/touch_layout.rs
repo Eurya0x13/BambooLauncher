@@ -174,7 +174,11 @@ mod tests {
 
     #[test]
     fn custom_layout_and_invalid_programs() {
-        let source = br#"return {{label="Use",anchor="top_left",x=24,y=40,width=80,height=60,on_release="tap MouseRight"}}"#;
+        let source = concat!(
+            r#"return {{label="Use",anchor="top_left",x=24,y=40,width=80,"#,
+            r#"height=60,on_release="tap MouseRight"}}"#,
+        )
+        .as_bytes();
         let mut file = tempfile::NamedTempFile::new().unwrap();
         std::io::Write::write_all(&mut file, source).unwrap();
         let result = load(Some(file.path()), "en-US").unwrap();

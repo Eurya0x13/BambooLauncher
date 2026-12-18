@@ -200,7 +200,9 @@ pub(super) fn prepare(
     }
     let _ = writeln!(
         log,
-        "Java scheduling - game first, logical={}, cores={}, fast={}, caches={}, nodes={}, available={available}, max.bg.threads={workers:?}, compiler={}, concurrent_gc={}",
+        "Java scheduling - game first, logical={}, cores={}, fast={}, \
+            caches={}, nodes={}, available={available}, max.bg.threads={workers:\
+            ?}, compiler={}, concurrent_gc={}",
         topology.logical,
         topology.cores,
         topology.fast,
@@ -312,8 +314,15 @@ impl Monitor {
                 }
                 let _ = writeln!(
                     log,
-                    "Java scheduling - {:?}, adjusted={}, failed={}, affinity applied={}, restored={}, skipped={}, failed={}",
-                    scan.roles, scan.changed, scan.failed, scan.bindings.applied, scan.bindings.restored, scan.bindings.skipped, scan.bindings.failed
+                    "Java scheduling - {:?}, adjusted={}, failed={}, affinity \
+                        applied={}, restored={}, skipped={}, failed={}",
+                    scan.roles,
+                    scan.changed,
+                    scan.failed,
+                    scan.bindings.applied,
+                    scan.bindings.restored,
+                    scan.bindings.skipped,
+                    scan.bindings.failed
                 );
             })?;
         Ok(Self {

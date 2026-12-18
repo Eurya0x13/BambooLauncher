@@ -226,7 +226,11 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     fs::write(
         &java,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = -XshowSettings:properties ]; then\nprintf '%s\\n' 'java.version = 21.0.1' 'os.arch = {}' >&2\nelse\nprintf '%s\\n' \"$@\" > launch-args\nprintf '%s\\n' 'fixture launched'\nif [ -f crash ]; then exit 1; fi\nprintf '%s\\n' 'Created: 1024x512 textures-atlas'\nsleep 0.4\nfi\n",
+            "#!/bin/sh\nif [ \"$1\" = -XshowSettings:properties ]; then\nprintf \
+                '%s\\n' 'java.version = 21.0.1' 'os.arch = {}' >&2\nelse\nprintf \
+                '%s\\n' \"$@\" > launch-args\nprintf '%s\\n' 'fixture launched'\nif \
+                [ -f crash ]; then exit 1; fi\nprintf '%s\\n' 'Created: 1024x512 \
+                textures-atlas'\nsleep 0.4\nfi\n",
             std::env::consts::ARCH,
         ),
     )?;

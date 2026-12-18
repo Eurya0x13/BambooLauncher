@@ -134,11 +134,14 @@ fn redirected_history_cannot_delete_another_instances_record() -> anyhow::Result
 fn archived_console_is_formatted_only_for_display() -> io::Result<()> {
     let fixture = tempfile::tempdir()?;
     let path = fixture.path().join(OUTPUT_LOG);
-    let log = "JVM ready\n<log4j:Event logger='net.optifine.Log' level='INFO' thread='main'>\n<log4j:Message><![CDATA[[OptiFine] (Reflector) Class not present: Example]]></log4j:Message>\n</log4j:Event>\n";
+    let log = "JVM ready\n<log4j:Event logger='net.optifine.Log' level='INFO' \
+        thread='main'>\n<log4j:Message><![CDATA[[OptiFine] (Reflector) Class \
+        not present: Example]]></log4j:Message>\n</log4j:Event>\n";
     fs::write(&path, log)?;
     assert_eq!(
         read_tail(&path)?,
-        "JVM ready\n[main/INFO] [net.optifine.Log] [OptiFine] (Reflector) Class not present: Example\n"
+        "JVM ready\n[main/INFO] [net.optifine.Log] [OptiFine] (Reflector) \
+            Class not present: Example\n"
     );
     assert_eq!(fs::read_to_string(path)?, log);
     Ok(())

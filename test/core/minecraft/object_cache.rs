@@ -35,7 +35,11 @@ fn a_completed_object_survives_process_exit_and_ticket_cleanup() -> Result<()> {
     let root = temp.path();
     let status = Command::new(std::env::current_exe()?)
         .env(CHILD, root)
-        .args(["--exact", "minecraft::files::object_cache::a_completed_object_survives_process_exit_and_ticket_cleanup"])
+        .args([
+            "--exact",
+            "minecraft::files::object_cache::\
+            a_completed_object_survives_process_exit_and_ticket_cleanup",
+        ])
         .status()?;
     assert_eq!(status.code(), Some(23));
     fs::remove_dir_all(root.join("tickets"))?;
