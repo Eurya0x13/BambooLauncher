@@ -24,7 +24,8 @@ elif [[ -n $source_dir ]]; then
     sdk="$source_dir/android-jni/build/arm64-v8a/borrowed"
 else
     source "$scripts/../runtime-release.sh"
-    runtime_release glibc-worker "${BAMBOO_GLIBC_WORKER_RELEASE:-}" "${BAMBOO_GLIBC_WORKER_SHA256:-}"
+    runtime_release glibc-worker "${BAMBOO_GLIBC_WORKER_RELEASE:-}" \
+        "${BAMBOO_GLIBC_WORKER_SHA256:-}"
     archive="$cache/.releases/$release_hash/glibc-worker-android-arm64-v8a.tar.gz"
     runtime_asset "$archive" "$release_hash"
     tar -C "$stage" -xzf "$archive" borrowed
@@ -47,7 +48,8 @@ license="$root/LICENSE"
 if [[ -n $source_dir && -f "$source_dir/LICENSE" ]]; then license="$source_dir/LICENSE"; fi
 install -m 644 "$license" "$stage/glibc-licenses/glibc-worker-LICENSE"
 
-javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar" -d "$classes" "$java/GlibcWorker.java" "$java/GuestModImages.java"
+javac --release 8 -cp "$sdk/glibc-bridge-helpers.jar" \
+    -d "$classes" "$java/GlibcWorker.java" "$java/GuestModImages.java"
 unzip -oq "$sdk/glibc-bridge-helpers.jar" 'dev/glibc/worker/*' -d "$classes"
 touch "$resources/private-images"
 jar --create --date=2000-01-01T00:00:00Z --file "$stage/glibc-worker-native.jar" -C "$classes" .
@@ -68,7 +70,8 @@ bash "$scripts/test-codecs.sh" "$cache" probe
 install -m 644 "$root/android/third_party/glibc-worker/lz4-LICENSE.txt" "$stage/glibc-licenses/"
 probe_classes="$stage/glibc-worker-probe-classes"
 mkdir -p "$probe_classes"
-javac --release 8 -cp "$stage/glibc-worker-native.jar:$cache/lz4-java-1.8.0.jar" -d "$probe_classes" \
+javac --release 8 -cp "$stage/glibc-worker-native.jar:$cache/lz4-java-1.8.0.jar" \
+    -d "$probe_classes" \
     "$root/test/android/java/GlibcWorkerProbe.java"
 printf 'Class-Path: glibc-worker-native.jar lz4-java-1.8.0.jar\n' > "$stage/probe-manifest"
 jar --create --date=2000-01-01T00:00:00Z --file "$stage/glibc-worker-probe.jar" \

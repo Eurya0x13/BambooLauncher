@@ -34,7 +34,8 @@ javac --release 8 -h "$work/headers" -d "$work/classes" "${sources[@]}"
 
 # Version and API checksum from the upstream native Makefile.
 "$toolchain/aarch64-linux-android29-clang" -shared -O2 -fPIC \
-    -DNO_JAWT -D_REENTRANT '-DJNA_JNI_VERSION="3.4.0"' '-DCHECKSUM="4c69bcf40b30785215211b5a5dad211e"' \
+    -DNO_JAWT -D_REENTRANT '-DJNA_JNI_VERSION="3.4.0"' \
+    '-DCHECKSUM="4c69bcf40b30785215211b5a5dad211e"' \
     -I"$work/headers" -I"$ffi/include" \
     "$work/native/dispatch.c" "$work/native/callback.c" "$ffi/.libs/libffi.a" \
     -Wl,-soname,"$library",--exclude-libs,ALL,--no-undefined -ldl -o "$work/$library"

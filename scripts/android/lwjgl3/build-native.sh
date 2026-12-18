@@ -28,23 +28,34 @@ fetch_source() {
 
 fetch_source https://codeload.github.com/LWJGL/lwjgl3/tar.gz/refs/tags/3.4.3 lwjgl3-3.4.3.tar.gz \
     039b5c4b9ef1927d56f6e63909ef3cbfba130d9f0294af37440d831048d2e724 lwjgl3-3.4.3
-fetch_source https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz libffi-3.8.0.tar.gz \
+fetch_source https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz \
+    libffi-3.8.0.tar.gz \
     7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4 libffi-3.8.0
-fetch_source https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz freetype-2.15.0.tar.xz \
+fetch_source https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz \
+    freetype-2.15.0.tar.xz \
     93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5 freetype-2.15.0
-fetch_source https://github.com/jemalloc/jemalloc/releases/download/5.3.1/jemalloc-5.3.1.tar.bz2 jemalloc-5.3.1.tar.bz2 \
+fetch_source https://github.com/jemalloc/jemalloc/releases/download/5.3.1/jemalloc-5.3.1.tar.bz2 \
+    jemalloc-5.3.1.tar.bz2 \
     3826bc80232f22ed5c4662f3034f799ca316e819103bdc7bb99018a421706f92 jemalloc-5.3.1
-fetch_source https://codeload.github.com/google/shaderc/tar.gz/refs/tags/v2026.3 shaderc-2026.3.tar.gz \
+fetch_source https://codeload.github.com/google/shaderc/tar.gz/refs/tags/v2026.3 \
+    shaderc-2026.3.tar.gz \
     ee493ccf1b3038b4ef2fe024664c5eb2dc4bcc1f6b05b33e3909de0e19c81024 shaderc-2026.3
 # Matches Shaderc's DEPS file. Its test dependencies are unnecessary for the Android package.
-fetch_source https://codeload.github.com/KhronosGroup/glslang/tar.gz/168d452a4f460d24b588fed08477a81c44ee27a1 glslang.tar.gz \
-    c167b2474af06cbab93abae8249efaf88fb79a09f30488e2a24d399e4258ce7a shaderc-2026.3/third_party/glslang
-fetch_source https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/29981f65241605e08b0ede4cfeb999fe3b723c6a spirv-headers.tar.gz \
-    232899f1ad4104fb5bc377b94596c7621575eee62ad9a9e8f929b63a7dd8a7ad shaderc-2026.3/third_party/spirv-headers
-fetch_source https://codeload.github.com/KhronosGroup/SPIRV-Tools/tar.gz/b707790a898e44038547df54580022fc1cf89c3d spirv-tools.tar.gz \
-    05d8af89737bde57571c48dbd36714c9f520a69623e14de72c3be6b600e277d6 shaderc-2026.3/third_party/spirv-tools
+khronos_url=https://codeload.github.com/KhronosGroup
+fetch_source "$khronos_url/glslang/tar.gz/168d452a4f460d24b588fed08477a81c44ee27a1" glslang.tar.gz \
+    c167b2474af06cbab93abae8249efaf88fb79a09f30488e2a24d399e4258ce7a \
+    shaderc-2026.3/third_party/glslang
+fetch_source "$khronos_url/SPIRV-Headers/tar.gz/29981f65241605e08b0ede4cfeb999fe3b723c6a" \
+    spirv-headers.tar.gz \
+    232899f1ad4104fb5bc377b94596c7621575eee62ad9a9e8f929b63a7dd8a7ad \
+    shaderc-2026.3/third_party/spirv-headers
+fetch_source "$khronos_url/SPIRV-Tools/tar.gz/b707790a898e44038547df54580022fc1cf89c3d" \
+    spirv-tools.tar.gz \
+    05d8af89737bde57571c48dbd36714c9f520a69623e14de72c3be6b600e277d6 \
+    shaderc-2026.3/third_party/spirv-tools
 spvc=SPIRV-Cross-6c09849fe88c48eaed08413aa022aaa136a3a057
-fetch_source "https://codeload.github.com/KhronosGroup/SPIRV-Cross/tar.gz/${spvc#SPIRV-Cross-}" spirv-cross.tar.gz \
+fetch_source "https://codeload.github.com/KhronosGroup/SPIRV-Cross/tar.gz/${spvc#SPIRV-Cross-}" \
+    spirv-cross.tar.gz \
     b81b9956289950570953738e666a031ca32ff64e4fc925eba89f227c42109518 "$spvc"
 
 mkdir -p libffi-build
@@ -78,16 +89,19 @@ configure() {
         -DCMAKE_BUILD_TYPE=Release "$@"
 }
 
-configure "$script_dir" lwjgl-build -DLWJGL_SOURCE="$cache/lwjgl3-3.4.3" -DLIBFFI_BUILD="$cache/libffi-build"
+configure "$script_dir" lwjgl-build -DLWJGL_SOURCE="$cache/lwjgl3-3.4.3" \
+    -DLIBFFI_BUILD="$cache/libffi-build"
 cmake --build lwjgl-build --parallel "$jobs"
 configure freetype-2.15.0 freetype-build -DBUILD_SHARED_LIBS=ON \
-    -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_PNG=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_ZLIB=ON
+    -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_HARFBUZZ=ON \
+    -DFT_DISABLE_PNG=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_ZLIB=ON
 cmake --build freetype-build --parallel "$jobs"
 # LWJGL's SPV.Functions resolves the full C API when a client first validates
 # a shader (26.4). Pull those symbols from the static archive even when
 # Shaderc has no direct references to their object files.
 spv_binding=lwjgl3-3.4.3/modules/lwjgl/shaderc/src/generated/java/org/lwjgl/util/shaderc/SPV.java
-spv_symbols=$(sed -n 's/.*apiGetFunctionAddress(SHADERC, "\(spv[A-Za-z0-9_]*\)").*/\1/p' "$spv_binding" | LC_ALL=C sort -u)
+spv_symbols=$(sed -n 's/.*apiGetFunctionAddress(SHADERC, "\(spv[A-Za-z0-9_]*\)").*/\1/p' \
+    "$spv_binding" | LC_ALL=C sort -u)
 [[ -n "$spv_symbols" ]] || { echo "No SPIRV-Tools entry points in $spv_binding" >&2; exit 1; }
 spv_flags=$(printf '%s\n' "$spv_symbols" | sed 's/^/-Wl,--undefined=/' | paste -sd ' ' -)
 configure shaderc-2026.3 shaderc-build -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON \
@@ -106,15 +120,19 @@ for module in lwjgl lwjgl_opengl lwjgl_vma; do
     "$toolchain/llvm-strip" --strip-unneeded -o "$output/lib$module.so" "lwjgl-build/lib$module.so"
 done
 "$toolchain/llvm-strip" --strip-unneeded -o "$output/libfreetype.so" freetype-build/libfreetype.so
-"$toolchain/llvm-strip" --strip-unneeded -o "$output/libjemalloc.so" jemalloc-build/lib/libjemalloc.so.2
-"$toolchain/llvm-strip" --strip-unneeded -o "$output/libshaderc.so" shaderc-build/libshaderc/libshaderc_shared.so
-exports=$("$toolchain/llvm-nm" -D --defined-only "$output/libshaderc.so" | awk '{print $NF}' | LC_ALL=C sort -u)
+"$toolchain/llvm-strip" --strip-unneeded \
+    -o "$output/libjemalloc.so" jemalloc-build/lib/libjemalloc.so.2
+"$toolchain/llvm-strip" --strip-unneeded \
+    -o "$output/libshaderc.so" shaderc-build/libshaderc/libshaderc_shared.so
+exports=$("$toolchain/llvm-nm" -D --defined-only "$output/libshaderc.so" \
+    | awk '{print $NF}' | LC_ALL=C sort -u)
 missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$spv_symbols") <(printf '%s\n' "$exports"))
 if [[ -n "$missing" ]]; then
     printf 'Missing LWJGL SPIRV-Tools exports:\n%s\n' "$missing" >&2
     exit 1
 fi
-"$toolchain/llvm-strip" --strip-unneeded -o "$output/libspirv-cross.so" spvc-build/libspirv-cross-c-shared.so
+"$toolchain/llvm-strip" --strip-unneeded \
+    -o "$output/libspirv-cross.so" spvc-build/libspirv-cross-c-shared.so
 
 notices="$output/lwjgl3-notices"
 mkdir -p "$notices"

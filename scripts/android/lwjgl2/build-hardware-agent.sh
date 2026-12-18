@@ -41,7 +41,8 @@ javac --release 8 -Xlint:all -Werror \
 unzip -oq "$asm" 'org/objectweb/asm/*.class' -d "$stage/classes"
 unzip -oq "$tree" 'org/objectweb/asm/tree/*.class' -d "$stage/classes"
 javac --release 17 -cp "$relocator" -d "$stage/tools" "$root/core/java/tools/RelocateAsm.java"
-java -cp "$relocator:$stage/tools" RelocateAsm "$stage/classes" "$stage/shaded" dev/bamboo/legacy/asm/
+java -cp "$relocator:$stage/tools" RelocateAsm "$stage/classes" \
+    "$stage/shaded" dev/bamboo/legacy/asm/
 printf 'Premain-Class: dev.bamboo.legacy.LegacyHardwareAgent\n' > "$stage/manifest.mf"
 jar --create --file "$output" --manifest "$stage/manifest.mf" -C "$stage/shaded" . \
     -C "$root/core/java/third_party/asm" ASM-LICENSE

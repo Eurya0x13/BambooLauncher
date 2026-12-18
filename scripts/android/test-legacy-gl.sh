@@ -31,13 +31,15 @@ fetch() {
         mv "$stage/download" "$file"
     fi
 }
-fetch https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar \
+lwjgl_url=https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209
+fetch "$lwjgl_url/lwjgl-2.9.4-nightly-20150209.jar" \
     "$cache/lwjgl.jar" 833e721817f70d1445eec13d8ce5a86e12af70efac5014356302e2bbc68b3fe2
 fetch https://maven.fabricmc.net/org/ow2/asm/asm/9.6/asm-9.6.jar \
     "$cache/asm.jar" 3c6fac2424db3d4a853b669f4e3d1d9c3c552235e19a319673f887083c2303a1
 bash scripts/android/lwjgl2/prepare.sh "$cache/lwjgl.jar" "$stage/lwjgl" "$cache/asm.jar"
 mkdir -p "$stage/ime-test"
-javac --release 8 -cp "$stage/lwjgl/bamboo-lwjgl2.jar" -d "$stage/ime-test" test/android/java/LegacyGameTextTest.java
+javac --release 8 -cp "$stage/lwjgl/bamboo-lwjgl2.jar" \
+    -d "$stage/ime-test" test/android/java/LegacyGameTextTest.java
 jar uf "$stage/lwjgl/bamboo-lwjgl2.jar" -C "$stage/ime-test" .
 java -cp "$stage/lwjgl/bamboo-lwjgl2.jar" org.lwjgl.opengl.LegacyGameTextTest
 jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
@@ -46,6 +48,8 @@ cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -shared -fPIC \
     test/android/native/legacy_gl_capabilities_jni.c "$stage/compat.o" \
     -lEGL -lGL -lm -o "$stage/liblwjgl.so"
 mkdir -p "$stage/classes"
-javac -cp "$stage/lwjgl/bamboo-lwjgl2.jar" -d "$stage/classes" test/android/java/LegacyGlCapabilitiesTest.java
+javac -cp "$stage/lwjgl/bamboo-lwjgl2.jar" \
+    -d "$stage/classes" test/android/java/LegacyGlCapabilitiesTest.java
 EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 java -Xverify:all \
-    "-Dorg.lwjgl.librarypath=$stage" -cp "$stage/classes:$stage/lwjgl/bamboo-lwjgl2.jar" LegacyGlCapabilitiesTest
+    "-Dorg.lwjgl.librarypath=$stage" \
+    -cp "$stage/classes:$stage/lwjgl/bamboo-lwjgl2.jar" LegacyGlCapabilitiesTest

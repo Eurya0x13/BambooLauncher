@@ -25,7 +25,8 @@ javac --release 17 -cp "$asm" -d "$stage/classes" \
     "$probe/FrameLifecycle.java" "$probe/FramePacing.java" "$probe/PacingScenario.java"
 unzip -oq "$asm" 'org/objectweb/asm/*.class' -d "$stage/classes"
 javac --release 17 -cp "$asm:$commons" -d "$stage/tools" "$root/core/java/tools/RelocateAsm.java"
-java -cp "$asm:$commons:$stage/tools" RelocateAsm "$stage/classes" "$stage/relocated" dev/bamboo/probe/asm/
+java -cp "$asm:$commons:$stage/tools" RelocateAsm \
+    "$stage/classes" "$stage/relocated" dev/bamboo/probe/asm/
 printf 'Premain-Class: dev.bamboo.probe.FrameLifecycle\n' > "$stage/manifest.mf"
 jar --create --file "$output" --manifest "$stage/manifest.mf" -C "$stage/relocated" . \
     -C "$root/core/java/third_party/asm" ASM-LICENSE

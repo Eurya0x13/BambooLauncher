@@ -9,7 +9,8 @@ vulkan_driver_config() {
             driver_library=libvulkan_panfrost.so
             driver_notice=PANVK-NOTICE
             archive_name=jmvk.zip
-            driver_url=https://github.com/JimVulkan/mali-panvk/releases/download/v1.7.0/mali-panvk-27.0.0-devel-r11.zip
+            driver_url=https://github.com/JimVulkan/mali-panvk/releases/download/v1.7.0
+            driver_url+=/mali-panvk-27.0.0-devel-r11.zip
             driver_sha256=fb2ddaa2456988e458fc39ece5ede507729c22f138477f481e185d38596b8dc3
             ;;
         turnip)
@@ -62,5 +63,6 @@ stage_vulkan_driver() {
         fi
     done
     install -m 644 "$src/$driver_loader" "$src/$driver_library" "$dest/"
-    install -m 644 "$src/ADRENOTOOLS-LICENSE" "$src/LINKERNSBYPASS-LICENSE" "$src/$driver_notice" "$dest/vulkan-notices/"
+    install -m 644 "$src/ADRENOTOOLS-LICENSE" "$src/LINKERNSBYPASS-LICENSE" \
+        "$src/$driver_notice" "$dest/vulkan-notices/"
 }

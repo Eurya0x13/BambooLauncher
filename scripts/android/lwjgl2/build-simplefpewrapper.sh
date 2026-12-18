@@ -49,4 +49,5 @@ install -m 644 "$source/"{LICENSE,COPYING,COPYING.LESSER} "$notices/"
 install -m 644 "$source/3rdparty/glm/copying.txt" "$notices/GLM-LICENSE.txt"
 install -m 644 "$source/3rdparty/glslang/LICENSE.txt" "$notices/glslang-LICENSE.txt"
 install -m 644 "$source/3rdparty/SPIRV-Cross/LICENSE" "$notices/SPIRV-Cross-LICENSE.txt"
-printf 'https://github.com/MobileGL-Dev/SimpleFPEWrapper/commit/%s\n' "$revision" > "$notices/SOURCE.txt"
+printf 'https://github.com/MobileGL-Dev/SimpleFPEWrapper/commit/%s\n' \
+    "$revision" > "$notices/SOURCE.txt"

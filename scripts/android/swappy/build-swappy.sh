@@ -25,11 +25,14 @@ esac
 notices="${7:-$cache/notices/$implementation}"
 fence_trace=${BAMBOO_ANDROID_FENCE_TRACE:-0}
 fence_status=${BAMBOO_ANDROID_FENCE_STATUS:-0}
-if [[ "$fence_status" != 0 && ( "$fence_status" != 1 || "$implementation" != upstream || "$fence_trace" != 0 || "${BAMBOO_ANDROID_FRAME_TIMELINE:-0}" != 1 ) ]]; then
-    echo 'The fence status comparison requires the upstream frame-timeline QA build without fence tracing.' >&2
+if [[ "$fence_status" != 0 && ( "$fence_status" != 1 || "$implementation" != upstream \
+    || "$fence_trace" != 0 || "${BAMBOO_ANDROID_FRAME_TIMELINE:-0}" != 1 ) ]]; then
+    echo 'The fence status comparison requires the upstream frame-timeline QA build' \
+        'without fence tracing.' >&2
     exit 2
 fi
-if [[ "$fence_trace" == 1 && ( "$implementation" != upstream || "${BAMBOO_ANDROID_FRAME_TIMELINE:-0}" != 1 ) ]]; then
+if [[ "$fence_trace" == 1 && ( "$implementation" != upstream \
+    || "${BAMBOO_ANDROID_FRAME_TIMELINE:-0}" != 1 ) ]]; then
     echo 'Fence evidence requires the upstream Swappy frame-timeline validation build.' >&2
     exit 2
 fi
@@ -73,14 +76,17 @@ fetch_source() {
 }
 
 mkdir -p "$cache/notices"
-fetch_source games-frame-pacing games-frame-pacing.tar.gz cc2b6483618a18b6319ed74fba75c1d88476e214489d68ea338f51ead08098b9
+fetch_source games-frame-pacing games-frame-pacing.tar.gz \
+    cc2b6483618a18b6319ed74fba75c1d88476e214489d68ea338f51ead08098b9
 fetch_source include include.tar.gz dd6b15040e9afc1230cd03911975c5b77b8fb0ee2e4598aa66deb1730a4a27fa
-fetch_source src/common src-common.tar.gz 7aad1cf0a7ec66a2fca56b61e4c499b2979c8c261fe1d48efefbfdfbddd776e0
+fetch_source src/common src-common.tar.gz \
+    7aad1cf0a7ec66a2fca56b61e4c499b2979c8c261fe1d48efefbfdfbddd776e0
 
 license="$upstream/+/$commit/LICENSE"
 license_sha=00f7f4e6f379ec182639009fb3f5e84e683a0f0357c3ec67a89732a77ec15397
 if ! printf '%s  %s\n' "$license_sha" "$cache/notices/LICENSE" | sha256sum --check --status; then
-    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 --max-time 120 "$license?format=TEXT" | base64 -d \
+    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 \
+        --max-time 120 "$license?format=TEXT" | base64 -d \
         > "$cache/notices/LICENSE.part"
     printf '%s  %s\n' "$license_sha" "$cache/notices/LICENSE.part" | sha256sum --check --status
     mv -- "$cache/notices/LICENSE.part" "$cache/notices/LICENSE"
@@ -111,7 +117,8 @@ android_jar="$sdk/platforms/android-34/android.jar"
 tools="$sdk/build-tools/36.0.0"
 # Source archives have already passed their pinned content checks. Include the
 # build recipe, toolchain and every variant flag before reusing a stripped DSO.
-variant="$implementation-$fence_deadline-${BAMBOO_ANDROID_FRAME_TIMELINE:-0}-$fence_trace-$fence_status"
+variant="$implementation-$fence_deadline-${BAMBOO_ANDROID_FRAME_TIMELINE:-0}"
+variant+="-$fence_trace-$fence_status"
 key=$(
     {
         printf '%s\n' "$variant" "$sdk" "$ndk" "${CFLAGS:-}" "${CXXFLAGS:-}" "${LDFLAGS:-}"
@@ -142,9 +149,12 @@ else
     # Keep the dlsym names and rename the declarations pulled in from the NDK.
     cat > "$staging/ndk-choreographer.h" <<'HEADER'
 #define AChoreographer_postVsyncCallback Ndk_AChoreographer_postVsyncCallback
-#define AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex Ndk_getPreferredFrameTimelineIndex
-#define AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos Ndk_getFrameTimelineExpectedPresentationTimeNanos
-#define AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos Ndk_getFrameTimelineDeadlineNanos
+#define AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex \
+Ndk_getPreferredFrameTimelineIndex
+#define AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos \
+Ndk_getFrameTimelineExpectedPresentationTimeNanos
+#define AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos \
+Ndk_getFrameTimelineDeadlineNanos
 #include <android/choreographer.h>
 #undef AChoreographer_postVsyncCallback
 #undef AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex

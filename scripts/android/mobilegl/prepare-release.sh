@@ -40,5 +40,6 @@ for symbol in ("MobileGL_SetAndroidWindowSwapHook", "MobileGL_SetAndroidSwapInte
         sys.exit(f"BambooMGL missing native swap export: {symbol}")
 PYELF
 
-install -Dm644 -t "$output/mobilegl-notices" "$stage"/{LICENSE,COPYING,COPYING.LESSER,README.md,SOURCE.txt,REVISION}
+install -Dm644 -t "$output/mobilegl-notices" \
+    "$stage"/{LICENSE,COPYING,COPYING.LESSER,README.md,SOURCE.txt,REVISION}
 install -m644 "$stage/libMobileGL.so" "$output/libMobileGL.so"

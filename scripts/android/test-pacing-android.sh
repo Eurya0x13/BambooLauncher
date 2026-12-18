@@ -17,7 +17,8 @@ if (( $# == 2 )); then
     [[ -n "$apk_path" ]] || { echo 'Pacing probe is not installed.' >&2; exit 1; }
     expected=$(sha256sum -- "$2" | cut -d' ' -f1)
     installed=$(phone shell sha256sum "$apk_path" | cut -d' ' -f1)
-    [[ "$installed" == "$expected" ]] || { echo 'Installed probe APK differs from the expected build.' >&2; exit 1; }
+    [[ "$installed" == "$expected" ]] \
+        || { echo 'Installed probe APK differs from the expected build.' >&2; exit 1; }
 fi
 private mkdir -p files
 private mkdir "$dir"
@@ -26,7 +27,8 @@ private mkdir "$dir"
 cleanup() {
     if (( $1 != 0 )); then
         private cat "$dir/result.tsv" >&2 || true
-        if [[ -n "${pid:-}" ]]; then phone logcat -d --pid="$pid" -s BambooGame:I | tail -24 >&2 || true; fi
+        if [[ -n "${pid:-}" ]]; then phone logcat -d --pid="$pid" -s BambooGame:I \
+            | tail -24 >&2 || true; fi
     fi
     phone shell am force-stop "$app"
     private rm -f "$dir/result.tsv" "$dir/resumed-1" "$dir/resumed-2"
@@ -67,12 +69,14 @@ for ((i=0; i<60; i++)); do
     cycle=$((recreated + 1))
     if [[ "$cycle" -le 2 && "$report" == *"surface_cycle_${cycle}"$'\tREADY'* ]]; then
         first=$(wait_layer '')
-        phone shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null
+        phone shell am start -W -a android.intent.action.MAIN \
+            -c android.intent.category.HOME >/dev/null
         for ((j=0; j<50; j++)); do
             [[ "$(game_layer)" == "$first" ]] || break
             sleep 0.25
         done
-        [[ "$(game_layer)" != "$first" ]] || { echo 'Old game layer is still present.' >&2; exit 1; }
+        [[ "$(game_layer)" != "$first" ]] \
+            || { echo 'Old game layer is still present.' >&2; exit 1; }
         phone shell am start -W -n "$activity" >/dev/null
         next=$(wait_layer "$first")
         [[ "$pid" == "$(phone shell pidof "$app:game")" ]]

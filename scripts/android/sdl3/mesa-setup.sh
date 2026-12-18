@@ -14,6 +14,7 @@ mesa_setup() {
         return
     fi
     rm -f "$stamp"
-    meson setup --reconfigure "$build" "$src" --cross-file "$work/android.ini" --wrap-mode=nofallback "$@"
+    meson setup --reconfigure "$build" "$src" \
+        --cross-file "$work/android.ini" --wrap-mode=nofallback "$@"
     printf '%s\n' "$key" > "$stamp"
 }

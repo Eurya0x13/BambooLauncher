@@ -26,7 +26,8 @@ def download(url, timeout):
     return output.read_bytes()
 
 
-manifest = json.loads(download("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", 30))
+manifest = json.loads(
+    download("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", 30))
 version = next(item for item in manifest["versions"] if item["id"] == "1.12.2")
 metadata = download(version["url"], 30)
 assert sha1(metadata).hexdigest() == version["sha1"]
@@ -61,13 +62,16 @@ for artifact in asm asm-tree asm-commons; do
         asm-tree) digest=c43ecf17b539c777e15da7b5b86553b377e2d39a683de6285567d5283888e7ef ;;
         asm-commons) digest=7aefd0d5c0901701c69f7513feda765fb6be33af2ce7aa17c5781fc87657c511 ;;
     esac
-    fetch "https://maven.fabricmc.net/org/ow2/asm/$artifact/9.6/$artifact-9.6.jar" "$cache/$artifact-9.6.jar" "$digest"
+    fetch "https://maven.fabricmc.net/org/ow2/asm/$artifact/9.6/$artifact-9.6.jar" \
+        "$cache/$artifact-9.6.jar" "$digest"
 done
-fetch https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar \
+lwjgl_url=https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209
+fetch "$lwjgl_url/lwjgl-2.9.4-nightly-20150209.jar" \
     "$cache/lwjgl.jar" 833e721817f70d1445eec13d8ce5a86e12af70efac5014356302e2bbc68b3fe2
 bash scripts/android/lwjgl2/prepare.sh "$cache/lwjgl.jar" "$stage/lwjgl" "$cache/asm-9.6.jar"
 bash scripts/android/lwjgl2/build-hardware-agent.sh "$cache" "$stage/agent.jar"
-classpath="$stage/classes:$stage/agent.jar:$stage/lwjgl/bamboo-lwjgl2.jar:$cache/asm-9.6.jar:$cache/asm-tree-9.6.jar:$cache/libraries/*"
+classpath="$stage/classes:$stage/agent.jar:$stage/lwjgl/bamboo-lwjgl2.jar:$cache/asm-9.6.jar"
+classpath+=":$cache/asm-tree-9.6.jar:$cache/libraries/*"
 mkdir -p "$stage/classes"
 javac --release 17 -cp "$classpath" -d "$stage/classes" \
     test/android/java/LegacyDebugTextTest.java
@@ -83,11 +87,13 @@ cc -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -shared -fPIC \
     test/android/native/legacy_gl_capabilities_jni.c "$stage/compat.o" \
     -lEGL -lGL -lm -o "$stage/liblwjgl.so"
 utility="$cache/libraries/lwjgl_util-2.9.4-nightly-20150209.jar"
-javac --release 17 -cp "$classpath" -d "$stage/classes" test/android/java/LegacyLwjglBindingTest.java
+javac --release 17 -cp "$classpath" \
+    -d "$stage/classes" test/android/java/LegacyLwjglBindingTest.java
 # Match the launcher: publish StartupSignals to the bootstrap loader before premain.
 javac --release 8 -d "$stage/startup" android/java/dev/bamboo/startup/StartupSignals.java
 jar --create --file "$stage/startup.jar" -C "$stage/startup" .
-EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 java -ea -Xverify:all "-Xbootclasspath/a:$stage/startup.jar" \
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 java \
+    -ea -Xverify:all "-Xbootclasspath/a:$stage/startup.jar" \
     "-javaagent:$stage/agent.jar=$cache/1.12.2.jar" \
     -Dbamboo.android.legacyMobileGL=true \
     -Dbamboo.android.clientSha1=0f275bc1547d01fa5f56ba34bdc87d981ee12daf \

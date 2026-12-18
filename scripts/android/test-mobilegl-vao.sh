@@ -6,7 +6,8 @@ cache=${BAMBOO_MOBILEGL_HOST_TEST_CACHE:-$root/target/mobilegl-host-test}
 mkdir -p "$cache"
 source=$(bash scripts/android/mobilegl/checkout-mobilegl.sh "$cache")
 export GIT_LFS_SKIP_SMUDGE=1
-if [[ ! -f "$source/3rdparty/glslang/External/spirv-tools/external/spirv-headers/CMakeLists.txt" ]]; then
+spirv_headers="$source/3rdparty/glslang/External/spirv-tools/external"
+if [[ ! -f "$spirv_headers/spirv-headers/CMakeLists.txt" ]]; then
     (cd "$source" && bash scripts/ci/checkout_submodules.sh library)
     (cd "$source/3rdparty/glslang" && python3 update_glslang_sources.py)
 fi

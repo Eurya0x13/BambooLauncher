@@ -24,12 +24,14 @@ trap 'rm -rf -- "$staging"' EXIT
 mkdir -p "$staging/classes" "$staging/jni" "$staging/tools"
 javac --release 8 -Xlint:all -Werror -classpath "$original_jar" \
     -d "$staging/classes" -h "$staging/jni" "$source_dir"/*.java
-javac --release 17 -cp "$asm" -d "$staging/tools" "$root/android/java/tools/PatchDesktopDisplayMode.java"
+javac --release 17 -cp "$asm" \
+    -d "$staging/tools" "$root/android/java/tools/PatchDesktopDisplayMode.java"
 java -cp "$staging/tools:$asm" PatchDesktopDisplayMode "$original_jar" \
     "$staging/classes/org/lwjgl/opengl/Display.class"
 javac --release 8 -Xlint:all -Werror -classpath "$original_jar" -d "$staging/classes" \
     "$root/android/game/lwjgl2/compat/BambooLegacyCapabilities.java"
-javac --release 17 -cp "$asm" -d "$staging/tools" "$root/android/java/tools/PatchLegacyGlCapabilities.java"
+javac --release 17 -cp "$asm" -d "$staging/tools" \
+    "$root/android/java/tools/PatchLegacyGlCapabilities.java"
 java -cp "$staging/tools:$asm" PatchLegacyGlCapabilities "$original_jar" \
     "$staging/classes/org/lwjgl/opengl/ContextCapabilities.class"
 install -m 644 "$legacy_dir/zig-gl-entries.txt" "$staging/classes/org/lwjgl/opengl/"

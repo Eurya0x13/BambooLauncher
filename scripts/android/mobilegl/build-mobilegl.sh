@@ -20,7 +20,8 @@ commit="$(git -C "$source" rev-parse HEAD)"
 build="$cache/build-${commit:0:12}-arm64-api29-gles-monolith"
 
 export GIT_LFS_SKIP_SMUDGE=1
-if [[ ! -f "$source/3rdparty/glslang/External/spirv-tools/external/spirv-headers/CMakeLists.txt" ]]; then
+spirv_headers="$source/3rdparty/glslang/External/spirv-tools/external"
+if [[ ! -f "$spirv_headers/spirv-headers/CMakeLists.txt" ]]; then
     (cd "$source" && bash scripts/ci/checkout_submodules.sh library)
     (cd "$source/3rdparty/glslang" && python3 update_glslang_sources.py)
 fi
@@ -39,7 +40,8 @@ cmake -S "$source" -B "$build" -G Ninja \
 cmake --build "$build" --parallel 6 --target MobileGL
 
 install -m 644 "$build/libMobileGL.so" "$output/libMobileGL.so"
-"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$output/libMobileGL.so"
+"$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
+    --strip-unneeded "$output/libMobileGL.so"
 
 notices="$output/mobilegl-notices"
 mkdir -p "$notices"

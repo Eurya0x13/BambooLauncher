@@ -5,10 +5,12 @@ cache="${1:?pass the Performance Tuner cache directory}"
 native="${2:?pass the native library directory}"
 payload="${3:?pass the APK assets directory}"
 version=2.0.0
-url="https://dl.google.com/android/maven2/androidx/games/games-performance-tuner/$version/games-performance-tuner-$version.aar"
+url="https://dl.google.com/android/maven2/androidx/games/games-performance-tuner/$version"
+url+="/games-performance-tuner-$version.aar"
 aar="$cache/games-performance-tuner-$version.aar"
 digest=7f118f768003cce22029b4ac63fb0915c41d852196859a71cc77ce86757f3689
-license_url=https://android.googlesource.com/platform/frameworks/opt/gamesdk/+/f81f888fe11e9540dd580edf5993232172ed3cbe/LICENSE
+license_url=https://android.googlesource.com/platform/frameworks/opt/gamesdk
+license_url+=/+/f81f888fe11e9540dd580edf5993232172ed3cbe/LICENSE
 license_digest=00f7f4e6f379ec182639009fb3f5e84e683a0f0357c3ec67a89732a77ec15397
 
 mkdir -p "$cache" "$native" "$payload/tuningfork" "$payload/licenses/tuningfork"
@@ -17,8 +19,10 @@ if ! printf '%s  %s\n' "$digest" "$aar" | sha256sum --check --status 2>/dev/null
     printf '%s  %s\n' "$digest" "$aar.part" | sha256sum --check --status
     mv -- "$aar.part" "$aar"
 fi
-if ! printf '%s  %s\n' "$license_digest" "$cache/LICENSE" | sha256sum --check --status 2>/dev/null; then
-    curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 "$license_url?format=TEXT" | base64 -d > "$cache/LICENSE.part"
+if ! printf '%s  %s\n' "$license_digest" "$cache/LICENSE" \
+    | sha256sum --check --status 2>/dev/null; then
+    curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 "$license_url?format=TEXT" \
+        | base64 -d > "$cache/LICENSE.part"
     printf '%s  %s\n' "$license_digest" "$cache/LICENSE.part" | sha256sum --check --status
     mv -- "$cache/LICENSE.part" "$cache/LICENSE"
 fi

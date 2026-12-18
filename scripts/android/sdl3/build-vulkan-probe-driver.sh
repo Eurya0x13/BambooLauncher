@@ -15,7 +15,8 @@ commit=8fae8ce254dfc1344527e05301e43f37dea2df80
 
 if [[ ! -d "$source/.git" ]]; then
     git init --quiet "$source"
-    git -C "$source" fetch --depth 1 --no-tags https://github.com/bylaws/libadrenotools.git "$commit"
+    git -C "$source" fetch --depth 1 \
+        --no-tags https://github.com/bylaws/libadrenotools.git "$commit"
     git -C "$source" checkout --quiet --detach FETCH_HEAD
 fi
 if [[ "$(git -C "$source" rev-parse HEAD)" != "$commit" ]]; then
@@ -55,7 +56,8 @@ else
     unzip -p "$archive" "$driver_library" > "$package/$driver_library"
     unzip -p "$archive" NOTICE.txt > "$package/$driver_notice"
 fi
-printf '\nSource package: %s\nSHA-256: %s\n' "$driver_url" "$driver_sha256" >> "$package/$driver_notice"
+printf '\nSource package: %s\nSHA-256: %s\n' \
+    "$driver_url" "$driver_sha256" >> "$package/$driver_notice"
 
 clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
 "$clang" -Wall -Wextra -O2 -shared -fPIC -I "$source/include" \

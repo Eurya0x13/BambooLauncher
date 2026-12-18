@@ -45,7 +45,8 @@ mkdir -p "$dest/vulkan-notices"
 {
     printf 'Mesa Zink and EGL, %s (Bamboo Android WSI adapter)\n' "${work##*/}"
     cat "$src/docs/license.rst" "$src/licenses/MIT" "$src/licenses/Apache-2.0"
-    grep -hriE '^[ /*]*copyright .*([12][0-9]{3})' --include='*.cc' --include='*.c' --include='*.h' \
+    grep -hriE '^[ /*]*copyright .*([12][0-9]{3})' \
+        --include='*.cc' --include='*.c' --include='*.h' \
         "$src/src/gallium" "$src/src/mesa" "$src/src/egl" "$src/src/compiler" "$src/src/util" \
         | sed -E 's|^[ /*]+||' | LC_ALL=C sort -u
 } > "$dest/vulkan-notices/ZINK-NOTICE"

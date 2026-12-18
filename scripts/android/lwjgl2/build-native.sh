@@ -36,7 +36,8 @@ common="$native/common"
 "$clang" -std=c11 -D_GNU_SOURCE -shared -fPIC -O2 "-Wl,--no-undefined,-soname,$library" \
     -I "$glfw_include" -I "$common" -I "$common/opengl" -I generated/headers \
     "$source_dir/window_jni.c" \
-    "$common"/{common_tools,extal,org_lwjgl_BufferUtils,org_lwjgl_openal_AL,org_lwjgl_openal_ALC10,org_lwjgl_openal_ALC11}.c \
+    "$common"/{common_tools,extal,org_lwjgl_BufferUtils,org_lwjgl_openal_AL}.c \
+    "$common"/org_lwjgl_openal_ALC10.c "$common"/org_lwjgl_openal_ALC11.c \
     "$common"/opengl/{extgl,org_lwjgl_opengl_GLContext,org_lwjgl_opengl_CallbackUtil}.c \
     "$native/linux/linux_al.c" generated/opengl/*.c generated/openal/*.c \
     -L "$native_dir" -lbamboo_game -llog -ldl -o "$staging/$library"

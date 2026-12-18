@@ -52,7 +52,8 @@ ninja -C "$build" -j "${BAMBOO_ANDROID_BUILD_JOBS:-4}" "$target"
 {
     cat "$src/docs/license.rst"
     printf '\nTurnip and Freedreno contributors\n'
-    grep -hriE '^[ /*]*copyright .*([12][0-9]{3})' --include='*.cc' --include='*.c' --include='*.h' \
+    grep -hriE '^[ /*]*copyright .*([12][0-9]{3})' \
+        --include='*.cc' --include='*.c' --include='*.h' \
         "$src/src/freedreno" "$src/src/vulkan/runtime" | sed -E 's|^[ /*]+||' | LC_ALL=C sort -u
     cat "$src/licenses/MIT" "$src/licenses/Apache-2.0"
 } > "$package/TURNIP-NOTICE"

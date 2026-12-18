@@ -45,14 +45,17 @@ cmake -S "$here" -B "$build" -G Ninja \
     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release -DOPENAL_SOURCE="$source" -DALSOFT_REQUIRE_OPENSL=ON \
     -DBAMBOO_OBOE_TEST_OPENSL="${4:-OFF}" \
-    -DALSOFT_BACKEND_OBOE=ON -DALSOFT_REQUIRE_OBOE=ON -DOBOE_SOURCE="$oboe_source" -DBUILD_SHARED_LIBS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_UTILS=OFF -DALSOFT_INSTALL=OFF
+    -DALSOFT_BACKEND_OBOE=ON -DALSOFT_REQUIRE_OBOE=ON -DOBOE_SOURCE="$oboe_source" \
+    -DBUILD_SHARED_LIBS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_UTILS=OFF -DALSOFT_INSTALL=OFF
 cmake --build "$build" --target OpenAL --parallel "${BAMBOO_ANDROID_BUILD_JOBS:-4}"
 mkdir -p -- "$native/openal-notices"
 "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded \
     -o "$native/libopenal.so" "$build/openal/libopenal.so"
 install -m 644 -t "$native/openal-notices" "$source/COPYING" "$source/BSD-3Clause" \
-    "$source/LICENSE-pffft" "$patch_file" "$root/android/game/openal/"{microphone.c,output_defaults.cpp}
+    "$source/LICENSE-pffft" "$patch_file" \
+    "$root/android/game/openal/"{microphone.c,output_defaults.cpp}
 install -m 644 "$source/fmt-11.1.1/LICENSE" "$native/openal-notices/FMT-LICENSE"
 install -m 644 "$oboe_source/LICENSE" "$native/openal-notices/OBOE-LICENSE"
-install -m 644 -t "$native/openal-notices" "$oboe_patch" "$limiter_patch" "$root/android/game/openal/oboe_playback.h"
+install -m 644 -t "$native/openal-notices" "$oboe_patch" "$limiter_patch" \
+    "$root/android/game/openal/oboe_playback.h"
 printf '%s\n' "$url" "$oboe_url" > "$native/openal-notices/SOURCE.txt"

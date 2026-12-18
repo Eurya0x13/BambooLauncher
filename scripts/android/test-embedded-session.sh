@@ -36,9 +36,11 @@ tar -C "$jre" -czf "$work/jre.tar.gz" lib conf release
 "${adb[@]}" shell -T run-as "$package" tar -xzf - -C files/java17 <"$work/jre.tar.gz"
 "${adb[@]}" shell -T run-as "$package" sh -c "'cat > files/embedded-session.jar'" <"$bundle"
 while read -r expected file; do
-    [[ $("${adb[@]}" shell run-as "$package" sha256sum "files/java17/$file" | cut -d ' ' -f1) == "$expected" ]]
+    [[ $("${adb[@]}" shell run-as "$package" sha256sum "files/java17/$file" \
+        | cut -d ' ' -f1) == "$expected" ]]
 done <<< "$checksums"
-[[ $("${adb[@]}" shell run-as "$package" sha256sum files/embedded-session.jar | cut -d ' ' -f1) == "$(sha256sum "$bundle" | cut -d ' ' -f1)" ]]
+[[ $("${adb[@]}" shell run-as "$package" sha256sum files/embedded-session.jar \
+    | cut -d ' ' -f1) == "$(sha256sum "$bundle" | cut -d ' ' -f1)" ]]
 rm -- "$work/jre.tar.gz"
 
 since=$("${adb[@]}" shell date +%s | tr -d '\r').000

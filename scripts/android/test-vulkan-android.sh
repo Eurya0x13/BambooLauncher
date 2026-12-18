@@ -20,7 +20,8 @@ pid="$(phone shell pidof "$app:game")"
 
 wait_for_log() {
     for attempt in {1..24}; do
-        phone logcat -d --pid "$pid" -T "$start" -s BambooGame BambooVulkanProbe > "$out/vulkan-probe.log"
+        phone logcat -d --pid "$pid" -T "$start" \
+            -s BambooGame BambooVulkanProbe > "$out/vulkan-probe.log"
         if rg -q "$1" "$out/vulkan-probe.log"; then return 0; fi
         if rg -q 'BambooVulkanProbe.*ERROR' "$out/vulkan-probe.log"; then break; fi
         sleep 0.5
