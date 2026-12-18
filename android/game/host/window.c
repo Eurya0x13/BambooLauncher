@@ -1504,7 +1504,8 @@ static GLFWbool create_window(_GLFWwindow *window, const _GLFWwndconfig *request
 
 bool bamboo_finish_window(void) {
 #if BAMBOO_ANDROID_VULKAN_GAME
-    // The renderer has exited. Unblock NativeActivity even if the guest failed during surface creation.
+    // The renderer has exited. Unblock NativeActivity even if the guest failed during surface
+    // creation.
     bamboo_sdl_release_vulkan_window();
 #endif
     if (game_window) {

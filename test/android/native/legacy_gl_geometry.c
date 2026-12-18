@@ -381,7 +381,8 @@ int main(int argc, char **argv) {
     get_integer(GL_TEXTURE_BINDING_2D, &binding);
     assert((GLuint)binding == texture_name);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &binding);
-    assert(binding != 0 && (GLuint)binding != texture_name); // Raw names 1 and 2 are already occupied.
+    // Raw names 1 and 2 are already occupied.
+    assert(binding != 0 && (GLuint)binding != texture_name);
     tex_param(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
     tex_param(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 16, 16, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);

@@ -200,14 +200,16 @@ int main(void) {
     comm = "Sound engine";
     for (int i = 0; i < 5; ++i) scan(90, false);
     assert(!count && !writes && !nice_writes);
-    // Unknown threads inheriting Render thread affinity/nice are sanitized back to allowed + nice 0,
+    // Unknown threads inheriting Render thread affinity/nice are sanitized back to allowed + nice
+    // 0,
     // without being fenced onto background cores.
     ++born;
     mask = pools.high;
     current_nice = -10;
     scan(90, false);
     assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
-    // OEM boosters (e.g. HyperOS) can raise Render thread to nice -20; children inheriting -20 + high
+    // OEM boosters (e.g. HyperOS) can raise Render thread to nice -20; children inheriting -20 +
+    // high
     // must still be sanitized back to allowed + nice 0.
     ++born;
     comm = "Netty Local IO ";
@@ -243,7 +245,8 @@ int main(void) {
     comm = "Netty Server IO";
     scan(70, true);
     scan(70, false);
-    // After restoring DH-LOD Builder back to inherited high/-20, Netty Server IO is sanitized to allowed/0.
+    // After restoring DH-LOD Builder back to inherited high/-20, Netty Server IO is sanitized to
+    // allowed/0.
     assert(count == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
     // Worker-Main can start before the render policy. A failed priority write
     // must not cancel the builder load samples or force initial placement.
@@ -297,11 +300,13 @@ int main(void) {
     assert(!writes);
     scan_sched(10, 100, 180, false);
     assert(writes == 1 && CPU_EQUAL(&mask, &pools.background));
-    // While restricted, 5% run + 12% runqueue wait = 17% (> 10%) must NOT release back to big cores.
+    // While restricted, 5% run + 12% runqueue wait = 17% (> 10%) must NOT release back to big
+    // cores.
     scan_sched(5, 50, 120, false);
     scan_sched(5, 50, 120, false);
     assert(writes == 1 && CPU_EQUAL(&mask, &pools.background));
-    // Truly idle (2% run + 2% wait = 4% <= 10%) releases affinity after two windows, keeping nice = 4.
+    // Truly idle (2% run + 2% wait = 4% <= 10%) releases affinity after two windows, keeping nice =
+    // 4.
     scan_sched(2, 20, 20, false);
     scan_sched(2, 20, 20, false);
     assert(writes == 2 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 4);

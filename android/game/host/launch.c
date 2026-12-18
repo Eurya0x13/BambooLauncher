@@ -368,7 +368,8 @@ int bamboo_launch(ANativeActivity *activity) {
              lwjgl->sdl ? "sdl" : "glfw", info.dli_fname);
     snprintf(opengl, sizeof(opengl), "-Dorg.lwjgl.opengl.libname=%s", renderer_library);
     if (mesa_loader) {
-        // RenderPearl passes LWJGL's resolved loader path to SDL and compares the two dispatch pointers.
+        // RenderPearl passes LWJGL's resolved loader path to SDL and compares the two dispatch
+        // pointers.
         snprintf(vulkan_library, sizeof(vulkan_library), "-Dorg.lwjgl.vulkan.libname=%s/%s",
                  libraries, mesa_loader);
     } else {

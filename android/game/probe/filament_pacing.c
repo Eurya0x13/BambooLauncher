@@ -124,7 +124,8 @@ static PresentationTarget choose_target(const FrameTimelines *timelines, int64_t
     PresentationTarget target = {0};
     int64_t closest = INT64_MAX;
     const int64_t preferred = timelines->preferred.present_ns;
-    // At one frame per display beat, a late frame must not move the rest of the queue one beat ahead.
+    // At one frame per display beat, a late frame must not move the rest of the queue one beat
+    // ahead.
     const int64_t extra_lead = step - period <= phase_tolerance_ns ? 0 : 2 * period;
     for (size_t i = 0; i < timelines->count; ++i) {
         const BambooDisplaySlot slot = timelines->slots[i];

@@ -809,7 +809,8 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
     system_swap(0);
     assert(mock.votes == 5 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
 
-    // An idle 60 Hz active mode still votes the panel's peak refresh rate when capped, uncapped, or VSync is off.
+    // An idle 60 Hz active mode still votes the panel's peak refresh rate when capped, uncapped, or
+    // VSync is off.
     mock.timing = (BambooDisplayTiming){
         .revision = 4, .physical_millihz = 60000, .effective_millihz = 60000, .max_millihz = 120000};
     bamboo_pacing_interval(&state, 0, true);
@@ -823,7 +824,8 @@ static void test_fractional_swap_and_vote_lifecycle(void) {
 
     assert(bamboo_pacing_target_millihz() == 120000);
     mock.reject_fixed = true;
-    // Non-EGL (Vulkan) surfaces still vote peak display rate, reapply after swapchain rebuild, and clear on release.
+    // Non-EGL (Vulkan) surfaces still vote peak display rate, reapply after swapchain rebuild, and
+    // clear on release.
     bamboo_pacing_vote_surface(&primary, 2);
     assert(mock.votes == 7 && mock.requested_rate == 120.0f && bamboo_pacing_display_vote() == 120000);
     bamboo_pacing_vote_surface(&primary, 2);
