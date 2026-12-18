@@ -5,6 +5,12 @@ use std::io::Cursor;
 
 pub struct CapeTexture(RgbaImage);
 
+impl CapeTexture {
+    pub fn rgba(&self) -> &RgbaImage {
+        &self.0
+    }
+}
+
 impl Wardrobe {
     pub fn active_skin(&self) -> Option<Skin> {
         let current = self.skins.iter().find(|s| s.state == "ACTIVE")?;

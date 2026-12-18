@@ -1,6 +1,9 @@
+mod model;
+mod player;
 use super::*;
 use crate::desktop::app_shell::Route;
 use crate::minecraft::account::skin::{self, Change, Model, Skin, Wardrobe};
+use gpui_kit::AppContext as _;
 use gpui_kit::px;
 use gpui_kit::{App, Asset, Image, ImageFormat, PathPromptOptions, Pixels, img};
 
@@ -57,10 +60,12 @@ pub(in crate::desktop) fn head(
 struct Preview {
     skin: Skin,
     views: Arc<Image>,
+    atlas: Arc<image::RgbaImage>,
 }
 impl Preview {
     fn new(skin: Skin, cape: Option<&skin::CapeTexture>) -> anyhow::Result<Self> {
         Ok(Self {
+            atlas: Arc::new(skin.rgba()?),
             views: Arc::new(Image::from_bytes(ImageFormat::Png, skin.preview(cape)?)),
             skin,
         })
@@ -105,8 +110,22 @@ pub(super) struct Form {
     cape: Option<Arc<skin::CapeTexture>>,
     tiles: Vec<Tile>,
     pending: Option<usize>,
+    player: Entity<player::Player>,
     busy: bool,
     error: Option<String>,
+}
+
+impl Form {
+    fn sync_player(&self, cx: &mut Context<AppShell>) {
+        let preview = self
+            .pending
+            .and_then(|i| self.tiles.get(i))
+            .map(|t| &t.preview)
+            .or(self.current.as_ref());
+        self.player.update(cx, |player, cx| {
+            player.select(preview, self.cape.clone(), cx)
+        });
+    }
 }
 
 fn model_label(model: Model) -> &'static str {
@@ -141,6 +160,7 @@ impl AppShell {
             cape: None,
             tiles: Vec::new(),
             pending: None,
+            player: cx.new(|cx| player::Player::new(window, cx)),
             busy: false,
             error: None,
         };
@@ -233,6 +253,7 @@ impl AppShell {
                                 form.data = Some(data);
                                 form.current = current;
                                 form.cape = cape;
+                                form.sync_player(cx);
                             }
                             Err(e) => {
                                 form.data = None;
@@ -304,6 +325,7 @@ impl AppShell {
                             .retain(|old| !old.local || old.preview.skin != tile.preview.skin);
                         form.pending = Some(form.tiles.len());
                         form.tiles.push(tile);
+                        form.sync_player(cx);
                     }
                     Ok(None) => {}
                     Err(e) => form.error = Some(format!("{e:#}")),
@@ -348,6 +370,7 @@ impl AppShell {
                     Ok(()) => {
                         form.tiles.remove(index);
                         form.pending = None;
+                        form.sync_player(cx);
                         form.error = None;
                     }
                     Err(err) => form.error = Some(err.to_string()),
@@ -413,11 +436,6 @@ impl AppShell {
         let width = f32::from(layout.width) / self.appearance.ui_scale();
         let stacked = width < 720.;
         let left_width = (width * 0.4).clamp(290., 420.);
-        let picture = if stacked {
-            (width - 80.).clamp(120., 220.)
-        } else {
-            left_width - 48.
-        };
         let colors = palette(cx);
         let mut left = self
             .workspace_panel(cx)
@@ -440,11 +458,12 @@ impl AppShell {
                 column()
                     .w_full()
                     .items_center()
-                    .py(SPACE_S4)
-                    .children(preview.map(|p| {
-                        img(p.views.clone())
-                            .w(ui_length(px(picture)))
-                            .h(ui_length(px(picture * 0.8)))
+                    .gap(SPACE_S2)
+                    .children(preview.map(|_| {
+                        div()
+                            .w_full()
+                            .max_w(ui_length(px(284.)))
+                            .child(form.player.clone())
                     }))
                     .when(preview.is_none(), |d| {
                         d.child(muted(tr!("暂时无法预览皮肤"), cx))
@@ -487,6 +506,7 @@ impl AppShell {
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if let Some(f) = view.skin_form() {
                                     f.pending = None;
+                                    f.sync_player(cx);
                                     f.error = None;
                                     cx.notify();
                                 }
@@ -558,6 +578,7 @@ impl AppShell {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(f) = view.skin_form() {
                             f.pending = Some(index);
+                            f.sync_player(cx);
                             f.error = None;
                             cx.notify();
                         }

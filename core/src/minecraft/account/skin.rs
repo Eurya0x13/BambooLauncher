@@ -79,7 +79,7 @@ impl Skin {
         Ok(data)
     }
 
-    pub(super) fn rgba(&self) -> Result<image::RgbaImage> {
+    pub fn rgba(&self) -> Result<image::RgbaImage> {
         Ok(decode(&self.bytes()?, self.model)?.to_rgba8())
     }
 
