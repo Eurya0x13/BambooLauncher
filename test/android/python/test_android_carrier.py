@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -12,7 +13,8 @@ from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts/android"
-RUNTIMES = runpy.run_path(str(SCRIPTS / "prepare-runtimes.py"))
+with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+    RUNTIMES = runpy.run_path(str(SCRIPTS / "prepare-runtimes.py"))
 
 
 class AndroidCarrierTest(unittest.TestCase):
@@ -90,7 +92,8 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
         cached = self.cache / ".releases" / env["BAMBOO_JDK_SUMS_SHA256"] / name
         cached.write_bytes(b"broken")
         self.run_release(env, success=False)
-        self.assertEqual((self.cache / name).read_bytes(), (self.root / "offline" / name).read_bytes())
+        self.assertEqual((self.cache / name).read_bytes(),
+                         (self.root / "offline" / name).read_bytes())
         (self.root / "offline").rename(dist)
         calls.unlink()
         self.run_release(env)
