@@ -38,7 +38,11 @@ pub const Light = struct {
         const squared = x * x + y * y + z * z;
         if (squared > 0 and std.math.isFinite(squared)) {
             const inverse = 1 / @sqrt(squared);
-            self.direction = .{ @floatCast(x * inverse), @floatCast(y * inverse), @floatCast(z * inverse) };
+            self.direction = .{
+                @floatCast(x * inverse),
+                @floatCast(y * inverse),
+                @floatCast(z * inverse),
+            };
         } else {
             self.direction = @splat(0);
         }

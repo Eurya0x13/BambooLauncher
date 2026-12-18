@@ -97,7 +97,17 @@ pub fn normalTransform(m: Matrix) [9]f32 {
     const det = a[0] * x[0] + a[1] * x[1] + a[2] * x[2];
     if (det == 0) return .{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     const scale_inverse = 1 / det;
-    return .{ x[0] * scale_inverse, x[1] * scale_inverse, x[2] * scale_inverse, y[0] * scale_inverse, y[1] * scale_inverse, y[2] * scale_inverse, z[0] * scale_inverse, z[1] * scale_inverse, z[2] * scale_inverse };
+    return .{
+        x[0] * scale_inverse,
+        x[1] * scale_inverse,
+        x[2] * scale_inverse,
+        y[0] * scale_inverse,
+        y[1] * scale_inverse,
+        y[2] * scale_inverse,
+        z[0] * scale_inverse,
+        z[1] * scale_inverse,
+        z[2] * scale_inverse,
+    };
 }
 
 fn Stack(comptime capacity: usize) type {

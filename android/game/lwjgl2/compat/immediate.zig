@@ -65,12 +65,17 @@ pub const Capture = struct {
         var pending = self.pending.iterator();
         while (pending.next()) |slot| {
             const i = @intFromEnum(slot);
-            if (std.mem.eql(u8, std.mem.asBytes(&self.first[i]), std.mem.asBytes(&values[i]))) continue;
+            if (std.mem.eql(
+                u8,
+                std.mem.asBytes(&self.first[i]),
+                std.mem.asBytes(&values[i]),
+            )) continue;
             next.add(slot);
             added.insert(slot);
         }
         if (next.stride != self.layout.stride) {
-            const capacity = std.math.mul(usize, self.count + 1, next.stride) catch return error.OutOfMemory;
+            const capacity = std.math.mul(usize, self.count +
+                1, next.stride) catch return error.OutOfMemory;
             try self.data.ensureTotalCapacity(allocator, capacity);
             self.data.items.len = self.count * next.stride;
             // Grow in place, preserving the attributes used by earlier vertices.

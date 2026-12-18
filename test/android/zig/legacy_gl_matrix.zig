@@ -54,7 +54,8 @@ fn fakeResolver(name: [*:0]const u8) callconv(.c) ?gl.Proc {
     const symbol = std.mem.span(name);
     if (std.mem.eql(u8, symbol, "glActiveTexture")) return @ptrCast(&fakeActiveTexture);
     if (std.mem.eql(u8, symbol, "glGetError")) return @ptrCast(&fakeGetError);
-    if (std.mem.eql(u8, symbol, "glGetFloatv") and !fail_float_query) return @ptrCast(&fakeGetFloat);
+    if (std.mem.eql(u8, symbol, "glGetFloatv") and
+        !fail_float_query) return @ptrCast(&fakeGetFloat);
     if (std.mem.eql(u8, symbol, "glGetIntegerv")) return @ptrCast(&fakeGetInt);
     if (std.mem.eql(u8, symbol, "glBindBuffer")) return @ptrCast(&fakeBindBuffer);
     if (std.mem.eql(u8, symbol, "glBindTexture")) return @ptrCast(&fakeBindBuffer);
@@ -86,8 +87,14 @@ test "backend forwards GL functions and refuses an incomplete table" {
     fail_float_query = false;
     try std.testing.expect(gl.bambooLegacyGlBind(&token, fakeResolver));
 
-    try std.testing.expectEqual(@as(gl.Proc, @ptrCast(&fakeClear)), gl.bambooLegacyGlGetProcAddress("glClear"));
-    try std.testing.expectEqual(@as(gl.Proc, @ptrCast(&fakeGenBuffers)), gl.bambooLegacyGlGetProcAddress("glGenBuffersARB"));
+    try std.testing.expectEqual(@as(
+        gl.Proc,
+        @ptrCast(&fakeClear),
+    ), gl.bambooLegacyGlGetProcAddress("glClear"));
+    try std.testing.expectEqual(@as(
+        gl.Proc,
+        @ptrCast(&fakeGenBuffers),
+    ), gl.bambooLegacyGlGetProcAddress("glGenBuffersARB"));
     try std.testing.expectEqual(null, gl.bambooLegacyGlGetProcAddress("glUnknown"));
     const query_int = try proc(QueryInt, "glGetIntegerv");
     var integer: [1]i32 = undefined;
@@ -122,7 +129,10 @@ test "modelview and projection use OpenGL column-major post multiplication" {
     set_mode(0x1701);
     ortho(0, 8, 0, 4, -2, 2);
     model(0x0BA7, &state);
-    try std.testing.expectEqual([16]f32{ 0.25, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, -0.5, 0, -1, -1, 0, 1 }, state);
+    try std.testing.expectEqual(
+        [16]f32{ 0.25, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, -0.5, 0, -1, -1, 0, 1 },
+        state,
+    );
     ortho(3, 3, 0, 4, -2, 2);
     const get_error = try proc(GetError, "glGetError");
     try std.testing.expectEqual(0x0501, get_error());

@@ -238,8 +238,12 @@ pub export fn bambooLegacyGlGetProcAddress(name: [*:0]const u8) ?Proc {
         if (std.mem.eql(u8, requested, entry[0])) return @ptrCast(entry[1]);
     }
     inline for (@typeInfo(Uniforms).@"struct".fields) |field| {
-        if (std.mem.eql(u8, requested, field.name) or std.mem.eql(u8, requested, field.name ++ "ARB")) {
-            if (state.uniforms == null) state.uniforms = api.load(Uniforms, state.resolve) orelse return null;
+        if (std.mem.eql(u8, requested, field.name) or
+            std.mem.eql(u8, requested, field.name ++ "ARB"))
+        {
+            if (state.uniforms == null) {
+                state.uniforms = api.load(Uniforms, state.resolve) orelse return null;
+            }
             return uniformEntry(field.name, field.type);
         }
     }
@@ -277,7 +281,8 @@ fn glGetIntegerv(name: Enum, values: [*]i32) callconv(.c) void {
         0x0D39 => matrix.State.texture_depth, // GL_MAX_TEXTURE_STACK_DEPTH
         0x84E2 => matrix.texture_units, // GL_MAX_TEXTURE_UNITS
         0x84E1 => @intCast(texture0 + state.client_texture), // GL_CLIENT_ACTIVE_TEXTURE
-        0x8069 => @bitCast(state.bound_textures[state.matrices.active_texture]), // GL_TEXTURE_BINDING_2D
+        // GL_TEXTURE_BINDING_2D
+        0x8069 => @bitCast(state.bound_textures[state.matrices.active_texture]),
         0x0B54 => if (state.fixed_state.flat) 0x1D00 else 0x1D01, // GL_SHADE_MODEL
         0x0D31 => 2, // GL_MAX_LIGHTS
         0x0B31 => max_list_depth, // GL_MAX_LIST_NESTING
@@ -392,7 +397,8 @@ fn textureSlot(state: *const Context) geometry.Slot {
 
 fn glClientActiveTexture(unit: Enum) callconv(.c) void {
     const state = current() orelse return;
-    if (unit < texture0 or unit >= texture0 + matrix.texture_units) return state.recordError(.invalid_enum);
+    if (unit < texture0 or unit >= texture0 +
+        matrix.texture_units) return state.recordError(.invalid_enum);
     state.client_texture = unit - texture0;
 }
 
@@ -411,7 +417,9 @@ fn glDeleteBuffers(count: i32, buffers: [*]const u32) callconv(.c) void {
     state.backend.glDeleteBuffers(count, buffers);
     const deleted = buffers[0..@intCast(count)];
     if (std.mem.indexOfScalar(u32, deleted, state.array_buffer) != null) state.array_buffer = 0;
-    if (state.copy_read_buffer != 0 and std.mem.indexOfScalar(u32, deleted, state.copy_read_buffer) != null) {
+    if (state.copy_read_buffer != 0 and
+        std.mem.indexOfScalar(u32, deleted, state.copy_read_buffer) != null)
+    {
         state.copy_read_buffer = 0;
     }
     if (state.renderer) |*renderer| renderer.invalidateDeletedBuffers(deleted);
@@ -421,7 +429,8 @@ fn glGenTextures(count: i32, names: [*]u32) callconv(.c) void {
     const state = current() orelse return;
     if (count < 0) return state.recordError(.invalid_value);
     const amount: u32 = @intCast(count);
-    state.textures.ensureUnusedCapacity(std.heap.c_allocator, amount) catch return state.recordError(.out_of_memory);
+    state.textures.ensureUnusedCapacity(std.heap.c_allocator, amount) catch
+        return state.recordError(.out_of_memory);
     for (names[0..amount]) |*name| {
         while (state.next_texture_name == 0 or state.textures.contains(state.next_texture_name)) {
             state.next_texture_name +%= 1;
@@ -437,7 +446,8 @@ fn glBindTexture(target: Enum, name: u32) callconv(.c) void {
     if (target != texture_2d) return state.recordError(.invalid_enum);
     var native: u32 = 0;
     if (name != 0) {
-        const entry = state.textures.getOrPut(std.heap.c_allocator, name) catch return state.recordError(.out_of_memory);
+        const entry = state.textures.getOrPut(std.heap.c_allocator, name) catch
+            return state.recordError(.out_of_memory);
         if (!entry.found_existing) entry.value_ptr.* = 0;
         if (entry.value_ptr.* == 0) {
             // Compatibility GL can bind a name again after DeleteTextures.
@@ -464,9 +474,16 @@ fn glDeleteTextures(count: i32, names: [*]const u32) callconv(.c) void {
     }
 }
 
-fn glFramebufferTexture2D(target: Enum, attachment: Enum, texture_target: Enum, name: u32, level: i32) callconv(.c) void {
+fn glFramebufferTexture2D(
+    target: Enum,
+    attachment: Enum,
+    texture_target: Enum,
+    name: u32,
+    level: i32,
+) callconv(.c) void {
     const state = current() orelse return;
-    const native = if (name == 0) 0 else state.textures.get(name) orelse return state.recordError(.invalid_operation);
+    const native = if (name == 0) 0 else state.textures.get(name) orelse
+        return state.recordError(.invalid_operation);
     if (name != 0 and native == 0) return state.recordError(.invalid_operation);
     state.backend.glFramebufferTexture2D(target, attachment, texture_target, native, level);
 }
@@ -477,13 +494,16 @@ fn legacyClamp(name: Enum) bool {
 
 fn glTexParameteri(target: Enum, name: Enum, value: i32) callconv(.c) void {
     const state = current() orelse return;
-    const translated = if (target == texture_2d and legacyClamp(name) and value == 0x2900) 0x812F else value;
-    state.backend.glTexParameteri(target, name, translated); // GL_CLAMP_TO_EDGE for vanilla's framebuffer blit
+    const translated = if (target == texture_2d and
+        legacyClamp(name) and value == 0x2900) 0x812F else value;
+    // GL_CLAMP_TO_EDGE for vanilla's framebuffer blit
+    state.backend.glTexParameteri(target, name, translated);
 }
 
 fn glTexParameterf(target: Enum, name: Enum, value: f32) callconv(.c) void {
     const state = current() orelse return;
-    const translated = if (target == texture_2d and legacyClamp(name) and value == 0x2900) 0x812F else value;
+    const translated = if (target == texture_2d and
+        legacyClamp(name) and value == 0x2900) 0x812F else value;
     state.backend.glTexParameterf(target, name, translated);
 }
 
@@ -513,7 +533,12 @@ fn uniformEntry(comptime name: []const u8, comptime T: type) Proc {
             }
         }.call,
         4 => &struct {
-            fn call(location: i32, count: i32, transpose: u8, values: [*]const f32) callconv(.c) void {
+            fn call(
+                location: i32,
+                count: i32,
+                transpose: u8,
+                values: [*]const f32,
+            ) callconv(.c) void {
                 const state = current() orelse return;
                 restoreProgram(state);
                 @field(state.uniforms.?, name)(location, count, transpose, values);
@@ -611,7 +636,14 @@ fn glDisableClientState(capability: Enum) callconv(.c) void {
     clientEnabled(capability, false);
 }
 
-fn setPointer(state: *Context, slot: geometry.Slot, count: i32, kind: Enum, stride: i32, address: ?*const anyopaque) void {
+fn setPointer(
+    state: *Context,
+    slot: geometry.Slot,
+    count: i32,
+    kind: Enum,
+    stride: i32,
+    address: ?*const anyopaque,
+) void {
     const minimum: i32 = switch (slot) {
         .position => 2,
         .color, .normal => 3,
@@ -628,12 +660,22 @@ fn setPointer(state: *Context, slot: geometry.Slot, count: i32, kind: Enum, stri
     };
 }
 
-fn glVertexPointer(count: i32, kind: Enum, stride: i32, address: ?*const anyopaque) callconv(.c) void {
+fn glVertexPointer(
+    count: i32,
+    kind: Enum,
+    stride: i32,
+    address: ?*const anyopaque,
+) callconv(.c) void {
     const state = current() orelse return;
     setPointer(state, .position, count, kind, stride, address);
 }
 
-fn glColorPointer(count: i32, kind: Enum, stride: i32, address: ?*const anyopaque) callconv(.c) void {
+fn glColorPointer(
+    count: i32,
+    kind: Enum,
+    stride: i32,
+    address: ?*const anyopaque,
+) callconv(.c) void {
     const state = current() orelse return;
     setPointer(state, .color, count, kind, stride, address);
 }
@@ -643,7 +685,12 @@ fn glNormalPointer(kind: Enum, stride: i32, address: ?*const anyopaque) callconv
     setPointer(state, .normal, 3, kind, stride, address);
 }
 
-fn glTexCoordPointer(count: i32, kind: Enum, stride: i32, address: ?*const anyopaque) callconv(.c) void {
+fn glTexCoordPointer(
+    count: i32,
+    kind: Enum,
+    stride: i32,
+    address: ?*const anyopaque,
+) callconv(.c) void {
     const state = current() orelse return;
     setPointer(state, textureSlot(state), count, kind, stride, address);
 }
@@ -657,14 +704,29 @@ fn glColor3f(r: f32, g: f32, b: f32) callconv(.c) void {
     glColor4f(r, g, b, 1);
 }
 
-fn drawArrays(state: *Context, arrays: *const [geometry.slot_count]geometry.Array, mode: Enum, first: i32, count: i32) void {
+fn drawArrays(
+    state: *Context,
+    arrays: *const [geometry.slot_count]geometry.Array,
+    mode: Enum,
+    first: i32,
+    count: i32,
+) void {
     if (first < 0 or count < 0) return state.recordError(.invalid_value);
     if (mode > 7) return state.recordError(.invalid_enum);
     if (count == 0) return;
-    if (!arrays[@intFromEnum(geometry.Slot.position)].enabled) return state.recordError(.invalid_operation);
+    if (!arrays[@intFromEnum(geometry.Slot.position)].enabled) {
+        return state.recordError(.invalid_operation);
+    }
     const renderer = ensureRenderer(state) orelse return;
     if (state.display_lists.recording != null) {
-        const stored = renderer.store(arrays, mode, first, count, state.array_buffer, state.copy_read_buffer) catch
+        const stored = renderer.store(
+            arrays,
+            mode,
+            first,
+            count,
+            state.array_buffer,
+            state.copy_read_buffer,
+        ) catch
             return state.recordError(.invalid_operation);
         submit(state, .{ .draw = stored });
     } else {
@@ -713,7 +775,8 @@ fn render(
     first: i32,
     count: i32,
 ) void {
-    renderer.draw(drawState(state, arrays, constants, mode, first, count)) catch state.recordError(.invalid_operation);
+    renderer.draw(drawState(state, arrays, constants, mode, first, count)) catch
+        state.recordError(.invalid_operation);
 }
 
 fn glDrawArrays(mode: Enum, first: i32, count: i32) callconv(.c) void {
@@ -738,7 +801,14 @@ fn glFogf(name: Enum, value: f32) callconv(.c) void {
     const state = current() orelse return;
     const fog = &state.fixed_state.fog;
     if (name == 0x0B65) { // GL_FOG_MODE
-        const mode: i32 = if (value == 0x0800) 1 else if (value == 0x0801) 2 else if (value == 0x2601) 3 else return state.recordError(.invalid_enum);
+        const mode: i32 = if (value == 0x0800)
+            1
+        else if (value == 0x0801)
+            2
+        else if (value == 0x2601)
+            3
+        else
+            return state.recordError(.invalid_enum);
         if (fog.mode == mode) return;
         fog.mode = mode;
     } else {
@@ -818,7 +888,8 @@ fn glShadeModel(mode: Enum) callconv(.c) void {
 
 fn glMultiTexCoord2f(unit: Enum, s: f32, t: f32) callconv(.c) void {
     const state = current() orelse return;
-    if (unit < texture0 or unit >= texture0 + matrix.texture_units) return state.recordError(.invalid_enum);
+    if (unit < texture0 or unit >= texture0 +
+        matrix.texture_units) return state.recordError(.invalid_enum);
     const slot: geometry.Slot = @enumFromInt(@intFromEnum(geometry.Slot.uv) + unit - texture0);
     setAttribute(state, slot, .{ s, t, 0, 1 });
 }
@@ -899,7 +970,12 @@ fn executeList(state: *Context, name: u32, depth: usize, batch: ?*geometry.ListB
     for (list.items) |*item| execute(state, item, depth + 1, batch);
 }
 
-fn execute(state: *Context, command: *const lists.Command, depth: usize, batch: ?*geometry.ListBatch) void {
+fn execute(
+    state: *Context,
+    command: *const lists.Command,
+    depth: usize,
+    batch: ?*geometry.ListBatch,
+) void {
     // Nested calls share the current batch. Commands that affect state or
     // replay immediate-mode vertices must see all preceding draws submitted.
     if (batch) |pending| switch (command.*) {
@@ -907,7 +983,10 @@ fn execute(state: *Context, command: *const lists.Command, depth: usize, batch: 
         else => flushListDraws(state, pending),
     };
     switch (command.*) {
-        .matrix => |op| if (state.primitive == null) applyMatrix(state, op) else state.recordError(.invalid_operation),
+        .matrix => |op| if (state.primitive == null)
+            applyMatrix(state, op)
+        else
+            state.recordError(.invalid_operation),
         .attribute => |value| applyAttribute(state, value.slot, value.value),
         .draw => |*draw| {
             if (state.primitive != null) return state.recordError(.invalid_operation);
@@ -924,7 +1003,12 @@ fn execute(state: *Context, command: *const lists.Command, depth: usize, batch: 
         },
         .primitive => |primitive| replayPrimitive(state, primitive, depth),
         .call => |name| executeList(state, name, depth, batch),
-        .call_offset => |offset| executeList(state, state.display_lists.base +% offset, depth, batch),
+        .call_offset => |offset| executeList(
+            state,
+            state.display_lists.base +% offset,
+            depth,
+            batch,
+        ),
         .base => |base| if (state.primitive == null) {
             state.display_lists.base = base;
         } else state.recordError(.invalid_operation),
@@ -985,13 +1069,15 @@ fn glNewList(name: u32, mode: Enum) callconv(.c) void {
     const state = current() orelse return;
     if (name == 0) return state.recordError(.invalid_value);
     if (mode != 0x1300 and mode != 0x1301) return state.recordError(.invalid_enum);
-    if (state.display_lists.recording != null or state.primitive != null) return state.recordError(.invalid_operation);
+    if (state.display_lists.recording != null or
+        state.primitive != null) return state.recordError(.invalid_operation);
     state.display_lists.recording = .{ .name = name, .execute = mode == 0x1301 };
 }
 
 fn glEndList() callconv(.c) void {
     const state = current() orelse return;
-    if (state.display_lists.recording == null or state.primitive != null) return state.recordError(.invalid_operation);
+    if (state.display_lists.recording == null or
+        state.primitive != null) return state.recordError(.invalid_operation);
     const old = state.display_lists.finish() catch return state.recordError(.out_of_memory);
     if (old) |list| lists.State.free(list, if (state.renderer) |*gpu| gpu else null);
 }
@@ -1008,7 +1094,8 @@ fn glCallList(name: u32) callconv(.c) void {
 fn glCallLists(count: i32, kind: Enum, offsets: ?[*]const u8) callconv(.c) void {
     const state = current() orelse return;
     if (count < 0) return state.recordError(.invalid_value);
-    const format = std.enums.fromInt(lists.OffsetType, kind) orelse return state.recordError(.invalid_enum);
+    const format = std.enums.fromInt(lists.OffsetType, kind) orelse
+        return state.recordError(.invalid_enum);
     if (count == 0) return;
     const data = offsets orelse return state.recordError(.invalid_value);
     const length: usize = @intCast(count);
@@ -1016,11 +1103,13 @@ fn glCallLists(count: i32, kind: Enum, offsets: ?[*]const u8) callconv(.c) void 
     if (state.display_lists.recording == null) {
         var batch: geometry.ListBatch = .{};
         for (0..length) |i| {
-            executeList(state, state.display_lists.base +% format.read(data + i * width), 0, &batch);
+            executeList(state, state.display_lists.base +% format.read(data +
+                i * width), 0, &batch);
         }
         flushListDraws(state, &batch);
     } else if (state.primitive != null) {
-        for (0..length) |i| recordPrimitiveStep(state, .{ .call_offset = format.read(data + i * width) });
+        for (0..length) |i| recordPrimitiveStep(state, .{ .call_offset = format.read(data +
+            i * width) });
     } else {
         for (0..length) |i| submit(state, .{ .call_offset = format.read(data + i * width) });
     }
@@ -1035,7 +1124,8 @@ fn glListBase(base: u32) callconv(.c) void {
 fn glDeleteLists(first: u32, range: i32) callconv(.c) void {
     const state = current() orelse return;
     if (range < 0) return state.recordError(.invalid_value);
-    const end = @min(@as(u64, first) + @as(u64, @intCast(range)), @as(u64, std.math.maxInt(u32)) + 1);
+    const end = @min(@as(u64, first) + @as(u64, @intCast(range)), @as(u64, std.math.maxInt(u32)) +
+        1);
     // Most deletes remove a small contiguous run of generated names.
     for (first..end) |id| {
         if (state.display_lists.entries.fetchRemove(@intCast(id))) |entry| {
@@ -1069,7 +1159,8 @@ fn glVertex3f(x: f32, y: f32, z: f32) callconv(.c) void {
 }
 
 fn renderImmediate(state: *Context, mode: Enum) void {
-    const count = std.math.cast(i32, state.immediate.count) orelse return state.recordError(.invalid_value);
+    const count = std.math.cast(i32, state.immediate.count) orelse
+        return state.recordError(.invalid_value);
     if (count == 0) return;
     const renderer = ensureRenderer(state) orelse return;
     const arrays = state.immediate.arrays();
@@ -1092,7 +1183,12 @@ fn replayPrimitive(state: *Context, primitive: lists.Primitive, depth: usize) vo
         switch (step) {
             .attribute => |attribute| applyAttribute(state, attribute.slot, attribute.value),
             .call => |name| executeList(state, name, depth, null),
-            .call_offset => |offset| executeList(state, state.display_lists.base +% offset, depth, null),
+            .call_offset => |offset| executeList(
+                state,
+                state.display_lists.base +% offset,
+                depth,
+                null,
+            ),
             .vertex => |position| state.immediate.append(position, &state.constants) catch {
                 state.recordError(.out_of_memory);
                 state.primitive = null;
@@ -1130,7 +1226,8 @@ fn storePrimitive(state: *Context, mode: Enum) void {
     // Attributes never set before a vertex stay disabled and are read from the caller.
     const count = std.math.cast(i32, vertex_count) orelse return state.recordError(.invalid_value);
     const commands = &state.display_lists.recording.?.commands;
-    commands.ensureUnusedCapacity(std.heap.c_allocator, written.count() + @intFromBool(count > 0)) catch
+    commands.ensureUnusedCapacity(std.heap.c_allocator, written.count() + @intFromBool(count >
+        0)) catch
         return state.recordError(.out_of_memory);
     state.immediate.begin(vertex_attributes);
     var values = state.constants;
@@ -1145,7 +1242,14 @@ fn storePrimitive(state: *Context, mode: Enum) void {
     if (count > 0) {
         const renderer = ensureRenderer(state) orelse return;
         const arrays = state.immediate.arrays();
-        const draw = renderer.store(&arrays, mode, 0, count, state.array_buffer, state.copy_read_buffer) catch
+        const draw = renderer.store(
+            &arrays,
+            mode,
+            0,
+            count,
+            state.array_buffer,
+            state.copy_read_buffer,
+        ) catch
             return state.recordError(.invalid_operation);
         submit(state, .{ .draw = draw });
     }

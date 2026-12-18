@@ -83,7 +83,8 @@ fn interleavedSpan(arrays: *const [slot_count]Array, first: usize, count: usize)
     for (arrays) |array| {
         if (!array.enabled or array.pointer.buffer != position.buffer) continue;
         const pointer = array.pointer;
-        if (pointer.stride != position.stride or (pointer.buffer == 0 and pointer.address == 0)) return null;
+        if (pointer.stride != position.stride or
+            (pointer.buffer == 0 and pointer.address == 0)) return null;
         const size = (Pointer.componentSize(pointer.kind) orelse return error.InvalidVertexType) *
             @as(usize, @intCast(pointer.components));
         base = @min(base, pointer.address);
@@ -105,7 +106,10 @@ fn prepareDraw(arrays: *const [slot_count]Array, first: usize, count: usize) !Pr
     if (shared) |span| {
         prepared.shared = .{
             .buffer = shared_buffer,
-            .offset = if (shared_buffer == 0) try prepared.append(span.address, span.size) else span.address,
+            .offset = if (shared_buffer == 0)
+                try prepared.append(span.address, span.size)
+            else
+                span.address,
         };
     }
     for (&prepared.arrays) |*array| {
@@ -120,7 +124,11 @@ fn prepareDraw(arrays: *const [slot_count]Array, first: usize, count: usize) !Pr
             @as(usize, @intCast(pointer.components));
         const stride = if (pointer.stride == 0) size else @as(usize, @intCast(pointer.stride));
         pointer.stride = @intCast(stride);
-        pointer.address = try std.math.add(usize, pointer.address, try std.math.mul(usize, first, stride));
+        pointer.address = try std.math.add(usize, pointer.address, try std.math.mul(
+            usize,
+            first,
+            stride,
+        ));
         if (pointer.buffer == 0) {
             const bytes = try std.math.add(usize, try std.math.mul(usize, count - 1, stride), size);
             pointer.address = try prepared.append(pointer.address, bytes);
@@ -137,14 +145,20 @@ const PersistentMapping = struct {
 
     fn supported(resolve: api.Resolver) ?PersistentMapping {
         const mapping = api.load(PersistentMapping, resolve) orelse return null;
-        const getInteger: *const fn (u32, *i32) callconv(.c) void = @ptrCast(resolve("glGetIntegerv") orelse return null);
+        const getInteger: *const fn (
+            u32,
+            *i32,
+        ) callconv(.c) void = @ptrCast(resolve("glGetIntegerv") orelse return null);
         var major: i32 = 0;
         var minor: i32 = 0;
         getInteger(0x821B, &major); // GL_MAJOR_VERSION
         getInteger(0x821C, &minor); // GL_MINOR_VERSION
         if (major > 4 or (major == 4 and minor >= 4)) return mapping;
 
-        const getString: *const fn (u32, u32) callconv(.c) ?[*:0]const u8 = @ptrCast(resolve("glGetStringi") orelse return null);
+        const getString: *const fn (
+            u32,
+            u32,
+        ) callconv(.c) ?[*:0]const u8 = @ptrCast(resolve("glGetStringi") orelse return null);
         var count: i32 = 0;
         getInteger(0x821D, &count); // GL_NUM_EXTENSIONS
         for (0..@intCast(@max(count, 0))) |index| {
@@ -208,7 +222,8 @@ pub const StoredDraw = struct {
     }
 
     fn compatible(self: *const StoredDraw, other: *const StoredDraw) bool {
-        if (self.page != other.page or self.mode != other.mode or self.stride() != other.stride()) return false;
+        if (self.page != other.page or self.mode != other.mode or
+            self.stride() != other.stride()) return false;
         const base = self.batch_offset.?;
         const other_base = other.batch_offset.?;
         if (base % self.stride() != other_base % self.stride()) return false;
@@ -252,7 +267,8 @@ pub const ListBatch = struct {
 
     pub fn append(self: *ListBatch, draw: *const StoredDraw) bool {
         const vertices: usize = @intCast(draw.count);
-        if (self.len == self.draws.len or vertices > max_batch_vertices - self.vertices) return false;
+        if (self.len == self.draws.len or vertices >
+            max_batch_vertices - self.vertices) return false;
         if (self.len != 0 and !self.draws[0].compatible(draw)) return false;
         self.draws[self.len] = draw;
         self.len += 1;
@@ -315,7 +331,12 @@ pub const Renderer = struct {
             data[i * 6 ..][0..6].* = quadIndices(base);
         }
         if (self.index_capacity == 0) self.gl.glBindBuffer(element_array_buffer, self.indices);
-        self.gl.glBufferData(element_array_buffer, @intCast(data.len * @sizeOf(u32)), data.ptr, static_draw);
+        self.gl.glBufferData(
+            element_array_buffer,
+            @intCast(data.len * @sizeOf(u32)),
+            data.ptr,
+            static_draw,
+        );
         self.index_capacity = capacity;
     }
 
@@ -351,7 +372,12 @@ pub const Renderer = struct {
         self.bindArrayBuffer(binding, self.upload_buffer);
         if (self.mapping) |mapping| {
             mapping.glBufferStorage(array_buffer, upload_capacity, null, persistent_write);
-            self.mapped_upload = mapping.glMapBufferRange(array_buffer, 0, upload_capacity, persistent_write);
+            self.mapped_upload = mapping.glMapBufferRange(
+                array_buffer,
+                0,
+                upload_capacity,
+                persistent_write,
+            );
             if (self.mapped_upload == null) {
                 // Immutable storage cannot be redefined when the mapping fails.
                 self.mapping = null;
@@ -362,7 +388,9 @@ pub const Renderer = struct {
                 self.bindArrayBuffer(binding, self.upload_buffer);
             }
         }
-        if (self.mapped_upload == null) self.gl.glBufferData(array_buffer, upload_capacity, null, stream_draw);
+        if (self.mapped_upload == null) {
+            self.gl.glBufferData(array_buffer, upload_capacity, null, stream_draw);
+        }
         self.upload_cursor = 0;
     }
 
@@ -372,20 +400,30 @@ pub const Renderer = struct {
         if (draw_data.bytes > upload_capacity) {
             const buffer = try self.newBuffer();
             self.bindArrayBuffer(binding, buffer);
-            const data: ?*const anyopaque = if (uploads.len == 1) @ptrFromInt(uploads[0].address) else null;
+            const data: ?*const anyopaque = if (uploads.len == 1)
+                @ptrFromInt(uploads[0].address)
+            else
+                null;
             self.gl.glBufferData(array_buffer, @intCast(draw_data.bytes), data, stream_draw);
             if (data == null) {
                 for (uploads) |region| {
-                    self.gl.glBufferSubData(array_buffer, @intCast(region.offset), @intCast(region.size), @ptrFromInt(region.address));
+                    self.gl.glBufferSubData(
+                        array_buffer,
+                        @intCast(region.offset),
+                        @intCast(region.size),
+                        @ptrFromInt(region.address),
+                    );
                 }
             }
             return .{ .buffer = buffer, .temporary = true };
         }
 
         // Reserve the entire draw before writing any attributes so a rollover cannot split it.
-        if (draw_data.bytes > upload_capacity - self.upload_cursor) try self.renewUploadStorage(binding);
+        if (draw_data.bytes >
+            upload_capacity - self.upload_cursor) try self.renewUploadStorage(binding);
         const offset = self.upload_cursor;
-        self.upload_cursor = std.mem.alignForward(usize, offset + draw_data.bytes, upload_alignment);
+        self.upload_cursor = std.mem.alignForward(usize, offset +
+            draw_data.bytes, upload_alignment);
         if (self.mapped_upload) |mapped| {
             for (uploads) |region| {
                 const source: [*]const u8 = @ptrFromInt(region.address);
@@ -394,7 +432,8 @@ pub const Renderer = struct {
         } else {
             self.bindArrayBuffer(binding, self.upload_buffer);
             for (uploads) |region| {
-                self.gl.glBufferSubData(array_buffer, @intCast(offset + region.offset), @intCast(region.size), @ptrFromInt(region.address));
+                self.gl.glBufferSubData(array_buffer, @intCast(offset +
+                    region.offset), @intCast(region.size), @ptrFromInt(region.address));
             }
         }
         return .{ .buffer = self.upload_buffer, .offset = offset };
@@ -450,7 +489,12 @@ pub const Renderer = struct {
         const shared = try interleavedSpan(arrays, @intCast(first), @intCast(count));
         if (shared) |span| {
             if (span.size > std.math.maxInt(isize) - 3) return error.Overflow;
-            spans[span_count] = .{ .buffer = shared_buffer, .source = span.address, .size = span.size, .offset = 0 };
+            spans[span_count] = .{
+                .buffer = shared_buffer,
+                .source = span.address,
+                .size = span.size,
+                .offset = 0,
+            };
             span_count += 1;
             total = std.mem.alignForward(usize, span.size, 4);
         }
@@ -465,9 +509,22 @@ pub const Renderer = struct {
             const size = (Pointer.componentSize(ptr.kind) orelse return error.InvalidVertexType) *
                 @as(usize, @intCast(ptr.components));
             const stride = if (ptr.stride == 0) size else @as(usize, @intCast(ptr.stride));
-            const source = try std.math.add(usize, ptr.address, try std.math.mul(usize, @intCast(first), stride));
-            const bytes = try std.math.add(usize, size, try std.math.mul(usize, @intCast(count - 1), stride));
-            spans[span_count] = .{ .buffer = ptr.buffer, .source = source, .size = bytes, .offset = total };
+            const source = try std.math.add(usize, ptr.address, try std.math.mul(
+                usize,
+                @intCast(first),
+                stride,
+            ));
+            const bytes = try std.math.add(usize, size, try std.math.mul(
+                usize,
+                @intCast(count - 1),
+                stride,
+            ));
+            spans[span_count] = .{
+                .buffer = ptr.buffer,
+                .source = source,
+                .size = bytes,
+                .offset = total,
+            };
             span_count += 1;
             ptr.address = total;
             ptr.stride = @intCast(stride);
@@ -499,7 +556,9 @@ pub const Renderer = struct {
                 array.pointer.address += base;
             }
         }
-        if (result.page != null and span_count == 1 and result.stride() <= 2048 and count <= max_batch_vertices) {
+        if (result.page != null and span_count == 1 and
+            result.stride() <= 2048 and count <= max_batch_vertices)
+        {
             if (primitiveWidth(mode)) |width| {
                 if (@rem(count, width) == 0) result.batch_offset = base;
             }
@@ -507,7 +566,12 @@ pub const Renderer = struct {
         self.bindArrayBuffer(&binding, result.buffer);
         if (result.page == null) {
             if (span_count == 1 and spans[0].buffer == 0) {
-                gl.glBufferData(array_buffer, @intCast(spans[0].size), @ptrFromInt(spans[0].source), static_draw);
+                gl.glBufferData(
+                    array_buffer,
+                    @intCast(spans[0].size),
+                    @ptrFromInt(spans[0].source),
+                    static_draw,
+                );
                 return result;
             }
             gl.glBufferData(array_buffer, @intCast(total), null, static_draw);
@@ -518,13 +582,24 @@ pub const Renderer = struct {
         for (spans[0..span_count]) |span| {
             const destination: isize = @intCast(base + span.offset);
             if (span.buffer == 0) {
-                gl.glBufferSubData(array_buffer, destination, @intCast(span.size), @ptrFromInt(span.source));
+                gl.glBufferSubData(
+                    array_buffer,
+                    destination,
+                    @intCast(span.size),
+                    @ptrFromInt(span.source),
+                );
             } else {
                 if (read_binding != span.buffer) {
                     gl.glBindBuffer(copy_read_buffer, span.buffer);
                     read_binding = span.buffer;
                 }
-                gl.glCopyBufferSubData(copy_read_buffer, array_buffer, @intCast(span.source), destination, @intCast(span.size));
+                gl.glCopyBufferSubData(
+                    copy_read_buffer,
+                    array_buffer,
+                    @intCast(span.source),
+                    destination,
+                    @intCast(span.size),
+                );
             }
         }
         return result;
@@ -586,11 +661,16 @@ pub const Renderer = struct {
             const count: usize = @intCast(entry.count);
             if (frame.mode == quads) {
                 for (0..count / 4) |i| {
-                    self.list_indices.items[cursor..][0..6].* = quadIndices(vertex + @as(u32, @intCast(i * 4)));
+                    self.list_indices.items[cursor..][0..6].* = quadIndices(vertex + @as(
+                        u32,
+                        @intCast(i * 4),
+                    ));
                     cursor += 6;
                 }
             } else {
-                for (self.list_indices.items[cursor..][0..count], 0..) |*index, i| index.* = vertex + @as(u32, @intCast(i));
+                for (self.list_indices.items[cursor..][0..count], 0..) |*index, i| {
+                    index.* = vertex + @as(u32, @intCast(i));
+                }
                 cursor += count;
             }
         }
@@ -609,7 +689,10 @@ pub const Renderer = struct {
         defer self.bindArrayBuffer(&array_binding, frame.array_binding);
 
         var prepared = try prepareDraw(frame.arrays, @intCast(frame.first), @intCast(frame.count));
-        const index_offset = if (frame.indices.len == 0) 0 else try prepared.append(@intFromPtr(frame.indices.ptr), frame.indices.len * @sizeOf(u32));
+        const index_offset = if (frame.indices.len == 0) 0 else try prepared.append(
+            @intFromPtr(frame.indices.ptr),
+            frame.indices.len * @sizeOf(u32),
+        );
         const slice = try self.upload(&prepared, &array_binding);
         defer if (slice.temporary) self.deleteBuffer(slice.buffer);
         for (prepared.arrays, &self.layout, 0..) |next, *previous, i| {
@@ -618,9 +701,18 @@ pub const Renderer = struct {
                 const shared = prepared.shared != null and ptr.buffer == prepared.shared.?.buffer;
                 const slot = if (shared) @intFromEnum(Slot.position) else i;
                 const relative: u32 = if (shared) @intCast(ptr.address) else 0;
-                if (ptr.components != previous.components or ptr.kind != previous.kind or relative != previous.relative_offset) {
-                    const normalize = i == @intFromEnum(Slot.color) or i == @intFromEnum(Slot.normal);
-                    gl.glVertexAttribFormat(@intCast(i), ptr.components, ptr.kind, @intFromBool(normalize), relative);
+                if (ptr.components != previous.components or
+                    ptr.kind != previous.kind or relative != previous.relative_offset)
+                {
+                    const normalize = i == @intFromEnum(Slot.color) or
+                        i == @intFromEnum(Slot.normal);
+                    gl.glVertexAttribFormat(
+                        @intCast(i),
+                        ptr.components,
+                        ptr.kind,
+                        @intFromBool(normalize),
+                        relative,
+                    );
                     previous.components = ptr.components;
                     previous.kind = ptr.kind;
                     previous.relative_offset = relative;
@@ -635,7 +727,9 @@ pub const Renderer = struct {
                     const address = if (ptr.buffer != 0) base else slice.offset + base;
                     const offset = std.math.cast(isize, address) orelse return error.Overflow;
                     const binding = &self.bindings[slot];
-                    if (binding.buffer != buffer or binding.offset != offset or binding.stride != ptr.stride) {
+                    if (binding.buffer != buffer or
+                        binding.offset != offset or binding.stride != ptr.stride)
+                    {
                         gl.glBindVertexBuffer(@intCast(slot), buffer, offset, ptr.stride);
                         binding.* = .{ .buffer = buffer, .offset = offset, .stride = ptr.stride };
                     }
@@ -652,10 +746,11 @@ pub const Renderer = struct {
             }
         }
 
-        for (frame.constants, frame.arrays, &self.last_constants, 0..) |value, array, *previous, i| {
-            if (array.enabled or (previous.* != null and std.mem.eql(f32, &previous.*.?, &value))) continue;
+        for (frame.constants, frame.arrays, &self.last_constants, 0..) |value, array, *prev, i| {
+            if (array.enabled or (prev.* != null and
+                std.mem.eql(f32, &prev.*.?, &value))) continue;
             gl.glVertexAttrib4f(@intCast(i), value[0], value[1], value[2], value[3]);
-            previous.* = value;
+            prev.* = value;
         }
 
         if (frame.program == 0) try self.programs.use(frame.matrices, frame.fixed_state);
@@ -663,7 +758,12 @@ pub const Renderer = struct {
         if (frame.indices.len != 0) {
             gl.glBindBuffer(element_array_buffer, slice.buffer);
             defer gl.glBindBuffer(element_array_buffer, self.indices);
-            gl.glDrawElements(frame.mode, @intCast(frame.indices.len), unsigned_int, @ptrFromInt(slice.offset + index_offset));
+            gl.glDrawElements(
+                frame.mode,
+                @intCast(frame.indices.len),
+                unsigned_int,
+                @ptrFromInt(slice.offset + index_offset),
+            );
         } else if (frame.mode == quads) {
             const quad_count: usize = @intCast(@divTrunc(frame.count, 4));
             if (quad_count == 0) return;

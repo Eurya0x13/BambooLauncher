@@ -84,9 +84,11 @@ const FixedUniforms = struct {
     lightDiffuse: [2][4]f32,
 
     fn capture(state: *const fixed.State) FixedUniforms {
-        const material = if (state.lighting and state.color_material) state.material_color_mask else 0;
+        const material = if (state.lighting and
+            state.color_material) state.material_color_mask else 0;
         const flags: i32 = @as(i32, @intFromBool(state.lighting)) |
-            (@as(i32, @intFromBool(state.lighting and (state.normalize or state.rescale_normal))) << 1) |
+            (@as(i32, @intFromBool(state.lighting and
+                (state.normalize or state.rescale_normal))) << 1) |
             (@as(i32, material & 1) << 2) |
             (@as(i32, @intFromBool(state.flat)) << 3) |
             (@as(i32, material & 2) << 3);
@@ -99,7 +101,10 @@ const FixedUniforms = struct {
                 if (state.alpha_test) state.alpha_func else 7,
             },
             .alphaRef = state.alpha_ref,
-            .fogParams = state.fog.coefficients ++ .{if (state.fog.enabled) @as(f32, @floatFromInt(state.fog.mode)) else 0},
+            .fogParams = state.fog.coefficients ++ .{if (state.fog.enabled) @as(
+                f32,
+                @floatFromInt(state.fog.mode),
+            ) else 0},
             .fogColor = state.fog.color,
             .globalAmbient = state.ambient,
             .lightDirection = undefined,
@@ -107,7 +112,12 @@ const FixedUniforms = struct {
             .lightDiffuse = undefined,
         };
         for (state.lights, 0..) |light, i| {
-            values.lightDirection[i] = .{ light.direction[0], light.direction[1], light.direction[2], @floatFromInt(@intFromBool(light.enabled)) };
+            values.lightDirection[i] = .{
+                light.direction[0],
+                light.direction[1],
+                light.direction[2],
+                @floatFromInt(@intFromBool(light.enabled)),
+            };
             values.lightAmbient[i] = light.ambient;
             values.lightDiffuse[i] = light.diffuse;
         }
@@ -134,7 +144,14 @@ const Program = struct {
                 "#define BAMBOO_LIGHTING {d}\n" ++
                 "#define BAMBOO_FLAT {d}\n" ++
                 "#define BAMBOO_ALPHA {d}\n",
-            .{ features.textures, features.replace, features.fog, @intFromBool(features.lighting), @intFromBool(features.flat), @intFromBool(features.alpha) },
+            .{
+                features.textures,
+                features.replace,
+                features.fog,
+                @intFromBool(features.lighting),
+                @intFromBool(features.flat),
+                @intFromBool(features.alpha),
+            },
         ) else "";
         const vertex = try compile(gl, 0x8B31, definitions, @embedFile("legacy.vert.glsl"));
         defer gl.glDeleteShader(vertex);
@@ -152,21 +169,37 @@ const Program = struct {
 
         var loc: Locations = undefined;
         inline for (@typeInfo(Locations).@"struct".fields) |field| {
-            if (field.type == i32) @field(loc, field.name) = gl.glGetUniformLocation(name, field.name);
+            if (field.type == i32) {
+                @field(loc, field.name) = gl.glGetUniformLocation(name, field.name);
+            }
         }
         inline for (0..matrix.texture_units) |i| {
-            loc.textures[i] = gl.glGetUniformLocation(name, std.fmt.comptimePrint("textureMatrix{d}", .{i}));
+            loc.textures[i] = gl.glGetUniformLocation(name, std.fmt.comptimePrint(
+                "textureMatrix{d}",
+                .{i},
+            ));
             loc.images[i] = gl.glGetUniformLocation(name, std.fmt.comptimePrint("image{d}", .{i}));
         }
         return .{ .name = name, .loc = loc };
     }
 
-    fn uploadUniforms(self: *Program, gl: Backend, matrices: *matrix.State, state: *const fixed.State) void {
+    fn uploadUniforms(
+        self: *Program,
+        gl: Backend,
+        matrices: *matrix.State,
+        state: *const fixed.State,
+    ) void {
         const loc = &self.loc;
         const model = matrices.get(.modelview);
         const projection = matrices.get(.projection);
-        const model_changed = self.last_modelview == null or !std.mem.eql(f32, &self.last_modelview.?, model);
-        if (loc.mvp >= 0 and (model_changed or self.last_projection == null or !std.mem.eql(f32, &self.last_projection.?, projection))) {
+        const model_changed = self.last_modelview == null or !std.mem.eql(
+            f32,
+            &self.last_modelview.?,
+            model,
+        );
+        if (loc.mvp >= 0 and (model_changed or
+            self.last_projection == null or !std.mem.eql(f32, &self.last_projection.?, projection)))
+        {
             const mvp = matrix.multiply(projection.*, model.*);
             gl.glUniformMatrix4fv(loc.mvp, 1, 0, &mvp);
             self.last_projection = projection.*;
@@ -203,13 +236,17 @@ const Program = struct {
         }
         inline for (.{ "fogParams", "fogColor", "globalAmbient" }) |field| {
             const location = @field(loc, field);
-            if (location >= 0 and (last == null or !std.meta.eql(@field(last.?, field), @field(values, field)))) {
+            if (location >= 0 and (last == null or
+                !std.meta.eql(@field(last.?, field), @field(values, field))))
+            {
                 gl.glUniform4fv(location, 1, &@field(values, field));
             }
         }
         inline for (.{ "lightDirection", "lightAmbient", "lightDiffuse" }) |field| {
             const location = @field(loc, field);
-            if (location >= 0 and (last == null or !std.meta.eql(@field(last.?, field), @field(values, field)))) {
+            if (location >= 0 and (last == null or
+                !std.meta.eql(@field(last.?, field), @field(values, field))))
+            {
                 gl.glUniform4fv(location, 2, &@field(values, field)[0]);
             }
         }
