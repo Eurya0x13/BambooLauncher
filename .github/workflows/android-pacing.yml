@@ -48,4 +48,5 @@ jobs:
           dir=${BAMBOO_PACING_PROBE_BUILD:-target/bfp-probe}
           BAMBOO_PACING_PROBE_FPS=30 bash scripts/android/build-probe.sh "$dir" pacing
           adb -s "$ANDROID_SERIAL" install -r "$dir/bamboo-pacing-probe.apk"
-          bash scripts/android/test-pacing-android.sh "$ANDROID_SERIAL" "$dir/bamboo-pacing-probe.apk"
+          bash scripts/android/test-pacing-android.sh "$ANDROID_SERIAL" \
+            "$dir/bamboo-pacing-probe.apk"

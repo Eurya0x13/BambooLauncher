@@ -28,7 +28,9 @@ jobs:
       - if: runner.os == 'Linux'
         name: Install Linux build dependencies
         run: |
-          bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Verify stable release version
         shell: bash
         run: |
@@ -65,7 +67,8 @@ jobs:
                   archive.add("LICENSE", arcname="LICENSE")
           else:
               with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as archive:
-                  archive.write(Path("target/release/bamboo-launcher.exe"), arcname="BambooLauncher.exe")
+                  archive.write(
+                      Path("target/release/bamboo-launcher.exe"), arcname="BambooLauncher.exe")
                   archive.write("LICENSE", arcname="LICENSE")
           PY
       - uses: actions/upload-artifact@v7

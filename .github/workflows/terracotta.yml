@@ -37,4 +37,5 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Download, start, close, and reopen a room
-        run: cargo test --locked -p bamboo-core --lib official_sidecar_transitions_to_lan_scanning -- --ignored --nocapture
+        run: cargo test --locked -p bamboo-core --lib official_sidecar_transitions_to_lan_scanning
+          -- --ignored --nocapture

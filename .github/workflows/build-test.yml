@@ -22,7 +22,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux build dependencies
         run: |
-          bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          bash scripts/ci/install-ubuntu-deps.sh clang mold pkg-config libfontconfig1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Check theme
         run: python3 scripts/ui/check_theme.py
       - name: Build desktop launcher
@@ -63,13 +65,17 @@ jobs:
         run: |
           set -o pipefail
           if ! {
-            bash scripts/ci/install-ubuntu-deps.sh clang mold cmake ninja-build ripgrep bison flex glslang-tools python3-venv gawk texinfo libgmp-dev libmpfr-dev libmpc-dev gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross &&
+            bash scripts/ci/install-ubuntu-deps.sh clang mold cmake ninja-build ripgrep bison flex \
+              glslang-tools python3-venv gawk texinfo libgmp-dev libmpfr-dev libmpc-dev \
+              gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross &&
             python3 -m venv "$RUNNER_TEMP/mesa-tools" &&
             "$RUNNER_TEMP/mesa-tools/bin/pip" install 'meson>=1.5' Mako PyYAML packaging ply &&
             echo "$RUNNER_TEMP/mesa-tools/bin" >> "$GITHUB_PATH" &&
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;30.0.16138531"
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" \
+              "build-tools;36.0.0" "ndk;30.0.16138531"
           } 2>&1 | tee "$RUNNER_TEMP/android-dependencies.log"; then
-            tail -n 6 "$RUNNER_TEMP/android-dependencies.log" | while IFS= read -r line; do echo "::error::$line"; done
+            tail -n 6 "$RUNNER_TEMP/android-dependencies.log" | while IFS= read -r line; do \
+              echo "::error::$line"; done
             exit 1
           fi
       - name: Prepare Android validation directory
@@ -79,9 +85,12 @@ jobs:
           mkdir "$validation_dir/apk"
           git clone https://github.com/longbridge/gpui-mobile.git "$validation_dir/gpui-mobile"
           git -C "$validation_dir/gpui-mobile" checkout 7548ebc4b24f00494af9976af8852c7163ded9ce
-          keytool -genkeypair -keystore "$validation_dir/apk/validation.jks" -storepass android -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 -dname "CN=BambooLauncher CI"
+          keytool -genkeypair -keystore "$validation_dir/apk/validation.jks" -storepass android \
+            -keypass android -alias bamboo-validation -keyalg RSA -keysize 2048 -validity 30 \
+            -dname "CN=BambooLauncher CI"
           echo "VALIDATION_DIR=$validation_dir" >> "$GITHUB_ENV"
-          echo "VALIDATION_APK=$validation_dir/apk/BambooLauncher-android-arm64-validation.apk" >> "$GITHUB_ENV"
+          echo "VALIDATION_APK=$validation_dir/apk/BambooLauncher-android-arm64-validation.apk" \
+            >> "$GITHUB_ENV"
       - name: Cache verified Android runtime downloads
         uses: actions/cache@v4
         with:
@@ -89,7 +98,8 @@ jobs:
             ${{ env.VALIDATION_DIR }}/game-assets/runtimes/.releases
             ${{ env.VALIDATION_DIR }}/game-assets/.releases
             ${{ env.VALIDATION_DIR }}/game-assets/mobilegl-qa/.releases
-          key: android-runtime-${{ env.JDK_CACHE_KEY }}-${{ env.SDK_CACHE_KEY }}-${{ hashFiles('scripts/android/runtime-releases.sha256') }}
+          key: "android-runtime-${{ env.JDK_CACHE_KEY }}-${{ env.SDK_CACHE_KEY }}-\
+            ${{ hashFiles('scripts/android/runtime-releases.sha256') }}"
       - name: Build validation APK
         run: |
           bash scripts/core/prepare-agent-deps.sh "$VALIDATION_DIR/game-assets"
@@ -103,16 +113,19 @@ jobs:
             lib/arm64-v8a/libbamboo_vulkan_{turnip,panvk}.so
           source scripts/android/runtime-release.sh
           runtime_release BambooMGL "" ""
-          mg="$VALIDATION_DIR/game-assets/mobilegl-qa/.releases/$release_hash/BambooMGL-android-arm64-v8a.tar.gz"
+          releases="$VALIDATION_DIR/game-assets/mobilegl-qa/.releases"
+          mg="$releases/$release_hash/BambooMGL-android-arm64-v8a.tar.gz"
           expected=$(mktemp -d)
           tar -C "$expected" -xzf "$mg"
           unzip -p "$VALIDATION_APK" lib/arm64-v8a/libMobileGL.so | cmp - "$expected/libMobileGL.so"
           for notice in LICENSE COPYING COPYING.LESSER README.md SOURCE.txt REVISION; do
-            unzip -p "$VALIDATION_APK" "assets/licenses/mobilegl/$notice" | cmp - "$expected/$notice"
+            unzip -p "$VALIDATION_APK" "assets/licenses/mobilegl/$notice" \
+              | cmp - "$expected/$notice"
           done
           unzip -tq "$VALIDATION_APK" assets/game/glibc-worker-native.jar \
             assets/runtimes/jre{8,17,21,25}-android-arm64.tar.xz assets/runtimes/runtimes.sha256 \
-            lib/arm64-v8a/lib{bamboo_glibc,glibc_bridge,guest_loader}.so lib/arm64-v8a/libguest_service.so \
+            lib/arm64-v8a/lib{bamboo_glibc,glibc_bridge,guest_loader}.so \
+            lib/arm64-v8a/libguest_service.so \
             lib/arm64-v8a/libguest_dispatch.so lib/arm64-v8a/libguest_stdcpp.so
           unzip -Z1 "$VALIDATION_APK" > "$expected/apk-files"
           if grep -E '^lib/[^/]+/libbamboo_guest_.*[.]so$' "$expected/apk-files"; then
@@ -120,7 +133,8 @@ jobs:
             exit 1
           fi
           unzip -p "$VALIDATION_APK" assets/game/glibc-worker-native.jar > "$expected/worker.jar"
-          unzip -tq "$expected/worker.jar" dev/bamboo/game/GuestModImages.class bamboo-glibc/private-images
+          unzip -tq "$expected/worker.jar" dev/bamboo/game/GuestModImages.class \
+            bamboo-glibc/private-images
           unzip -p "$expected/worker.jar" bamboo-glibc/guest-images.tsv > "$expected/catalog"
           test ! -s "$expected/catalog"
       - uses: actions/upload-artifact@v7
