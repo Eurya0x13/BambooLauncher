@@ -222,7 +222,7 @@ impl AppShell {
                 let identity = row()
                     .w_full()
                     .min_w_0()
-                    .child(appearance::head(account.uuid, SPACE_S12, window, cx))
+                    .child(appearance::head(account, SPACE_S12, window, cx))
                     .child(
                         column()
                             .gap(SPACE_S1)
@@ -550,7 +550,7 @@ impl AppShell {
                                 });
                                 match result {
                                     Ok((saved, uuid, name)) => {
-                                        cx.remove_asset::<appearance::Head>(&uuid);
+                                        appearance::invalidate(uuid, cx);
                                         editor.microsoft = MicrosoftLogin::Complete { uuid, name };
                                         editor.microsoft_action.focus(window, cx);
                                         view.restore_accounts(saved, cx);
@@ -921,7 +921,7 @@ impl AppShell {
                 accounts.rename(uuid, &name)
             }) {
                 Ok((saved, renamed)) => {
-                    cx.remove_asset::<appearance::Head>(&uuid);
+                    appearance::invalidate(uuid, cx);
                     view.restore_accounts(saved, cx);
                     view.focus_account(renamed, window, cx);
                     view.notify_success(tr!("已重命名账户"), cx);
@@ -953,7 +953,7 @@ impl AppShell {
             cx,
             move |view, window, cx| match store::update_accounts(|accounts| accounts.remove(uuid)) {
                 Ok((saved, ())) => {
-                    cx.remove_asset::<appearance::Head>(&uuid);
+                    appearance::invalidate(uuid, cx);
                     store::forget_microsoft_session(uuid);
                     view.restore_accounts(saved, cx);
                     view.restore_selected_session(cx);

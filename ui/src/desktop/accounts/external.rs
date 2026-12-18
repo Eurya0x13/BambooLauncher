@@ -174,7 +174,7 @@ impl AppShell {
                 });
                 match result {
                     Ok(Some((saved, key))) => {
-                        cx.remove_asset::<appearance::Head>(&key);
+                        appearance::invalidate(key, cx);
                         view.accounts.editor = None;
                         view.restore_accounts(saved, cx);
                         if let Some(account) = view.library.accounts.iter().find(|a| a.uuid == key)

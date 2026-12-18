@@ -522,7 +522,7 @@ impl AppShell {
             } else {
                 SPACE_S6 + SPACE_S4
             };
-            account_head(account.uuid, size * SIDEBAR_SCALE, window, cx)
+            account_head(account, size * SIDEBAR_SCALE, window, cx)
         });
         let content = row()
             .w_full()

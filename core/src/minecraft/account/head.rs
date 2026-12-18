@@ -8,6 +8,12 @@ use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, Pixel as _, RgbaImage};
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
+use std::{
+    fs,
+    io::Read as _,
+    path::{Path, PathBuf},
+};
 use url::Url;
 use uuid::Uuid;
 
@@ -109,7 +115,7 @@ pub fn default_skin(id: Uuid) -> Result<Skin> {
     Skin::builtin(model)
 }
 
-fn texture_url(server: &str, profile_id: Uuid, profile: &Value) -> Option<Url> {
+fn texture_url(server: &str, profile_id: Uuid, profile: &Value) -> Option<Option<Url>> {
     if profile.get("id")?.as_str()?.parse::<Uuid>().ok()? != profile_id {
         return None;
     }
@@ -124,7 +130,11 @@ fn texture_url(server: &str, profile_id: Uuid, profile: &Value) -> Option<Url> {
     {
         return None;
     }
-    checked_texture_url(server, textures["textures"]["SKIN"]["url"].as_str()?)
+    let textures = textures["textures"].as_object()?;
+    match textures.get("SKIN") {
+        None => Some(None),
+        Some(skin) => checked_texture_url(server, skin["url"].as_str()?).map(Some),
+    }
 }
 
 fn checked_texture_url(server: &str, raw: &str) -> Option<Url> {
@@ -155,10 +165,85 @@ fn checked_texture_url(server: &str, raw: &str) -> Option<Url> {
     Some(url)
 }
 
+// One private, atomically replaced record per launcher account. Texture URLs
+// can contain signed parameters, so only retain their digest.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Portrait {
+    source: [u8; 32],
+    png: String,
+}
+
+fn path(directory: &Path, key: Uuid) -> PathBuf {
+    directory.join("cache/heads").join(format!("{key}.json"))
+}
+
+fn read(path: &Path) -> Option<([u8; 32], Vec<u8>)> {
+    let file = fs::File::open(path).ok()?;
+    let record: Portrait = serde_json::from_reader(file.take(96 * 1024)).ok()?;
+    let png = STANDARD.decode(record.png).ok()?;
+    let reader = image::ImageReader::with_format(std::io::Cursor::new(&png), ImageFormat::Png);
+    if reader.into_dimensions().ok()? != (EDGE, EDGE) {
+        return None;
+    }
+    image::load_from_memory_with_format(&png, ImageFormat::Png).ok()?;
+    Some((record.source, png))
+}
+
+fn write(path: &Path, source: [u8; 32], png: &[u8]) -> Result<()> {
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(
+        &mut file,
+        &Portrait {
+            source,
+            png: STANDARD.encode(png),
+        },
+    )?;
+    file.persist(path)?;
+    Ok(())
+}
+
+pub fn cached(key: Uuid) -> Option<Vec<u8>> {
+    read(&path(&crate::minecraft::private_data_dir().ok()?, key)).map(|(_, png)| png)
+}
+
+pub(super) fn forget(directory: &Path, key: Uuid) {
+    let _ = fs::remove_file(path(directory, key));
+}
+
+fn resolve(
+    path: &Path,
+    source: [u8; 32],
+    render: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    if let Some((previous, png)) = read(path)
+        && previous == source
+    {
+        return Some(png);
+    }
+    let png = render()?;
+    // A full or read-only cache must not prevent the avatar from displaying.
+    let _ = write(path, source, &png);
+    Some(png)
+}
+
+fn local(path: &Path, key: Uuid, skin: Option<&Skin>) -> Option<Vec<u8>> {
+    match skin {
+        Some(skin) => resolve(path, Sha256::digest(skin.png.as_bytes()).into(), || {
+            skin.portrait().ok()
+        }),
+        None => resolve(path, Sha256::digest(b"default-v1").into(), || {
+            fallback(key).ok()
+        }),
+    }
+}
+
 pub fn saved(key: Uuid) -> Option<Vec<u8>> {
+    let path = path(&crate::minecraft::private_data_dir().ok()?, key);
     let saved = store::load_accounts().ok()?;
     if let Some(profile) = saved.profiles.iter().find(|p| p.uuid == key) {
-        return profile.skin.as_ref()?.portrait().ok();
+        return local(&path, key, profile.skin.as_ref());
     }
     let (server, id) = if saved.microsoft.iter().any(|a| a.uuid == key) {
         (MOJANG.to_owned(), key)
@@ -184,8 +269,24 @@ pub fn saved(key: Uuid) -> Option<Vec<u8>> {
         return None;
     }
     let profile: Value = microsoft::json_body(response).ok()?;
-    let bytes = download_texture(texture_url(&server, id, &profile)?)?;
-    Skin::new(&bytes, Model::Classic).ok()?.portrait().ok()
+    let Some(url) = texture_url(&server, id, &profile)? else {
+        return local(&path, key, None);
+    };
+    remote(&path, url, download_texture)
+}
+
+fn remote(path: &Path, url: Url, fetch: impl FnOnce(Url) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let portrait = |bytes: &[u8]| Skin::new(bytes, Model::Classic).ok()?.portrait().ok();
+    if url.host_str() == Some("textures.minecraft.net") {
+        // Mojang texture paths are content-addressed.
+        resolve(path, Sha256::digest(url.as_str()).into(), || {
+            portrait(&fetch(url)?)
+        })
+    } else {
+        // External servers can replace an image without changing its URL.
+        let bytes = fetch(url)?;
+        resolve(path, Sha256::digest(&bytes).into(), || portrait(&bytes))
+    }
 }
 
 pub(super) fn official_texture(raw: &str) -> Option<Vec<u8>> {

@@ -63,7 +63,10 @@ fn profile_texture_is_bound_to_role_and_origin() {
     };
     let official = profile("http://textures.minecraft.net/texture/abcd");
     assert_eq!(
-        texture_url(MOJANG, id, &official).unwrap().scheme(),
+        texture_url(MOJANG, id, &official)
+            .flatten()
+            .unwrap()
+            .scheme(),
         "https"
     );
     assert!(texture_url(server, Uuid::nil(), &official).is_none());
@@ -89,5 +92,63 @@ fn default_heads_are_stable_and_use_complete_steve_and_alex_textures() -> Result
     assert_eq!(fallback(Uuid::from_u128(2))?, steve.portrait()?);
     assert_eq!(fallback(Uuid::from_u128(1))?, alex.portrait()?);
     assert_eq!(fallback(Uuid::from_u128(1 << 32))?, alex.portrait()?);
+    Ok(())
+}
+
+#[test]
+fn official_head_reuses_disk_until_texture_changes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = path(dir.path(), Uuid::nil());
+    let url = checked_texture_url(MOJANG, "https://textures.minecraft.net/texture/aa").unwrap();
+    let next = checked_texture_url(MOJANG, "https://textures.minecraft.net/texture/bb").unwrap();
+    let classic = Skin::builtin(Model::Classic)?;
+    let slim = Skin::builtin(Model::Slim)?;
+    let png = remote(&file, url.clone(), |_| classic.pixels().ok()).unwrap();
+    assert_eq!(png, classic.portrait()?);
+    assert_eq!(
+        remote(&file, url, |_| panic!("unchanged texture fetched")),
+        Some(png.clone())
+    );
+    assert!(remote(&file, next.clone(), |_| None).is_none());
+    assert!(remote(&file, next.clone(), |_| Some(vec![0])).is_none());
+    assert_eq!(read(&file).unwrap().1, png);
+    assert_eq!(
+        remote(&file, next, |_| slim.pixels().ok()),
+        Some(slim.portrait()?)
+    );
+    assert_eq!(read(&file).unwrap().1, slim.portrait()?);
+    Ok(())
+}
+
+#[test]
+fn external_same_url_can_change_without_leaking_query_to_disk() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = path(dir.path(), Uuid::nil());
+    let url = Url::parse("https://skin.example.org/current?key=private")?;
+    for model in [Model::Classic, Model::Slim] {
+        let skin = Skin::builtin(model)?;
+        assert_eq!(
+            remote(&file, url.clone(), |_| skin.pixels().ok()),
+            Some(skin.portrait()?)
+        );
+        assert!(!fs::read_to_string(&file)?.contains("private"));
+    }
+    Ok(())
+}
+
+#[test]
+fn offline_cache_handles_corruption_reset_and_removal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let id = Uuid::nil();
+    let file = path(dir.path(), id);
+    let skin = Skin::builtin(Model::Slim)?;
+    let custom = skin.portrait()?;
+    assert_eq!(local(&file, id, Some(&skin)), Some(custom.clone()));
+    fs::write(&file, b"damaged")?;
+    assert_eq!(local(&file, id, Some(&skin)), Some(custom.clone()));
+    assert_eq!(read(&file).unwrap().1, custom);
+    assert_eq!(local(&file, id, None), Some(fallback(id)?));
+    forget(dir.path(), id);
+    assert!(!file.exists());
     Ok(())
 }

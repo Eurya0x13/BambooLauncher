@@ -4,26 +4,46 @@ use gpui_kit::{App, Asset, Image, ImageFormat, PathPromptOptions, Pixels, img};
 
 // GPUI caches resolved images by launcher account id (including site identity).
 // No network, file access, or skin projection runs in the render callback.
-pub(super) struct Head;
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+enum Source {
+    Cached(Uuid),
+    Current(Uuid),
+}
+
+struct Head;
 impl Asset for Head {
-    type Source = Uuid;
+    type Source = Source;
     type Output = Option<Arc<Image>>;
-    fn load(id: Uuid, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+    fn load(source: Source, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         async move {
             use crate::minecraft::account::head;
-            let png = head::saved(id).or_else(|| head::fallback(id).ok())?;
+            let png = match source {
+                Source::Cached(id) => head::cached(id).or_else(|| head::fallback(id).ok()),
+                Source::Current(id) => head::saved(id),
+            }?;
             Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
         }
     }
 }
 
+pub(super) fn invalidate(id: Uuid, cx: &mut App) {
+    cx.remove_asset::<Head>(&Source::Cached(id));
+    cx.remove_asset::<Head>(&Source::Current(id));
+}
+
 pub(in crate::desktop) fn head(
-    id: Uuid,
+    account: &Account,
     size: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let image = window.use_asset::<Head>(&id, cx).flatten();
+    let id = account.uuid;
+    let current = window.use_asset::<Head>(&Source::Current(id), cx);
+    let image = match current {
+        Some(Some(image)) => Some(image),
+        None if account.kind == AccountKind::Offline => None,
+        _ => window.use_asset::<Head>(&Source::Cached(id), cx).flatten(),
+    };
     div()
         .size(size)
         .flex_shrink_0()
@@ -160,7 +180,7 @@ impl AppShell {
             let _ = view.update(cx, |view, cx| {
                 // Saving can finish after the dialog was closed.
                 if changes_skin && result.is_ok() {
-                    cx.remove_asset::<Head>(&uuid);
+                    invalidate(uuid, cx);
                     cx.notify();
                 }
                 let Some(form) = view.skin_form().filter(|form| Arc::ptr_eq(&form.key, &key))

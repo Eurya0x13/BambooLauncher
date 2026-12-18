@@ -34,7 +34,7 @@ impl Model {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Skin {
-    png: String,
+    pub(super) png: String,
     pub model: Model,
 }
 

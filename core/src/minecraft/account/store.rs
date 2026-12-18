@@ -117,10 +117,16 @@ impl Accounts {
         Ok(())
     }
 
+    fn keys(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.profiles
+            .iter()
+            .map(|p| p.uuid)
+            .chain(self.microsoft.iter().map(|p| p.uuid))
+            .chain(self.external.iter().map(|p| p.key()))
+    }
+
     fn contains(&self, uuid: Uuid) -> bool {
-        self.profiles.iter().any(|profile| profile.uuid == uuid)
-            || self.microsoft.iter().any(|profile| profile.uuid == uuid)
-            || self.external.iter().any(|a| a.key() == uuid)
+        self.keys().any(|key| key == uuid)
     }
 
     fn ensure_active(&mut self) {
@@ -213,8 +219,15 @@ fn update<T>(
     }
     let path = directory.join(FILE);
     let mut accounts = read_accounts(directory)?;
+    let mut previous: std::collections::HashSet<_> = accounts.keys().collect();
     let result = edit(&mut accounts)?;
     write(&path, &accounts).context(tr!("写入账户文件"))?;
+    for key in accounts.keys() {
+        previous.remove(&key);
+    }
+    for key in previous {
+        super::head::forget(directory, key);
+    }
     Ok((accounts, result))
 }
 
