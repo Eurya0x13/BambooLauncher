@@ -62,7 +62,8 @@ void main() {
         for (int i = 0; i < 2; ++i) {
             if (lightDirection[i].w == 0.0) continue;
             float diffuse = max(dot(n, lightDirection[i].xyz), 0.0);
-            shaded.rgb += materialAmbient * lightAmbient[i].rgb + diffuse * materialDiffuse.rgb * lightDiffuse[i].rgb;
+            shaded.rgb += materialAmbient * lightAmbient[i].rgb
+                + diffuse * materialDiffuse.rgb * lightDiffuse[i].rgb;
         }
     }
 #endif

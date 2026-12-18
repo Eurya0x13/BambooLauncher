@@ -10,7 +10,8 @@ add_compile_options("$<$<CONFIG:Release>:-g0>")
 add_library(android_jni SHARED IMPORTED)
 set_target_properties(android_jni PROPERTIES
     IMPORTED_LOCATION "${BAMBOO_ANDROID_JNI_SDK}/libglibc_bridge.so"
-    INTERFACE_INCLUDE_DIRECTORIES "${BAMBOO_ANDROID_JNI_SDK}/include;${BAMBOO_ANDROID_JNI_SDK}/include/internal")
+    INTERFACE_INCLUDE_DIRECTORIES
+        "${BAMBOO_ANDROID_JNI_SDK}/include;${BAMBOO_ANDROID_JNI_SDK}/include/internal")
 
 add_library(bamboo_glibc SHARED bridge.c)
 target_compile_features(bamboo_glibc PRIVATE c_std_11)
