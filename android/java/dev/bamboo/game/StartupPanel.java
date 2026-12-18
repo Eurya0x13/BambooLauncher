@@ -87,7 +87,8 @@ final class StartupPanel extends FrameLayout {
         pagePadding = dp(launch.getFloatExtra(GameActivity.STARTUP_PADDING, 12f));
         trackHeight = dp(launch.getFloatExtra(GameActivity.STARTUP_TRACK_HEIGHT, 8f));
         font = loadFont(context, "GoogleSans-Regular.ttf", Typeface.DEFAULT);
-        emphasized = loadFont(context, "GoogleSans-SemiBold.ttf", Typeface.create(font, 600, false));
+        emphasized = loadFont(context, "GoogleSans-SemiBold.ttf", Typeface.create(font, 600,
+                false));
         setBackgroundColor(palette[CANVAS]);
         applySafeInsets(Insets.NONE);
         setOnApplyWindowInsetsListener((view, insets) -> {
@@ -104,8 +105,8 @@ final class StartupPanel extends FrameLayout {
         progressStack = vertical();
         String overallLabel = strings.getString(R.string.startup_overall_progress);
         overallCount = label(0, 14, palette[TEXT], false);
-        addRow(progressStack, labelRow(label(R.string.startup_overall_progress, 14, palette[TEXT], true),
-                overallCount), 0, LayoutParams.WRAP_CONTENT);
+        addRow(progressStack, labelRow(label(R.string.startup_overall_progress, 14, palette[TEXT],
+                true), overallCount), 0, LayoutParams.WRAP_CONTENT);
         overall = progressBar(overallLabel, palette);
         addRow(progressStack, overall, dp(6), trackHeight);
         stageLabel = label(0, 14, palette[MUTED_TEXT], false);
@@ -157,7 +158,8 @@ final class StartupPanel extends FrameLayout {
             overall.setProgress(milestones, milestoneTotal == lastMilestoneTotal
                     && milestones > lastMilestones && ValueAnimator.areAnimatorsEnabled());
             overallCount.setText(milestoneTotal > 0
-                    ? strings.getString(R.string.startup_stages_complete, milestones, milestoneTotal) : "");
+                    ? strings.getString(R.string.startup_stages_complete, milestones,
+                        milestoneTotal) : "");
         }
         if (stage != lastStage) stageLabel.setText(STAGE_LABEL[stage]);
         boolean measured = total > 0;
@@ -180,14 +182,14 @@ final class StartupPanel extends FrameLayout {
     }
 
     void awaitSurface() {
-        update(WAITING_FOR_FRAME, 0, 0, Math.max(0, Math.min(lastMilestones, lastMilestoneTotal - 1)),
-                lastMilestoneTotal);
+        update(WAITING_FOR_FRAME, 0, 0, Math.max(0, Math.min(lastMilestones,
+                lastMilestoneTotal - 1)), lastMilestoneTotal);
     }
 
     private void applySafeInsets(Insets insets) {
         safe = insets;
-        setPadding(Math.max(dp(16), pagePadding + safe.left), safe.top,
-                Math.max(dp(16), pagePadding + safe.right), Math.max(dp(16), pagePadding + safe.bottom));
+        setPadding(Math.max(dp(16), pagePadding + safe.left), safe.top, Math.max(dp(16),
+                pagePadding + safe.right), Math.max(dp(16), pagePadding + safe.bottom));
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -202,10 +204,12 @@ final class StartupPanel extends FrameLayout {
             boolean shortScreen = unoccludedHeight <= dp(300);
             centerGap = shortScreen ? dp(12) : clamp(unoccludedHeight / 20, dp(16), dp(28));
             detailCaptionLayout.topMargin = dp(shortScreen ? 12 : 16);
-            title.setTextSize(clamp(Math.min(width * .074f, unoccludedHeight * .17f) / scale, 36f, 88f));
+            title.setTextSize(clamp(Math.min(width * .074f, unoccludedHeight * .17f) / scale, 36f,
+                    88f));
             attribution.setTextSize(clamp(unoccludedHeight * .035f / scale, 13f, 16f));
             affiliation.setTextSize(clamp(unoccludedHeight * .032f / scale, 12f, 14f));
-            int size = clamp(Math.round(Math.min(width * .08f, unoccludedHeight * .16f)), dp(36), dp(80));
+            int size = clamp(Math.round(Math.min(width * .08f, unoccludedHeight * .16f)), dp(36),
+                    dp(80));
             bamboo.getLayoutParams().width = size;
             bamboo.getLayoutParams().height = size;
             bamboo.setPivotX(size * .5f);
@@ -231,7 +235,8 @@ final class StartupPanel extends FrameLayout {
         int midpoint = Math.max(safeTop + title.getMeasuredHeight() + gap,
                 Math.min((safeTop + safeBottom) / 2, latestMidpoint));
         layoutRow(title, insetLeft, midpoint - gap - title.getMeasuredHeight());
-        layoutRow(progressStack, insetLeft + (contentWidth - progressStack.getMeasuredWidth()) / 2, midpoint + gap);
+        layoutRow(progressStack, insetLeft + (contentWidth - progressStack.getMeasuredWidth()) / 2,
+                midpoint + gap);
         layoutRow(footer, insetLeft, Math.max(footerTop, progressStack.getBottom() + dp(8)));
     }
 
@@ -281,8 +286,10 @@ final class StartupPanel extends FrameLayout {
         return row;
     }
 
-    private static LinearLayout.LayoutParams addRow(LinearLayout parent, View child, int top, int height) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, height);
+    private static LinearLayout.LayoutParams addRow(LinearLayout parent, View child, int top,
+            int height) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,
+                height);
         params.topMargin = top;
         parent.addView(child, params);
         return params;
@@ -299,7 +306,8 @@ final class StartupPanel extends FrameLayout {
     }
 
     private ProgressBar progressBar(String label, int[] palette) {
-        ProgressBar bar = new ProgressBar(getContext(), null, android.R.attr.progressBarStyleHorizontal);
+        ProgressBar bar = new ProgressBar(getContext(), null,
+                android.R.attr.progressBarStyleHorizontal);
         Drawable fill = new ClipDrawable(new ColorDrawable(palette[ACCENT]),
                 Gravity.START, ClipDrawable.HORIZONTAL);
         GradientDrawable track = new GradientDrawable();
@@ -354,7 +362,11 @@ final class StartupPanel extends FrameLayout {
         }
 
         @Override public void start() { if (ValueAnimator.areAnimatorsEnabled()) sweep.start(); }
-        @Override public void stop() { sweep.cancel(); offset = 0; invalidateSelf(); }
+        @Override public void stop() {
+            sweep.cancel();
+            offset = 0;
+            invalidateSelf();
+        }
         @Override public boolean isRunning() { return sweep.isRunning(); }
         @Override public void setAlpha(int alpha) {}
         @Override public void setColorFilter(ColorFilter filter) {}
@@ -379,7 +391,8 @@ final class StartupPanel extends FrameLayout {
 
     static Insets safeInsets(WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return insets.getInsets(WindowInsets.Type.systemBars() |
+                    WindowInsets.Type.displayCutout());
         }
         return cutoutInsets(insets);
     }

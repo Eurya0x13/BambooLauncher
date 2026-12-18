@@ -18,23 +18,27 @@ public final class VulkanSurfacePatchTest {
             boolean sdl = false;
             for (var method : platform.methods) {
                 for (var instruction : method.instructions) {
-                    if (instruction instanceof MethodInsnNode call && call.owner.startsWith("org/lwjgl/sdl/"))
+                    if (instruction instanceof MethodInsnNode call &&
+                            call.owner.startsWith("org/lwjgl/sdl/"))
                         sdl = true;
                 }
             }
             if (!sdl) return;
             String client = "net/minecraft/client/Minecraft";
             byte[] bytes = jar.getInputStream(jar.getEntry(client + ".class")).readAllBytes();
-            VulkanSurfacePatch.patch(backend, jar.getInputStream(jar.getEntry(backend + ".class")).readAllBytes());
+            VulkanSurfacePatch.patch(backend,
+                    jar.getInputStream(jar.getEntry(backend + ".class")).readAllBytes());
             ClassNode node = new ClassNode();
             new ClassReader(VulkanSurfacePatch.patch(client, bytes)).accept(node, 0);
             String constructor = null;
             String resume = null;
             for (var method : node.methods) {
                 for (var instruction : method.instructions) {
-                    if (!(instruction instanceof MethodInsnNode call) || call.getOpcode() != INVOKEINTERFACE
-                            || !call.owner.equals("com/mojang/renderpearl/api/device/GpuDevice")
-                            || !call.name.equals("createSurface")) continue;
+                    if (!(instruction instanceof MethodInsnNode call) ||
+                            call.getOpcode() != INVOKEINTERFACE ||
+                            !call.owner.equals("com/mojang/renderpearl/api/device/GpuDevice") ||
+                            !call.name.equals("createSurface"))
+                        continue;
                     if (method.name.equals("<init>")) constructor = call.desc;
                     if (method.name.equals("bamboo$prepareVulkanSurface")) resume = call.desc;
                 }

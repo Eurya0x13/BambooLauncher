@@ -34,7 +34,8 @@ public final class PatchOshi {
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String descriptor,
                         String signature, String[] exceptions) {
-                    MethodVisitor target = super.visitMethod(access, name, descriptor, signature, exceptions);
+                    MethodVisitor target = super.visitMethod(access, name, descriptor, signature,
+                            exceptions);
                     if (!name.equals(method) || !descriptor.equals("()" + returnType)) {
                         return target;
                     }

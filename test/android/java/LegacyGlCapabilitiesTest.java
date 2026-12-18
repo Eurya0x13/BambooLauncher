@@ -45,7 +45,8 @@ public final class LegacyGlCapabilitiesTest {
             rejectDrawArrays();
             try {
                 GLContext.useContext(new Object());
-                throw new AssertionError("Capability initialization accepted a missing drawing entry");
+                throw new AssertionError(
+                        "Capability initialization accepted a missing drawing entry");
             } catch (LWJGLException expected) {
                 if (!expected.getMessage().contains("glDrawArrays")) throw expected;
             }
@@ -53,21 +54,24 @@ public final class LegacyGlCapabilitiesTest {
             GLContext.useContext(null);
             GLContext.unloadOpenGLLibrary();
         }
-        System.out.println("LWJGL 2 capabilities, debug glyph batching and GPU query cadence passed");
+        System.out.println(
+                "LWJGL 2 capabilities, debug glyph batching and GPU query cadence passed");
     }
 
     private static void checkDebugText() {
         prepareText();
         int[] original = drawText("A\u00e9");
         int[] batched = drawText("AB");
-        if (original[0] != 2 || batched[0] != 1 || original[1] == original[16]
-                || !Arrays.equals(Arrays.copyOfRange(original, 1, 17), Arrays.copyOfRange(batched, 1, 17))) {
+        if (original[0] != 2 || batched[0] != 1 ||
+                original[1] == original[16] || !Arrays.equals(Arrays.copyOfRange(original, 1, 17),
+                    Arrays.copyOfRange(batched, 1, 17))) {
             throw new AssertionError("Debug batching changed glyph pixels or draw count");
         }
     }
 
     private static void checkGpuTiming() throws Exception {
-        Method begin = BambooHardware.class.getDeclaredMethod("beginGpuFrame", boolean.class, long.class);
+        Method begin = BambooHardware.class.getDeclaredMethod("beginGpuFrame", boolean.class,
+                long.class);
         begin.setAccessible(true);
         long start = 42;
         long second = 1_000_000_000L;
@@ -108,7 +112,8 @@ public final class LegacyGlCapabilitiesTest {
 
     private static void checkGpuCalls(int... expected) {
         int[] calls = gpuQueryCalls();
-        if (!Arrays.equals(calls, expected)) throw new AssertionError("GPU calls " + Arrays.toString(calls));
+        if (!Arrays.equals(calls, expected))
+            throw new AssertionError("GPU calls " + Arrays.toString(calls));
     }
 
     private static void checkGpuLine(String expected) {

@@ -42,7 +42,8 @@ final class LegacyStartupPatch implements Opcodes {
         }
     }
 
-    static void install(Path client, ClassLoader game, Instrumentation agent, boolean forge) throws IOException {
+    static void install(Path client, ClassLoader game, Instrumentation agent,
+            boolean forge) throws IOException {
         Patch patch = forge ? null : prepare(client);
         if (!forge && patch == null) return;
         agent.addTransformer(new ClassFileTransformer() {
@@ -96,7 +97,8 @@ final class LegacyStartupPatch implements Opcodes {
                 MethodInsnNode call = (MethodInsnNode) insn;
                 if ("<init>".equals(call.name)) constructed.add(call.owner);
                 if (call.getOpcode() != INVOKEVIRTUAL || !"()V".equals(call.desc) ||
-                        !constructed.contains(call.owner) || call.owner.indexOf('/') != -1) continue;
+                        !constructed.contains(call.owner) || call.owner.indexOf('/') != -1)
+                    continue;
                 final byte[] bytes = read(jar, call.owner);
                 if (bytes == null) continue;
                 byte[] replacement = patchLoop(bytes, call.name);
@@ -133,7 +135,8 @@ final class LegacyStartupPatch implements Opcodes {
             drawSubmit = submit;
         }
         if (loop == null) return null;
-        loop.instructions.insert(new MethodInsnNode(INVOKESTATIC, SIGNALS, "beginFrame", "()V", false));
+        loop.instructions.insert(new MethodInsnNode(INVOKESTATIC, SIGNALS, "beginFrame", "()V",
+                false));
         loop.instructions.insertBefore(drawSubmit,
                 new MethodInsnNode(INVOKESTATIC, SIGNALS, "frameDrawn", "()V", false));
         ClassWriter output = new ClassWriter(ClassWriter.COMPUTE_MAXS);
@@ -147,7 +150,8 @@ final class LegacyStartupPatch implements Opcodes {
             if (!(insn instanceof MethodInsnNode)) continue;
             MethodInsnNode call = (MethodInsnNode) insn;
             if (!"()V".equals(call.desc)) continue;
-            MethodNode wrapper = type.name.equals(call.owner) ? method(type, call.name, call.desc) : null;
+            MethodNode wrapper = type.name.equals(call.owner) ? method(type, call.name, call.desc)
+                    : null;
             if (!(DISPLAY.equals(call.owner) && "update".equals(call.name)) &&
                     (wrapper == null || !callsDisplay(wrapper, "update", "()V"))) continue;
             if (submit != null) return null;

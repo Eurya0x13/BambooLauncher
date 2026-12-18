@@ -56,7 +56,8 @@ final class DebugTextPatch implements Opcodes {
         MethodInsnNode draw = lines.get(0);
         require(!overlay.name.equals(draw.owner) && classes.has(draw.owner), "font class");
         return ClientPatches.patchClasses(client, loader, Arrays.asList(draw.owner, overlay.name),
-                (name, bytes) -> name.equals(draw.owner) ? patchFont(bytes, classes) : patchOverlay(name, bytes, draw));
+                (name, bytes) -> name.equals(draw.owner) ? patchFont(bytes, classes)
+                : patchOverlay(name, bytes, draw));
     }
 
     private static List<MethodInsnNode> lineDraws(ClassNode overlay) {
@@ -97,7 +98,8 @@ final class DebugTextPatch implements Opcodes {
         }
     }
 
-    private static boolean isTriangleStrip(List<MethodInsnNode> calls, LegacyClientClasses classes) {
+    private static boolean isTriangleStrip(
+            List<MethodInsnNode> calls, LegacyClientClasses classes) {
         if (calls.size() != GLYPH_ORDER.length) return false;
         AbstractInsnNode mode = previousOpcode(calls.get(0));
         if (mode == null || mode.getOpcode() != ICONST_5) return false;
@@ -108,7 +110,8 @@ final class DebugTextPatch implements Opcodes {
         return true;
     }
 
-    private static boolean isGlCall(MethodInsnNode call, LegacyClientClasses classes, int operation) {
+    private static boolean isGlCall(MethodInsnNode call, LegacyClientClasses classes,
+            int operation) {
         if (call.itf || !call.desc.equals(SIGNATURES[operation])) return false;
         if (call.owner.equals(GL11)) return call.name.equals(GL_CALLS[operation]);
         if (!classes.has(call.owner)) return false;
@@ -116,17 +119,21 @@ final class DebugTextPatch implements Opcodes {
         for (MethodNode wrapper : classes.get(call.owner).methods) {
             if ((wrapper.access & ACC_STATIC) == 0 || !sameMethod(wrapper, call)) continue;
             Type[] arguments = Type.getArgumentTypes(call.desc);
-            if (wrapper.instructions.size() != arguments.length + 2 || !wrapper.tryCatchBlocks.isEmpty()) return false;
+            if (wrapper.instructions.size() != arguments.length + 2 ||
+                    !wrapper.tryCatchBlocks.isEmpty())
+                return false;
             for (int i = 0; i < arguments.length; i++) {
                 AbstractInsnNode load = wrapper.instructions.get(i);
                 if (!(load instanceof VarInsnNode) || ((VarInsnNode) load).var != i
                         || load.getOpcode() != arguments[i].getOpcode(ILOAD)) return false;
             }
             AbstractInsnNode target = wrapper.instructions.get(arguments.length);
-            if (!(target instanceof MethodInsnNode) || target.getOpcode() != INVOKESTATIC) return false;
+            if (!(target instanceof MethodInsnNode) || target.getOpcode() != INVOKESTATIC)
+                return false;
             MethodInsnNode gl = (MethodInsnNode) target;
-            return gl.owner.equals(GL11) && gl.name.equals(GL_CALLS[operation]) && gl.desc.equals(call.desc)
-                    && wrapper.instructions.getLast().getOpcode() == RETURN;
+            return gl.owner.equals(GL11) && gl.name.equals(GL_CALLS[operation]) &&
+                    gl.desc.equals(call.desc) &&
+                    wrapper.instructions.getLast().getOpcode() == RETURN;
         }
         return false;
     }
@@ -142,7 +149,8 @@ final class DebugTextPatch implements Opcodes {
         ClassReader reader = new ClassReader(hardware != null ? hardware : bytes);
         ClassNode overlay = read(reader);
         List<MethodInsnNode> lines = lineDraws(overlay);
-        require(lines.size() == 2 && lines.stream().allMatch(line -> sameCall(line, draw)), "draw calls");
+        require(lines.size() == 2 && lines.stream().allMatch(line -> sameCall(line, draw)),
+                "draw calls");
         String descriptor = "(L" + draw.owner + ";" + draw.desc.substring(1);
         for (MethodInsnNode line : lines) {
             line.setOpcode(INVOKESTATIC);
@@ -167,7 +175,8 @@ final class DebugTextPatch implements Opcodes {
     }
 
     private static void require(boolean condition, String role) {
-        if (!condition) throw new IllegalStateException("missing or ambiguous vanilla F3 hook: " + role);
+        if (!condition)
+            throw new IllegalStateException("missing or ambiguous vanilla F3 hook: " + role);
     }
 
     private static void addDrawLine(ClassNode overlay, MethodInsnNode draw, String descriptor) {
@@ -207,7 +216,8 @@ final class DebugTextPatch implements Opcodes {
 
     private static boolean hasString(MethodNode method, String literal) {
         for (AbstractInsnNode insn : method.instructions) {
-            if (insn instanceof LdcInsnNode && literal.equals(((LdcInsnNode) insn).cst)) return true;
+            if (insn instanceof LdcInsnNode && literal.equals(((LdcInsnNode) insn).cst))
+                return true;
         }
         return false;
     }
@@ -221,7 +231,8 @@ final class DebugTextPatch implements Opcodes {
                 && call.name.equals(other.name) && call.desc.equals(other.desc);
     }
 
-    private static List<MethodInsnNode> calls(MethodNode method, Predicate<MethodInsnNode> predicate) {
+    private static List<MethodInsnNode> calls(MethodNode method,
+            Predicate<MethodInsnNode> predicate) {
         List<MethodInsnNode> matches = new ArrayList<>();
         for (AbstractInsnNode insn : method.instructions) {
             if (insn instanceof MethodInsnNode && predicate.test((MethodInsnNode) insn)) {

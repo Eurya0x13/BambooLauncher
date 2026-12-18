@@ -52,13 +52,15 @@ public final class LegacyDebugTextTest {
                     return defineClass(name, bytes, 0, bytes.length);
                 }
             }) {
-                for (String name : patched.keySet()) Class.forName(name, false, loader).getDeclaredMethods();
+                for (String name : patched.keySet())
+                    Class.forName(name, false, loader).getDeclaredMethods();
             }
             for (String name : patched.keySet()) {
                 ClassLoader shadowed = new ClassLoader(original) {
                     @Override
                     public InputStream getResourceAsStream(String resource) {
-                        if (resource.equals(name + ".class")) return new ByteArrayInputStream(new byte[0]);
+                        if (resource.equals(name + ".class"))
+                            return new ByteArrayInputStream(new byte[0]);
                         return super.getResourceAsStream(resource);
                     }
                 };
@@ -82,12 +84,17 @@ public final class LegacyDebugTextTest {
                     if (!(instruction instanceof MethodInsnNode call)) continue;
                     if (call.owner.equals("org/lwjgl/opengl/BambooDebugText")) {
                         assert call.getOpcode() == Opcodes.INVOKESTATIC;
-                        if (method.name.equals("bamboo$drawDebugLine")) lineHooks++;
-                        else glyphHooks++;
-                    } else if (call.owner.equals(owner.name) && call.name.equals("bamboo$drawDebugLine")) {
+                        if (method.name.equals("bamboo$drawDebugLine")) {
+                            lineHooks++;
+                        } else {
+                            glyphHooks++;
+                        }
+                    } else if (call.owner.equals(owner.name) &&
+                            call.name.equals("bamboo$drawDebugLine")) {
                         assert call.getOpcode() == Opcodes.INVOKESTATIC;
                         lines++;
-                    } else if (call.owner.equals("org/lwjgl/opengl/BambooHardware") && call.name.equals("addUsageLines")) {
+                    } else if (call.owner.equals("org/lwjgl/opengl/BambooHardware") &&
+                            call.name.equals("addUsageLines")) {
                         usageCalls++;
                     }
                 }

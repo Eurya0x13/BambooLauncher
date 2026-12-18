@@ -11,7 +11,8 @@ final class VulkanProbePixels {
 
     public static void main(String[] args) throws Exception {
         if (args.length != 3 || (!args[0].equals("draw") && !args[0].equals("clear")))
-            throw new IllegalArgumentException("Use draw or clear followed by the initial and resumed screenshots");
+            throw new IllegalArgumentException(
+                    "Use draw or clear followed by the initial and resumed screenshots");
         boolean draw = args[0].equals("draw");
         for (int phase = 0; phase < CORNERS.length; phase++) {
             File file = new File(args[phase + 1]);
@@ -27,7 +28,8 @@ final class VulkanProbePixels {
                 check(file, image, width / 2, height / 2, 0);
             } else {
                 for (int column = 1; column <= 3; column++)
-                    check(file, image, width * column / 4, height / 2, phase == 0 ? 0x00ff00 : 0x0000ff);
+                    check(file, image, width * column / 4, height / 2,
+                            phase == 0 ? 0x00ff00 : 0x0000ff);
             }
             System.out.printf("%s %dx%d %s pattern passed%n", file, width, height, args[0]);
         }

@@ -18,7 +18,8 @@ public final class LwjglJniTableTest {
             }
             for (int java : new int[] {21, 25}) {
                 byte[] result = LwjglJniTable.patch(bytes, java);
-                if (result == null || LwjglJniTable.patch(result, java) != null) throw new AssertionError();
+                if (result == null || LwjglJniTable.patch(result, java) != null)
+                    throw new AssertionError();
                 ClassNode owner = new ClassNode();
                 new ClassReader(result).accept(owner, 0);
                 int matches = 0;

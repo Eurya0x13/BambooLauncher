@@ -21,15 +21,19 @@ public final class FrameLimitHook implements Opcodes {
         reader.accept(node, 0);
         boolean found = false;
         for (MethodNode method : node.methods) {
-            if ((method.access & (ACC_PUBLIC | ACC_STATIC | ACC_NATIVE | ACC_ABSTRACT)) != (ACC_PUBLIC | ACC_STATIC))
+            if ((method.access & (ACC_PUBLIC | ACC_STATIC | ACC_NATIVE |
+                    ACC_ABSTRACT)) != (ACC_PUBLIC | ACC_STATIC))
                 continue;
             if (method.name.equals("limitDisplayFPS") && method.desc.equals("(I)V")) {
                 for (AbstractInsnNode insn : method.instructions)
-                    if (insn instanceof MethodInsnNode && BRIDGE.equals(((MethodInsnNode)insn).owner)) return null;
+                    if (insn instanceof MethodInsnNode &&
+                            BRIDGE.equals(((MethodInsnNode)insn).owner))
+                        return null;
                 InsnList prefix = new InsnList();
                 prefix.add(new VarInsnNode(ILOAD, 0));
                 prefix.add(new InsnNode(glfw ? ICONST_1 : ICONST_0));
-                prefix.add(new MethodInsnNode(INVOKESTATIC, BRIDGE, "limitDisplayFps", "(IZ)Z", false));
+                prefix.add(new MethodInsnNode(INVOKESTATIC, BRIDGE, "limitDisplayFps", "(IZ)Z",
+                        false));
                 LabelNode original = new LabelNode();
                 prefix.add(new JumpInsnNode(IFEQ, original));
                 prefix.add(new InsnNode(RETURN));
@@ -46,7 +50,8 @@ public final class FrameLimitHook implements Opcodes {
                     if (call.getOpcode() == INVOKESTATIC && call.owner.equals("org/lwjgl/glfw/GLFW")
                             && call.name.equals("glfwSwapBuffers") && call.desc.equals("(J)V")) {
                         method.instructions.insertBefore(call, new InsnNode(DUP2));
-                        method.instructions.insertBefore(call, new MethodInsnNode(INVOKESTATIC, BRIDGE, "beforeSwap", "(J)V", false));
+                        method.instructions.insertBefore(call, new MethodInsnNode(INVOKESTATIC,
+                                BRIDGE, "beforeSwap", "(J)V", false));
                     }
                 }
             }

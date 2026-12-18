@@ -38,7 +38,8 @@ public final class LegacyHardwareTest {
         assert utilization.invoke(null, 1_000_000_000L, 1_000_000_000L, 0).equals(-1);
         assert utilization.invoke(null, 16_000_000L, 10_000_000L, 1).equals(63);
         assert utilization.invoke(null, 8_000_000L, 10_000_000L, 1).equals(100);
-        System.out.println("Legacy 1.12.2 debug labels, renderer queries, GPU frame hooks and utilization scaling passed");
+        System.out.println("Legacy 1.12.2 debug labels, renderer queries, GPU frame hooks and " +
+                "utilization scaling passed");
     }
 
     private static void checkPatch(JarFile client, String owner, String method, String descriptor,
@@ -60,8 +61,10 @@ public final class LegacyHardwareTest {
                 boolean target = name.equals(method) && desc.equals(descriptor);
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
-                    public void visitMethodInsn(int op, String owner, String name, String desc, boolean itf) {
-                        if (target && owner.equals("bus") && name.equals("u") && desc.equals("(I)Ljava/lang/String;")) {
+                    public void visitMethodInsn(int op, String owner, String name, String desc,
+                            boolean itf) {
+                        if (target && owner.equals("bus") && name.equals("u") &&
+                                desc.equals("(I)Ljava/lang/String;")) {
                             calls[4]++;
                         }
                         if (!owner.equals("org/lwjgl/opengl/BambooHardware")) return;

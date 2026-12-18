@@ -39,7 +39,8 @@ public final class SnappySession implements ClientModInitializer {
 
             String runtime = System.getProperty("java.runtime.name");
             try {
-                if (runtime.contains("Android") && "aarch64".equals(System.getProperty("os.arch"))) {
+                if (runtime.contains("Android") &&
+                        "aarch64".equals(System.getProperty("os.arch"))) {
                     System.setProperty("java.runtime.name", "OpenJDK Runtime Environment");
                 }
                 roundTrip();

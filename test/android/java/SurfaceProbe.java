@@ -61,8 +61,8 @@ public final class SurfaceProbe {
                     reportedSize[1] = w;
                     reportedSize[2] = h;
                 });
-                GLFWPreeditCallback preedit = GLFWPreeditCallback.create((handle, count, text, blocks,
-                        sizes, focused, caret) -> {});
+                GLFWPreeditCallback preedit = GLFWPreeditCallback.create((handle, count, text,
+                        blocks, sizes, focused, caret) -> {});
                 GLFWIMEStatusCallback ime = GLFWIMEStatusCallback.create(handle -> {})) {
             GLFW.glfwSetFramebufferSizeCallback(window, resize);
             GLFW.glfwSetWindowSizeCallback(window, size);
@@ -76,9 +76,10 @@ public final class SurfaceProbe {
                 GLFW.glfwGetFramebufferSize(window, actualWidth, actualHeight);
                 GLFW.glfwPollEvents();
                 GLFW.glfwPollEvents();
-                if (resized[0] || actualWidth[0] != width || actualHeight[0] != height
-                        || reportedSize[0] != 1 || reportedSize[1] != width || reportedSize[2] != height
-                        || GLFW.glfwGetInputMode(window, GLFW.GLFW_IME) != GLFW.GLFW_FALSE) {
+                if (resized[0] || actualWidth[0] != width || actualHeight[0] != height ||
+                        reportedSize[0] != 1 || reportedSize[1] != width ||
+                        reportedSize[2] != height ||
+                        GLFW.glfwGetInputMode(window, GLFW.GLFW_IME) != GLFW.GLFW_FALSE) {
                     throw new IllegalStateException("Unexpected Android GLFW surface or IME state");
                 }
             } finally {
@@ -93,8 +94,9 @@ public final class SurfaceProbe {
     public static void main(String[] args) throws Exception {
         System.load(args[0]);
         record("Java " + Runtime.version() + " - LWJGL " + Version.getVersion());
-        GLFW.glfwSetErrorCallback((error, description) -> System.err.println(
-                "GLFW " + Integer.toHexString(error) + ": " + org.lwjgl.system.MemoryUtil.memUTF8(description)));
+        GLFW.glfwSetErrorCallback((error,
+                description) -> System.err.println("GLFW " + Integer.toHexString(error) + ": " +
+                    org.lwjgl.system.MemoryUtil.memUTF8(description)));
         if (!GLFW.glfwInit()) {
             throw new IllegalStateException("Unable to initialize GLFW");
         }

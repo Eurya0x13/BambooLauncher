@@ -49,7 +49,8 @@ final class GameEditConnection extends BaseInputConnection {
         if (start < SENTINEL_CURSOR || end < SENTINEL_CURSOR) {
             int clampedStart = Math.max(SENTINEL_CURSOR, start);
             int clampedEnd = Math.max(SENTINEL_CURSOR, end);
-            Selection.setSelection(ed, Math.min(clampedStart, ed.length()), Math.min(clampedEnd, ed.length()));
+            Selection.setSelection(ed, Math.min(clampedStart, ed.length()), Math.min(clampedEnd,
+                    ed.length()));
         }
     }
 
@@ -244,8 +245,11 @@ final class GameEditConnection extends BaseInputConnection {
             if (key == GameInputKeys.BACKSPACE) return deleteSurroundingTextInCodePoints(1, 0);
             if (key == GameInputKeys.DELETE) return deleteSurroundingTextInCodePoints(0, 1);
         }
-        if (key != 0) destination.edit(null, key, mods, 1);
-        else commitText(new String(Character.toChars(event.getUnicodeChar())), 1);
+        if (key != 0) {
+            destination.edit(null, key, mods, 1);
+        } else {
+            commitText(new String(Character.toChars(event.getUnicodeChar())), 1);
+        }
         return true;
     }
 }

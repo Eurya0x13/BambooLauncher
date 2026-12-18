@@ -37,7 +37,8 @@ public final class TextWidgetPatch implements Opcodes {
             @Override public byte[] transform(ClassLoader loader, String name, Class<?> redefining,
                     ProtectionDomain domain, byte[] bytes) {
                 if (loader == null || name == null || redefining != null ||
-                        (name.indexOf('/') != -1 && !name.startsWith("net/minecraft/"))) return null;
+                        (name.indexOf('/') != -1 && !name.startsWith("net/minecraft/")))
+                    return null;
                 try {
                     return TextWidgetPatch.transform(bytes);
                 } catch (RuntimeException | LinkageError unsupported) {
@@ -67,7 +68,8 @@ public final class TextWidgetPatch implements Opcodes {
             boolean boundedClick = method.desc.equals("(III)V") || method.desc.equals("(III)Z")
                     || method.desc.equals("(DDI)Z");
             AbstractInsnNode caret = boundedClick ? cursorPlacement(widget, ops, multiline) : null;
-            if (caret == null && (boundedClick || !namedEditor || !widgetClick(method, ops))) continue;
+            if (caret == null && (boundedClick || !namedEditor || !widgetClick(method, ops)))
+                continue;
             if (click != null) return null;
             click = method;
             placedCaret = caret;
@@ -128,11 +130,14 @@ public final class TextWidgetPatch implements Opcodes {
             for (int i = 1; i + 2 < ops.size(); i++) {
                 if (!(ops.get(i) instanceof MethodInsnNode)) continue;
                 MethodInsnNode text = (MethodInsnNode) ops.get(i);
-                if (!(text.owner.equals("java/lang/Character") && text.desc.equals("(C)Ljava/lang/String;"))
-                        && !(args.length == 1 && text.owner.equals(args[0].getInternalName())
-                            && text.desc.equals("()Ljava/lang/String;"))) continue;
+                if (!(text.owner.equals("java/lang/Character") &&
+                        text.desc.equals("(C)Ljava/lang/String;")) &&
+                        !(args.length == 1 && text.owner.equals(args[0].getInternalName()) &&
+                            text.desc.equals("()Ljava/lang/String;")))
+                    continue;
                 if (!(ops.get(i + 1) instanceof MethodInsnNode) ||
-                        !((MethodInsnNode) ops.get(i + 1)).desc.equals("(Ljava/lang/String;)V")) continue;
+                        !((MethodInsnNode) ops.get(i + 1)).desc.equals("(Ljava/lang/String;)V"))
+                    continue;
                 if (ops.get(i + 2).getOpcode() != ICONST_1) {
                     // Read-only fields can still return true after ignoring a typed character.
                     if (ops.get(i + 2).getOpcode() != GOTO) continue;
@@ -149,14 +154,17 @@ public final class TextWidgetPatch implements Opcodes {
         return found;
     }
 
-    private static AbstractInsnNode cursorPlacement(ClassNode widget, List<AbstractInsnNode> ops, boolean multiline) {
+    private static AbstractInsnNode cursorPlacement(ClassNode widget,
+            List<AbstractInsnNode> ops, boolean multiline) {
         boolean insideBounds = false;
         AbstractInsnNode result = null;
         for (AbstractInsnNode insn : ops) {
             if (!(insn instanceof MethodInsnNode)) continue;
             MethodInsnNode call = (MethodInsnNode) insn;
-            if (multiline && call.owner.equals(widget.name) && call.desc.equals("(DD)V")) return call;
-            if (call.owner.equals("java/lang/String") && call.name.equals("substring")) insideBounds = true;
+            if (multiline && call.owner.equals(widget.name) && call.desc.equals("(DD)V"))
+                return call;
+            if (call.owner.equals("java/lang/String") && call.name.equals("substring"))
+                insideBounds = true;
             if (insideBounds && call.owner.equals(widget.name) && call.desc.equals("(I)V"))
                 result = call;
         }
@@ -165,7 +173,8 @@ public final class TextWidgetPatch implements Opcodes {
 
     private static boolean widgetClick(MethodNode method, List<AbstractInsnNode> ops) {
         Type[] args = Type.getArgumentTypes(method.desc);
-        if (Type.getReturnType(method.desc).getSort() != Type.VOID || args.length != 2) return false;
+        if (Type.getReturnType(method.desc).getSort() != Type.VOID || args.length != 2)
+            return false;
         if (method.desc.equals("(DD)V")) return true;
         if (args[0].getSort() != Type.OBJECT || args[1].getSort() != Type.BOOLEAN) return false;
         // MouseButtonEvent supplies coordinates as doubles. A focus setter has no event argument.

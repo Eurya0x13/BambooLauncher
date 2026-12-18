@@ -21,7 +21,8 @@ public final class DownloadService extends Service {
     private static final String PAUSE = "bamboo.download.pause";
     private static final String RESUME = "bamboo.download.resume";
     private static final int ID = 210;
-    private static final int FLAGS = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+    private static final int FLAGS =
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
     // Only accessed from the main looper, in the launcher process.
     private static DownloadService current;
     private static final DownloadLifecycle queue = new DownloadLifecycle();
@@ -30,7 +31,8 @@ public final class DownloadService extends Service {
     // LauncherActivity is exported. Only notifications created by our own
     // service may resume the queue, including after a process restart.
     private static String resumeToken(Context context) {
-        android.content.SharedPreferences prefs = context.getSharedPreferences(CHANNEL, MODE_PRIVATE);
+        android.content.SharedPreferences prefs = context.getSharedPreferences(CHANNEL,
+                MODE_PRIVATE);
         String token = prefs.getString(RESUME, null);
         if (token == null) {
             token = java.util.UUID.randomUUID().toString();
@@ -54,7 +56,8 @@ public final class DownloadService extends Service {
         NotificationManager manager = activity.getSystemService(NotificationManager.class);
         if (running + pending > 0) {
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
-                    activity.getString(R.string.downloads_channel), NotificationManager.IMPORTANCE_LOW));
+                    activity.getString(R.string.downloads_channel),
+                    NotificationManager.IMPORTANCE_LOW));
         }
         if (running > 0 && visible && Build.VERSION.SDK_INT >= 33
                 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -69,7 +72,8 @@ public final class DownloadService extends Service {
                 break;
             case START:
                 try {
-                    if (activity.startForegroundService(new Intent(activity, DownloadService.class)) == null)
+                    if (activity.startForegroundService(new Intent(activity,
+                            DownloadService.class)) == null)
                         queue.startCompleted();
                 } catch (RuntimeException e) {
                     queue.startCompleted();
@@ -93,11 +97,11 @@ public final class DownloadService extends Service {
 
     private static Notification notification(Context context, boolean running) {
         Notification.Builder builder = new Notification.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setOnlyAlertOnce(true).setOngoing(running)
-                .setContentIntent(open(context, Intent.ACTION_MAIN))
-                .setContentTitle(running ? context.getString(R.string.downloads_running, queue.active, queue.paused)
-                        : context.getString(R.string.downloads_paused, queue.paused));
+                .setSmallIcon(android.R.drawable.stat_sys_download).setOnlyAlertOnce(true)
+                .setOngoing(running).setContentIntent(open(context, Intent.ACTION_MAIN))
+                .setContentTitle(running
+                    ? context.getString(R.string.downloads_running, queue.active, queue.paused)
+                    : context.getString(R.string.downloads_paused, queue.paused));
         if (running) {
             PendingIntent pause = PendingIntent.getService(context, ID,
                     new Intent(context, DownloadService.class).setAction(PAUSE), FLAGS);
@@ -113,8 +117,11 @@ public final class DownloadService extends Service {
 
     private static void idle(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        if (queue.paused == 0) manager.cancel(ID);
-        else manager.notify(ID, notification(context, false));
+        if (queue.paused == 0) {
+            manager.cancel(ID);
+        } else {
+            manager.notify(ID, notification(context, false));
+        }
     }
 
     private void refresh() {
@@ -130,8 +137,11 @@ public final class DownloadService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && PAUSE.equals(intent.getAction())) {
-            if (queue.active > 0) nativeAction(1);
-            else stopSelf(startId);
+            if (queue.active > 0) {
+                nativeAction(1);
+            } else {
+                stopSelf(startId);
+            }
             return START_NOT_STICKY;
         }
         queue.startCompleted();

@@ -109,7 +109,8 @@ public final class GameEditConnectionTest extends Instrumentation {
         equal(events, "259/0/1", "你", "测试", "257/0/1");
         // Sentinel must never leak into committed output.
         for (String item : events) {
-            if (item.indexOf(GameEditConnection.SENTINEL) >= 0) throw new AssertionError("Sentinel leaked: " + item);
+            if (item.indexOf(GameEditConnection.SENTINEL) >= 0)
+                throw new AssertionError("Sentinel leaked: " + item);
         }
     }
 
@@ -122,7 +123,8 @@ public final class GameEditConnectionTest extends Instrumentation {
     private static void checkOffset(int height, int keyboard, int y, boolean visible,
             int expected) {
         int actual = GameTextInput.editorOffset(height, keyboard, visible, y, 3f);
-        if (actual != expected) throw new AssertionError("Expected offset " + expected + ", got " + actual);
+        if (actual != expected)
+            throw new AssertionError("Expected offset " + expected + ", got " + actual);
     }
 
     private static void equal(List<String> actual, String... expected) {

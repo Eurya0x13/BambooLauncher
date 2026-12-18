@@ -60,9 +60,11 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         if ((session & 1) == 0) return;
         for (int id : devices.getInputDeviceIds()) {
             InputDevice device = devices.getInputDevice(id);
-            if (device != null && GameInputKeys.captureDevice(device.getSources(), device.isExternal(),
-                    device.getMotionRange(MotionEvent.AXIS_TOUCH_MAJOR) != null)) {
-                if (!surface.hasPointerCapture() && surface.requestFocus()) surface.requestPointerCapture();
+            if (device != null &&
+                    GameInputKeys.captureDevice(device.getSources(), device.isExternal(),
+                        device.getMotionRange(MotionEvent.AXIS_TOUCH_MAJOR) != null)) {
+                if (!surface.hasPointerCapture() && surface.requestFocus())
+                    surface.requestPointerCapture();
                 return;
             }
         }
@@ -74,8 +76,14 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
     }
 
     @Override public void onInputDeviceAdded(int id) { updateCapture(); }
-    @Override public void onInputDeviceChanged(int id) { release(id); updateCapture(); }
-    @Override public void onInputDeviceRemoved(int id) { release(id); updateCapture(); }
+    @Override public void onInputDeviceChanged(int id) {
+        release(id);
+        updateCapture();
+    }
+    @Override public void onInputDeviceRemoved(int id) {
+        release(id);
+        updateCapture();
+    }
 
     private void release(int device) {
         if (stick == device) resetStick();
@@ -83,9 +91,12 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
     }
 
     boolean button(KeyEvent event) {
-        if (session == 0 || event.getDeviceId() < 0 || event.getAction() == KeyEvent.ACTION_MULTIPLE) return false;
+        if (session == 0 || event.getDeviceId() < 0 ||
+                event.getAction() == KeyEvent.ACTION_MULTIPLE)
+            return false;
         int physical = event.getKeyCode();
-        boolean pad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK);
+        boolean pad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
+                event.isFromSource(InputDevice.SOURCE_JOYSTICK);
         int code = pad ? mapping.get(physical) : GameInputKeys.hardware(physical);
         if (code == 0) return false;
         int mods = (event.isShiftPressed() ? 1 : 0) | (event.isCtrlPressed() ? 2 : 0)
@@ -99,16 +110,19 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
     boolean mouse(MotionEvent event) {
         if (session == 0) return false;
         if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
-            wheel(event.getAxisValue(MotionEvent.AXIS_HSCROLL), event.getAxisValue(MotionEvent.AXIS_VSCROLL));
+            wheel(event.getAxisValue(MotionEvent.AXIS_HSCROLL),
+                    event.getAxisValue(MotionEvent.AXIS_VSCROLL));
             return true;
         }
         if (!surface.hasPointerCapture() || (session & 1) == 0) return false;
-        int buttons = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0 : event.getButtonState();
+        int buttons = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0
+                : event.getButtonState();
         for (int i = 0; i < 3; i++) {
             held.bind(event.getDeviceId(), GameInputKeys.Held.MOUSE_LEFT - i,
                     -1 - i, (buttons & (1 << i)) != 0, 0, 0);
         }
-        if (event.getActionMasked() == MotionEvent.ACTION_MOVE) motion(session, event.getX(), event.getY());
+        if (event.getActionMasked() == MotionEvent.ACTION_MOVE)
+            motion(session, event.getX(), event.getY());
         return true;
     }
 

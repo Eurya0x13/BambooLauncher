@@ -32,10 +32,12 @@ final class GpuHudPatch implements Opcodes {
 
     private GpuHudPatch() {}
 
-    static boolean install(Path jar, ClassLoader loader, Instrumentation instrumentation) throws IOException {
+    static boolean install(Path jar, ClassLoader loader,
+            Instrumentation instrumentation) throws IOException {
         String client = findClient(jar, loader);
         if (client == null) return false;
-        byte[] expected = ClientPatches.patchClasses(jar, loader, Set.of(client), (name, bytes) -> bytes).get(client);
+        byte[] expected = ClientPatches.patchClasses(jar, loader, Set.of(client), (name, bytes) ->
+                bytes).get(client);
         if (transform(expected) == null) return false;
         instrumentation.addTransformer(new ClassFileTransformer() {
             @Override
@@ -61,25 +63,30 @@ final class GpuHudPatch implements Opcodes {
             private volatile Target target;
 
             @Override
-            public byte[] transform(Module module, ClassLoader loader, String name, Class<?> redefining,
-                    ProtectionDomain domain, byte[] bytes) {
+            public byte[] transform(Module module, ClassLoader loader, String name,
+                    Class<?> redefining, ProtectionDomain domain, byte[] bytes) {
                 if (redefining != null || name == null) return null;
                 try {
                     if (neoforge) {
-                        if (!StartupNames.NAMED.client().equals(name)
-                                || !LauncherAgent.isGameLoader(mode, loader, module, system)) return null;
+                        if (!StartupNames.NAMED.client().equals(name) ||
+                                !LauncherAgent.isGameLoader(mode, loader, module, system))
+                            return null;
                     } else {
-                        if (MAIN.equals(name) && LauncherAgent.isGameLoader(mode, loader, module, system)) {
+                        if (MAIN.equals(name) &&
+                                LauncherAgent.isGameLoader(mode, loader, module, system)) {
                             String owner = findClient(bytes);
                             if (owner != null) target = new Target(loader, owner);
                             return null;
                         }
                         Target current = target;
-                        if (current == null || loader != current.loader() || !name.equals(current.name())) return null;
+                        if (current == null || loader != current.loader() ||
+                                !name.equals(current.name()))
+                            return null;
                     }
                     byte[] patched = GpuHudPatch.transform(bytes);
                     if (patched == null) {
-                        System.err.println("Bamboo F3: using original GPU sampling (unsupported loaded client)");
+                        System.err.println("Bamboo F3: using original GPU sampling " +
+                                "(unsupported loaded client)");
                         return null;
                     }
                     if (module != null && module.isNamed() && !module.canRead(helper)) {
@@ -99,7 +106,8 @@ final class GpuHudPatch implements Opcodes {
     private record Target(ClassLoader loader, String name) {}
 
     static String findClient(Path jar, ClassLoader loader) throws IOException {
-        byte[] original = ClientPatches.patchClasses(jar, loader, Set.of(MAIN), (name, bytes) -> bytes).get(MAIN);
+        byte[] original = ClientPatches.patchClasses(jar, loader, Set.of(MAIN), (name, bytes) ->
+                bytes).get(MAIN);
         return findClient(original);
     }
 
@@ -107,11 +115,13 @@ final class GpuHudPatch implements Opcodes {
         ClassNode entry = new ClassNode(ASM9);
         new ClassReader(main).accept(entry, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         for (MethodNode method : entry.methods) {
-            if (!method.name.equals("main") || !method.desc.equals("([Ljava/lang/String;)V")) continue;
+            if (!method.name.equals("main") || !method.desc.equals("([Ljava/lang/String;)V"))
+                continue;
             boolean initialized = false;
             for (AbstractInsnNode insn : method.instructions) {
                 // Vanilla Main constructs Minecraft after initializing the render thread.
-                if (initialized && insn instanceof TypeInsnNode creation && creation.getOpcode() == NEW) {
+                if (initialized && insn instanceof TypeInsnNode creation &&
+                        creation.getOpcode() == NEW) {
                     return creation.desc;
                 }
                 if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKESTATIC
@@ -127,7 +137,8 @@ final class GpuHudPatch implements Opcodes {
         ClassNode type = new ClassNode(ASM9);
         reader.accept(type, 0);
         for (MethodNode method : type.methods) {
-            if (method.desc.equals("(Z)V") && (method.access & ACC_STATIC) == 0 && patch(method, type.name)) {
+            if (method.desc.equals("(Z)V") && (method.access & ACC_STATIC) == 0 &&
+                    patch(method, type.name)) {
                 ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
                 type.accept(writer);
                 return writer.toByteArray();
@@ -142,7 +153,8 @@ final class GpuHudPatch implements Opcodes {
         int fpsUpdate = -1;
         int hud = -1;
         for (int i = 0; i < ops.length; i++) {
-            if (ops[i] instanceof LdcInsnNode constant && "fpsUpdate".equals(constant.cst)) fpsUpdate = i;
+            if (ops[i] instanceof LdcInsnNode constant && "fpsUpdate".equals(constant.cst))
+                fpsUpdate = i;
             if (hudCondition(ops, i, client)) {
                 if (hud >= 0) return false;
                 hud = i;
@@ -156,11 +168,11 @@ final class GpuHudPatch implements Opcodes {
         int flag = -1;
         // The result is GPU ns * 100 / the frame's wall time.
         for (int i = fpsUpdate + 1; i + 2 < ops.length; i++) {
-            if (ops[i] instanceof FieldInsnNode field && field.getOpcode() == GETFIELD
-                    && field.owner.equals(client) && field.desc.equals("J")
-                    && ops[i + 1].getOpcode() == L2D && ops[i + 2].getOpcode() == DDIV
-                    && i + 3 < ops.length && ops[i + 3] instanceof FieldInsnNode result
-                    && result.getOpcode() == PUTFIELD && result.owner.equals(client) && result.desc.equals("D")) {
+            if (ops[i] instanceof FieldInsnNode field && field.getOpcode() == GETFIELD &&
+                    field.owner.equals(client) && field.desc.equals("J") && ops[i + 1]
+                    .getOpcode() == L2D && ops[i + 2].getOpcode() == DDIV && i + 3 < ops.length &&
+                    ops[i + 3] instanceof FieldInsnNode result && result.getOpcode() == PUTFIELD &&
+                    result.owner.equals(client) && result.desc.equals("D")) {
                 if (duration != null) return false;
                 duration = field;
                 utilization = result;
@@ -176,11 +188,12 @@ final class GpuHudPatch implements Opcodes {
         }
         if (zero == null) return false;
         for (int i = hud + 2; i + 4 < fpsUpdate; i++) {
-            if (ops[i] instanceof VarInsnNode local && local.getOpcode() == ISTORE
-                    && ops[i + 1] instanceof VarInsnNode check && check.getOpcode() == ILOAD
-                    && check.var == local.var && ops[i + 2].getOpcode() == IFEQ
-                    && ops[i + 3] instanceof MethodInsnNode lookup && lookup.getOpcode() == INVOKESTATIC
-                    && hasProfileBranch(ops, i + 4, fpsUpdate, local.var, lookup)) {
+            if (ops[i] instanceof VarInsnNode local &&
+                    local.getOpcode() == ISTORE && ops[i + 1] instanceof VarInsnNode check &&
+                    check.getOpcode() == ILOAD && check.var == local.var &&
+                    ops[i + 2].getOpcode() == IFEQ && ops[i + 3] instanceof MethodInsnNode lookup &&
+                    lookup.getOpcode() == INVOKESTATIC &&
+                    hasProfileBranch(ops, i + 4, fpsUpdate, local.var, lookup)) {
                 flag = local.var;
                 break;
             }
@@ -211,17 +224,21 @@ final class GpuHudPatch implements Opcodes {
     }
 
     private static boolean hudCondition(AbstractInsnNode[] ops, int i, String client) {
-        if (i < 1 || i + 5 >= ops.length || !(ops[i] instanceof MethodInsnNode call)
-                || call.getOpcode() != INVOKEVIRTUAL || !(ops[i + 1] instanceof JumpInsnNode debugBranch)
-                || debugBranch.getOpcode() != IFNE
-                || !(ops[i + 2] instanceof VarInsnNode load) || load.getOpcode() != ALOAD || load.var != 0
-                || !(ops[i + 3] instanceof FieldInsnNode recorder) || recorder.getOpcode() != GETFIELD
-                || !recorder.owner.equals(client) || !(ops[i + 4] instanceof MethodInsnNode recording)
-                || recording.getOpcode() != INVOKEINTERFACE || !recording.desc.equals("()Z")
-                || !recorder.desc.equals("L" + recording.owner + ";")
-                || !(ops[i + 5] instanceof JumpInsnNode recordingBranch)) return false;
-        if (recordingBranch.getOpcode() != IFEQ
-                && (recordingBranch.getOpcode() != IFNE || recordingBranch.label != debugBranch.label)) return false;
+        if (i < 1 || i + 5 >= ops.length ||
+                !(ops[i] instanceof MethodInsnNode call) || call.getOpcode() != INVOKEVIRTUAL ||
+                !(ops[i + 1] instanceof JumpInsnNode debugBranch) ||
+                debugBranch.getOpcode() != IFNE || !(ops[i + 2] instanceof VarInsnNode load) ||
+                load.getOpcode() != ALOAD || load.var != 0 ||
+                !(ops[i + 3] instanceof FieldInsnNode recorder) ||
+                recorder.getOpcode() != GETFIELD || !recorder.owner.equals(client) ||
+                !(ops[i + 4] instanceof MethodInsnNode recording) ||
+                recording.getOpcode() != INVOKEINTERFACE || !recording.desc.equals("()Z") ||
+                !recorder.desc.equals("L" + recording.owner + ";") ||
+                !(ops[i + 5] instanceof JumpInsnNode recordingBranch))
+            return false;
+        if (recordingBranch.getOpcode() != IFEQ && (recordingBranch.getOpcode() != IFNE ||
+                recordingBranch.label != debugBranch.label))
+            return false;
         if (call.desc.equals("()Z") && ops[i - 1] instanceof MethodInsnNode getter
                 && getter.getOpcode() == INVOKEVIRTUAL && getter.owner.equals(client)
                 && getter.desc.equals("()L" + call.owner + ";")) return true;
@@ -236,16 +253,19 @@ final class GpuHudPatch implements Opcodes {
             if (ops[i] instanceof VarInsnNode load && load.getOpcode() == ILOAD && load.var == slot
                     && ops[i + 1].getOpcode() == IFEQ) {
                 int call = ops[i + 2].getOpcode() == ALOAD ? i + 3 : i + 2;
-                if (ops[call] instanceof MethodInsnNode endLookup && endLookup.getOpcode() == INVOKESTATIC
-                        && endLookup.owner.equals(lookup.owner) && endLookup.name.equals(lookup.name)
-                        && endLookup.desc.equals(lookup.desc)) return true;
+                if (ops[call] instanceof MethodInsnNode endLookup &&
+                        endLookup.getOpcode() == INVOKESTATIC &&
+                        endLookup.owner.equals(lookup.owner) &&
+                        endLookup.name.equals(lookup.name) && endLookup.desc.equals(lookup.desc))
+                    return true;
             }
         }
         return false;
     }
 
     private static boolean sameField(FieldInsnNode first, FieldInsnNode second) {
-        return first.owner.equals(second.owner) && first.name.equals(second.name) && first.desc.equals(second.desc);
+        return first.owner.equals(second.owner) && first.name.equals(second.name) &&
+                first.desc.equals(second.desc);
     }
 
     private static MethodInsnNode hook(String name, String descriptor) {

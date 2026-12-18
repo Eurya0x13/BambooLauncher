@@ -49,11 +49,14 @@ public final class FrameLifecycle {
             boolean handoff = Boolean.getBoolean("bamboo.probe.pacingHandoff");
             boolean limiterTiming = Boolean.getBoolean("bamboo.probe.limiterTiming");
             if (limiterTiming && (!handoff || !Boolean.getBoolean("bamboo.probe.gameOwnsLimiter")))
-                throw new IllegalArgumentException("limiter timing requires the game-owned pacing probe");
+                throw new IllegalArgumentException(
+                        "limiter timing requires the game-owned pacing probe");
             Map<String, String> hashes = new HashMap<>(CLASS_HASHES);
             if (handoff) {
-                hashes.put(RENDER_SYSTEM, "693865bfa04ce30804e89659ce403cf92eab2b824503350007fee9896bd47730");
-                hashes.put("fem", "98ce4efc0db57bc3ff35dedb4c970bc7afacdd4f32371a74e5a5569dc6119888");
+                hashes.put(RENDER_SYSTEM,
+                        "693865bfa04ce30804e89659ce403cf92eab2b824503350007fee9896bd47730");
+                hashes.put("fem",
+                        "98ce4efc0db57bc3ff35dedb4c970bc7afacdd4f32371a74e5a5569dc6119888");
             }
             for (var entry : hashes.entrySet()) {
                 String owner = entry.getKey();
@@ -68,8 +71,9 @@ public final class FrameLifecycle {
                     }
                     if (!owner.equals("fem")) {
                         originals.put(owner, bytes);
-                        replacements.put(owner, owner.equals(RENDER_SYSTEM)
-                                ? instrumentPacing(bytes, limiterTiming) : instrument(owner, bytes, handoff));
+                        replacements.put(owner,
+                                owner.equals(RENDER_SYSTEM) ? instrumentPacing(bytes, limiterTiming)
+                                : instrument(owner, bytes, handoff));
                     }
                 }
             }
@@ -78,7 +82,8 @@ public final class FrameLifecycle {
                 throw new IllegalStateException("incompatible native frame probe");
             }
             boolean apply = Boolean.getBoolean("bamboo.probe.applyPresentationTarget");
-            if (handoff && apply) throw new IllegalArgumentException("select only one presentation controller");
+            if (handoff && apply)
+                throw new IllegalArgumentException("select only one presentation controller");
             if (handoff) FramePacing.checkNative();
             enablePresentationTarget(apply);
             System.err.println("Bamboo frame context: applyPresentationTarget=" + apply);
@@ -91,13 +96,15 @@ public final class FrameLifecycle {
                         return null;
                     }
                     if (!MessageDigest.isEqual(original, bytes)) {
-                        System.err.println("Bamboo frame context: unexpected class at load time " + name);
+                        System.err.println("Bamboo frame context: unexpected class at load time " +
+                                name);
                         return null;
                     }
                     return replacements.get(name);
                 }
             });
-            if (handoff) System.err.println("Bamboo frame context: same-frame pacing handoff armed");
+            if (handoff)
+                System.err.println("Bamboo frame context: same-frame pacing handoff armed");
             System.err.println("Bamboo frame context: vanilla 1.21.4 probe armed");
         } catch (Exception | LinkageError error) {
             System.err.println("Bamboo frame context: probe unavailable (" + error + ")");
@@ -113,7 +120,8 @@ public final class FrameLifecycle {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
-                MethodVisitor target = super.visitMethod(access, name, descriptor, signature, exceptions);
+                MethodVisitor target = super.visitMethod(access, name, descriptor, signature,
+                        exceptions);
                 if (!(client ? name.equals("c") && descriptor.equals("(Z)V")
                              : name.equals("a") && descriptor.equals("(Lfla;Z)V"))) {
                     return target;
@@ -143,28 +151,37 @@ public final class FrameLifecycle {
                                 mv.visitVarInsn(Opcodes.ALOAD, 0);
                                 mv.visitVarInsn(Opcodes.ALOAD, 0);
                                 mv.visitFieldInsn(Opcodes.GETFIELD, CLIENT, "bh", "Lfem;");
-                                mv.visitLdcInsn(new Handle(Opcodes.H_INVOKEVIRTUAL, "fem", "a", "()I", false));
+                                mv.visitLdcInsn(new Handle(Opcodes.H_INVOKEVIRTUAL, "fem", "a",
+                                        "()I", false));
                                 mv.visitVarInsn(Opcodes.ALOAD, 0);
-                                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, CLIENT, "aO", "()Lfey;", false);
+                                mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, CLIENT, "aO", "()Lfey;",
+                                        false);
                                 mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "fey", "h", "()J", false);
                                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "arm",
-                                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/invoke/MethodHandle;J)V", false);
+                                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/invoke/" +
+                                        "MethodHandle;J)V",
+                                        false);
                             }
                         }
                         super.visitMethodInsn(opcode, targetOwner, method, type, isInterface);
                         if (client && opcode == Opcodes.INVOKEVIRTUAL && method.equals("a")
                                 && targetOwner.equals("fem") && type.equals("()I")) {
                             found[2]++;
-                            if (handoff) mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "effectiveLimit", "(I)I", false);
+                            if (handoff)
+                                mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "effectiveLimit",
+                                        "(I)I", false);
                             mv.visitInsn(Opcodes.DUP);
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PROBE, "recordLimit", "(I)V", false);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PROBE, "recordLimit", "(I)V",
+                                    false);
                         }
                     }
 
                     @Override
                     public void visitInsn(int opcode) {
                         if (opcode == Opcodes.RETURN) {
-                            if (client && handoff) mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "finish", "()V", false);
+                            if (client && handoff)
+                                mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "finish", "()V",
+                                        false);
                             marker(client ? TICK_END : RENDER_END);
                         }
                         super.visitInsn(opcode);
@@ -187,41 +204,52 @@ public final class FrameLifecycle {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
-                MethodVisitor target = super.visitMethod(access, name, descriptor, signature, exceptions);
+                MethodVisitor target = super.visitMethod(access, name, descriptor, signature,
+                        exceptions);
                 boolean flip = name.equals("flipFrame") && descriptor.equals("(JLfdg;)V");
                 boolean limit = name.equals("limitDisplayFPS") && descriptor.equals("(I)V");
                 if (!flip && !limit) return target;
                 return new MethodVisitor(Opcodes.ASM9, target) {
                     @Override
-                    public void visitMethodInsn(int opcode, String owner, String method, String type, boolean itf) {
-                        boolean glfw = opcode == Opcodes.INVOKESTATIC && owner.equals("org/lwjgl/glfw/GLFW");
-                        boolean swap = flip && glfw && method.equals("glfwSwapBuffers") && type.equals("(J)V");
+                    public void visitMethodInsn(int opcode, String owner, String method,
+                            String type, boolean itf) {
+                        boolean glfw = opcode == Opcodes.INVOKESTATIC &&
+                                owner.equals("org/lwjgl/glfw/GLFW");
+                        boolean swap = flip && glfw && method.equals("glfwSwapBuffers") &&
+                                type.equals("(J)V");
                         if (swap) {
                             found[0]++;
                             mv.visitInsn(Opcodes.DUP2);
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "beforeSwap", "(J)V", false);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "beforeSwap", "(J)V",
+                                    false);
                         }
-                        if (limit && glfw && method.equals("glfwWaitEventsTimeout") && type.equals("(D)V")) {
+                        if (limit && glfw && method.equals("glfwWaitEventsTimeout") &&
+                                type.equals("(D)V")) {
                             found[2]++;
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "waited", "()V", false);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "waited", "()V",
+                                    false);
                         }
                         super.visitMethodInsn(opcode, owner, method, type, itf);
                         if (limit && glfw && method.equals("glfwGetTime") && type.equals("()D")) {
                             if (found[4]++ == 0 && limiterTiming)
-                                mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "initialClock", "(D)D", false);
+                                mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "initialClock",
+                                        "(D)D", false);
                         }
                         if (swap) {
                             mv.visitVarInsn(Opcodes.LLOAD, 0);
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "afterSwap", "(J)V", false);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "afterSwap", "(J)V",
+                                    false);
                         }
                     }
 
                     @Override
-                    public void visitFieldInsn(int opcode, String owner, String field, String type) {
+                    public void visitFieldInsn(int opcode, String owner, String field,
+                            String type) {
                         if (limit && opcode == Opcodes.PUTSTATIC && owner.equals(RENDER_SYSTEM)
                                 && field.equals("lastDrawTime") && type.equals("D")) {
                             found[3]++;
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "updatedClock", "(D)D", false);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "updatedClock", "(D)D",
+                                    false);
                         }
                         super.visitFieldInsn(opcode, owner, field, type);
                     }
@@ -230,7 +258,8 @@ public final class FrameLifecycle {
                     public void visitVarInsn(int opcode, int variable) {
                         if (limit && opcode == Opcodes.DSTORE && variable == 1) {
                             found[1]++;
-                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "deadline", "(D)D", false);
+                            mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "deadline", "(D)D",
+                                    false);
                         }
                         super.visitVarInsn(opcode, variable);
                     }

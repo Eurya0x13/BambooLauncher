@@ -48,14 +48,15 @@ final class KeyboardEditor {
     private boolean finished;
     private boolean imeWasVisible;
 
-    KeyboardEditor(Activity activity, String text, String hint, int start, int end, boolean multiline,
-            Typeface font, Update update) {
+    KeyboardEditor(Activity activity, String text, String hint, int start, int end,
+            boolean multiline, Typeface font, Update update) {
         this.update = update;
         Window appWindow = activity.getWindow();
         WindowInsets appInsets = appWindow.getDecorView().getRootWindowInsets();
-        hideStatusBar = (appWindow.getAttributes().flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0
-                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && appInsets != null
-                        && !appInsets.isVisible(WindowInsets.Type.statusBars()));
+        hideStatusBar = (appWindow.getAttributes()
+                .flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0 ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && appInsets != null &&
+                    !appInsets.isVisible(WindowInsets.Type.statusBars()));
         // NativeActivity owns its window's rendering surface. A separate window lets
         // Android draw the editor and keep IME focus independent of that surface.
         dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
@@ -72,8 +73,8 @@ final class KeyboardEditor {
 
         field = new EditText(activity) {
             @Override public boolean onKeyPreIme(int key, KeyEvent event) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R
-                        && key == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && key == KeyEvent.KEYCODE_BACK &&
+                        event.getAction() == KeyEvent.ACTION_UP) {
                     close(true);
                     return true;
                 }
@@ -115,8 +116,10 @@ final class KeyboardEditor {
         field.setSelection(Math.max(0, Math.min(start, text.length())),
                 Math.max(0, Math.min(end, text.length())));
         field.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+            @Override public void beforeTextChanged(CharSequence text, int start, int count,
+                    int after) {}
+            @Override public void onTextChanged(CharSequence text, int start, int before,
+                    int count) {}
             @Override public void afterTextChanged(Editable text) {
                 scheduleSync();
             }
@@ -235,11 +238,13 @@ final class KeyboardEditor {
     }
 
     private void sendUpdate(boolean closed) {
-        update.send(field.getText().toString(), field.getSelectionStart(), field.getSelectionEnd(), closed);
+        update.send(field.getText().toString(), field.getSelectionStart(), field.getSelectionEnd(),
+                closed);
     }
 
     private void positionBar(WindowInsets insets) {
-        Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        Insets safe = insets.getInsets(WindowInsets.Type.systemBars() |
+                WindowInsets.Type.displayCutout());
         Insets ime = insets.getInsets(WindowInsets.Type.ime());
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
         int left = Math.max(safe.left, ime.left);

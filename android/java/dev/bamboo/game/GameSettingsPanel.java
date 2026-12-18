@@ -32,8 +32,10 @@ import java.io.File;
 final class GameSettingsPanel extends ControlSurface {
     private static final int MATCH = LayoutParams.MATCH_PARENT;
     private static final int WRAP = LayoutParams.WRAP_CONTENT;
-    private static final int[] TITLES = {R.string.game_controls, R.string.game_display, R.string.game_tools};
-    private static final int[] ICONS = {R.drawable.game_controls, R.drawable.game_display, R.drawable.game_tools};
+    private static final int[] TITLES = {R.string.game_controls, R.string.game_display,
+            R.string.game_tools};
+    private static final int[] ICONS = {R.drawable.game_controls, R.drawable.game_display,
+            R.drawable.game_tools};
     private final Button[] tabs = new Button[TITLES.length];
     private final LinearLayout[] pages = new LinearLayout[TITLES.length];
     private final TextView profileName;
@@ -163,8 +165,11 @@ final class GameSettingsPanel extends ControlSurface {
         }
 
         private void apply(float scale) {
-            if (xAxis) profile.look.sensitivityX = scale;
-            else profile.look.sensitivityY = scale;
+            if (xAxis) {
+                profile.look.sensitivityX = scale;
+            } else {
+                profile.look.sensitivityY = scale;
+            }
         }
 
         @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -189,7 +194,8 @@ final class GameSettingsPanel extends ControlSurface {
             } else {
                 apply(saved);
                 sync();
-                Toast.makeText(strings, R.string.game_sensitivity_failed, Toast.LENGTH_SHORT).show();
+                Toast.makeText(strings, R.string.game_sensitivity_failed, Toast.LENGTH_SHORT)
+                        .show();
             }
         }
     }
@@ -200,7 +206,8 @@ final class GameSettingsPanel extends ControlSurface {
     }
 
     private void addExternalInputs() {
-        android.content.SharedPreferences prefs = strings.getSharedPreferences(ExternalInput.PREFS, Context.MODE_PRIVATE);
+        android.content.SharedPreferences prefs = strings.getSharedPreferences(ExternalInput.PREFS,
+                Context.MODE_PRIVATE);
         LinearLayout group = section(pages[0], R.string.pad_title, null);
         Button configure = barButton(strings.getString(R.string.game_edit), false);
         configure.setOnClickListener(anchor -> {
@@ -213,7 +220,8 @@ final class GameSettingsPanel extends ControlSurface {
                 android.view.SubMenu choices = menu.getMenu().addSubMenu(
                         name + " · " + ControlProfile.bindingName(selected, zh));
                 for (ControlProfile.BindingChoice binding : ControlProfile.BINDING_CHOICES) {
-                    choices.add(binding.display(zh)).setCheckable(true).setChecked(binding.code == selected)
+                    choices.add(binding.display(zh)).setCheckable(true)
+                            .setChecked(binding.code == selected)
                             .setOnMenuItemClickListener(item -> {
                                 prefs.edit().putInt(pref, binding.code).apply();
                                 return true;
@@ -227,8 +235,8 @@ final class GameSettingsPanel extends ControlSurface {
         addInputSlider(group, prefs, R.string.pad_speed, "speed", 100, 20, 300);
     }
 
-    private void addInputSlider(LinearLayout group, android.content.SharedPreferences prefs, int title,
-            String key, int initial, int min, int max) {
+    private void addInputSlider(LinearLayout group, android.content.SharedPreferences prefs,
+            int title, String key, int initial, int min, int max) {
         int current = prefs.getInt(key, initial);
         LinearLayout line = row();
         line.setPadding(dp(12), 0, dp(12), 0);
@@ -252,12 +260,21 @@ final class GameSettingsPanel extends ControlSurface {
         SCREENSHOT(R.string.game_screenshot, 291), HUD(R.string.game_hud, 290),
         DEBUG(R.string.game_debug_tool, 292), CAMERA(R.string.game_camera, 294),
         LOG(R.string.game_log_tail, 0), HELP(R.string.game_help_command, "/help"),
-        TIME(R.string.game_time_command, "/time query daytime"), LIST(R.string.game_list_command, "/list");
+        TIME(R.string.game_time_command, "/time query daytime"), LIST(R.string.game_list_command,
+                "/list");
 
         final int title, key;
         final String draft;
-        Tool(int title, int key) { this.title = title; this.key = key; draft = null; }
-        Tool(int title, String draft) { this.title = title; this.draft = draft; key = 0; }
+        Tool(int title, int key) {
+            this.title = title;
+            this.key = key;
+            draft = null;
+        }
+        Tool(int title, String draft) {
+            this.title = title;
+            this.draft = draft;
+            key = 0;
+        }
     }
 
     private void addTools(java.util.function.Consumer<Tool> execute) {
@@ -265,8 +282,8 @@ final class GameSettingsPanel extends ControlSurface {
         LinearLayout commands = section(pages[2], R.string.game_commands, null);
         for (Tool tool : Tool.values()) {
             boolean command = tool.draft != null;
-            addRow(command ? commands : keys, tool.title, 0,
-                    action(command ? R.string.game_fill : R.string.game_run, () -> execute.accept(tool)));
+            addRow(command ? commands : keys, tool.title, 0, action(command ? R.string.game_fill
+                    : R.string.game_run, () -> execute.accept(tool)));
         }
         LinearLayout tools = section(pages[2], R.string.game_device_info, null);
         String model = Build.MODEL;
@@ -285,7 +302,8 @@ final class GameSettingsPanel extends ControlSurface {
         addRow(tools, R.string.game_copy_info, 0, action(R.string.game_copy, () -> {
             ClipboardManager clipboard = strings.getSystemService(ClipboardManager.class);
             String info = model + "\n" + system + "\n" + screen.getText();
-            clipboard.setPrimaryClip(ClipData.newPlainText(strings.getString(R.string.game_device_info), info));
+            clipboard.setPrimaryClip(ClipData.newPlainText(strings.getString(
+                    R.string.game_device_info), info));
             if (Build.VERSION.SDK_INT < 33) {
                 Toast.makeText(strings, R.string.game_copied, Toast.LENGTH_SHORT).show();
             }
@@ -378,13 +396,16 @@ final class GameSettingsPanel extends ControlSurface {
             tab.setTypeface(font, selected ? Typeface.BOLD : Typeface.NORMAL);
             icon(tab, ICONS[i], 17, foreground);
             StateListDrawable background = new StateListDrawable();
-            background.addState(new int[]{android.R.attr.state_pressed}, new ColorDrawable(colors[7]));
-            background.addState(new int[]{android.R.attr.state_focused}, surface(colors[8], colors[6]));
+            background.addState(new int[]{android.R.attr.state_pressed},
+                    new ColorDrawable(colors[7]));
+            background.addState(new int[]{android.R.attr.state_focused}, surface(colors[8],
+                    colors[6]));
             LayerDrawable active = new LayerDrawable(new Drawable[]{
                     new ColorDrawable(colors[8]), new ColorDrawable(colors[6])});
             active.setLayerWidth(1, dp(2));
             active.setLayerGravity(1, Gravity.START | Gravity.FILL_VERTICAL);
-            background.addState(new int[]{}, selected ? active : new ColorDrawable(Color.TRANSPARENT));
+            background.addState(new int[]{},
+                    selected ? active : new ColorDrawable(Color.TRANSPARENT));
             tab.setBackground(background);
             pages[i].setVisibility(selected ? VISIBLE : GONE);
         }

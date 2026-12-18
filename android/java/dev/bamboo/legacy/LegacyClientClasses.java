@@ -45,7 +45,8 @@ final class LegacyClientClasses {
         if (!has(name)) throw new IllegalStateException("missing vanilla class " + name);
         return parsed.computeIfAbsent(name, key -> {
             ClassNode node = new ClassNode(Opcodes.ASM9);
-            new ClassReader(bytes.get(key)).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            new ClassReader(bytes.get(key))
+                    .accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             return node;
         });
     }

@@ -4,9 +4,11 @@ import java.lang.invoke.MethodHandle;
 
 /** Opt-in 1.21.4 QA handoff. The game still runs its deadline bookkeeping. */
 public final class FramePacing {
-    private static final ThreadLocal<FramePacing> CURRENT = ThreadLocal.withInitial(FramePacing::new);
+    private static final ThreadLocal<FramePacing> CURRENT = ThreadLocal.withInitial(
+            FramePacing::new);
     private static final PacingScenario SCENARIO = PacingScenario.fromProperty();
-    private static final boolean GAME_OWNS_LIMITER = Boolean.getBoolean("bamboo.probe.gameOwnsLimiter");
+    private static final boolean GAME_OWNS_LIMITER =
+            Boolean.getBoolean("bamboo.probe.gameOwnsLimiter");
     private static final boolean LIMITER_TIMING = Boolean.getBoolean("bamboo.probe.limiterTiming");
     private Object tracker;
     private MethodHandle getLimit;
@@ -38,13 +40,15 @@ public final class FramePacing {
         frame.window = window;
         frame.offered = (int)frame.getLimit.invoke(frame.tracker);
         FrameLifecycle.record(FrameLifecycle.PACING_CAP, frame.offered);
-        if (!GAME_OWNS_LIMITER && frame.offered > 0 && frame.offered < 260) offer(window, frame.offered);
+        if (!GAME_OWNS_LIMITER && frame.offered > 0 && frame.offered < 260)
+            offer(window, frame.offered);
     }
 
     public static void afterSwap(long window) {
         FramePacing frame = CURRENT.get();
         if (frame.window == 0 || frame.window != window) return;
-        frame.paced = !GAME_OWNS_LIMITER && frame.offered > 0 && frame.offered < 260 && receipt(window);
+        frame.paced = !GAME_OWNS_LIMITER && frame.offered > 0 && frame.offered < 260 &&
+                receipt(window);
         FrameLifecycle.record(FrameLifecycle.PACING_RECEIPT, frame.paced ? 1 : 0);
         frame.window = 0;
         if (SCENARIO != null) SCENARIO.swapped(frame.offered, frame.paced, focused(window));

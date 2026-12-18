@@ -31,7 +31,8 @@ public final class Lwjgl343NativeTest {
                     Shaderc.shaderc_glsl_vertex_shader, "probe.vert", "main", 0);
                 if (result == 0) throw new AssertionError("Shaderc returned no compilation result");
                 try {
-                    if (Shaderc.shaderc_result_get_compilation_status(result) != Shaderc.shaderc_compilation_status_success) {
+                    if (Shaderc.shaderc_result_get_compilation_status(
+                            result) != Shaderc.shaderc_compilation_status_success) {
                         throw new AssertionError(Shaderc.shaderc_result_get_error_message(result));
                     }
                     ByteBuffer bytes = Shaderc.shaderc_result_get_bytes(result);
@@ -40,7 +41,8 @@ public final class Lwjgl343NativeTest {
                     check(Spvc.spvc_context_create(handle));
                     long context = handle.get(0);
                     try {
-                        check(Spvc.spvc_context_parse_spirv(context, spirv, spirv.remaining(), handle));
+                        check(Spvc.spvc_context_parse_spirv(context, spirv, spirv.remaining(),
+                                handle));
                     } finally {
                         Spvc.spvc_context_destroy(context);
                     }
@@ -51,7 +53,8 @@ public final class Lwjgl343NativeTest {
                 Shaderc.shaderc_compiler_release(compiler);
             }
         }
-        System.out.println("LWJGL " + Version.getVersion() + " jemalloc, shared STB, Shaderc and SPIRV-Cross PASS");
+        System.out.println("LWJGL " + Version.getVersion() +
+                " jemalloc, shared STB, Shaderc and SPIRV-Cross PASS");
     }
 
     private static void check(int result) {

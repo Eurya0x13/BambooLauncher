@@ -40,11 +40,14 @@ public final class FrameLimiter {
     }
 
     public static void beforeDraw(Object gameTracker, MethodHandle readLimit) throws Throwable {
-        preDrawOwned = nativeAvailable && drawAvailable && gameTracker != null && prepareDraw((int)readLimit.invoke(gameTracker));
+        preDrawOwned = nativeAvailable && drawAvailable && gameTracker != null &&
+                prepareDraw((int)readLimit.invoke(gameTracker));
     }
 
-    public static void beforeFilamentDraw(Object gameTracker, MethodHandle readLimit) throws Throwable {
-        preDrawOwned = nativeAvailable && filamentAvailable && gameTracker != null && prepareFilament((int)readLimit.invoke(gameTracker));
+    public static void beforeFilamentDraw(Object gameTracker,
+            MethodHandle readLimit) throws Throwable {
+        preDrawOwned = nativeAvailable && filamentAvailable && gameTracker != null &&
+                prepareFilament((int)readLimit.invoke(gameTracker));
     }
 
     public static void request(Object gameTracker, MethodHandle readLimit) {

@@ -32,7 +32,8 @@ public final class UpdateInstaller extends BroadcastReceiver {
                 || info.applicationInfo.minSdkVersion > Build.VERSION.SDK_INT) return null;
         Signature[] signers = info.signingInfo.getApkContentsSigners();
         if (signers == null || signers.length != 1) return null;
-        return new UpdatePolicy.Package(info.packageName, info.versionName, info.getLongVersionCode(),
+        return new UpdatePolicy.Package(info.packageName,
+                info.versionName, info.getLongVersionCode(),
                 (info.applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0,
                 signers[0].toByteArray());
     }
@@ -49,7 +50,8 @@ public final class UpdateInstaller extends BroadcastReceiver {
                     || size <= 0 || size > UpdatePolicy.LIMIT) return REJECTED;
             int flags = PackageManager.GET_SIGNING_CERTIFICATES;
             if (!UpdatePolicy.accepts(describe(pm.getPackageInfo(name, flags)),
-                    describe(pm.getPackageArchiveInfo(file.getPath(), flags)), version)) return REJECTED;
+                    describe(pm.getPackageArchiveInfo(file.getPath(), flags)), version))
+                return REJECTED;
             if (!pm.canRequestPackageInstalls()) {
                 if (!activity.canInstallNow()) return FAILED;
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -94,7 +96,8 @@ public final class UpdateInstaller extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent result) {
         int id = result.getIntExtra("session", -1);
         if (id < 0 || result.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return;
-        int status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        int status = result.getIntExtra(PackageInstaller.EXTRA_STATUS,
+                PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = result.getParcelableExtra(Intent.EXTRA_INTENT);
             try {

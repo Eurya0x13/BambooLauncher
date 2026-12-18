@@ -18,8 +18,8 @@ public final class NeoForgeCpu {
 
         double measured = os.getProcessCpuLoad();
         long currentCpuTime = os.getProcessCpuTime();
-        load = measured >= 0 && measured <= 1 ? measured
-                : loadBetween(previousCpuTime, currentCpuTime, now - sampledAt, os.getAvailableProcessors());
+        load = measured >= 0 && measured <= 1 ? measured : loadBetween(previousCpuTime,
+                currentCpuTime, now - sampledAt, os.getAvailableProcessors());
         sampledAt = now;
         previousCpuTime = currentCpuTime;
         sampled = true;

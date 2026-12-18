@@ -55,7 +55,8 @@ public final class BambooRecovery extends Runner {
         int status = Activity.RESULT_CANCELED;
         try {
             Context target = getTargetContext();
-            if (!PACKAGE.equals(target.getPackageName()) || !PACKAGE.equals(Application.getProcessName())) {
+            if (!PACKAGE.equals(target.getPackageName()) ||
+                    !PACKAGE.equals(Application.getProcessName())) {
                 throw new IllegalStateException("Wrong launcher process");
             }
             Intent intent = new Intent(Intent.ACTION_MAIN).setClassName(PACKAGE, ACTIVITY)

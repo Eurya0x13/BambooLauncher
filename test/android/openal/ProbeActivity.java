@@ -34,8 +34,10 @@ public class ProbeActivity extends Activity {
     private Button action;
     private boolean started, ready;
     private volatile boolean cancelled;
-    private final boolean baseline = this instanceof OpenSL || this instanceof BufferBaseline || this instanceof RouteBaseline;
-    private final boolean compareBuffers = this instanceof BufferBaseline || this instanceof AdaptiveBuffer;
+    private final boolean baseline = this instanceof OpenSL || this instanceof BufferBaseline ||
+            this instanceof RouteBaseline;
+    private final boolean compareBuffers = this instanceof BufferBaseline ||
+            this instanceof AdaptiveBuffer;
     private final String backend = this instanceof OpenSL ? "opensl" : "oboe";
     private final String label = this instanceof RouteBaseline ? "Oboe SDK 默认"
             : compareBuffers ? (baseline ? "Oboe 请求 1920 帧" : "Oboe 自适应") : backend;
@@ -52,14 +54,18 @@ public class ProbeActivity extends Activity {
                 : compareBuffers ? "Oboe 固定缓冲与自适应缓冲对照" : "OpenSL 与 Oboe 对照")
                 + "\n在安静处点击开始，用本机扬声器和麦克风各测约 8 秒，不保存录音");
         action.setOnClickListener(view -> {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (checkSelfPermission(
+                    Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 start();
             } else {
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
             }
         });
         ready = !baseline && state == null;
-        if (state != null) { action.setEnabled(false); action.setText("测量已结束"); }
+        if (state != null) {
+            action.setEnabled(false);
+            action.setText("测量已结束");
+        }
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
@@ -88,7 +94,8 @@ public class ProbeActivity extends Activity {
                 // OpenAL reads its process-wide driver choice at first initialization.
                 Os.setenv("ALSOFT_DRIVERS", backend, true);
                 Os.setenv("ALSOFT_LOGLEVEL", "3", true);
-                File streamLog = new File(getCacheDir(), android.app.Application.getProcessName() + "-stream.log");
+                File streamLog = new File(getCacheDir(),
+                        android.app.Application.getProcessName() + "-stream.log");
                 Os.setenv("ALSOFT_LOGFILE", streamLog.getAbsolutePath(), true);
                 if (this instanceof BufferBaseline) {
                     // Reproduce the previous V2239A buffer size. The candidate uses the route
@@ -127,7 +134,8 @@ public class ProbeActivity extends Activity {
             for (String line : Files.readAllLines(streamLog.toPath(), StandardCharsets.UTF_8)) {
                 if (line.startsWith("API type: ")) api = line.substring("API type: ".length());
                 if (line.startsWith("SampleRate: ")) rate = line.substring("SampleRate: ".length());
-                if (line.startsWith("FramesPerBurst: ")) burst = line.substring("FramesPerBurst: ".length());
+                if (line.startsWith("FramesPerBurst: "))
+                    burst = line.substring("FramesPerBurst: ".length());
             }
         } catch (IOException error) {
             Log.w(TAG, "Cannot read stream properties", error);
@@ -161,7 +169,8 @@ public class ProbeActivity extends Activity {
             AudioRecord mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     RATE, mono, pcm, Math.max(minimum * 2, 16384));
             try {
-                if (mic.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("Input unavailable");
+                if (mic.getState() != AudioRecord.STATE_INITIALIZED)
+                    throw new IllegalStateException("Input unavailable");
                 mic.startRecording();
                 long start = System.nanoTime(), next = start + 1050000000L, stampAt = start;
                 long lastFrame = -1;
@@ -170,7 +179,8 @@ public class ProbeActivity extends Activity {
                 Log.i(TAG, "BEGIN backend=" + backend + " name=" + device + " input=" +
                         (route == null ? "unknown" : route.getType() + "/" + route.getId()) +
                         " inputRate=" + mic.getSampleRate() + " voices=24 group=" + label);
-                while (!cancelled && System.nanoTime() - start < 7400000000L && count < input.length) {
+                while (!cancelled && System.nanoTime() - start < 7400000000L &&
+                        count < input.length) {
                     long now = System.nanoTime();
                     if (sent < PULSES && now >= next) {
                         trigger[sent] = play();
@@ -178,14 +188,18 @@ public class ProbeActivity extends Activity {
                         next = now + 455000000L + (sent % 3) * 11000000L;
                         sent++;
                     }
-                    int n = mic.read(input, count, Math.min(2048, input.length-count), AudioRecord.READ_NON_BLOCKING);
+                    int n = mic.read(input, count, Math.min(2048, input.length-count),
+                            AudioRecord.READ_NON_BLOCKING);
                     if (n < 0) throw new IllegalStateException("Read failed " + n);
                     count += n;
                     if (now >= stampAt && anchors < offsets.length) {
                         stampAt = now + 80000000L;
-                        if (mic.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS &&
-                                ts.framePosition > lastFrame && ts.framePosition > 0 && now-start > 350000000L) {
-                            offsets[anchors++] = ts.nanoTime - Math.round(ts.framePosition * (1.e9 / RATE));
+                        if (mic.getTimestamp(ts,
+                                AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS &&
+                                ts.framePosition > lastFrame && ts.framePosition > 0 &&
+                                now-start > 350000000L) {
+                            offsets[anchors++] =
+                                    ts.nanoTime - Math.round(ts.framePosition * (1.e9 / RATE));
                             lastFrame = ts.framePosition;
                         }
                     }
@@ -197,7 +211,8 @@ public class ProbeActivity extends Activity {
             }
         } finally { closePlayer(); }
         if (cancelled) return "";
-        if (anchors < 5 || sent != PULSES) throw new IllegalStateException("Insufficient timestamps or triggers");
+        if (anchors < 5 || sent != PULSES)
+            throw new IllegalStateException("Insufficient timestamps or triggers");
         Arrays.sort(offsets, 0, anchors);
         long origin = offsets[anchors / 2];
         double spreadMs = (offsets[anchors * 9 / 10] - offsets[anchors / 10]) / 1e6;
@@ -223,6 +238,7 @@ public class ProbeActivity extends Activity {
         if (validCount < sent / 2 + 1) return label + " 有效短音不足";
         Arrays.sort(delays, 0, validCount);
         double median = (delays[(validCount-1)/2] + delays[validCount/2]) / 2;
-        return String.format(Locale.ROOT, "%s  中位数 %.1f ms（%d/%d）", label, median, validCount, sent);
+        return String.format(Locale.ROOT, "%s  中位数 %.1f ms（%d/%d）", label, median, validCount,
+                sent);
     }
 }

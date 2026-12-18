@@ -17,7 +17,8 @@ final class BambooLegacyCapabilities {
     static Set<String> initialize(ContextCapabilities capabilities) throws LWJGLException {
         InputStream list = BambooLegacyCapabilities.class.getResourceAsStream("zig-gl-entries.txt");
         if (list == null) throw new LWJGLException("Missing Bamboo legacy GL entry list");
-        try (BufferedReader entries = new BufferedReader(new InputStreamReader(list, StandardCharsets.US_ASCII))) {
+        try (BufferedReader entries = new BufferedReader(new InputStreamReader(list,
+                StandardCharsets.US_ASCII))) {
             String name;
             while ((name = entries.readLine()) != null) {
                 long address = GLContext.getFunctionAddress(name);
@@ -30,6 +31,7 @@ final class BambooLegacyCapabilities {
         GLContext.setCapabilities(capabilities);
         // These flags select the stock client's VBO, multitexture, blend and FBO branches.
         // The OpenGL21 and ARB shader profile flags remain off until legacy GLSL is supported.
-        return new HashSet<>(Arrays.asList("OpenGL11", "OpenGL13", "OpenGL14", "OpenGL15", "OpenGL20", "OpenGL30"));
+        return new HashSet<>(Arrays.asList("OpenGL11", "OpenGL13", "OpenGL14", "OpenGL15",
+                "OpenGL20", "OpenGL30"));
     }
 }

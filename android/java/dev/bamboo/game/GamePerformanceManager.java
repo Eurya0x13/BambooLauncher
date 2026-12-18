@@ -59,7 +59,8 @@ final class GamePerformanceManager {
     private void publish() {
         boolean loading = foreground && (!startupComplete || (snapshot & RELOADING) != 0);
         int scene = foreground && startupComplete ? snapshot & ~RELOADING : UNKNOWN;
-        if ((reportedLoading != loading || reportedScene != scene) && platform.reportState(loading, scene)) {
+        if ((reportedLoading != loading || reportedScene != scene) &&
+                platform.reportState(loading, scene)) {
             reportedLoading = loading;
             reportedScene = scene;
         }

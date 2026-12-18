@@ -38,7 +38,8 @@ final class UpdatePolicy {
     // Hash the actual bytes written to the installer, including on retries.
     static boolean copy(InputStream in, OutputStream out, long size, String hash)
             throws IOException, NoSuchAlgorithmException {
-        if (size <= 0 || size > LIMIT || hash == null || !hash.matches("[0-9a-f]{64}")) return false;
+        if (size <= 0 || size > LIMIT || hash == null || !hash.matches("[0-9a-f]{64}"))
+            return false;
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[128 * 1024];
         long count = 0;
@@ -51,7 +52,8 @@ final class UpdatePolicy {
         if (count != size) return false;
         byte[] actual = sha.digest();
         for (int i = 0; i < actual.length; i++) {
-            if ((actual[i] & 255) != Integer.parseInt(hash.substring(i * 2, i * 2 + 2), 16)) return false;
+            if ((actual[i] & 255) != Integer.parseInt(hash.substring(i * 2, i * 2 + 2), 16))
+                return false;
         }
         return true;
     }

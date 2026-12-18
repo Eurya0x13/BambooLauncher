@@ -181,7 +181,8 @@ abstract class ControlSurface extends FrameLayout {
             {-android.R.attr.state_enabled}, {android.R.attr.state_pressed}, {}
         }, new int[]{colors[5], colors[4], text}));
         StateListDrawable background = new StateListDrawable();
-        background.addState(new int[]{-android.R.attr.state_enabled}, surface(colors[1], colors[2]));
+        background.addState(new int[]{-android.R.attr.state_enabled}, surface(colors[1],
+                colors[2]));
         background.addState(new int[]{android.R.attr.state_pressed}, surface(colors[7], colors[6]));
         background.addState(new int[]{android.R.attr.state_focused}, surface(fill, colors[6]));
         background.addState(new int[]{}, surface(fill, border));

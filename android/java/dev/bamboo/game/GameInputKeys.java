@@ -12,9 +12,10 @@ final class GameInputKeys {
         // Some internal touch sensors alternate between MOUSE and TOUCHPAD
         // on capture. Requesting capture for them causes a focus loop.
         if (!external && hasTouchArea) return false;
-        return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
-                || (sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE
-                || (external && (sources & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD);
+        return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE || (
+                sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE ||
+                (external &&
+                    (sources & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD);
     }
 
     static final int ENTER = 257, TAB = 258, BACKSPACE = 259, DELETE = 261, DOWN = 264, UP = 265;
@@ -134,8 +135,11 @@ final class GameInputKeys {
             for (int i = 0; i < presses.size(); i++) {
                 Press press = presses.get(i);
                 if (press.device != device || press.physical != physical) continue;
-                if (!down) release(i, mods);
-                else if (character != 0) sink.key(press.code, true, mods, character);
+                if (!down) {
+                    release(i, mods);
+                } else if (character != 0) {
+                    sink.key(press.code, true, mods, character);
+                }
                 return;
             }
             if (!down || code == 0) return;

@@ -92,7 +92,8 @@ final class FrameRateHud {
     private final String unavailable;
     private long last = -1;
 
-    FrameRateHud(GameActivity activity, View decor, Options options, ControlProfile.Profile profile) {
+    FrameRateHud(GameActivity activity, View decor, Options options,
+            ControlProfile.Profile profile) {
         this.options = options;
         windowManager = activity.getWindowManager();
         strings = StartupPanel.localizedContext(activity, activity.getIntent());
@@ -119,11 +120,13 @@ final class FrameRateHud {
         // Reserve both layers at once, so going through a menu never moves the numbers.
         RectF bounds = new RectF();
         for (int i = 0; i < profile.controlCount(); i++) {
-            ControlProfile.computeRect(profile.controlAt(i), safe.left, safe.top, safe.right, safe.bottom,
-                    decor.getWidth(), decor.getHeight(), strings.getResources().getDisplayMetrics().density, bounds);
+            ControlProfile.computeRect(profile.controlAt(i), safe.left, safe.top, safe.right,
+                    safe.bottom, decor.getWidth(), decor.getHeight(),
+                    strings.getResources().getDisplayMetrics().density, bounds);
             if (bounds.top >= safe.top + height) continue;
             float center = decor.getWidth() * 0.5f;
-            int space = 2 * ((int)Math.max(bounds.left - center, center - bounds.right) - dp(strings, 4));
+            int space = 2 * ((int)Math.max(bounds.left - center,
+                    center - bounds.right) - dp(strings, 4));
             if (space > 0) available = Math.min(available, space);
         }
         // Keep all selected values. Tighten spacing before reducing the font on narrow screens.
@@ -136,7 +139,8 @@ final class FrameRateHud {
             addMetric(panel, Metric.CPU, "100%", 0xffbdddff, compact);
             addMetric(panel, Metric.MEMORY, "8.88 GiB", 0xffbdddff, compact);
             addMetric(panel, Metric.BATTERY, "88.8°C", 0xffffd39c, compact);
-            panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.makeMeasureSpec(height,
+                    View.MeasureSpec.EXACTLY));
             if (panel.getMeasuredWidth() <= available) break;
         }
         int measured = panel.getMeasuredWidth();
@@ -153,7 +157,8 @@ final class FrameRateHud {
         sampleResources();
     }
 
-    private void addMetric(LinearLayout panel, Metric item, String example, int color, boolean compact) {
+    private void addMetric(LinearLayout panel, Metric item, String example, int color,
+            boolean compact) {
         if (!options.includes(item)) return;
         int gap = dp(strings, compact ? 3 : 6);
         LinearLayout group = new LinearLayout(strings);
@@ -162,7 +167,8 @@ final class FrameRateHud {
         if (panel.getChildCount() > 0) {
             View divider = new View(strings);
             divider.setBackgroundColor(0x50ffffff);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(strings, 1), dp(strings, 12));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(strings, 1), dp(strings,
+                    12));
             lp.setMarginEnd(gap);
             group.addView(divider, lp);
         }
@@ -182,11 +188,14 @@ final class FrameRateHud {
         value.setTextSize(TypedValue.COMPLEX_UNIT_DIP, compact ? 11 : 12);
         // A fixed numeric column prevents re-centering the entire bar on a digit change.
         int width = (int)Math.ceil(value.getPaint().measureText(example)) + dp(strings, 1);
-        value.setAutoSizeTextTypeUniformWithConfiguration(8, compact ? 11 : 12, 1, TypedValue.COMPLEX_UNIT_DIP);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.MATCH_PARENT);
+        value.setAutoSizeTextTypeUniformWithConfiguration(8, compact ? 11 : 12, 1,
+                TypedValue.COMPLEX_UNIT_DIP);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width,
+                LinearLayout.LayoutParams.MATCH_PARENT);
         lp.setMarginStart(dp(strings, compact ? 3 : 4));
         group.addView(value, lp);
-        panel.addView(group, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT);
+        panel.addView(group, LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT);
         values[item.ordinal()] = value;
     }
 
@@ -241,7 +250,8 @@ final class FrameRateHud {
             int start = line.indexOf(' ') + 1;
             int end = line.indexOf(' ', start);
             if (start == 0 || end <= start) return -1;
-            return Long.parseLong(line.substring(start, end)) * Os.sysconf(OsConstants._SC_PAGESIZE);
+            return Long.parseLong(line.substring(start,
+                    end)) * Os.sysconf(OsConstants._SC_PAGESIZE);
         } catch (IOException | NumberFormatException | SecurityException unavailable) {
             return -1;
         }
@@ -249,7 +259,8 @@ final class FrameRateHud {
 
     private int batteryTemperature() {
         try {
-            Intent state = strings.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            Intent state = strings.registerReceiver(null,
+                    new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             return state == null ? Integer.MIN_VALUE :
                     state.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
         } catch (SecurityException unavailable) {
@@ -262,7 +273,8 @@ final class FrameRateHud {
         View root = content != null ? content.getRootView() : null;
         if (root == null || !(root.getLayoutParams() instanceof WindowManager.LayoutParams)) return;
         WindowManager.LayoutParams params = (WindowManager.LayoutParams) root.getLayoutParams();
-        if (params.preferredDisplayModeId == modeId && Math.abs(params.preferredRefreshRate - refreshRate) < 0.01f) {
+        if (params.preferredDisplayModeId == modeId &&
+                Math.abs(params.preferredRefreshRate - refreshRate) < 0.01f) {
             return;
         }
         params.preferredDisplayModeId = modeId;
@@ -290,7 +302,8 @@ final class FrameRateHud {
         String value = milliseconds
                 ? strings.getString(R.string.game_frame_time_ms, decimals.format(magnitude / 10.0))
                 : numbers.format(magnitude);
-        label.setText((reading & ESTIMATED) == 0 ? value : strings.getString(R.string.game_fps_estimated, value));
+        label.setText((reading & ESTIMATED) == 0 ? value
+                : strings.getString(R.string.game_fps_estimated, value));
     }
 
     private static int dp(Context context, int value) {

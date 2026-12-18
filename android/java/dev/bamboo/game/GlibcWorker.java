@@ -14,7 +14,8 @@ final class GlibcWorker {
 
     private GlibcWorker() {}
 
-    private static native int initialize(String nativeDirectory, String libraryPath, String imageCatalog);
+    private static native int initialize(String nativeDirectory, String libraryPath,
+            String imageCatalog);
     private static native int armExit();
 
     private static InputStream catalog(String name) throws IOException {

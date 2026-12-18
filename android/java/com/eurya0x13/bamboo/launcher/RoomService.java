@@ -26,7 +26,8 @@ public final class RoomService extends Service {
                         NativeRoom.initialize(RoomService.this);
                         roomStarted = true;
                         if (operation.equals("host")) {
-                            WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                            WifiManager wifi = (WifiManager) getApplicationContext()
+                                    .getSystemService(WIFI_SERVICE);
                             if (wifi != null && multicast == null) {
                                 multicast = wifi.createMulticastLock("Bamboo:LAN");
                                 multicast.acquire();
@@ -50,7 +51,8 @@ public final class RoomService extends Service {
     @Override public IBinder onBind(Intent intent) {
         NotificationManager manager = getSystemService(NotificationManager.class);
         String title = getString(R.string.terracotta_room);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, title,
+                NotificationManager.IMPORTANCE_LOW));
         startForeground(1, new Notification.Builder(this, CHANNEL).setContentTitle(title)
                 .setSmallIcon(android.R.drawable.stat_notify_sync).setOngoing(true).build());
         return control;
@@ -75,7 +77,8 @@ public final class RoomService extends Service {
     // Dynamic JNI registration uses these exact signatures in the pinned 0.4.2 release.
     static final class NativeRoom {
         static {
-            System.setProperty("net.burningtnt.terracotta.native_location", NativeRoom.class.getName().replace('.', '/'));
+            System.setProperty("net.burningtnt.terracotta.native_location",
+                    NativeRoom.class.getName().replace('.', '/'));
             System.loadLibrary("terracotta");
         }
         private static boolean initialized;
@@ -83,14 +86,17 @@ public final class RoomService extends Service {
             if (initialized) return;
             File dir = context.getDir("terracotta", Context.MODE_PRIVATE);
             try (ParcelFileDescriptor log = ParcelFileDescriptor.open(new File(dir, "room.log"),
-                    ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_TRUNCATE)) {
+                    ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_WRITE_ONLY |
+                    ParcelFileDescriptor.MODE_TRUNCATE)) {
                 if (start0(dir.getAbsolutePath(), log.detachFd()) != 0 ||
-                        !getMetadata0().startsWith("0.4.2\0")) throw new IllegalStateException("Unsupported Terracotta runtime");
+                        !getMetadata0().startsWith("0.4.2\0"))
+                    throw new IllegalStateException("Unsupported Terracotta runtime");
                 initialized = true;
             } catch (IOException e) { throw new IllegalStateException(e); }
         }
         // Port-forwarded rooms skip this callback. Decline any mode requiring a system VPN.
-        private static int onVpnServiceStateChanged(byte a, byte b, byte c, byte d, short prefix, String routes) {
+        private static int onVpnServiceStateChanged(byte a, byte b, byte c, byte d, short prefix,
+                String routes) {
             throw new IllegalStateException("Room uses port forwarding");
         }
         private static native int start0(String root, int logFd);

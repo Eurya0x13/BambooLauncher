@@ -86,8 +86,10 @@ public final class ControlOverlayView extends View {
     private float safeLeft, safeTop, safeRight, safeBottom;
     private float density;
     private final List<RectF> widgetRects = new ArrayList<>();
-    private final int[] widgetPressed = new int[ControlProfile.MAX_WIDGETS + ControlProfile.Profile.HOST_BUTTONS];
-    private final boolean[] widgetToggled = new boolean[ControlProfile.MAX_WIDGETS + ControlProfile.Profile.HOST_BUTTONS];
+    private final int[] widgetPressed =
+            new int[ControlProfile.MAX_WIDGETS + ControlProfile.Profile.HOST_BUTTONS];
+    private final boolean[] widgetToggled =
+            new boolean[ControlProfile.MAX_WIDGETS + ControlProfile.Profile.HOST_BUTTONS];
     private final SparseIntArray heldBindings = new SparseIntArray();
 
     // Per-pointer flat arrays (no allocation in onTouchEvent).
@@ -184,8 +186,11 @@ public final class ControlOverlayView extends View {
             double angle = (i - 0.5) * Math.PI / 16;
             float radius = (i % 4 < 2 ? 11 : 8.5f) * density;
             float x = (float) Math.cos(angle) * radius, y = (float) Math.sin(angle) * radius;
-            if (i == 0) gear.moveTo(x, y);
-            else gear.lineTo(x, y);
+            if (i == 0) {
+                gear.moveTo(x, y);
+            } else {
+                gear.lineTo(x, y);
+            }
         }
         gear.close();
         gear.addCircle(0, 0, 4f * density, Path.Direction.CCW);
@@ -302,15 +307,17 @@ public final class ControlOverlayView extends View {
     }
 
     boolean selectedOnRight() {
-        return selectedIndex >= 0 && selectedIndex < widgetRects.size()
-                && widgetRects.get(selectedIndex).centerX() >= (safeLeft + getWidth() - safeRight) * 0.5f;
+        return selectedIndex >= 0 && selectedIndex < widgetRects.size() &&
+                widgetRects.get(selectedIndex)
+                .centerX() >= (safeLeft + getWidth() - safeRight) * 0.5f;
     }
 
     boolean selectionUnderToolbar(float barHeight, int barWidth) {
         if (selectedIndex < 0 || selectedIndex >= widgetRects.size()) return false;
         RectF rect = widgetRects.get(selectedIndex);
         float margin = (getWidth() - barWidth) / 2f - 8f * density;
-        return rect.top < safeTop + barHeight && rect.right >= margin && rect.left <= getWidth() - margin;
+        return rect.top < safeTop + barHeight && rect.right >= margin &&
+                rect.left <= getWidth() - margin;
     }
 
     // Scale about the visual center, preserving the opposite dimension for rectangular keys.
@@ -380,15 +387,19 @@ public final class ControlOverlayView extends View {
 
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (mode == MODE_EDIT) finishEditorDrag(false);
-        else releaseAllInputs();
+        if (mode == MODE_EDIT) {
+            finishEditorDrag(false);
+        } else {
+            releaseAllInputs();
+        }
         updateSafeInsets();
         recomputeLayout();
     }
 
     @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
         Insets safe = StartupPanel.safeInsets(insets);
-        if (safeLeft != safe.left || safeTop != safe.top || safeRight != safe.right || safeBottom != safe.bottom) {
+        if (safeLeft != safe.left || safeTop != safe.top || safeRight != safe.right ||
+                safeBottom != safe.bottom) {
             if (mode == MODE_EDIT) finishEditorDrag(false);
             // Transient system bars move the controls without ending the touch stream.
             // Keep each pointer's owner and the joystick origin until UP or CANCEL.
@@ -429,7 +440,8 @@ public final class ControlOverlayView extends View {
     }
 
     private void updateSystemGestureExclusion() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || profile == null || getWidth() <= 0) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || profile == null || getWidth() <= 0)
+            return;
         exclusionRects.clear();
         if (mode != MODE_EDIT || selectedIndex >= 0) {
             int edgeBand = Math.round(40f * density);
@@ -437,7 +449,8 @@ public final class ControlOverlayView extends View {
             for (int i = 0; i < profile.controlCount() && i < widgetRects.size(); i++) {
                 if (mode == MODE_EDIT && i != selectedIndex) continue;
                 ControlProfile.Widget w = profile.controlAt(i);
-                if (!w.visibleIn(cap, mode == MODE_EDIT || profile.look.menuAssistEnabled)) continue;
+                if (!w.visibleIn(cap, mode == MODE_EDIT || profile.look.menuAssistEnabled))
+                    continue;
                 RectF r = widgetRects.get(i);
                 float pad = w.hitboxPad * density;
                 if (r.left - pad <= edgeBand || r.right + pad >= getWidth() - edgeBand) {
@@ -465,7 +478,8 @@ public final class ControlOverlayView extends View {
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (profile == null) return false;
-        if (mode != MODE_PLAY && getParent() != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+        if (mode != MODE_PLAY && getParent() != null &&
+                event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             getParent().requestDisallowInterceptTouchEvent(true);
         }
         if (mode == MODE_PLAY && sink != null && event.isFromSource(InputDevice.SOURCE_MOUSE)) {
@@ -510,7 +524,8 @@ public final class ControlOverlayView extends View {
                 // fall through
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int index = event.getActionIndex();
-                handlePointerDown(event.getPointerId(index), event.getX(index), event.getY(index), timeNs);
+                handlePointerDown(event.getPointerId(index), event.getX(index), event.getY(index),
+                        timeNs);
                 break;
             }
             case MotionEvent.ACTION_MOVE: {
@@ -697,8 +712,8 @@ public final class ControlOverlayView extends View {
         if (slot < 0) return;
         int role = pRole[slot];
         int widgetIdx = pWidget[slot];
-        boolean hostTap = role == ROLE_BUTTON && widgetIdx >= profile.widgets.size()
-                && completed && !pDragged[slot] && Math.hypot(x - pDownX[slot], y - pDownY[slot]) <= 8f * density;
+        boolean hostTap = role == ROLE_BUTTON && widgetIdx >= profile.widgets.size() && completed &&
+                !pDragged[slot] && Math.hypot(x - pDownX[slot], y - pDownY[slot]) <= 8f * density;
 
         pId[slot] = MotionEvent.INVALID_POINTER_ID;
         pRole[slot] = ROLE_NONE;
@@ -709,7 +724,8 @@ public final class ControlOverlayView extends View {
         if (widgetIdx >= 0 && role != ROLE_JOYSTICK) {
             releaseWidget(widgetIdx, completed, !effectiveCaptured());
             if (hostTap && mode == MODE_PLAY && widgetPressed[widgetIdx] == 0) {
-                Runnable action = profile.controlAt(widgetIdx) == profile.settings ? settingsAction : inputAction;
+                Runnable action = profile.controlAt(widgetIdx) == profile.settings ? settingsAction
+                        : inputAction;
                 if (action != null) post(action);
             }
         }
@@ -786,12 +802,14 @@ public final class ControlOverlayView extends View {
         if (w.floating) {
             joyOriginX = Math.max(safeLeft + joyRadius,
                     Math.min(getWidth() - safeRight - joyRadius, x));
-            joyOriginY = Math.max(safeTop + joyRadius, Math.min(getHeight() - safeBottom - joyRadius, y));
+            joyOriginY = Math.max(safeTop + joyRadius,
+                    Math.min(getHeight() - safeBottom - joyRadius, y));
         } else {
             joyOriginX = r.centerX();
             joyOriginY = r.centerY();
         }
-        joyTargetY = w.sprintLock ? sprintTargetY(widgetIndex, joyOriginX, joyOriginY, joyRadius) : Float.NaN;
+        joyTargetY = w.sprintLock ? sprintTargetY(widgetIndex, joyOriginX, joyOriginY, joyRadius)
+                : Float.NaN;
         widgetPressed[widgetIndex] = 1;
         updateJoystick(x, y);
     }
@@ -855,8 +873,8 @@ public final class ControlOverlayView extends View {
         setJoystickKey('D', nextD, joyD);
         joyD = nextD;
 
-        joySprintArmed = sprint && !Float.isNaN(joyTargetY) && y <= joyTargetY + SPRINT_TARGET_DP * density
-                && Math.abs(dx) <= joyRadius * 0.65f;
+        joySprintArmed = sprint && !Float.isNaN(joyTargetY) &&
+                y <= joyTargetY + SPRINT_TARGET_DP * density && Math.abs(dx) <= joyRadius * 0.65f;
         if (joySprintHeld != sprint) {
             joySprintHeld = sprint;
             changeBinding(w.sprintBinding, sprint, false);
@@ -930,7 +948,8 @@ public final class ControlOverlayView extends View {
         int prev = heldBindings.get(code, 0);
         if (down) {
             heldBindings.put(code, prev + 1);
-            if (prev == 0 && sink != null && mode == MODE_PLAY) sink.onPadKey(code, true, menuLayer);
+            if (prev == 0 && sink != null && mode == MODE_PLAY)
+                sink.onPadKey(code, true, menuLayer);
         } else if (prev > 1) {
             heldBindings.put(code, prev - 1);
         } else if (prev == 1) {
@@ -967,7 +986,8 @@ public final class ControlOverlayView extends View {
                 inside = rect.contains(x, y);
             }
             if (inside && profile.isHostButton(widget)) return i;
-            if (best < 0 || (inside && !bestInside) || (inside == bestInside && distance < bestDistance)) {
+            if (best < 0 || (inside && !bestInside) || (inside == bestInside &&
+                    distance < bestDistance)) {
                 best = i;
                 bestInside = inside;
                 bestDistance = distance;
@@ -996,7 +1016,8 @@ public final class ControlOverlayView extends View {
     private int findStandbyCameraSlot() {
         int oldest = -1;
         for (int i = 0; i < MAX_POINTERS; i++) {
-            if (pRole[i] == ROLE_CAMERA_STANDBY && (oldest < 0 || pDownTime[i] < pDownTime[oldest])) {
+            if (pRole[i] == ROLE_CAMERA_STANDBY && (oldest < 0 ||
+                    pDownTime[i] < pDownTime[oldest])) {
                 oldest = i;
             }
         }
@@ -1082,7 +1103,8 @@ public final class ControlOverlayView extends View {
             clampRectToSafeArea(editWorkingRect);
             applySnap(editWorkingRect, selectedIndex, captured);
         } else {
-            resizeRect(editWorkingRect, editHandle, dx, dy, profile.controlAt(selectedIndex).isCircle());
+            resizeRect(editWorkingRect, editHandle, dx, dy,
+                    profile.controlAt(selectedIndex).isCircle());
         }
         widgetRects.get(selectedIndex).set(editWorkingRect);
         invalidate();
@@ -1106,8 +1128,11 @@ public final class ControlOverlayView extends View {
         editHandle = -1;
         editMoved = false;
         snapLineX = snapLineY = Float.NaN;
-        if (changed) recomputeLayout();
-        else updateSystemGestureExclusion();
+        if (changed) {
+            recomputeLayout();
+        } else {
+            updateSystemGestureExclusion();
+        }
         if (editorListener != null) {
             if (changed) editorListener.onDragging(false);
             if (changed && commit) editorListener.onWidgetChanged(index);
@@ -1124,7 +1149,8 @@ public final class ControlOverlayView extends View {
             ControlProfile.Widget w = profile.controlAt(i);
             if (!w.visibleIn(cap, true)) continue;
             RectF r = widgetRects.get(i);
-            if (x < r.left - pad || x > r.right + pad || y < r.top - pad || y > r.bottom + pad) continue;
+            if (x < r.left - pad || x > r.right + pad || y < r.top - pad || y > r.bottom + pad)
+                continue;
             float dx = x - r.centerX();
             float dy = y - r.centerY();
             float distSq = dx * dx + dy * dy;
@@ -1154,8 +1180,10 @@ public final class ControlOverlayView extends View {
         boolean joystick = profile.controlAt(selectedIndex).isJoystick();
         float min = (joystick ? 84f : 32f) * density;
         float max = (joystick ? 220f : 160f) * density;
-        float maxWidth = Math.min(max, fromLeft ? fixedX - safeLeft : getWidth() - safeRight - fixedX);
-        float maxHeight = Math.min(max, fromTop ? fixedY - safeTop : getHeight() - safeBottom - fixedY);
+        float maxWidth = Math.min(max,
+                fromLeft ? fixedX - safeLeft : getWidth() - safeRight - fixedX);
+        float maxHeight = Math.min(max,
+                fromTop ? fixedY - safeTop : getHeight() - safeBottom - fixedY);
         float width = rect.width() + (fromLeft ? -dx : dx);
         float height = rect.height() + (fromTop ? -dy : dy);
         if (square) {
@@ -1248,7 +1276,8 @@ public final class ControlOverlayView extends View {
         }
 
         if (mode == MODE_EDIT && selectedIndex >= 0 && selectedIndex < widgetRects.size()) {
-            drawSelectionChrome(canvas, profile.controlAt(selectedIndex), widgetRects.get(selectedIndex));
+            drawSelectionChrome(canvas, profile.controlAt(selectedIndex),
+                    widgetRects.get(selectedIndex));
         } else if (mode == MODE_TEST) {
             drawTestOverlay(canvas);
         }
@@ -1289,7 +1318,8 @@ public final class ControlOverlayView extends View {
         strokePaint.setColor(editorAccent);
         strokePaint.setAlpha(85);
         strokePaint.setStrokeWidth(Math.max(1.2f, density));
-        canvas.drawRect(safeLeft, safeTop, getWidth() - safeRight, getHeight() - safeBottom, strokePaint);
+        canvas.drawRect(safeLeft, safeTop, getWidth() - safeRight, getHeight() - safeBottom,
+                strokePaint);
 
         if (!Float.isNaN(snapLineX)) {
             canvas.drawLine(snapLineX, safeTop, snapLineX, getHeight() - safeBottom, snapPaint);
@@ -1359,7 +1389,8 @@ public final class ControlOverlayView extends View {
         if (w.sprintLock && (active || mode == MODE_EDIT)) {
             float targetY = active ? joyTargetY : sprintTargetY(index, cx, cy, rad);
             if (!Float.isNaN(targetY)) {
-                drawSprintTarget(canvas, cx, cy - rad, targetY, alpha, locked || (active && joySprintArmed));
+                drawSprintTarget(canvas, cx, cy - rad, targetY, alpha,
+                        locked || (active && joySprintArmed));
             }
         }
 
@@ -1374,7 +1405,8 @@ public final class ControlOverlayView extends View {
         canvas.drawCircle(kx, ky, knobR, strokePaint);
     }
 
-    private void drawSprintTarget(Canvas canvas, float cx, float top, float y, int alpha, boolean highlighted) {
+    private void drawSprintTarget(Canvas canvas, float cx, float top, float y, int alpha,
+            boolean highlighted) {
         float radius = SPRINT_TARGET_DP * density;
         strokePaint.setColor(highlighted ? 0xff5eead4 : 0xffd1dad2);
         strokePaint.setStrokeWidth(density);
@@ -1388,7 +1420,8 @@ public final class ControlOverlayView extends View {
         canvas.drawCircle(cx, y, radius, strokePaint);
         subTextPaint.setColor(Color.WHITE);
         subTextPaint.setAlpha(alpha);
-        canvas.drawText(zh ? "跑" : "RUN", cx, y - (subTextPaint.ascent() + subTextPaint.descent()) / 2f, subTextPaint);
+        canvas.drawText(zh ? "跑" : "RUN", cx,
+                y - (subTextPaint.ascent() + subTextPaint.descent()) / 2f, subTextPaint);
     }
 
     private void drawButton(Canvas canvas, int index, ControlProfile.Widget w, RectF r) {
@@ -1397,7 +1430,8 @@ public final class ControlOverlayView extends View {
         float radius = w.isCircle() ? Math.min(r.width(), r.height()) * 0.5f : 10f * density;
 
         fillPaint.setColor(lit ? 0xff29624d : 0xff18201c);
-        fillPaint.setAlpha(lit ? Math.min(255, Math.round(alpha * 1.15f)) : Math.round(alpha * 0.88f));
+        fillPaint.setAlpha(lit ? Math.min(255, Math.round(alpha * 1.15f))
+                : Math.round(alpha * 0.88f));
         if (w.isCircle()) {
             canvas.drawCircle(r.centerX(), r.centerY(), radius, fillPaint);
         } else {
@@ -1417,7 +1451,8 @@ public final class ControlOverlayView extends View {
         if (mode == MODE_EDIT && w.dragLook) {
             fillPaint.setColor(editorAccent);
             fillPaint.setAlpha(230);
-            canvas.drawCircle(r.right - 7f * density, r.top + 7f * density, 3f * density, fillPaint);
+            canvas.drawCircle(r.right - 7f * density, r.top + 7f * density, 3f * density,
+                    fillPaint);
         }
 
         String label = w.label != null && !w.label.isEmpty() ? w.label : "?";
@@ -1435,7 +1470,8 @@ public final class ControlOverlayView extends View {
         float pad = w.hitboxPad * density;
         tmpRect.set(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad);
         if (w.isCircle()) {
-            canvas.drawCircle(r.centerX(), r.centerY(), Math.min(r.width(), r.height()) * 0.5f + pad, hitboxPaint);
+            canvas.drawCircle(r.centerX(), r.centerY(), Math.min(r.width(),
+                    r.height()) * 0.5f + pad, hitboxPaint);
         } else {
             canvas.drawRoundRect(tmpRect, 12f * density, 12f * density, hitboxPaint);
         }
@@ -1444,7 +1480,8 @@ public final class ControlOverlayView extends View {
         strokePaint.setAlpha(255);
         strokePaint.setStrokeWidth(2f * density);
         if (w.isCircle()) {
-            canvas.drawCircle(r.centerX(), r.centerY(), Math.min(r.width(), r.height()) / 2f, strokePaint);
+            canvas.drawCircle(r.centerX(), r.centerY(), Math.min(r.width(), r.height()) / 2f,
+                    strokePaint);
         } else {
             canvas.drawRoundRect(r, 10f * density, 10f * density, strokePaint);
         }
@@ -1473,7 +1510,8 @@ public final class ControlOverlayView extends View {
         float half = subTextPaint.measureText(text) / 2f + 12f * density;
         fillPaint.setColor(editorSurface);
         canvas.drawRect(cx - half, cy - 15f * density, cx + half, cy + 15f * density, fillPaint);
-        canvas.drawText(text, cx, cy - (subTextPaint.ascent() + subTextPaint.descent()) / 2f, subTextPaint);
+        canvas.drawText(text, cx, cy - (subTextPaint.ascent() + subTextPaint.descent()) / 2f,
+                subTextPaint);
         subTextPaint.setTextSize(10f * density);
     }
 
@@ -1488,12 +1526,14 @@ public final class ControlOverlayView extends View {
             String tag = roleTag(pRole[i]);
             subTextPaint.setColor(editorText);
             float extent = subTextPaint.measureText(tag) / 2f + 4f * density;
-            float x = Math.max(safeLeft + extent, Math.min(getWidth() - safeRight - extent, pLastX[i]));
+            float x = Math.max(safeLeft + extent, Math.min(getWidth() - safeRight - extent,
+                    pLastX[i]));
             float y = pLastY[i] < safeTop + 45f * density
                     ? pLastY[i] + 35f * density : pLastY[i] - 35f * density;
             fillPaint.setColor(editorSurface);
             canvas.drawRect(x - extent, y - 8f * density, x + extent, y + 8f * density, fillPaint);
-            canvas.drawText(tag, x, y - (subTextPaint.ascent() + subTextPaint.descent()) / 2f, subTextPaint);
+            canvas.drawText(tag, x, y - (subTextPaint.ascent() + subTextPaint.descent()) / 2f,
+                    subTextPaint);
         }
 
         // Draw live look vector in screen center.

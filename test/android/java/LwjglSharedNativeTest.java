@@ -32,7 +32,8 @@ public final class LwjglSharedNativeTest {
                     if (face.glyph().bitmap().width() == 0 || face.glyph().bitmap().rows() == 0) {
                         throw new AssertionError("FreeType rendered an empty glyph");
                     }
-                    System.out.println("LWJGL " + Version.getVersion() + " shared TinyFD and FreeType PASS");
+                    System.out.println("LWJGL " + Version.getVersion() +
+                            " shared TinyFD and FreeType PASS");
                 } finally {
                     check(FreeType.FT_Done_Face(face));
                 }

@@ -35,12 +35,13 @@ final class LwjglJniTable implements ClassFileTransformer {
         if (!OWNER.equals(type.name)) return null;
         for (var method : type.methods) {
             for (var insn : method.instructions) {
-                if (insn instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC
-                        && OWNER.equals(call.owner) && call.name.equals("nsetupEnvData")
-                        && call.desc.equals("(I)J")
-                        && call.getPrevious() instanceof FieldInsnNode count
-                        && count.getOpcode() == Opcodes.GETSTATIC && OWNER.equals(count.owner)
-                        && count.name.equals("JNI_NATIVE_INTERFACE_FUNCTION_COUNT") && count.desc.equals("I")) {
+                if (insn instanceof MethodInsnNode call &&
+                        call.getOpcode() == Opcodes.INVOKESTATIC && OWNER.equals(call.owner) &&
+                        call.name.equals("nsetupEnvData") && call.desc.equals("(I)J") &&
+                        call.getPrevious() instanceof FieldInsnNode count &&
+                        count.getOpcode() == Opcodes.GETSTATIC && OWNER.equals(count.owner) &&
+                        count.name.equals("JNI_NATIVE_INTERFACE_FUNCTION_COUNT") &&
+                        count.desc.equals("I")) {
                     // Only the legacy wrapper. New LWJGL setupEnvData(int) already
                     // uses the correct count and has a different native contract.
                     method.instructions.set(count, new IntInsnNode(Opcodes.SIPUSH, slots));

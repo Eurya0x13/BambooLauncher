@@ -16,8 +16,10 @@ import static org.objectweb.asm.Opcodes.*;
 final class VulkanSurfacePatch {
     private static final String CLIENT = "net/minecraft/client/Minecraft";
     private static final String VULKAN = "com/mojang/renderpearl/backend/vulkan/VulkanGpuSurface";
-    private static final String FEATURE_SETS = "com/mojang/renderpearl/backend/vulkan/VulkanFeatureSets";
-    private static final String FEATURE_SET = "com/mojang/renderpearl/backend/vulkan/init/FeatureSet";
+    private static final String FEATURE_SETS =
+            "com/mojang/renderpearl/backend/vulkan/VulkanFeatureSets";
+    private static final String FEATURE_SET =
+            "com/mojang/renderpearl/backend/vulkan/init/FeatureSet";
     private static final String DEVICE = "com/mojang/renderpearl/api/device/GpuDevice";
     private static final String SURFACE = "Lcom/mojang/renderpearl/api/device/GpuSurface;";
     private static final String WINDOW = "Lcom/mojang/blaze3d/platform/Window;";
@@ -29,13 +31,16 @@ final class VulkanSurfacePatch {
 
     private VulkanSurfacePatch() {}
 
-    static boolean install(Path client, ClassLoader loader, Instrumentation instrumentation) throws Exception {
-        Map<String, byte[]> classes = ClientPatches.patchClasses(client, loader, List.of(CLIENT, VULKAN),
-                VulkanSurfacePatch::patch);
+    static boolean install(Path client, ClassLoader loader,
+            Instrumentation instrumentation) throws Exception {
+        Map<String, byte[]> classes = ClientPatches.patchClasses(client, loader, List.of(CLIENT,
+                VULKAN), VulkanSurfacePatch::patch);
         try {
-            classes.putAll(ClientPatches.patchClasses(client, loader, List.of(FEATURE_SETS), VulkanSurfacePatch::patch));
+            classes.putAll(ClientPatches.patchClasses(client, loader, List.of(FEATURE_SETS),
+                    VulkanSurfacePatch::patch));
         } catch (IOException | NoSuchElementException | IllegalArgumentException error) {
-            System.err.println("Bamboo Vulkan HUD: optional display timing unavailable (" + error + ")");
+            System.err.println("Bamboo Vulkan HUD: optional display timing unavailable (" + error +
+                    ")");
         }
         return ClientPatches.install(loader, instrumentation, classes);
     }
@@ -44,9 +49,13 @@ final class VulkanSurfacePatch {
         ClassReader reader = new ClassReader(bytes);
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
-        if (name.equals(CLIENT)) patchClient(node);
-        else if (name.equals(FEATURE_SETS)) patchTimingFeatures(node);
-        else patchBackend(node);
+        if (name.equals(CLIENT)) {
+            patchClient(node);
+        } else if (name.equals(FEATURE_SETS)) {
+            patchTimingFeatures(node);
+        } else {
+            patchBackend(node);
+        }
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return writer.toByteArray();
@@ -55,7 +64,8 @@ final class VulkanSurfacePatch {
     private static void patchBackend(ClassNode node) {
         MethodNode close = method(node, "close", "()V");
         MethodInsnNode destroy = call(close, "org/lwjgl/vulkan/KHRSurface", "vkDestroySurfaceKHR");
-        if (!destroy.desc.equals("(Lorg/lwjgl/vulkan/VkInstance;JLorg/lwjgl/vulkan/VkAllocationCallbacks;)V"))
+        if (!destroy.desc.equals(
+                "(Lorg/lwjgl/vulkan/VkInstance;JLorg/lwjgl/vulkan/VkAllocationCallbacks;)V"))
             throw new IllegalArgumentException("Unexpected Vulkan surface destructor");
         // The SDL destructor releases the host's reference after destroying the Vulkan surface.
         destroy.owner = "org/lwjgl/sdl/SDLVulkan";
@@ -63,20 +73,23 @@ final class VulkanSurfacePatch {
 
         // The game renders in SDL window coordinates. Android can rotate those buffers at
         // presentation.
-        MethodNode configure = method(node, "configure", "(Lcom/mojang/renderpearl/api/device/GpuSurface$Configuration;)V");
+        MethodNode configure = method(node, "configure",
+                "(Lcom/mojang/renderpearl/api/device/GpuSurface$Configuration;)V");
         MethodInsnNode transform = call(configure, CAPS, "currentTransform");
         if (!(transform.getNext() instanceof MethodInsnNode preTransform)
                 || !preTransform.owner.equals("org/lwjgl/vulkan/VkSwapchainCreateInfoKHR")
                 || !preTransform.name.equals("preTransform"))
             throw new IllegalArgumentException("Unexpected Vulkan swapchain transform selection");
-        configure.instructions.set(transform, new MethodInsnNode(INVOKESTATIC, PRESENTATION, "preTransform", "(L" + CAPS + ";)I"));
+        configure.instructions.set(transform, new MethodInsnNode(INVOKESTATIC, PRESENTATION,
+                "preTransform", "(L" + CAPS + ";)I"));
 
         // Observe successful creation only. Unknown overloads keep the fixed grid.
         for (AbstractInsnNode instruction : configure.instructions) {
             if (instruction instanceof MethodInsnNode create && create.getOpcode() == INVOKESTATIC
                     && create.owner.equals("org/lwjgl/vulkan/KHRSwapchain")
                     && create.name.equals("vkCreateSwapchainKHR")
-                    && create.desc.equals("(Lorg/lwjgl/vulkan/VkDevice;Lorg/lwjgl/vulkan/VkSwapchainCreateInfoKHR;"
+                    && create.desc.equals("(Lorg/lwjgl/vulkan/VkDevice;Lorg/lwjgl/vulkan/" +
+                    "VkSwapchainCreateInfoKHR;"
                             + "Lorg/lwjgl/vulkan/VkAllocationCallbacks;Ljava/nio/LongBuffer;)I")) {
                 create.owner = PRESENTATION;
                 create.name = "createSwapchain";
@@ -91,7 +104,8 @@ final class VulkanSurfacePatch {
         queue.name = "present";
 
         MethodNode retire = method(node, "destroySwapchain", "()V");
-        MethodInsnNode destroySwapchain = call(retire, "org/lwjgl/vulkan/KHRSwapchain", "vkDestroySwapchainKHR");
+        MethodInsnNode destroySwapchain = call(retire, "org/lwjgl/vulkan/KHRSwapchain",
+                "vkDestroySwapchainKHR");
         retire.instructions.insert(destroySwapchain,
                 new MethodInsnNode(INVOKESTATIC, SIGNALS, "vulkanSwapchainDestroyed", "()V"));
     }
@@ -106,16 +120,21 @@ final class VulkanSurfacePatch {
             code.add(new TypeInsnNode(NEW, "java/util/LinkedHashSet"));
             code.add(new InsnNode(DUP_X1));
             code.add(new InsnNode(SWAP));
-            code.add(new MethodInsnNode(INVOKESPECIAL, "java/util/LinkedHashSet", "<init>", "(Ljava/util/Collection;)V"));
+            code.add(new MethodInsnNode(INVOKESPECIAL, "java/util/LinkedHashSet", "<init>",
+                    "(Ljava/util/Collection;)V"));
             code.add(new InsnNode(DUP));
             code.add(new TypeInsnNode(NEW, FEATURE_SET));
             code.add(new InsnNode(DUP));
             code.add(new LdcInsnNode("Bamboo display timing"));
             code.add(new LdcInsnNode("VK_GOOGLE_display_timing"));
-            code.add(new MethodInsnNode(INVOKESTATIC, "java/util/Set", "of", "(Ljava/lang/Object;)Ljava/util/Set;", true));
-            code.add(new MethodInsnNode(INVOKESTATIC, "java/util/Set", "of", "()Ljava/util/Set;", true));
-            code.add(new MethodInsnNode(INVOKESPECIAL, FEATURE_SET, "<init>", "(Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)V"));
-            code.add(new MethodInsnNode(INVOKEINTERFACE, "java/util/Set", "add", "(Ljava/lang/Object;)Z"));
+            code.add(new MethodInsnNode(INVOKESTATIC, "java/util/Set", "of",
+                    "(Ljava/lang/Object;)Ljava/util/Set;", true));
+            code.add(new MethodInsnNode(INVOKESTATIC, "java/util/Set", "of", "()Ljava/util/Set;",
+                    true));
+            code.add(new MethodInsnNode(INVOKESPECIAL, FEATURE_SET, "<init>",
+                    "(Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;)V"));
+            code.add(new MethodInsnNode(INVOKEINTERFACE, "java/util/Set", "add",
+                    "(Ljava/lang/Object;)Z"));
             code.add(new InsnNode(POP));
             optional.instructions.insertBefore(insn, code);
         }
@@ -158,13 +177,16 @@ final class VulkanSurfacePatch {
         render.instructions.insert(enter);
 
         MethodNode close = method(node, "close", "()V");
-        MethodInsnNode closeSurface = call(close, "com/mojang/renderpearl/api/device/GpuSurface", "close");
-        close.instructions.set(closeSurface, new MethodInsnNode(INVOKESTATIC, CLIENT, CLOSE, "(" + SURFACE + ")V"));
+        MethodInsnNode closeSurface = call(close, "com/mojang/renderpearl/api/device/GpuSurface",
+                "close");
+        close.instructions.set(closeSurface, new MethodInsnNode(INVOKESTATIC, CLIENT, CLOSE,
+                "(" + SURFACE + ")V"));
         node.methods.add(closeMethod());
     }
 
     private static FieldNode saveArgument(ClassNode node, InsnList code, String name, String desc) {
-        FieldNode field = new FieldNode(ACC_PRIVATE | ACC_FINAL | ACC_SYNTHETIC, name, desc, null, null);
+        FieldNode field = new FieldNode(ACC_PRIVATE | ACC_FINAL | ACC_SYNTHETIC, name, desc, null,
+                null);
         node.fields.add(field);
         code.add(new VarInsnNode(ALOAD, 0));
         code.add(new InsnNode(SWAP));
@@ -172,8 +194,8 @@ final class VulkanSurfacePatch {
         return field;
     }
 
-    private static MethodNode prepareMethod(FieldNode surface, FieldNode window, FieldNode reconfigure,
-            MethodInsnNode create, FieldNode supplier, FieldNode dxgi) {
+    private static MethodNode prepareMethod(FieldNode surface, FieldNode window,
+            FieldNode reconfigure, MethodInsnNode create, FieldNode supplier, FieldNode dxgi) {
         MethodNode method = new MethodNode(ACC_PRIVATE | ACC_SYNTHETIC, PREPARE, "()Z", null, null);
         InsnList code = method.instructions;
         LabelNode ready = new LabelNode();
@@ -197,7 +219,8 @@ final class VulkanSurfacePatch {
         code.add(new MethodInsnNode(INVOKESTATIC, "com/mojang/blaze3d/systems/RenderSystem",
                 "getDevice", "()L" + DEVICE + ";"));
         get(code, window);
-        code.add(new MethodInsnNode(INVOKEVIRTUAL, "com/mojang/blaze3d/platform/Window", "handle", "()J"));
+        code.add(new MethodInsnNode(INVOKEVIRTUAL, "com/mojang/blaze3d/platform/Window", "handle",
+                "()J"));
         get(code, supplier);
         if (dxgi != null) get(code, dxgi);
         code.add(create.clone(Map.of()));
@@ -218,12 +241,14 @@ final class VulkanSurfacePatch {
     }
 
     private static MethodNode closeMethod() {
-        MethodNode method = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, CLOSE, "(" + SURFACE + ")V", null, null);
+        MethodNode method = new MethodNode(ACC_PRIVATE | ACC_STATIC | ACC_SYNTHETIC, CLOSE,
+                "(" + SURFACE + ")V", null, null);
         LabelNode done = new LabelNode();
         method.instructions.add(new VarInsnNode(ALOAD, 0));
         method.instructions.add(new JumpInsnNode(IFNULL, done));
         method.instructions.add(new VarInsnNode(ALOAD, 0));
-        method.instructions.add(new MethodInsnNode(INVOKEINTERFACE, "com/mojang/renderpearl/api/device/GpuSurface", "close", "()V"));
+        method.instructions.add(new MethodInsnNode(
+                INVOKEINTERFACE, "com/mojang/renderpearl/api/device/GpuSurface", "close", "()V"));
         method.instructions.add(done);
         method.instructions.add(sameFrame());
         method.instructions.add(new InsnNode(RETURN));
@@ -252,9 +277,11 @@ final class VulkanSurfacePatch {
     private static MethodInsnNode call(MethodNode method, String owner, String name) {
         MethodInsnNode selected = null;
         for (AbstractInsnNode insn : method.instructions) {
-            if (!(insn instanceof MethodInsnNode call) || !call.owner.equals(owner) || !call.name.equals(name))
+            if (!(insn instanceof MethodInsnNode call) || !call.owner.equals(owner) ||
+                    !call.name.equals(name))
                 continue;
-            if (selected != null) throw new IllegalArgumentException("Ambiguous " + owner + "." + name);
+            if (selected != null)
+                throw new IllegalArgumentException("Ambiguous " + owner + "." + name);
             selected = call;
         }
         if (selected == null) throw new IllegalArgumentException("Missing " + owner + "." + name);

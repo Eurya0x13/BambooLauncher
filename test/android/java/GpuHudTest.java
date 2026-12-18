@@ -15,7 +15,8 @@ import org.objectweb.asm.tree.MethodInsnNode;
 
 public final class GpuHudTest {
     public static void main(String[] args) throws Exception {
-        if (args.length != 2) throw new IllegalArgumentException("Pass vanilla client JAR and manifest SHA-1");
+        if (args.length != 2)
+            throw new IllegalArgumentException("Pass vanilla client JAR and manifest SHA-1");
         verifyCadence();
         Path client = Path.of(args[0]);
         assert ClientPatches.matchesClientSha1(client, args[1]);
@@ -24,14 +25,16 @@ public final class GpuHudTest {
         try (var loader = new URLClassLoader(new URL[] {client.toUri().toURL()})) {
             owner = GpuHudPatch.findClient(client, loader);
             assert owner != null : "missing client entry";
-            byte[] original = ClientPatches.patchClasses(client, loader, Set.of(owner), (name, bytes) -> bytes).get(owner);
+            byte[] original = ClientPatches.patchClasses(client, loader, Set.of(owner),
+                    (name, bytes) -> bytes).get(owner);
             if (owner.equals("flk")) original = FrameLimitPatch.transformClient(original, null);
             transformed = GpuHudPatch.transform(original);
             assert transformed != null : "missing GPU HUD cadence hook";
         }
         verifyRecordingGate(transformed);
         verifyClass(client, owner, transformed);
-        System.out.println(client.getFileName() + " GPU HUD cadence and client verification passed");
+        System.out.println(client.getFileName() +
+                " GPU HUD cadence and client verification passed");
     }
 
     private static void verifyCadence() {

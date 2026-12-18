@@ -40,7 +40,8 @@ public final class Jna340DispatchTest {
         values.setInt(8, 5);
         IntComparator compare = (a, b) -> Integer.compare(a.getInt(0), b.getInt(0));
         Function sort = libc.getFunction("qsort");
-        sort.invokeVoid(new Object[] { values, new NativeLong(3), new NativeLong(Integer.BYTES), compare });
+        sort.invokeVoid(new Object[] { values, new NativeLong(3), new NativeLong(Integer.BYTES),
+                compare });
         if (values.getInt(0) != -2 || values.getInt(4) != 5 || values.getInt(8) != 9) {
             throw new AssertionError("Native callback failed");
         }

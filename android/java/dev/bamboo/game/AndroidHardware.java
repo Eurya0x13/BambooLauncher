@@ -16,7 +16,8 @@ public final class AndroidHardware {
         }
         String manufacturer = System.getProperty("bamboo.android.socManufacturer", "").trim();
         String name = soc;
-        if (known(manufacturer) && !soc.regionMatches(true, 0, manufacturer, 0, manufacturer.length())) {
+        if (known(manufacturer) &&
+                !soc.regionMatches(true, 0, manufacturer, 0, manufacturer.length())) {
             name = manufacturer + " " + soc;
         }
         // Some OSHI builds return a null vendor for ARM implementer IDs, but
@@ -41,7 +42,8 @@ public final class AndroidHardware {
     }
 
     private static boolean known(String value) {
-        return value != null && !value.trim().isEmpty() && !"unknown".equalsIgnoreCase(value.trim());
+        return value != null && !value.trim().isEmpty() &&
+                !"unknown".equalsIgnoreCase(value.trim());
     }
 
     private static final class AndroidGraphicsCard extends AbstractGraphicsCard {

@@ -14,7 +14,8 @@ public final class TextWidgetPatchTest {
     public static void main(String[] args) throws Exception {
         for (String client : args) checkClient(client);
         ClassNode editor = new ClassNode();
-        try (InputStream fixture = Editor.class.getResourceAsStream("TextWidgetPatchTest$Editor.class")) {
+        try (InputStream fixture = Editor.class.getResourceAsStream(
+                "TextWidgetPatchTest$Editor.class")) {
             new ClassReader(fixture).accept(editor, 0);
         }
         MethodNode click = clickMethod(editor);
@@ -106,8 +107,11 @@ public final class TextWidgetPatchTest {
         private void insert(String value) { text += value; }
 
         public void onClick(Click click, boolean extend) {
-            if (extend) caret = (int) click.x();
-            else caret = 0;
+            if (extend) {
+                caret = (int) click.x();
+            } else {
+                caret = 0;
+            }
         }
     }
 

@@ -29,7 +29,8 @@ public final class VulkanPresentation {
     }
 
     public static int preTransform(VkSurfaceCapabilitiesKHR capabilities) {
-        return StartupSignals.vulkanPreTransform(capabilities.currentTransform(), capabilities.supportedTransforms());
+        return StartupSignals.vulkanPreTransform(capabilities.currentTransform(),
+                capabilities.supportedTransforms());
     }
 
     public static int present(VkQueue queue, VkPresentInfoKHR info) {
@@ -40,8 +41,10 @@ public final class VulkanPresentation {
             Checks.check(present);
             VkPresentInfoKHR.validate(address);
         }
-        long timing = capabilities.VK_GOOGLE_display_timing ? capabilities.vkGetPastPresentationTimingGOOGLE : 0;
-        return StartupSignals.vulkanPresent(queue.getDevice().address(), queue.address(), address, present, timing,
+        long timing = capabilities.VK_GOOGLE_display_timing
+                ? capabilities.vkGetPastPresentationTimingGOOGLE : 0;
+        return StartupSignals.vulkanPresent(queue.getDevice().address(), queue.address(),
+                address, present, timing,
                 info.swapchainCount() == 1 && info.pSwapchains().get(0) == fifoSwapchain);
     }
 }

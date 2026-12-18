@@ -17,7 +17,8 @@ public final class LauncherAgent {
         TextWidgetPatch.install(instrumentation, clientPath);
         ClassLoader loader = ClassLoader.getSystemClassLoader();
         String gameLoader = System.getProperty("bamboo.android.gameLoader", "vanilla");
-        if (Boolean.getBoolean("bamboo.android.vulkanGame") && "vanilla".equals(gameLoader) && clientPath != null) {
+        if (Boolean.getBoolean("bamboo.android.vulkanGame") && "vanilla".equals(gameLoader) &&
+                clientPath != null) {
             try {
                 if (VulkanSurfacePatch.install(Path.of(clientPath), loader, instrumentation))
                     System.setProperty("bamboo.android.vulkanPatched", "true");
@@ -45,7 +46,8 @@ public final class LauncherAgent {
             try {
                 NeoForgePerformance.install(instrumentation);
             } catch (Exception | LinkageError error) {
-                System.err.println("Bamboo: NeoForge startup CPU sampling unavailable (" + error + ")");
+                System.err.println("Bamboo: NeoForge startup CPU sampling unavailable (" + error +
+                        ")");
             }
         }
         try {
@@ -57,7 +59,8 @@ public final class LauncherAgent {
         try {
             if (!"vanilla".equals(gameLoader) || clientPath == null) return;
             Path client = Path.of(clientPath);
-            if (ClientPatches.matchesClientSha1(client, System.getProperty("bamboo.android.clientSha1"))) {
+            if (ClientPatches.matchesClientSha1(client,
+                    System.getProperty("bamboo.android.clientSha1"))) {
                 installGpuSampler(client, loader, instrumentation);
             }
         } catch (Exception | LinkageError error) {
@@ -65,13 +68,17 @@ public final class LauncherAgent {
         }
     }
 
-    static boolean isGameLoader(String mode, ClassLoader loader, Module module, ClassLoader system) {
+    static boolean isGameLoader(String mode, ClassLoader loader, Module module,
+            ClassLoader system) {
         if (mode.equals("vanilla")) return loader == system;
-        if (mode.equals("neoforge") || mode.equals("forge")) return module != null && "minecraft".equals(module.getName());
+        if (mode.equals("neoforge") || mode.equals("forge"))
+            return module != null && "minecraft".equals(module.getName());
         if (loader == null) return false;
-        String knot = mode.equals("quilt") ? "org.quiltmc.loader.impl.launch.knot." : "net.fabricmc.loader.impl.launch.knot.";
+        String knot = mode.equals("quilt") ? "org.quiltmc.loader.impl.launch.knot."
+                : "net.fabricmc.loader.impl.launch.knot.";
         String name = loader.getClass().getName();
-        return name.equals(knot + "KnotClassLoader") || name.equals(knot + "KnotCompatibilityClassLoader");
+        return name.equals(knot + "KnotClassLoader") ||
+                name.equals(knot + "KnotCompatibilityClassLoader");
     }
 
     private static void installGpuSampler(Path client, ClassLoader loader,

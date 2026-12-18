@@ -14,7 +14,8 @@ public final class OpenALOutput {
         AudioManager manager = context.getSystemService(AudioManager.class);
         if (manager != null) {
             setDefaults(positiveInt(manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)),
-                    positiveInt(manager.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)));
+                    positiveInt(manager.getProperty(
+                            AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)));
         }
         initialized = true;
     }

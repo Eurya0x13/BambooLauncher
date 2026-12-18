@@ -94,7 +94,8 @@ public final class LauncherActivity extends GpuiInputActivity {
 
         ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
         Network active = connectivity == null ? null : connectivity.getActiveNetwork();
-        NetworkCapabilities capabilities = active == null ? null : connectivity.getNetworkCapabilities(active);
+        NetworkCapabilities capabilities = active == null ? null
+                : connectivity.getNetworkCapabilities(active);
         boolean validated = capabilities != null
                 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
         Log.i("BambooLauncher", "Android default network validated=" + validated);
@@ -135,7 +136,8 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     public boolean bambooCanUpdate() {
-        return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0;
+        return (getApplicationInfo()
+                .flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0;
     }
 
     boolean canInstallNow() {
@@ -147,21 +149,23 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     public boolean bambooPin(String folder, String title) {
-        android.content.pm.ShortcutManager manager = getSystemService(android.content.pm.ShortcutManager.class);
+        android.content.pm.ShortcutManager manager =
+                getSystemService(android.content.pm.ShortcutManager.class);
         if (manager == null || !manager.isRequestPinShortcutSupported()) return false;
         android.content.SharedPreferences prefs = getSharedPreferences("shortcuts", MODE_PRIVATE);
         long key = prefs.getLong("folder:" + folder, 0);
         if (key == 0) {
             key = java.util.UUID.randomUUID().getLeastSignificantBits();
-            prefs.edit().putLong("folder:" + folder, key).putString(Long.toString(key), folder).apply();
+            prefs.edit().putLong("folder:" + folder, key).putString(Long.toString(key), folder)
+                    .apply();
         }
         Intent intent = new Intent(this, LauncherActivity.class).setAction("bamboo.launch.pinned")
                 .putExtra("pin", key)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        android.content.pm.ShortcutInfo shortcut = new android.content.pm.ShortcutInfo.Builder(this, "game-" + key)
-                .setIntent(intent).setShortLabel(title)
-                .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.bamboo_launcher))
-                .build();
+        android.content.pm.ShortcutInfo shortcut = new android.content.pm.ShortcutInfo.Builder(this,
+                "game-" + key).setIntent(intent).setShortLabel(title)
+                .setIcon(android.graphics.drawable.Icon.createWithResource(this,
+                    R.drawable.bamboo_launcher)).build();
         return manager.requestPinShortcut(shortcut, null);
     }
 
@@ -226,9 +230,10 @@ public final class LauncherActivity extends GpuiInputActivity {
                 }
             }
             String filename;
-            try (Cursor entry = resolver.query(target, new String[]{MediaStore.Downloads.DISPLAY_NAME},
-                    null, null, null)) {
-                if (entry == null || !entry.moveToFirst()) throw new IOException("Cannot identify download entry");
+            try (Cursor entry = resolver.query(target,
+                    new String[]{MediaStore.Downloads.DISPLAY_NAME}, null, null, null)) {
+                if (entry == null || !entry.moveToFirst())
+                    throw new IOException("Cannot identify download entry");
                 filename = entry.getString(0);
                 if (filename == null || !filename.endsWith(extension)) {
                     throw new IOException("Download entry lost its extension");
@@ -278,7 +283,8 @@ public final class LauncherActivity extends GpuiInputActivity {
         window.token = decor.getWindowToken();
         window.gravity = Gravity.FILL;
         window.setTitle("Bamboo Launcher Cover");
-        window.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        window.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setFitInsetsTypes(0);
         }
@@ -286,7 +292,8 @@ public final class LauncherActivity extends GpuiInputActivity {
             getWindowManager().addView(cover, window);
             launcherCover = cover;
         } catch (WindowManager.BadTokenException detached) {
-            Log.d("BambooLauncher", "Launcher window detached before the cover could attach", detached);
+            Log.d("BambooLauncher", "Launcher window detached before the cover could attach",
+                    detached);
         }
     }
 
@@ -301,7 +308,8 @@ public final class LauncherActivity extends GpuiInputActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             WindowInsetsController controller = getWindow().getInsetsController();
             if (controller != null) {
-                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 controller.hide(WindowInsets.Type.navigationBars());
             }
         } else {
@@ -311,7 +319,8 @@ public final class LauncherActivity extends GpuiInputActivity {
         }
     }
 
-    public void bambooSetStartupAppearance(int[] colors, float padding, float trackHeight, boolean reduced) {
+    public void bambooSetStartupAppearance(int[] colors, float padding, float trackHeight,
+            boolean reduced) {
         runOnUiThread(() -> {
             startupColors = colors;
             reduceMotion = reduced;
@@ -327,7 +336,8 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     @SuppressWarnings("deprecation")
-    public void bambooStartGame(long id, String request, String ready, String language, String layout, String controlsFile, String directory, int percent, boolean bound) {
+    public void bambooStartGame(long id, String request, String ready, String language,
+            String layout, String controlsFile, String directory, int percent, boolean bound) {
         runOnUiThread(() -> {
             if (gameId != 0 || isFinishing() || isDestroyed()) {
                 nativeGameResult(id, RESULT_FIRST_USER + 1);
@@ -396,8 +406,9 @@ public final class LauncherActivity extends GpuiInputActivity {
         if (config.orientation != Configuration.ORIENTATION_LANDSCAPE) {
             return false;
         }
-        if (config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-                && Settings.Secure.getInt(getContentResolver(), "show_ime_with_hard_keyboard", 0) == 0) {
+        if (config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO &&
+                Settings.Secure.getInt(getContentResolver(), "show_ime_with_hard_keyboard",
+                    0) == 0) {
             return false;
         }
         runOnUiThread(() -> {

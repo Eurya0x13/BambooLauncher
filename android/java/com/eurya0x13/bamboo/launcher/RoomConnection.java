@@ -18,7 +18,10 @@ final class RoomConnection {
             service = ITerracottaRoom.Stub.asInterface(binder);
             ready.countDown();
         }
-        public void onServiceDisconnected(ComponentName name) { service = null; ready.countDown(); }
+        public void onServiceDisconnected(ComponentName name) {
+            service = null;
+            ready.countDown();
+        }
         public void onBindingDied(ComponentName name) { onServiceDisconnected(name); }
         public void onNullBinding(ComponentName name) { onServiceDisconnected(name); }
     }
@@ -31,10 +34,12 @@ final class RoomConnection {
             if (operation.equals("host") || operation.equals("guest")) {
                 if (binding != null) throw new IllegalStateException("Room already active");
                 Binding next = new Binding();
-                if (!context.bindService(new Intent(context, RoomService.class), next, Context.BIND_AUTO_CREATE))
+                if (!context.bindService(new Intent(context, RoomService.class), next,
+                        Context.BIND_AUTO_CREATE))
                     throw new IllegalStateException("Cannot bind room service");
                 binding = next;
-                if (!next.ready.await(8, TimeUnit.SECONDS)) throw new IllegalStateException("Room service timed out");
+                if (!next.ready.await(8, TimeUnit.SECONDS))
+                    throw new IllegalStateException("Room service timed out");
             }
             ITerracottaRoom service = binding == null ? null : binding.service;
             if (service == null) throw new IllegalStateException("Room service disconnected");

@@ -58,7 +58,8 @@ public final class ClientPatches {
             for (String name : classes) {
                 String entry = name + ".class";
                 byte[] bytes = read(archive.getInputStream(archive.getEntry(entry)));
-                if (loader != null && !MessageDigest.isEqual(bytes, read(loader.getResourceAsStream(entry)))) {
+                if (loader != null &&
+                        !MessageDigest.isEqual(bytes, read(loader.getResourceAsStream(entry)))) {
                     throw new IOException("unexpected classpath entry for " + name);
                 }
                 replacements.put(name, patch.apply(name, bytes));
@@ -69,7 +70,8 @@ public final class ClientPatches {
 
     public static byte[] read(InputStream source) throws IOException {
         if (source == null) throw new IOException("missing Minecraft class");
-        try (InputStream stream = source; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+        try (InputStream stream = source; ByteArrayOutputStream bytes = new ByteArrayOutputStream(
+                )) {
             byte[] block = new byte[4096];
             for (int count; (count = stream.read(block)) != -1;) bytes.write(block, 0, count);
             return bytes.toByteArray();

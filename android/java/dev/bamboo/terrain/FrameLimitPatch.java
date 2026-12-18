@@ -13,10 +13,12 @@ import org.objectweb.asm.tree.*;
 final class FrameLimitPatch implements Opcodes {
     private FrameLimitPatch() {}
 
-    static void install(Instrumentation instrumentation, ClassLoader system, String mode, String path) {
+    static void install(Instrumentation instrumentation, ClassLoader system, String mode,
+            String path) {
         if (Boolean.getBoolean("bamboo.probe.pacingHandoff")) return;
         String client = null;
-        if ("vanilla".equals(mode) && path != null && !Boolean.getBoolean("bamboo.probe.applyPresentationTarget")) {
+        if ("vanilla".equals(mode) && path != null &&
+                !Boolean.getBoolean("bamboo.probe.applyPresentationTarget")) {
             try {
                 client = GpuHudPatch.findClient(Path.of(path), system);
             } catch (Exception | LinkageError ignored) {
@@ -29,19 +31,24 @@ final class FrameLimitPatch implements Opcodes {
             @Override
             public byte[] transform(Module module, ClassLoader loader, String name, Class<?> type,
                                     ProtectionDomain domain, byte[] bytes) {
-                if (type != null || name == null || !(FrameLimitHook.matches(name) || name.equals(owner))
-                        || !LauncherAgent.isGameLoader(mode, loader, module, system)) return null;
+                if (type != null || name == null || !(FrameLimitHook.matches(name) ||
+                        name.equals(owner)) ||
+                        !LauncherAgent.isGameLoader(mode, loader, module, system))
+                    return null;
                 try {
                     byte[] result = name.equals(owner) ? transformClient(bytes,
-                            Boolean.getBoolean("bamboo.pacing.filament") ? "beforeFilamentDraw" : "beforeDraw")
-                            : FrameLimitHook.transform(bytes, owner != null);
+                            Boolean.getBoolean("bamboo.pacing.filament") ? "beforeFilamentDraw"
+                            : "beforeDraw") : FrameLimitHook.transform(bytes, owner != null);
                     if (result == null) return null;
                     if (module != null && module.isNamed() && !module.canRead(helper))
-                        instrumentation.redefineModule(module, Set.of(helper), Map.of(), Map.of(), Set.of(), Map.of());
-                    System.err.println("Bamboo frame pacing: installed " + name + " (" + mode + ")");
+                        instrumentation.redefineModule(module, Set.of(helper), Map.of(), Map.of(),
+                                Set.of(), Map.of());
+                    System.err.println("Bamboo frame pacing: installed " + name + " (" + mode +
+                            ")");
                     return result;
                 } catch (RuntimeException | LinkageError error) {
-                    System.err.println("Bamboo frame pacing: keeping original " + name + " (" + error + ")");
+                    System.err.println("Bamboo frame pacing: keeping original " + name + " (" +
+                            error + ")");
                     return null;
                 }
             }
@@ -57,7 +64,8 @@ final class FrameLimitPatch implements Opcodes {
         boolean found = false;
         for (MethodNode method : node.methods) {
             if (!method.desc.equals("(Z)V") || (method.access & ACC_STATIC) != 0) continue;
-            var ops = java.util.Arrays.stream(method.instructions.toArray()).filter(i -> i.getOpcode() >= 0).toList();
+            var ops = java.util.Arrays.stream(method.instructions.toArray()).filter(i ->
+                    i.getOpcode() >= 0).toList();
             MethodInsnNode clear = null;
             int clears = 0;
             for (int i = 0; i < ops.size(); ++i) {
@@ -67,19 +75,24 @@ final class FrameLimitPatch implements Opcodes {
                     clear = call;
                     ++clears;
                 }
-                if (!call.name.equals("limitDisplayFPS") || !call.desc.equals("(I)V") || i < 9
-                        || !(ops.get(i-9) instanceof MethodInsnNode swap) || swap.getOpcode() != INVOKEVIRTUAL
-                        || !swap.desc.startsWith("(L") || !swap.desc.endsWith(";)V")
-                        || !(ops.get(i-8) instanceof VarInsnNode self) || self.getOpcode() != ALOAD || self.var != 0
-                        || !(ops.get(i-7) instanceof FieldInsnNode field) || field.getOpcode() != GETFIELD
-                        || !field.owner.equals(node.name)
-                        || !(ops.get(i-6) instanceof MethodInsnNode read) || read.getOpcode() != INVOKEVIRTUAL
-                        || !read.desc.equals("()I") || !field.desc.equals("L" + read.owner + ";")
-                        || !(ops.get(i-5) instanceof VarInsnNode store) || store.getOpcode() != ISTORE
-                        || !(ops.get(i-4) instanceof VarInsnNode check) || check.getOpcode() != ILOAD || check.var != store.var
-                        || !(ops.get(i-3) instanceof IntInsnNode max) || max.operand != 260
-                        || ops.get(i-2).getOpcode() != IF_ICMPGE
-                        || !(ops.get(i-1) instanceof VarInsnNode arg) || arg.getOpcode() != ILOAD || arg.var != store.var)
+                if (!call.name.equals("limitDisplayFPS") || !call.desc.equals("(I)V") ||
+                        i < 9 || !(ops.get(i-9) instanceof MethodInsnNode swap) ||
+                        swap.getOpcode() != INVOKEVIRTUAL || !swap.desc.startsWith("(L") ||
+                        !swap.desc.endsWith(";)V") || !(ops.get(i-8) instanceof VarInsnNode self) ||
+                        self.getOpcode() != ALOAD ||
+                        self.var != 0 || !(ops.get(i-7) instanceof FieldInsnNode field) ||
+                        field.getOpcode() != GETFIELD || !field.owner.equals(node.name) ||
+                        !(ops.get(i-6) instanceof MethodInsnNode read) ||
+                        read.getOpcode() != INVOKEVIRTUAL || !read.desc.equals("()I") ||
+                        !field.desc.equals("L" + read.owner + ";") ||
+                        !(ops.get(i-5) instanceof VarInsnNode store) ||
+                        store.getOpcode() != ISTORE ||
+                        !(ops.get(i-4) instanceof VarInsnNode check) ||
+                        check.getOpcode() != ILOAD || check.var != store.var ||
+                        !(ops.get(i-3) instanceof IntInsnNode max) || max.operand != 260 ||
+                        ops.get(i-2).getOpcode() != IF_ICMPGE ||
+                        !(ops.get(i-1) instanceof VarInsnNode arg) || arg.getOpcode() != ILOAD ||
+                        arg.var != store.var)
                     continue;
                 if (found) return null;
                 found = true;
@@ -93,11 +106,13 @@ final class FrameLimitPatch implements Opcodes {
         return writer.toByteArray();
     }
 
-    private static void insert(MethodNode method, AbstractInsnNode at, FieldInsnNode field, MethodInsnNode read, String hook) {
+    private static void insert(MethodNode method, AbstractInsnNode at, FieldInsnNode field,
+            MethodInsnNode read, String hook) {
         InsnList calls = new InsnList();
         calls.add(new VarInsnNode(ALOAD, 0));
         calls.add(field.clone(null));
-        calls.add(new LdcInsnNode(new Handle(H_INVOKEVIRTUAL, read.owner, read.name, read.desc, false)));
+        calls.add(new LdcInsnNode(new Handle(H_INVOKEVIRTUAL, read.owner, read.name, read.desc,
+                false)));
         calls.add(new MethodInsnNode(INVOKESTATIC, FrameLimitHook.BRIDGE, hook,
                 "(Ljava/lang/Object;Ljava/lang/invoke/MethodHandle;)V", false));
         method.instructions.insertBefore(at, calls);

@@ -15,7 +15,8 @@ public final class PatchDesktopDisplayMode {
     public static void main(String[] args) throws Exception {
         ClassReader reader;
         try (JarFile jar = new JarFile(args[0]);
-                InputStream display = jar.getInputStream(jar.getJarEntry("org/lwjgl/opengl/Display.class"))) {
+                InputStream display =
+                        jar.getInputStream(jar.getJarEntry("org/lwjgl/opengl/Display.class"))) {
             reader = new ClassReader(display);
         }
 
@@ -38,7 +39,8 @@ public final class PatchDesktopDisplayMode {
         @Override
         public MethodVisitor visitMethod(int access, String name, String descriptor,
                 String signature, String[] exceptions) {
-            MethodVisitor original = super.visitMethod(access, name, descriptor, signature, exceptions);
+            MethodVisitor original = super.visitMethod(access, name, descriptor, signature,
+                    exceptions);
             if (!name.equals("getDesktopDisplayMode") || !descriptor.equals("()" + MODE)) {
                 return original;
             }

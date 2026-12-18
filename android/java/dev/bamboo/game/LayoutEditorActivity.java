@@ -55,8 +55,9 @@ public final class LayoutEditorActivity extends Activity {
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
                         .putExtra(Intent.EXTRA_TITLE, "bamboo-controls.json"), EXPORT);
             } else {
-                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, json), zh ? "分享方案" : "Share profile"));
+                startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, json),
+                        zh ? "分享方案" : "Share profile"));
             }
         } catch (Exception error) {
             transferError();
@@ -65,14 +66,18 @@ public final class LayoutEditorActivity extends Activity {
 
     private void transferError() {
         Toast.makeText(this, zh ? "无法导入或导出方案，请检查文件、授权及方案数量。"
-                : "Check the profile file, document access and profile limit.", Toast.LENGTH_LONG).show();
+                : "Check the profile file, document access and profile limit.", Toast.LENGTH_LONG)
+                .show();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || (request != IMPORT && request != EXPORT)) return;
         Uri uri = data == null ? null : data.getData();
-        if (uri == null || !"content".equals(uri.getScheme())) { transferError(); return; }
+        if (uri == null || !"content".equals(uri.getScheme())) {
+            transferError();
+            return;
+        }
         byte[] bytes = exportBytes;
         exportBytes = null;
         new Thread(() -> {
@@ -90,7 +95,8 @@ public final class LayoutEditorActivity extends Activity {
                     if (in == null) throw new IOException("No input");
                     byte[] block = new byte[4096];
                     for (int count; (count = in.read(block)) != -1;) {
-                        if (buffer.size() + count > MAX_BYTES) throw new IOException("Profile too large");
+                        if (buffer.size() + count > MAX_BYTES)
+                            throw new IOException("Profile too large");
                         buffer.write(block, 0, count);
                     }
                 }
@@ -108,8 +114,11 @@ public final class LayoutEditorActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (panel != null) panel.handleBack();
-        else super.onBackPressed();
+        if (panel != null) {
+            panel.handleBack();
+        } else {
+            super.onBackPressed();
+        }
     }
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -243,7 +252,8 @@ public final class LayoutEditorActivity extends Activity {
 
         // A level camera 1.6 units above a square grid. All faces share the same vanishing point.
         private float x(float side, float depth) { return getWidth() / 2f + focal * side / depth; }
-        private float y(float height, float depth) { return horizon + focal * (1.6f - height) / depth; }
+        private float y(float height,
+                float depth) { return horizon + focal * (1.6f - height) / depth; }
 
         private void drawRange(Canvas canvas) {
             paint.setShader(sky);
@@ -281,7 +291,8 @@ public final class LayoutEditorActivity extends Activity {
             block(canvas, -3, -1.6f, 4, 5.5f, 0.8f);
         }
 
-        private void block(Canvas canvas, float left, float right, float near, float far, float height) {
+        private void block(Canvas canvas, float left, float right, float near, float far,
+                float height) {
             float l = x(left, near), r = x(right, near);
             float t = y(height, near), b = y(0, near);
             float side = left > 0 ? left : right;

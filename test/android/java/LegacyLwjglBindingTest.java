@@ -13,7 +13,8 @@ import org.lwjgl.util.vector.Vector3f;
 public final class LegacyLwjglBindingTest {
     public static void main(String[] args) throws Exception {
         if (args.length != 3) {
-            throw new IllegalArgumentException("Pass the vanilla JAR, the Bamboo JAR and the utility JAR");
+            throw new IllegalArgumentException(
+                    "Pass the vanilla JAR, the Bamboo JAR and the utility JAR");
         }
         Path client = Paths.get(args[0]);
         Path bindings = Paths.get(args[1]);
@@ -43,7 +44,8 @@ public final class LegacyLwjglBindingTest {
     private static void requireSource(Class<?> type, Path jar) throws Exception {
         Path loaded = Paths.get(type.getProtectionDomain().getCodeSource().getLocation().toURI());
         if (!Files.isSameFile(loaded, jar)) {
-            throw new AssertionError(type.getName() + " resolved to " + loaded + " instead of " + jar);
+            throw new AssertionError(type.getName() + " resolved to " + loaded + " instead of " +
+                    jar);
         }
     }
 }

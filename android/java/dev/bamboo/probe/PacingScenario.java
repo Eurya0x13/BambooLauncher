@@ -23,12 +23,15 @@ final class PacingScenario {
         String path = System.getProperty("bamboo.probe.pacingScenario");
         if (path == null) return null;
         try { return new PacingScenario(Path.of(path)); }
-        catch (IOException e) { throw new IllegalStateException("Cannot create pacing scenario report", e); }
+        catch (IOException e) { throw new IllegalStateException(
+                "Cannot create pacing scenario report", e); }
     }
 
     private PacingScenario(Path path) throws IOException {
-        report = Files.newBufferedWriter(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        report.write("frame\tphase\toffered\teffective\tpaced\twaits\tfocused\tvanilla_deadline\tvanilla_clock\tbegin_monotonic_ns\tend_monotonic_ns\n");
+        report = Files.newBufferedWriter(path, StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE);
+        report.write("frame\tphase\toffered\teffective\tpaced\twaits\tfocused\tvanilla_" +
+                "deadline\tvanilla_clock\tbegin_monotonic_ns\tend_monotonic_ns\n");
         report.flush();
     }
 
@@ -89,8 +92,9 @@ final class PacingScenario {
                 : frame < 299 ? "120" : frame == 299 ? "post_swap_30"
                 : frame < 350 ? "30_after_swap" : frame < 410 ? "unlimited" : "focus_30";
         try {
-            report.write(frame + "\t" + phase + "\t" + offered + "\t" + effective + "\t"
-                    + (paced ? 1 : 0) + "\t" + waits + "\t" + (focused ? 1 : 0) + "\t" + deadline + "\t" + updatedClock + "\t" + beginNs + "\t" + System.nanoTime() + "\n");
+            report.write(frame + "\t" + phase + "\t" + offered + "\t" + effective + "\t" + (paced
+                    ? 1 : 0) + "\t" + waits + "\t" + (focused ? 1 : 0) + "\t" + deadline + "\t" +
+                    updatedClock + "\t" + beginNs + "\t" + System.nanoTime() + "\n");
             if (++frame % 8 == 0) report.flush();
             if (frame == 830) {
                 set(previousCap);

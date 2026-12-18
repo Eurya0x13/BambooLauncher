@@ -18,7 +18,8 @@ public final class FrameLimitHookTest extends ClassLoader implements Opcodes {
         ClassWriter writer = new ClassWriter(0);
         writer.visit(V1_8, ACC_PUBLIC, owner, null, "java/lang/Object", null);
         writer.visitField(ACC_PUBLIC | ACC_STATIC, "original", "I", null, null);
-        MethodVisitor m = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "limitDisplayFPS", "(I)V", null, null);
+        MethodVisitor m = writer.visitMethod(ACC_PUBLIC | ACC_STATIC, "limitDisplayFPS", "(I)V",
+                null, null);
         m.visitCode();
         m.visitVarInsn(ILOAD, 0);
         m.visitFieldInsn(PUTSTATIC, owner, "original", "I");

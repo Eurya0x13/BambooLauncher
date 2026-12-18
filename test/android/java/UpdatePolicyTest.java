@@ -9,10 +9,13 @@ import com.eurya0x13.bamboo.launcher.UpdatePolicy.Package;
 public final class UpdatePolicyTest {
     private static final byte[] SIGNER = {1, 2, 3};
     private static final Package CURRENT = new Package("launcher", "1.0.0", 100, false, SIGNER);
-    private static final String HASH = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    private static final String HASH =
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
-    private static boolean accepts(String name, String version, long code, boolean debug, byte[] signer) {
-        return UpdatePolicy.accepts(CURRENT, new Package(name, version, code, debug, signer), "1.1.0");
+    private static boolean accepts(String name, String version, long code, boolean debug,
+            byte[] signer) {
+        return UpdatePolicy.accepts(CURRENT, new Package(name, version, code, debug, signer),
+                "1.1.0");
     }
 
     private static boolean copy(String bytes, long size, String hash) throws Exception {

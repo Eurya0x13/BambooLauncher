@@ -57,7 +57,8 @@ final class GameTextInput extends SurfaceView {
                 getRootView().getLocationOnScreen(root);
                 int hidden = root[1] + getRootView().getHeight() - visible.bottom;
                 // API 29 reports the navigation bar in the visible frame as well.
-                int navigation = getRootWindowInsets() == null ? 0 : getRootWindowInsets().getStableInsetBottom();
+                int navigation = getRootWindowInsets() == null ? 0
+                        : getRootWindowInsets().getStableInsetBottom();
                 keyboardBounds(hidden > navigation ? hidden : 0, hidden > navigation);
             });
         }
@@ -121,8 +122,9 @@ final class GameTextInput extends SurfaceView {
                 return;
             }
         }
-        if (!captured && kind == START) openAt(position, false);
-        else if (session != 0 && kind == AREA) {
+        if (!captured && kind == START) {
+            openAt(position, false);
+        } else if (session != 0 && kind == AREA) {
             bottom = position;
             applyOffset();
         }
@@ -141,8 +143,9 @@ final class GameTextInput extends SurfaceView {
         imeHeight = visible ? height : 0;
         if (session == 0) return;
         // A visible floating IME can have zero bottom inset.
-        if (visible) sawKeyboard = true;
-        else if (sawKeyboard) {
+        if (visible) {
+            sawKeyboard = true;
+        } else if (sawKeyboard) {
             endSession();
             return;
         }
@@ -154,7 +157,8 @@ final class GameTextInput extends SurfaceView {
         if (show && controls.getVisibility() != VISIBLE) controls.requestApplyInsets();
         controls.setVisibility(show ? VISIBLE : GONE);
         float density = getResources().getDisplayMetrics().density;
-        int next = session == 0 ? 0 : editorOffset(getHeight(), imeHeight, imeVisible, bottom, density);
+        int next = session == 0 ? 0
+                : editorOffset(getHeight(), imeHeight, imeVisible, bottom, density);
         if (next == offset) return;
         offset = next;
         setTranslationY(-next);
@@ -189,7 +193,8 @@ final class GameTextInput extends SurfaceView {
     boolean cancel() {
         boolean active = session != 0 || awaitingChatUntil != 0;
         endSession();
-        if (active && getWindowToken() != null) keyboard.hideSoftInputFromWindow(getWindowToken(), 0);
+        if (active && getWindowToken() != null)
+            keyboard.hideSoftInputFromWindow(getWindowToken(), 0);
         imeVisible = false;
         imeHeight = 0;
         return active;

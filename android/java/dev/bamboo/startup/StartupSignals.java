@@ -35,7 +35,8 @@ public final class StartupSignals {
         publishScene((scene & RELOADING) | (level == null ? MENU : WORLD));
     }
 
-    public static synchronized void overlayChanged(Object overlay, Class<?> vanilla, boolean forge) {
+    public static synchronized void overlayChanged(Object overlay, Class<?> vanilla,
+            boolean forge) {
         boolean loading = overlay != null && isLoadingOverlay(overlay.getClass(), vanilla, forge);
         publishScene(loading ? scene | RELOADING : scene & ~RELOADING);
     }
@@ -60,7 +61,8 @@ public final class StartupSignals {
     public static native boolean vulkanSurfaceStale();
     public static native boolean awaitVulkanWindow();
     public static native int vulkanPreTransform(int currentTransform, int supportedTransforms);
-    public static native int vulkanPresent(long device, long queue, long info, long presentProc, long timingProc, boolean fifo);
+    public static native int vulkanPresent(long device, long queue, long info, long presentProc,
+            long timingProc, boolean fifo);
     public static native void vulkanSwapchainDestroyed();
 
     // HotSpot calls premain before JNI_CreateJavaVM returns to the host. The agent can

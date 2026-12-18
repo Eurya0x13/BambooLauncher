@@ -240,7 +240,8 @@ public final class ControlProfile {
             if (!"joystick".equals(kind) && !"dpad".equals(kind)) kind = "button";
             if (!"menu".equals(visibility) && !"always".equals(visibility)) visibility = "in_game";
             if (!"circle".equals(shape)) shape = "rounded";
-            if (!"down".equals(trigger) && !"up".equals(trigger) && !"toggle".equals(trigger)) trigger = "hold";
+            if (!"down".equals(trigger) && !"up".equals(trigger) && !"toggle".equals(trigger))
+                trigger = "hold";
         }
 
         public static Widget fromJson(JSONObject obj) {
@@ -320,7 +321,8 @@ public final class ControlProfile {
         button.opacity = saved == null ? 0.85f : (float) saved.optDouble("opacity", 0.85);
         if (saved != null) {
             button.shape = saved.optString("shape", "circle");
-            button.width = button.height = clampFloat((float) saved.optDouble("size", 40), 32, 80, 40);
+            button.width = button.height = clampFloat((float) saved.optDouble("size", 40), 32, 80,
+                    40);
         }
         button.clamp();
         return button;
@@ -393,11 +395,11 @@ public final class ControlProfile {
             obj.put("name", name);
             obj.put("preset", preset);
             obj.put("look", look.toJson());
-            obj.put("input_button", new JSONObject()
-                    .put("anchor", input.anchor).put("x", round1(input.x)).put("y", round1(input.y))
-                    .put("size", round1(input.width)).put("opacity", round2(input.opacity)).put("shape", input.shape));
-            obj.put("settings_button", new JSONObject()
-                    .put("anchor", settings.anchor).put("x", round1(settings.x)).put("y", round1(settings.y)));
+            obj.put("input_button", new JSONObject().put("anchor", input.anchor).put("x",
+                    round1(input.x)).put("y", round1(input.y)).put("size", round1(input.width))
+                    .put("opacity", round2(input.opacity)).put("shape", input.shape));
+            obj.put("settings_button", new JSONObject().put("anchor", settings.anchor)
+                    .put("x", round1(settings.x)).put("y", round1(settings.y)));
             JSONArray array = new JSONArray();
             for (Widget w : widgets) array.put(w.toJson());
             obj.put("widgets", array);
@@ -531,9 +533,13 @@ public final class ControlProfile {
                     profiles.put(i, live.toJson());
                     raw.put("active_profile_id", live.id);
                 } else {
-                    JSONObject look = entry.has("look") ? entry.getJSONObject("look") : new JSONObject();
-                    if (xAxis) look.put("sensitivity_x", round2(live.look.sensitivityX));
-                    else look.put("sensitivity_y", round2(live.look.sensitivityY));
+                    JSONObject look = entry.has("look") ? entry.getJSONObject("look")
+                            : new JSONObject();
+                    if (xAxis) {
+                        look.put("sensitivity_x", round2(live.look.sensitivityX));
+                    } else {
+                        look.put("sensitivity_y", round2(live.look.sensitivityY));
+                    }
                     entry.put("look", look);
                 }
                 return writeStore(file, raw);
@@ -569,8 +575,8 @@ public final class ControlProfile {
     }
 
     /** Compute pixel rectangle of a widget inside the safe-area viewport. */
-    public static void computeRect(Widget w, float safeLeft, float safeTop, float safeRight, float safeBottom,
-                                   float viewWidth, float viewHeight, float density, RectF out) {
+    public static void computeRect(Widget w, float safeLeft, float safeTop, float safeRight,
+            float safeBottom, float viewWidth, float viewHeight, float density, RectF out) {
         float availW = Math.max(1f, viewWidth - safeLeft - safeRight);
         float availH = Math.max(1f, viewHeight - safeTop - safeBottom);
         float pw = Math.min(availW, w.width * density);
@@ -602,8 +608,7 @@ public final class ControlProfile {
      * Convert dragged pixel rectangle back into dp coordinates relative to nearest corner anchor.
      */
     public static void updateFromRect(Widget w, RectF rect, float safeLeft, float safeTop,
-                                      float safeRight, float safeBottom, float viewWidth, float viewHeight,
-                                      float density) {
+            float safeRight, float safeBottom, float viewWidth, float viewHeight, float density) {
         float safeCenterX = safeLeft + (viewWidth - safeLeft - safeRight) * 0.5f;
         float safeCenterY = safeTop + (viewHeight - safeTop - safeBottom) * 0.5f;
         boolean right = rect.centerX() >= safeCenterX;
@@ -636,15 +641,24 @@ public final class ControlProfile {
             p.id = "four-finger";
             p.name = zh ? "四指爪" : "Four-Finger Claw";
             p.preset = "four_finger";
-            p.widgets.add(makeJoystick("move-joystick", zh ? "移动" : "Move", 24, 22, 128, false, true));
-            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "top_left", 22, 54, 62, 62, "circle", BINDING_MOUSE_LEFT, "hold", false));
-            p.widgets.add(makeButton("use", zh ? "放" : "Use", "top_left", 96, 54, 56, 56, "circle", BINDING_MOUSE_RIGHT, "hold", false));
-            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "top_right", 22, 60, 58, 58, "circle", KEY_SPACE, "hold", true));
-            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "top_right", 92, 60, 50, 50, "circle", KEY_LEFT_SHIFT, "toggle", false));
-            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 22, 22, 50, 50, "rounded", 'E', "down", false));
-            p.widgets.add(makeButton("drop", zh ? "丢" : "Drop", "bottom_right", 82, 22, 44, 44, "rounded", 'Q', "down", false));
-            p.widgets.add(makeButton("offhand", zh ? "副" : "Swap", "bottom_right", 136, 22, 44, 44, "rounded", 'F', "down", false));
-            p.widgets.add(makeButton("perspective", "F5", "top_right", 124, 12, 44, 36, "rounded", KEY_F5, "down", false));
+            p.widgets.add(makeJoystick("move-joystick", zh ? "移动" : "Move", 24, 22, 128, false,
+                    true));
+            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "top_left", 22, 54, 62, 62,
+                    "circle", BINDING_MOUSE_LEFT, "hold", false));
+            p.widgets.add(makeButton("use", zh ? "放" : "Use", "top_left", 96, 54, 56, 56, "circle",
+                    BINDING_MOUSE_RIGHT, "hold", false));
+            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "top_right", 22, 60, 58, 58,
+                    "circle", KEY_SPACE, "hold", true));
+            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "top_right", 92, 60, 50, 50,
+                    "circle", KEY_LEFT_SHIFT, "toggle", false));
+            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 22, 22, 50, 50,
+                    "rounded", 'E', "down", false));
+            p.widgets.add(makeButton("drop", zh ? "丢" : "Drop", "bottom_right", 82, 22, 44, 44,
+                    "rounded", 'Q', "down", false));
+            p.widgets.add(makeButton("offhand", zh ? "副" : "Swap", "bottom_right", 136, 22, 44, 44,
+                    "rounded", 'F', "down", false));
+            p.widgets.add(makeButton("perspective", "F5", "top_right", 124, 12, 44, 36, "rounded",
+                    KEY_F5, "down", false));
         } else if ("classic_dpad".equals(kind)) {
             p.id = "classic-dpad";
             p.name = zh ? "滑切十字键" : "Swipe D-Pad";
@@ -653,25 +667,40 @@ public final class ControlProfile {
             p.widgets.add(makeDpadKey("move-a", "A", 16, 20, 'A'));
             p.widgets.add(makeDpadKey("move-s", "S", 70, 20, 'S'));
             p.widgets.add(makeDpadKey("move-d", "D", 124, 20, 'D'));
-            p.widgets.add(makeButton("sprint", zh ? "跑" : "Run", "bottom_left", 70, 132, 46, 38, "rounded", KEY_LEFT_CONTROL, "toggle", false));
-            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "bottom_right", 82, 20, 58, 58, "circle", BINDING_MOUSE_LEFT, "hold", true));
-            p.widgets.add(makeButton("use", zh ? "放" : "Use", "bottom_right", 16, 20, 58, 58, "circle", BINDING_MOUSE_RIGHT, "hold", true));
-            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "bottom_right", 16, 88, 54, 54, "circle", KEY_SPACE, "hold", true));
-            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "bottom_right", 82, 88, 48, 48, "circle", KEY_LEFT_SHIFT, "toggle", false));
-            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 148, 20, 48, 48, "rounded", 'E', "down", false));
+            p.widgets.add(makeButton("sprint", zh ? "跑" : "Run", "bottom_left", 70, 132, 46, 38,
+                    "rounded", KEY_LEFT_CONTROL, "toggle", false));
+            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "bottom_right", 82, 20, 58, 58,
+                    "circle", BINDING_MOUSE_LEFT, "hold", true));
+            p.widgets.add(makeButton("use", zh ? "放" : "Use", "bottom_right", 16, 20, 58, 58,
+                    "circle", BINDING_MOUSE_RIGHT, "hold", true));
+            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "bottom_right", 16, 88, 54, 54,
+                    "circle", KEY_SPACE, "hold", true));
+            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "bottom_right", 82, 88, 48, 48,
+                    "circle", KEY_LEFT_SHIFT, "toggle", false));
+            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 148, 20, 48, 48,
+                    "rounded", 'E', "down", false));
         } else {
             p.id = "two-finger";
             p.name = zh ? "经典二指" : "Two-Finger";
             p.preset = "two_finger";
-            p.widgets.add(makeJoystick("move-joystick", zh ? "移动" : "Move", 24, 22, 132, true, true));
-            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "bottom_right", 96, 22, 62, 62, "circle", BINDING_MOUSE_LEFT, "hold", true));
-            p.widgets.add(makeButton("use", zh ? "放" : "Use", "bottom_right", 20, 36, 58, 58, "circle", BINDING_MOUSE_RIGHT, "hold", true));
-            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "bottom_right", 22, 110, 56, 56, "circle", KEY_SPACE, "hold", true));
-            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "bottom_right", 96, 104, 48, 48, "circle", KEY_LEFT_SHIFT, "toggle", false));
-            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 172, 22, 48, 48, "rounded", 'E', "down", false));
-            p.widgets.add(makeButton("drop", zh ? "丢" : "Drop", "bottom_right", 172, 80, 44, 44, "rounded", 'Q', "down", false));
-            p.widgets.add(makeButton("offhand", zh ? "副" : "Swap", "bottom_right", 156, 134, 44, 44, "rounded", 'F', "down", false));
-            p.widgets.add(makeButton("perspective", "F5", "top_right", 124, 12, 44, 36, "rounded", KEY_F5, "down", false));
+            p.widgets.add(makeJoystick("move-joystick", zh ? "移动" : "Move", 24, 22, 132, true,
+                    true));
+            p.widgets.add(makeButton("attack", zh ? "挖" : "Dig", "bottom_right", 96, 22, 62, 62,
+                    "circle", BINDING_MOUSE_LEFT, "hold", true));
+            p.widgets.add(makeButton("use", zh ? "放" : "Use", "bottom_right", 20, 36, 58, 58,
+                    "circle", BINDING_MOUSE_RIGHT, "hold", true));
+            p.widgets.add(makeButton("jump", zh ? "跳" : "Jump", "bottom_right", 22, 110, 56, 56,
+                    "circle", KEY_SPACE, "hold", true));
+            p.widgets.add(makeButton("sneak", zh ? "蹲" : "Sneak", "bottom_right", 96, 104, 48, 48,
+                    "circle", KEY_LEFT_SHIFT, "toggle", false));
+            p.widgets.add(makeButton("inventory", zh ? "包" : "Bag", "bottom_right", 172, 22, 48, 48,
+                    "rounded", 'E', "down", false));
+            p.widgets.add(makeButton("drop", zh ? "丢" : "Drop", "bottom_right", 172, 80, 44, 44,
+                    "rounded", 'Q', "down", false));
+            p.widgets.add(makeButton("offhand", zh ? "副" : "Swap", "bottom_right", 156, 134, 44, 44,
+                    "rounded", 'F', "down", false));
+            p.widgets.add(makeButton("perspective", "F5", "top_right", 124, 12, 44, 36, "rounded",
+                    KEY_F5, "down", false));
         }
         addMenuAssist(p, zh);
         return p;
@@ -724,24 +753,28 @@ public final class ControlProfile {
     }
 
     private static Widget makeDpadKey(String id, String label, float x, float y, int binding) {
-        Widget w = makeButton(id, label, "bottom_left", x, y, 50, 50, "rounded", binding, "hold", false);
+        Widget w = makeButton(id, label, "bottom_left", x, y, 50, 50, "rounded", binding, "hold",
+                false);
         w.swipeThrough = true;
         w.hitboxPad = 8f;
         return w;
     }
 
     private static void addMenuAssist(Profile p, boolean zh) {
-        Widget shift = makeButton("menu-shift", "Shift", "bottom_left", 16, 22, 62, 44, "rounded", KEY_LEFT_SHIFT, "toggle", false);
+        Widget shift = makeButton("menu-shift", "Shift", "bottom_left", 16, 22, 62, 44, "rounded",
+                KEY_LEFT_SHIFT, "toggle", false);
         shift.visibility = "menu";
         shift.opacity = 0.82f;
         p.widgets.add(shift);
 
-        Widget split = makeButton("menu-right", zh ? "拆分" : "Split", "bottom_left", 86, 22, 62, 44, "rounded", BINDING_MOUSE_RIGHT, "toggle", false);
+        Widget split = makeButton("menu-right", zh ? "拆分" : "Split", "bottom_left", 86, 22, 62, 44,
+                "rounded", BINDING_MOUSE_RIGHT, "toggle", false);
         split.visibility = "menu";
         split.opacity = 0.82f;
         p.widgets.add(split);
 
-        Widget esc = makeButton("menu-esc", "Esc", "top_left", 16, 14, 52, 36, "rounded", KEY_ESCAPE, "down", false);
+        Widget esc = makeButton("menu-esc", "Esc", "top_left", 16, 14, 52, 36, "rounded",
+                KEY_ESCAPE, "down", false);
         esc.visibility = "menu";
         esc.opacity = 0.82f;
         p.widgets.add(esc);
