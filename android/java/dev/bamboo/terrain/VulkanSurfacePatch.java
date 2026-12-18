@@ -61,7 +61,8 @@ final class VulkanSurfacePatch {
         destroy.owner = "org/lwjgl/sdl/SDLVulkan";
         destroy.name = "SDL_Vulkan_DestroySurface";
 
-        // The game renders in SDL window coordinates. Android can rotate those buffers at presentation.
+        // The game renders in SDL window coordinates. Android can rotate those buffers at
+        // presentation.
         MethodNode configure = method(node, "configure", "(Lcom/mojang/renderpearl/api/device/GpuSurface$Configuration;)V");
         MethodInsnNode transform = call(configure, CAPS, "currentTransform");
         if (!(transform.getNext() instanceof MethodInsnNode preTransform)
@@ -100,7 +101,8 @@ final class VulkanSurfacePatch {
         for (AbstractInsnNode insn : optional.instructions.toArray()) {
             if (insn.getOpcode() != ARETURN) continue;
             InsnList code = new InsnList();
-            // Keep the game's selection and let its feature checks enable the extension only when advertised.
+            // Keep the game's selection and let its feature checks enable the extension only when
+            // advertised.
             code.add(new TypeInsnNode(NEW, "java/util/LinkedHashSet"));
             code.add(new InsnNode(DUP_X1));
             code.add(new InsnNode(SWAP));

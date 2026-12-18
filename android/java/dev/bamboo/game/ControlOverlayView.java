@@ -602,7 +602,8 @@ public final class ControlOverlayView extends View {
             return;
         }
 
-        // Edge palm-rejection guard (only for empty screen area; widgets on edges still work above).
+        // Edge palm-rejection guard (only for empty screen area; widgets on edges still work
+        // above).
         float edgeGuard = profile.look.edgeGuardDp * density;
         if (cap && edgeGuard > 0f && (x < safeLeft + edgeGuard
                 || x > getWidth() - safeRight - edgeGuard)) {
@@ -620,7 +621,8 @@ public final class ControlOverlayView extends View {
             return;
         }
 
-        // Floating joystick captures unhandled left-half touches so the left thumb never steals look.
+        // Floating joystick captures unhandled left-half touches so the left thumb never steals
+        // look.
         int floatingJoy = findFloatingJoystickIndex();
         if (floatingJoy >= 0 && joystickPointerSlot < 0 && x < getWidth() * 0.48f) {
             assignJoystick(slot, floatingJoy, x, y);

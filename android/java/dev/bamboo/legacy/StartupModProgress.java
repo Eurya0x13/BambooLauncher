@@ -164,7 +164,8 @@ final class StartupModProgress {
         LabelNode done = new LabelNode();
         LabelNode counted = new LabelNode();
         InsnList code = method.instructions;
-        // Compare the actual event type; its description can be localized, and later events reuse this bar.
+        // Compare the actual event type; its description can be localized, and later events reuse
+        // this bar.
         code.add(new LdcInsnNode("net.minecraftforge.fml.common.event.FMLConstructionEvent"));
         code.add(new VarInsnNode(ALOAD, 0));
         code.add(new MethodInsnNode(INVOKEVIRTUAL, "java/lang/Object", "getClass", "()Ljava/lang/Class;", false));

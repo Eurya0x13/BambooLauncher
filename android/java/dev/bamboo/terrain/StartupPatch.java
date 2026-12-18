@@ -89,7 +89,8 @@ final class StartupPatch implements Opcodes {
                                 return null;
                             }
                             byte[] patched = patch(table, name, bytes, mode.equals("neoforge"), frames);
-                            // Optional scene observation must not invalidate a verified startup path.
+                            // Optional scene observation must not invalidate a verified startup
+                            // path.
                             if (patched == null && (gui || name.equals(table.client()) && !table.completionCallback()
                                     && clientGetters(read(bytes), table, frames))) return null;
                             if (patched == null) continue;
@@ -393,7 +394,8 @@ final class StartupPatch implements Opcodes {
 
     private static boolean patchFailure(ClassNode type, StartupNames n) {
         if ((type.access & ACC_INTERFACE) == 0 || method(type, n.progress(), "()F") == null) return false;
-        // In older clients the interface has an abstract error checker. Leave error reporting to the game.
+        // In older clients the interface has an abstract error checker. Leave error reporting to
+        // the game.
         for (MethodNode m : type.methods) {
             if (!m.desc.equals("()V")) continue;
             for (AbstractInsnNode insn : m.instructions.toArray()) {

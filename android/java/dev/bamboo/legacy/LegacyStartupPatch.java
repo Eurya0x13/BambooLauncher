@@ -63,7 +63,8 @@ final class LegacyStartupPatch implements Opcodes {
                             }
                         }
                     } catch (IOException | RuntimeException | LinkageError unavailable) {
-                        // Leave the published frame unclassified and show the game's loading screen.
+                        // Leave the published frame unclassified and show the game's loading
+                        // screen.
                     }
                     StartupSignals.useGameSplash();
                 }

@@ -516,7 +516,8 @@ public final class ControlProfile {
         }
     }
 
-    // Change only the edited axis of the live profile. Preserve custom controls and all other profiles.
+    // Change only the edited axis of the live profile. Preserve custom controls and all other
+    // profiles.
     static boolean saveSensitivity(File file, Profile live, boolean zh, boolean xAxis) {
         if (file == null) return false;
         try {
@@ -597,7 +598,9 @@ public final class ControlProfile {
         out.set(left, top, left + pw, top + ph);
     }
 
-    /** Convert dragged pixel rectangle back into dp coordinates relative to nearest corner anchor. */
+    /**
+     * Convert dragged pixel rectangle back into dp coordinates relative to nearest corner anchor.
+     */
     public static void updateFromRect(Widget w, RectF rect, float safeLeft, float safeTop,
                                       float safeRight, float safeBottom, float viewWidth, float viewHeight,
                                       float density) {

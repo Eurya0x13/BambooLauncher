@@ -200,7 +200,8 @@ final class GameTextInput extends SurfaceView {
     @Override public InputConnection onCreateInputConnection(EditorInfo info) {
         if (session == 0) return null;
         // Avoid TYPE_TEXT_FLAG_NO_SUGGESTIONS: many Chinese/OEM IMEs disable pinyin candidates
-        // or force English mode when it is set. Keep NO_EXTRACT_UI/NO_FULLSCREEN for landscape games.
+        // or force English mode when it is set. Keep NO_EXTRACT_UI/NO_FULLSCREEN for landscape
+        // games.
         info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL;
         info.imeOptions = EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;

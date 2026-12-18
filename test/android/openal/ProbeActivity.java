@@ -91,7 +91,8 @@ public class ProbeActivity extends Activity {
                 File streamLog = new File(getCacheDir(), android.app.Application.getProcessName() + "-stream.log");
                 Os.setenv("ALSOFT_LOGFILE", streamLog.getAbsolutePath(), true);
                 if (this instanceof BufferBaseline) {
-                    // Reproduce the previous V2239A buffer size. The candidate uses the route default.
+                    // Reproduce the previous V2239A buffer size. The candidate uses the route
+                    // default.
                     File config = new File(getCacheDir(), "oboe-fixed.conf");
                     String options = "[general]\nperiod_size=480\nperiods=4\n";
                     Files.write(config.toPath(), options.getBytes(StandardCharsets.US_ASCII));

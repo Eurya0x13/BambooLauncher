@@ -32,7 +32,8 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 
 /**
- * FPS-style full-screen WYSIWYG layout editor overlay (shared by Launcher Settings and in-game HUD).
+ * FPS-style full-screen WYSIWYG layout editor overlay (shared by Launcher Settings and in-game
+ * HUD).
  */
 public final class ControlEditorPanel extends ControlSurface {
     public interface Callbacks {

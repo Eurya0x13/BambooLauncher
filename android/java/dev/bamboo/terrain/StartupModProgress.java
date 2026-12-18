@@ -67,7 +67,8 @@ final class StartupModProgress {
                 if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKESTATIC
                         && call.owner.equals("org/lwjgl/util/tinyfd/TinyFileDialogs") && call.name.equals("tinyfd_messageBox")
                         && call.desc.equals("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/CharSequence;Z)Z")) {
-                    // Window creation can have failed: a blocking dialog may be the only UI available.
+                    // Window creation can have failed: a blocking dialog may be the only UI
+                    // available.
                     method.instructions.insertBefore(call, new MethodInsnNode(INVOKESTATIC, SIGNALS, "showGamePrompt", "()V", false));
                     found = true;
                 }

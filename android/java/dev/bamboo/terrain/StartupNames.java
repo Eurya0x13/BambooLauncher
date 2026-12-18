@@ -109,7 +109,10 @@ record StartupNames(String client, String renderer, String overlay, String loadi
         return names.finish(NAMED);
     }
 
-    /** Production Knot uses either official -> intermediary (Tiny v1) or official -> hashed (Tiny v2). */
+    /**
+     * Production Knot uses either official -> intermediary (Tiny v1) or official -> hashed (Tiny
+     * v2).
+     */
     StartupNames tiny(BufferedReader in) throws IOException {
         String header = in.readLine();
         boolean v1 = "v1\tofficial\tintermediary".equals(header);
