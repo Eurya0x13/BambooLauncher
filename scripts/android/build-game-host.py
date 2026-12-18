@@ -81,7 +81,8 @@ def build(work, stage, compat, ndk, clang, *args):
     tool_id = hashlib.sha256((ndk / "source.properties").read_bytes() +
                              subprocess.check_output([clang, "--version"])).hexdigest()
     if os.getenv("BAMBOO_FAST_CACHE"):
-        tool_id += hashlib.sha256((Path(os.environ["BAMBOO_FAST_CACHE"]) / "tools").read_bytes()).hexdigest()
+        tool_id += hashlib.sha256(
+            (Path(os.environ["BAMBOO_FAST_CACHE"]) / "tools").read_bytes()).hexdigest()
     zig_id = subprocess.check_output([zig, "version"], text=True).strip()
     lines = [
         "rule cc",
@@ -107,7 +108,8 @@ def build(work, stage, compat, ndk, clang, *args):
     deps = [arg for arg in libs if arg.endswith((".a", ".o"))]
     deps.extend(arg.split("=", 1)[1] for arg in libs if arg.startswith("-Wl,--version-script="))
     deps.extend(work / f"lib{arg[2:]}.so" for arg in libs if arg in ("-lswappy", "-ltuningfork"))
-    lines.append("build libbamboo_game.so: link " + " ".join(objects) + " | " + " ".join(map(path, deps)))
+    lines.append("build libbamboo_game.so: link " + " ".join(objects) + " | " +
+                 " ".join(map(path, deps)))
     (work / "build.ninja").write_text("\n".join(lines) + "\n")
     env = os.environ.copy()
     env.setdefault("ZIG_GLOBAL_CACHE_DIR", str(work / "zig-global"))
@@ -124,7 +126,8 @@ def build(work, stage, compat, ndk, clang, *args):
             for line in stream:
                 fields = line.split(b"\t")
                 if len(fields) >= 4 and fields[3] == b"libbamboo_game.so":
-                    finish("probe.ninja.link", time.time() - (int(fields[1]) - int(fields[0])) / 1000)
+                    finish("probe.ninja.link",
+                           time.time() - (int(fields[1]) - int(fields[0])) / 1000)
     shutil.copyfile(work / "libbamboo_game.so", native / "libbamboo_game.so")
 
 

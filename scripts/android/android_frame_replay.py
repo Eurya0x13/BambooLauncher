@@ -87,7 +87,8 @@ exit 1
 
 def capture(device, work_text, frame_count, output, *, benchmark=None, target_fps=None):
     game = work_text is None
-    package = DEADLINE_PACKAGE if benchmark in DEADLINE_BENCHMARKS else GAME_PACKAGE if game else PACKAGE
+    package = (DEADLINE_PACKAGE if benchmark in DEADLINE_BENCHMARKS else GAME_PACKAGE if game
+               else PACKAGE)
     process = package + ":game"
     activity = package + ACTIVITY_NAME
     seconds = 60 if benchmark else max(30, math.ceil(frame_count / 20) + 10)
@@ -125,7 +126,8 @@ def capture(device, work_text, frame_count, output, *, benchmark=None, target_fp
             raise ValueError("ball window did not acquire a SurfaceFlinger layer")
         print(f"Capturing both ball arms on {layer}", flush=True)
         if benchmark in DEADLINE_BENCHMARKS:
-            (output / "displays.txt").write_text(device.shell("dumpsys", "SurfaceFlinger", "--display-id") + "\n")
+            (output / "displays.txt").write_text(
+                device.shell("dumpsys", "SurfaceFlinger", "--display-id") + "\n")
         (output / "surface-latency.txt").write_text(capture_layer(device, layer, seconds, package))
         report_path.write_text(device.shell("run-as", package, "cat", RESULT) + "\n")
         (output / "thermal-after.txt").write_text(device.shell("dumpsys", "thermalservice") + "\n")
@@ -178,7 +180,8 @@ def trace_rows(trace_processor, output, query, name="arms"):
 
 
 def replay_markers(trace_processor, output, frame_count, *, phase_only=False, targeted_arms=()):
-    rows = trace_rows(trace_processor, output, '''SELECT arm.name, COUNT(DISTINCT arm.id) AS sections,
+    rows = trace_rows(trace_processor, output, '''SELECT arm.name,
+       COUNT(DISTINCT arm.id) AS sections,
        COUNT(CASE event.name WHEN 'BFR ball swap' THEN 1 END) AS swaps,
        COUNT(CASE event.name WHEN 'BFP composition target' THEN 1 END) AS targets,
        COUNT(CASE WHEN event.name GLOB 'BAMBOO_FTARGET *' THEN 1 END) AS presentation_requests,
@@ -188,8 +191,9 @@ def replay_markers(trace_processor, output, frame_count, *, phase_only=False, ta
        COUNT(CASE event.name WHEN 'BFR begin-frame wait' THEN 1 END) AS begin_frame_waits
 FROM slice AS arm LEFT JOIN slice AS event
   ON event.track_id = arm.track_id AND event.ts >= arm.ts AND event.ts < arm.ts + arm.dur
-  AND (event.name IN ('BFR ball swap', 'BFP composition target', 'BFR post-swap wait', 'BFR begin-frame wait',
-                      'BFP GLFW swap', 'BFP filament native zero') OR event.name GLOB 'BAMBOO_FTARGET *')
+  AND (event.name IN ('BFR ball swap', 'BFP composition target', 'BFR post-swap wait',
+                      'BFR begin-frame wait', 'BFP GLFW swap', 'BFP filament native zero')
+       OR event.name GLOB 'BAMBOO_FTARGET *')
 WHERE arm.name IN ('BFR A', 'BFR B') AND arm.dur > 0
 GROUP BY arm.name;
 ''')
@@ -203,10 +207,13 @@ GROUP BY arm.name;
         if (counters["begin_frame_waits"] != (frame_count if begin_frame else 0) or
                 (begin_frame and (counters["post_swap_waits"] or counters["targets"]))):
             raise ValueError(f"the trace did not show a single wait path in arm {arm}: {counters}")
-        if counters["presentation_requests"] != (frame_count if arm in targeted_arms else 0) and phase_only:
-            raise ValueError(f"unexpected native EGL presentation requests in arm {arm}: {counters}")
+        if (counters["presentation_requests"] != (frame_count if arm in targeted_arms else 0)
+                and phase_only):
+            raise ValueError(
+                f"unexpected native EGL presentation requests in arm {arm}: {counters}")
     if phase_only:
-        if markers["A"]["targets"] or any(m["interval_zero_swaps"] or m["native_swaps"] != frame_count
+        if markers["A"]["targets"] or any(m["interval_zero_swaps"]
+                                          or m["native_swaps"] != frame_count
                                           for m in markers.values()):
             raise ValueError(f"the phase comparison left the ordinary EGL path: {markers}")
     elif not markers["A"]["targets"] or not markers["A"]["post_swap_waits"]:
@@ -216,17 +223,21 @@ GROUP BY arm.name;
 
 def filament_markers(trace_processor, output, frames, fps):
     rows = trace_rows(trace_processor, output, '''SELECT s.id, s.name, s.ts, s.dur, s.track_id,
-       COALESCE((SELECT id FROM ancestor_slice(s.id) WHERE name IN ('BFR A', 'BFR C')), -1) AS arm_id,
-       COALESCE((SELECT id FROM ancestor_slice(s.id) WHERE name = 'BFR filament frame'), -1) AS frame_id,
+       COALESCE((SELECT id FROM ancestor_slice(s.id) WHERE name IN ('BFR A', 'BFR C')),
+                -1) AS arm_id,
+       COALESCE((SELECT id FROM ancestor_slice(s.id) WHERE name = 'BFR filament frame'),
+                -1) AS frame_id,
        COALESCE((SELECT id FROM ancestor_slice(s.id) WHERE name = 'BFR ball swap'), -1) AS swap_id
 FROM slice s WHERE s.name IN ('BFR A', 'BFR B', 'BFR C', 'BFR ball swap', 'BFR filament frame',
     'BFR filament wait', 'BFR post-swap wait', 'BFR begin-frame wait', 'BFP GLFW swap',
-    'BFP composition target', 'BFP filament target', 'BFP filament fallback', 'BFP filament native zero')
+    'BFP composition target', 'BFP filament target', 'BFP filament fallback',
+    'BFP filament native zero')
 ORDER BY s.ts, s.id;
 ''')
     in_arm, in_frame, in_swap = defaultdict(list), defaultdict(list), defaultdict(list)
     arms = [event for event in rows if event["name"] in ("BFR A", "BFR B", "BFR C")]
-    if [event["name"] for event in arms] != ["BFR A", "BFR C"] or arms[0]["track_id"] != arms[1]["track_id"]:
+    if ([event["name"] for event in arms] != ["BFR A", "BFR C"]
+            or arms[0]["track_id"] != arms[1]["track_id"]):
         raise ValueError("expected one A arm followed by one C arm on the same render thread")
     for event in rows:
         for key in ("id", "ts", "dur", "arm_id", "frame_id", "swap_id"):
@@ -247,7 +258,8 @@ ORDER BY s.ts, s.id;
                    "BFP filament fallback", "BFP filament native zero")
         if (section["dur"] <= 0 or section["ts"] < previous_arm_end or len(swaps) != expected
                 or any(event["dur"] < 0 for event in events) or names["BFR begin-frame wait"]):
-            raise ValueError(f"invalid trace boundaries or swaps for Filament arm {arm}: {dict(names)}")
+            raise ValueError(
+                f"invalid trace boundaries or swaps for Filament arm {arm}: {dict(names)}")
         previous_arm_end = section["ts"] + section["dur"]
         if arm == "A":
             swap_ids = {swap["id"] for swap in swaps}
@@ -258,7 +270,8 @@ ORDER BY s.ts, s.id;
                     or (fps == 120 and names["BFP composition target"])):
                 raise ValueError(f"unexpected pacing route for Filament arm A: {dict(names)}")
         elif (names["BFR post-swap wait"] or names["BFP composition target"]
-              or names["BFR filament frame"] != expected or names["BFP filament native zero"] != expected
+              or names["BFR filament frame"] != expected
+              or names["BFP filament native zero"] != expected
               or names["BFP filament target"] + names["BFP filament fallback"] != expected):
             raise ValueError(f"unexpected pacing route for Filament arm C: {dict(names)}")
         sections = [event["id"] for event in events if event["name"] == "BFR filament frame"]
@@ -272,22 +285,29 @@ ORDER BY s.ts, s.id;
                 if at_swap["BFP GLFW swap"] != 1 or at_swap["BFP composition target"] > 1:
                     raise ValueError(f"missing native baseline route at A frame {index}")
                 continue
-            waits = [event for event in in_frame[sections[index]] if event["name"] == "BFR filament wait"]
-            waited, fallback, zero = (int(row[key]) for key in ("c_waited", "c_fallback", "c_native_zero"))
+            waits = [event for event in in_frame[sections[index]]
+                     if event["name"] == "BFR filament wait"]
+            waited, fallback, zero = (
+                int(row[key]) for key in ("c_waited", "c_fallback", "c_native_zero"))
             if (swap["frame_id"] != sections[index] or len(waits) != waited or waited not in (0, 1)
-                    or fallback not in (0, 1) or zero != 1 or at_swap["BFP filament native zero"] != zero
-                    or at_swap["BFP filament fallback"] != fallback or at_swap["BFP filament target"] != 1 - fallback):
-                raise ValueError(f"wait or submitted route disagrees with the trace at C frame {index}")
+                    or fallback not in (0, 1) or zero != 1
+                    or at_swap["BFP filament native zero"] != zero
+                    or at_swap["BFP filament fallback"] != fallback
+                    or at_swap["BFP filament target"] != 1 - fallback):
+                raise ValueError(
+                    f"wait or submitted route disagrees with the trace at C frame {index}")
             if waits:
                 wait_end = waits[0]["ts"] + waits[0]["dur"]
                 offset_low = max(offset_low, wait_end - int(row["work_start_ns"]))
                 wait_count += 1
         if wait_count != names["BFR filament wait"] or offset_low > offset_high:
             raise ValueError(f"Filament arm {arm} has an unmatched wait or swap timestamp")
-        counts[arm] = dict(targets=names["BFP composition target"], post_swap_waits=names["BFR post-swap wait"],
+        counts[arm] = dict(targets=names["BFP composition target"],
+                           post_swap_waits=names["BFR post-swap wait"],
                            begin_frame_waits=0, baseline_glfw_swaps=names["BFP GLFW swap"],
                            filament_pre_frame_waits=wait_count,
-                           filament_targets=names["BFP filament target"], filament_fallbacks=names["BFP filament fallback"],
+                           filament_targets=names["BFP filament target"],
+                           filament_fallbacks=names["BFP filament fallback"],
                            filament_native_zero_swaps=names["BFP filament native zero"])
     return counts
 
@@ -296,14 +316,16 @@ def heavy_geometry(lines, frame_count, arms):
     geometry = [line.split("\t")[1:] for line in lines if line.startswith("# geometry\t")]
     sizes = [values for values in geometry if len(values) == 2]
     totals = [values for values in geometry if len(values) == 3]
-    if len(geometry) != 3 or len(sizes) != 1 or tuple(sorted(values[0] for values in totals)) != arms:
+    if (len(geometry) != 3 or len(sizes) != 1
+            or tuple(sorted(values[0] for values in totals)) != arms):
         raise ValueError("missing per-frame geometry or submitted geometry totals")
     triangles, draws = map(int, sizes[0])
     if min(triangles, draws) <= 0:
         raise ValueError("invalid heavy scene geometry")
     result = {"triangles_per_frame": triangles, "draw_calls_per_frame": draws}
     for arm, total_draws, total_triangles in totals:
-        if int(total_draws) != frame_count * draws or int(total_triangles) != frame_count * triangles:
+        if (int(total_draws) != frame_count * draws
+                or int(total_triangles) != frame_count * triangles):
             raise ValueError(f"arm {arm} reported different geometry totals than expected")
         result[arm] = dict(triangles=int(total_triangles), draw_calls=int(total_draws))
     return result
@@ -312,10 +334,14 @@ def heavy_geometry(lines, frame_count, arms):
 def filament_timing(rows):
     retargets = unplanned = 0
     for row in rows:
-        begin, deadline, present = (int(row[key]) for key in ("begin_frame_ns", "deadline_ns", "present_ns"))
-        preferred_deadline, preferred_present = (int(row[f"c_preferred_{key}_ns"]) for key in ("deadline", "present"))
-        submitted_deadline, submitted_present = (int(row[f"c_submitted_{key}_ns"]) for key in ("deadline", "present"))
-        requested, fallback, retargeted = (int(row[key]) for key in ("c_requested_ns", "c_fallback", "c_retargeted"))
+        begin, deadline, present = (
+            int(row[key]) for key in ("begin_frame_ns", "deadline_ns", "present_ns"))
+        preferred_deadline, preferred_present = (
+            int(row[f"c_preferred_{key}_ns"]) for key in ("deadline", "present"))
+        submitted_deadline, submitted_present = (
+            int(row[f"c_submitted_{key}_ns"]) for key in ("deadline", "present"))
+        requested, fallback, retargeted = (
+            int(row[key]) for key in ("c_requested_ns", "c_fallback", "c_retargeted"))
         if (not 0 < begin < preferred_deadline < preferred_present
                 or not ((deadline == present == 0) or begin < deadline < present)
                 or requested <= 0):
@@ -337,7 +363,8 @@ def deadline_evidence(trace_processor, output, frames_by_arm, panel_ns, *, targe
     UNION ALL
     SELECT 'frame-queue', parent.name, q.ts + q.dur FROM slice q JOIN ancestor_slice(q.id) parent
     WHERE q.name = 'queueBuffer' AND q.dur >= 0 AND parent.name GLOB 'BAMBOO_FSWAP *'
-      AND NOT EXISTS (SELECT 1 FROM ancestor_slice(q.id) ancestor WHERE ancestor.name = 'queueBuffer')
+      AND NOT EXISTS (SELECT 1 FROM ancestor_slice(q.id) ancestor
+                      WHERE ancestor.name = 'queueBuffer')
     UNION ALL
     SELECT 'hardware', t.name, c.ts FROM counter c JOIN counter_track t ON t.id=c.track_id
     WHERE t.name GLOB 'HW_VSYNC_*'
@@ -378,12 +405,15 @@ def deadline_evidence(trace_processor, output, frames_by_arm, panel_ns, *, targe
             times = frame["timestamps"]
             reported_request, gpu, latch, presented = [max(0, times.get(field, 0)) for field in (
                 "requested_present", "rendering_complete", "composition_latch", "display_present")]
-            if request and (not target - panel_ns < request < target or reported_request != request):
-                raise ValueError(f"EGL did not report the requested time for {arm} frame {row['frame']}")
+            if request and (not target - panel_ns < request < target
+                    or reported_request != request):
+                raise ValueError(
+                    f"EGL did not report the requested time for {arm} frame {row['frame']}")
             # EGL echoes the display request when it is explicit. The trace
             # provides the return from queueBuffer separately from that time.
             completions = queues[key]
-            queue = (completions[0] if len(completions) == 1 else 0) if targeted_arms else reported_request
+            queue = (completions[0] if len(completions) == 1
+                     else 0) if targeted_arms else reported_request
             if targeted_arms:
                 feedback = int(row["present_feedback_sequence"])
                 phase_error = int(row["present_error_ns"])
@@ -392,8 +422,10 @@ def deadline_evidence(trace_processor, output, frames_by_arm, panel_ns, *, targe
                     source = native.get((*key[:2], feedback), {})
                     source_present = source.get("timestamps", {}).get("display_present", 0)
                     if (arm not in targeted_arms or feedback >= key[2] or
-                            not source.get("target_present_monotonic_ns") or not 0 < source_present <= draw):
-                        raise ValueError(f"invalid EGL present feedback for {arm} frame {row['frame']}")
+                            not source.get("target_present_monotonic_ns") or
+                            not 0 < source_present <= draw):
+                        raise ValueError(
+                            f"invalid EGL present feedback for {arm} frame {row['frame']}")
                     feedback_sequences.append(feedback)
             shift = round((presented - target) / panel_ns) if presented and target else 0
             if presented and target:
@@ -411,8 +443,10 @@ def deadline_evidence(trace_processor, output, frames_by_arm, panel_ns, *, targe
                         planned_late["ready_before_deadline"] += 1
                     else:
                         planned_late["deadline_boundary"] += 1
-            gap = round((presented - previous_present) / panel_ns) if presented and previous_present else 0
-            planned_gap = round((target - previous_target) / panel_ns) if target and previous_target else 0
+            gap = (round((presented - previous_present) / panel_ns)
+                   if presented and previous_present else 0)
+            planned_gap = (round((target - previous_target) / panel_ns)
+                           if target and previous_target else 0)
             if gap >= 3 and planned_gap:
                 long_gaps[planned_gap, previous_shift, shift] += 1
             if presented:
@@ -420,8 +454,10 @@ def deadline_evidence(trace_processor, output, frames_by_arm, panel_ns, *, targe
                 previous_target = target
                 previous_shift = shift
             labels.append(dict(arm=arm, frame=int(row["frame"]), egl_frame_id=frame["egl_frame_id"],
-                               draw_ns=draw, native_swap_ns=swap, queued_ns=queue, gpu_complete_ns=gpu,
-                               latch_ns=latch, actual_present_ns=presented, planned_deadline_ns=cutoff,
+                               draw_ns=draw, native_swap_ns=swap, queued_ns=queue,
+                               gpu_complete_ns=gpu,
+                               latch_ns=latch, actual_present_ns=presented,
+                               planned_deadline_ns=cutoff,
                                planned_present_ns=target, present_gap_vblanks=gap,
                                planned_gap_vblanks=planned_gap, actual_minus_planned_vblanks=shift,
                                egl_presentation_request_ns=request))
@@ -430,37 +466,47 @@ def deadline_evidence(trace_processor, output, frames_by_arm, panel_ns, *, targe
         gaps = [y - x for x, y in zip(pulses, pulses[1:])]
         period = statistics.median(gaps) if gaps else 0
         coverage = (pulses[-1] - pulses[0]) / (end - begin) if len(pulses) > 1 else 0
-        hw = dict(events=len(pulses), span_fraction=coverage, median_hz=(1e9 / period if period else None),
+        hw = dict(events=len(pulses), span_fraction=coverage,
+                  median_hz=(1e9 / period if period else None),
                   verified_120hz=(coverage >= .8 and abs(period - panel_ns) < 500_000))
-        gpu_ms = [(r["gpu_complete_ns"] - r["draw_ns"]) / 1e6 for r in labels if r["gpu_complete_ns"]]
+        gpu_ms = [(r["gpu_complete_ns"] - r["draw_ns"]) / 1e6 for r in labels
+                  if r["gpu_complete_ns"]]
         scans = [r["actual_present_ns"] for r in labels if r["actual_present_ns"]]
         scan_gaps = [b - a for a, b in zip(scans, scans[1:]) if b > a]
         periods = [round(ns / panel_ns) for ns in scan_gaps]
         scanout_period = sum(scan_gaps) / sum(periods) if sum(periods) else None
         gpu_to_scanout = [(r["actual_present_ns"] - r["gpu_complete_ns"]) / 1e6 for r in labels
                           if r["actual_present_ns"] and r["gpu_complete_ns"]]
-        draw_to_scanout = [(r["actual_present_ns"] - r["draw_ns"]) / 1e6 for r in labels if r["actual_present_ns"]]
+        draw_to_scanout = [(r["actual_present_ns"] - r["draw_ns"]) / 1e6 for r in labels
+                           if r["actual_present_ns"]]
         draw_to_scanout.sort()
         results[arm] = dict(hardware_vsync=hw, egl_frames=len(labels), gpu_timestamps=len(gpu_ms),
                             present_timestamps=len(scans),
                             scanout_period_ms=scanout_period / 1e6 if scanout_period else None,
-                            median_gpu_complete_to_scanout_ms=statistics.median(gpu_to_scanout) if gpu_to_scanout else None,
-                            median_draw_to_scanout_ms=statistics.median(draw_to_scanout) if draw_to_scanout else None,
-                            p95_draw_to_scanout_ms=draw_to_scanout[math.ceil(.95 * len(draw_to_scanout)) - 1]
+                            median_gpu_complete_to_scanout_ms=statistics.median(gpu_to_scanout)
+                                    if gpu_to_scanout else None,
+                            median_draw_to_scanout_ms=statistics.median(draw_to_scanout)
+                                    if draw_to_scanout else None,
+                            p95_draw_to_scanout_ms=draw_to_scanout[
+                                math.ceil(.95 * len(draw_to_scanout)) - 1]
                                 if draw_to_scanout else None,
-                            median_draw_to_gpu_complete_ms=statistics.median(gpu_ms) if gpu_ms else None,
+                            median_draw_to_gpu_complete_ms=statistics.median(gpu_ms) if gpu_ms
+                                    else None,
                             actual_minus_planned_vblanks=dict(sorted(shifts.items())),
                             late_planned_presents_by_cause=dict(planned_late),
-                            long_gap_endpoints=[dict(planned_gap_vblanks=plan, previous_shift_vblanks=prev,
+                            long_gap_endpoints=[
+                                dict(planned_gap_vblanks=plan, previous_shift_vblanks=prev,
                                                      current_shift_vblanks=cur, count=count)
-                                                for (plan, prev, cur), count in sorted(long_gaps.items())])
+                                for (plan, prev, cur), count in sorted(long_gaps.items())])
         if targeted_arms:
             if ((arm in targeted_arms and not feedback_sequences) or
                     any(a >= b for a, b in zip(feedback_sequences, feedback_sequences[1:])) or
                     any(abs(error) > panel_ns // 2 for error in present_errors)):
-                raise ValueError(f"invalid presentation feedback sequence or correction in arm {arm}")
+                raise ValueError(
+                    f"invalid presentation feedback sequence or correction in arm {arm}")
             results[arm].update(feedback_updates=len(feedback_sequences),
-                                present_error_range_ms=[min(present_errors) / 1e6, max(present_errors) / 1e6])
+                                present_error_range_ms=[min(present_errors) / 1e6,
+                                                        max(present_errors) / 1e6])
         all_frames.extend(labels)
     with (output / "frame-evidence.csv").open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=tuple(all_frames[0]))
@@ -468,7 +514,8 @@ def deadline_evidence(trace_processor, output, frames_by_arm, panel_ns, *, targe
         writer.writerows(all_frames)
     first_draw = all_frames[0]["draw_ns"]
     startup_pulses = [stamp for stamp in hardware if 0 < first_draw - stamp <= 2e9]
-    startup_period = (startup_pulses[-1] - startup_pulses[0]) / (len(startup_pulses) - 1) if len(startup_pulses) > 1 else None
+    startup_period = ((startup_pulses[-1] - startup_pulses[0]) / (len(startup_pulses) - 1)
+                      if len(startup_pulses) > 1 else None)
     return dict(hardware_track=hw_track, startup_hardware_vsync_events=len(startup_pulses),
                 startup_hardware_period_ms=startup_period / 1e6 if startup_period else None,
                 egl_clock_probe=list(bindings.values()), arms=results)
@@ -486,10 +533,13 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
         raise ValueError(f"the report does not identify the {workload_name} workload")
     if not game and any(tag in ("# workload\t3d", "# workload\t3d-heavy") for tag in workload_tags):
         raise ValueError("use the game mode to summarize the live 3D workload")
-    rows = list(csv.DictReader((line for line in lines if not line.startswith("#")), delimiter="\t"))
+    rows = list(csv.DictReader((line for line in lines
+            if not line.startswith("#")), delimiter="\t"))
     if len(rows) != 2 * frame_count:
-        raise ValueError(f"expected {frame_count} measured frames per arm, got {len(rows)} rows in total")
-    presents, first_capture, panel_ns = read_present_history((output / "surface-latency.txt").read_text())
+        raise ValueError(
+            f"expected {frame_count} measured frames per arm, got {len(rows)} rows in total")
+    presents, first_capture, panel_ns = read_present_history(
+        (output / "surface-latency.txt").read_text())
     if not 8_250_000 <= panel_ns <= 8_450_000:
         raise ValueError(f"probe needs the actual 120 Hz display mode, got {1e9 / panel_ns:.2f} Hz")
     result = {"refresh_hz": 1e9 / panel_ns, "work_samples": frame_count}
@@ -508,9 +558,10 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
             display=dict(width_px=width, height_px=height, physical_hz=physical / 1000,
                          effective_hz=effective / 1000, revision=revision),
             presentation_edge_trim_frames=PRESENTATION_EDGE_TRIM,
-            cpu_draw_to_swap_definition=("Render-thread elapsed time from the start of the scene draw "
-                                         "through GLFW swap entry. Includes driver calls, event polling "
-                                         "and scheduling delays."),
+            cpu_draw_to_swap_definition=(
+                "Render-thread elapsed time from the start of the scene draw "
+                "through GLFW swap entry. Includes driver calls, event polling "
+                "and scheduling delays."),
         )
     arms = ("A", "C") if benchmark == "filament" else ("A", "B")
     fractional = benchmark in DEADLINE_BENCHMARKS
@@ -518,7 +569,8 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
     target_vblanks = math.ceil(120 / target_fps) if benchmark else 2
     target_ns = round(1e9 / target_fps) if fractional else panel_ns * target_vblanks
     if benchmark:
-        if [line for line in lines if line.startswith("# benchmark\t")] != [f"# benchmark\t{benchmark}\t{target_fps}"]:
+        if [line for line in lines
+            if line.startswith("# benchmark\t")] != [f"# benchmark\t{benchmark}\t{target_fps}"]:
             raise ValueError(f"expected the {target_fps} FPS {benchmark} benchmark")
         result.update(
             benchmark=benchmark,
@@ -527,8 +579,10 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
             target_vblanks=None if fractional else target_vblanks,
             target_interval_ms=target_ns / 1e6,
             geometry=heavy_geometry(lines, frame_count, arms),
-            presentation_source="Actual SurfaceFlinger layer timestamps within each measured swap window",
-            draw_and_swap_definition="Render-thread elapsed time from scene draw start through GLFW swap return",
+            presentation_source="Actual SurfaceFlinger layer timestamps "
+                                "within each measured swap window",
+            draw_and_swap_definition="Render-thread elapsed time from scene "
+                                     "draw start through GLFW swap return",
         )
         extra = [line.removeprefix("# ").split("\t") for line in lines
                  if line.startswith(("# gpu_", "# calibration\t"))]
@@ -546,7 +600,8 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
             raise ValueError(f"arm {arm} did not replay the same ordered input")
     markers = (filament_markers(trace_processor, output, frames_by_arm, target_fps)
                if benchmark == "filament" else replay_markers(trace_processor, output, frame_count,
-                   phase_only=benchmark == "begin-frame" or fractional, targeted_arms=targeted_arms))
+                   phase_only=benchmark == "begin-frame" or fractional,
+                   targeted_arms=targeted_arms))
     for arm, frames in frames_by_arm.items():
         # Leave a few frames on both ends so warm-up/transition buffers cannot
         # affect the rate. Both arms use the same workload ordinal bounds.
@@ -567,10 +622,12 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
         callback_times = [int(row["begin_frame_ns"]) for row in eligible]
         if any(b <= a for a, b in zip(callback_times, callback_times[1:])):
             raise ValueError("BeginFrame timestamps were reused or reversed")
-        callback_gaps = [round((b - a) / panel_ns) for a, b in zip(callback_times, callback_times[1:])]
+        callback_gaps = [round((b - a) / panel_ns)
+                         for a, b in zip(callback_times, callback_times[1:])]
         callback_beats = Counter(callback_gaps)
         # The next nominal opportunity is one target interval after each callback.
-        late_opportunities = [(row, begin) for row, begin, gap in zip(eligible, callback_times, callback_gaps)
+        late_opportunities = [(row, begin)
+                              for row, begin, gap in zip(eligible, callback_times, callback_gaps)
                               if gap > target_vblanks]
         present_beats = Counter(round(ns / panel_ns) for ns in intervals)
         ordered_intervals = sorted(intervals)
@@ -592,7 +649,8 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
             begin_callbacks=len(eligible),
             begin_callback_interval_vblanks=dict(sorted(callback_beats.items())),
             late_begin_gaps_after_swap_crossed_next_opportunity=sum(
-                int(row["swap_return_ns"]) >= begin + target_ns for row, begin in late_opportunities),
+                int(row["swap_return_ns"]) >= begin + target_ns
+                        for row, begin in late_opportunities),
             swap_entered_after_platform_deadline=sum(
                 0 < int(row["deadline_ns"]) < int(row["swap_enter_ns"]) for row in eligible),
         )
@@ -600,9 +658,11 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
             cpu_draw_ns, draw_and_swap_ns = [], []
             for row in frames:
                 start, draw, swap, end = (int(row[k]) for k in
-                                          ("work_start_ns", "draw_start_ns", "swap_enter_ns", "swap_return_ns"))
+                                          ("work_start_ns", "draw_start_ns", "swap_enter_ns",
+                                           "swap_return_ns"))
                 if not 0 < start <= draw <= swap <= end:
-                    raise ValueError(f"invalid draw or swap boundary in arm {arm} frame {row['frame']}")
+                    raise ValueError(
+                        f"invalid draw or swap boundary in arm {arm} frame {row['frame']}")
                 cpu_draw_ns.append(swap - draw)
                 if benchmark:
                     draw_and_swap_ns.append(end - draw)
@@ -617,7 +677,8 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
             result[arm].update(
                 displayed_target_vblanks_pct=100 * present_beats[target_vblanks] / len(intervals),
                 displayed_interval_median_ms=statistics.median(intervals) / 1e6,
-                displayed_interval_p95_ms=ordered_intervals[math.ceil(len(intervals) * .95) - 1] / 1e6,
+                displayed_interval_p95_ms=ordered_intervals[
+                    math.ceil(len(intervals) * .95) - 1] / 1e6,
                 p95_draw_and_swap_ms=draw_and_swap_ns[math.ceil(frame_count * .95) - 1] / 1e6,
                 max_draw_and_swap_ms=draw_and_swap_ns[-1] / 1e6,
                 draw_and_swap_budget_misses=sum(ns > target_ns for ns in draw_and_swap_ns),
@@ -625,20 +686,24 @@ def summarize(trace_processor, output, workload, *, benchmark=None, target_fps=N
         if fractional:
             del result[arm]["displayed_target_vblanks_pct"]
             result[arm]["planned_draw_starts"] = result[arm].pop("begin_callbacks")
-            result[arm]["planned_draw_start_interval_vblanks"] = result[arm].pop("begin_callback_interval_vblanks")
+            result[arm]["planned_draw_start_interval_vblanks"] = result[arm].pop(
+                "begin_callback_interval_vblanks")
             del result[arm]["late_begin_gaps_after_swap_crossed_next_opportunity"]
             beats = [round(ns / panel_ns) for ns in intervals]
             result[arm]["three_intervals_over_four_vblanks_pct"] = (
-                100 * sum(sum(beats[i:i + 3]) == 4 for i in range(len(beats) - 2)) / (len(beats) - 2))
+                100 * sum(sum(beats[i:i + 3]) == 4
+                          for i in range(len(beats) - 2)) / (len(beats) - 2))
         if targeted_arms:
             result[arm]["egl_presentation_requests"] = markers[arm]["presentation_requests"]
         if arm == "C":
-            result[arm].update({key: value for key, value in markers[arm].items() if key.startswith("filament_")})
+            result[arm].update({key: value for key, value in markers[arm].items()
+                                if key.startswith("filament_")})
             result[arm].update(filament_timing(frames))
         elif benchmark == "filament":
             result[arm]["baseline_glfw_swaps"] = markers[arm]["baseline_glfw_swaps"]
     if fractional:
-        result["deadline_evidence"] = deadline_evidence(trace_processor, output, frames_by_arm, panel_ns,
+        result["deadline_evidence"] = deadline_evidence(trace_processor, output,
+                                                        frames_by_arm, panel_ns,
                                                         targeted_arms=targeted_arms)
     (output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
@@ -650,17 +715,21 @@ def main():
     parser.add_argument("apk", type=Path)
     parser.add_argument("work", type=Path, nargs="?", help="replay input in microseconds")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--game", action="store_true", help="benchmark the 3D ball game without replay input")
+    parser.add_argument("--game", action="store_true",
+                        help="benchmark the 3D ball game without replay input")
     policies = parser.add_mutually_exclusive_group()
     policies.add_argument("--filament", action="store_const", dest="benchmark", const="filament",
                           help="run the heavy 3D Filament pacing comparison")
-    policies.add_argument("--begin-frame", action="store_const", dest="benchmark", const="begin-frame",
+    policies.add_argument("--begin-frame", action="store_const", dest="benchmark",
+                          const="begin-frame",
                           help="compare pre-draw timing at 120 FPS using system EGL")
     policies.add_argument("--deadline", action="store_const", dest="benchmark", const="deadline",
                           help="compare deadline-based draw starts at 90 FPS using system EGL")
-    policies.add_argument("--present-feedback", action="store_const", dest="benchmark", const="present",
+    policies.add_argument("--present-feedback", action="store_const",
+                          dest="benchmark", const="present",
                           help="compare EGL presentation requests with display feedback at 90 FPS")
-    parser.add_argument("--fps", type=int, choices=(60, 90, 120), help="target rate for the heavy 3D comparison")
+    parser.add_argument("--fps", type=int, choices=(60, 90, 120),
+                        help="target rate for the heavy 3D comparison")
     parser.add_argument("--trace-processor", default="trace_processor_shell")
     args = parser.parse_args()
     if args.game and args.work is not None:
@@ -676,7 +745,8 @@ def main():
         parser.error("--deadline and --present-feedback require --game and --fps 90")
     if args.fps is not None and benchmark is None:
         parser.error("--fps requires a benchmark mode")
-    package = DEADLINE_PACKAGE if benchmark in DEADLINE_BENCHMARKS else GAME_PACKAGE if args.game else PACKAGE
+    package = (DEADLINE_PACKAGE if benchmark in DEADLINE_BENCHMARKS else GAME_PACKAGE if args.game
+               else PACKAGE)
     work_text = workload = None
     frame_count = GAME_FRAMES
     if args.work is not None:
@@ -700,7 +770,8 @@ def main():
         # Select the benchmark on a fresh start even if interactive play was open.
         device.shell("am", "force-stop", package)
     else:
-        (args.output / "work.sha256").write_text(hashlib.sha256(work_text.encode()).hexdigest() + "\n")
+        (args.output / "work.sha256").write_text(
+            hashlib.sha256(work_text.encode()).hexdigest() + "\n")
     capture(device, work_text, frame_count, args.output, benchmark=benchmark, target_fps=args.fps)
     print(json.dumps(summarize(args.trace_processor, args.output, workload,
                                benchmark=benchmark, target_fps=args.fps), indent=2))

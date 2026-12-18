@@ -173,11 +173,15 @@ class AdbClient:
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-            stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-            return subprocess.CompletedProcess(cmd, 124, stdout, stderr + f"\n[timeout after {timeout}s]")
+            stdout = (exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes)
+                      else (exc.stdout or ""))
+            stderr = (exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes)
+                      else (exc.stderr or ""))
+            return subprocess.CompletedProcess(
+                cmd, 124, stdout, stderr + f"\n[timeout after {timeout}s]")
         if check and proc.returncode != 0:
-            raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{proc.stderr}")
+            raise RuntimeError(
+                f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{proc.stderr}")
         return proc
 
     def shell(self, script: str, *, timeout: float = 20.0) -> str:
@@ -190,7 +194,8 @@ class AdbClient:
             out += f"[adb stderr] {err}\n"
         return out
 
-    def pull_bytes(self, remote_path: str, max_bytes: int = MAX_PULLED_LOG_BYTES) -> Tuple[Optional[bytes], str]:
+    def pull_bytes(self, remote_path: str,
+                   max_bytes: int = MAX_PULLED_LOG_BYTES) -> Tuple[Optional[bytes], str]:
         with tempfile.TemporaryDirectory(prefix="bamboo_pull_") as tmp:
             local = Path(tmp) / "file"
             proc = self.run(["pull", remote_path, str(local)], timeout=30.0)
@@ -206,7 +211,8 @@ class AdbClient:
                 head = f.read(head_len)
                 f.seek(size - tail_len)
                 tail = f.read(tail_len)
-            note = f"\n\n... [truncated {size - max_bytes} bytes in middle; original={size} bytes] ...\n\n".encode("utf-8")
+            note = (f"\n\n... [truncated {size - max_bytes} bytes in "
+                    f"middle; original={size} bytes] ...\n\n").encode("utf-8")
             return head + note + tail, f"truncated ({size} -> {max_bytes} bytes)"
 
 
@@ -237,7 +243,8 @@ def select_device(adb_bin: str, requested_serial: Optional[str]) -> str:
                         "Please unlock phone and accept USB/Wireless debugging prompt."
                     )
                 return serial
-        raise SystemExit(f"Error: requested device '{requested_serial}' not found in 'adb devices'.")
+        raise SystemExit(
+            f"Error: requested device '{requested_serial}' not found in 'adb devices'.")
 
     ready = [d for d in devices if d[1] == "device"]
     if not ready:
@@ -295,7 +302,9 @@ done
 echo "=== UNAME ==="
 uname -a 2>/dev/null || true
 echo "=== PACKAGE ==="
-dumpsys package """ + package + r""" 2>/dev/null | grep -E 'versionCode|versionName|firstInstallTime|lastUpdateTime|codePath|legacyNativeLibraryDir|pkgFlags|flags=\[' | head -n 25
+dumpsys package """ + package + r""" 2>/dev/null \
+  | grep -E -e 'versionCode|versionName|firstInstallTime|lastUpdateTime' \
+            -e 'codePath|legacyNativeLibraryDir|pkgFlags|flags=\[' | head -n 25
 """
     raw = adb.shell(props_cmd, timeout=15.0)
     props: Dict[str, str] = {}
@@ -317,7 +326,8 @@ for c in /sys/devices/system/cpu/cpu[0-9]*; do
   cur=$(cat "$c/cpufreq/scaling_cur_freq" 2>/dev/null || echo "?")
   cap=$(cat "$c/cpu_capacity" 2>/dev/null || echo "?")
   gov=$(cat "$c/cpufreq/scaling_governor" 2>/dev/null || echo "?")
-  printf '%s max_khz=%s min_khz=%s cur_khz=%s capacity=%s gov=%s\n' "$name" "$max" "$min" "$cur" "$cap" "$gov"
+  printf '%s max_khz=%s min_khz=%s cur_khz=%s capacity=%s gov=%s\n' \
+    "$name" "$max" "$min" "$cur" "$cap" "$gov"
 done
 echo "=== MEMORY ==="
 head -n 8 /proc/meminfo 2>/dev/null || true
@@ -328,13 +338,17 @@ head -n 8 /proc/meminfo 2>/dev/null || true
 def collect_gpu_and_display(adb: AdbClient, package: str) -> str:
     script = rf"""
 echo "=== SURFACEFLINGER GLES / VULKAN / REFRESH ==="
-dumpsys SurfaceFlinger 2>/dev/null | grep -iE 'GLES:|Vulkan|Adreno|Mali|PowerVR|Xclipse|refresh|fps|activeMode|DisplayMode|FrameRate|vote|bamboo|SurfaceView' | head -n 160
+dumpsys SurfaceFlinger 2>/dev/null \
+  | grep -iE -e 'GLES:|Vulkan|Adreno|Mali|PowerVR|Xclipse|refresh|fps|activeMode' \
+            -e 'DisplayMode|FrameRate|vote|bamboo|SurfaceView' | head -n 160
 echo "=== SURFACEFLINGER DISPLAYS ==="
 dumpsys SurfaceFlinger --displays 2>/dev/null | head -n 80
 echo "=== DUMPSYS GPU ==="
 dumpsys gpu 2>/dev/null | head -n 100
 echo "=== DUMPSYS DISPLAY (MODES / REFRESH) ==="
-dumpsys display 2>/dev/null | grep -iE 'mActiveDisplayMode|DisplayModeRecord|renderFrameRate|refreshRate|supportedModes|DisplayInfo|mCurrentRefreshRate' | head -n 60
+dumpsys display 2>/dev/null \
+  | grep -iE -e 'mActiveDisplayMode|DisplayModeRecord|renderFrameRate|refreshRate' \
+            -e 'supportedModes|DisplayInfo|mCurrentRefreshRate' | head -n 60
 echo "=== GFXINFO ({package}) ==="
 dumpsys gfxinfo {package} 2>/dev/null | head -n 50
 """
@@ -390,7 +404,8 @@ sample() {
   read -r uptime rest < /proc/uptime || return
   IFS= read -r ss < "$dir/schedstat" || ss=?
   IFS= read -r name < "$dir/comm" || return
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${dir##*/}" "$start" "$uptime" "$nice" "$cpus" "$ss" "$voluntary" "$involuntary" "$name"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "${dir##*/}" "$start" "$uptime" "$nice" "$cpus" "$ss" "$voluntary" "$involuntary" "$name"
 }
 for t in /proc/%PID%/task/*; do
   [ -d "$t" ] || continue
@@ -409,7 +424,8 @@ done
             parts = ss.split()
             if len(parts) == 3 and all(part.isdigit() for part in parts):
                 counters = (int(parts[0]), int(parts[1]), int(parts[2]))
-            parsed[int(tid)] = ThreadSample(int(start), float(uptime), int(nice), cpus, name, counters)
+            parsed[int(tid)] = ThreadSample(
+                int(start), float(uptime), int(nice), cpus, name, counters)
         except ValueError:
             continue
     header = "TID\tSTART_TICKS\tUPTIME_S\tNI\tCPUS\tSCHEDSTAT\tVCTX\tNVCTX\tCOMM\n"
@@ -435,12 +451,14 @@ def format_thread_delta(first: Dict[int, ThreadSample], second: Dict[int, Thread
     rows.sort(key=lambda item: (item[0] + item[1]), reverse=True)
     lines = [
         f"=== THREAD SCHEDSTAT DELTA (skipped={skipped}, sorted by run+wait ms) ===",
-        f"{'TID':>7} {'NI':>4} {'CPUS':<8} {'RUN_MS':>9} {'WAIT_MS':>9} {'SLICES':>8} WINDOW_S COMM",
+        f"{'TID':>7} {'NI':>4} {'CPUS':<8} {'RUN_MS':>9} {'WAIT_MS':>9} {'SLICES':>8} "
+        f"WINDOW_S COMM",
     ]
     for dr, dw, ds, tid, ni, cpus, comm, window in rows:
         if dr < 0.05 and dw < 0.05 and ds == 0:
             continue
-        lines.append(f"{tid:>7} {ni:>4} {cpus:<8} {dr:>9.2f} {dw:>9.2f} {ds:>8} {window:>8.2f} {comm}")
+        lines.append(
+            f"{tid:>7} {ni:>4} {cpus:<8} {dr:>9.2f} {dw:>9.2f} {ds:>8} {window:>8.2f} {comm}")
     return "\n".join(lines) + "\n"
 
 
@@ -458,13 +476,16 @@ def try_collect_maps(adb: AdbClient, package: str, pid: int) -> str:
                 if ".so" in name:
                     libraries.add(name)
         if libraries:
-            return f"=== {label} mapped libraries (PID={pid}) ===\n" + "\n".join(sorted(libraries)) + "\n"
+            return (f"=== {label} mapped libraries (PID={pid}) ===\n" +
+                    "\n".join(sorted(libraries)) + "\n")
     return f"Maps unavailable for PID={pid}. See game-logs/runtime-env.txt for the game process.\n"
 
 
-def collect_logcat_dump(adb: AdbClient, pids: Dict[str, Optional[int]], include_private: bool = False) -> Tuple[str, str]:
+def collect_logcat_dump(adb: AdbClient, pids: Dict[str, Optional[int]],
+                        include_private: bool = False) -> Tuple[str, str]:
     # 1) Targeted Bamboo + crash logcat
-    args = ["logcat", "-d", "-v", "threadtime", "-s", *LOGCAT_WATCH_FILTERS, *(CRASH_FILTERS if include_private else []), "*:S"]
+    args = ["logcat", "-d", "-v", "threadtime", "-s", *LOGCAT_WATCH_FILTERS,
+            *(CRASH_FILTERS if include_private else []), "*:S"]
     proc = adb.run(args, timeout=20.0)
     bamboo_log, suppressed = dedup_alooper_spam(proc.stdout.replace("\r\n", "\n"))
     if proc.stderr.strip():
@@ -482,13 +503,16 @@ def collect_logcat_dump(adb: AdbClient, pids: Dict[str, Optional[int]], include_
         body, sp = dedup_alooper_spam(p.stdout.replace("\r\n", "\n"))
         lines = body.splitlines()
         if len(lines) > 4000:
-            body = "\n".join(lines[:500] + [f"... ({len(lines) - 4000} lines omitted) ..."] + lines[-3500:]) + "\n"
-        pid_sections.append(f"=== LOGCAT --pid={pid} ({label}, lines={len(lines)}, suppressed_spam={sp}) ===\n{body}")
+            body = "\n".join(lines[:500] + [f"... ({len(lines) - 4000} lines omitted) ..."] +
+                             lines[-3500:]) + "\n"
+        pid_sections.append(f"=== LOGCAT --pid={pid} ({label}, lines={len(lines)}, "
+                            f"suppressed_spam={sp}) ===\n{body}")
 
     return redact_text(bamboo_log), redact_text("\n".join(pid_sections))
 
 
-def discover_and_pull_game_logs(adb: AdbClient, package: str, include_private: bool = False) -> Tuple[Dict[str, bytes], str]:
+def discover_and_pull_game_logs(
+    adb: AdbClient, package: str, include_private: bool = False) -> Tuple[Dict[str, bytes], str]:
     base = f"/sdcard/Android/data/{package}/files"
     script = rf"""
 base="{base}"
@@ -579,7 +603,9 @@ class LiveLogcatRecorder:
         stamp = self.adb.shell("date '+%m-%d %H:%M:%S.000'").strip()
         if not re.fullmatch(r"\d\d-\d\d \d\d:\d\d:\d\d\.000", stamp):
             stamp = "1"
-        cmd = self.adb._base_cmd() + ["logcat", "-T", stamp, "-v", "threadtime", "-s", *LOGCAT_WATCH_FILTERS, *(CRASH_FILTERS if include_private else []), "*:S"]
+        cmd = self.adb._base_cmd() + [
+            "logcat", "-T", stamp, "-v", "threadtime", "-s", *LOGCAT_WATCH_FILTERS,
+            *(CRASH_FILTERS if include_private else []), "*:S"]
         self._proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -621,7 +647,8 @@ class LiveLogcatRecorder:
             self._thread.join(timeout=2.0)
         text = "".join(self._lines)
         if self._suppressed:
-            text += f"\n[bamboo-debug] (suppressed {self._suppressed} repeated ALOOPER_POLL_CALLBACK lines)\n"
+            text += (f"\n[bamboo-debug] (suppressed {self._suppressed} "
+                     f"repeated ALOOPER_POLL_CALLBACK lines)\n")
         return redact_text(text)
 
 
@@ -652,14 +679,16 @@ def build_summary(
     )
     lines.append(
         f"Android     : {props.get('ro.build.version.release', '?')} "
-        f"(API {props.get('ro.build.version.sdk', '?')}, ABI={props.get('ro.product.cpu.abi', '?')})"
+        f"(API {props.get('ro.build.version.sdk', '?')}, "
+        f"ABI={props.get('ro.product.cpu.abi', '?')})"
     )
     lines.append(
         f"Graphics    : egl={props.get('ro.hardware.egl', '?')}, "
         f"vulkan={props.get('ro.hardware.vulkan', '?')}, "
         f"opengles={props.get('ro.opengles.version', '?')}"
     )
-    lines.append(f"PIDs        : game={pids.get('game') or 'NOT RUNNING'}, main={pids.get('main') or 'NOT RUNNING'}")
+    lines.append(f"PIDs        : game={pids.get('game') or 'NOT RUNNING'}, "
+                 f"main={pids.get('main') or 'NOT RUNNING'}")
     lines.append("")
 
     # SurfaceFlinger GLES highlight
@@ -681,8 +710,9 @@ def build_summary(
             (tid, sample.nice, sample.cpus, sample.name)
             for tid, sample in sorted(game_threads.items())
             if sample.name in ("BambooSched", "Render thread", "Server thread", "Sound engine")
-            or sample.name.startswith(("Worker-Main", "C1 ", "C2 ", "G1 ", "IO-Worker", "Netty", "mali", "adreno", "zfq", "gdrv"))
-        ]
+            or sample.name.startswith(
+                ("Worker-Main", "C1 ", "C2 ", "G1 ", "IO-Worker", "Netty", "mali", "adreno", "zfq",
+                 "gdrv"))]
         for tid, ni, cpus, comm in sched_threads[:40]:
             lines.append(f"  tid={tid:<6} ni={ni:<4} cpus={cpus:<7} {comm}")
         lines.append("")
@@ -690,13 +720,15 @@ def build_summary(
     # Key log lines (renderer, scheduler, present FPS, crashes)
     combined_log = (live_log or "") + "\n" + bamboo_log
     key_re = re.compile(
-        r"BambooSched|Thread scheduler|BAMBOO_FRAME_RATES|present|Swappy|ADPF|Vulkan|Zink|MobileGL|GL_RENDERER|OpenGL|"
+        r"BambooSched|Thread scheduler|BAMBOO_FRAME_RATES|present|"
+        r"Swappy|ADPF|Vulkan|Zink|MobileGL|GL_RENDERER|OpenGL|"
         r"refresh|FPS|FATAL|AndroidRuntime|SIGSEGV|SIGABRT|ANR|Exception",
         re.IGNORECASE,
     )
     highlights = [l for l in combined_log.splitlines() if key_re.search(l)]
     if highlights:
-        lines.append(f"=== LOG HIGHLIGHTS (showing up to 50 of {len(highlights)} matching lines) ===")
+        lines.append(
+            f"=== LOG HIGHLIGHTS (showing up to 50 of {len(highlights)} matching lines) ===")
         lines.extend(highlights[-50:])
         lines.append("")
 
@@ -713,15 +745,19 @@ def build_summary(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Collect BambooLauncher Android debug logs, GPU/display info, and thread scheduling snapshots."
+        description="Collect BambooLauncher Android debug logs, "
+                    "GPU/display info, and thread scheduling snapshots."
     )
-    parser.add_argument("-s", "--serial", help="ADB device serial (auto-selected if only one device is online).")
+    parser.add_argument("-s", "--serial",
+                        help="ADB device serial (auto-selected if only one device is online).")
     parser.add_argument("--adb", help="Explicit path to adb executable.")
-    parser.add_argument("-p", "--package", default=DEFAULT_PACKAGE, help=f"Android package name (default: {DEFAULT_PACKAGE}).")
+    parser.add_argument("-p", "--package", default=DEFAULT_PACKAGE,
+                        help=f"Android package name (default: {DEFAULT_PACKAGE}).")
     parser.add_argument(
         "--watch",
         action="store_true",
-        help="Start live-recording logcat BEFORE launching the game, then press Enter once in-game or after reproducing the bug.",
+        help="Start live-recording logcat BEFORE launching the game, "
+             "then press Enter once in-game or after reproducing the bug.",
     )
     parser.add_argument("--no-clear", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--include-private-logs", action="store_true",
@@ -730,10 +766,14 @@ def main() -> int:
         "--interval",
         type=float,
         default=2.0,
-        help="Seconds between two thread schedstat samples for CPU/wait delta (0 to skip second sample; default: 2.0).",
+        help="Seconds between two thread schedstat samples for "
+             "CPU/wait delta (0 to skip second sample; default: 2.0).",
     )
-    parser.add_argument("--no-logs", action="store_true", help="Skip pulling log files from /sdcard/Android/data/<package>/files.")
-    parser.add_argument("-o", "--output", help="Output ZIP file path (default: ./bamboo-debug-<model>-<timestamp>.zip).")
+    parser.add_argument("--no-logs", action="store_true",
+                        help="Skip pulling log files from /sdcard/Android/data/<package>/files.")
+    parser.add_argument(
+        "-o", "--output",
+        help="Output ZIP file path (default: ./bamboo-debug-<model>-<timestamp>.zip).")
     args = parser.parse_args()
 
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", args.package):
@@ -746,11 +786,13 @@ def main() -> int:
     live_log: Optional[str] = None
     if args.watch:
         recorder = LiveLogcatRecorder(adb)
-        print_status("Starting live logcat recorder (filtered to BambooGame / BambooVulkan / Swappy)...")
+        print_status(
+            "Starting live logcat recorder (filtered to BambooGame / BambooVulkan / Swappy)...")
         recorder.start(args.include_private_logs)
         print()
         print("  >>> Now launch BambooLauncher / enter the game and reproduce the issue.")
-        print("  >>> When ready (keep the game open if possible), press ENTER to capture snapshot & finish.")
+        print("  >>> When ready (keep the game open if possible), "
+              "press ENTER to capture snapshot & finish.")
         print("  >>> (Or press Ctrl+C to stop and save immediately.)")
         print()
         try:
@@ -770,7 +812,8 @@ def main() -> int:
     gpu_txt = collect_gpu_and_display(adb, args.package)
 
     pids = find_pids(adb, args.package)
-    print_status(f"Detected processes: game={pids['game'] or 'not running'}, main={pids['main'] or 'not running'}")
+    print_status(f"Detected processes: game={pids['game'] or 'not running'}, "
+                 f"main={pids['main'] or 'not running'}")
 
     bundle: Dict[str, bytes] = {
         "device-info.txt": device_txt.encode("utf-8"),
@@ -788,7 +831,8 @@ def main() -> int:
         content = raw1
         latest = parsed1
         if role == "game" and args.interval > 0:
-            print_status(f"Waiting {args.interval:.1f}s for second schedstat sample (CPU/wait delta)...")
+            print_status(
+                f"Waiting {args.interval:.1f}s for second schedstat sample (CPU/wait delta)...")
             time.sleep(args.interval)
             raw2, parsed2 = capture_threads_once(adb, pid)
             delta_txt = format_thread_delta(parsed1, parsed2)
@@ -810,16 +854,20 @@ def main() -> int:
     log_pull_notes = "Skipped (--no-logs)\n"
     if not args.no_logs:
         print_status("Pulling recent game/renderer log files from device...")
-        pulled, log_pull_notes = discover_and_pull_game_logs(adb, args.package, args.include_private_logs)
+        pulled, log_pull_notes = discover_and_pull_game_logs(
+            adb, args.package, args.include_private_logs)
         bundle.update(pulled)
 
-    model_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", props.get("ro.soc.model") or props.get("ro.product.model") or "android").strip("_")
+    model_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", props.get("ro.soc.model")
+                       or props.get("ro.product.model") or "android").strip("_")
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_path = Path(args.output) if args.output else Path.cwd() / f"bamboo-debug-{model_tag}-{stamp}.zip"
+    out_path = (Path(args.output) if args.output
+                else Path.cwd() / f"bamboo-debug-{model_tag}-{stamp}.zip")
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     runtime_env_bytes = bundle.get("game-logs/runtime-env.txt")
-    runtime_env_txt = runtime_env_bytes.decode("utf-8", errors="replace") if runtime_env_bytes else None
+    runtime_env_txt = (runtime_env_bytes.decode("utf-8", errors="replace") if runtime_env_bytes
+                       else None)
 
     summary = build_summary(
         package=args.package,

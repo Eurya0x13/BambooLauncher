@@ -88,7 +88,8 @@ def jobs(cpus, available_mib):
 def job_budget():
     cpus = len(os.sched_getaffinity(0))
     available = next(int(row.split()[1]) * 1024 for row in
-                     Path("/proc/meminfo").read_text().splitlines() if row.startswith("MemAvailable:"))
+                     Path("/proc/meminfo").read_text().splitlines()
+                     if row.startswith("MemAvailable:"))
     group = Path("/sys/fs/cgroup")
     if (group / "cpu.max").exists():
         quota, period = (group / "cpu.max").read_text().split()

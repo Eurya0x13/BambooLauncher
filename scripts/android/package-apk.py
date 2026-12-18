@@ -44,7 +44,8 @@ def payload(staging, project, game_assets, baseline, frame_timeline):
     add(project / "core/java/third_party/asm/ASM-LICENSE", "assets/licenses/terrain/ASM-LICENSE")
     legacy = staging / "lwjgl2/bamboo-lwjgl2.jar"
     add(legacy, "assets/game/lwjgl2/" + legacy.name)
-    add(staging / "lwjgl2/bamboo-lwjgl2-hardware.jar", "assets/game/lwjgl2/bamboo-lwjgl2-hardware.jar")
+    add(staging / "lwjgl2/bamboo-lwjgl2-hardware.jar",
+        "assets/game/lwjgl2/bamboo-lwjgl2-hardware.jar")
     add(game_assets / "lwjgl2/LWJGL2-LICENSE.txt", "assets/licenses/lwjgl2/LWJGL2-LICENSE.txt")
     for dependency in ("lwjgl3", "jna", "sdl3", "openal"):
         for notice in sorted((native / (dependency + "-notices")).iterdir()):
@@ -122,7 +123,8 @@ def append_aligned(archive, source, name):
     info = ZipInfo.from_file(source, name)
     info.compress_type = ZIP_STORED
     alignment = 16384 if name.endswith(".so") else 4
-    offset = archive.fp.tell() + 30 + len(info.filename.encode("utf-8"))  # ZIP local header and name
+    # ZIP local header and name
+    offset = archive.fp.tell() + 30 + len(info.filename.encode("utf-8"))
     if offset % alignment:
         padding = -(offset + 6) % alignment
         info.extra = struct.pack("<HHH", 0xd935, 2 + padding, alignment) + bytes(padding)

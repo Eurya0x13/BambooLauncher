@@ -124,7 +124,8 @@ try:
         foreground.join()
     raw_text = raw.read_text()
     matches = re.findall(
-        rf"^INSTRUMENTATION_STATUS: art_begin=ART_BEGIN nonce={nonce} mode=bundled pid=([1-9][0-9]*)$",
+        rf"^INSTRUMENTATION_STATUS: art_begin=ART_BEGIN "
+        rf"nonce={nonce} mode=bundled pid=([1-9][0-9]*)$",
         raw_text,
         re.MULTILINE,
     )
@@ -148,7 +149,8 @@ try:
     row.update(
         verify_result(row, raw_text, logs, use_instrumentation_start=True)
     )
-    marker = f"INSTRUMENTATION_RESULT: launcher_ui=pid={row['pid']} tid={row['pid']} activity={target}.LauncherActivity native_mapped=true"
+    marker = (f"INSTRUMENTATION_RESULT: launcher_ui=pid={row['pid']} tid={row['pid']} "
+              f"activity={target}.LauncherActivity native_mapped=true")
     if raw_text.splitlines().count(marker) != 1:
         raise RuntimeError("Missing return to the actual launcher UI thread")
     if launcher.installed_sha() != row["target_apk_sha256"]:

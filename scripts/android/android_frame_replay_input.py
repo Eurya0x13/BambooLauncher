@@ -41,7 +41,8 @@ def complete_frames(report):
     for game in timeline["game_frames"]:
         boundaries = {e["phase"]: e["monotonic_ns"] for e in game["events"]
                       if e["phase"] in ("tick_begin", "tick_end")}
-        if not left <= boundaries.get("tick_begin", left - 1) <= boundaries.get("tick_end", right + 1) <= right:
+        if (not left <= boundaries.get("tick_begin", left - 1)
+                <= boundaries.get("tick_end", right + 1) <= right):
             continue
         game_id = game["id"]
         require(len(game["host_attempt_ids"]) == 1, f"frame {game_id} needs one GLFW swap")
@@ -53,7 +54,8 @@ def complete_frames(report):
                 == swap["surface_generation"],
                 f"frame {game_id} has an inconsistent GLFW swap")
         native_link = {field: swap[field] for field in
-                       ("surface_generation", "surface_binding", "submission_sequence", "egl_frame_id")}
+                       ("surface_generation", "surface_binding", "submission_sequence",
+                        "egl_frame_id")}
         require(host["native_attempts"] == [native_link] and swap["swap_succeeded"] is True
                 and swap["queue_buffer_completions"] == 1
                 and swap["queue_buffer_complete_monotonic_ns"] is not None,
@@ -103,8 +105,10 @@ def extract(report, count):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rates", type=Path, help="rates.json or the directory containing it")
-    parser.add_argument("output", type=Path, help="microseconds text file, with metadata in a sibling .json")
-    parser.add_argument("--frames", type=int, help="take the first N frames (default: entire contiguous span)")
+    parser.add_argument("output", type=Path,
+                        help="microseconds text file, with metadata in a sibling .json")
+    parser.add_argument("--frames", type=int,
+                        help="take the first N frames (default: entire contiguous span)")
     args = parser.parse_args()
     source = args.rates / "rates.json" if args.rates.is_dir() else args.rates
     output = args.output
@@ -137,9 +141,10 @@ def main():
             "definition": ("Previous frame's limiter_return_us trace timestamp to current frame's "
                            "GLFW swap entry (BAMBOO_FHOST_SWAP), rounded to nearest microsecond. "
                            "The limiter marker is emitted at the final vanilla clock update."),
-            "scope": ("Elapsed time includes frame bookkeeping, ticks, draw work, pre-swap dispatch, "
-                      "and any delays within those boundaries. The limiter wait and EGL swap calls lie "
-                      "outside the interval. Display presentation timing is unused."),
+            "scope": (
+                "Elapsed time includes frame bookkeeping, ticks, draw work, pre-swap dispatch, "
+                "and any delays within those boundaries. The limiter wait and EGL swap calls lie "
+                "outside the interval. Display presentation timing is unused."),
             "verified_overlapping_glfw_waits": 0,
             "work_file_sha256": hashlib.sha256(data).hexdigest(),
             "frame_count": len(work),

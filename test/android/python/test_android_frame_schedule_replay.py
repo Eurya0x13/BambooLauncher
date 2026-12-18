@@ -30,7 +30,8 @@ class FixedCadenceTest(unittest.TestCase):
         plans = {(1, 1, 1): [plan(10, 20)], (1, 1, 2): [plan(18, 28)], (1, 1, 3): [plan(45, 44)]}
         candidates = [slot(9, 1, 20), slot(17, 2, 28), slot(17, 3, 36),
                       slot(44, 4, 44), slot(46, 5, 52)]
-        first, second, third = replay(frames, {i: 1 for i in (1, 2, 3)}, plans, candidates, 8 * MS, 2, 0)["decisions"]
+        first, second, third = replay(
+            frames, {i: 1 for i in (1, 2, 3)}, plans, candidates, 8 * MS, 2, 0)["decisions"]
         self.assertEqual((first["candidate_vsync_id"], second["candidate_vsync_id"]), (1, 3))
         self.assertFalse(first["recorded_queue_and_render_complete_by_deadline"])
         self.assertTrue(first["recorded_present_in_candidate_time_window"])
@@ -42,10 +43,12 @@ class FixedCadenceTest(unittest.TestCase):
         late_deadline = Candidate(18 * MS, 1, 1, 20 * MS + 500_000, 25 * MS)
         candidates = [late_deadline, slot(20, 2, 28), slot(20, 3, 29, revision=2),
                       slot(20, 4, 28, revision=2)]
-        first, second = replay(frames, {1: 1, 2: 1}, plans, candidates, 8 * MS, 2, 1 * MS)["decisions"]
+        first, second = replay(frames, {1: 1, 2: 1}, plans, candidates, 8 * MS, 2,
+                               1 * MS)["decisions"]
         self.assertEqual(first["decision_cutoff_monotonic_ns"], 20 * MS)
         self.assertEqual(second["candidate_vsync_id"], 4)
-        rejected, _ = replay(frames, {1: 1, 2: 1}, plans, candidates, 8 * MS, 2, 1_001_000)["decisions"]
+        rejected, _ = replay(frames, {1: 1, 2: 1}, plans, candidates, 8 * MS, 2,
+                             1_001_000)["decisions"]
         self.assertEqual(rejected["decision"], "no_eligible_slot")
 
     def test_declines_missing_conflicting_or_late_inputs(self):
@@ -54,7 +57,8 @@ class FixedCadenceTest(unittest.TestCase):
                  (1, 1, 4): [plan(21, 30)], (1, 1, 5): [plan(19, 20, period=16)]}
         result = replay(frames, {1: 1, 2: 1, 3: 0, 4: 1, 5: 1}, plans, [], 8 * MS, 1, 0)
         self.assertEqual([r["decision"] for r in result["decisions"]],
-                         ["missing_egl_timing", "ambiguous_egl_timing", "vsync_interval_unavailable_or_not_one",
+                         ["missing_egl_timing", "ambiguous_egl_timing",
+                          "vsync_interval_unavailable_or_not_one",
                           "egl_timing_after_swap_entry", "display_period_mismatch"])
 
     def test_divided_cadence_reanchors_to_each_observed_slot(self):
@@ -80,7 +84,8 @@ class FixedCadenceTest(unittest.TestCase):
             {"phase": "draw_ready", "monotonic_ns": 17 * MS},
             {"phase": "fps_limit", "value": 120, "monotonic_ns": 23 * MS},
         ]}
-        report = {"host_frame_timeline": {"attempts": [attempt], "game_frames": [previous_game, current_game]},
+        report = {"host_frame_timeline": {
+            "attempts": [attempt], "game_frames": [previous_game, current_game]},
                   "frame_timeline": {"frames": [current]}}
         known = Plan(12 * MS, 1, 20 * MS, period, 5 * MS)
         later = Plan(19 * MS, 2, 20 * MS, period, 5 * MS)

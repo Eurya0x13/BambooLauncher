@@ -63,7 +63,8 @@ def libraries(cache, pkg):
     payload = subprocess.check_output(["ar", "p", archive, "data.tar.xz"])
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:xz") as files:
         for entry in files:
-            if not entry.isfile() or not re.fullmatch(r"\./usr/lib/aarch64-linux-gnu/lib[\w.+-]+\.so[.\d]*", entry.name):
+            if not entry.isfile() or not re.fullmatch(
+                r"\./usr/lib/aarch64-linux-gnu/lib[\w.+-]+\.so[.\d]*", entry.name):
                 continue
             data = files.extractfile(entry).read()
             image = cache / Path(entry.name).name
@@ -74,7 +75,8 @@ def libraries(cache, pkg):
                 raise ValueError(entry.name)
             soname = re.search(r"\(SONAME\).*?\[(.+?)\]", info)[1]
             yield "\t".join([soname, hashlib.sha256(data).hexdigest(), entry.name,
-                             pkg["Package"], pkg["Version"], pkg["Filename"], pkg["SHA256"], pkg["Size"]])
+                             pkg["Package"], pkg["Version"], pkg["Filename"], pkg["SHA256"],
+                             pkg["Size"]])
 
 
 def main():

@@ -52,7 +52,8 @@ def glfw_inputs(report, plans, physical_period):
             by_binding[key[:2]].append(snapshots[0])
     for snapshots in by_binding.values():
         snapshots.sort(key=lambda p: p.observed_ns)
-    times = {binding: [p.observed_ns for p in snapshots] for binding, snapshots in by_binding.items()}
+    times = {binding: [p.observed_ns for p in snapshots]
+             for binding, snapshots in by_binding.items()}
 
     inputs = {}
     for frame in report["frame_timeline"]["frames"]:
@@ -101,8 +102,10 @@ def trace_inputs(folder, processor, report):
     for row in rows:
         stamp = int(row["mono"])
         if match := PLAN.fullmatch(row["name"]):
-            generation, binding, sequence, revision, deadline, period, latency = map(int, match.groups())
-            plans[generation, binding, sequence].append(Plan(stamp, revision, deadline, period, latency))
+            generation, binding, sequence, revision, deadline, period, latency = (
+                map(int, match.groups()))
+            plans[generation, binding, sequence].append(
+                Plan(stamp, revision, deadline, period, latency))
         elif match := VSYNC.fullmatch(row["name"]):
             candidates.append(Candidate(stamp, *map(int, match.groups())))
     return plans, candidates
@@ -143,7 +146,8 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
         vblanks = target_vblanks
         if host_inputs is None:
             if len(plan_list) != 1:
-                record["decision"] = "missing_egl_timing" if not plan_list else "ambiguous_egl_timing"
+                record["decision"] = ("missing_egl_timing" if not plan_list
+                                      else "ambiguous_egl_timing")
                 continue
             plan, = plan_list
             now = plan.observed_ns
@@ -220,14 +224,17 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
             # Audit the choice using the later EGL observation. This result
             # never changes a decision made at the earlier GLFW boundary.
             checked = "unavailable"
-            if len(plan_list) == 1 and now <= plan_list[0].observed_ns <= frame["swap_begin_monotonic_ns"]:
+            if (len(plan_list) == 1
+                    and now <= plan_list[0].observed_ns <= frame["swap_begin_monotonic_ns"]):
                 latest_plan, = plan_list
                 native_cutoff = (surface_deadline(slot, latest_plan, tolerance)
                                  if latest_plan.revision == plan.revision
-                                 and abs(latest_plan.period_ns - physical_period) <= tolerance else None)
+                                 and abs(latest_plan.period_ns - physical_period) <= tolerance
+                                 else None)
                 if native_cutoff is None:
                     checked = "prediction_changed"
-                elif min(native_cutoff, slot.deadline_ns, cutoff) < latest_plan.observed_ns + minimum_lead_ns:
+                elif min(native_cutoff, slot.deadline_ns,
+                         cutoff) < latest_plan.observed_ns + minimum_lead_ns:
                     checked = "insufficient_lead"
                 else:
                     checked = "consistent"
@@ -239,7 +246,8 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
         rendered = frame["timestamps"]["rendering_complete"]["monotonic_ns"]
         present = frame["timestamps"]["display_present"]["monotonic_ns"]
         record["recorded_queue_and_render_complete_by_deadline"] = (
-            max(queued, rendered) <= cutoff if queued is not None and rendered is not None else None)
+            max(queued, rendered) <= cutoff if queued is not None and rendered is not None
+            else None)
         record["recorded_present_in_candidate_time_window"] = (
             abs(present - slot.expected_ns) < physical_period // 2
             if frame["surfaceflinger_exact_present_match"] and present is not None else None)
@@ -259,11 +267,13 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run", type=Path, help="capture directory with frames.pftrace and rates.json")
+    parser.add_argument("run", type=Path,
+                        help="capture directory with frames.pftrace and rates.json")
     parser.add_argument("--trace-processor", default="trace_processor_shell")
     parser.add_argument("--target-vblanks", type=int, required=True)
     parser.add_argument("--decision-stage", choices=("native-egl", "glfw"), default="native-egl")
-    parser.add_argument("--minimum-lead-us", type=int, default=0, help="explicit replay budget, no calibrated default")
+    parser.add_argument("--minimum-lead-us", type=int, default=0,
+                        help="explicit replay budget, no calibrated default")
     args = parser.parse_args()
     try:
         report, = json.loads((args.run / "rates.json").read_text())
@@ -274,7 +284,8 @@ def main():
         frames = report["frame_timeline"]["frames"]
         result = replay(frames, intervals, plans, candidates, period,
                         args.target_vblanks, args.minimum_lead_us * 1000,
-                        glfw_inputs(report, plans, period) if args.decision_stage == "glfw" else None)
+                        glfw_inputs(report, plans, period) if args.decision_stage == "glfw"
+                                else None)
         print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(2, f"{error}\n")

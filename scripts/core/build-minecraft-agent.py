@@ -74,7 +74,8 @@ def pack(path, root, classes, premain=None, license_file=None):
                 manifest = f"Manifest-Version: 1.0\nPremain-Class: {premain}\n\n"
                 jar.writestr(ZipInfo("META-INF/MANIFEST.MF"), manifest, ZIP_DEFLATED)
             for entry in sorted(classes):
-                jar.writestr(ZipInfo(entry.relative_to(root).as_posix()), entry.read_bytes(), ZIP_DEFLATED)
+                jar.writestr(ZipInfo(entry.relative_to(root).as_posix()), entry.read_bytes(),
+                             ZIP_DEFLATED)
             if license_file:
                 jar.writestr(ZipInfo(license_file.name), license_file.read_bytes(), ZIP_DEFLATED)
         if not path.is_file() or staging.read_bytes() != path.read_bytes():
@@ -118,11 +119,13 @@ def build(cache, output, bootstrap):
         tools = stage / "tools"
         tools.mkdir()
         relocator = os.pathsep.join(map(str, [asm, tree, commons, tools]))
-        jdk("javac", "--release", 17, "-cp", relocator, "-d", tools, JAVA / "tools/RelocateAsm.java")
+        jdk("javac", "--release", 17, "-cp", relocator, "-d", tools,
+            JAVA / "tools/RelocateAsm.java")
         relocated = stage / "relocated"
         jdk("java", "-cp", relocator, "RelocateAsm", classes, relocated)
         license_file = JAVA / "third_party/asm/ASM-LICENSE"
-        pack(output, relocated, relocated.rglob("*.class"), "dev.bamboo.terrain.LauncherAgent", license_file)
+        pack(output, relocated, relocated.rglob("*.class"), "dev.bamboo.terrain.LauncherAgent",
+             license_file)
         pack(bootstrap, relocated, [relocated / "dev/bamboo/terrain/NeoForgeCpu.class"])
 
 

@@ -37,7 +37,8 @@ def check(rows, require_focus_loss=False):
             if not (math.isfinite(clock) and math.isfinite(deadline)):
                 raise ValueError(f"frame {number}: game deadline or clock update missing")
             if previous_clock is not None and (clock < previous_clock or
-                    not math.isclose(deadline, previous_clock + 1 / effective, rel_tol=0, abs_tol=1e-7)):
+                    not math.isclose(deadline, previous_clock + 1 / effective, rel_tol=0,
+                                     abs_tol=1e-7)):
                 raise ValueError(f"frame {number}: game limiter resumed from the wrong clock")
             if not paced and clock < deadline:
                 raise ValueError(f"frame {number}: client limiter returned before its deadline")
@@ -51,7 +52,9 @@ def check(rows, require_focus_loss=False):
                 lost_focus = True
             elif lost_focus:
                 regained_focus = True
-        stats = summary.setdefault(phase, {"frames": 0, "paced": 0, "game_wait_calls": 0, "frames_with_game_wait": 0, "unfocused": 0})
+        stats = summary.setdefault(
+            phase, {"frames": 0, "paced": 0, "game_wait_calls": 0, "frames_with_game_wait": 0,
+                    "unfocused": 0})
         stats["frames"] += 1
         stats["paced"] += paced
         stats["game_wait_calls"] += waits
@@ -85,14 +88,17 @@ def check_trace(rows, trace, processor):
         JOIN thread_track tt ON tt.id=s.track_id WHERE s.ts BETWEEN {start} AND {end}
         AND s.name GLOB 'BAMBOO_FHOST_SWAP *'""")
     if len(threads) != 1:
-        raise ValueError("expected one traced Bamboo render thread; include package:game in atrace_apps")
+        raise ValueError(
+            "expected one traced Bamboo render thread; include package:game in atrace_apps")
     utid = int(threads[0]["utid"])
     events = query(processor, trace, f"""SELECT s.ts, s.dur, s.name,
         EXISTS(SELECT 1 FROM ancestor_slice(s.id) a WHERE a.name='Bamboo Swappy swap') AS via_swappy
         FROM slice s JOIN thread_track tt ON tt.id=s.track_id WHERE tt.utid={utid}
         AND s.ts BETWEEN {start} AND {end} AND (
-          (s.name IN ({SWAPS}) AND NOT EXISTS(SELECT 1 FROM ancestor_slice(s.id) a WHERE a.name IN ({SWAPS})))
-          OR (s.name='queueBuffer' AND NOT EXISTS(SELECT 1 FROM ancestor_slice(s.id) a WHERE a.name='queueBuffer'))
+          (s.name IN ({SWAPS}) AND NOT EXISTS(SELECT 1 FROM ancestor_slice(s.id) a
+                                              WHERE a.name IN ({SWAPS})))
+          OR (s.name='queueBuffer'
+              AND NOT EXISTS(SELECT 1 FROM ancestor_slice(s.id) a WHERE a.name='queueBuffer'))
           OR s.name='BAMBOO_FHOST_WAIT')""")
     begins = [span[0] for span in spans]
     counts = [Counter() for _ in spans]
@@ -113,7 +119,8 @@ def check_trace(rows, trace, processor):
     for i, (row, count) in enumerate(zip(rows, counts)):
         if (count["swaps"], count["queues"], count["swappy"], count["waits"]) != (
                 1, 1, int(row["paced"]), int(row["waits"])):
-            raise ValueError(f"frame {i}: native swap, queue or wait disagrees with game evidence: {dict(count)}")
+            raise ValueError(f"frame {i}: native swap, queue or wait "
+                             f"disagrees with game evidence: {dict(count)}")
         totals.update(count)
     return {**totals, "trace_diagnostics": diagnostics}
 
@@ -122,7 +129,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("--require-focus-cycle", action="store_true")
-    parser.add_argument("--trace", type=Path, help="independently cross-check each game frame in Perfetto")
+    parser.add_argument("--trace", type=Path,
+                        help="independently cross-check each game frame in Perfetto")
     parser.add_argument("--trace-processor", default="trace_processor_shell")
     args = parser.parse_args()
     try:

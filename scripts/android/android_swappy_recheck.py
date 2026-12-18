@@ -1,4 +1,5 @@
-"""Measure time between a confirmed Swappy fence-worker queue removal and a render-thread recheck."""
+"""Measure time between a confirmed Swappy fence-worker queue removal and a render-thread
+recheck."""
 
 import argparse
 from bisect import bisect_right
@@ -30,11 +31,13 @@ def summarize(folder, processor):
     if capture["trace_data_loss"] or capture["observed_backend_by_swap_trace"] != "swappy":
         raise ValueError("expected an intact Swappy trace")
     manifest = capture["build"]["frame_baseline"]
-    if manifest["baseline"] != "swappy-upstream" or manifest.get("fence_status") or manifest.get("fence_trace"):
+    if (manifest["baseline"] != "swappy-upstream" or manifest.get("fence_status")
+            or manifest.get("fence_trace")):
         raise ValueError("this calculation uses the unmodified upstream FIFO predicate")
     rates, = json.loads((folder / "rates.json").read_text())
     frames = rates["frame_timeline"]["frames"]
-    if not frames or len(frames) != rates["egl_swap_calls"] or len(frames) != rates["egl_swaps_in_swappy"]:
+    if (not frames or len(frames) != rates["egl_swap_calls"]
+            or len(frames) != rates["egl_swaps_in_swappy"]):
         raise ValueError("expected one steady Swappy route")
     if len({(f["surface_generation"], f["surface_binding"]) for f in frames}) != 1:
         raise ValueError("expected one stable surface binding")
@@ -46,7 +49,8 @@ def summarize(folder, processor):
         AND s.name='Swappy: GPU frame time' AND s.dur>=0 ORDER BY s.ts
     """)
     workers = [(int(r["ts"]), int(r["ts"])+int(r["dur"])) for r in rows]
-    if len({r["utid"] for r in rows}) != 1 or any(a[1] > b[0] for a, b in zip(workers, workers[1:])):
+    if (len({r["utid"] for r in rows}) != 1
+            or any(a[1] > b[0] for a, b in zip(workers, workers[1:]))):
         raise ValueError("expected one serial fence worker")
     ends = [done for _, done in workers]
     attempts = query(processor, trace, f"""
@@ -54,24 +58,30 @@ def summarize(folder, processor):
             SELECT s.name, s.ts, (SELECT a.id FROM ancestor_slice(s.id) a
                 WHERE a.name='Bamboo Swappy swap') AS outer_id
             FROM slice s JOIN thread_track tt ON tt.id=s.track_id JOIN thread t USING(utid)
-            WHERE t.tid={int(rates["tid"])} AND s.name GLOB 'BAMBOO_FSWAP *' AND s.ts BETWEEN {start} AND {end}
+            WHERE t.tid={int(rates["tid"])} AND s.name GLOB 'BAMBOO_FSWAP *'
+              AND s.ts BETWEEN {start} AND {end}
         ) SELECT n.name, n.ts, (SELECT MAX(ts+dur) FROM descendant_slice(outer_id)
             WHERE name='lastFrameIncomplete' AND dur>=0) AS miss,
-            (SELECT MAX(ts) FROM descendant_slice(outer_id) WHERE name GLOB '*SwappyCommon::waitUntil(*' AND dur>=0) AS wait_start,
-            (SELECT MAX(ts+dur) FROM descendant_slice(outer_id) WHERE name GLOB '*SwappyCommon::waitUntil(*' AND dur>=0) AS wait_end
+            (SELECT MAX(ts) FROM descendant_slice(outer_id)
+             WHERE name GLOB '*SwappyCommon::waitUntil(*' AND dur>=0) AS wait_start,
+            (SELECT MAX(ts+dur) FROM descendant_slice(outer_id)
+             WHERE name GLOB '*SwappyCommon::waitUntil(*' AND dur>=0) AS wait_end
         FROM n WHERE outer_id IS NOT NULL
     """)
     stamps, period, _ = presentation_window(folder)
     preceding = dict(zip(stamps[1:], stamps))
-    by_key = {(f["surface_generation"], f["surface_binding"], f["submission_sequence"]): f for f in frames}
+    by_key = {(f["surface_generation"], f["surface_binding"], f["submission_sequence"]): f
+              for f in frames}
     counts = Counter()
     residuals = []
-    by_attempt = {tuple(map(int, FRAME_SWAP.fullmatch(r["name"]).groups()[:3])): r for r in attempts}
+    by_attempt = {tuple(map(int, FRAME_SWAP.fullmatch(r["name"]).groups()[:3])): r
+                  for r in attempts}
     if len(by_attempt) != len(attempts):
         raise ValueError("duplicate native submission markers")
     for key, row in by_attempt.items():
         f = by_key.get(key)
-        if not f or not f.get("surfaceflinger_exact_present_match") or f["queue_buffer_completions"] != 1:
+        if (not f or not f.get("surfaceflinger_exact_present_match")
+                or f["queue_buffer_completions"] != 1):
             continue
         stamp = f["timestamps"]["display_present"]["monotonic_ns"]
         prev_key = (*key[:2], key[2]-1)
@@ -87,11 +97,13 @@ def summarize(folder, processor):
             continue
         counts["with_incomplete_check"] += 1
         prior = by_attempt.get(prev_key)
-        if not prior or any(v in (None, "[NULL]", "") for v in (prior["wait_end"], row["wait_start"])):
+        if not prior or any(
+            v in (None, "[NULL]", "") for v in (prior["wait_end"], row["wait_start"])):
             continue
         if int(prior["wait_end"]) > int(prior["ts"]):
             continue
-        residual = worker_residual(workers, ends, int(prior["ts"]), int(row["miss"]), int(row["wait_start"]),
+        residual = worker_residual(workers, ends, int(prior["ts"]),
+                                   int(row["miss"]), int(row["wait_start"]),
                                    int(row["wait_end"]), int(row["ts"]))
         if residual is not None:
             residuals.append(residual/1e6)

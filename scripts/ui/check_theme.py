@@ -93,12 +93,14 @@ def check_contract(contract):
                 raise ValueError(f"invalid {category} contrast group")
             ratios = [(contrast(palette, fg, bg), fg, bg) for fg, bg in pairs]
             minimum, foreground, background = min(ratios)
-            print(f"{name} {category}: {len(pairs)} pairs, lowest {minimum:.3f}:1 ({foreground} on {background})")
+            print(f"{name} {category}: {len(pairs)} pairs, "
+                  f"lowest {minimum:.3f}:1 ({foreground} on {background})")
             for ratio, foreground, background in ratios:
                 if ratio < threshold:
                     violations += 1
                     print(
-                        f"{name} {category}: {foreground} on {background} is {ratio:.3f}:1, requires {threshold}:1",
+                        f"{name} {category}: {foreground} on {background} "
+                        f"is {ratio:.3f}:1, requires {threshold}:1",
                         file=sys.stderr,
                     )
         if (opacity := contract["theme"].get("wallpaper_control_opacity")) is not None:

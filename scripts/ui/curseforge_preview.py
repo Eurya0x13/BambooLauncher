@@ -58,7 +58,8 @@ def release(project, file, name, filename, game, contents, loader=None):
 
 def fabric_mod(mod_id, title):
     return archive({"fabric.mod.json": json.dumps({
-        "schemaVersion": 1, "id": mod_id, "version": "1.0.0", "name": title, "environment": "client",
+        "schemaVersion": 1, "id": mod_id, "version": "1.0.0", "name": title,
+        "environment": "client",
     })})
 
 
@@ -133,7 +134,8 @@ class Catalog:
                      "data/bamboo/functions/example.mcfunction": "say Bamboo Preview\n",
                  }))
         self.add(9000109, 9000209, "竹林工具依赖", "竹林工具需要的示例库", 6,
-                 "bamboo-library-1.0.0.jar", "1.20.1", fabric_mod("bamboo_library", "Bamboo Library"), 4)
+                 "bamboo-library-1.0.0.jar", "1.20.1",
+                 fabric_mod("bamboo_library", "Bamboo Library"), 4)
         self.add(9000110, 9000210, "竹林地图预览", "可导入的 Java 版示例世界", 17,
                  "bamboo-world.zip", "1.20.1", archive({"竹林地图/level.dat": java_level("竹林地图")}))
 
@@ -177,8 +179,8 @@ class Handler(BaseHTTPRequestHandler):
                 case ["v1", "mods", project, "files"]:
                     files = [
                         file for file in catalog.files.values()
-                        if file["modId"] == int(project) and self.matches(catalog.game_indexes[file["id"]], params)
-                    ]
+                        if file["modId"] == int(project)
+                                and self.matches(catalog.game_indexes[file["id"]], params)]
                     self.page(files, params)
                 case ["v1", "mods", project, "files", file_id, "download-url"]:
                     file = catalog.files.get(int(file_id))
@@ -236,9 +238,9 @@ class Handler(BaseHTTPRequestHandler):
             project for project in self.server.catalog.projects.values()
             if project["classId"] == class_id
             and (query in project["name"].casefold() or query in project["summary"].casefold())
-            and (category is None or any(int(category) == value["id"] for value in project["categories"]))
-            and any(self.matches(index, params) for index in project["latestFilesIndexes"])
-        ]
+            and (category is None
+                    or any(int(category) == value["id"] for value in project["categories"]))
+            and any(self.matches(index, params) for index in project["latestFilesIndexes"])]
 
     def reject_key(self):
         if "x-api-key" not in self.headers:

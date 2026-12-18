@@ -24,8 +24,9 @@ SETTINGS = {
     "maxFps", "enableVsync", "renderDistance", "simulationDistance", "graphicsMode",
     "fancyGraphics", "biomeBlendRadius", "inactivityFpsLimit", "fullscreenResolution",
 }
-LOG_EVENTS = re.compile(r"BAMBOO_(FRAME_(POLICY|BASELINE|RATE_VOTE)|DISPLAY_MODE|PRESENT_|SWAP_INTERVAL|SURFACE_|APT_)|"
-                        r"LWJGL .* renderer:|Android hardware:|Swappy (active|unavailable|swap failed|renderer)")
+LOG_EVENTS = re.compile(
+    r"BAMBOO_(FRAME_(POLICY|BASELINE|RATE_VOTE)|DISPLAY_MODE|PRESENT_|SWAP_INTERVAL|SURFACE_|APT_)|"
+    r"LWJGL .* renderer:|Android hardware:|Swappy (active|unavailable|swap failed|renderer)")
 APT_INIT = re.compile(r"BAMBOO_APT_INIT result=(\d+) swappy_tracer=([01]) "
                       r"file=.*?/(performance-tuner-\d+-\d+\.jsonl)$")
 SWAPPY_ASSET = "assets/game/frame-baseline.json"
@@ -40,7 +41,8 @@ class Device:
             [*self.command, *args], input=source, text=True, capture_output=True, timeout=timeout,
         )
         if check and result.returncode:
-            raise ValueError(result.stderr.strip() or result.stdout.strip() or f"adb {args[0]} failed")
+            raise ValueError(result.stderr.strip() or result.stdout.strip()
+                             or f"adb {args[0]} failed")
         return result
 
     def shell(self, *args, **kwargs):
@@ -67,7 +69,8 @@ class Device:
         activities = self.shell("dumpsys", "activity", "activities").splitlines()
         foreground = [line for line in activities if "topResumedActivity" in line]
         if not foreground:
-            foreground = [line for line in activities if "ResumedActivity:" in line or "mResumedActivity" in line]
+            foreground = [line for line in activities
+                          if "ResumedActivity:" in line or "mResumedActivity" in line]
         package, class_name = activity.split("/", 1)
         aliases = {activity}
         if class_name.startswith(package + "."):
@@ -76,7 +79,8 @@ class Device:
             raise ValueError(f"{activity} must remain the resumed Android activity")
         windows = self.shell("dumpsys", "window", "displays").splitlines()
         focused = [line for line in windows if "mCurrentFocus=" in line]
-        if focused and not any(aliases.intersection(line.replace("}", " ").split()) for line in focused):
+        if focused and not any(
+            aliases.intersection(line.replace("}", " ").split()) for line in focused):
             raise ValueError(f"{activity} must hold window focus while sampling")
         layers = self.shell("dumpsys", "SurfaceFlinger", "--list").splitlines()
         if requested:
@@ -85,13 +89,16 @@ class Device:
             if not any(alias in requested for alias in aliases):
                 raise ValueError(f"requested layer does not belong to {activity}: {requested}")
             return requested
-        candidates = [line for line in layers if re.fullmatch(re.escape(activity) + r"#[0-9]+", line)]
+        candidates = [line for line in layers
+                      if re.fullmatch(re.escape(activity) + r"#[0-9]+", line)]
         if len(candidates) != 1:
-            raise ValueError(f"expected one game layer for {activity}, found {candidates}; use --layer")
+            raise ValueError(
+                f"expected one game layer for {activity}, found {candidates}; use --layer")
         return candidates[0]
 
     def installed_build(self, package):
-        paths = [line.removeprefix("package:") for line in self.shell("pm", "path", package).splitlines()
+        paths = [line.removeprefix("package:")
+                 for line in self.shell("pm", "path", package).splitlines()
                  if line.startswith("package:")]
         bases = [path for path in paths if Path(path).name == "base.apk"]
         if len(bases) != 1:
@@ -105,7 +112,8 @@ class Device:
             raise ValueError("could not fingerprint all installed APKs")
         manifest = self.shell("unzip", "-p", bases[0], SWAPPY_ASSET, check=False)
         baseline = json.loads(manifest) if manifest else None
-        if baseline is not None and (not isinstance(baseline, dict) or baseline.get("schema_version") != 1
+        if baseline is not None and (not isinstance(baseline, dict)
+                                     or baseline.get("schema_version") != 1
                                      or baseline.get("baseline") not in BASELINES):
             raise ValueError("unrecognized frame-baseline manifest")
         return {"apk_sha256": hashes, "frame_baseline": baseline}
@@ -138,7 +146,8 @@ data_sources {{
     }}
   }}
 }}
-data_sources {{ config {{ name: "linux.process_stats" process_stats_config {{ scan_all_processes_on_start: true }} }} }}
+data_sources {{ config {{ name: "linux.process_stats"
+                       process_stats_config {{ scan_all_processes_on_start: true }} }} }}
 {frame_timeline}
 """
 
@@ -289,9 +298,11 @@ def capture(device, args, scenario):
     if args.cadence_target_vblanks is not None:
         presentation["cadence_target_vblanks"] = args.cadence_target_vblanks
     (out / "presentation.json").write_text(json.dumps(presentation, indent=2) + "\n")
-    rates = measure(out, args.trace_processor, args.render_tid, prefer_swappy=args.expect_backend == "swappy")
+    rates = measure(out, args.trace_processor, args.render_tid,
+                    prefer_swappy=args.expect_backend == "swappy")
     trace_health = query(args.trace_processor, out / "frames.pftrace",
-                         "SELECT name, idx, value FROM stats WHERE value > 0 AND severity = 'data_loss'")
+                         "SELECT name, idx, value FROM stats WHERE "
+                         "value > 0 AND severity = 'data_loss'")
     swaps, swappy = rates["egl_swap_calls"], rates["egl_swaps_in_swappy"]
     backend = ("unknown" if swaps == 0 else "system-egl" if swappy == 0 else
                "swappy" if swappy == swaps else "mixed")
@@ -310,10 +321,14 @@ def capture(device, args, scenario):
         "options": options,
         "requested_seconds": args.seconds,
         "warmup_seconds": args.warmup,
-        "display_mode": next((line for line in reversed(logs) if "BAMBOO_DISPLAY_MODE " in line), None),
-        "present_state": next((line for line in reversed(logs) if "BAMBOO_PRESENT_STATE " in line), None),
-        "swap_interval": next((line for line in reversed(logs) if "BAMBOO_SWAP_INTERVAL " in line), None),
-        "fallback_messages": [line for line in logs if "Swappy " in line and "Swappy active" not in line],
+        "display_mode": next((line for line in reversed(logs)
+                              if "BAMBOO_DISPLAY_MODE " in line), None),
+        "present_state": next((line for line in reversed(logs)
+                               if "BAMBOO_PRESENT_STATE " in line), None),
+        "swap_interval": next((line for line in reversed(logs)
+                               if "BAMBOO_SWAP_INTERVAL " in line), None),
+        "fallback_messages": [line for line in logs
+                              if "Swappy " in line and "Swappy active" not in line],
         "trace_data_loss": trace_health,
     }
     if serial_digest:
@@ -325,7 +340,8 @@ def capture(device, args, scenario):
     if trace_health:
         raise ValueError("Perfetto reported data loss; see capture.json")
     if args.expect_backend and backend != args.expect_backend:
-        raise ValueError(f"expected {args.expect_backend}, trace recorded {backend} ({swappy}/{swaps} Swappy swaps)")
+        raise ValueError(f"expected {args.expect_backend}, trace "
+                         f"recorded {backend} ({swappy}/{swaps} Swappy swaps)")
     if args.fence_trace:
         evidence = export_evidence(out, args.trace_processor, out / "fence-evidence.csv")
         (out / "fence-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
@@ -337,28 +353,35 @@ def capture(device, args, scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for one capture")
-    parser.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL"), help="device ADB serial")
+    parser.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL"),
+                        help="device ADB serial")
     parser.add_argument("--package", default=BAMBOO)
     parser.add_argument("--process", help="game process name, defaults to PACKAGE:game")
     parser.add_argument("--activity", help="foreground component, defaults to Bamboo GameActivity")
     parser.add_argument("--layer", help="exact game layer from dumpsys SurfaceFlinger --list")
-    parser.add_argument("--scenario", required=True, type=Path, help="JSON with a workload description and fixture settings")
-    parser.add_argument("--options", help="on-device Minecraft options.txt path for selected settings")
+    parser.add_argument("--scenario", required=True, type=Path,
+                        help="JSON with a workload description and fixture settings")
+    parser.add_argument("--options",
+                        help="on-device Minecraft options.txt path for selected settings")
     parser.add_argument("--seconds", type=int, default=15, choices=range(3, 61), metavar="3–60")
     parser.add_argument("--warmup", type=int, default=0, metavar="SECONDS")
     parser.add_argument("--trace-processor", default="trace_processor_shell")
-    parser.add_argument("--render-tid", type=int, help="game EGL thread, if the process uses several")
+    parser.add_argument("--render-tid", type=int,
+                        help="game EGL thread, if the process uses several")
     parser.add_argument("--expect-baseline", choices=BASELINES)
     parser.add_argument("--expect-backend", choices=("system-egl", "swappy"))
     parser.add_argument("--frame-timeline", action="store_true",
-                        help="capture Android FrameTimeline and available GPU render stages in addition to gfx")
-    parser.add_argument("--fence-trace", action="store_true", help="include FrameTimeline and available kernel fence events")
+                        help="capture Android FrameTimeline and available "
+                             "GPU render stages in addition to gfx")
+    parser.add_argument("--fence-trace", action="store_true",
+                        help="include FrameTimeline and available kernel fence events")
     parser.add_argument("--cadence-target-vblanks", type=int, metavar="N",
                         help="reference refresh periods per actual presentation interval")
     args = parser.parse_args()
     if args.fence_trace:
         args.frame_timeline = True
-        if args.expect_backend == "system-egl" or args.expect_baseline not in (None, "swappy-upstream"):
+        if (args.expect_backend == "system-egl"
+                or args.expect_baseline not in (None, "swappy-upstream")):
             parser.error("--fence-trace observes the upstream Swappy backend")
         args.expect_baseline = "swappy-upstream"
         args.expect_backend = "swappy"
@@ -372,7 +395,8 @@ def main():
         parser.error("--activity must be a component of --package")
     try:
         scenario = json.loads(args.scenario.read_text())
-        if not isinstance(scenario, dict) or not isinstance(scenario.get("workload"), str) or not scenario["workload"].strip():
+        if (not isinstance(scenario, dict) or not isinstance(scenario.get("workload"), str)
+                or not scenario["workload"].strip()):
             raise ValueError("scenario JSON must describe the workload")
         capture(Device(args.serial), args, scenario)
     except (OSError, ValueError, subprocess.SubprocessError) as error:

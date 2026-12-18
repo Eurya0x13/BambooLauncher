@@ -17,7 +17,8 @@ class AndroidReleaseTest(unittest.TestCase):
             app = root.find("application")
             self.assertEqual(app.get(A + "debuggable"), str(debug).lower())
             permissions = {p.get(A + "name") for p in root.findall("uses-permission")}
-            self.assertEqual("android.permission.REQUEST_INSTALL_PACKAGES" in permissions, not debug)
+            self.assertEqual("android.permission.REQUEST_INSTALL_PACKAGES" in permissions,
+                             not debug)
             receivers = [r.get(A + "exported") for r in app.findall("receiver")
                          if r.get(A + "name") == ".UpdateInstaller"]
             self.assertEqual(receivers, [] if debug else ["false"])

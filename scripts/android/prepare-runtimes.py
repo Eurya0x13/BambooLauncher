@@ -64,7 +64,8 @@ def prepare(source, destination):
         rows = []
         for major in MAJORS:
             folder = runtime_directory(source, major)
-            sums = dict(line.split()[::-1] for line in (folder / "SHA256SUMS").read_text().splitlines())
+            sums = dict(line.split()[::-1]
+                        for line in (folder / "SHA256SUMS").read_text().splitlines())
             name = f"jre{major}-android-arm64"
             manifest = folder / f"{name}.guest.json"
             archive = staging / f"{name}.tar.xz"

@@ -82,7 +82,8 @@ def original_slot(row, predictions, predicted_times):
                app_deadline_ns=app_deadline, deadline_ns=min(deadline, app_deadline))
     # Use half a refresh of separation so the neighboring displayed frame
     # cannot be misclassified as an empty opportunity due to panel phase noise.
-    vacant = row["previous_present_ns"] + period // 2 < expected < row["actual_present_ns"] - period // 2
+    vacant = (row["previous_present_ns"] + period // 2 < expected
+              < row["actual_present_ns"] - period // 2)
     row["missed_original_slot"] = vacant
     if not vacant:
         return
@@ -117,9 +118,10 @@ def analyze(folder, processor):
     miss = defaultdict(list)
     for _, fid, prev, ts, depth in events["BF_MISS"]:
         miss[fid].append((prev, ts, depth))
-    predictions = sorted((expected, deadline, token, issued)
-                         for issued, token, expected, deadline in events["BF_VSYNC"] + events["BF_OPTION"]
-                         if token >= 0)
+    predictions = sorted(
+        (expected, deadline, token, issued)
+        for issued, token, expected, deadline in events["BF_VSYNC"] + events["BF_OPTION"]
+        if token >= 0)
     pred_times = [p[0] for p in predictions]
     worker, waits, failed = (events[key] for key in ("worker", "wait", "failed"))
     worker_ts, wait_ts, fail_ts = ([s for s, e in slices] for slices in (worker, waits, failed))
@@ -131,8 +133,8 @@ def analyze(folder, processor):
         prev = indexed.get(fid - 1)
         if not prev or prev["submission_sequence"] + 1 != f["submission_sequence"]:
             continue
-        if not all(x.get("surfaceflinger_exact_present_match") and x["queue_buffer_completions"] == 1
-                   for x in (f, prev)):
+        if not all(x.get("surfaceflinger_exact_present_match")
+                   and x["queue_buffer_completions"] == 1 for x in (f, prev)):
             continue
         present, older = (v["timestamps"]["display_present"]["monotonic_ns"] for v in (f, prev))
         if previous_present.get(present) != older or (present - older + period // 2) // period < 2:
@@ -172,8 +174,10 @@ def analyze(folder, processor):
             continue
         observation = status.get(fid)
         row = dict(frame_id=fid, previous_fence_frame_id=prior_id, fifo_depth=depth,
-                   first_check_ns=checked, worker_return_ns=returned, worker_scope_end_ns=worker[i][1],
-                   first_retry_ns=retry, last_retry_ns=retry_ends[-1][1], extra_ticks=len(retry_ends),
+                   first_check_ns=checked, worker_return_ns=returned,
+                   worker_scope_end_ns=worker[i][1],
+                   first_retry_ns=retry, last_retry_ns=retry_ends[-1][1],
+                   extra_ticks=len(retry_ends),
                    plan_sample_ns=snap, original_target_ns=target, next_composition_ns=next_comp,
                    composition_interval_ns=interval, composition_to_present_ns=latency,
                    queue_ns=f["queue_buffer_complete_monotonic_ns"], acquire_ns=acquire,
@@ -182,7 +186,8 @@ def analyze(folder, processor):
                    previous_present_ns=older, actual_present_ns=present)
         if observation and observation[1] == prior_id:
             _, _, state, begin, end = observation
-            row["fence_state_at_query"] = {EGL_SIGNALED_KHR:"signaled", EGL_UNSIGNALED_KHR:"unsignaled"}.get(state,"unknown")
+            row["fence_state_at_query"] = {
+                EGL_SIGNALED_KHR:"signaled", EGL_UNSIGNALED_KHR:"unsignaled"}.get(state,"unknown")
             row["state_query_start_ns"], row["state_query_end_ns"] = begin, end
             checked_states[row["fence_state_at_query"]] += 1
             query_durations.append(end - begin)
@@ -192,13 +197,16 @@ def analyze(folder, processor):
     vacant = [r for r in matched if r["missed_original_slot"]]
     summary = dict(counts, cohort=len(rows), matched=len(matched), vacant=len(vacant),
                    ready_and_queued=sum(r["ready_and_queued"] for r in vacant),
-                   ready_queued_and_deferred=sum(r["ready_and_queued"] and r["request_excludes_slot"] for r in vacant),
+                   ready_queued_and_deferred=sum(
+                       r["ready_and_queued"] and r["request_excludes_slot"] for r in vacant),
                    worker_before_cutoff=sum(r["worker_before_cutoff"] for r in vacant),
                    modeled_fit=sum(r["modeled_slack_ns"]>=0 for r in vacant),
                    modeled_fit_with_1ms_margin=sum(r["modeled_slack_ns"]>=MS for r in vacant),
-                   median_wait_after_worker_ms=(median(r["first_retry_ns"]-r["worker_scope_end_ns"] for r in rows)/MS
-                                                if rows else None),
-                   worker_returned_before_failed_check=sum(r["worker_return_ns"] <= r["first_check_ns"] for r in rows),
+                   median_wait_after_worker_ms=(
+                       median(r["first_retry_ns"]-r["worker_scope_end_ns"] for r in rows)/MS
+                       if rows else None),
+                   worker_returned_before_failed_check=sum(
+                       r["worker_return_ns"] <= r["first_check_ns"] for r in rows),
                    fence_query_states=dict(checked_states),
                    fence_query_us_p50=median(query_durations)/1000 if query_durations else None,
                    display_1pct_low=render_rates(stamps)[1])

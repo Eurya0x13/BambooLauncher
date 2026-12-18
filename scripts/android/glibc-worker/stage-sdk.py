@@ -11,14 +11,17 @@ import sys
 
 
 def stage(sdk, native, resources):
-    properties = dict(line.split("=", 1) for line in (sdk / "build.properties").read_text().splitlines())
+    properties = dict(
+        line.split("=", 1) for line in (sdk / "build.properties").read_text().splitlines())
     domain = json.loads((sdk / "domain-runtime.json").read_text())
     if (properties["abi"] != "arm64-v8a" or properties["projects"] != "android-jni"
-            or domain["runtime"]["abi"] != "arm64-v8a" or domain["default_backend"] != "borrowed-carrier"):
+            or domain["runtime"]["abi"] != "arm64-v8a"
+            or domain["default_backend"] != "borrowed-carrier"):
         raise ValueError("Expected the ARM64 android-jni borrowed carrier SDK")
     symbols = subprocess.check_output(
         ["readelf", "--dyn-syms", "--wide", sdk / "libglibc_bridge.so"], text=True)
-    exports = {line.split()[-1] for line in symbols.splitlines() if " GLOBAL " in line and " UND " not in line}
+    exports = {line.split()[-1] for line in symbols.splitlines()
+               if " GLOBAL " in line and " UND " not in line}
     required = {
         "gw_loader_query", "gw_host_runtime_start", "gw_host_runtime_shutdown",
         "gw_host_runtime_detach_v1", "gw_jni_get_guest_stubs_v5", "gw_jni_set_carrier_router_v1",

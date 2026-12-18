@@ -81,7 +81,8 @@ def read_present_history(source):
 
 
 def presentation_window(folder):
-    stamps, first_capture, period = read_present_history((folder / "surface-latency.txt").read_text())
+    stamps, first_capture, period = read_present_history(
+        (folder / "surface-latency.txt").read_text())
     path = folder / "presentation.json"
     recorded = {}
     if path.exists():
@@ -130,7 +131,8 @@ def render_rates(stamps):
 
 
 def cadence(stamps, period, target_vblanks):
-    bins = Counter((second - first + period // 2) // period for first, second in zip(stamps, stamps[1:]))
+    bins = Counter((second - first + period // 2) // period
+                   for first, second in zip(stamps, stamps[1:]))
     count = len(stamps) - 1
     repeated = sum(samples for cycles, samples in bins.items() if cycles >= 2)
     result = {
@@ -163,7 +165,8 @@ def summarize_queue_track(rows, start, end, offset):
     if len(active) != 1:
         return {
             "state": "ambiguous_tracks",
-            "candidates": [{"track_id": track, "pid": int(samples[0]["pid"]), "track_name": samples[0]["name"]}
+            "candidates": [{"track_id": track,
+                            "pid": int(samples[0]["pid"]), "track_name": samples[0]["name"]}
                            for track, samples in active.items()],
         }
 
@@ -191,7 +194,8 @@ def summarize_queue_track(rows, start, end, offset):
         if intervals and intervals[-1]["buffers"] == depth:
             intervals[-1]["end_monotonic_ns"] = right
         else:
-            intervals.append({"start_monotonic_ns": left, "end_monotonic_ns": right, "buffers": depth})
+            intervals.append({"start_monotonic_ns": left, "end_monotonic_ns": right,
+                              "buffers": depth})
 
     covered = sum(durations.values())
     if covered == 0:
@@ -234,7 +238,8 @@ def measure_buffer_queue(processor, trace, pid, layer, start, end, offset, surfa
         WHERE t.type = 'atrace_counter' AND (
             (p.pid = {pid} AND '{producer_prefix}' != ''
              AND substr(t.name, 1, {len(producer_prefix)}) = '{producer_prefix}')
-            OR (p.name IN ('surfaceflinger', '/system/bin/surfaceflinger') AND t.name = '{consumer_name}')
+            OR (p.name IN ('surfaceflinger', '/system/bin/surfaceflinger')
+                AND t.name = '{consumer_name}')
         )
         ORDER BY c.ts, c.id
     """)
@@ -265,7 +270,8 @@ def parse_frame_markers(rows, offset):
             continue
         if marker == "BAMBOO_FCAP":
             generation, binding, mask = map(int, match.groups()[:3])
-            supported = [field for i, field in enumerate(EGL_TIMESTAMP_FIELDS.values()) if mask & (1 << i)]
+            supported = [field for i, field in enumerate(EGL_TIMESTAMP_FIELDS.values())
+                         if mask & (1 << i)]
             bindings[generation, binding] = {
                 "surface_generation": generation, "surface_binding": binding,
                 "supported_timestamps": supported, "capability": match[4],
@@ -348,13 +354,15 @@ def summarize_frame_timeline(rows, displayed, period, offset, target_vblanks):
         if not displayed[0] <= start <= displayed[-1]:
             continue
         generation, binding, sequence = key
-        frame.update(surface_generation=generation, surface_binding=binding, submission_sequence=sequence)
+        frame.update(surface_generation=generation, surface_binding=binding,
+                     submission_sequence=sequence)
         frame.setdefault("swap_return_monotonic_ns", None)
         frame.setdefault("swap_succeeded", None)
         frame.setdefault("egl_error", None)
         completions = queues[key]
         frame["queue_buffer_completions"] = len(completions)
-        frame["queue_buffer_complete_monotonic_ns"] = completions[0] if len(completions) == 1 else None
+        frame["queue_buffer_complete_monotonic_ns"] = (
+            completions[0] if len(completions) == 1 else None)
         supported = bindings.get((generation, binding), {}).get("supported_timestamps")
         frame["timestamps"] = {
             field: describe_timestamp(field, frame["timestamps"].get(field), supported)
@@ -408,7 +416,8 @@ def summarize_frame_timeline(rows, displayed, period, offset, target_vblanks):
         "queue_buffer_completions_correlated": sum(
             frame["queue_buffer_complete_monotonic_ns"] is not None for frame in frames),
         "timestamp_states": {field: dict(states) for field, states in counts.items()},
-        "surfaceflinger_exact_present_matches": sum(native_presented[stamp] == 1 for stamp in displayed),
+        "surfaceflinger_exact_present_matches": sum(
+            native_presented[stamp] == 1 for stamp in displayed),
         "swap_to_display_present_ns": {
             "samples": len(swap_to_present),
             "median": statistics.median(swap_to_present) if swap_to_present else None,
@@ -418,12 +427,14 @@ def summarize_frame_timeline(rows, displayed, period, offset, target_vblanks):
         "explicit_present_target": {
             "comparable_frames": explicit_target_comparisons,
             "late_frames": late_targets if explicit_target_comparisons else None,
-            "late_ratio": late_targets / explicit_target_comparisons if explicit_target_comparisons else None,
+            "late_ratio": late_targets / explicit_target_comparisons if explicit_target_comparisons
+                    else None,
             "late_tolerance_ns": target_tolerance,
         },
         "composition_deadline": {
             "comparable_frames": deadline_comparisons,
-            "queue_return_or_render_complete_after_deadline_frames": late_deadlines if deadline_comparisons else None,
+            "queue_return_or_render_complete_after_deadline_frames": late_deadlines
+                    if deadline_comparisons else None,
             "queue_return_or_render_complete_after_deadline_ratio": (
                 late_deadlines / deadline_comparisons if deadline_comparisons else None
             ),
@@ -454,7 +465,8 @@ def summarize_host_timeline(rows, native_frames, start, end, offset):
                 game_events[int(frame_id)].append({
                     "phase": phase, "monotonic_ns": int(row["stamp"]) - offset,
                     "value": int(value) if phase in ("fps_limit", "pacing_cap", "pacing_receipt",
-                                                     "limiter_entry_us", "limiter_return_us", "game_fps") else None,
+                                                     "limiter_entry_us", "limiter_return_us",
+                                                     "game_fps") else None,
                 })
         if kind != "host-scope":
             continue
@@ -469,7 +481,8 @@ def summarize_host_timeline(rows, native_frames, start, end, offset):
         if match := HOST_SWAP.fullmatch(name):
             attempts.append({
                 "id": int(row["slice_id"]), "tid": int(row["tid"]),
-                "surface_generation_at_entry": int(match[1]), "swap_interval_request": int(match[2]),
+                "surface_generation_at_entry": int(match[1]),
+                "swap_interval_request": int(match[2]),
                 "game_frame_id": int(match[3] or 0) or None,
                 "start_monotonic_ns": stamp, "end_monotonic_ns": finish,
             })
@@ -519,7 +532,8 @@ def summarize_host_timeline(rows, native_frames, start, end, offset):
                     duration_by_state[state] += min(state_end, right) - max(state_start, left)
                 attempt["between_swaps"] = {
                     "previous_attempt_id": previous["id"],
-                    "same_surface_generation": (previous_generation == attempt["surface_generation_at_entry"]
+                    "same_surface_generation": (previous_generation
+                                                == attempt["surface_generation_at_entry"]
                                                 if previous_generation is not None else None),
                     "start_monotonic_ns": left, "end_monotonic_ns": right,
                     "thread_state_ns": dict(duration_by_state),
@@ -530,11 +544,12 @@ def summarize_host_timeline(rows, native_frames, start, end, offset):
     if game_events or game_attempts:
         all_game_ids = game_events.keys() | game_attempts.keys()
         result["game_frames"] = [
-            {"id": frame, "tid": attempts[0]["tid"], "host_attempt_ids": game_attempts.get(frame, []),
+            {"id": frame, "tid": attempts[0]["tid"],
+             "host_attempt_ids": game_attempts.get(frame, []),
              "events": sorted(game_events.get(frame, ()), key=lambda event: event["monotonic_ns"])}
             for frame in sorted(all_game_ids)
-            if frame in game_attempts or any(start <= e["monotonic_ns"] <= end for e in game_events.get(frame, ()))
-        ]
+            if frame in game_attempts
+                    or any(start <= e["monotonic_ns"] <= end for e in game_events.get(frame, ()))]
     return result
 
 
@@ -583,7 +598,8 @@ def measure(folder, processor, render_tid=None, prefer_swappy=False):
                   (s.name IN ({SWAPS}) AND s.dur >= 0 AND s.ts <= {end} AND s.ts+s.dur >= {start})
                   OR (s.name = 'queueBuffer' AND s.dur >= 0)
                   OR (s.name GLOB 'BAMBOO_F* *' AND s.name NOT GLOB 'BAMBOO_FHOST_*')
-                  OR (s.name GLOB 'BAMBOO_FHOST_*' AND s.dur >= 0 AND s.ts <= {end} AND s.ts+s.dur >= {start})
+                  OR (s.name GLOB 'BAMBOO_FHOST_*' AND s.dur >= 0 AND s.ts <= {end}
+                      AND s.ts+s.dur >= {start})
               )
         ),
         host_threads AS (
@@ -592,7 +608,8 @@ def measure(folder, processor, render_tid=None, prefer_swappy=False):
         SELECT 'render' AS kind, g.tid, g.ts AS stamp, EXISTS (
             SELECT 1 FROM ancestor_slice(g.id) a
             WHERE a.name = 'Bamboo Swappy swap' OR a.name GLOB '*SwappyGL::swap(*'
-        ) AS via_swappy, '' AS name, NULL AS slice_id, NULL AS end_stamp, NULL AS host_id FROM game g
+        ) AS via_swappy, '' AS name, NULL AS slice_id, NULL AS end_stamp, NULL AS host_id
+        FROM game g
         WHERE g.name IN ({SWAPS}) AND g.ts >= {start}
           AND NOT EXISTS (SELECT 1 FROM ancestor_slice(g.id) a WHERE a.name IN ({SWAPS}))
         UNION ALL
@@ -622,7 +639,8 @@ def measure(folder, processor, render_tid=None, prefer_swappy=False):
                (SELECT a.id FROM ancestor_slice(g.id) a
                 WHERE a.name GLOB 'BAMBOO_FHOST_SWAP *' ORDER BY a.depth DESC LIMIT 1)
         FROM game g
-        WHERE g.name GLOB 'BAMBOO_FHOST_*' AND g.dur >= 0 AND g.ts <= {end} AND g.ts+g.dur >= {start}
+        WHERE g.name GLOB 'BAMBOO_FHOST_*' AND g.dur >= 0 AND g.ts <= {end}
+          AND g.ts+g.dur >= {start}
         UNION ALL
         SELECT 'game-mark', g.tid, g.ts, 0, g.name, NULL, NULL, NULL FROM game g
         WHERE g.name GLOB 'BAMBOO_FGAME *'
@@ -668,7 +686,8 @@ def measure(folder, processor, render_tid=None, prefer_swappy=False):
     if markers or presentation.get("frame_timeline") or target_vblanks is not None:
         timeline = summarize_frame_timeline(markers, presented, period, offset, target_vblanks)
         if presentation.get("frame_timeline"):
-            timeline["perfetto_frametimeline_coverage"] = frametimeline_coverage(folder, processor, trace, pid, start, end)
+            timeline["perfetto_frametimeline_coverage"] = frametimeline_coverage(
+                folder, processor, trace, pid, start, end)
         result["frame_timeline"] = timeline
     native_frames = result.get("frame_timeline", {}).get("frames", [])
     host = summarize_host_timeline(rows, native_frames, presented[0], presented[-1], offset)
@@ -678,7 +697,8 @@ def measure(folder, processor, render_tid=None, prefer_swappy=False):
     if layer_path.is_file() and (layer := layer_path.read_text().strip()):
         generations = sorted({frame["surface_generation"]
                               for frame in result.get("frame_timeline", {}).get("frames", [])})
-        result["buffer_queue"] = measure_buffer_queue(processor, trace, pid, layer, start, end, offset, generations)
+        result["buffer_queue"] = measure_buffer_queue(
+            processor, trace, pid, layer, start, end, offset, generations)
     return result
 
 
@@ -703,30 +723,35 @@ def markdown(rows):
             swap_results = summary["swap_successes"] + summary["swap_failures"]
             target = summary["explicit_present_target"]
             target_misses = (
-                f'{target["late_frames"]}/{target["comparable_frames"]}' if target["comparable_frames"] else "—"
-            )
+                f'{target["late_frames"]}/{target["comparable_frames"]}'
+                if target["comparable_frames"] else "—")
             cadence_info = timeline["cadence"]
             long_intervals = (
                 f'{cadence_info["intervals_above_target"]}/{cadence_info["present_intervals"]}'
                 if "target_vblanks" in cadence_info else "—"
             )
             repeated_intervals = (
-                f'{cadence_info["intervals_at_least_two_vblanks"]}/{cadence_info["present_intervals"]}'
+                f'{cadence_info["intervals_at_least_two_vblanks"]}'
+                f'/{cadence_info["present_intervals"]}'
                 if "intervals_at_least_two_vblanks" in cadence_info else "—"
             )
-            source = "EGL 逐帧" if summary["source"] == "egl_frame_timestamps" else "SurfaceFlinger 汇总"
+            source = ("EGL 逐帧" if summary["source"] == "egl_frame_timestamps"
+                      else "SurfaceFlinger 汇总")
             actual = summary["timestamp_states"]["display_present"].get("observed", 0)
             cells = [
                 row["round"].replace("|", "\\|"), source,
                 f'{summary["swap_successes"]}/{swap_results}' if swap_results else "—",
-                str(summary["queue_buffer_completions_correlated"]) if summary["swap_attempts"] else "—",
+                str(summary["queue_buffer_completions_correlated"]) if summary["swap_attempts"]
+                        else "—",
                 str(actual) if actual else "—", target_misses, repeated_intervals, long_intervals,
             ]
             lines.append("| " + " | ".join(cells) + " |")
-        if any("queue_completion_to_latch_ns" in row["frame_timeline"]["summary"] for row in timelines):
+        if any("queue_completion_to_latch_ns" in row["frame_timeline"]["summary"]
+               for row in timelines):
             lines.extend([
                 "", "## 入队完成后的呈现延迟", "",
-                "| 轮次 | 入队完成到合成取帧 P50 / P95（ms） | 取帧样本 / 关联入队 | 入队完成到上屏 P50 / P95（ms） | 上屏样本 / 关联入队 |",
+                "| 轮次 | 入队完成到合成取帧 P50 / P95（ms） | 取帧样本 / "
+                "关联入队 | 入队完成到上屏 P50 / P95（ms） | 上屏样本 / 关联入队 |",
                 "|---|---:|---:|---:|---:|",
             ])
             for row in timelines:
@@ -737,7 +762,8 @@ def markdown(rows):
                     cells.extend([
                         f'{metric["median"] / 1_000_000:.2f} / {metric["p95"] / 1_000_000:.2f}'
                         if metric.get("samples") else "—",
-                        f'{metric["samples"]}/{metric["eligible_frames"]}' if metric.get("eligible_frames") else "—",
+                        f'{metric["samples"]}/{metric["eligible_frames"]}'
+                                if metric.get("eligible_frames") else "—",
                     ])
                 lines.append("| " + " | ".join(cells) + " |")
     hosts = [row for row in rows if "host_frame_timeline" in row]
@@ -754,7 +780,8 @@ def markdown(rows):
             linked = sum(bool(attempt["native_attempts"]) for attempt in attempts)
             discarded = sum(attempt["result"] == "discarded" for attempt in attempts)
             label = row["round"].replace("|", "\\|")
-            lines.append(f"| {label} | {len(attempts)} | {linked} | {discarded} | {counts['poll']} | {counts['wait']} |")
+            lines.append(f"| {label} | {len(attempts)} | {linked} | {discarded} "
+                         f"| {counts['poll']} | {counts['wait']} |")
     game_lifecycles = [row for row in hosts if row["host_frame_timeline"].get("game_frames")]
     if game_lifecycles:
         lines.extend([
@@ -764,7 +791,8 @@ def markdown(rows):
         ])
         for row in game_lifecycles:
             host = row["host_frame_timeline"]
-            phases = [{event["phase"] for event in frame["events"]} for frame in host["game_frames"]]
+            phases = [{event["phase"] for event in frame["events"]}
+                      for frame in host["game_frames"]]
             starts = sum("tick_begin" in phaseset for phaseset in phases)
             caps = sum("fps_limit" in phaseset for phaseset in phases)
             linked = sum(bool(frame["host_attempt_ids"]) for frame in host["game_frames"])
@@ -804,8 +832,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rounds", type=Path, nargs="+")
     parser.add_argument("--trace-processor", default="trace_processor_shell")
-    parser.add_argument("--render-tid", type=int, help="game EGL thread, if the process uses several")
-    parser.add_argument("--json", action="store_true", help="include sample counts and clock windows")
+    parser.add_argument("--render-tid", type=int,
+                        help="game EGL thread, if the process uses several")
+    parser.add_argument("--json", action="store_true",
+                        help="include sample counts and clock windows")
     args = parser.parse_args()
     rows = []
     for folder in args.rounds:

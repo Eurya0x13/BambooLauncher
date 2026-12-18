@@ -41,7 +41,8 @@ class FrameTimelineTest(unittest.TestCase):
             dict(row("BAMBOO_FSWAP g=2 b=1 s=2 f=10", 28), host_id="7"),
             dict(row("BAMBOO_FSWAP g=3 b=2 s=3 f=10", 105), host_id="[NULL]"),
         ]
-        native = summarize_frame_timeline(native_markers, [FIRST, FIRST + 130], PERIOD, OFFSET, None)
+        native = summarize_frame_timeline(
+            native_markers, [FIRST, FIRST + 130], PERIOD, OFFSET, None)
         host = summarize_host_timeline(markers, native["frames"], FIRST, FIRST + 130, OFFSET)
         first, discarded, incomplete = host["attempts"]
         self.assertEqual([x["submission_sequence"] for x in first["native_attempts"]], [1, 2])
@@ -84,7 +85,8 @@ class FrameTimelineTest(unittest.TestCase):
         self.assertEqual(success["swap_begin_monotonic_ns"], FIRST + 22)
         self.assertEqual(success["queue_buffer_complete_monotonic_ns"], FIRST + 60)
         self.assertTrue(success["surfaceflinger_exact_present_match"])
-        self.assertEqual(success["timestamps"]["first_composition_gpu_finished"]["status"], "hardware_composition")
+        self.assertEqual(success["timestamps"]["first_composition_gpu_finished"]["status"],
+                         "hardware_composition")
         self.assertFalse(failure["swap_succeeded"])
         self.assertEqual(failure["egl_error"], 12301)
         self.assertEqual(failure["timestamps"]["display_present"]["status"], "unavailable")
@@ -128,7 +130,8 @@ class FrameTimelineTest(unittest.TestCase):
         self.assertIsNone(timeline["summary"]["explicit_present_target"]["late_frames"])
 
 
-def counter_track(track_id, samples, source="window", name="QueuedBuffer - VRI[GameActivity]#2BLAST#2"):
+def counter_track(track_id, samples, source="window",
+                  name="QueuedBuffer - VRI[GameActivity]#2BLAST#2"):
     return [
         {"track_id": str(track_id), "ts": str(stamp), "value": str(depth),
          "pid": "10", "name": name, "source": source}
@@ -162,18 +165,24 @@ class QueueOccupancyTest(unittest.TestCase):
     def test_ambiguous_active_tracks_and_nonoccupancy_values_are_not_used(self):
         first = counter_track(1, [(99, 1), (107, 2)])
         second = counter_track(2, [(105, 2), (113, 1)])
-        self.assertEqual(summarize_queue_track(first + second, 100, 110, 0)["state"], "ambiguous_tracks")
+        self.assertEqual(summarize_queue_track(first + second, 100, 110, 0)["state"],
+                         "ambiguous_tracks")
         for depth in (-1, 1.5, "[NULL]"):
             malformed = counter_track(1, [(99, depth), (107, 2)])
-            self.assertEqual(summarize_queue_track(malformed, 100, 110, 0)["state"], "invalid_counter")
+            self.assertEqual(summarize_queue_track(malformed, 100, 110, 0)["state"],
+                             "invalid_counter")
 
     @patch("android_frame_report.query")
-    def test_generation_conflict_hides_window_track_but_keeps_exact_surfaceflinger_track(self, query):
+    def test_generation_conflict_hides_window_track_but_keeps_exact_surfaceflinger_track(self,
+            query):
         window = counter_track(1, [(99, 1), (111, 2)])
-        consumer = counter_track(2, [(99, 0), (111, 1)], "surfaceflinger", "BufferTX - package/.GameActivity#8")
+        consumer = counter_track(
+            2, [(99, 0), (111, 1)], "surfaceflinger", "BufferTX - package/.GameActivity#8")
         query.return_value = window + consumer
-        measured = measure_buffer_queue("perfetto", "trace", 10, "package/.GameActivity#8", 100, 110, 0, [2, 3])
-        self.assertEqual(measured["window_blast_occupancy"]["state"], "ambiguous_surface_generations")
+        measured = measure_buffer_queue(
+            "perfetto", "trace", 10, "package/.GameActivity#8", 100, 110, 0, [2, 3])
+        self.assertEqual(measured["window_blast_occupancy"]["state"],
+                         "ambiguous_surface_generations")
         self.assertEqual(measured["surfaceflinger_buffer_transactions"]["state"], "observed")
         args = query.call_args.args
         self.assertIn("p.pid = 10", args[2])

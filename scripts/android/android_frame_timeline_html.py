@@ -14,7 +14,8 @@ def milliseconds(timestamp, origin):
 
 
 def frame_key(frame):
-    return tuple(frame[field] for field in ("surface_generation", "surface_binding", "submission_sequence"))
+    return tuple(frame[field] for field in (
+        "surface_generation", "surface_binding", "submission_sequence"))
 
 
 def swappy_waits(processor, trace, rate):
@@ -30,7 +31,8 @@ def swappy_waits(processor, trace, rate):
               AND s.name GLOB 'BAMBOO_FSWAP *'
         )
         SELECT n.name, n.ts-o.ts AS before_native_ns, EXISTS(
-            SELECT 1 FROM descendant_slice(o.id) w WHERE w.name='lastFrameIncomplete' AND w.ts <= n.ts
+            SELECT 1 FROM descendant_slice(o.id) w
+            WHERE w.name='lastFrameIncomplete' AND w.ts <= n.ts
         ) AS incomplete, EXISTS(
             SELECT 1 FROM descendant_slice(o.id) w
             WHERE w.name='Bamboo Swappy fence recovered' AND w.ts <= n.ts
@@ -113,16 +115,22 @@ HTML = """<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Android 帧同步时间轴</title>
 <style>
-:root{color-scheme:light dark;--ink:#223036;--sub:#53616b;--paper:#f0f3f5;--panel:#fff;--grid:#d5dde1;--blast:#087b79;--tx:#425f9a;--late:#a34810}
-@media(prefers-color-scheme:dark){:root{--ink:#e6edf0;--sub:#aab6c1;--paper:#151d24;--panel:#1d2831;--grid:#3c4c5a;--blast:#5bcac0;--tx:#a4baf8;--late:#ffab6b}}
-*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.5 system-ui,sans-serif}
-main{max-width:1120px;margin:auto;padding:24px}h1{font-size:26px;margin:0 0 4px}h2{font-size:16px;margin:0}
-header p{margin:0 0 16px;color:var(--sub)}section, aside,.controls{background:var(--panel);border:1px solid var(--grid);padding:10px 14px}
+:root{color-scheme:light dark;--ink:#223036;--sub:#53616b;--paper:#f0f3f5;--panel:#fff;
+--grid:#d5dde1;--blast:#087b79;--tx:#425f9a;--late:#a34810}
+@media(prefers-color-scheme:dark){:root{--ink:#e6edf0;--sub:#aab6c1;--paper:#151d24;--panel:#1d2831;
+--grid:#3c4c5a;--blast:#5bcac0;--tx:#a4baf8;--late:#ffab6b}}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:14px/1.5 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:24px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:16px;margin:0}
+header p{margin:0 0 16px;color:var(--sub)}
+section, aside,.controls{background:var(--panel);border:1px solid var(--grid);padding:10px 14px}
 .controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 select,input,button{font:inherit}input[type=range]{flex:1;min-width:100px;accent-color:var(--blast)}
 output{font-variant-numeric:tabular-nums;color:var(--sub);min-width:118px}
 .legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 12px;font-size:13px}
-.legend span::before{content:"";display:inline-block;width:16px;height:3px;margin:0 5px 4px 0;background:var(--line)}
+.legend span::before{content:"";display:inline-block;width:16px;height:3px;margin:0 5px 4px 0;
+background:var(--line)}
 .legend .marker::before{display:none}
 section{margin-bottom:8px}section header{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
 section small{color:var(--sub);font-variant-numeric:tabular-nums}
@@ -183,12 +191,14 @@ const canvases = runs.map(run => {
   const card = document.createElement('section');
   const header = card.appendChild(document.createElement('header'));
   const title = header.appendChild(document.createElement('h2'));
-  const observed = run.backend === 'swappy' ? backend[run.baseline] ?? backend.swappy : backend[run.backend] ?? run.backend;
+  const observed = run.backend === 'swappy'
+    ? backend[run.baseline] ?? backend.swappy : backend[run.backend] ?? run.backend;
   title.textContent = run.name + ' - ' + observed;
   const summary = header.appendChild(document.createElement('small'));
   const coverage = value => value == null ? '—' : (100 * value).toFixed(0) + '%';
-  summary.textContent = finite(1000 / run.period,0) + ' Hz - 长间隔 ' + run.longGaps + '/' + run.gaps.length +
-    ' - BLAST 覆盖 ' + coverage(run.blast.coverage) + ' - BufferTX 覆盖 ' + coverage(run.transactions.coverage);
+  summary.textContent = finite(1000 / run.period,0) + ' Hz - 长间隔 ' + run.longGaps +
+    '/' + run.gaps.length + ' - BLAST 覆盖 ' + coverage(run.blast.coverage) +
+    ' - BufferTX 覆盖 ' + coverage(run.transactions.coverage);
   const canvas = card.appendChild(document.createElement('canvas'));
   canvas.setAttribute('tabindex', '0');
   canvas.setAttribute('aria-label', title.textContent + '，缓冲区占用和上屏间隔');
@@ -206,7 +216,8 @@ const canvases = runs.map(run => {
     if (!['ArrowRight', 'ArrowLeft'].includes(event.key)) return;
     event.preventDefault();
     const step = event.key === 'ArrowRight' ? 1 : -1;
-    choose(run, focusedRun === run ? frameIndex + step : run.gaps.findIndex(gap => gap[0] >= bounds().start));
+    choose(run, focusedRun === run ? frameIndex + step
+      : run.gaps.findIndex(gap => gap[0] >= bounds().start));
   });
   document.getElementById('runs').appendChild(card);
   return canvas;
@@ -222,10 +233,12 @@ function choose(run, index) {
   const [time, gap, cycles, frame] = run.gaps[frameIndex];
   const {start, end} = bounds();
   if (time < start || time > end) offset.value = Math.round(time - (end - start) / 2);
-  let details = run.name + ' - 上屏 ' + finite(time, 3) + ' ms - 间隔 ' + finite(gap, 3) + ' ms - ' + cycles + ' 个刷新周期';
+  let details = run.name + ' - 上屏 ' + finite(time, 3) + ' ms - 间隔 ' + finite(gap, 3) + ' ms - ' +
+    cycles + ' 个刷新周期';
   if (frame) {
     details += '。EGL 帧 ' + (frame.egl ?? '—');
-    for (const [label, key] of [['交换','swap'],['入队','queue'],['GPU 完成','gpu'],['取帧','latch'],['请求上屏','target']])
+    for (const [label, key] of [['交换','swap'],['入队','queue'],['GPU 完成','gpu'],['取帧','latch'],
+      ['请求上屏','target']])
       details += ' - ' + label + ' ' + finite(frame[key], 3) + (frame[key] == null ? '' : ' ms');
     if (frame.wait) {
       details += '。Swappy 入口到原生交换 ' + finite(frame.wait.beforeNativeMs, 3) + ' ms';
@@ -313,9 +326,11 @@ render();
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("captures", type=Path, nargs="+", help="capture directories in comparison order")
+    parser.add_argument("captures", type=Path, nargs="+",
+                        help="capture directories in comparison order")
     parser.add_argument("-o", "--output", required=True, type=Path)
-    parser.add_argument("--trace-processor", help="add per-frame Swappy fence marks from saved Perfetto traces")
+    parser.add_argument("--trace-processor",
+                        help="add per-frame Swappy fence marks from saved Perfetto traces")
     args = parser.parse_args()
     try:
         runs = [load_run(directory, args.trace_processor) for directory in args.captures]

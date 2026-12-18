@@ -23,7 +23,8 @@ def decision_rows(folder, processor, pid, offset):
                 ORDER BY a.depth DESC LIMIT 1) AS host_id
         FROM slice s JOIN thread_track tt ON tt.id=s.track_id JOIN thread t USING(utid)
         JOIN process p USING (upid)
-        WHERE p.pid = {int(pid)} AND (s.name GLOB 'BAMBOO_FDECIDE *' OR s.name GLOB 'BAMBOO_FCHOICE *'
+        WHERE p.pid = {int(pid)} AND (s.name GLOB 'BAMBOO_FDECIDE *'
+                                      OR s.name GLOB 'BAMBOO_FCHOICE *'
                                       OR s.name GLOB 'BAMBOO_FVERIFY *')
         ORDER BY s.ts, s.id
     """)
@@ -68,7 +69,8 @@ def summarize(report, rows, physical_period, plans, candidates):
         fps, interval, vblanks = map(int, decide.groups()[4:])
         counts[status] += 1
         row = {"host_attempt_id": host_id, "game_frame_id": a["game_frame_id"], "decision": status,
-               "surface_generation": generation, "forecast_binding": binding, "display_revision": revision,
+               "surface_generation": generation, "forecast_binding": binding,
+               "display_revision": revision,
                "observed_previous_game_fps": fps or None, "host_accepted_vsync_interval": interval,
                "target_vblanks": vblanks if status == "selected" else None,
                "decision_trace_monotonic_ns": stamp}
@@ -85,13 +87,16 @@ def summarize(report, rows, physical_period, plans, candidates):
         token, target, cutoff, decision = map(int, choice.groups())
         row.update(candidate_token=token, candidate_present_ns=target, candidate_cutoff_ns=cutoff,
                    decision_monotonic_ns=decision, initial_lead_ns=cutoff-decision)
-        candidates_at_choice = [c for c in candidate_marks[revision, token, target] if c.observed_ns <= decision]
+        candidates_at_choice = [c for c in candidate_marks[revision, token, target]
+                                if c.observed_ns <= decision]
         if not candidates_at_choice:
             anomalies["candidate_not_visible_at_decision"] += 1
-        previous = game_frames.get((a["tid"], a["game_frame_id"] - 1), ()) if a["game_frame_id"] else ()
+        previous = (game_frames.get((a["tid"], a["game_frame_id"] - 1), ()) if a["game_frame_id"]
+                    else ())
         fps_events = [e for e in previous if e["phase"] == "fps_limit"]
         if fps_events:
-            if len(fps_events) != 1 or fps_events[0]["monotonic_ns"] > decision or fps_events[0]["value"] != fps:
+            if (len(fps_events) != 1 or fps_events[0]["monotonic_ns"] > decision
+                    or fps_events[0]["value"] != fps):
                 anomalies["unexpected_previous_game_cap"] += 1
         if not verifies:
             verify_counts["verification_missing"] += 1
@@ -106,17 +111,20 @@ def summarize(report, rows, physical_period, plans, candidates):
         matched, = matches
         outcome = verify[4]
         verify_counts[outcome] += 1
-        if (int(verify[5]) != token or not (decision <= stamp <= checked <= matched["swap_begin_monotonic_ns"])
+        if (int(verify[5]) != token
+                or not (decision <= stamp <= checked <= matched["swap_begin_monotonic_ns"])
                 or (outcome == "verified" and key[:2] != (generation, binding))):
             anomalies["verify_order_or_identity"] += 1
         row.update(native_verification=outcome, verification_trace_monotonic_ns=checked,
-                   native_swap_key=key, egl_frame_id=matched["egl_frame_id"], swap_succeeded=matched["swap_succeeded"])
+                   native_swap_key=key, egl_frame_id=matched["egl_frame_id"],
+                   swap_succeeded=matched["swap_succeeded"])
         if outcome == "verified":
             current_plans = plans.get(key, ())
             native_cutoffs = []
             if len(current_plans) == 1:
                 for candidate in candidates_at_choice:
-                    limit = surface_deadline(candidate, current_plans[0], min(1_000_000, physical_period//8))
+                    limit = surface_deadline(
+                        candidate, current_plans[0], min(1_000_000, physical_period//8))
                     if limit is not None:
                         native_cutoffs.append(min(limit, candidate.deadline_ns, cutoff))
             if len(set(native_cutoffs)) == 1:
@@ -126,10 +134,12 @@ def summarize(report, rows, physical_period, plans, candidates):
             presented = matched["timestamps"]["display_present"]["monotonic_ns"]
             row["matched_present_near_candidate"] = (
                 abs(presented-target) < physical_period//2
-                if matched["surfaceflinger_exact_present_match"] and presented is not None else None)
+                if matched["surfaceflinger_exact_present_match"] and presented is not None
+                        else None)
             row["recorded_queue_and_render_by_cutoff"] = (
                 max(queued, rendered) <= row["reconciled_cutoff_ns"]
-                if "reconciled_cutoff_ns" in row and queued is not None and rendered is not None else None)
+                if "reconciled_cutoff_ns" in row and queued is not None and rendered is not None
+                        else None)
     return {"native_attempts": sum(map(len, native_by_host.values())), "decision_counts": counts,
             "verify_counts": verify_counts, "selected_vblanks": pacing, "anomalies": anomalies,
             "software_frame_limit_owner": "game", "frames": frames}

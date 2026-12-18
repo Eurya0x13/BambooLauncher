@@ -7,7 +7,8 @@ from android_frame_context import game_work, stamp_event, swappy_wait, unique_gp
 class FrameContextTest(unittest.TestCase):
     def test_keeps_work_only_inside_complete_sampled_tick_on_the_same_thread(self):
         sampled = {"name": "BAMBOO_FWORK c=8", "tid": "12"}
-        scope = {"name": "BAMBOO_MGL_DRIVER_DRAW", "tid": "12", "slice_id": "4", "start": "14", "dur": "2"}
+        scope = {"name": "BAMBOO_MGL_DRIVER_DRAW", "tid": "12", "slice_id": "4", "start": "14",
+                 "dur": "2"}
         frame = {"tid": 12, "id": 8, "events": [{"phase": "tick_begin", "monotonic_ns": 10},
                                                  {"phase": "tick_end", "monotonic_ns": 20}]}
         _, linked, unmatched, outside = game_work([sampled, scope, {**scope, "tid": "13"},
@@ -22,7 +23,8 @@ class FrameContextTest(unittest.TestCase):
                "submission_id": "42", "hw_queue_id": "[NULL]"}
         supported = unique_gpu_links([row], {4: (1, 2, 3)})
         self.assertEqual(supported[1, 2, 3][0]["driver_submission_id"], 42)
-        self.assertFalse(unique_gpu_links([row, {**row, "cpu_id": "5"}], {4: (1, 2, 3), 5: (1, 2, 4)}))
+        self.assertFalse(
+            unique_gpu_links([row, {**row, "cpu_id": "5"}], {4: (1, 2, 3), 5: (1, 2, 4)}))
 
     def test_waiter_return_is_distinct_from_stamp_visibility_and_buffer_release(self):
         key = (1, 2, 3)
@@ -33,4 +35,5 @@ class FrameContextTest(unittest.TestCase):
         args = Counter({7: 1, 8: 1}), {7: [(33, 15, 0x30F6, 28)]}, {8: [(12, 7, 29)]}
         wait = swappy_wait(frame, 12, {(1, 2)}, *args)
         self.assertEqual((wait["wait_return_ns"], wait["visible_in_trace_ns"]), (28, 33))
-        self.assertEqual(swappy_wait(frame, 12, {(1, 2), (2, 3)}, *args)["status"], "ambiguous_egl_binding")
+        self.assertEqual(swappy_wait(frame, 12, {(1, 2), (2, 3)}, *args)["status"],
+                         "ambiguous_egl_binding")

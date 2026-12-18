@@ -20,4 +20,5 @@ class RecheckTest(unittest.TestCase):
             ([(20, 46)], 15, 20, 45, 50), ([(16, 20)], 15, 10, 45, 50),
         ]:
             with self.subTest(workers=workers, start=start):
-                self.assertIsNone(worker_residual(workers, [w[1] for w in workers], 4, miss, start, end, swap))
+                self.assertIsNone(
+                    worker_residual(workers, [w[1] for w in workers], 4, miss, start, end, swap))

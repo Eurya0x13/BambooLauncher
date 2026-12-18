@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-collector = runpy.run_path(str(Path(__file__).resolve().parents[3] / "scripts/android/collect-debug.py"))
+collector = runpy.run_path(
+    str(Path(__file__).resolve().parents[3] / "scripts/android/collect-debug.py"))
 
 
 class DebugCollectorTest(unittest.TestCase):

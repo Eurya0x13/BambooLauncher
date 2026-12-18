@@ -20,7 +20,8 @@ SWAPPY_WAIT_SATISFIED = 0x30F6
 
 
 def frame_key(frame):
-    return tuple(frame[field] for field in ("surface_generation", "surface_binding", "submission_sequence"))
+    return tuple(frame[field] for field in (
+        "surface_generation", "surface_binding", "submission_sequence"))
 
 
 def number(value):
@@ -112,7 +113,8 @@ def timeline_markers(rows):
 def swappy_wait(frame, render_tid, bindings, egl_occurrences, waits, misses):
     """Only associate explicit Swappy fence keys and unambiguous EGL IDs."""
     eid = frame["egl_frame_id"]
-    checks = [c for c in misses.get(eid, ()) if c[0] == render_tid and c[2] <= frame["swap_begin_monotonic_ns"]]
+    checks = [c for c in misses.get(eid, ())
+              if c[0] == render_tid and c[2] <= frame["swap_begin_monotonic_ns"]]
     if not checks:
         return {"status": "no_observed_check"}
     if len(bindings) != 1 or egl_occurrences[eid] != 1 or len({c[1] for c in checks}) != 1:
@@ -123,9 +125,11 @@ def swappy_wait(frame, render_tid, bindings, egl_occurrences, waits, misses):
         return {"status": "unmatched_fence", "previous_fence_egl_frame_id": previous}
     observed, waiter_tid, result, returned = results[0]
     return {
-        "status": "wait_return_observed" if result == SWAPPY_WAIT_SATISFIED else "wait_without_signal",
+        "status": "wait_return_observed" if result == SWAPPY_WAIT_SATISFIED
+                else "wait_without_signal",
         "source": "Swappy eglClientWaitSyncKHR",
-        "previous_fence_egl_frame_id": previous, "checked_on_thread_id": render_tid, "first_check_ns": checked,
+        "previous_fence_egl_frame_id": previous, "checked_on_thread_id": render_tid,
+        "first_check_ns": checked,
         "waiter_thread_id": waiter_tid, "wait_return_ns": returned, "visible_in_trace_ns": observed,
         "result": result,
     }
@@ -173,7 +177,8 @@ def unique_gpu_links(rows, owner):
         by_frame[key].append({
             "source": "Perfetto flow from CPU submission scope",
             "gpu_slice_id": gpu, "cpu_slice_ids": sorted(producer_ids),
-            "driver_submission_id": number(row["submission_id"]), "hardware_queue_id": number(row["hw_queue_id"]),
+            "driver_submission_id": number(row["submission_id"]),
+            "hardware_queue_id": number(row["hw_queue_id"]),
             "start_ns": begin, "end_ns": begin+int(row["dur"]),
         })
     return by_frame
@@ -182,7 +187,8 @@ def unique_gpu_links(rows, owner):
 def stamp_event(data, marks, key, token):
     value = data.get("monotonic_ns")
     source = marks.get((*key, token), ())
-    emissions = [(stamp, tid) for stamp, tid, raw in source if raw == value and stamp >= value] if value is not None else []
+    emissions = [(stamp, tid) for stamp, tid, raw in source
+                 if raw == value and stamp >= value] if value is not None else []
     observed, tid = min(emissions) if emissions else (None, None)
     return {**data, "source": "eglGetFrameTimestampsANDROID",
             "first_visible_ns": observed, "observer_thread_id": tid}
@@ -191,7 +197,8 @@ def stamp_event(data, marks, key, token):
 def build_context(folder, processor):
     rates, = json.loads((folder / "rates.json").read_text())
     displayed, period, _ = presentation_window(folder)
-    gap_for_present = {right: (right-left+period//2)//period for left, right in zip(displayed, displayed[1:])}
+    gap_for_present = {
+        right: (right-left+period//2)//period for left, right in zip(displayed, displayed[1:])}
     host = rates.get("host_frame_timeline") or {}
     attempts = {a["id"]: a for a in host.get("attempts", ())}
     game = {(f["tid"], f["id"]): f["events"] for f in host.get("game_frames", ())}
@@ -231,32 +238,42 @@ def build_context(folder, processor):
         present = stamps["display_present"]["monotonic_ns"]
         queue = f["queue_buffer_complete_monotonic_ns"]
         scope = present_scopes.get(f.get("host_attempt_id"), ())
-        present_work = {"status": "exact" if len(scope) == 1 else "ambiguous" if scope else "unavailable",
-                        "scopes": scope}
+        present_work = {"status": "exact" if len(scope) == 1 else "ambiguous" if scope
+                        else "unavailable", "scopes": scope}
         if len(scope) == 1 and one_swap:
             before, after = f["swap_begin_monotonic_ns"], f["swap_return_monotonic_ns"]
             entry, leave = scope[0]["start_monotonic_ns"], scope[0]["end_monotonic_ns"]
             if before is not None and after is not None and entry <= before <= after <= leave:
-                present_work.update(before_native_swap_ns=before-entry, after_native_swap_ns=leave-after)
+                present_work.update(before_native_swap_ns=before-entry,
+                                    after_native_swap_ns=leave-after)
         outputs.append({
             "key": dict(zip(("surface_generation", "surface_binding", "submission_sequence"), key)),
             "egl_frame_id": f["egl_frame_id"], "render_thread_id": rates["tid"],
             "game_frame_id": a.get("game_frame_id"), "host_attempt_id": f.get("host_attempt_id"),
             "game_events": game.get(game_key, ()),
-            "mobilegl_work": {"status": ("observed" if linked else "sampled_without_scopes") if game_key in samples
+            "mobilegl_work": {"status": ("observed" if linked else "sampled_without_scopes")
+                             if game_key in samples
                              else "not_sampled", "scope": "game_frame", "spans": linked},
             "mobilegl_present": present_work,
-            "swap": {"start_ns": f["swap_begin_monotonic_ns"], "end_ns": f["swap_return_monotonic_ns"],
-                     "ok": f["swap_succeeded"], "queue_end_ns": queue, "queue_count": f["queue_buffer_completions"]},
-            "current_buffer_rendering_complete": stamp_event(stamps["rendering_complete"], marks, key, "gpu"),
-            "buffer_reads_done": stamp_event(stamps.get("buffer_reads_done", {"status": "unavailable"}),
-                                            marks, key, "reads_done"),
-            "buffer_dequeue_ready": stamp_event(stamps.get("buffer_dequeue_ready", {"status": "unavailable"}),
-                                                marks, key, "dequeue_ready"),
-            "previous_swappy_fence": swappy_wait(f, rates["tid"], bindings, egl_occurrences, waiter, misses),
+            "swap": {"start_ns": f["swap_begin_monotonic_ns"],
+                     "end_ns": f["swap_return_monotonic_ns"],
+                     "ok": f["swap_succeeded"], "queue_end_ns": queue,
+                     "queue_count": f["queue_buffer_completions"]},
+            "current_buffer_rendering_complete": stamp_event(
+                stamps["rendering_complete"], marks, key, "gpu"),
+            "buffer_reads_done": stamp_event(
+                stamps.get("buffer_reads_done", {"status": "unavailable"}), marks, key,
+                "reads_done"),
+            "buffer_dequeue_ready": stamp_event(
+                stamps.get("buffer_dequeue_ready", {"status": "unavailable"}), marks, key,
+                "dequeue_ready"),
+            "previous_swappy_fence": swappy_wait(
+                f, rates["tid"], bindings, egl_occurrences, waiter, misses),
             "predicted_present": {**prediction, "scope": "candidate", "bound_vsync_id": None},
-            "actual_present": {"ns": present, "exact_game_layer_match": f["surfaceflinger_exact_present_match"],
-                               "gap_vblanks": gap_for_present.get(present) if f["surfaceflinger_exact_present_match"] else None},
+            "actual_present": {"ns": present,
+                               "exact_game_layer_match": f["surfaceflinger_exact_present_match"],
+                               "gap_vblanks": gap_for_present.get(present)
+                               if f["surfaceflinger_exact_present_match"] else None},
         })
 
     linked_gpu = unique_gpu_links(gpu, owner)
@@ -264,14 +281,16 @@ def build_context(folder, processor):
         key = tuple(out["key"].values())
         jobs = linked_gpu.get(key, [])
         out["gpu_execution"] = {
-            "status": "exact_flow" if jobs else "unmatched" if gpu_summary["game_job_count"] else "unavailable",
+            "status": "exact_flow" if jobs else "unmatched" if gpu_summary["game_job_count"]
+                    else "unavailable",
             "jobs": jobs,
         }
 
     counts = {
         field: Counter(out[field]["status"] for out in outputs)
         for field in ("mobilegl_work", "mobilegl_present", "current_buffer_rendering_complete",
-                      "buffer_reads_done", "buffer_dequeue_ready", "previous_swappy_fence", "gpu_execution")
+                      "buffer_reads_done", "buffer_dequeue_ready", "previous_swappy_fence",
+                      "gpu_execution")
     }
     durations = defaultdict(lambda: defaultdict(list))
     for out in outputs:
@@ -279,9 +298,12 @@ def build_context(folder, processor):
         if gap is None or gap < 1:
             continue
         group = "one_refresh" if gap == 1 else "more_than_one_refresh"
-        tick = next((e["monotonic_ns"] for e in out["game_events"] if e["phase"] == "tick_begin"), None)
-        swap, queue, present = out["swap"]["start_ns"], out["swap"]["queue_end_ns"], out["actual_present"]["ns"]
-        for field, start, end in (("tick_to_native_swap", tick, swap), ("native_swap_to_queue", swap, queue),
+        tick = next((e["monotonic_ns"] for e in out["game_events"]
+                     if e["phase"] == "tick_begin"), None)
+        swap, queue, present = (out["swap"]["start_ns"], out["swap"]["queue_end_ns"],
+                                out["actual_present"]["ns"])
+        for field, start, end in (("tick_to_native_swap", tick, swap),
+                                  ("native_swap_to_queue", swap, queue),
                                   ("queue_to_present", queue, present)):
             if start is not None and end is not None and end >= start:
                 durations[group][field].append(end-start)
@@ -291,7 +313,8 @@ def build_context(folder, processor):
         "gpu_track_coverage": gpu_summary, "physical_period_ns": period,
         "phase_times_ms": {group: {phase: {"samples": len(values), "p50_ms": median(values)/1e6,
                                          "p95_ms": sorted(values)[(95*len(values)+99)//100-1]/1e6}
-                                  for phase, values in phases.items()} for group, phases in durations.items()},
+                                  for phase, values in phases.items()}
+                                          for group, phases in durations.items()},
     }
 
 

@@ -25,7 +25,8 @@ def capture():
         host["attempts"].append({"id": i, "game_frame_id": i, "result": "ok",
                                  "native_attempts": [{"submission_sequence": i}]})
         rates["frame_timeline"]["frames"].append({"submission_sequence": i, "host_attempt_id": i,
-            "queue_buffer_complete_monotonic_ns": queue, "swap_succeeded": True, "queue_buffer_completions": 1})
+            "queue_buffer_complete_monotonic_ns": queue, "swap_succeeded": True,
+            "queue_buffer_completions": 1})
     host["scopes"] = [{"event": "wait", "start_monotonic_ns": ret - a, "end_monotonic_ns": ret - b}
                       for a, b in [(3_000_000, 2_000_000), (1_000_000, 100)]]
     return rates
@@ -40,7 +41,8 @@ class TestLimiterReport(unittest.TestCase):
         self.assertEqual(report["entry_already_late_ms_per_interval"], 1)
         self.assertEqual(report["waited_then_late_ms_per_interval"], .05)
         self.assertAlmostEqual(report["reconstructed_game_fps"], 1000 / (1000 / 60 + 1.05))
-        self.assertAlmostEqual(report["return_marker_minus_reconstructed_us_per_interval"], 0, places=3)
+        self.assertAlmostEqual(report["return_marker_minus_reconstructed_us_per_interval"], 0,
+                               places=3)
         self.assertEqual(report["whole_window_display_fps"], 55.1)
 
     def test_missing_native_wait_is_rejected(self):

@@ -56,7 +56,8 @@ def identifier(release):
 
 def packaged_name(release, module, source):
     component = "core" if module == "lwjgl" else module.removeprefix("lwjgl_").replace("-", "_")
-    prefix = "libbamboo_lwjgl" if source in ("shared", "built-shared") else f"libbamboo_lwjgl_{identifier(release)}"
+    prefix = "libbamboo_lwjgl" if source in ("shared",
+            "built-shared") else f"libbamboo_lwjgl_{identifier(release)}"
     return f"{prefix}_{component}.so"
 
 
@@ -65,7 +66,8 @@ def stage(args):
         profiles = dict(PROFILES)
     elif args.variant == "vanilla":
         # The standalone probe only builds with the prepackaged libraries.
-        modules = {name: source for name, source in PROFILES["3.3.3"].items() if source != "built-shared"}
+        modules = {name: source for name, source in PROFILES["3.3.3"].items()
+                   if source != "built-shared"}
         profiles = {"3.3.3": {**modules, "freetype": "shared"}}
     else:
         profiles = {"3.4.1": {"lwjgl": PROFILES["3.4.1"]["lwjgl"]}}
@@ -90,7 +92,8 @@ def stage(args):
                     shutil.copyfile(args.built / original, target)
                 else:
                     native_release = SHARED_MODULES[module] if source == "shared" else release
-                    extract(f"assets/components/lwjgl-{native_release}-natives/{ABI}/{original}", target)
+                    extract(f"assets/components/lwjgl-{native_release}-natives/{ABI}/{original}",
+                            target)
                 staged.add(target)
         if args.variant == "vanilla":
             extract(f"lib/{ABI}/libopenal.so", args.native / "libopenal.so")
