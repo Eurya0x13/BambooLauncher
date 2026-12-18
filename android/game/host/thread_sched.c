@@ -132,7 +132,8 @@ static bool is_mesa_queue(const char *name, const char *tag) {
 
 BambooThreadRole bamboo_thread_role(const char *name, bool actual_render_tid) {
     if (starts_with(name, "GC Thread#") || strcmp(name, "VM Thread") == 0 ||
-        starts_with(name, "G1 Main Marker") || starts_with(name, "Safepoint")) return BAMBOO_THREAD_STW;
+        starts_with(name, "G1 Main Marker") || starts_with(name, "Safepoint"))
+        return BAMBOO_THREAD_STW;
     if (actual_render_tid) return BAMBOO_THREAD_RENDER;
     if (strcmp(name, "mali-cmar-backe") == 0 ||
         is_mesa_queue(name, "zfq") || is_mesa_queue(name, "gdrv") || is_mesa_queue(name, "gl") ||
@@ -159,10 +160,12 @@ BambooThreadRole bamboo_thread_role(const char *name, bool actual_render_tid) {
         strcmp(name, "FinalizerDaemon") == 0 || strcmp(name, "FinalizerWatchd") == 0 ||
         strcmp(name, "ReferenceQueueD") == 0 || strcmp(name, "Profile Saver") == 0 ||
         strcmp(name, "Jit thread pool") == 0) return BAMBOO_THREAD_EXEMPT;
-    if (starts_with(name, "C2 CompilerThre") || starts_with(name, "C1 CompilerThre")) return BAMBOO_THREAD_COMPILER;
+    if (starts_with(name, "C2 CompilerThre") || starts_with(name, "C1 CompilerThre"))
+        return BAMBOO_THREAD_COMPILER;
     if (starts_with(name, "G1 Conc#") || starts_with(name, "G1 Refine#") ||
         strcmp(name, "G1 Service") == 0 || starts_with(name, "ZWorker") ||
-        starts_with(name, "ZDirector") || starts_with(name, "ZDriver")) return BAMBOO_THREAD_CONCURRENT_GC;
+        starts_with(name, "ZDirector") || starts_with(name, "ZDriver"))
+        return BAMBOO_THREAD_CONCURRENT_GC;
     if (starts_with(name, "Chunk Render") || starts_with(name, "Worker-Main-"))
         return BAMBOO_THREAD_BUILDER;
     if (starts_with(name, "IO-Worker-") ||
@@ -176,7 +179,8 @@ bool bamboo_game_switch(const char *environment, const char *property, bool fall
     if (value) return strcmp(value, "1") == 0;
 #ifdef __ANDROID__
     char configured[PROP_VALUE_MAX];
-    if (property && __system_property_get(property, configured)) return strcmp(configured, "1") == 0;
+    if (property && __system_property_get(property, configured))
+        return strcmp(configured, "1") == 0;
 #else
     (void)property;
 #endif
@@ -273,12 +277,16 @@ static bool read_task(int task_directory, pid_t tid, Task *task) {
     if (size <= 0) return false;
     stat[size] = 0;
     const char *first = strchr(stat, '('), *last = strrchr(stat, ')');
-    if (!first || !last || last <= first || (size_t)(last - first - 1) >= sizeof(task->name)) return false;
+    if (!first || !last || last <= first || (size_t)(last - first - 1) >= sizeof(task->name))
+        return false;
     const char *field = last + 2;
     unsigned long long utime = 0, stime = 0;
     for (int number = 3; number < 22; ++number) {
-        if (number == 14) utime = strtoull(field, NULL, 10);
-        else if (number == 15) stime = strtoull(field, NULL, 10);
+        if (number == 14) {
+            utime = strtoull(field, NULL, 10);
+        } else if (number == 15) {
+            stime = strtoull(field, NULL, 10);
+        }
         const char *space = strchr(field, ' ');
         if (!space) return false;
         field = space + 1;
@@ -339,7 +347,8 @@ static bool release_cap(ManagedTask *entry) {
 static bool restore_task(ManagedTask *entry) {
     if (!release_cap(entry)) return false;
     restore_affinity(entry);
-    if (entry->nice_changed && setpriority(PRIO_PROCESS, (id_t)entry->task.tid, entry->nice_value) == 0)
+    if (entry->nice_changed &&
+        setpriority(PRIO_PROCESS, (id_t)entry->task.tid, entry->nice_value) == 0)
         entry->nice_changed = false;
     return !entry->affinity_changed && !entry->nice_changed;
 }
@@ -423,15 +432,19 @@ static bool set_task_policy(ManagedTask *entry, const cpu_set_t *mask, int nice_
             affinity_error = errno;
         } else if (!CPU_EQUAL(mask, &current)) {
             if (!entry->affinity_changed) entry->affinity = current;
-            if (sched_setaffinity(tid, sizeof(*mask), mask) == 0) entry->affinity_changed = true;
-            else affinity_error = errno;
+            if (sched_setaffinity(tid, sizeof(*mask), mask) == 0) {
+                entry->affinity_changed = true;
+            } else {
+                affinity_error = errno;
+            }
         }
     }
     errno = 0;
     const int current_nice = getpriority(PRIO_PROCESS, (id_t)tid);
     if (errno) {
         nice_error = errno;
-    } else if ((negative_only && current_nice >= 0) || (nice_value < 0 && current_nice < nice_value)) {
+    } else if ((negative_only && current_nice >= 0) || (nice_value < 0 &&
+                                                        current_nice < nice_value)) {
         return !affinity_error;
     } else if (current_nice != nice_value) {
         if (!entry->nice_changed) entry->nice_value = current_nice;
@@ -445,7 +458,8 @@ static bool set_task_policy(ManagedTask *entry, const cpu_set_t *mask, int nice_
             nice_error = errno;
         }
     }
-    SCHED_LOG("BAMBOO_THREAD_SCHED tid=%d comm=\"%s\" reason=%s nice=%d affinity_errno=%d nice_errno=%d",
+    SCHED_LOG("BAMBOO_THREAD_SCHED tid=%d comm=\"%s\" reason=%s nice=%d "
+              "affinity_errno=%d nice_errno=%d",
               (int)tid, entry->task.name, reason, nice_value, affinity_error, nice_error);
     return !affinity_error && !nice_error;
 }
@@ -502,14 +516,27 @@ static bool inherited_render_policy(const Task *task, const RenderPolicy *policy
     if (errno || nice_value > 0) return false;
     // An unrestricted mask alone proves nothing. Only correct a known
     // child inheriting the exact priority we assigned, never its affinity.
-    if (!policy->owns_affinity && (nice_value >= 0 || !known_render_child(task->name))) return false;
+    if (!policy->owns_affinity && (nice_value >= 0 || !known_render_child(task->name)))
+        return false;
     if (nice_value == 0) {
         if (!known_render_child(task->name)) return false;
     } else if (nice_value != policy->nice_value && nice_value != policy->baseline_nice) {
         return false;
     }
     cpu_set_t current;
-    return !sched_getaffinity(task->tid, sizeof(current), &current) && CPU_EQUAL(&current, policy->owns_affinity ? &pools->high : &pools->allowed);
+    return !sched_getaffinity(task->tid, sizeof(current), &current) &&
+       CPU_EQUAL(&current, policy->owns_affinity ? &pools->high : &pools->allowed);
+}
+
+static const cpu_set_t *compiler_gc_mask(bool allow_wide, const BambooCpuPools *pools) {
+    if (!allow_wide) return &pools->background;
+    if (CPU_COUNT(&pools->non_prime)) return &pools->non_prime;
+    if (pools->high_count >= 4) return &pools->allowed;
+    return &pools->background;
+}
+
+static bool is_adpf_graphics_helper(const char *name) {
+    return strcmp(name, "mali-event-hand") == 0 || strcmp(name, "mali-cpu-comman") == 0;
 }
 
 static void apply_policy(ManagedTask *entry, BambooThreadRole role, const BambooCpuPools *pools,
@@ -518,26 +545,31 @@ static void apply_policy(ManagedTask *entry, BambooThreadRole role, const Bamboo
     int nice_value = 0;
     const char *reason = "role";
     switch (role) {
-        case BAMBOO_THREAD_RENDER: mask = monitor.pin_high ? &pools->high : NULL; nice_value = -10; break;
-        case BAMBOO_THREAD_SUBMIT: mask = monitor.pin_high ? &pools->high : NULL; nice_value = -8; break;
+        case BAMBOO_THREAD_RENDER:
+            mask = monitor.pin_high ? &pools->high : NULL;
+            nice_value = -10;
+            break;
+        case BAMBOO_THREAD_SUBMIT:
+            mask = monitor.pin_high ? &pools->high : NULL;
+            nice_value = -8;
+            break;
         case BAMBOO_THREAD_SERVER:
         case BAMBOO_THREAD_NORMAL:
             mask = CPU_COUNT(&pools->non_prime) ? &pools->non_prime : &pools->allowed;
             nice_value = 0;
             break;
         case BAMBOO_THREAD_COMPILER:
-            mask = compiler_non_prime && CPU_COUNT(&pools->non_prime)
-                ? &pools->non_prime : &pools->background;
+            mask = compiler_gc_mask(compiler_non_prime, pools);
             nice_value = 10;
             break;
         case BAMBOO_THREAD_CONCURRENT_GC:
-            mask = monitor.gc_non_prime && CPU_COUNT(&pools->non_prime)
-                ? &pools->non_prime : &pools->background;
+            mask = compiler_gc_mask(monitor.gc_non_prime, pools);
             nice_value = 10;
             break;
         case BAMBOO_THREAD_WORKER: mask = &pools->background; nice_value = 8; break;
         case BAMBOO_THREAD_BUILDER:
-            if (bamboo_game_switch("BAMBOO_DISABLE_BUILDER_NICE", "debug.bamboo.disable_builder", false)) {
+            if (bamboo_game_switch("BAMBOO_DISABLE_BUILDER_NICE", "debug.bamboo.disable_builder",
+                                   false)) {
                 entry->attempts_left = 0;
                 return;
             }
@@ -633,8 +665,9 @@ static bool candidate(BambooThreadRole role, const char *name) {
 static int desired_cap(BambooThreadRole role, bool hot, const Pressure *p) {
     if (role == BAMBOO_THREAD_OTHER && !hot) return 0;
     if (p->heat >= 3) return 10;
-    if (p->heat >= 2 && (role == BAMBOO_THREAD_COMPILER || role == BAMBOO_THREAD_BUILDER))
-        return role == BAMBOO_THREAD_COMPILER ? 10 : 8;
+    if (role == BAMBOO_THREAD_COMPILER || role == BAMBOO_THREAD_CONCURRENT_GC)
+        return (p->contended || p->heat >= 2) ? 10 : 0;
+    if (p->heat >= 2 && role == BAMBOO_THREAD_BUILDER) return 8;
     if (!hot || (!p->contended && p->heat < 2)) return 0;
     if (role == BAMBOO_THREAD_BUILDER) return 8;
     if (role == BAMBOO_THREAD_OTHER || role == BAMBOO_THREAD_NORMAL) return 6;
@@ -665,9 +698,11 @@ static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools) {
         // Android apps without sufficient RLIMIT_NICE cannot reverse a demotion.
         int target = cap > e->baseline_nice ? cap : e->baseline_nice;
         if (e->baseline_nice >= monitor.nice_floor && (e->lowered || target != e->baseline_nice)) {
-            if (!setpriority(PRIO_PROCESS, (id_t)tid, target))
+            if (!setpriority(PRIO_PROCESS, (id_t)tid, target)) {
                 e->lowered = target != e->baseline_nice;
-            else if (e->cap) return;
+            } else if (e->cap) {
+                return;
+            }
         }
         if (!e->lowered && !e->moved) return;
         e->cap = cap;
@@ -679,10 +714,12 @@ static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools) {
 static void control_task(int dir, ManagedTask *entry, const Task *task, BambooThreadRole role,
                          const BambooCpuPools *pools, int64_t now_ms, long clk_tck) {
     if (!entry->candidate || entry->attempts_left) return;
-    if (role == BAMBOO_THREAD_OTHER || role == BAMBOO_THREAD_BUILDER || role == BAMBOO_THREAD_NORMAL) {
+    if (role == BAMBOO_THREAD_OTHER || role == BAMBOO_THREAD_BUILDER ||
+        role == BAMBOO_THREAD_NORMAL) {
         const double load = demand(dir, entry, task, now_ms, clk_tck);
-        if (load < 0 || (entry->hot ? load > 0.10 : load < 0.25)) entry->streak = 0;
-        else if (++entry->streak >= 2) {
+        if (load < 0 || (entry->hot ? load > 0.10 : load < 0.25)) {
+            entry->streak = 0;
+        } else if (++entry->streak >= 2) {
             entry->hot = !entry->hot;
             entry->streak = 0;
         }
@@ -697,7 +734,8 @@ static int compare_tid(const void *left, const void *right) {
 
 static void publish_submitters(const pid_t *tids, size_t count) {
     pthread_mutex_lock(&monitor.lock);
-    if (monitor.submitter_count != count || (count && memcmp(monitor.submitters, tids, count * sizeof(*tids)))) {
+    if (monitor.submitter_count != count ||
+        (count && memcmp(monitor.submitters, tids, count * sizeof(*tids)))) {
         if (count) memcpy(monitor.submitters, tids, count * sizeof(*tids));
         monitor.submitter_count = count;
         atomic_fetch_add_explicit(&monitor.revision, 1, memory_order_release);
@@ -718,9 +756,9 @@ static void format_set(const cpu_set_t *mask, char *output, size_t capacity) {
     }
 }
 
-static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *capacity, pid_t *submitters,
-                         const BambooCpuPools *pools, bool compiler_non_prime, pid_t main_tid, long clk_tck,
-                         RenderPolicy *policy) {
+static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *capacity,
+                         pid_t *submitters, const BambooCpuPools *pools, bool compiler_non_prime,
+                         pid_t main_tid, long clk_tck, RenderPolicy *policy) {
     DIR *tasks = opendir("/proc/self/task");
     if (!tasks) return SIZE_MAX;
     // Sample before walking /proc so directory order cannot select a stale boost.
@@ -754,7 +792,8 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
         const BambooThreadRole role = (!is_render && task.tid == main_tid)
             ? BAMBOO_THREAD_EXEMPT
             : bamboo_thread_role(task.name, is_render);
-        if (role == BAMBOO_THREAD_SUBMIT && submitter_count < BAMBOO_ADPF_MAX_THREADS - 1) {
+        if ((role == BAMBOO_THREAD_SUBMIT || is_adpf_graphics_helper(task.name)) &&
+            submitter_count < BAMBOO_ADPF_MAX_THREADS - 1) {
             submitters[submitter_count++] = task.tid;
         }
         if (index < *tracked_count) {
@@ -762,10 +801,11 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
             if (entry->task.start == task.start) {
                 if (strcmp(entry->task.name, task.name) == 0) {
                     entry->seen = true;
-                    if (monitor.closed_loop)
+                    if (monitor.closed_loop) {
                         control_task(dirfd(tasks), entry, &task, role, pools, now_ms, clk_tck);
-                    else if (role == BAMBOO_THREAD_BUILDER)
+                    } else if (role == BAMBOO_THREAD_BUILDER) {
                         sample_builder(dirfd(tasks), entry, &task, pools, now_ms, clk_tck);
+                    }
                     if (entry->attempts_left)
                         apply_policy(entry, role, pools, compiler_non_prime, policy, clk_tck);
                     continue;
@@ -779,7 +819,8 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
         }
         if (role == BAMBOO_THREAD_STW || role == BAMBOO_THREAD_EXEMPT) continue;
         const bool dynamic = monitor.closed_loop && candidate(role, task.name);
-        const bool apply = role != BAMBOO_THREAD_OTHER || inherited_render_policy(&task, policy, pools);
+        const bool apply = role != BAMBOO_THREAD_OTHER ||
+            inherited_render_policy(&task, policy, pools);
         if (!apply && !dynamic) continue;
         if (*tracked_count == *capacity) {
             const size_t next = *capacity ? 2 * *capacity : 32;
@@ -792,7 +833,8 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
         *entry = (ManagedTask){.task = task, .sample_ms = now_ms, .attempts_left = apply ? 3u : 0u,
                                .candidate = dynamic, .seen = true};
         if (role == BAMBOO_THREAD_BUILDER || dynamic) {
-            entry->ticks_only = bamboo_game_switch("BAMBOO_BUILDER_TICKS_ONLY", "debug.bamboo.builder_ticks", false);
+            entry->ticks_only = bamboo_game_switch("BAMBOO_BUILDER_TICKS_ONLY",
+                                                   "debug.bamboo.builder_ticks", false);
             entry->has_schedstat = !entry->ticks_only && read_schedstat(dirfd(tasks), task.tid,
                                                   &entry->sched_run_ns, &entry->sched_wait_ns);
             entry->sched_valid = entry->has_schedstat;
@@ -803,8 +845,11 @@ static size_t scan_tasks(ManagedTask **tracked, size_t *tracked_count, size_t *c
     closedir(tasks);
     if (!complete) return SIZE_MAX;
     for (size_t i = 0; i < *tracked_count;) {
-        if ((*tracked)[i].seen) ++i;
-        else (*tracked)[i] = (*tracked)[--*tracked_count];
+        if ((*tracked)[i].seen) {
+            ++i;
+        } else {
+            (*tracked)[i] = (*tracked)[--*tracked_count];
+        }
     }
     qsort(submitters, submitter_count, sizeof(*submitters), compare_tid);
     return submitter_count;
@@ -815,14 +860,18 @@ static void *watch_tasks(void *unused) {
     pthread_setname_np(pthread_self(), "BambooSched");
     (void)setpriority(PRIO_PROCESS, 0, 12);
     const BambooCpuPools *pools = bamboo_cpu_pools();
-    const bool legacy = bamboo_game_switch("BAMBOO_SCHED_LEGACY", "debug.bamboo.sched_legacy", false);
-    monitor.closed_loop = !legacy && bamboo_game_switch("BAMBOO_CLOSED_LOOP_SCHED", "debug.bamboo.closed_loop_sched", true);
+    const bool legacy = bamboo_game_switch("BAMBOO_SCHED_LEGACY", "debug.bamboo.sched_legacy",
+                                           false);
+    monitor.closed_loop = !legacy &&
+        bamboo_game_switch("BAMBOO_CLOSED_LOOP_SCHED", "debug.bamboo.closed_loop_sched", true);
     monitor.pressure = (Pressure){0};
     struct rlimit limit;
     monitor.nice_floor = getrlimit(RLIMIT_NICE, &limit) ? 20 :
         limit.rlim_cur >= 40 ? -20 : 20 - (int)limit.rlim_cur;
-    monitor.pin_high = legacy || bamboo_game_switch("BAMBOO_RENDER_HIGH_AFFINITY", "debug.bamboo.render_high_affinity", false);
-    monitor.gc_non_prime = !legacy && bamboo_game_switch("BAMBOO_GC_NON_PRIME", "debug.bamboo.gc_non_prime", true);
+    monitor.pin_high = legacy || bamboo_game_switch("BAMBOO_RENDER_HIGH_AFFINITY",
+                                                    "debug.bamboo.render_high_affinity", false);
+    monitor.gc_non_prime = !legacy &&
+        bamboo_game_switch("BAMBOO_GC_NON_PRIME", "debug.bamboo.gc_non_prime", true);
     // Preserve the old two-cluster partition for the same-package baseline.
     BambooCpuPools original = *pools;
     if (legacy && (unsigned)CPU_COUNT(&pools->prime) == pools->high_count) {
@@ -830,7 +879,8 @@ static void *watch_tasks(void *unused) {
         CPU_ZERO(&original.non_prime);
         pools = &original;
     }
-    const bool compiler_non_prime = CPU_COUNT(&pools->non_prime) &&
+    const bool wide_pool = CPU_COUNT(&pools->non_prime) || (!legacy && pools->high_count >= 4);
+    const bool compiler_non_prime = wide_pool &&
         bamboo_game_switch("BAMBOO_C2_NON_PRIME", "debug.bamboo.c2_non_prime", true);
     const pid_t main_tid = getpid();
     const long clk_tck = sysconf(_SC_CLK_TCK);
@@ -838,16 +888,18 @@ static void *watch_tasks(void *unused) {
     format_set(&pools->background, bg, sizeof(bg));
     format_set(&pools->high, high, sizeof(high));
     format_set(&pools->prime, prime, sizeof(prime));
-    SCHED_LOG("BAMBOO_THREAD_SCHED bg=%s high=%s prime=%s render_tid=%d c2_non_prime=%d pin_high=%d gc_non_prime=%d closed_loop=%d nice_floor=%d",
-              bg, high, prime, (int)monitor.render_tid, compiler_non_prime, monitor.pin_high, monitor.gc_non_prime,
-              monitor.closed_loop, monitor.nice_floor);
+    SCHED_LOG("BAMBOO_THREAD_SCHED bg=%s high=%s prime=%s render_tid=%d c2_non_prime=%d "
+              "pin_high=%d gc_non_prime=%d closed_loop=%d nice_floor=%d",
+              bg, high, prime, (int)monitor.render_tid, compiler_non_prime, monitor.pin_high,
+              monitor.gc_non_prime, monitor.closed_loop, monitor.nice_floor);
 
     ManagedTask *tracked = NULL;
     size_t tracked_count = 0, capacity = 0, previous_count = SIZE_MAX;
     pid_t previous[BAMBOO_ADPF_MAX_THREADS - 1];
     RenderPolicy policy = {0};
     const bool sanitize = pools->split &&
-        !bamboo_game_switch("BAMBOO_DISABLE_INHERIT_CLEANUP", "debug.bamboo.disable_inherit", false);
+        !bamboo_game_switch("BAMBOO_DISABLE_INHERIT_CLEANUP", "debug.bamboo.disable_inherit",
+            false);
     unsigned warmup_scans = 0;
     for (;;) {
         pid_t submitters[BAMBOO_ADPF_MAX_THREADS - 1];
@@ -856,7 +908,8 @@ static void *watch_tasks(void *unused) {
                                         sanitize ? &policy : NULL);
         // Wait for a stable list before changing the hint session on thread startup or teardown.
         if (count != SIZE_MAX) {
-            if (count == previous_count && !memcmp(previous, submitters, count * sizeof(*submitters))) {
+            if (count == previous_count &&
+                !memcmp(previous, submitters, count * sizeof(*submitters))) {
                 publish_submitters(submitters, count);
             }
             memcpy(previous, submitters, count * sizeof(*submitters));
@@ -878,7 +931,8 @@ static void *watch_tasks(void *unused) {
         } else {
             until.tv_sec += 2;
         }
-        while (!monitor.stopping && pthread_cond_timedwait(&monitor.wake, &monitor.lock, &until) == 0) {}
+        while (!monitor.stopping &&
+               pthread_cond_timedwait(&monitor.wake, &monitor.lock, &until) == 0) {}
         const bool stopping = monitor.stopping;
         pthread_mutex_unlock(&monitor.lock);
         if (stopping) break;
@@ -887,7 +941,8 @@ static void *watch_tasks(void *unused) {
     if (tasks) {
         for (size_t i = 0; i < tracked_count; ++i) {
             Task active;
-            if (read_task(dirfd(tasks), tracked[i].task.tid, &active) && active.start == tracked[i].task.start) {
+            if (read_task(dirfd(tasks), tracked[i].task.tid, &active) &&
+                active.start == tracked[i].task.start) {
                 restore_task(&tracked[i]);
             }
         }
@@ -898,7 +953,8 @@ static void *watch_tasks(void *unused) {
 }
 
 bool bamboo_thread_sched_start(pid_t render_tid) {
-    if (bamboo_game_switch("BAMBOO_DISABLE_THREAD_SCHED", "debug.bamboo.disable_thread_sched", false)) {
+    if (bamboo_game_switch("BAMBOO_DISABLE_THREAD_SCHED", "debug.bamboo.disable_thread_sched",
+                           false)) {
         SCHED_LOG("BAMBOO_THREAD_SCHED disabled=1 render_tid=%d", (int)render_tid);
         return false;
     }

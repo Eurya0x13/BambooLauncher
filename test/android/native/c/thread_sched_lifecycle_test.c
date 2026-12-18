@@ -63,7 +63,8 @@ int __wrap_sched_setaffinity(pid_t tid, size_t size, const cpu_set_t *mask) {
     return 0;
 }
 
-int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *lock, const struct timespec *deadline) {
+int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *lock,
+                                  const struct timespec *deadline) {
     struct timespec now;
     assert(!clock_gettime(fallback ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now));
     assert(labs(deadline->tv_sec - now.tv_sec) <= 2);

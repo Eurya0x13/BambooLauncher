@@ -141,8 +141,9 @@ static void check_roles(void) {
 static void check_jvm_defaults(void) {
     BambooCpuPools pools = {.count = 8, .background_count = 4, .high_count = 4, .split = true};
     BambooJvmTuning storage;
-    const char *args[16] = {"-XX:MaxGCPauseMillis=70", "-XX:ConcGCThreads=2", "-XX:G1ReservePercent=20",
-                            "-XX:CICompilerCount=4", "-Dmax.bg.threads=6", "-XX:-UsePerfData"};
+    const char *args[16] = {"-XX:MaxGCPauseMillis=70", "-XX:ConcGCThreads=2",
+        "-XX:G1ReservePercent=20", "-XX:CICompilerCount=4", "-Dmax.bg.threads=6",
+        "-XX:-UsePerfData"};
     size_t count = bamboo_jvm_append_defaults(args, 5, 6, LENGTH(args), &pools, &storage);
     assert(count == 10);
     assert(contains(args, count, "-XX:+UseG1GC"));
@@ -154,11 +155,12 @@ static void check_jvm_defaults(void) {
     assert(!contains(args, count, "-XX:CICompilerCount=2"));
     assert(!contains(args, count, "-Dmax.bg.threads=4"));
 
-    const char *collectors[] = {"-XX:+UseG1GC", "-XX:+UseZGC", "-XX:+UseShenandoahGC", "-XX:+UseSerialGC",
-                                "-XX:+UseParallelGC", "-XX:+UseEpsilonGC", "-XX:-UseG1GC"};
+    const char *collectors[] = {"-XX:+UseG1GC", "-XX:+UseZGC", "-XX:+UseShenandoahGC",
+        "-XX:+UseSerialGC", "-XX:+UseParallelGC", "-XX:+UseEpsilonGC", "-XX:-UseG1GC"};
     for (size_t i = 0; i < LENGTH(collectors); ++i) {
         const char *explicit_gc[8] = {collectors[i], "-XX:ReservedCodeCacheSize=160m"};
-        count = bamboo_jvm_append_defaults(explicit_gc, 2, 2, LENGTH(explicit_gc), &pools, &storage);
+        count = bamboo_jvm_append_defaults(explicit_gc, 2, 2, LENGTH(explicit_gc), &pools,
+                                           &storage);
         assert(count == 4);
         assert(strcmp(explicit_gc[0], collectors[i]) == 0);
         assert(strcmp(explicit_gc[2], "-XX:CICompilerCount=2") == 0);
@@ -180,12 +182,14 @@ static void check_jvm_defaults(void) {
     count = bamboo_jvm_append_defaults(pinned, 2, 2, LENGTH(pinned), &pools, &storage);
     assert(contains(pinned, count, "-XX:ReservedCodeCacheSize=256m"));
     assert(!contains(pinned, count, "-XX:ReservedCodeCacheSize=157286400"));
-    const char *overrides[16] = {"-XX:ConcGCThreads=6", "-XX:ConcGCThreads=2", "-XX:ProfiledCodeHeapSize=96m"};
+    const char *overrides[16] = {"-XX:ConcGCThreads=6", "-XX:ConcGCThreads=2",
+        "-XX:ProfiledCodeHeapSize=96m"};
     count = bamboo_jvm_append_defaults(overrides, 3, 3, LENGTH(overrides), &pools, &storage);
     assert(contains(overrides, count, "-XX:ParallelGCThreads=4"));
     assert(!contains(overrides, count, "-XX:ReservedCodeCacheSize=128m"));
     const char *explicit_pools[16] = {"-XX:ConcGCThreads=6", "-XX:ParallelGCThreads=8"};
-    count = bamboo_jvm_append_defaults(explicit_pools, 2, 2, LENGTH(explicit_pools), &pools, &storage);
+    count = bamboo_jvm_append_defaults(explicit_pools, 2, 2, LENGTH(explicit_pools), &pools,
+                                       &storage);
     assert(contains(explicit_pools, count, "-XX:ParallelGCThreads=8"));
     assert(!contains(explicit_pools, count, "-XX:ParallelGCThreads=6"));
 }

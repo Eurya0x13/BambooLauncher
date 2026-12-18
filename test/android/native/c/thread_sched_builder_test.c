@@ -46,7 +46,10 @@ int __wrap_openat(int dir, const char *path, int flags, ...) {
 }
 
 int __wrap_clock_gettime(clockid_t clock, struct timespec *now) {
-    if (clock == CLOCK_BOOTTIME) { *now = (struct timespec){.tv_sec = boot_seconds}; return 0; }
+    if (clock == CLOCK_BOOTTIME) {
+        *now = (struct timespec){.tv_sec = boot_seconds};
+        return 0;
+    }
     assert(clock == CLOCK_MONOTONIC);
     now->tv_sec = ++sample_time;
     now->tv_nsec = 0;
@@ -98,7 +101,8 @@ static void scan(unsigned cpu_ticks, bool fail) {
     assert(scan_tasks(&tasks, &count, &capacity, submitters, &pools, false, 0, 100, &policy) == 0);
 }
 
-static void scan_sched(unsigned cpu_ticks, unsigned long long run_ms, unsigned long long wait_ms, bool fail) {
+static void scan_sched(unsigned cpu_ticks, unsigned long long run_ms, unsigned long long wait_ms,
+                       bool fail) {
     sched_run_ns += run_ms * 1000000ULL;
     sched_wait_ns += wait_ms * 1000000ULL;
     scan(cpu_ticks, fail);
@@ -207,7 +211,8 @@ int main(void) {
     mask = pools.high;
     current_nice = -10;
     scan(90, false);
-    assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
+    assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) &&
+           current_nice == 0);
     // OEM boosters (e.g. HyperOS) can raise Render thread to nice -20; children inheriting -20 +
     // high
     // must still be sanitized back to allowed + nice 0.
@@ -217,7 +222,8 @@ int main(void) {
     current_nice = -20;
     writes = nice_writes = 0;
     scan(50, false);
-    assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
+    assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) &&
+           current_nice == 0);
     // Switching role restores the original affinity/nice before applying the new role.
     comm = "DH-LOD Builder ";
     writes = nice_writes = 0;
@@ -282,7 +288,8 @@ int main(void) {
     scan(0, false);
     scan(50, false);
     scan(50, false);
-    assert(current_nice == -10 && !nice_writes && writes == 1 && CPU_EQUAL(&mask, &pools.background));
+    assert(current_nice == -10 && !nice_writes && writes == 1 &&
+           CPU_EQUAL(&mask, &pools.background));
     assert(unsetenv("BAMBOO_DISABLE_BUILDER_NICE") == 0);
 
     // Contended builders with low execution time but high runqueue wait still count as busy.
@@ -410,7 +417,8 @@ int main(void) {
     assert(!candidate(BAMBOO_THREAD_SERVER, "Server thread"));
     assert(!candidate(BAMBOO_THREAD_STW, "VM Thread"));
     const char *protected[] = {"Netty Local IO", "Netty Server IO", "Finalizer", "Reference Handl",
-        "Service Thread", "Monitor Deflati", "Common-Cleaner", "Signal Dispatch", "VsyncReceiver", "InsetsAnimation"};
+        "Service Thread", "Monitor Deflati", "Common-Cleaner", "Signal Dispatch", "VsyncReceiver",
+        "InsetsAnimation"};
     for (size_t i = 0; i < sizeof(protected) / sizeof(*protected); ++i)
         assert(!candidate(bamboo_thread_role(protected[i], false), protected[i]));
     Pressure severe = {.heat = 3};
@@ -513,6 +521,54 @@ int main(void) {
     CPU_SET(1, &mask);
     adjust_cap(&compiler, 10, &pools);
     assert(!compiler.moved && !compiler.lowered);
+
+    // On 4+4 (no distinct prime cluster, >= 4 big cores), compiler and concurrent GC
+    // use all cores while calm and demote to background under contention or thermal pressure.
+    BambooCpu quad[] = {{0,1},{1,1},{2,1},{3,1},{4,2},{5,2},{6,2},{7,2}};
+    pools = bamboo_cpu_partition(quad, 8);
+    assert(CPU_COUNT(&pools.non_prime) == 0 && pools.high_count == 4);
+    monitor.gc_non_prime = true;
+    monitor.nice_floor = -20;
+    monitor.pressure = (Pressure){0};
+    mask = pools.allowed;
+    current_nice = 0;
+    ManagedTask c2 = {.task.tid = getpid(), .attempts_left = 1, .candidate = true};
+    apply_policy(&c2, BAMBOO_THREAD_COMPILER, &pools, true, NULL, 100);
+    assert(CPU_EQUAL(&mask, &pools.allowed) && current_nice == 10);
+    monitor.pressure.contended = true;
+    control_task(-1, &c2, &c2.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
+    assert(CPU_EQUAL(&mask, &pools.background) && current_nice == 10 && c2.moved);
+    monitor.pressure.contended = false;
+    control_task(-1, &c2, &c2.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
+    assert(CPU_EQUAL(&mask, &pools.allowed) && current_nice == 10 && !c2.moved);
+    ManagedTask g1 = {.task.tid = getpid(), .attempts_left = 1, .candidate = true};
+    mask = pools.allowed;
+    current_nice = 0;
+    apply_policy(&g1, BAMBOO_THREAD_CONCURRENT_GC, &pools, true, NULL, 100);
+    assert(CPU_EQUAL(&mask, &pools.allowed) && current_nice == 10);
+    monitor.pressure.contended = true;
+    control_task(-1, &g1, &g1.task, BAMBOO_THREAD_CONCURRENT_GC, &pools, 0, 100);
+    assert(CPU_EQUAL(&mask, &pools.background) && g1.moved);
+    monitor.pressure.contended = false;
+    control_task(-1, &g1, &g1.task, BAMBOO_THREAD_CONCURRENT_GC, &pools, 0, 100);
+    assert(CPU_EQUAL(&mask, &pools.allowed) && !g1.moved);
+
+    // On 4+2 (< 4 big cores), compiler and concurrent GC remain on background cores.
+    BambooCpu hexa[] = {{0,1},{1,1},{2,1},{3,1},{4,2},{5,2}};
+    pools = bamboo_cpu_partition(hexa, 6);
+    mask = pools.allowed;
+    current_nice = 0;
+    ManagedTask c2_small = {.task.tid = getpid(), .attempts_left = 1, .candidate = true};
+    apply_policy(&c2_small, BAMBOO_THREAD_COMPILER, &pools, true, NULL, 100);
+    assert(CPU_EQUAL(&mask, &pools.background) && current_nice == 10);
+
+    // Mali event/command driver helpers are collected for ADPF without losing EXEMPT role.
+    assert(bamboo_thread_role("mali-event-hand", false) == BAMBOO_THREAD_EXEMPT);
+    assert(bamboo_thread_role("mali-cpu-comman", false) == BAMBOO_THREAD_EXEMPT);
+    assert(is_adpf_graphics_helper("mali-event-hand"));
+    assert(is_adpf_graphics_helper("mali-cpu-comman"));
+    assert(!is_adpf_graphics_helper("AudioTrack"));
+
     free(tasks);
     puts("Builder affinity recovery, retry and inheritance sanitization passed");
 }
