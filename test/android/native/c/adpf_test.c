@@ -12,14 +12,38 @@
 static unsigned starts, stops, creates, closes, updates, reports, revision;
 static bool nohal, deny_session, refuse_update;
 static int64_t now_ns, last_report, target_ns;
-static bool reject_target, modern, partial, legacy, reject_split;
+static bool reject_target, modern, partial, legacy, reject_split, graphics_api, reject_gfx;
 static int64_t cpu_ns;
-static unsigned resets, changes, releases, splits;
-static bool efficiency;
+static unsigned resets, changes, releases, splits, cfg_creates, cfg_releases, gfx_creates;
+static size_t gfx_limit = 5, last_cfg_tids;
+static bool efficiency, last_cfg_gfx;
 typedef struct { int64_t start, total, cpu, gpu; } Work;
+typedef struct { int dummy; } Config;
 static Work work;
+static Config cfg;
+static Config *allocate_cfg(void) {
+    ++cfg_creates;
+    return &cfg;
+}
+static void free_cfg(Config *c) {
+    assert(c == &cfg);
+    ++cfg_releases;
+}
+static void cfg_set_tids(Config *c, const pid_t *tids, size_t count) {
+    assert(c == &cfg && tids && count > 0);
+    last_cfg_tids = count;
+}
+static void cfg_set_target(Config *c, int64_t n) { assert(c == &cfg && n > 0); }
+static void cfg_set_gfx(Config *c, bool enabled) {
+    assert(c == &cfg);
+    last_cfg_gfx = enabled;
+}
+static bool feature_supported(int32_t feature) { return feature == 3 && graphics_api; }
 static Work *allocate_work(void) { return &work; }
-static void release_work(Work *w) { assert(w == &work); ++releases; }
+static void release_work(Work *w) {
+    assert(w == &work);
+    ++releases;
+}
 static void start(Work *w, int64_t n) { w->start = n; }
 static void total(Work *w, int64_t n) { w->total = n; }
 static void cpu(Work *w, int64_t n) { w->cpu = n; }
@@ -47,6 +71,23 @@ bool bamboo_game_switch(const char *env, const char *property, bool fallback) {
 static pid_t render_tid, submit_tid;
 static struct APerformanceHintManager { int id; } manager;
 static struct APerformanceHintSession { int id; } sessions[8];
+static int max_gfx_threads(void *owner) {
+    assert(owner == &manager);
+    return (int)gfx_limit;
+}
+static int create_using_config(void *owner, Config *c, struct APerformanceHintSession **out) {
+    assert(owner == &manager && c == &cfg && out);
+    ++gfx_creates;
+    if (reject_gfx) {
+        // Simulate EBUSY returning a session handle that caller must close before fallback.
+        *out = &sessions[7];
+        return 16;
+    }
+    assert(creates < 7);
+    ++creates;
+    *out = &sessions[creates - 1];
+    return 0;
+}
 
 int __android_log_print(int priority, const char *tag, const char *format, ...) {
     (void)priority;
@@ -96,8 +137,8 @@ static void check_threads(const pid_t *tids, size_t count) {
     if (submit_tid) assert(tids[1] == submit_tid);
 }
 
-static struct APerformanceHintSession *create(struct APerformanceHintManager *owner, const pid_t *tids,
-                                              size_t count, int64_t target) {
+static struct APerformanceHintSession *create(struct APerformanceHintManager *owner,
+                                              const pid_t *tids, size_t count, int64_t target) {
     assert(owner == &manager && target == 8333333);
     check_threads(tids, count);
     assert(creates < 8);
@@ -107,7 +148,11 @@ static struct APerformanceHintSession *create(struct APerformanceHintManager *ow
 
 static int set_threads(struct APerformanceHintSession *session, const pid_t *tids, size_t count) {
     assert(session);
-    check_threads(tids, count);
+    if (graphics_api && gfx_limit == 1) {
+        assert(count == 1u && tids[0] == render_tid);
+    } else {
+        check_threads(tids, count);
+    }
     ++updates;
     return refuse_update ? -1 : 0;
 }
@@ -149,6 +194,19 @@ void *test_dlsym(void *handle, const char *name) {
         if (!strcmp(name, "AWorkDuration_setActualTotalDurationNanos")) return total;
         if (!strcmp(name, "AWorkDuration_setActualCpuDurationNanos")) return cpu;
         if (!partial && !strcmp(name, "AWorkDuration_setActualGpuDurationNanos")) return gpu;
+        if (graphics_api) {
+            if (!strcmp(name, "APerformanceHint_createSessionUsingConfig"))
+                return create_using_config;
+            if (!strcmp(name, "APerformanceHint_getMaxGraphicsPipelineThreadsCount"))
+                return max_gfx_threads;
+            if (!strcmp(name, "APerformanceHint_isFeatureSupported")) return feature_supported;
+            if (!strcmp(name, "ASessionCreationConfig_create")) return allocate_cfg;
+            if (!strcmp(name, "ASessionCreationConfig_release")) return free_cfg;
+            if (!strcmp(name, "ASessionCreationConfig_setTids")) return cfg_set_tids;
+            if (!strcmp(name, "ASessionCreationConfig_setTargetWorkDurationNanos"))
+                return cfg_set_target;
+            if (!strcmp(name, "ASessionCreationConfig_setGraphicsPipeline")) return cfg_set_gfx;
+        }
     }
     if (!strcmp(name, "APerformanceHint_getManager")) return get_manager;
     if (!strcmp(name, "APerformanceHint_createSession")) return create;
@@ -195,6 +253,25 @@ int main(int argc, char **argv) {
         assert(!bamboo_adpf_frame_pressure());
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "graphics")) {
+        modern = true;
+        graphics_api = true;
+        gfx_limit = 1;
+        submit_tid = gettid() + 1;
+        bamboo_adpf_set_foreground(true, 1);
+        present();
+        assert(gfx_creates == 1 && creates == 1 && cfg_creates == 1 && cfg_releases == 1);
+        assert(last_cfg_gfx && last_cfg_tids == 1);
+        // EBUSY closes the returned handle and falls back cleanly to createSession.
+        reject_gfx = true;
+        refuse_update = true;
+        ++revision;
+        present();
+        assert(gfx_creates == 2 && creates == 2 && closes == 2 && cfg_releases == 2);
+        bamboo_adpf_reset_session();
+        assert(closes == 3);
+        return 0;
+    }
     if (argc > 1) {
         legacy = !strcmp(argv[1], "legacy");
         partial = !strcmp(argv[1], "partial");
@@ -210,9 +287,12 @@ int main(int argc, char **argv) {
             return 0;
         }
         assert(efficiency && changes == 1 && !resets);
-        if (partial) assert(!splits && reports == 1 && last_report == 6000000);
-        else assert(splits == 1 && work.total == 6000000 && work.cpu == 4000000 &&
-                    work.start == 16000000 && !work.gpu && !reports);
+        if (partial) {
+            assert(!splits && reports == 1 && last_report == 6000000);
+        } else {
+            assert(splits == 1 && work.total == 6000000 && work.cpu == 4000000 &&
+                   work.start == 16000000 && !work.gpu && !reports);
+        }
         bamboo_adpf_scene(2);
         present();
         assert(!efficiency && changes == 2 && resets == 1);

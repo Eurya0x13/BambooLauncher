@@ -25,7 +25,10 @@ typedef int (*ReportActualFn)(APerformanceHintSession *, int64_t);
 typedef void (*CloseSessionFn)(APerformanceHintSession *);
 
 typedef struct AWorkDuration AWorkDuration;
+typedef struct ASessionCreationConfig ASessionCreationConfig;
 typedef void (*WorkSetter)(AWorkDuration *, int64_t);
+
+enum { BAMBOO_APERF_HINT_GRAPHICS_PIPELINE = 3 };
 
 // Scene bits match StartupSignals. A generation preserves short transitions
 // (including replacing one world with another) between two presents.
@@ -59,6 +62,15 @@ static struct {
     int (*report2)(APerformanceHintSession *, AWorkDuration *);
     int (*prefer)(APerformanceHintSession *, bool);
     int (*reset)(APerformanceHintSession *, bool, bool, const char *);
+    int (*create_session_config)(APerformanceHintManager *, ASessionCreationConfig *,
+                                 APerformanceHintSession **);
+    int (*max_gfx_threads)(APerformanceHintManager *);
+    bool (*feature_supported)(int32_t);
+    ASessionCreationConfig *(*create_config)(void);
+    void (*release_config)(ASessionCreationConfig *);
+    void (*config_tids)(ASessionCreationConfig *, const pid_t *, size_t);
+    void (*config_target)(ASessionCreationConfig *, int64_t);
+    void (*config_graphics)(ASessionCreationConfig *, bool);
     AWorkDuration *(*create_work)(void);
     void (*release_work)(AWorkDuration *);
     WorkSetter start, total, cpu, gpu;
@@ -66,7 +78,8 @@ static struct {
     int64_t cpu_start_ns, sleep_cpu_ns;
     unsigned scene;
     int preference;
-    bool resume, reported, vulkan, modern;
+    size_t max_graphics_threads;
+    bool resume, reported, vulkan, modern, graphics_pipeline;
     APerformanceHintManager *manager;
     APerformanceHintSession *session;
     pid_t render_tid;
@@ -145,9 +158,12 @@ static void load_api_locked(void) {
         return;
     }
     adpf.loaded = true;
-    const bool legacy = bamboo_game_switch("BAMBOO_SCHED_LEGACY", "debug.bamboo.sched_legacy", false);
-    adpf.vulkan = !legacy && bamboo_game_switch("BAMBOO_ADPF_VULKAN", "debug.bamboo.adpf_vulkan", true);
-    adpf.modern = !legacy && bamboo_game_switch("BAMBOO_ADPF_MODERN", "debug.bamboo.adpf_modern", true);
+    const bool legacy = bamboo_game_switch("BAMBOO_SCHED_LEGACY", "debug.bamboo.sched_legacy",
+                                           false);
+    adpf.vulkan = !legacy &&
+        bamboo_game_switch("BAMBOO_ADPF_VULKAN", "debug.bamboo.adpf_vulkan", true);
+    adpf.modern = !legacy &&
+        bamboo_game_switch("BAMBOO_ADPF_MODERN", "debug.bamboo.adpf_modern", true);
     void *lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         return;
@@ -168,6 +184,14 @@ static void load_api_locked(void) {
 #define LOAD(field, name) adpf.field = (__typeof__(adpf.field))dlsym(lib, name)
     LOAD(prefer, "APerformanceHint_setPreferPowerEfficiency");
     LOAD(reset, "APerformanceHint_notifyWorkloadReset");
+    LOAD(create_session_config, "APerformanceHint_createSessionUsingConfig");
+    LOAD(max_gfx_threads, "APerformanceHint_getMaxGraphicsPipelineThreadsCount");
+    LOAD(feature_supported, "APerformanceHint_isFeatureSupported");
+    LOAD(create_config, "ASessionCreationConfig_create");
+    LOAD(release_config, "ASessionCreationConfig_release");
+    LOAD(config_tids, "ASessionCreationConfig_setTids");
+    LOAD(config_target, "ASessionCreationConfig_setTargetWorkDurationNanos");
+    LOAD(config_graphics, "ASessionCreationConfig_setGraphicsPipeline");
     LOAD(report2, "APerformanceHint_reportActualWorkDuration2");
     LOAD(create_work, "AWorkDuration_create");
     LOAD(release_work, "AWorkDuration_release");
@@ -178,6 +202,12 @@ static void load_api_locked(void) {
 #undef LOAD
     if (!adpf.create_work || !adpf.release_work || !adpf.start || !adpf.total ||
         !adpf.cpu || !adpf.gpu) adpf.report2 = NULL;
+    if (adpf.create_session_config && adpf.create_config && adpf.release_config &&
+        adpf.config_tids && adpf.config_target && adpf.config_graphics &&
+        (!adpf.feature_supported || adpf.feature_supported(BAMBOO_APERF_HINT_GRAPHICS_PIPELINE))) {
+        const int limit = adpf.max_gfx_threads ? adpf.max_gfx_threads(adpf.manager) : 0;
+        if (limit > 0) adpf.max_graphics_threads = (size_t)limit;
+    }
 }
 
 static void release_work_locked(void) {
@@ -195,6 +225,7 @@ static void close_session_locked(void) {
     }
     adpf.session = NULL;
     adpf.session_attempted = false;
+    adpf.graphics_pipeline = false;
     adpf.render_tid = 0;
     adpf.target_ns = 0;
     adpf.frame_start_ns = 0;
@@ -203,24 +234,62 @@ static void close_session_locked(void) {
     adpf.retry_threads_ns = 0;
 }
 
+static APerformanceHintSession *create_session_locked(const pid_t *tids, size_t count,
+                                                      int64_t target_ns, size_t *applied_count,
+                                                      bool *graphics) {
+    *graphics = false;
+    *applied_count = count;
+    if (adpf.max_graphics_threads > 0) {
+        const size_t gfx_count = count < adpf.max_graphics_threads
+            ? count : adpf.max_graphics_threads;
+        ASessionCreationConfig *config = adpf.create_config();
+        if (config) {
+            adpf.config_tids(config, tids, gfx_count);
+            adpf.config_target(config, target_ns);
+            adpf.config_graphics(config, true);
+            APerformanceHintSession *session = NULL;
+            const int status = adpf.create_session_config(adpf.manager, config, &session);
+            adpf.release_config(config);
+            if (status == 0 && session) {
+                *graphics = true;
+                *applied_count = gfx_count;
+                return session;
+            }
+            // EBUSY can still return a session handle with undefined behavior.
+            if (session) adpf.close_session(session);
+        }
+    }
+    return adpf.create_session(adpf.manager, tids, count, target_ns);
+}
+
 static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now) {
     pid_t tids[BAMBOO_ADPF_MAX_THREADS] = {tid};
     const size_t count = 1 + bamboo_thread_sched_submitters(tids + 1, BAMBOO_ADPF_MAX_THREADS - 1);
+    size_t applied_count = count;
+    if (adpf.graphics_pipeline && adpf.max_graphics_threads &&
+        count > adpf.max_graphics_threads) {
+        applied_count = adpf.max_graphics_threads;
+    }
     const char *action = "setThreads";
-    if (!adpf.session || !adpf.set_threads || adpf.set_threads(adpf.session, tids, count) != 0) {
-        APerformanceHintSession *replacement = adpf.create_session(adpf.manager, tids, count, target_ns);
+    if (!adpf.session || !adpf.set_threads ||
+        adpf.set_threads(adpf.session, tids, applied_count) != 0) {
+        bool graphics = false;
+        APerformanceHintSession *replacement = create_session_locked(tids, count, target_ns,
+                                                                     &applied_count, &graphics);
         if (!replacement) {
             // Keep a working session on transient failure. Unsupported devices
             // only retry when the thread set or window changes.
             if (adpf.session) adpf.retry_threads_ns = now + INT64_C(2000000000);
             __android_log_print(ANDROID_LOG_INFO, TAG,
-                                "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu active_session=%d target_ns=%lld",
+                                "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu "
+                                "active_session=%d target_ns=%lld",
                                 (int)tid, count, adpf.session != NULL, (long long)target_ns);
             return;
         }
         if (adpf.session) adpf.close_session(adpf.session);
         release_work_locked();
         adpf.session = replacement;
+        adpf.graphics_pipeline = graphics;
         adpf.preference = -1;
         adpf.reported = false;
         if (adpf.report2) adpf.work = adpf.create_work();
@@ -228,19 +297,20 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         adpf.target_ns = target_ns;
-        action = "createSession";
+        action = graphics ? "createSessionGraphics" : "createSession";
     }
     char members[BAMBOO_ADPF_MAX_THREADS * 12] = {0};
     size_t used = 0;
-    for (size_t i = 0; i < count && used < sizeof(members) - 1; ++i) {
+    for (size_t i = 0; i < applied_count && used < sizeof(members) - 1; ++i) {
         const size_t remaining = sizeof(members) - used;
         const int wrote = snprintf(members + used, remaining, "%s%d", i ? "," : "", (int)tids[i]);
         if (wrote < 0) break;
         used += (size_t)wrote < remaining ? (size_t)wrote : remaining - 1;
     }
     __android_log_print(ANDROID_LOG_INFO, TAG,
-                        "BAMBOO_ADPF_SESSION render_tid=%d adpf_tids=%s action=%s target_ns=%lld",
-                        (int)tid, members, action, (long long)target_ns);
+                        "BAMBOO_ADPF_SESSION render_tid=%d adpf_tids=%s action=%s "
+                        "graphics=%d target_ns=%lld",
+                        (int)tid, members, action, adpf.graphics_pipeline, (long long)target_ns);
 }
 
 void bamboo_adpf_set_foreground(bool foreground, uint64_t revision) {
@@ -312,7 +382,8 @@ static void report_locked(int64_t work_ns, int64_t cpu_end_ns) {
     }
 }
 
-static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns, bool focused, bool vk) {
+static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns, bool focused,
+                     bool vk) {
     const int64_t now = monotonic_ns();
     if (now <= 0) return;
     const pid_t tid = current_tid();
@@ -327,8 +398,11 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
         return;
     }
     bind_presenter_locked(tid);
-    if (target_ns > 0) measure_pressure(now, work_end_ns, clamped_target);
-    else reset_pressure();
+    if (target_ns > 0) {
+        measure_pressure(now, work_end_ns, clamped_target);
+    } else {
+        reset_pressure();
+    }
     load_api_locked();
     if (!adpf.available || target_ns <= 0 || (vk && !adpf.vulkan)) {
         adpf.frame_start_ns = 0;
@@ -372,7 +446,8 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
     pthread_mutex_unlock(&adpf.lock);
 }
 
-void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns, bool focused) {
+void bamboo_adpf_frame_complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
+                                bool focused) {
     complete(target_ns, work_end_ns, cpu_end_ns, focused, false);
 }
 
