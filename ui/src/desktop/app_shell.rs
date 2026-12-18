@@ -71,6 +71,7 @@ pub(super) enum Route {
     Launch(ItemId),
     Settings,
     Accounts,
+    Skins,
 }
 
 impl Route {
@@ -307,6 +308,7 @@ impl AppShell {
             (
                 _,
                 Route::Create
+                | Route::Skins
                 | Route::ExportInstances
                 | Route::PackUpdate(_)
                 | Route::Detail(_)
@@ -336,6 +338,9 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.route != route {
+            if self.route == Route::Skins {
+                self.close_skins();
+            }
             if matches!(self.route, Route::PackUpdate(_)) && !matches!(route, Route::PackUpdate(_))
             {
                 self.pack_update = None;
@@ -562,7 +567,7 @@ impl AppShell {
         .tile()
         .full_width()
         .variant(ButtonVariant::Outline)
-        .selected(self.route == Route::Accounts)
+        .selected(matches!(self.route, Route::Accounts | Route::Skins))
         .on_click(cx.listener(|view, _, window, cx| view.navigate(Route::Accounts, window, cx)))
     }
 
@@ -1030,6 +1035,7 @@ impl Render for AppShell {
             Route::Download(id) => self.download_page(id, compact_header, cx),
             Route::Launch(id) => self.launch_page(id, compact_header, cx),
             Route::Settings => self.settings_page(workspace_width, cx),
+            Route::Skins => self.skins_page(layout, cx),
             Route::Accounts => self.accounts_page(layout, window, cx),
         };
         if matches!(

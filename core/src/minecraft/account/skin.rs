@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Read, path::Path};
 use uuid::Uuid;
 
+pub mod library;
 mod preview;
 pub use preview::CapeTexture;
 
@@ -32,7 +33,7 @@ impl Model {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skin {
     pub(super) png: String,
     pub model: Model,

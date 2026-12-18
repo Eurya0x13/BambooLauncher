@@ -284,6 +284,11 @@
 "已更新角色外观" = "Appearance updated"
 "此账户暂无披风。" = "This account has no capes."
 "内置皮肤" = "Built-in skins"
+"皮肤库" = "Skin library"
+"角色预览" = "Player preview"
+"返回账户" = "Back to accounts"
+"导入皮肤" = "Import skin"
+"移出皮肤库" = "Remove from library"
 "选择 PNG 皮肤" = "Select a PNG skin"
 "保存皮肤" = "Save skin"
 "正在处理角色外观…" = "Updating appearance…"
@@ -1765,6 +1770,7 @@
 "内部存储" = "Internal storage"
 
 [formats]
+"移除「{}」的本地副本？原文件和已穿戴的皮肤不受影响。" = "Remove the local copy of “{}”? The original file and equipped skin will stay unchanged."
 "是否为「{}」创建桌面快捷方式？" = "Create a shortcut for “{}”?"
 "文件合计 {}" = "Total file size {}"
 "无法分享方案 - {error:#}" = "Could not share profile - {error:#}"

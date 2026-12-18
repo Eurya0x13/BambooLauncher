@@ -41,7 +41,6 @@ enum AccountStep {
     Microsoft,
     Offline,
     External,
-    Appearance,
 }
 
 const METHODS: [(AccountStep, AccountKind, &str, IconName); 3] = [
@@ -68,7 +67,6 @@ const METHODS: [(AccountStep, AccountKind, &str, IconName); 3] = [
 struct AccountEditor {
     step: AccountStep,
     external: Option<external::Form>,
-    appearance: Option<appearance::Form>,
     name: Entity<InputState>,
     error: Option<&'static str>,
     focus: FocusHandle,
@@ -89,7 +87,6 @@ impl AccountEditor {
         Self {
             step: AccountStep::Methods,
             external: None,
-            appearance: None,
             name,
             error: None,
             focus: cx.focus_handle().tab_stop(false),
@@ -163,6 +160,7 @@ impl SessionState {
 }
 
 pub(super) struct AccountPage {
+    appearance: Option<appearance::Form>,
     editor: Option<AccountEditor>,
     add_focus: FocusHandle,
     row_focus: HashMap<ItemId, FocusHandle>,
@@ -173,6 +171,7 @@ impl AccountPage {
     pub(super) fn new(accounts: &[Account], cx: &mut Context<AppShell>) -> Self {
         Self {
             editor: None,
+            appearance: None,
             add_focus: cx.focus_handle(),
             sessions: HashMap::new(),
             row_focus: accounts
@@ -438,9 +437,7 @@ impl AppShell {
                 editor.method_focus[index].focus(window, cx);
             }
             AccountStep::Offline => focus_text_on_desktop(&editor.name, &editor.focus, window, cx),
-            AccountStep::Microsoft | AccountStep::External | AccountStep::Appearance => {
-                editor.focus.focus(window, cx)
-            }
+            AccountStep::Microsoft | AccountStep::External => editor.focus.focus(window, cx),
         }
         if step == AccountStep::Microsoft {
             self.start_microsoft_login(window, cx);
@@ -978,13 +975,6 @@ impl AppShell {
             AccountStep::Microsoft => tr!("微软登录"),
             AccountStep::Offline => tr!("离线账户"),
             AccountStep::External => tr!("外置登录"),
-            AccountStep::Appearance => {
-                if editor.appearance.as_ref()?.online {
-                    tr!("皮肤与披风")
-                } else {
-                    tr!("离线皮肤")
-                }
-            }
         };
 
         let body = match editor.step {
@@ -1018,11 +1008,8 @@ impl AppShell {
                 .child(self.account_submit(tr!("添加账户"), cx))
                 .into_any_element(),
             AccountStep::External => self.external_form(editor.external.as_ref()?, cx),
-            AccountStep::Appearance => {
-                self.appearance_form(editor.appearance.as_ref()?, window, cx)
-            }
         };
-        let back = (!matches!(editor.step, AccountStep::Methods | AccountStep::Appearance)
+        let back = (!matches!(editor.step, AccountStep::Methods)
             && !matches!(editor.microsoft, MicrosoftLogin::Complete { .. }))
         .then(|| {
             Button::icon_only(
