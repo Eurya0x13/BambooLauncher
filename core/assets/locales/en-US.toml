@@ -309,7 +309,7 @@
 "移除这件披风的本地副本？原文件不受影响。" = "Remove the local copy of this cape? The original file will be kept."
 "64×32 PNG，仅本机离线游戏可见。" = "64×32 PNG. Visible only in local offline play."
 "披风" = "Capes"
-"正版皮肤" = "Minecraft skin"
+"无法备份当前正版皮肤，未修改账户。" = "Could not back up the current Minecraft skin. Your account was not changed."
 "正在同步外观…" = "Syncing appearance…"
 "上次同步" = "Last synced"
 "披风库" = "Cape library"
