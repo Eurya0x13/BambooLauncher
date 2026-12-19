@@ -1,8 +1,8 @@
 use super::menu::Item;
 use super::*;
 use crate::design_system::{icon, list_scrollbar};
-use gpui_kit::MouseButton;
 use gpui_kit::{Div, WeakEntity, uniform_list};
+use gpui_kit::{MouseButton, TouchPhase};
 use std::sync::{Once, OnceLock};
 
 // The page owns these projections. Avoid retaining decoded images in GPUI's
@@ -48,20 +48,38 @@ struct Grid {
     skin_rows: usize,
     cape_rows: usize,
     compact: bool,
+    short: bool,
 }
 
 impl Grid {
+    fn image_height(self) -> f32 {
+        self.height - if self.short { 44. } else { 56. }
+    }
+
     fn new(width: f32, height: f32) -> Self {
         // Leave room for both headings, page chrome, padding and the scroll thumb.
         let compact = height < 620. || width < 370.;
+        let short = height < 440.;
         let space = width - if compact { 30. } else { 46. };
-        let columns = ((space + 8.) / 112.).floor().clamp(1., 8.) as usize;
+        let columns = ((space + 8.) / if short { 94. } else { 112. })
+            .floor()
+            .clamp(1., 8.) as usize;
         let width = (((space + 8.) / columns as f32) - 8.)
             .floor()
-            .clamp(92., 148.);
-        let budget = height - if compact { 264. } else { 344. };
+            .clamp(if short { 86. } else { 92. }, 148.);
+        let budget = height
+            - if short {
+                182.
+            } else if compact {
+                264.
+            } else {
+                344.
+            };
         let rows = (budget / 140.).floor().clamp(2., 5.) as usize;
-        let height = (budget / rows as f32 - 8.).floor().clamp(100., 152.);
+        let height = (budget / rows as f32 - 8.).floor().clamp(
+            if short { 68. } else { 100. },
+            if short { 100. } else { 152. },
+        );
         Self {
             columns,
             width,
@@ -69,6 +87,7 @@ impl Grid {
             skin_rows: rows.div_ceil(2),
             cape_rows: rows / 2,
             compact,
+            short,
         }
     }
 }
@@ -97,6 +116,7 @@ impl Library {
         grid: Grid,
         count: usize,
         scroll: &UniformListScrollHandle,
+        gesture: &std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
         cx: &Context<AppShell>,
     ) -> impl IntoElement + use<> {
         let owner = cx.weak_entity();
@@ -160,11 +180,46 @@ impl Library {
                 .collect::<Vec<_>>()
         })
         .size_full();
-        div().id(self.id()).w_full().flex_shrink_0().child(
-            list_scrollbar(list, scroll)
-                .w_full()
-                .h(ui_length(px((grid.height + 8.) * visible as f32))),
-        )
+        div()
+            .id(self.id())
+            .w_full()
+            .flex_shrink_0()
+            .when(cfg!(target_os = "android") && rows > visible, |pane| {
+                // UniformList processes the delta before this wrapper. Choose the
+                // owner from the last painted offset, then keep it through inertia.
+                let handle = scroll.0.borrow().base_handle.clone();
+                let offset = handle.offset().y;
+                let gesture = gesture.clone();
+                pane.on_scroll(move |event, window, cx| {
+                    let delta = event.delta.pixel_delta(window.line_height()).y;
+                    if event.touch_phase == TouchPhase::Started {
+                        gesture.set(page_edge(offset, handle.max_offset().y, delta));
+                    }
+                    if let Some(edge) = gesture.get() {
+                        // A reversal in the same page gesture must not drag both.
+                        let mut pos = handle.offset();
+                        pos.y = edge;
+                        handle.set_offset(pos);
+                    } else {
+                        cx.stop_propagation();
+                    }
+                })
+            })
+            .child(
+                list_scrollbar(list, scroll)
+                    .w_full()
+                    .h(ui_length(px((grid.height + 8.) * visible as f32))),
+            )
+    }
+}
+
+fn page_edge(offset: Pixels, limit: Pixels, delta: Pixels) -> Option<Pixels> {
+    if delta > Pixels::ZERO && offset >= Pixels::ZERO {
+        Some(Pixels::ZERO)
+    } else if delta < Pixels::ZERO && offset <= -limit {
+        Some(-limit)
+    } else {
+        None
     }
 }
 
@@ -231,7 +286,7 @@ fn add_button(grid: Grid, label: &'static str, format: &'static str, locked: boo
         column()
             .w_full()
             .items_center()
-            .gap(SPACE_S2)
+            .gap(if grid.short { Pixels::ZERO } else { SPACE_S2 })
             .child(icon(IconName::Plus))
             .child(TEXT_LABEL.apply(div().child(label)))
             .child(TEXT_CAPTION.apply(div().child(format))),
@@ -312,7 +367,7 @@ impl AppShell {
     ) -> AnyElement {
         let tile = &form.tiles[index];
         let selected = form.pending == Some(index);
-        let side = ui_length(px(grid.height - 56.));
+        let side = ui_length(px(grid.image_height()));
         let image = div().size(side).children(
             tile.preview
                 .thumbnail(owner.clone(), cx)
@@ -349,7 +404,7 @@ impl AppShell {
             Some(Data::Offline(_)) => (form.local_capes[index].0, &form.local_capes[index].1),
             None => return div().into_any_element(),
         };
-        let h = grid.height - 56.;
+        let h = grid.image_height();
         let image = div()
             .w_full()
             .h(ui_length(px(h)))
@@ -419,7 +474,7 @@ impl AppShell {
             .tile()
             .full_width()
             .fill_height(px(grid.height))
-            .padding(SPACE_S1, SPACE_S1)
+            .padding(SPACE_S1, if grid.short { Pixels::ZERO } else { SPACE_S1 })
             .variant(ButtonVariant::Outline)
             .selected_on_panel(selected, self.appearance.workspace_surface(cx))
     }
@@ -437,6 +492,13 @@ impl AppShell {
         let panel = || {
             self.workspace_panel(cx)
                 .when(grid.compact, |d| d.p(SPACE_S2).pb(SPACE_S1).gap(SPACE_S1))
+                .when(grid.short, |d| d.pt(SPACE_S1).pb_0())
+        };
+        let heading = |number, title| {
+            self.detail_section(number, title, cx)
+                .when(grid.short, |h| {
+                    h.min_h(BUTTON_SMALL + SPACE_S1).pb(SPACE_S1)
+                })
         };
         let equipped = form.equipped_skin();
         let count = form.tiles.len() - usize::from(equipped.is_some());
@@ -444,25 +506,22 @@ impl AppShell {
         let skin = form.pending.or(equipped).map(Item::Skin);
         let skins = panel()
             .child(
-                self.detail_section("02", tr!("皮肤库"), cx)
-                    .flex_nowrap()
-                    .child(
-                        row()
-                            .min_w_0()
-                            .gap(SPACE_S1)
-                            .child(
-                                TEXT_LABEL
-                                    .apply(div().min_w_0().truncate().child(form.name.clone())),
-                            )
-                            .children(
-                                (count + 1 > grid.columns * grid.skin_rows)
-                                    .then(|| jump("skin-end", count, &form.skin_scroll)),
-                            )
-                            .children(
-                                skin.filter(|item| item.local(form))
-                                    .map(|item| more(item, form, cx)),
-                            ),
-                    ),
+                heading("02", tr!("皮肤库")).flex_nowrap().child(
+                    row()
+                        .min_w_0()
+                        .gap(SPACE_S1)
+                        .child(
+                            TEXT_LABEL.apply(div().min_w_0().truncate().child(form.name.clone())),
+                        )
+                        .children(
+                            (count + 1 > grid.columns * grid.skin_rows)
+                                .then(|| jump("skin-end", count, &form.skin_scroll)),
+                        )
+                        .children(
+                            skin.filter(|item| item.local(form))
+                                .map(|item| more(item, form, cx)),
+                        ),
+                ),
             )
             .when_else(
                 form.loading_gallery,
@@ -472,12 +531,13 @@ impl AppShell {
                         grid,
                         count + 1,
                         &form.skin_scroll,
+                        &form.skin_gesture,
                         cx,
                     ))
                 },
             );
         let right = column()
-            .gap(SPACE_S4)
+            .gap(if grid.short { SPACE_S2 } else { SPACE_S4 })
             .when_else(stacked, |d| d.w_full(), |d| d.flex_1())
             .child(skins);
         let count = match &form.data {
@@ -486,13 +546,13 @@ impl AppShell {
             None => {
                 return right.child(
                     panel()
-                        .child(self.detail_section("03", tr!("披风库"), cx))
+                        .child(heading("03", tr!("披风库")))
                         .children(form.refreshing.then(|| loading_spinner(ICON_MEDIUM, cx))),
                 );
             }
         };
         let choice = form.saving_cape.or(form.selected_cape());
-        let heading = self.detail_section("03", tr!("披风库"), cx).child(
+        let heading = heading("03", tr!("披风库")).child(
             row()
                 .gap(SPACE_S1)
                 .children(
@@ -532,6 +592,7 @@ impl AppShell {
                 grid,
                 count + usize::from(!form.online),
                 &form.cape_scroll,
+                &form.cape_gesture,
                 cx,
             ))
         })
@@ -561,6 +622,21 @@ mod tests {
             }
         }
         assert_eq!(skin_index(0, None), 0);
+    }
+
+    #[test]
+    fn phone_libraries_fit_three_tiles_and_keep_one_scroll_owner() {
+        for height in [336., 360., 390., 420.] {
+            let grid = Grid::new(324., height);
+            assert_eq!(grid.columns, 3);
+            assert!(grid.width * 3. + 16. <= 294.);
+            assert!(grid.image_height() >= 24.);
+            assert!(2. * (grid.height + 8.) + 182. <= height);
+        }
+        assert_eq!(page_edge(px(0.), px(90.), px(-20.)), None);
+        assert_eq!(page_edge(px(-10.), px(90.), px(20.)), None);
+        assert_eq!(page_edge(px(0.), px(90.), px(20.)), Some(px(0.)));
+        assert_eq!(page_edge(px(-90.), px(90.), px(-20.)), Some(px(-90.)));
     }
 
     #[test]

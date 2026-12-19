@@ -173,6 +173,8 @@ pub(super) struct Form {
     saving_cape: Option<Uuid>,
     trying_cape: Option<Uuid>,
     columns: std::cell::Cell<usize>,
+    skin_gesture: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
+    cape_gesture: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     skin_scroll: UniformListScrollHandle,
     cape_scroll: UniformListScrollHandle,
     editing_library: bool,
@@ -340,6 +342,8 @@ impl AppShell {
             saving_cape: None,
             trying_cape: None,
             columns: std::cell::Cell::new(1),
+            skin_gesture: Default::default(),
+            cape_gesture: Default::default(),
             skin_scroll: UniformListScrollHandle::new(),
             cape_scroll: UniformListScrollHandle::new(),
             editing_library: false,
@@ -956,7 +960,7 @@ impl AppShell {
     pub(in crate::desktop) fn skins_page(
         &self,
         layout: WorkspaceLayout,
-        window: &Window,
+        safe_height: Pixels,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let mut page = PageScaffold::new("skin-library", tr!("皮肤库"), DESKTOP_MAIN_PADDING);
@@ -1005,10 +1009,11 @@ impl AppShell {
             tr!("默认皮肤")
         };
         let width = f32::from(layout.width) / self.appearance.ui_scale();
-        let height = f32::from(window.viewport_size().height) * 16. / f32::from(window.rem_size());
+        let height = f32::from(safe_height) / self.appearance.ui_scale();
         let short = height < 620.;
         let stacked = width < if short { 560. } else { 720. };
-        let left_width = (width * 0.4).clamp(if short { 210. } else { 290. }, 420.);
+        let left_width = (width * if height < 440. { 0.38 } else { 0.4 })
+            .clamp(if short { 210. } else { 290. }, 420.);
         if short {
             page = page
                 .header_padding(SPACE_S2, SPACE_S2)

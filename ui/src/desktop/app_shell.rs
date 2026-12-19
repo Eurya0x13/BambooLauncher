@@ -1040,7 +1040,7 @@ impl Render for AppShell {
             Route::Download(id) => self.download_page(id, compact_header, cx),
             Route::Launch(id) => self.launch_page(id, compact_header, cx),
             Route::Settings => self.settings_page(workspace_width, cx),
-            Route::Skins => self.skins_page(layout, window, cx),
+            Route::Skins => self.skins_page(layout, safe_height, cx),
             Route::Accounts => self.accounts_page(layout, window, cx),
         };
         if matches!(

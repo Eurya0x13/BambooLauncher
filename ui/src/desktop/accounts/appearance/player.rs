@@ -1,9 +1,15 @@
 use super::{model::Pose, *};
-use gpui_kit::{MouseButton, MouseExitEvent, MouseMoveEvent, Point, Render, RenderImage, canvas};
+use gpui_kit::{
+    HitboxBehavior, MouseButton, MouseExitEvent, MouseMoveEvent, Point, Render, RenderImage,
+    TouchDragEvent, TouchPhase, canvas,
+};
 
 pub(super) const DEFAULT_VIEW: (f32, f32) = (0., 0.);
 
 pub(super) fn stage_height(height: f32) -> f32 {
+    if height < 400. {
+        return (height - 230.).clamp(88., 128.);
+    }
     (height - if height < 620. { 314. } else { 282. }).clamp(128., 284.)
 }
 
@@ -74,6 +80,26 @@ impl Player {
         self.reset = None;
         self.view = (std::f32::consts::PI + DEFAULT_VIEW.0, DEFAULT_VIEW.1);
         self.gaze = (0., 0.);
+        self.dirty = true;
+        cx.notify();
+    }
+
+    fn begin_rotation(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.look((0., 0.), cx);
+        self.reset = None;
+        self.drag = Some(position);
+    }
+
+    fn rotate_to(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let Some(last) = self.drag else { return };
+        if position == last {
+            return;
+        }
+        let scale = 16. / f32::from(window.rem_size());
+        self.view.0 += f32::from(position.x - last.x) * 0.023 * scale;
+        self.view.1 =
+            (self.view.1 + f32::from(position.y - last.y) * 0.012 * scale).clamp(-0.85, 0.85);
+        self.drag = Some(position);
         self.dirty = true;
         cx.notify();
     }
@@ -149,8 +175,39 @@ impl Render for Player {
             // lives only for frames where the preview is actually painted.
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, _| {
+                        // Claim only drags starting on the visible stage. Elsewhere
+                        // the page scroll and wardrobe long presses keep priority.
+                        let touch = player.clone();
+                        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+                            if !phase.bubble() {
+                                return;
+                            }
+                            if e.phase == TouchPhase::Started {
+                                if window.default_prevented() || !hitbox.is_hovered(window) {
+                                    return;
+                                }
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                let _ = touch.update(cx, |this, cx| {
+                                    this.begin_rotation(e.start_position, cx)
+                                });
+                            } else {
+                                let _ = touch.update(cx, |this, cx| {
+                                    if this.drag.is_none() {
+                                        return;
+                                    }
+                                    if e.phase != TouchPhase::Cancelled {
+                                        this.rotate_to(e.position, window, cx);
+                                    }
+                                    if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled)
+                                    {
+                                        this.drag = None;
+                                    }
+                                });
+                            }
+                        });
                         let exit = player.clone();
                         window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
                             if phase.capture() {
@@ -185,9 +242,7 @@ impl Render for Player {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui_kit::MouseDownEvent, _, cx| {
-                    this.look((0., 0.), cx);
-                    this.reset = None;
-                    this.drag = Some(e.position);
+                    this.begin_rotation(e.position, cx);
                 }),
             )
             .on_mouse_up(
@@ -199,16 +254,8 @@ impl Render for Player {
                 cx.listener(|this, _, _, _| this.drag = None),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-                let scale = 16. / f32::from(window.rem_size());
-                if let Some(last) = this.drag
-                    && e.pressed_button == Some(MouseButton::Left)
-                {
-                    this.view.0 += f32::from(e.position.x - last.x) * 0.023 * scale;
-                    this.view.1 = (this.view.1 + f32::from(e.position.y - last.y) * 0.012 * scale)
-                        .clamp(-0.85, 0.85);
-                    this.drag = Some(e.position);
-                    this.dirty = true;
-                    cx.notify();
+                if e.pressed_button == Some(MouseButton::Left) {
+                    this.rotate_to(e.position, window, cx);
                 }
             }));
         column().w_full().gap(SPACE_S1).child(stage).child(

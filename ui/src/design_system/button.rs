@@ -464,6 +464,13 @@ impl RenderOnce for Button {
             && (window.last_input_was_keyboard() || window.is_a11y_active());
         let ready = self.state == ButtonState::Ready;
         let loading = self.state == ButtonState::Loading;
+        let (depth, observer) = if ready && !cx.reduce_motion() {
+            let (depth, listener) = super::press::feedback(self.id.clone(), window, cx);
+            (depth, Some(listener))
+        } else {
+            (0., None)
+        };
+        let compression = depth.max(0.);
         let ring_outset = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
         let row = matches!(self.selection, Some((_, SelectionStyle::Row)));
         let content_selection = matches!(self.selection, Some((_, SelectionStyle::Content)));
@@ -516,14 +523,17 @@ impl RenderOnce for Button {
         } else {
             RADIUS_MD
         };
+        let glyph_scale = scale * (1. - 0.08 * depth);
         let content = match self.content {
             ButtonContent::Text => TEXT_LABEL
                 .centered_label(div().min_w_0().text_center(), self.label.clone(), scale)
                 .into_any_element(),
-            ButtonContent::Icon(name) if compact_topbar => control_glyph(name, ICON_SMALL * scale)
-                .with_size(ICON_SMALL * scale)
-                .into_any_element(),
-            ButtonContent::Icon(name) => scaled_icon(name, scale).into_any_element(),
+            ButtonContent::Icon(name) if compact_topbar => {
+                control_glyph(name, ICON_SMALL * glyph_scale)
+                    .with_size(ICON_SMALL * glyph_scale)
+                    .into_any_element()
+            }
+            ButtonContent::Icon(name) => scaled_icon(name, glyph_scale).into_any_element(),
             ButtonContent::Labeled { glyph, glyph_width } => div()
                 .flex()
                 .items_center()
@@ -553,8 +563,10 @@ impl RenderOnce for Button {
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(SHELL_TOPBAR_BUTTON)
-                .when(icon_only, |face| face.w(SHELL_TOPBAR_BUTTON))
+                .h(SHELL_TOPBAR_BUTTON - SPACE_S1 * depth)
+                .when(icon_only, |face| {
+                    face.w(SHELL_TOPBAR_BUTTON - SPACE_S1 * depth)
+                })
                 .when(!icon_only, |face| face.px(SPACE_S2 * scale))
                 .border(STROKE_CONTROL)
                 .border_color(if selected {
@@ -562,7 +574,13 @@ impl RenderOnce for Button {
                 } else {
                     style.border
                 })
-                .bg(selection_color.opacity(selection))
+                .bg(if selection > 0. {
+                    selection_color
+                        .opacity(selection)
+                        .blend(style.pressed.opacity(compression))
+                } else {
+                    style.pressed.opacity(compression)
+                })
                 .when(ready && selectable, |face| {
                     face.when(show_focus, |face| {
                         face.bg(selection_background(1.))
@@ -576,6 +594,14 @@ impl RenderOnce for Button {
             content
         };
 
+        let inset_face = depth != 0. && !compact_topbar;
+        let painted = |color| {
+            if inset_face {
+                transparent_black()
+            } else {
+                color
+            }
+        };
         let button = BaseButton::new(self.id.clone())
             .track_focus(&focus)
             .when(compact_topbar && selectable, |button| {
@@ -613,9 +639,9 @@ impl RenderOnce for Button {
             .bg(if compact_topbar {
                 style.background
             } else {
-                selected_background
+                painted(selected_background)
             })
-            .border_color(style.border)
+            .border_color(painted(style.border))
             .text_color(style.foreground)
             .when(self.full_width && !icon_only, |button| {
                 button.w_full().justify_start()
@@ -633,9 +659,11 @@ impl RenderOnce for Button {
                 styles
                     .selected(|selected| {
                         selected
-                            .when(!compact_topbar, |style| style.bg(selected_background))
+                            .when(!compact_topbar, |style| {
+                                style.bg(painted(selected_background))
+                            })
                             .text_color(colors.on_selected)
-                            .when(!row, |style| style.border_color(colors.accent))
+                            .when(!row, |style| style.border_color(painted(colors.accent)))
                     })
                     .disabled(|disabled| {
                         disabled.when(!loading, |disabled| {
@@ -648,30 +676,76 @@ impl RenderOnce for Button {
             })
             .when(ready, |button| button.cursor_pointer())
             .when(
-                cfg!(target_os = "android") && ready && selectable && !compact_topbar,
+                cfg!(target_os = "android")
+                    && ready
+                    && selectable
+                    && !compact_topbar
+                    && !inset_face,
                 |button| button.hover(preview).focus_visible(preview),
             )
-            .when(ready && (!selected || content_selection), |button| {
-                let feedback = |style: StyleRefinement, background: Hsla| {
-                    let style = style.bg(background.opacity(self.surface_opacity));
-                    if !cfg!(target_os = "android")
-                        && matches!(self.variant, ButtonVariant::AccentGhost)
-                    {
-                        style.text_color(colors.on_selected)
-                    } else {
-                        style
-                    }
-                };
-                button
-                    .when(
-                        self.selection.is_none()
-                            || (cfg!(target_os = "android") && content_selection),
-                        |button| button.hover(|state| feedback(state, style.hover)),
-                    )
-                    .active(|state| feedback(state, style.pressed))
-            })
+            .when(
+                ready && !inset_face && (!selected || content_selection),
+                |button| {
+                    let feedback = |style: StyleRefinement, background: Hsla| {
+                        let style = style.bg(background.opacity(self.surface_opacity));
+                        if !cfg!(target_os = "android")
+                            && matches!(self.variant, ButtonVariant::AccentGhost)
+                        {
+                            style.text_color(colors.on_selected)
+                        } else {
+                            style
+                        }
+                    };
+                    button
+                        .when(
+                            self.selection.is_none()
+                                || (cfg!(target_os = "android") && content_selection),
+                            |button| button.hover(|state| feedback(state, style.hover)),
+                        )
+                        .active(|state| feedback(state, style.pressed))
+                },
+            )
             .when(loading, |button| button.aria_description(tr!("正在处理")))
             .when_some(self.on_click, |button, handler| button.on_click(handler))
+            .children(observer)
+            .when(inset_face, |button| {
+                // Keep the base button and its text at their measured size. Only
+                // inset the paint layer, so adjacent controls never move.
+                let bordered = !row && !content_selection;
+                let stroke = if bordered {
+                    STROKE_CONTROL
+                } else {
+                    Pixels::ZERO
+                };
+                let x = SPACE_S1 * (if icon_only { 0.45 } else { 0.75 } * depth) - stroke;
+                let y = SPACE_S1 * 0.4 * depth - stroke;
+                let fill = if selected && !content_selection {
+                    selected_background.blend(colors.accent.opacity(0.12 * compression))
+                } else if selected_background.a == 0. {
+                    style.pressed.opacity(self.surface_opacity * compression)
+                } else {
+                    style
+                        .background
+                        .blend(style.pressed.opacity(compression))
+                        .opacity(self.surface_opacity)
+                };
+                button.opacity(1. - 0.12 * compression).child(
+                    div()
+                        .absolute()
+                        .left(x)
+                        .right(x)
+                        .top(y)
+                        .bottom(y)
+                        .rounded(radius)
+                        .border(stroke)
+                        .border_color(if selected && bordered {
+                            colors.accent
+                        } else {
+                            style.border
+                        })
+                        .bg(fill),
+                )
+            })
             .child(content)
             .when(selected_row, |button| {
                 button.child(
