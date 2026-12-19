@@ -22,8 +22,29 @@ struct Turn {
     from: (f32, f32),
     delta: (f32, f32),
     previous: Option<(Arc<image::RgbaImage>, Model)>,
-    swap_at: f32,
+    swap_at: Option<f32>,
     skin: bool,
+}
+
+// A missing crossing means the current turn is landing. Keep the visible
+// atlas until the next turn, with only one pending selection however many taps.
+fn next_crossing(progress: f32, swap_at: Option<f32>, yaw: f32) -> Option<f32> {
+    let at = swap_at?;
+    if progress < at {
+        return Some(at);
+    }
+    let next = at + PI / yaw;
+    (next <= 1. && progress < next).then_some(next)
+}
+
+impl Turn {
+    fn elapsed(&self, now: Instant) -> f32 {
+        (now.duration_since(self.start).as_secs_f32() / self.seconds).min(1.)
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    t * t * (3. - 2. * t)
 }
 
 fn shortest(angle: f32) -> f32 {
@@ -159,6 +180,8 @@ impl Player {
             && !cx.reduce_motion()
             && let Some(turn) = self.turn.as_mut().filter(|t| t.skin)
         {
+            let progress = smooth(turn.elapsed(Instant::now()));
+            turn.swap_at = next_crossing(progress, turn.swap_at, turn.delta.0);
             turn.previous = previous;
             self.blink = None;
             self.dirty = true;
@@ -178,7 +201,7 @@ impl Player {
         } else {
             self.turn = Some(Turn {
                 previous,
-                swap_at,
+                swap_at: Some(swap_at),
                 skin,
                 start: Instant::now(),
                 seconds,
@@ -252,8 +275,8 @@ impl Player {
         let mut swing = 0.;
         let mut flourish = model::Flourish::default();
         if let Some(turn) = &mut self.turn {
-            let t = (now.duration_since(turn.start).as_secs_f32() / turn.seconds).min(1.);
-            let p = t * t * (3. - 2. * t);
+            let t = turn.elapsed(now);
+            let p = smooth(t);
             self.view = (
                 turn.from.0 + turn.delta.0 * p,
                 turn.from.1 + turn.delta.1 * p,
@@ -262,13 +285,22 @@ impl Player {
             if turn.skin {
                 flourish = model::Flourish::spin(t, (turn.delta.0.abs() / TAU).min(1.));
             }
-            if p >= turn.swap_at {
+            if turn.swap_at.is_some_and(|at| p >= at) {
                 turn.previous = None;
             }
             if t >= 1. {
-                self.turn = None;
                 self.view = self.target;
                 swing = 0.;
+                if turn.swap_at.is_none() {
+                    // Start from rest, preserving the manual view and the last rendered skin.
+                    let (yaw, at) = skin_arc(self.view.0, self.view.0);
+                    turn.from = self.view;
+                    turn.delta = (yaw, 0.);
+                    turn.start = now;
+                    turn.swap_at = Some(at);
+                } else {
+                    self.turn = None;
+                }
             }
         }
         let mut blink = 0.;
@@ -458,6 +490,18 @@ mod tests {
             assert!((from + yaw - TAU).abs() < 0.00001);
             assert!((0.0..=1. / 3.).contains(&swap));
         }
+    }
+
+    #[test]
+    fn retarget_never_uses_a_crossing_that_has_passed() {
+        assert_eq!(next_crossing(0.1, Some(0.25), TAU), Some(0.25));
+        assert_eq!(next_crossing(0.25, Some(0.25), TAU), Some(0.75));
+        assert_eq!(next_crossing(0.60, Some(0.75), TAU), Some(0.75));
+        for p in [0.75, 0.99, 1.] {
+            assert_eq!(next_crossing(p, Some(0.25), TAU), None);
+            assert_eq!(next_crossing(p, None, TAU), None);
+        }
+        assert_eq!(next_crossing(0.7, Some(1. / 3.), PI), None);
     }
 
     #[test]

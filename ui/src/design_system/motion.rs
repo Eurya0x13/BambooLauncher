@@ -90,6 +90,41 @@ pub(crate) fn motion_progress(started: Instant, now: Instant, duration: Duration
     ease_out(elapsed.as_secs_f32() / duration.as_secs_f32())
 }
 
+// Keep the currently painted displacement on interruption. The new content
+// gets a small directional cue even when the previous slide was almost done.
+#[derive(Clone, Copy)]
+pub(crate) struct Slide {
+    started: Instant,
+    from: Pixels,
+    cue: Pixels,
+}
+
+impl Slide {
+    pub(crate) fn start(previous: Option<Self>, offset: Pixels, now: Instant) -> Self {
+        match previous.and_then(|s| s.sample(now)) {
+            Some(from) => Self {
+                started: now,
+                from,
+                cue: offset * 0.35,
+            },
+            None => Self {
+                started: now,
+                from: offset,
+                cue: Pixels::ZERO,
+            },
+        }
+    }
+
+    pub(crate) fn sample(self, now: Instant) -> Option<Pixels> {
+        let t = now.duration_since(self.started).as_secs_f32() / MOTION_NORMAL.as_secs_f32();
+        if t >= 1. {
+            return None;
+        }
+        let pulse = 16. * t * t * (1. - t) * (1. - t);
+        Some(self.from * (1. - ease_out(t)) + self.cue * pulse)
+    }
+}
+
 pub(crate) fn selection_amount(
     id: ElementId,
     selected: bool,

@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, motion_progress, palette, scrollable,
+    Button, Slide, motion_progress, palette, scrollable,
     tokens::{
         ACCOUNT_INLINE_WIDTH, BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH,
         DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE,
@@ -158,6 +158,7 @@ struct PageEntry {
     motion: PageMotion,
     started: Option<Instant>,
     offset: Pixels,
+    interrupted: Option<Slide>,
 }
 
 impl PageEntry {
@@ -169,13 +170,28 @@ impl PageEntry {
             if entry.motion == motion {
                 return entry;
             }
-            // A rapid tab change replaces the content immediately. Finish the
-            // current movement without another jump or flash under the pointer.
+            // Early changes can share the current movement. Once the slide is
+            // nearly settled, give the new selection its own cue from here.
             if matches!(
                 (entry.motion, motion),
                 (PageMotion::Tab { .. }, PageMotion::Tab { .. })
+                    | (PageMotion::Body { .. }, PageMotion::Body { .. })
             ) && entry.remaining(now) > 0.
             {
+                if entry.remaining(now) < 0.125 || entry.interrupted.is_some() {
+                    let from = entry.interrupted.or_else(|| {
+                        entry
+                            .started
+                            .map(|start| Slide::start(None, entry.offset, start))
+                    });
+                    let offset = match motion {
+                        PageMotion::Tab { start_offset, .. }
+                        | PageMotion::Body { start_offset, .. } => start_offset,
+                        _ => unreachable!(),
+                    };
+                    entry.interrupted = Some(Slide::start(from, offset, now));
+                    entry.started = Some(now);
+                }
                 entry.motion = motion;
                 return entry;
             }
@@ -183,6 +199,7 @@ impl PageEntry {
         Self {
             motion,
             started: (!reduced).then_some(now),
+            interrupted: None,
             offset: match motion {
                 PageMotion::MainPage => Pixels::ZERO,
                 PageMotion::Forward => SPACE_S3,
@@ -531,7 +548,11 @@ impl RenderOnce for PageScaffold {
             state.set(Some(entry));
             if remaining > 0. {
                 window.request_animation_frame();
-                Some((entry.offset * remaining, remaining))
+                if let Some(slide) = entry.interrupted {
+                    Some((slide.sample(now).unwrap_or_default(), 0.))
+                } else {
+                    Some((entry.offset * remaining, remaining))
+                }
             } else {
                 None
             }

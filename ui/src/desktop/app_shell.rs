@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, IconName, StatusTone, loading_spinner, menu_open_up, motion_progress,
-    palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
+    Button, ButtonVariant, IconName, Slide, StatusTone, loading_spinner, menu_open_up,
+    motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
 };
 
 #[cfg(target_os = "android")]
@@ -138,7 +138,7 @@ pub(crate) struct AppShell {
     sidebar_card: SidebarCard,
     sidebar_primary: SidebarCard,
     sidebar_swipe: Option<Pixels>,
-    sidebar_slide: Option<(Instant, Pixels)>,
+    sidebar_slide: Option<Slide>,
     sidebar_menu_open: bool,
     notice_timer: Option<Task<()>>,
     page_focus: FocusHandle,
@@ -629,10 +629,9 @@ impl AppShell {
         };
 
         let mut offset = Pixels::ZERO;
-        if let Some((started, from)) = self.sidebar_slide {
-            let now = Instant::now();
-            if now.duration_since(started) < MOTION_NORMAL && !cx.reduce_motion() {
-                offset = from * (1. - motion_progress(started, now, MOTION_NORMAL));
+        if let Some(slide) = self.sidebar_slide {
+            if let Some(current) = slide.sample(Instant::now()).filter(|_| !cx.reduce_motion()) {
+                offset = current;
                 window.request_animation_frame();
             } else {
                 self.sidebar_slide = None;
@@ -687,7 +686,7 @@ impl AppShell {
             self.sidebar_card = card;
             self.sidebar_slide = (!cx.reduce_motion()).then(|| {
                 let offset = if forward { SPACE_S6 } else { -SPACE_S6 };
-                (Instant::now(), offset)
+                Slide::start(self.sidebar_slide, offset, Instant::now())
             });
         }
         self.sidebar_menu_open = false;

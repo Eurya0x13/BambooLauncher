@@ -117,3 +117,15 @@ fn child_navigation_is_symmetric_and_respects_reduced_motion() {
         );
     }
 }
+
+#[test]
+fn late_tab_switch_gets_its_own_motion_without_a_position_jump() {
+    let start = Instant::now();
+    let first = PageEntry::update(None, PageMotion::between_tabs(0, 1), start, false);
+    let at = start + MOTION_NORMAL * 9 / 10;
+    let next = PageEntry::update(Some(first), PageMotion::between_tabs(1, 0), at, false);
+    let slide = next.interrupted.unwrap();
+    assert_eq!(slide.sample(at), Some(first.offset * first.remaining(at)));
+    assert!(next.remaining(start + MOTION_NORMAL) > 0.);
+    assert_eq!(next.remaining(at + MOTION_NORMAL), 0.);
+}

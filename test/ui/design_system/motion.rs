@@ -48,3 +48,15 @@ fn settling_motion_crosses_once_and_stays_within_a_pixel_of_overshoot() {
     }
     assert!(crossed);
 }
+
+#[test]
+fn interrupted_slide_keeps_its_position_and_has_a_fresh_finish() {
+    use gpui_kit::px;
+    let start = Instant::now();
+    let first = Slide::start(None, px(12.), start);
+    let late = start + MOTION_NORMAL * 9 / 10;
+    let reverse = Slide::start(Some(first), px(-12.), late);
+    assert_eq!(reverse.sample(late), first.sample(late));
+    assert!(reverse.sample(late + MOTION_NORMAL / 2).unwrap() < px(-3.));
+    assert!(reverse.sample(late + MOTION_NORMAL).is_none());
+}

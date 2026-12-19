@@ -25,7 +25,7 @@ impl Press {
             // GPUI only sends drag end to the gesture owner. A passive touch
             // preview must also settle if the OS cancels without a tap.
             release: touch.then_some(now + MOTION_FAST),
-            from: previous.map_or(0., |p| p.value(now)).max(0.),
+            from: previous.map_or(0., |p| p.value(now)),
         }
     }
 
@@ -149,6 +149,12 @@ mod tests {
         let up = start + MOTION_NORMAL * 3;
         assert_eq!(p.value(up), 1.);
         p.end(up);
+        let rebound = up + MOTION_NORMAL * 3 / 4;
+        assert!(p.value(rebound) < 0.);
+        assert_eq!(
+            Press::begin(rebound, Some(p), false).value(rebound),
+            p.value(rebound)
+        );
         let next = up + MOTION_NORMAL / 6;
         assert_eq!(
             Press::begin(next, Some(p), false).value(next),
