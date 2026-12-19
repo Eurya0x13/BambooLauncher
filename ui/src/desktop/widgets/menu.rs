@@ -1,5 +1,6 @@
 //! Item actions share a surface. Only explicit overflow buttons anchor to a control.
 use super::*;
+use crate::design_system::menu_open_up;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, Bounds, ElementId, MouseButton, RenderOnce, WeakEntity, anchored,
@@ -50,7 +51,10 @@ impl RenderOnce for PointerMenu {
             .track_focus(&state.read(cx).focus_handle(cx))
             .key_context("PopoverContent")
             .on_action(window.listener_for(&state, PopoverState::on_action_cancel))
-            .child((self.body)(state.downgrade(), cx))
+            .child(menu_open_up(
+                "pointer-menu-enter",
+                (self.body)(state.downgrade(), cx),
+            ))
             .on_mouse_down_out(move |_, window, cx| {
                 state.update(cx, |s, cx| s.dismiss(window, cx))
             });
@@ -104,7 +108,9 @@ pub(in crate::desktop) fn attach(
             .anchor(Anchor::TopRight)
             .offset(SPACE_S1)
             .trigger_with(move |_, _, _| trigger.into_any_element())
-            .content(move |_, _, cx| body(cx.weak_entity(), cx))
+            .content(move |_, _, cx| {
+                menu_open_up("overflow-menu-enter", body(cx.weak_entity(), cx))
+            })
             .into_any_element()
     } else {
         PointerMenu {
