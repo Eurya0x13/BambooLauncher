@@ -39,6 +39,25 @@ impl Entry {
         Ok(entry)
     }
 
+    /// Keep a recoverable local copy before replacing the official texture.
+    /// An existing import retains its name, even after switching back and forth.
+    pub fn preserve(&self) -> Result<()> {
+        self.preserve_in(&directory()?)
+    }
+
+    fn preserve_in(&self, dir: &Path) -> Result<()> {
+        let path = dir.join(self.filename());
+        if path.try_exists()? {
+            let reader = BufReader::new(fs::File::open(path)?.take(2 * MAX));
+            if let Ok(existing) = serde_json::from_reader::<_, Self>(reader)
+                && existing.skin == self.skin
+            {
+                return Ok(());
+            }
+        }
+        self.save(dir)
+    }
+
     pub fn remove(&self) -> Result<()> {
         fs::remove_file(directory()?.join(self.filename()))?;
         Ok(())
@@ -82,6 +101,37 @@ fn read(dir: &Path) -> Result<Vec<Entry>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previous_official_skins_survive_switching_and_keep_import_names() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let old = Entry {
+            name: "Jade · 01".into(),
+            skin: Skin::builtin(Model::Slim)?,
+        };
+        let mut other = Entry {
+            name: "Personal".into(),
+            skin: Skin::builtin(Model::Classic)?,
+        };
+        other.save(dir.path())?;
+        old.preserve_in(dir.path())?;
+        other.name = "Jade · 02".into();
+        other.preserve_in(dir.path())?;
+        old.preserve_in(dir.path())?;
+        let items = read(dir.path())?;
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|item| item.skin == old.skin));
+        assert!(
+            items
+                .iter()
+                .any(|item| item.skin == other.skin && item.name == "Personal")
+        );
+        fs::write(dir.path().join(old.filename()), b"bad")?;
+        old.preserve_in(dir.path())?;
+        assert_eq!(read(dir.path())?.len(), 2);
+        assert!(old.preserve_in(&dir.path().join(other.filename())).is_err());
+        Ok(())
+    }
 
     #[test]
     fn local_copies_deduplicate_by_pixels_and_model() -> Result<()> {
