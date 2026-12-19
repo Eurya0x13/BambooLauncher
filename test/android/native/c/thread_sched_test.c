@@ -34,9 +34,9 @@ static void check_pools(void) {
     } cases[] = {
         {"4+4",       {1, 1, 1, 1, 2, 2, 2, 2}, 8, 0x0f, 0xf0, 0,    "4", "4"},
         {"4+3+1",     {1, 1, 1, 1, 2, 2, 2, 3}, 8, 0x0f, 0xf0, 0x80, "4", "4"},
-        {"2+4+2",     {1, 1, 2, 2, 2, 2, 3, 3}, 8, 0x03, 0xfc, 0xc0, "4", "2"},
-        {"2+5+1",     {1, 1, 2, 2, 2, 2, 2, 3}, 8, 0x03, 0xfc, 0x80, "4", "2"},
-        {"3+4+1",     {1, 1, 1, 2, 2, 2, 2, 3}, 8, 0x07, 0xf8, 0x80, "4", "3"},
+        {"2+4+2",     {1, 1, 2, 2, 2, 2, 3, 3}, 8, 0x03, 0xfc, 0xc0, "4", "4"},
+        {"2+5+1",     {1, 1, 2, 2, 2, 2, 2, 3}, 8, 0x03, 0xfc, 0x80, "4", "4"},
+        {"3+4+1",     {1, 1, 1, 2, 2, 2, 2, 3}, 8, 0x07, 0xf8, 0x80, "4", "4"},
         {"4+2+2",     {1, 1, 1, 1, 2, 2, 3, 3}, 8, 0x0f, 0xf0, 0xc0, "4", "4"},
         {"6+2",       {1, 1, 1, 1, 1, 1, 2, 2}, 8, 0x3f, 0xc0, 0xc0, "2", "4"},
         {"uniform 8", {1, 1, 1, 1, 1, 1, 1, 1}, 8, 0,    0,    0,    "4", "4"},
@@ -58,6 +58,12 @@ static void check_pools(void) {
         assert(bits(&pools.high) == cases[i].high);
         assert(bits(&pools.prime) == cases[i].prime);
         assert(bits(&pools.non_prime) == (cases[i].prime ? all & ~cases[i].prime : 0));
+        unsigned builders = cases[i].prime && cases[i].prime != cases[i].high
+            ? all & ~cases[i].prime : all;
+        if (cases[i].background && builders == all)
+            builders &= ~(1u << (cases[i].count - 1));
+        if (cases[i].high == 0xf0 && !cases[i].prime) builders = 0x3f;
+        assert(bits(&pools.builders) == builders);
         assert(pools.split == (cases[i].background != 0));
         assert((bits(&pools.background) & bits(&pools.high)) == 0);
         const char *args[12] = {0};
@@ -142,7 +148,7 @@ static void check_jvm_defaults(void) {
     BambooCpuPools pools = {.count = 8, .background_count = 4, .high_count = 4, .split = true};
     BambooJvmTuning storage;
     const char *args[16] = {"-XX:MaxGCPauseMillis=70", "-XX:ConcGCThreads=2",
-        "-XX:G1ReservePercent=20", "-XX:CICompilerCount=4", "-Dmax.bg.threads=6",
+        "-XX:G1ReservePercent=20", "-XX:CICompilerCount=4", "-Dmax.bg.threads=3",
         "-XX:-UsePerfData"};
     size_t count = bamboo_jvm_append_defaults(args, 5, 6, LENGTH(args), &pools, &storage);
     assert(count == 10);

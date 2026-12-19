@@ -33,7 +33,6 @@ enum { BAMBOO_APERF_HINT_GRAPHICS_PIPELINE = 3 };
 // Scene bits match StartupSignals. A generation preserves short transitions
 // (including replacing one world with another) between two presents.
 static atomic_uint scene_state;
-static atomic_bool measure_cpu;
 
 void bamboo_adpf_scene(unsigned scene) {
     unsigned old = atomic_load(&scene_state);
@@ -44,8 +43,7 @@ void bamboo_adpf_scene(unsigned scene) {
 
 int64_t bamboo_adpf_cpu_time(void) {
     struct timespec t;
-    if (!atomic_load_explicit(&measure_cpu, memory_order_relaxed) ||
-        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return 0;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)) return 0;
     return (int64_t)t.tv_sec * INT64_C(1000000000) + t.tv_nsec;
 }
 
@@ -111,9 +109,14 @@ static void reset_pressure(void) {
     atomic_store_explicit(&pressure, 0, memory_order_relaxed);
 }
 
-static void measure_pressure(int64_t now, int64_t end, int64_t budget) {
+static void measure_pressure(int64_t now, int64_t end, int64_t cpu_end, int64_t budget) {
     unsigned scene = atomic_load(&scene_state);
+    // Swap entry to previous swap return excludes presentation waits. Prefer thread
+    // CPU time to also exclude runqueue delay and blocking within the draw itself.
     int64_t work = end - last_present - adpf.sleep_ns;
+    if (adpf.cpu_start_ns > 0 && cpu_end >= adpf.cpu_start_ns) {
+        work = cpu_end - adpf.cpu_start_ns - adpf.sleep_cpu_ns;
+    }
     if (!last_present || budget != last_budget || scene != last_scene ||
         end > now || work <= 100000 || work >= 200000000) {
         reset_pressure();
@@ -211,7 +214,6 @@ static void load_api_locked(void) {
 }
 
 static void release_work_locked(void) {
-    atomic_store(&measure_cpu, false);
     if (adpf.work) adpf.release_work(adpf.work);
     adpf.work = NULL;
 }
@@ -293,7 +295,6 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
         adpf.preference = -1;
         adpf.reported = false;
         if (adpf.report2) adpf.work = adpf.create_work();
-        atomic_store(&measure_cpu, adpf.work != NULL);
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         adpf.target_ns = target_ns;
@@ -350,8 +351,9 @@ void bamboo_adpf_presented(void) {
 static void scene_locked(void) {
     if (!adpf.modern) return;
     unsigned state = atomic_load(&scene_state);
-    // Cursor release is ambiguous on touch devices. Only trust explicit MENU.
-    int prefer = (state & 7u) == 1;
+    // MENU also covers world generation before the client level is assigned.
+    // No scene currently guarantees idle work.
+    const int prefer = 0;
     if (prefer != adpf.preference || state != adpf.scene || adpf.resume)
         adpf.frame_start_ns = 0;
     if (adpf.prefer && prefer != adpf.preference) (void)adpf.prefer(adpf.session, prefer);
@@ -399,17 +401,12 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
     }
     bind_presenter_locked(tid);
     if (target_ns > 0) {
-        measure_pressure(now, work_end_ns, clamped_target);
+        measure_pressure(now, work_end_ns, cpu_end_ns, clamped_target);
     } else {
         reset_pressure();
     }
     load_api_locked();
-    if (!adpf.available || target_ns <= 0 || (vk && !adpf.vulkan)) {
-        adpf.frame_start_ns = 0;
-        adpf.sleep_ns = 0;
-        pthread_mutex_unlock(&adpf.lock);
-        return;
-    }
+    if (!adpf.available || target_ns <= 0 || (vk && !adpf.vulkan)) goto done;
     const unsigned revision = bamboo_thread_sched_revision();
     if (!adpf.session_attempted || revision != adpf.thread_revision ||
         (adpf.retry_threads_ns && now >= adpf.retry_threads_ns)) {
@@ -418,11 +415,7 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
         adpf.retry_threads_ns = 0;
         apply_hint_threads_locked(tid, clamped_target, now);
     }
-    if (!adpf.session) {
-        adpf.sleep_ns = 0;
-        pthread_mutex_unlock(&adpf.lock);
-        return;
-    }
+    if (!adpf.session) goto done;
     scene_locked();
     if (adpf.target_ns != clamped_target) {
         if (adpf.update_target(adpf.session, clamped_target) == 0) {
@@ -439,9 +432,10 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
             report_locked(work_ns, cpu_end_ns);
         }
     }
+    adpf.frame_start_ns = now;
+done:
     adpf.cpu_start_ns = bamboo_adpf_cpu_time();
     adpf.sleep_cpu_ns = 0;
-    adpf.frame_start_ns = now;
     adpf.sleep_ns = 0;
     pthread_mutex_unlock(&adpf.lock);
 }

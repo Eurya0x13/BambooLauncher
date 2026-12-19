@@ -29,6 +29,7 @@ static void game_scene_changed(JNIEnv *env, jclass cls, jint scene) {
     (void)env;
     (void)cls;
     bamboo_adpf_scene((unsigned)scene);
+    bamboo_thread_sched_scene((unsigned)scene);
     atomic_store_explicit(&game_scene, scene & 7, memory_order_relaxed);
 }
 
@@ -325,6 +326,7 @@ JNIEXPORT void JNICALL Java_dev_bamboo_game_GameActivity_nativeBeginStartup(JNIE
     (void)env;
     (void)cls;
     atomic_store_explicit(&game_scene, 0, memory_order_relaxed);
+    bamboo_thread_sched_scene(0);
     reset_startup();
 }
 

@@ -63,7 +63,8 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
                                   size_t count, size_t capacity, const BambooCpuPools *pools,
                                   BambooJvmTuning *storage) {
     const unsigned high = pools->split ? pools->high_count : pools->count;
-    const unsigned background = pools->split ? pools->background_count : pools->count / 2;
+    // Reserve capacity for the render and server threads independently of cluster size.
+    const unsigned background = clamp_threads(pools->count > 2 ? pools->count - 2 : 2);
     // G1 requires ParallelGCThreads >= ConcGCThreads.
     const uint64_t concurrent = numeric_option(options, user_count, "-XX:ConcGCThreads=", false);
     unsigned parallel = clamp_threads(high);
@@ -71,7 +72,7 @@ size_t bamboo_jvm_append_defaults(const char **options, size_t user_count,
     snprintf(storage->parallel_gc, sizeof(storage->parallel_gc), "-XX:ParallelGCThreads=%u",
              parallel);
     snprintf(storage->background_threads, sizeof(storage->background_threads),
-             "-Dmax.bg.threads=%u", clamp_threads(background));
+             "-Dmax.bg.threads=%u", background);
     const bool use_g1_defaults = !has_gc_choice(options, user_count);
     // Let the VM size individually configured heaps. Otherwise even its own
     // default reservation can be smaller than the requested initial cache.

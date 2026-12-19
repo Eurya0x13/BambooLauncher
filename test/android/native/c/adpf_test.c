@@ -241,7 +241,17 @@ int main(int argc, char **argv) {
         bamboo_adpf_set_foreground(true, 1);
         present();
         present();
-        assert(!creates && bamboo_adpf_frame_pressure() == 960);
+        // 16 ms between presents, 8 ms to swap entry, only 4 ms on CPU.
+        assert(!creates && bamboo_adpf_frame_pressure() == 480);
+        bamboo_adpf_reset_frame();
+        present();
+        int64_t before_wait = cpu_ns;
+        cpu_ns += 1000000;
+        bamboo_adpf_note_sleep(4000000, before_wait);
+        present();
+        assert(bamboo_adpf_frame_pressure() == 480);
+        bamboo_adpf_scene(2);
+        present();
         assert(!bamboo_adpf_frame_pressure());
         bamboo_adpf_reset_frame();
         frame();
@@ -286,7 +296,7 @@ int main(int argc, char **argv) {
             assert(starts == 1 && !creates && !reports && !splits);
             return 0;
         }
-        assert(efficiency && changes == 1 && !resets);
+        assert(!efficiency && changes == 1 && !resets);
         if (partial) {
             assert(!splits && reports == 1 && last_report == 6000000);
         } else {
@@ -295,7 +305,7 @@ int main(int argc, char **argv) {
         }
         bamboo_adpf_scene(2);
         present();
-        assert(!efficiency && changes == 2 && resets == 1);
+        assert(!efficiency && changes == 1 && resets == 1);
         bamboo_adpf_scene(2 | 4);
         present();
         assert(!efficiency && resets == 1);

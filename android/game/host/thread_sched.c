@@ -32,6 +32,7 @@ static int compare_cpu(const void *left, const void *right) {
 BambooCpuPools bamboo_cpu_partition(BambooCpu *cpus, size_t count) {
     BambooCpuPools pools = {.count = (unsigned)count};
     for (size_t i = 0; i < count; ++i) CPU_SET(cpus[i].id, &pools.allowed);
+    pools.builders = pools.allowed;
     if (count < 4) return pools;
     qsort(cpus, count, sizeof(*cpus), compare_cpu);
     if (!cpus[0].capacity || cpus[0].capacity == cpus[count - 1].capacity) return pools;
@@ -53,6 +54,14 @@ BambooCpuPools bamboo_cpu_partition(BambooCpu *cpus, size_t count) {
     if (fastest_count <= 2 && (fastest_count < pools.high_count || highest >= 6)) {
         for (size_t i = highest; i < count; ++i) CPU_SET(cpus[i].id, &pools.prime);
         for (size_t i = 0; i < highest; ++i) CPU_SET(cpus[i].id, &pools.non_prime);
+    }
+    // Leave the fastest cluster free if there is a middle tier. With two tiers
+    // reserve up to two fast cores, keeping at least one for generation.
+    if (highest > low && CPU_COUNT(&pools.non_prime)) {
+        pools.builders = pools.non_prime;
+    } else {
+        CPU_CLR(cpus[count - 1].id, &pools.builders);
+        if (pools.high_count >= 4) CPU_CLR(cpus[count - 2].id, &pools.builders);
     }
     return pools;
 }
@@ -196,12 +205,13 @@ typedef struct {
 
 typedef struct {
     unsigned long long run, wait;
-    unsigned busy, calm;
+    unsigned busy, calm, scene;
     int heat;
     bool sampled, contended;
 } Pressure;
 
 static atomic_int thermal_status;
+static atomic_uint scene_revision;
 
 void bamboo_thread_sched_thermal(int status) {
     atomic_store_explicit(&thermal_status, status, memory_order_relaxed);
@@ -251,6 +261,18 @@ static void init_wake(void) {
     }
     monitor.wake_clock = CLOCK_REALTIME;
     monitor.wake_error = pthread_cond_init(&monitor.wake, NULL);
+}
+
+void bamboo_thread_sched_scene(unsigned scene) {
+    pthread_once(&wake_once, init_wake);
+    pthread_mutex_lock(&monitor.lock);
+    unsigned previous = atomic_load(&scene_revision);
+    // Include a generation so a quick reload or dimension switch discards stale samples.
+    if ((scene & 8u) || (previous & 7u) != (scene & 7u)) {
+        atomic_store(&scene_revision, ((previous & ~7u) + 8u) | (scene & 7u));
+        if (!monitor.wake_error) pthread_cond_signal(&monitor.wake);
+    }
+    pthread_mutex_unlock(&monitor.lock);
 }
 
 static int64_t monotonic_ms(void) {
@@ -621,19 +643,31 @@ static void update_pressure(Pressure *p, double queue, unsigned work, int heat) 
 
 static void sample_pressure(int dir) {
     Pressure *p = &monitor.pressure;
+    unsigned scene = atomic_load(&scene_revision);
+    int heat = atomic_load_explicit(&thermal_status, memory_order_relaxed);
+    unsigned work = bamboo_adpf_frame_pressure();
+    if (scene != p->scene) {
+        *p = (Pressure){.scene = scene, .heat = heat};
+        SCHED_LOG("BAMBOO_THREAD_SCHED scene=%u state=CALM thermal=%d", scene & 7u, heat);
+    }
+    // StartupSignals.WORLD only. MENU, unknown and RELOADING are not gameplay.
+    if ((scene & 7u) != 2u) {
+        p->heat = heat;
+        return;
+    }
     unsigned long long run = 0, wait = 0;
     const bool ok = read_schedstat(dir, monitor.render_tid, &run, &wait);
     double ratio = 0;
     if (ok && p->sampled && run >= p->run && wait >= p->wait) {
         double delay = wait - p->wait;
         double total = (double)(run - p->run) + delay;
-        if (total > 0) ratio = delay / total;
+        // Short wakeups can have high delay ratios even on an idle renderer.
+        if (total > 0 && (run - p->run >= 25000000 || work > 1000)) ratio = delay / total;
     }
     p->run = run;
     p->wait = wait;
     p->sampled = ok;
-    update_pressure(p, ratio, bamboo_adpf_frame_pressure(),
-                    atomic_load_explicit(&thermal_status, memory_order_relaxed));
+    update_pressure(p, ratio, work, heat);
 }
 
 static bool candidate(BambooThreadRole role, const char *name) {
@@ -663,18 +697,19 @@ static bool candidate(BambooThreadRole role, const char *name) {
 }
 
 static int desired_cap(BambooThreadRole role, bool hot, const Pressure *p) {
+    if ((p->scene & 7u) != 2u) return 0;
     if (role == BAMBOO_THREAD_OTHER && !hot) return 0;
     if (p->heat >= 3) return 10;
     if (role == BAMBOO_THREAD_COMPILER || role == BAMBOO_THREAD_CONCURRENT_GC)
         return (p->contended || p->heat >= 2) ? 10 : 0;
-    if (p->heat >= 2 && role == BAMBOO_THREAD_BUILDER) return 8;
-    if (!hot || (!p->contended && p->heat < 2)) return 0;
+    if (!hot || !p->contended) return 0;
     if (role == BAMBOO_THREAD_BUILDER) return 8;
     if (role == BAMBOO_THREAD_OTHER || role == BAMBOO_THREAD_NORMAL) return 6;
     return 0;
 }
 
-static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools) {
+static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools,
+                       const cpu_set_t *mask) {
     if (cap == e->cap) return;
     const pid_t tid = e->task.tid;
     if (!cap) {
@@ -691,9 +726,12 @@ static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools) {
             e->baseline_nice = getpriority(PRIO_PROCESS, (id_t)tid);
             if (errno || e->baseline_nice < 0) return;
         }
-        if (pools->split && !e->moved && !CPU_EQUAL(&e->baseline, &pools->background)) {
-            if (sched_setaffinity(tid, sizeof(e->baseline), &pools->background)) return;
-            e->moved = true;
+        if (pools->split) {
+            cpu_set_t next;
+            CPU_AND(&next, &e->baseline, mask);
+            bool move = !CPU_EQUAL(&next, &e->baseline);
+            if ((e->moved || move) && sched_setaffinity(tid, sizeof(next), &next)) return;
+            e->moved = move;
         }
         // Android apps without sufficient RLIMIT_NICE cannot reverse a demotion.
         int target = cap > e->baseline_nice ? cap : e->baseline_nice;
@@ -701,14 +739,17 @@ static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools) {
             if (!setpriority(PRIO_PROCESS, (id_t)tid, target)) {
                 e->lowered = target != e->baseline_nice;
             } else if (e->cap) {
+                // The mask may already have changed. Restore both and retry next scan.
+                release_cap(e);
                 return;
             }
         }
         if (!e->lowered && !e->moved) return;
         e->cap = cap;
     }
-    SCHED_LOG("BAMBOO_THREAD_SCHED tid=%d comm=%s cap=%d background=%d lowered=%d",
-              (int)tid, e->task.name, cap, e->moved, e->lowered);
+    SCHED_LOG("BAMBOO_THREAD_SCHED tid=%d comm=%s cap=%d pool=%s lowered=%d",
+              (int)tid, e->task.name, cap, !e->moved ? "baseline" :
+              mask == &pools->builders ? "builders" : "background", e->lowered);
 }
 
 static void control_task(int dir, ManagedTask *entry, const Task *task, BambooThreadRole role,
@@ -724,7 +765,9 @@ static void control_task(int dir, ManagedTask *entry, const Task *task, BambooTh
             entry->streak = 0;
         }
     }
-    adjust_cap(entry, desired_cap(role, entry->hot, &monitor.pressure), pools);
+    int cap = desired_cap(role, entry->hot, &monitor.pressure);
+    bool partial = role == BAMBOO_THREAD_BUILDER && cap < 10;
+    adjust_cap(entry, cap, pools, partial ? &pools->builders : &pools->background);
 }
 
 static int compare_tid(const void *left, const void *right) {
@@ -932,6 +975,8 @@ static void *watch_tasks(void *unused) {
             until.tv_sec += 2;
         }
         while (!monitor.stopping &&
+               (!monitor.closed_loop || count == SIZE_MAX ||
+                monitor.pressure.scene == atomic_load(&scene_revision)) &&
                pthread_cond_timedwait(&monitor.wake, &monitor.lock, &until) == 0) {}
         const bool stopping = monitor.stopping;
         pthread_mutex_unlock(&monitor.lock);

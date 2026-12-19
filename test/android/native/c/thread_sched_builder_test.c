@@ -421,7 +421,7 @@ int main(void) {
         "InsetsAnimation"};
     for (size_t i = 0; i < sizeof(protected) / sizeof(*protected); ++i)
         assert(!candidate(bamboo_thread_role(protected[i], false), protected[i]));
-    Pressure severe = {.heat = 3};
+    Pressure severe = {.scene = 2, .heat = 3};
     assert(!desired_cap(BAMBOO_THREAD_OTHER, false, &severe));
     assert(desired_cap(BAMBOO_THREAD_OTHER, true, &severe) == 10);
     BambooThreadRole pools_to_limit[] = {BAMBOO_THREAD_COMPILER, BAMBOO_THREAD_BUILDER,
@@ -460,6 +460,7 @@ int main(void) {
     update_pressure(&pressure, .06, 900, 2);
     update_pressure(&pressure, .06, 900, 2);
     assert(pressure.contended);
+    bamboo_thread_sched_scene(2);
     monitor.closed_loop = true;
     monitor.render_tid = INT_MAX;
     policy = (RenderPolicy){0};
@@ -480,13 +481,14 @@ int main(void) {
         render_run += 96000000;
         render_wait += 4000000;
         scan_sched(5, 50, 250, false);
-        assert(current_nice == (builder ? 8 : 6) && CPU_EQUAL(&mask, &pools.background));
+        assert(current_nice == (builder ? 8 : 6));
+        assert(CPU_EQUAL(&mask, builder ? &pools.non_prime : &pools.background));
         frame_pressure = 900;
         for (int i = 0; i < 3; ++i) scan_sched(5, 50, 250, false);
         assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
         bamboo_thread_sched_thermal(2);
         scan_sched(5, 50, 250, false);
-        assert(current_nice == (builder ? 8 : 6));
+        assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
         bamboo_thread_sched_thermal(3);
         scan_sched(0, 0, 0, false);
         assert(current_nice == 10);
@@ -497,6 +499,41 @@ int main(void) {
         scan_sched(0, 0, 0, false);
         assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
     }
+    count = 0;
+    comm = "Worker-Main-1";
+    mask = pools.allowed;
+    current_nice = -10;
+    for (unsigned phase = 0; phase < 4; ++phase) {
+        const unsigned scenes[] = {1, 2, 6, 2};
+        bamboo_thread_sched_scene(scenes[phase]);
+        frame_pressure = 900;
+        for (int i = 0; i < 4; ++i) {
+            render_run += 4000000;
+            render_wait += 4000000;
+            scan_sched(20, 250, 50, false);
+        }
+        assert(!monitor.pressure.contended && current_nice == 4);
+        assert(CPU_EQUAL(&mask, &pools.allowed));
+        for (int i = 0; i < 3; ++i) {
+            render_run += 80000000;
+            render_wait += 20000000;
+            scan_sched(20, 250, 50, false);
+        }
+        bool world = scenes[phase] == 2;
+        assert(monitor.pressure.contended == world);
+        assert(CPU_EQUAL(&mask, world ? &pools.non_prime : &pools.allowed));
+        assert(current_nice == (world ? 8 : 4));
+    }
+    bamboo_thread_sched_thermal(3);
+    scan_sched(20, 250, 50, false);
+    assert(current_nice == 10 && CPU_EQUAL(&mask, &pools.background));
+    bamboo_thread_sched_thermal(2);
+    scan_sched(20, 250, 50, false);
+    assert(current_nice == 8 && CPU_EQUAL(&mask, &pools.non_prime));
+    bamboo_thread_sched_scene(1);
+    scan_sched(20, 250, 50, false);
+    assert(current_nice == 4 && CPU_EQUAL(&mask, &pools.allowed));
+    monitor.pressure = (Pressure){.scene = 2};
     // Thermal limits restore the post-role baseline on cooling, even after
     // transient failures. A missing nice allowance must never strand a task.
     ManagedTask compiler = {.task.tid = getpid(), .candidate = true};
@@ -514,12 +551,12 @@ int main(void) {
     assert(!compiler.moved && CPU_EQUAL(&mask, &pools.non_prime));
     monitor.nice_floor = 20;
     current_nice = 0;
-    adjust_cap(&compiler, 6, &pools);
+    adjust_cap(&compiler, 6, &pools, &pools.background);
     assert(current_nice == 0 && compiler.moved);
     assert(restore_task(&compiler) && CPU_EQUAL(&mask, &pools.non_prime));
     CPU_ZERO(&mask);
     CPU_SET(1, &mask);
-    adjust_cap(&compiler, 10, &pools);
+    adjust_cap(&compiler, 10, &pools, &pools.background);
     assert(!compiler.moved && !compiler.lowered);
 
     // On 4+4 (no distinct prime cluster, >= 4 big cores), compiler and concurrent GC
@@ -527,9 +564,22 @@ int main(void) {
     BambooCpu quad[] = {{0,1},{1,1},{2,1},{3,1},{4,2},{5,2},{6,2},{7,2}};
     pools = bamboo_cpu_partition(quad, 8);
     assert(CPU_COUNT(&pools.non_prime) == 0 && pools.high_count == 4);
+    monitor.nice_floor = -20;
+    ManagedTask builder = {.task.tid = getpid(), .candidate = true, .hot = true};
+    mask = pools.allowed;
+    current_nice = 4;
+    monitor.pressure = (Pressure){.scene = 2, .contended = true};
+    control_task(-1, &builder, &builder.task, BAMBOO_THREAD_BUILDER, &pools, 0, 100);
+    assert(CPU_EQUAL(&mask, &pools.builders) && CPU_COUNT(&mask) == 6);
+    assert(current_nice == 8);
+    monitor.pressure = (Pressure){.scene = 6, .heat = 2};
+    control_task(-1, &builder, &builder.task, BAMBOO_THREAD_BUILDER, &pools, 0, 100);
+    assert(CPU_EQUAL(&mask, &pools.allowed) && current_nice == 4);
+    assert(!desired_cap(BAMBOO_THREAD_COMPILER, true, &monitor.pressure));
+    assert(!desired_cap(BAMBOO_THREAD_CONCURRENT_GC, true, &monitor.pressure));
     monitor.gc_non_prime = true;
     monitor.nice_floor = -20;
-    monitor.pressure = (Pressure){0};
+    monitor.pressure = (Pressure){.scene = 2};
     mask = pools.allowed;
     current_nice = 0;
     ManagedTask c2 = {.task.tid = getpid(), .attempts_left = 1, .candidate = true};
