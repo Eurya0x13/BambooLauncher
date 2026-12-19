@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 pub mod capes;
 pub mod library;
+pub mod names;
 mod preview;
 pub use preview::CapeTexture;
 

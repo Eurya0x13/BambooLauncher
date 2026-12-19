@@ -240,7 +240,8 @@ fn local(path: &Path, key: Uuid, skin: Option<&Skin>) -> Option<Vec<u8>> {
 }
 
 pub fn saved(key: Uuid) -> Option<Vec<u8>> {
-    let path = path(&crate::minecraft::private_data_dir().ok()?, key);
+    let root = crate::minecraft::private_data_dir().ok()?;
+    let path = path(&root, key);
     let saved = store::load_accounts().ok()?;
     if let Some(profile) = saved.profiles.iter().find(|p| p.uuid == key) {
         return local(&path, key, profile.skin.as_ref());
@@ -272,15 +273,20 @@ pub fn saved(key: Uuid) -> Option<Vec<u8>> {
     let Some(url) = texture_url(&server, id, &profile)? else {
         return local(&path, key, None);
     };
-    remote(&path, url, download_texture)
+    remote(&root, &path, url, download_texture)
 }
 
-fn remote(path: &Path, url: Url, fetch: impl FnOnce(Url) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+fn remote(
+    root: &Path,
+    path: &Path,
+    url: Url,
+    fetch: impl FnOnce(Url) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
     let portrait = |bytes: &[u8]| Skin::new(bytes, Model::Classic).ok()?.portrait().ok();
     if url.host_str() == Some("textures.minecraft.net") {
         // Mojang texture paths are content-addressed.
         resolve(path, Sha256::digest(url.as_str()).into(), || {
-            portrait(&fetch(url)?)
+            cached_texture(root, url, fetch, portrait)
         })
     } else {
         // External servers can replace an image without changing its URL.

@@ -103,20 +103,39 @@ fn official_head_reuses_disk_until_texture_changes() -> Result<()> {
     let next = checked_texture_url(MOJANG, "https://textures.minecraft.net/texture/bb").unwrap();
     let classic = Skin::builtin(Model::Classic)?;
     let slim = Skin::builtin(Model::Slim)?;
-    let png = remote(&file, url.clone(), |_| classic.pixels().ok()).unwrap();
+    let png = remote(dir.path(), &file, url.clone(), |_| classic.pixels().ok()).unwrap();
     assert_eq!(png, classic.portrait()?);
     assert_eq!(
-        remote(&file, url, |_| panic!("unchanged texture fetched")),
+        cached_texture(
+            dir.path(),
+            url.clone(),
+            |_| None,
+            |bytes| Skin::new(bytes, Model::Classic).ok()
+        ),
+        Some(classic.clone())
+    );
+    assert_eq!(
+        remote(dir.path(), &file, url, |_| panic!(
+            "unchanged texture fetched"
+        )),
         Some(png.clone())
     );
-    assert!(remote(&file, next.clone(), |_| None).is_none());
-    assert!(remote(&file, next.clone(), |_| Some(vec![0])).is_none());
+    assert!(remote(dir.path(), &file, next.clone(), |_| None).is_none());
+    assert!(remote(dir.path(), &file, next.clone(), |_| Some(vec![0])).is_none());
     assert_eq!(read(&file).unwrap().1, png);
     assert_eq!(
-        remote(&file, next, |_| slim.pixels().ok()),
+        remote(dir.path(), &file, next, |_| slim.pixels().ok()),
         Some(slim.portrait()?)
     );
     assert_eq!(read(&file).unwrap().1, slim.portrait()?);
+    let other = path(dir.path(), Uuid::from_u128(23));
+    let next = official_url("http://textures.minecraft.net/texture/bb").unwrap();
+    assert_eq!(
+        remote(dir.path(), &other, next, |_| panic!(
+            "shared texture fetched twice"
+        )),
+        Some(slim.portrait()?)
+    );
     Ok(())
 }
 
@@ -128,10 +147,11 @@ fn external_same_url_can_change_without_leaking_query_to_disk() -> Result<()> {
     for model in [Model::Classic, Model::Slim] {
         let skin = Skin::builtin(model)?;
         assert_eq!(
-            remote(&file, url.clone(), |_| skin.pixels().ok()),
+            remote(dir.path(), &file, url.clone(), |_| skin.pixels().ok()),
             Some(skin.portrait()?)
         );
         assert!(!fs::read_to_string(&file)?.contains("private"));
+        assert!(!dir.path().join("cache/textures").exists());
     }
     Ok(())
 }

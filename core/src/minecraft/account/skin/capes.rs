@@ -43,12 +43,27 @@ fn save(path: &Path, dir: &Path) -> Result<LocalCape> {
     fs::File::open(path)?
         .take(MAX + 1)
         .read_to_end(&mut bytes)?;
-    let alias = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let cape = decode(alias, &bytes)?;
+    let mut cape = decode(String::new(), &bytes)?;
+    // A renamed source file is still the same cape across every offline profile.
+    if let Ok(existing) = read(dir, cape.id) {
+        return Ok(existing);
+    }
+    cape.alias = names::imported(&dir.join(format!("{}.json", cape.id)), path, &[])?;
+    write(dir, &cape)?;
+    Ok(cape)
+}
+
+pub fn rename(id: Uuid, alias: &str) -> Result<()> {
+    rename_in(&directory()?, id, alias)
+}
+
+fn rename_in(dir: &Path, id: Uuid, alias: &str) -> Result<()> {
+    let mut cape = read(dir, id)?;
+    cape.alias = names::rename(&dir.join(format!("{id}.json")), alias, &[])?;
+    write(dir, &cape)
+}
+
+fn write(dir: &Path, cape: &LocalCape) -> Result<()> {
     let file = File {
         alias: cape.alias.clone(),
         png: STANDARD.encode(encode(&cape.texture)?),
@@ -57,7 +72,7 @@ fn save(path: &Path, dir: &Path) -> Result<LocalCape> {
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer(&mut temp, &file)?;
     temp.persist(dir.join(format!("{}.json", cape.id)))?;
-    Ok(cape)
+    Ok(())
 }
 
 fn read(dir: &Path, id: Uuid) -> Result<LocalCape> {
@@ -130,7 +145,15 @@ mod tests {
         image::RgbaImage::from_pixel(64, 32, image::Rgba([45, 55, 65, 255])).save(&path)?;
         let cape = save(&path, &dir)?;
         assert_eq!(save(&path, &dir)?.id, cape.id);
+        let copy = temp.path().join("Copy.png");
+        fs::copy(&path, &copy)?;
+        assert_eq!(save(&copy, &dir)?.alias, "cape");
+        assert_eq!(read(&dir, cape.id)?.alias, "cape");
+        fs::write(dir.join(format!("{}.json", cape.id)), b"broken")?;
+        assert_eq!(save(&copy, &dir)?.alias, "Copy");
         assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        rename_in(&dir, cape.id, "  Bamboo  ")?;
+        assert_eq!(save(&path, &dir)?.alias, "Bamboo");
         assert_eq!(read(&dir, cape.id)?.texture.rgba(), cape.texture.rgba());
         Ok(())
     }
