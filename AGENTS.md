@@ -1,5 +1,9 @@
 # BambooLauncher
 
+## 代码风格
+沿用所在文件的命名和缩进，新增或修改的代码每行不超过 100 列。函数内每条语句单独一行，不同逻辑段之间留一空行。
+仅格式化本次改动，保持语义不变。Rust 用 `rustfmt`，Zig 用 `zig fmt`，格式化后复查行宽。
+
 ## 交付与验收
 按受影响的平台验证实际入口。日常开发、调试、测试和 UI 验证用 fast（继承 Release，保留完整调试信息与增量编译），不用 Debug。性能验收与正式构建用 Release，保留 CARGO_PROFILE_RELEASE_DEBUG=2 和 CARGO_PROFILE_RELEASE_STRIP=none，仅剥离打包副本。
 
