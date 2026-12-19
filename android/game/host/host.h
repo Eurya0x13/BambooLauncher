@@ -7,10 +7,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define BAMBOO_MOBILEGL_LIBRARY "libMobileGL.so"
-#define BAMBOO_ZINK_LIBRARY "libEGL_bamboo_zink.so"
-const char *bamboo_glfw_egl_library(void);
-void bamboo_use_zink(bool enabled);
+#include "renderer.h"
 
 void bamboo_set_window(ANativeWindow *window);
 void bamboo_resize_window(ANativeWindow *window);
@@ -72,13 +69,16 @@ typedef struct {
 // Dimensions are in the Activity display's current coordinate orientation.
 size_t bamboo_display_modes(BambooDisplayMode *modes, size_t capacity, BambooDisplayMode *active);
 
-bool bamboo_configure_mobilegl(const char *files);
 void bamboo_legacy_renderer(const char *library);
 typedef struct {
     const char *external_dir;
     const char *backend;
     const char *lwjgl;
     const char *vulkan_driver;
+    const char *requested_gl;
+    const char *selected_gl;
+    const char *gl_driver;
+    const char *gl_fallback;
     const char *renderer_library;
     const char *gl_vendor;
     const char *gl_renderer;

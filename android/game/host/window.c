@@ -200,39 +200,21 @@ bool bamboo_surface_size(int *width, int *height) {
     return *width > 0 && *height > 0;
 }
 
-bool bamboo_configure_mobilegl(const char *files) {
-    char log_path[PATH_MAX];
-    int length = snprintf(log_path, sizeof(log_path), "%s/mobilegl.log", files);
-    if (length < 0 || length >= (int)sizeof(log_path) ||
-        setenv("MOBILEGL_BACKEND_TYPE", "DirectGLES", 1) != 0 ||
-        setenv("MOBILEGL_TRANSPORT", "monolith", 1) != 0 ||
-        setenv("MOBILEGL_LOG_FILE_PATH", log_path, 1) != 0 ||
-        unsetenv("MOBILEGL_ES_CONTEXT_IDENTITY") != 0) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to configure MobileGL");
-        return false;
-    }
-    return true;
-}
-
 void bamboo_legacy_renderer(const char *library) {
     legacy_zig_gl = true;
-    bamboo_present_start_native_hook(library, true);
+    if (bamboo_selected_gl()->present == BAMBOO_NATIVE_EGL)
+        bamboo_present_start_native_hook(library, true);
 }
 
-static bool use_zink;
+static bool uses_kopper(void) {
+    return bamboo_selected_gl()->present == BAMBOO_KOPPER;
+}
+
 // Kopper may present on a different thread. Never read GLFW or render TLS there.
 static atomic_uint zink_frame_cap;
 
 unsigned bamboo_zink_frame_cap(void) {
     return atomic_load_explicit(&zink_frame_cap, memory_order_acquire);
-}
-
-void bamboo_use_zink(bool enabled) {
-    use_zink = enabled;
-}
-
-const char *bamboo_glfw_egl_library(void) {
-    return use_zink ? BAMBOO_ZINK_LIBRARY : BAMBOO_MOBILEGL_LIBRARY;
 }
 
 #if BAMBOO_ANDROID_LEGACY_GL
@@ -959,7 +941,7 @@ static void detach_surface(_GLFWwindow *window) {
     cancel_game_filament();
 #endif
     if (window->context.egl.surface) {
-        if (use_zink) atomic_store(&zink_frame_cap, 0);
+        if (uses_kopper()) atomic_store(&zink_frame_cap, 0);
         bamboo_pacing_unbind(&window->null.pacing);
         if (window == _glfwPlatformGetTls(&_glfw.contextSlot)) {
             if (!eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE,
@@ -1198,21 +1180,20 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
         cancel_game_filament();
 #endif
     const int64_t budget_ns = bamboo_pacing_begin(&window->null.pacing);
-    if (use_zink) {
+    if (uses_kopper()) {
         const BambooPacingWindow *w = &window->null.pacing;
         const unsigned cap = w->accepted && w->binding_confirmed && w->interval == 1
             ? bamboo_pacing_limiter()->reported_cap_millihz : 0;
         atomic_store_explicit(&zink_frame_cap, cap, memory_order_release);
     }
-    const bool tracing_egl = bamboo_frame_scope_begin(use_zink ? "BAMBOO_FHOST_EGL bridge=zink"
-                                                              : "BAMBOO_FHOST_EGL bridge=mobilegl");
+    const bool tracing_egl = bamboo_frame_scope_begin(bamboo_selected_gl()->trace);
     const bool admitted = bamboo_surface_current(&host.surface, egl_binding.revision);
     const bool accepted = admitted &&
         eglSwapBuffers(_glfw.egl.display, window->context.egl.surface) != 0;
     const EGLint outer_error = admitted && !accepted ? eglGetError() : EGL_SUCCESS;
     bamboo_frame_scope_end(tracing_egl);
     const BambooSwapResult result = bamboo_pacing_end(accepted, outer_error);
-    if (!use_zink || !bamboo_zink_present_hook_active())
+    if (!uses_kopper() || !bamboo_zink_present_hook_active())
         bamboo_frame_rates_after_swap(admitted && result.status == BAMBOO_SWAP_OK);
     bamboo_startup_swap(drawn_revision, admitted && result.status == BAMBOO_SWAP_OK);
     if (admitted && result.status == BAMBOO_SWAP_OK) {
@@ -1229,7 +1210,7 @@ static const char *swap_buffers_inner(_GLFWwindow *window) {
         if (first_swap) {
             first_swap = false;
             fprintf(stderr, "Bamboo graphics frame: %s %dx%d\n",
-                    use_zink ? "Zink" : "MobileGL", window->null.width, window->null.height);
+                    bamboo_selected_gl()->name, window->null.width, window->null.height);
             __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SURFACE_FIRST_SWAP generation=%u",
                                 egl_binding.generation);
         }
@@ -1579,7 +1560,7 @@ static void destroy_window(_GLFWwindow *window) {
         cancel_game_filament();
         game_filament.owned = false;
 #endif
-        if (use_zink) atomic_store(&zink_frame_cap, 0);
+        if (uses_kopper()) atomic_store(&zink_frame_cap, 0);
         bamboo_pacing_unbind(&window->null.pacing);
     }
     _glfwDestroyWindowNull(window);

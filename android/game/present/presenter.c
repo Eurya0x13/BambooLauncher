@@ -3,6 +3,7 @@
 #endif
 
 #include "presenter.h"
+#include "../host/renderer.h"
 #include "frame_rates.h"
 #include "frame_timeline.h"
 #include "performance_tuner.h"
@@ -167,9 +168,9 @@ static bool observe_native_frame(void *display, void *surface, void *window,
 void bamboo_present_start_frame_observers(const char *renderer_library) {
     observed_renderer = dlopen(renderer_library, RTLD_NOW | RTLD_LOCAL);
     if (observed_renderer) {
-        set_renderer_observer = dlsym(observed_renderer, "MobileGL_SetAndroidWindowSwapObserver");
-        bamboo_frame_set_work_sampler(dlsym(observed_renderer,
-                                            "MobileGL_SetAndroidFrameTraceSample"));
+        const BambooRendererHooks *hooks = &bamboo_selected_gl()->hooks;
+        if (hooks->observer) set_renderer_observer = dlsym(observed_renderer, hooks->observer);
+        if (hooks->sample) bamboo_frame_set_work_sampler(dlsym(observed_renderer, hooks->sample));
     }
     if (set_renderer_observer) {
         set_renderer_observer(observe_native_frame);
@@ -225,9 +226,9 @@ uint64_t bamboo_present_interval_revision(void) {
 }
 
 bool bamboo_present_interval_confirmed(int interval, uint64_t previous_revision) {
-    return !set_interval_observer ||
+    return !bamboo_selected_gl()->hooks.interval || (set_interval_observer &&
        (native_interval.revision != previous_revision && native_interval.accepted &&
-           native_interval.interval == interval);
+           native_interval.interval == interval));
 }
 
 static bool observe_swap(EGLDisplay display, EGLSurface surface, struct ANativeWindow *window,
@@ -242,9 +243,12 @@ static bool observe_swap(EGLDisplay display, EGLSurface surface, struct ANativeW
 bool bamboo_present_start_native_hook(const char *renderer_library, bool observe_only) {
     hooked_renderer = dlopen(renderer_library, RTLD_NOW | RTLD_LOCAL);
     if (hooked_renderer) {
-        set_native_hook = dlsym(hooked_renderer, "MobileGL_SetAndroidWindowSwapHook");
-        set_interval_observer = dlsym(hooked_renderer, "MobileGL_SetAndroidSwapIntervalObserver");
+        const BambooRendererHooks *hooks = &bamboo_selected_gl()->hooks;
+        if (hooks->swap) set_native_hook = dlsym(hooked_renderer, hooks->swap);
+        if (hooks->interval) set_interval_observer = dlsym(hooked_renderer, hooks->interval);
     }
+    // A virtual EGL interval cannot prove the native binding was updated.
+    if (bamboo_selected_gl()->hooks.interval && !set_interval_observer) set_native_hook = NULL;
     if (set_interval_observer) set_interval_observer(observe_interval);
     if (set_native_hook) {
 #if BAMBOO_ANDROID_SWAPPY || BAMBOO_ANDROID_DEADLINE_PACING

@@ -711,6 +711,7 @@ static void test_production_120_handoff(void) {
 
 static void test_native_interval_confirmation_and_replay(void) {
     start_case();
+    assert(!bamboo_present_interval_confirmed(1, bamboo_present_interval_revision()));
     bamboo_present_start_native_hook(NULL, false);
     assert(interval_observer);
     const uint64_t before = bamboo_present_interval_revision();

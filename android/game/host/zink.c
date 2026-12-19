@@ -81,20 +81,25 @@ static bool probe(void *lib, const char *loader, bool legacy, GraphicsInfo *info
     return ok;
 }
 
-bool bamboo_probe_zink(BambooZinkRoute route, bool legacy, GraphicsInfo *info,
-                       const char *log_path) {
-    const char *drivers[] = {route.first, route.fallback};
+bool bamboo_probe_zink(const BambooRendererContext *ctx, BambooDriverPlan plan,
+                       BambooProbeResult *out) {
+    const BambooVkDriver *drivers[] = {plan.first, plan.fallback};
+    GraphicsInfo *info = ctx->graphics;
     void *lib = dlopen(BAMBOO_ZINK_LIBRARY, RTLD_NOW | RTLD_LOCAL);
     if (!lib) __android_log_print(ANDROID_LOG_WARN, "BambooGame", "Zink: %s", dlerror());
-    FILE *log = fopen(log_path, "a");
+    if (!lib) strcpy(out->failure, "Zink dlopen failed");
+    FILE *log = ctx->log ? fopen(ctx->log, "a") : NULL;
     if (!lib && log) fprintf(log, "Zink dlopen failed: %s\n", BAMBOO_ZINK_LIBRARY);
     bool ok = false;
     for (int i = 0; lib && i < 2 && drivers[i] && !ok; i++) {
         char reason[128] = "EGL entry points or loader setup unavailable";
-        ok = probe(lib, drivers[i], legacy, info, reason);
+        ok = probe(lib, drivers[i]->library, ctx->legacy, info, reason);
+        if (ok) out->driver = drivers[i];
+        else snprintf(out->failure, sizeof(out->failure), "%s: %s", drivers[i]->id, reason);
         const char *result = ok ? info->renderer : reason;
-        __android_log_print(ANDROID_LOG_INFO, "BambooGame", "Zink %s: %s", drivers[i], result);
-        if (log) fprintf(log, "Zink %s - %s\n", drivers[i], result);
+        __android_log_print(ANDROID_LOG_INFO, "BambooGame", "Zink %s: %s",
+                            drivers[i]->library, result);
+        if (log) fprintf(log, "Zink %s - %s\n", drivers[i]->library, result);
     }
     if (!ok) {
         unsetenv("BAMBOO_ZINK_VULKAN");

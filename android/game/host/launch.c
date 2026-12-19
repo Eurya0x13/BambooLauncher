@@ -1,6 +1,5 @@
 #include "host.h"
 #include "../glibc-worker/lifecycle.h"
-#include "zink.h"
 #include "startup.h"
 #include "performance_tuner.h"
 #include "controller.h"
@@ -270,17 +269,16 @@ int bamboo_launch(ANativeActivity *activity) {
     const BambooLwjglProfile *lwjgl = bamboo_lwjgl_profile(fields[LWJGL]);
     const bool legacy = lwjgl && lwjgl->legacy;
     bool vulkan_game = false;
-    bool zink = false;
+    const char *gl_request = "opengl";
     GraphicsInfo graphics = {0};
     const char *mesa_loader = NULL;
     bool (*before_main)(JNIEnv *) = prepare_game;
 #if BAMBOO_ANDROID_VULKAN_GAME
     vulkan_game = strcmp(fields[VULKAN_DRIVER], "opengl") != 0;
     if (vulkan_game) {
-        if (!strcmp(fields[VULKAN_DRIVER], "turnip")) mesa_loader = "libbamboo_vulkan_turnip.so";
-        if (!strcmp(fields[VULKAN_DRIVER], "panvk")) mesa_loader = "libbamboo_vulkan_panvk.so";
-        if (!lwjgl || !lwjgl->sdl ||
-            (!mesa_loader && strcmp(fields[VULKAN_DRIVER], "system")) ||
+        const BambooVkDriver *driver = bamboo_vk_driver(fields[VULKAN_DRIVER]);
+        if (driver && driver->bundled) mesa_loader = driver->library;
+        if (!lwjgl || !lwjgl->sdl || !driver ||
             count - FIRST_ARG - java_count < 2 || strcmp(fields[count - 2], "--graphicsBackend") ||
             strcmp(fields[count - 1], "vulkan")) {
             __android_log_print(ANDROID_LOG_ERROR, TAG, "Invalid SDL Vulkan launch request");
@@ -290,14 +288,7 @@ int bamboo_launch(ANativeActivity *activity) {
         fields[count - 1] = graphics_backend;
         before_main = register_vulkan_game;
     }
-    // LWJGL resolves its GL provider before Minecraft can retry a failed Vulkan device.
-    const BambooZinkRoute plan = bamboo_zink_route(fields[OPENGL_RENDERER]);
-    if (plan.first) {
-        zink = bamboo_probe_zink(plan, legacy, &graphics, fields[LOG]);
-    } else if (strcmp(fields[OPENGL_RENDERER], "opengl")) {
-        __android_log_print(ANDROID_LOG_ERROR, TAG, "Invalid OpenGL renderer");
-        goto finish;
-    }
+    gl_request = fields[OPENGL_RENDERER];
 #endif
     const char loader_key[] = "-Dbamboo.android.gameLoader=";
     bool mod_meter = false;
@@ -362,14 +353,21 @@ int bamboo_launch(ANativeActivity *activity) {
     }
 
     char renderer_library[PATH_MAX];
-    bamboo_use_zink(zink);
-    if (snprintf(renderer_library, sizeof(renderer_library), "%s/%s",
-                 libraries, bamboo_glfw_egl_library()) >= (int)sizeof(renderer_library) ||
-        (!zink && !bamboo_configure_mobilegl(activity->externalDataPath &&
-            activity->externalDataPath[0] ? activity->externalDataPath
-            : activity->internalDataPath))) {
+    // Resolve the GL fallback before LWJGL binds either API, never during a live context.
+    const BambooRendererContext context = {
+        .files = activity->externalDataPath && activity->externalDataPath[0]
+            ? activity->externalDataPath : activity->internalDataPath,
+        .log = fields[LOG], .legacy = legacy, .graphics = &graphics,
+    };
+    BambooRendererSelection selection;
+    if (!bamboo_renderer_prepare(gl_request, &context, &selection)) {
+        __android_log_print(ANDROID_LOG_ERROR, TAG, "Invalid or unavailable OpenGL provider");
         goto finish;
     }
+    const BambooGlProvider *gl = selection.provider;
+    bamboo_select_gl(gl);
+    if (snprintf(renderer_library, sizeof(renderer_library), "%s/%s",
+                 libraries, gl->library) >= (int)sizeof(renderer_library)) goto finish;
     configure_openal(activity->internalDataPath);
 
     char window_library[PATH_MAX + 40], opengl[PATH_MAX + 55], openal[PATH_MAX + 50];
@@ -385,7 +383,8 @@ int bamboo_launch(ANativeActivity *activity) {
         snprintf(vulkan_library, sizeof(vulkan_library), "-Dorg.lwjgl.vulkan.libname=%s/%s",
                  libraries, mesa_loader);
     } else {
-        strlcpy(vulkan_library, "-Dorg.lwjgl.vulkan.libname=libvulkan.so", sizeof(vulkan_library));
+        snprintf(vulkan_library, sizeof(vulkan_library), "-Dorg.lwjgl.vulkan.libname=%s",
+                 bamboo_vk_driver("system")->library);
     }
     snprintf(openal, sizeof(openal), "-Dorg.lwjgl.openal.libname=%s/libopenal.so", libraries);
     snprintf(natives, sizeof(natives), "-Dorg.lwjgl.librarypath=%s", fields[LWJGL_NATIVES]);
@@ -423,21 +422,25 @@ int bamboo_launch(ANativeActivity *activity) {
     __system_property_get("ro.soc.manufacturer", manufacturer);
     char device[PROP_VALUE_MAX] = {0};
     __system_property_get("ro.product.model", device);
-    if (!zink) graphics = graphics_info(activity->internalDataPath);
+    if (!graphics.renderer[0]) graphics = graphics_info(activity->internalDataPath);
     FILE *diagnostics = fopen(fields[LOG], "a");
     if (diagnostics) {
         fprintf(diagnostics, "Bamboo graphics: %s / %s %s\n", device, manufacturer, model);
         fprintf(diagnostics, "Bamboo graphics: %s - %s / %s\n",
-                zink ? "Zink" : "GLES", graphics.renderer, graphics.version);
+                gl->probe_label, graphics.renderer, graphics.version);
         fclose(diagnostics);
     }
     const BambooRuntimeEnv runtime_env = {
-        .external_dir = activity->externalDataPath,.backend = vulkan_game ? "NativeVulkan"
-            : (zink ? "Zink" : (legacy ? "LegacyGLES" : "GLES")),.lwjgl = fields[LWJGL],
-            .vulkan_driver = fields[VULKAN_DRIVER],.renderer_library = bamboo_glfw_egl_library(),
-            .gl_vendor = graphics.vendor,.gl_renderer = graphics.renderer,
-            .gl_version = graphics.version,.soc_manufacturer = manufacturer,.soc_model = model,
-            .device_model = device,
+        .external_dir = activity->externalDataPath,
+        .backend = vulkan_game ? "NativeVulkan"
+            : (legacy && gl->present == BAMBOO_NATIVE_EGL ? "LegacyGLES" : gl->probe_label),
+        .lwjgl = fields[LWJGL], .requested_gl = gl_request, .selected_gl = gl->name,
+        .gl_driver = selection.probe.driver ? selection.probe.driver->id : NULL,
+        .gl_fallback = selection.probe.failure,
+        .vulkan_driver = fields[VULKAN_DRIVER], .renderer_library = gl->library,
+        .gl_vendor = graphics.vendor, .gl_renderer = graphics.renderer,
+        .gl_version = graphics.version, .soc_manufacturer = manufacturer, .soc_model = model,
+        .device_model = device,
     };
     bamboo_runtime_env_record(&runtime_env);
     if (legacy) {
@@ -449,7 +452,7 @@ int bamboo_launch(ANativeActivity *activity) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "LWJGL %s renderer: %s", fields[LWJGL],
                             bamboo_glfw_egl_library());
         // Kopper presents through Vulkan WSI and has no native GLES swap to pace.
-        if (!zink) bamboo_pacing_start(activity, renderer_library);
+        if (gl->present == BAMBOO_NATIVE_EGL) bamboo_pacing_start(activity, renderer_library);
     }
     char cpu_option[PROP_VALUE_MAX + 32], manufacturer_option[PROP_VALUE_MAX + 40];
     char logical_cpus_option[64];

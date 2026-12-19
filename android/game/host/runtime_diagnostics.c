@@ -83,6 +83,10 @@ void bamboo_runtime_env_record(const BambooRuntimeEnv *env) {
              "requested_backend=%s\n"
              "lwjgl=%s\n"
              "vulkan_driver=%s\n"
+             "requested_gl=%s\n"
+             "selected_gl=%s\n"
+             "gl_driver=%s\n"
+             "gl_fallback=%s\n"
              "opengl_library=%s\n"
              "gl_vendor=%s\n"
              "gl_renderer=%s\n"
@@ -93,6 +97,10 @@ void bamboo_runtime_env_record(const BambooRuntimeEnv *env) {
              env->backend ? env->backend : "",
              env->lwjgl ? env->lwjgl : "",
              env->vulkan_driver ? env->vulkan_driver : "",
+             env->requested_gl ? env->requested_gl : "",
+             env->selected_gl ? env->selected_gl : "",
+             env->gl_driver ? env->gl_driver : "",
+             env->gl_fallback ? env->gl_fallback : "",
              env->renderer_library ? env->renderer_library : "",
              env->gl_vendor ? env->gl_vendor : "",
              env->gl_renderer ? env->gl_renderer : "",
@@ -115,7 +123,7 @@ void bamboo_runtime_env_handoff(bool native_vulkan) {
     pthread_mutex_lock(&runtime_env_lock);
     if (runtime_env_path[0] && !handoff_started) {
         actual_backend = native_vulkan ? "NativeVulkan" :
-            (!strcmp(bamboo_glfw_egl_library(), BAMBOO_ZINK_LIBRARY) ? "Zink" : "MobileGL");
+            bamboo_selected_gl()->name;
         pthread_t thread;
         handoff_started = pthread_create(&thread, NULL, refresh_maps, NULL) == 0;
         if (handoff_started) pthread_detach(thread);

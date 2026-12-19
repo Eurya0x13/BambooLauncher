@@ -419,13 +419,14 @@ timed probe.host "${host_builder[@]}" \
     -DBAMBOO_ANDROID_FRAME_TIMELINE="$frame_timeline" \
     -DBAMBOO_ANDROID_PERFORMANCE_TUNER="$performance_tuner" \
     "-DBAMBOO_ANDROID_FRAME_BASELINE=\"$frame_baseline\"" \
-    '-D_GLFW_OPENGL_LIBRARY="libMobileGL.so"' -O3 -flto=thin -ffunction-sections -fdata-sections \
+    '-D_GLFW_OPENGL_LIBRARY=bamboo_glfw_egl_library()' -O3 -flto=thin \
+    -ffunction-sections -fdata-sections \
     -Wall -Wextra -Wno-unused-parameter \
     "-ffile-prefix-map=$glfw=glfw-3.4" \
     -fPIC -shared -I "$glue" -I "$glfw/src" -I "$glfw/include" \
     -I "$staging" -I "$host_dir" -I "$present_dir" -I "$frame_context_dir" -I "$tuner_dir" \
     "$host_dir/activity.c" "$host_dir/adpf.c" \
-    "$host_dir/display.c" "$host_dir/jvm.c" "$host_dir/window.c" \
+    "$host_dir/renderer.c" "$host_dir/display.c" "$host_dir/jvm.c" "$host_dir/window.c" \
     "$host_dir/thread_sched.c" "$host_dir/jvm_tuning.c" \
     "$host_dir/startup.c" "$host_dir/runtime_diagnostics.c" "$launch_source" "${probe_sources[@]}" \
     "${lwjgl_sources[@]}" \

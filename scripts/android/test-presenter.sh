@@ -31,8 +31,10 @@ mobilegl_gles="$scratch"
 cc_flags=(-std=c11 -O2 -Wall -Wextra -Werror -I "$game")
 "${CC:-cc}" "${cc_flags[@]}" "$c_tests/render_scale_test.c" -o "$scratch/render_scale_test"
 "$scratch/render_scale_test"
-"${CC:-cc}" "${cc_flags[@]}" "$c_tests/zink_route_test.c" -o "$scratch/zink_route_test"
+"${CC:-cc}" "${cc_flags[@]}" -DBAMBOO_ANDROID_VULKAN_GAME=1 "$game/host/renderer.c" \
+    "$c_tests/zink_route_test.c" -o "$scratch/zink_route_test"
 "$scratch/zink_route_test"
+"${CC:-cc}" "${cc_flags[@]}" -c "$game/host/renderer.c" -o "$scratch/renderer.o"
 rates_source="$game/present/frame_rates.c"
 "${CC:-cc}" "${cc_flags[@]}" -D_GNU_SOURCE -pthread \
     "$game/host/thread_sched.c" "$game/host/jvm_tuning.c" "$c_tests/thread_sched_test.c" \
@@ -71,14 +73,14 @@ rates_source="$game/present/frame_rates.c"
     "$c_tests/frame_schedule_test.c" -o "$scratch/frame_schedule_test"
 "${CC:-cc}" "${cc_flags[@]}" -rdynamic -DBAMBOO_ANDROID_SWAPPY=1 -I "$tests/native/support" \
     -I "$game/probe/frame-context" -I "$game/performance-tuner" \
-    "$game/present/controller.c" "$game/present/fps_pacer.c" \
+    "$scratch/renderer.o" "$game/present/controller.c" "$game/present/fps_pacer.c" \
     "$game/present/presenter.c" "$game/present/present_timing.c" \
     "$c_tests/presenter_test.c" "$rates_source" -ldl -lEGL -pthread \
     -o "$scratch/presenter_test"
 "${CC:-cc}" "${cc_flags[@]}" -rdynamic \
     -DBAMBOO_ANDROID_DEADLINE_PACING=1 -I "$tests/native/support" \
     -I "$game/probe/frame-context" -I "$game/performance-tuner" \
-    "$game/present/controller.c" "$game/present/fps_pacer.c" \
+    "$scratch/renderer.o" "$game/present/controller.c" "$game/present/fps_pacer.c" \
     "$game/present/presenter.c" "$game/present/present_timing.c" \
     "$game/present/frame_schedule.c" "$c_tests/presenter_test.c" "$rates_source" \
     -ldl -lEGL -pthread \
@@ -87,7 +89,7 @@ rates_source="$game/present/frame_rates.c"
     -DBAMBOO_ANDROID_SWAPPY=1 -DBAMBOO_ANDROID_DEADLINE_PACING=1 \
     -DBAMBOO_ANDROID_DRAW_PACING=1 \
     -I "$tests/native/support" -I "$game/probe/frame-context" -I "$game/performance-tuner" \
-    "$game/present/controller.c" "$game/present/fps_pacer.c" \
+    "$scratch/renderer.o" "$game/present/controller.c" "$game/present/fps_pacer.c" \
     "$game/present/presenter.c" "$game/present/present_timing.c" \
     "$game/present/frame_schedule.c" "$game/present/draw_pacing.c" \
     "$c_tests/presenter_test.c" "$rates_source" \
@@ -105,7 +107,7 @@ rates_source="$game/present/frame_rates.c"
 "${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
     -I "$game" -I "$scratch/MobileGL/MG_Backend/DirectGLES" \
     "$cpp_tests/mobilegl_swap_result_test.cpp" \
-    "$scratch/system_presenter.o" "$scratch/frame_rates.o" -lEGL -ldl \
+    "$scratch/renderer.o" "$scratch/system_presenter.o" "$scratch/frame_rates.o" -lEGL -ldl \
     -o "$scratch/mobilegl_swap_result_test"
 "$scratch/mobilegl_swap_result_test"
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror \
