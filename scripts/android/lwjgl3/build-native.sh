@@ -69,16 +69,17 @@ if [[ ! -f libffi-build/Makefile ]]; then
 fi
 make -C libffi-build -j"$jobs"
 
-mkdir -p jemalloc-build
-if [[ ! -f jemalloc-build/Makefile ]]; then
+# Only expose je_* to LWJGL. Global C++ delete can intercept allocations from Shaderc.
+mkdir -p jemalloc-c-build
+if [[ ! -f jemalloc-c-build/Makefile ]]; then
     (
-        cd jemalloc-build
+        cd jemalloc-c-build
         CC="$cc" CXX="$cc++" AR="$toolchain/llvm-ar" RANLIB="$toolchain/llvm-ranlib" \
             ../jemalloc-5.3.1/configure --host=aarch64-linux-android --disable-static \
-            --disable-initial-exec-tls --with-jemalloc-prefix=je_
+            --disable-cxx --disable-initial-exec-tls --with-jemalloc-prefix=je_
     )
 fi
-make -C jemalloc-build -j"$jobs"
+make -C jemalloc-c-build -j"$jobs"
 
 configure() {
     local source="$1" build="$2"
@@ -121,7 +122,12 @@ for module in lwjgl lwjgl_opengl lwjgl_vma; do
 done
 "$toolchain/llvm-strip" --strip-unneeded -o "$output/libfreetype.so" freetype-build/libfreetype.so
 "$toolchain/llvm-strip" --strip-unneeded \
-    -o "$output/libjemalloc.so" jemalloc-build/lib/libjemalloc.so.2
+    -o "$output/libjemalloc.so" jemalloc-c-build/lib/libjemalloc.so.2
+symbols=$("$toolchain/llvm-nm" -D --defined-only "$output/libjemalloc.so")
+if grep -Eq ' _Z(nw|na|dl|da)' <<<"$symbols" || ! grep -Eq ' je_malloc$' <<<"$symbols"; then
+    echo "Expected private je_malloc without global C++ allocation operators" >&2
+    exit 1
+fi
 "$toolchain/llvm-strip" --strip-unneeded \
     -o "$output/libshaderc.so" shaderc-build/libshaderc/libshaderc_shared.so
 exports=$("$toolchain/llvm-nm" -D --defined-only "$output/libshaderc.so" \
