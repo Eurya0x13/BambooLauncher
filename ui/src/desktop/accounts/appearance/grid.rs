@@ -338,64 +338,10 @@ fn add_button(grid: Grid, label: &'static str, format: &'static str, locked: boo
 }
 
 fn add_skin(grid: Grid, locked: bool, owner: WeakEntity<AppShell>, cx: &App) -> AnyElement {
-    let colors = palette(cx);
-    let button = add_button(grid, tr!("导入皮肤"), "PNG", locked);
-
-    if locked {
-        return add_frame(grid, cx).child(button).into_any_element();
-    }
-
-    add_frame(grid, cx)
-        .child(
-            gpui_kit::base::Popover::new("choose-arm-type")
-                .anchor(gpui_kit::Anchor::TopRight)
-                .offset(SPACE_S1)
-                .trigger_with(move |_, _, _| button.into_any_element())
-                .content(move |_, _, cx| {
-                    let popup = cx.weak_entity();
-
-                    column()
-                        .w(ui_length(px(224.)))
-                        .p(SPACE_S2)
-                        .gap(SPACE_S2)
-                        .bg(colors.surface)
-                        .border(STROKE_CONTROL)
-                        .border_color(colors.border_control)
-                        .child(
-                            TEXT_CAPTION.apply(
-                                div()
-                                    .text_color(colors.text_muted)
-                                    .whitespace_normal()
-                                    .child(tr!("选择 PNG 皮肤，64×32 仅支持粗手臂。")),
-                            ),
-                        )
-                        .child(row().gap(SPACE_S2).children(
-                            [Model::Classic, Model::Slim].into_iter().enumerate().map(
-                                |(i, model)| {
-                                    let popup = popup.clone();
-                                    let owner = owner.clone();
-
-                                    div().flex_1().child(
-                                        Button::new(("choose-skin", i), model_label(model))
-                                            .tile()
-                                            .full_width()
-                                            .variant(ButtonVariant::Outline)
-                                            .on_click(move |_, window, cx| {
-                                                let _ = popup.update(cx, |state, cx| {
-                                                    state.dismiss(window, cx)
-                                                });
-                                                let _ = owner.update(cx, |view, cx| {
-                                                    view.choose_texture(Some(model), window, cx)
-                                                });
-                                            }),
-                                    )
-                                },
-                            ),
-                        ))
-                        .into_any_element()
-                }),
-        )
-        .into_any_element()
+    let button = add_button(grid, tr!("导入皮肤"), "PNG", locked).on_click(move |_, window, cx| {
+        let _ = owner.update(cx, |view, cx| view.open_skin_import(window, cx));
+    });
+    add_frame(grid, cx).child(button).into_any_element()
 }
 
 impl AppShell {

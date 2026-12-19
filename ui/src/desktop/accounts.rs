@@ -78,6 +78,12 @@ struct AccountEditor {
 }
 
 impl AccountEditor {
+    fn can_return_to_methods(&self) -> bool {
+        self.step != AccountStep::Methods
+            && self.reauth.is_none()
+            && !matches!(self.microsoft, MicrosoftLogin::Complete { .. })
+    }
+
     fn new(return_focus: FocusHandle, window: &mut Window, cx: &mut Context<AppShell>) -> Self {
         let name = input("输入玩家名称", window, cx, |view, _| {
             if let Some(editor) = &mut view.accounts.editor {
@@ -757,6 +763,11 @@ impl AppShell {
 
     pub(super) fn has_account_dialog(&self) -> bool {
         self.accounts.editor.is_some()
+            || self
+                .accounts
+                .appearance
+                .as_ref()
+                .is_some_and(|f| f.import.is_some())
     }
 
     pub(super) fn dismiss_account_dialog(
@@ -764,11 +775,15 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.accounts.editor.is_none() {
-            return false;
-        }
+        let Some(editor) = &self.accounts.editor else {
+            return self.dismiss_skin_import(window, cx);
+        };
 
-        self.close_account_editor(window, cx);
+        if editor.can_return_to_methods() {
+            self.go_account_step(AccountStep::Methods, window, cx);
+        } else {
+            self.close_account_editor(window, cx);
+        }
         true
     }
 
@@ -1031,7 +1046,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let editor = self.accounts.editor.as_ref()?;
+        let Some(editor) = self.accounts.editor.as_ref() else {
+            return self.skin_import_dialog(window, cx);
+        };
+
         let title = match editor.step {
             AccountStep::Methods => tr!("添加账户"),
             AccountStep::Microsoft => tr!("微软登录"),
@@ -1071,9 +1089,7 @@ impl AppShell {
                 .into_any_element(),
             AccountStep::External => self.external_form(editor.external.as_ref()?, cx),
         };
-        let back = (!matches!(editor.step, AccountStep::Methods)
-            && !matches!(editor.microsoft, MicrosoftLogin::Complete { .. }))
-        .then(|| {
+        let back = editor.can_return_to_methods().then(|| {
             Button::icon_only(
                 "account-method-back",
                 tr!("返回登录方式"),

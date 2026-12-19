@@ -187,7 +187,14 @@ struct CapePreview {
     image: Arc<Image>,
 }
 
+pub(super) struct SkinImport {
+    focus: FocusHandle,
+    first: FocusHandle,
+    return_focus: Option<FocusHandle>,
+}
+
 pub(super) struct Form {
+    pub(super) import: Option<SkinImport>,
     key: Arc<()>,
     uuid: Uuid,
     name: String,
@@ -380,6 +387,7 @@ impl AppShell {
         };
 
         let form = Form {
+            import: None,
             key: Arc::new(()),
             uuid: account.uuid,
             name: account.name.clone(),
@@ -820,6 +828,93 @@ impl AppShell {
         })
         .detach();
         cx.notify();
+    }
+
+    fn open_skin_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self
+            .skin_form()
+            .filter(|f| f.can_import(true) && f.import.is_none())
+        else {
+            return;
+        };
+
+        let dialog = SkinImport {
+            focus: cx.focus_handle().tab_stop(false),
+            first: cx.focus_handle(),
+            return_focus: window.focused(cx),
+        };
+        dialog.first.focus(window, cx);
+        form.import = Some(dialog);
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_skin_import(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(dialog) = self.skin_form().and_then(|form| form.import.take()) else {
+            return false;
+        };
+
+        if let Some(focus) = dialog.return_focus {
+            focus.focus(window, cx);
+        }
+
+        cx.notify();
+        true
+    }
+
+    pub(super) fn skin_import_dialog(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let dialog = self.accounts.appearance.as_ref()?.import.as_ref()?;
+        let close = Button::icon_only("close-skin-import", tr!("关闭"), IconName::Close)
+            .variant(ButtonVariant::Ghost)
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.dismiss_skin_import(window, cx);
+            }));
+        let choices = [
+            (
+                Model::Classic,
+                tr!("Steve 模型，支持 64×64 和 64×32 PNG 皮肤"),
+            ),
+            (Model::Slim, tr!("Alex 模型，支持 64×64 PNG 皮肤")),
+        ];
+        let body = column()
+            .gap(SPACE_S2)
+            .children(choices.into_iter().enumerate().map(|(i, (model, detail))| {
+                dialog_item(
+                    ("choose-skin", i),
+                    IconName::Shirt,
+                    model_label(model),
+                    detail,
+                    cx,
+                )
+                .when(i == 0, |b| b.track_focus(&dialog.first))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.dismiss_skin_import(window, cx) {
+                        view.choose_texture(Some(model), window, cx);
+                    }
+                }))
+            }));
+        let owner = cx.weak_entity();
+
+        Some(
+            FormDialog::new(tr!("导入皮肤"), &dialog.focus)
+                .trailing(close)
+                .render(
+                    body,
+                    move |window, cx| {
+                        let _ = owner.update(cx, |view, cx| view.dismiss_skin_import(window, cx));
+                    },
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+        )
     }
 
     fn choose_texture(&mut self, model: Option<Model>, window: &Window, cx: &mut Context<Self>) {
