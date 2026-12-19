@@ -1387,7 +1387,7 @@ impl AppShell {
             DetailTab::Mods => self.mods_page(page, instance, short, cx),
             DetailTab::Content => self.content_page(page, instance, short, cx),
             DetailTab::Tools => self.tools_page(page, id, layout, spacious, cx),
-            DetailTab::Logs => self.instance_logs(page, id, compact_header, cx),
+            DetailTab::Logs => self.instance_logs(page, id, compact_header, short, cx),
             DetailTab::Settings => page.body(div().w_full().children(settings.map(|form| {
                 let no_name = form.name.read(cx).value().trim().is_empty();
                 let surface = self.appearance.workspace_surface(cx);

@@ -13,8 +13,8 @@ use std::{
 use chrono::{Local, Utc};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    BackgroundExecutor, ClipboardItem, Context, Div, ParentElement as _, Role, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    BackgroundExecutor, ClipboardItem, Context, Div, InteractiveElement as _, ParentElement as _,
+    Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -547,6 +547,12 @@ pub(in crate::desktop) struct HistoryPage {
 }
 
 impl HistoryPage {
+    fn pop_subview(&mut self) -> bool {
+        self.bundle.take().is_some()
+            || self.preview.take().is_some()
+            || self.selected.take().is_some()
+    }
+
     pub(in crate::desktop) fn select_record(&mut self, id: Uuid) {
         self.bundle = None;
         self.selected = Some(id);
@@ -812,25 +818,42 @@ impl AppShell {
         page: PageScaffold,
         id: ItemId,
         compact: bool,
+        short: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let history = &self.detail.logs;
-        if history.instance == Some(id) && history.preview.is_some() && history.bundle.is_none() {
-            return page.fixed_body().body(self.log_records(id, compact, cx));
-        }
-
+        let showing_history = history.instance == Some(id) && history.bundle.is_none();
+        let previewing = showing_history && history.preview.is_some();
         #[cfg(not(target_os = "android"))]
         let panel = match self.process_panel(id, cx) {
-            Some((active, true)) => return page.fixed_body().body(active.flex_1().min_h_0()),
-            other => other.map(|(panel, _)| panel),
+            Some((active, true)) if !previewing => {
+                return page.fixed_body().body(active.flex_1().min_h_0());
+            }
+            Some((panel, false)) => Some(panel),
+            _ => None,
         };
         let mut records = self.log_records(id, compact, cx);
 
-        if history.instance == Some(id)
-            && history.bundle.is_none()
+        // Allow wrapped headers to scroll out of the way on small screens.
+        let fixed = previewing && !short && !compact;
+
+        if previewing && short && !compact {
+            records = records.flex_none().h(gpui_kit::px(360.));
+        }
+
+        if showing_history
+            && !(compact && history.selected.is_some())
             && let Some(summary) = history.stats.as_ref().and_then(|s| s.display(cx))
         {
-            records = column().gap(SPACE_S3).child(summary).child(records);
+            records = column()
+                .when(fixed, |body| body.flex_1().min_h_0())
+                .child(summary.flex_shrink_0())
+                .child(records);
+        }
+
+        if previewing {
+            let page = if fixed { page.fixed_body() } else { page };
+            return page.body(records);
         }
 
         #[cfg(not(target_os = "android"))]
@@ -1046,21 +1069,12 @@ impl AppShell {
                         cx.listener(move |view, _, _, cx| view.prepare_bundle(instance, id, cx)),
                     ),
             );
-
-        if let Some(preview) = preview {
-            return column()
-                .flex_1()
-                .min_h_0()
-                .gap(SPACE_S2)
-                .child(log_actions.flex_shrink_0())
-                .child(self.log_preview(preview, cx));
-        }
-
-        column()
+        let detail = column()
             .when(!compact, |panel| panel.flex_1())
-            .min_w_0()
+            .min_h_0()
             .child(
                 self.detail_section("02", entry.time(), cx)
+                    .flex_shrink_0()
                     .child(
                         row()
                             .flex_wrap()
@@ -1090,7 +1104,13 @@ impl AppShell {
                             })),
                     ),
             )
-            .child(log_actions)
+            .child(log_actions.flex_shrink_0());
+
+        if let Some(preview) = preview {
+            return detail.child(self.log_preview(preview, compact, cx));
+        }
+
+        detail
             .when(matches!(report.outcome, Outcome::Failed), |panel| {
                 let analysis = match self
                     .detail
@@ -1208,7 +1228,7 @@ impl AppShell {
             )
     }
 
-    fn log_preview(&self, preview: &Preview, cx: &Context<Self>) -> Div {
+    fn log_preview(&self, preview: &Preview, compact: bool, cx: &Context<Self>) -> Div {
         let path = preview.path.clone();
         let tail = match &preview.content {
             Some(Ok(text)) => text.clone(),
@@ -1222,9 +1242,18 @@ impl AppShell {
             }
         };
         let copy = tail.clone();
+        // A bounded log excerpt shares the page scroll on phones, so swiping over
+        // the text can also bring the record controls back into view.
+        let output = if compact {
+            self.log_frame(cx)
+                .child(self.log_text(tail).id("log-excerpt").role(Role::Log))
+        } else {
+            self.log_viewport("archived-log-preview", &preview.scroll, tail, cx)
+                .flex_1()
+        };
 
         column()
-            .flex_1()
+            .when(!compact, |log| log.flex_1())
             .min_h_0()
             .gap(SPACE_S2)
             .child(
@@ -1264,10 +1293,21 @@ impl AppShell {
                             }),
                     ),
             )
-            .child(
-                self.log_viewport("archived-log-preview", &preview.scroll, tail, cx)
-                    .flex_1(),
-            )
+            .child(output)
+    }
+
+    fn log_text(&self, text: String) -> Div {
+        TEXT_MONO.apply(div().min_w_0().p(SPACE_S3).child(text))
+    }
+
+    fn log_frame(&self, cx: &Context<Self>) -> Div {
+        let colors = palette(cx);
+
+        column()
+            .min_h_0()
+            .border(STROKE_DIVIDER)
+            .border_color(colors.border)
+            .when(!self.appearance.has_backdrop(), |log| log.bg(colors.canvas))
     }
 
     fn log_viewport(
@@ -1277,34 +1317,18 @@ impl AppShell {
         text: String,
         cx: &Context<Self>,
     ) -> Div {
-        let colors = palette(cx);
-        let content = TEXT_MONO.apply(div().min_w_0().p(SPACE_S3).child(text));
-
-        column()
-            .min_h_0()
-            .border(STROKE_DIVIDER)
-            .border_color(colors.border)
-            .when(!self.appearance.has_backdrop(), |log| log.bg(colors.canvas))
+        let content = self.log_text(text);
+        self.log_frame(cx)
             .child(scrollable(id, scroll, content).role(Role::Log).flex_1())
     }
 
     pub(in crate::desktop) fn dismiss_history_subview(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.detail.logs.bundle.is_some() {
-            self.detail.logs.bundle = None;
-            reset_scroll(&self.detail.scroll);
-            cx.notify();
-            return true;
+        if !self.detail.logs.pop_subview() {
+            return false;
         }
-
-        if self.detail.logs.selected.is_some() {
-            self.detail.logs.selected = None;
-            self.detail.logs.preview = None;
-            reset_scroll(&self.detail.scroll);
-            cx.notify();
-            return true;
-        }
-
-        false
+        reset_scroll(&self.detail.scroll);
+        cx.notify();
+        true
     }
 }
 
