@@ -1210,21 +1210,13 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> PageScaffold {
         let mut page = PageScaffold::new("skin-library", tr!("皮肤库"), DESKTOP_MAIN_PADDING);
+        page.place_back(
+            Button::back("skins-back", tr!("账户管理"))
+                .on_click(cx.listener(|view, _, window, cx| view.leave_skins(window, cx))),
+        );
         let Some(form) = self.accounts.appearance.as_ref() else {
             return page;
         };
-
-        let uuid = form.uuid;
-        let back = Button::back("skins-back", tr!("返回账户")).on_click(cx.listener(
-            move |view, _, window, cx| {
-                view.navigate_back(Route::Accounts, window, cx);
-                view.focus_account(uuid, window, cx);
-            },
-        ));
-
-        if let Some(back) = page.place_back(back, layout.compact) {
-            page = page.actions(back);
-        }
 
         let mut body = column().gap(SPACE_S4).children(
             form.error

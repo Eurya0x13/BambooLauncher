@@ -366,7 +366,7 @@ impl AppShell {
 
     fn mod_audit_page(
         &self,
-        page: PageScaffold,
+        mut page: PageScaffold,
         id: ItemId,
         audit: &AuditPage,
         cx: &Context<Self>,
@@ -378,29 +378,24 @@ impl AppShell {
             .and_then(Instance::content_directory)
             .is_some_and(|path| self.repairing.contains(path));
         let busy = checking || self.instance_busy(id);
-        let header = row()
-            .justify_between()
-            .child(
-                Button::back("back-to-mods", tr!("返回模组管理")).on_click(cx.listener(
-                    |view, _, _, cx| {
-                        view.close_mod_audit();
-                        reset_scroll(&view.detail.scroll);
-                        cx.notify();
-                    },
-                )),
-            )
-            .child(
-                Button::new("rescan-mod-dependencies", tr!("重新检查"))
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(
-                        matches!(audit, AuditPage::Scanning(_)) || busy,
-                    ))
-                    .on_click(cx.listener(move |view, _, _, cx| view.audit_mods(id, cx))),
-            );
-        let panel = self
-            .workspace_panel(cx)
-            .child(TEXT_H3.apply(div().child(tr!("模组依赖检查"))));
+        page.subpage(
+            tr!("模组依赖检查"),
+            Button::back("back-to-mods", tr!("模组管理")).on_click(cx.listener(
+                |view, _, _, cx| {
+                    view.dismiss_mod_audit(cx);
+                },
+            )),
+        );
+        let header = row().justify_end().child(
+            Button::new("rescan-mod-dependencies", tr!("重新检查"))
+                .tile()
+                .variant(ButtonVariant::Outline)
+                .state(ButtonState::disabled_if(
+                    matches!(audit, AuditPage::Scanning(_)) || busy,
+                ))
+                .on_click(cx.listener(move |view, _, _, cx| view.audit_mods(id, cx))),
+        );
+        let panel = self.workspace_panel(cx);
 
         let body = match audit {
             AuditPage::Scanning(_task) => panel.child(crate::design_system::loading_indicator(

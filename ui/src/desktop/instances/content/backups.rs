@@ -125,26 +125,21 @@ impl AppShell {
 
     pub(super) fn world_backups(
         &self,
-        page: PageScaffold,
+        mut page: PageScaffold,
         instance: &Instance,
         state: &Page,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let id = instance.id;
         let busy = self.instance_busy(id);
-        let header = row()
-            .gap(SPACE_S3)
-            .child(
-                Button::back("close-world-backups", tr!("返回存档"))
-                    .size(ControlSize::Small)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.detail.content.backups = None;
-                        reset_scroll(&view.detail.scroll);
-                        cx.notify();
-                    })),
-            )
-            .child(TEXT_H3.apply(div().child(tr!("备份管理"))));
-        let page = page.body_header(Some(header));
+        page.subpage(
+            tr!("备份管理"),
+            Button::back("close-world-backups", tr!("世界存档")).on_click(cx.listener(
+                |view, _, _, cx| {
+                    view.dismiss_world_backups(cx);
+                },
+            )),
+        );
         let (catalog, visible) = match state {
             Page::Pending(text) => {
                 return page.body(loading_indicator("world-backup-pending", *text, cx));

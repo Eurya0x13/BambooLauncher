@@ -1242,22 +1242,26 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> PageScaffold {
         let compact_header = layout.compact;
+        let detail = &self.detail;
+        let parent = match detail.origin {
+            Route::Settings => tr!("游戏目录"),
+            origin => origin.title(),
+        };
+        let back = Button::back("back-from-instance", parent)
+            .track_focus(&detail.back_focus)
+            .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
         let Some(instance) = self.library.instance(id) else {
-            return PageScaffold::new("missing-instance", tr!("实例"), DESKTOP_MAIN_PADDING)
-                .body(empty(tr!("此实例已删除。"), cx));
+            let mut page =
+                PageScaffold::new("missing-instance", tr!("实例详情"), DESKTOP_MAIN_PADDING);
+            page.place_back(back);
+            return page.body(empty(tr!("此实例已删除。"), cx));
         };
 
-        let detail = &self.detail;
         let settings = detail
             .settings
             .get(&id)
             .filter(|_| detail.tab == DetailTab::Settings);
         let header_icon = settings.map_or(&instance.icon, |form| &form.icon.selected);
-        let back = match detail.origin {
-            Route::Home => tr!("返回首页"),
-            Route::Settings => tr!("返回游戏目录"),
-            _ => tr!("返回实例"),
-        };
         let busy = self.instance_busy(id);
         let labels = DetailTab::LABELS.map(crate::i18n::text);
         let tab = tabs(
@@ -1341,16 +1345,7 @@ impl AppShell {
             DESKTOP_MAIN_PADDING,
         );
         let mut page = page.large_title(!compact_header && safe_height >= px(720.));
-        let back = if compact_header {
-            Button::back("back-from-instance", back)
-        } else {
-            Button::new("back-from-instance", back)
-                .tile()
-                .variant(ButtonVariant::Outline)
-        }
-        .track_focus(&detail.back_focus)
-        .on_click(cx.listener(|view, _, window, cx| view.leave_detail(window, cx)));
-        let back = page.place_back(back, compact_header);
+        page.place_back(back);
         let mark = instance_icon_mark(instance, header_icon, true, SPACE_S12, cx);
         let description = format!(
             "Minecraft {} - {}",
@@ -1370,11 +1365,7 @@ impl AppShell {
                     .child(status),
             )
         } else {
-            let actions = row()
-                .flex_shrink_0()
-                .gap(SPACE_S4)
-                .child(status)
-                .children(back);
+            let actions = row().flex_shrink_0().child(status);
             (page.actions(actions), metadata)
         };
 

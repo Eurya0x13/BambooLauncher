@@ -22,7 +22,7 @@ use super::tokens::{
     ICON_LAUNCH, ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_MD, RADIUS_NONE,
     SHELL_SCALE, SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT, SHELL_TOPBAR_ICON_TARGET_WIDTH,
     SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER, STROKE_FOCUS,
-    STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_LABEL, ui_length,
+    STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_H3, TEXT_LABEL, ui_length,
 };
 use gpui_kit::assets::IconName;
 
@@ -364,10 +364,17 @@ impl Button {
             .variant(ButtonVariant::AccentGhost)
     }
 
-    pub(crate) fn back(id: &'static str, label: &'static str) -> Self {
-        Self::labeled_icon(id, label, IconName::ArrowLeft)
+    pub(crate) fn back(id: &'static str, destination: &'static str) -> Self {
+        let label = tr_format!("返回{}", destination);
+        if cfg!(target_os = "android") {
+            return Self::topbar_icon(id, label, IconName::ArrowLeft)
+                .variant(ButtonVariant::AccentGhost);
+        }
+
+        Self::with_content(id, label, TEXT_H3.apply(div().child(destination)))
             .tile()
-            .variant(ButtonVariant::Outline)
+            .padding(Pixels::ZERO, SPACE_S1)
+            .variant(ButtonVariant::AccentGhost)
     }
 
     pub(crate) fn footer_action(self) -> Self {

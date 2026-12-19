@@ -130,20 +130,7 @@ impl AppShell {
     }
 
     pub(super) fn bundle_page(&self, page: &PreviewPage, cx: &Context<Self>) -> Div {
-        let panel = self.workspace_panel(cx).gap(SPACE_S3).min_w_0().child(
-            row()
-                .gap(SPACE_S3)
-                .child(
-                    Button::back("bundle-back", tr!("返回记录"))
-                        .size(ControlSize::Small)
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.detail.logs.bundle = None;
-                            reset_scroll(&view.detail.scroll);
-                            cx.notify();
-                        })),
-                )
-                .child(TEXT_LABEL.apply(div().child(tr!("诊断包预览")))),
-        );
+        let panel = self.workspace_panel(cx).gap(SPACE_S3).min_w_0();
         let sections = match &page.sections {
             None => return panel.child(loading_indicator("bundle-load", tr!("正在脱敏"), cx)),
             Some(Err(e)) => return panel.child(status(e.clone(), StatusTone::Danger, cx)),

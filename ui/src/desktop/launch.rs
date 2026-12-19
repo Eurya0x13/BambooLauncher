@@ -943,46 +943,21 @@ impl AppShell {
         self.navigate_back(origin, window, cx);
     }
 
-    pub(super) fn launch_page(
-        &self,
-        id: ItemId,
-        compact_header: bool,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
+    pub(super) fn launch_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
         let mut page =
             PageScaffold::new(("game-launch", id), tr!("游戏启动"), DESKTOP_MAIN_PADDING);
 
-        let Some((session, instance)) = self
-            .game_launch
-            .sessions
-            .get(&id)
-            .zip(self.library.instance(id))
-        else {
-            let back = Button::back("launch-back-to-instances", tr!("返回实例")).on_click(
-                cx.listener(|view, _, window, cx| view.navigate_back(Route::Instances, window, cx)),
-            );
-            let back = page.place_back(back, compact_header);
-            return page
-                .body(empty(tr!("暂无启动任务。"), cx))
-                .actions(div().children(back));
+        let session = self.game_launch.sessions.get(&id);
+        let origin = session.map_or(Route::Instances, |session| session.origin);
+        page.place_back(
+            Button::back("launch-back", origin.title()).on_click(
+                cx.listener(move |view, _, window, cx| view.leave_launch(id, window, cx)),
+            ),
+        );
+        let Some((session, instance)) = session.zip(self.library.instance(id)) else {
+            return page.body(empty(tr!("暂无启动任务。"), cx));
         };
 
-        let back = Button::back(
-            "launch-back",
-            match session.origin {
-                Route::Home => tr!("返回首页"),
-                Route::Multiplayer => tr!("返回联机"),
-                _ => tr!("返回实例"),
-            },
-        )
-        .on_click(cx.listener(move |view, _, window, cx| {
-            let origin = view
-                .game_launch
-                .sessions
-                .get(&id)
-                .map_or(Route::Instances, |session| session.origin);
-            view.navigate_back(origin, window, cx);
-        }));
         let can_retry = matches!(session.state, LaunchState::Cancelled | LaunchState::Failed);
         let actions = row()
             .justify_end()
@@ -1091,20 +1066,10 @@ impl AppShell {
                     .iter()
                     .map(|message| status(message.clone(), StatusTone::Warning, cx)),
             );
-        let mut metadata = instance_meta(instance, cx);
-
-        if let Some(back) = page.place_back(back, compact_header) {
-            page = page.leading(
-                row()
-                    .justify_between()
-                    .child(back)
-                    .child(TEXT_LABEL.apply(status(task_status.0, task_status.1, cx))),
-            );
-        } else {
-            metadata = metadata
+        let metadata =
+            instance_meta(instance, cx)
                 .flex_wrap()
                 .child(status(task_status.0, task_status.1, cx));
-        }
 
         let page = page
             .identity(

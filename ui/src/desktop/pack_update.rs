@@ -286,29 +286,16 @@ impl AppShell {
 
     pub(super) fn pack_update_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
         let mut page = PageScaffold::new("pack-update", tr!("更新整合包"), DESKTOP_MAIN_PADDING);
+        page.place_back(Button::back("pack-update-back", tr!("实例详情")).on_click(
+            cx.listener(move |view, _, window, cx| view.leave_pack_update(id, window, cx)),
+        ));
         let Some(update) = &self.pack_update else {
             return page;
         };
 
         let busy = self.instance_busy(id);
-        let mut footer = row().justify_between().child(
-            Button::new("pack-update-back", tr!("返回实例"))
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.restore_detail(
-                        id,
-                        view.detail.origin,
-                        super::instances::DetailTab::Overview,
-                        window,
-                        cx,
-                    );
-                    view.detail.pack_update_focus.focus(window, cx);
-                })),
-        );
-
         let Some(versions) = &update.versions else {
-            return page.footer(footer).body(loading_indicator(
+            return page.body(loading_indicator(
                 "pack-versions-loading",
                 tr!("正在读取整合包版本…"),
                 cx,
@@ -318,7 +305,7 @@ impl AppShell {
         let versions = match versions {
             Ok(versions) => versions,
             Err(error) => {
-                footer = footer.child(
+                let footer = row().justify_end().child(
                     Button::new("retry-pack-versions", tr!("重试"))
                         .tile()
                         .variant(ButtonVariant::Primary)
@@ -336,29 +323,31 @@ impl AppShell {
         let reading = matches!(update.preview, Preview::Reading(_));
 
         if !versions.catalog.releases.is_empty() {
-            footer = footer.child(
-                Button::new(
-                    "pack-update-submit",
-                    if ready {
-                        tr!("应用更新")
-                    } else {
-                        tr!("核对更新")
-                    },
-                )
-                .tile()
-                .variant(ButtonVariant::Primary)
-                .state(ButtonState::disabled_if(reading || busy))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if ready {
-                        view.apply_pack_update(window, cx);
-                    } else {
-                        view.preview_pack_update(window, cx);
-                    }
-                })),
+            page = page.footer(
+                row().justify_end().child(
+                    Button::new(
+                        "pack-update-submit",
+                        if ready {
+                            tr!("应用更新")
+                        } else {
+                            tr!("核对更新")
+                        },
+                    )
+                    .tile()
+                    .variant(ButtonVariant::Primary)
+                    .state(ButtonState::disabled_if(reading || busy))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if ready {
+                            view.apply_pack_update(window, cx);
+                        } else {
+                            view.preview_pack_update(window, cx);
+                        }
+                    })),
+                ),
             );
         }
 
-        page = page.footer(footer).toolbar(
+        page = page.toolbar(
             row()
                 .items_end()
                 .child(

@@ -1808,7 +1808,10 @@
 "外部存储" = "External storage"
 "内部存储" = "Internal storage"
 
+"实例详情" = "Instance details"
+
 [formats]
+"返回{}" = "Back to {}"
 "移除「{}」的本地披风副本？原文件不受影响。" = "Remove the local copy of “{}”? The original cape file will be kept."
 "移除「{}」的本地副本？原文件和已穿戴的皮肤不受影响。" = "Remove the local copy of “{}”? The original file and equipped skin will stay unchanged."
 "是否为「{}」创建桌面快捷方式？" = "Create a shortcut for “{}”?"

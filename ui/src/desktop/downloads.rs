@@ -1856,11 +1856,15 @@ impl AppShell {
         self.navigate(Route::Download(id), window, cx);
     }
 
-    pub(super) fn leave_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let origin = match self.download_origin {
+    fn download_parent(&self) -> Route {
+        match self.download_origin {
             Route::Detail(id) if self.library.instance(id).is_none() => Route::Instances,
             origin => origin,
-        };
+        }
+    }
+
+    pub(super) fn leave_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let origin = self.download_parent();
         self.navigate_back(origin, window, cx);
 
         if origin == Route::Resources {
@@ -1993,15 +1997,13 @@ impl AppShell {
             })
     }
 
-    pub(super) fn download_page(
-        &self,
-        id: ItemId,
-        compact_header: bool,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
+    pub(super) fn download_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
+        let back = Button::back("back-from-download", self.download_parent().title())
+            .on_click(cx.listener(|view, _, window, cx| view.leave_download(window, cx)));
         let Some(job) = self.downloads.iter().find(|job| job.id == id) else {
-            return PageScaffold::new("no-downloads", tr!("下载"), DESKTOP_MAIN_PADDING)
-                .body(empty(tr!("暂无活动下载。"), cx));
+            let mut page = PageScaffold::new("no-downloads", tr!("下载"), DESKTOP_MAIN_PADDING);
+            page.place_back(back);
+            return page.body(empty(tr!("暂无活动下载。"), cx));
         };
 
         let colors = palette(cx);
@@ -2011,16 +2013,9 @@ impl AppShell {
             } => (*paused, *cancelling, None),
             DownloadState::Failed(error) => (false, false, Some(error.as_str())),
         };
-        let back = Button::labeled_icon("back-from-download", tr!("返回"), IconName::ArrowLeft)
-            .tile()
-            .variant(ButtonVariant::AccentGhost)
-            .size(ControlSize::Small)
-            .on_click(cx.listener(|view, _, window, cx| view.leave_download(window, cx)));
-
-        let actions = |back| {
+        let actions =
             row()
                 .gap(SPACE_S2)
-                .children(back)
                 .child(
                     Button::new("cancel-download", tr!("取消任务"))
                         .tile()
@@ -2057,8 +2052,7 @@ impl AppShell {
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.retry_download(id, window, cx)
                         }))
-                }))
-        };
+                }));
 
         let (page_title, configuration) = match &job.kind {
             DownloadKind::LocalPack(request) => (
@@ -2483,10 +2477,10 @@ impl AppShell {
             );
 
         let mut page = PageScaffold::new(("download-page", id), page_title, DESKTOP_MAIN_PADDING);
-        let back = page.place_back(back, compact_header);
+        page.place_back(back);
 
         page.frame_width(INSTALL_DESKTOP_MAX_WIDTH)
-            .actions(actions(back))
+            .actions(actions)
             .body(
                 column()
                     .gap(SPACE_S4)

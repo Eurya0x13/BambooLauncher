@@ -815,7 +815,7 @@ impl AppShell {
 
     pub(in crate::desktop) fn instance_logs(
         &self,
-        page: PageScaffold,
+        mut page: PageScaffold,
         id: ItemId,
         compact: bool,
         short: bool,
@@ -832,6 +832,28 @@ impl AppShell {
             Some((panel, false)) => Some(panel),
             _ => None,
         };
+        if history.instance == Some(id) && history.bundle.is_some() {
+            page.subpage(
+                tr!("诊断包预览"),
+                Button::back("bundle-back", tr!("启动记录")).on_click(cx.listener(
+                    |view, _, _, cx| {
+                        view.dismiss_history_subview(cx);
+                    },
+                )),
+            );
+        } else if compact && showing_history && history.selected.is_some() {
+            let (title, parent) = if history.preview.is_some() {
+                (tr!("日志"), tr!("启动检查"))
+            } else {
+                (tr!("启动检查"), tr!("启动记录"))
+            };
+            page.subpage(
+                title,
+                Button::back("history-back", parent).on_click(cx.listener(|view, _, _, cx| {
+                    view.dismiss_history_subview(cx);
+                })),
+            );
+        }
         let mut records = self.log_records(id, compact, cx);
 
         // Allow wrapped headers to scroll out of the way on small screens.
@@ -1079,18 +1101,6 @@ impl AppShell {
                         row()
                             .flex_wrap()
                             .gap(SPACE_S2)
-                            .when(compact, |r| {
-                                r.child(
-                                    Button::back("history-back", tr!("返回记录"))
-                                        .size(ControlSize::Small)
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.detail.logs.selected = None;
-                                            view.detail.logs.preview = None;
-                                            reset_scroll(&view.detail.scroll);
-                                            cx.notify();
-                                        })),
-                                )
-                            })
                             .child(TEXT_CAPTION.apply(status(label, tone, cx))),
                     )
                     .child(

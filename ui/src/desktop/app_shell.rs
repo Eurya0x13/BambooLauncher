@@ -5,8 +5,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, ClickEvent, Context, Edges, FocusHandle, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Pixels, Render, Role, ScrollDelta, ScrollEvent,
-    ScrollHandle, ScrollSource, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Task, TouchPhase, Window, div, img, px,
+    ScrollHandle, ScrollSource, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Task, TouchPhase, Window, div, img, px,
 };
 
 use crate::design_system::{
@@ -87,6 +87,24 @@ impl Route {
         ),
         (Self::Settings, "nav-settings", "设置", IconName::Settings),
     ];
+
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Home => tr!("首页"),
+            Self::Instances => tr!("实例"),
+            Self::ExportInstances => tr!("导出整合包"),
+            Self::PackUpdate(_) => tr!("更新整合包"),
+            Self::Detail(_) => tr!("实例详情"),
+            Self::Create => tr!("新建实例"),
+            Self::Resources => tr!("资源"),
+            Self::Multiplayer => tr!("多人联机"),
+            Self::Download(_) => tr!("下载"),
+            Self::Launch(_) => tr!("游戏启动"),
+            Self::Settings => tr!("设置"),
+            Self::Accounts => tr!("账户管理"),
+            Self::Skins => tr!("皮肤库"),
+        }
+    }
 
     fn is_main_page(self) -> bool {
         matches!(
@@ -1027,7 +1045,7 @@ impl AppShell {
         &self,
         window: &Window,
         safe: Edges<Pixels>,
-        back: Option<Button>,
+        back: Option<(Button, SharedString)>,
         show_filters: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -1053,25 +1071,35 @@ impl AppShell {
             })
             .border_b(STROKE_DIVIDER)
             .border_color(self.appearance.workspace_divider(cx))
-            .child(
+            .child(if let Some((button, title)) = back {
                 row()
+                    .min_w_0()
+                    .gap_0()
+                    .child(div().flex_shrink_0().child(button))
+                    .child(
+                        TEXT_H3.apply(
+                            div()
+                                .id("page-title")
+                                .role(Role::Heading)
+                                .aria_level(1)
+                                .min_w_0()
+                                .truncate()
+                                .child(title),
+                        ),
+                    )
+            } else {
+                row()
+                    .min_w_0()
                     .gap(SPACE_S3 * SHELL_SCALE)
                     .child(scaled_bamboo_mark(cx, SHELL_SCALE))
-                    .when(
-                        !cfg!(target_os = "android")
-                            || back.is_none()
-                            || window.viewport_size().width - safe.left - safe.right
-                                >= gpui_kit::px(640.),
-                        |title| {
-                            title.child(
-                                TEXT_H3.apply_scaled(div().child("Bamboo Launcher"), SHELL_SCALE),
-                            )
-                        },
-                    )
-                    .children(back),
-            )
+                    .child(TEXT_H3.apply_scaled(
+                        div().min_w_0().truncate().child("Bamboo Launcher"),
+                        SHELL_SCALE,
+                    ))
+            })
             .child(
                 row()
+                    .flex_shrink_0()
                     .gap(SPACE_S2 * SHELL_SCALE)
                     .when(cfg!(target_os = "android"), |actions| actions.gap_0())
                     .children(show_filters.then(|| {
@@ -1211,8 +1239,8 @@ impl Render for AppShell {
                 self.resources_page(workspace_width, show_filters, compact_header, window, cx)
             }
             Route::Multiplayer => self.multiplayer_page(cx),
-            Route::Download(id) => self.download_page(id, compact_header, cx),
-            Route::Launch(id) => self.launch_page(id, compact_header, cx),
+            Route::Download(id) => self.download_page(id, cx),
+            Route::Launch(id) => self.launch_page(id, cx),
             Route::Settings => self.settings_page(workspace_width, cx),
             Route::Skins => self.skins_page(layout, safe_height, cx),
             Route::Accounts => self.accounts_page(layout, window, cx),
@@ -1229,7 +1257,7 @@ impl Render for AppShell {
             page = page.large_title(!compact_header);
         }
 
-        let back = page.take_topbar_back();
+        let back = page.take_topbar_back(cfg!(target_os = "android"));
         let activities = page.take_activities();
         let page = page.in_workspace(
             layout,

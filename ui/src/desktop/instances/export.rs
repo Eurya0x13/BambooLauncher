@@ -317,6 +317,11 @@ impl AppShell {
         let mut scaffold =
             PageScaffold::new("instance-export", tr!("导出整合包"), DESKTOP_MAIN_PADDING);
 
+        scaffold.place_back(
+            Button::back("export-back", tr!("实例")).on_click(
+                cx.listener(|view, _, window, cx| view.close_instance_export(window, cx)),
+            ),
+        );
         let Some(page) = &self.instance_export else {
             return scaffold;
         };
@@ -338,24 +343,17 @@ impl AppShell {
             .count();
         let index = page.active.read(cx).selected_value().copied().unwrap_or(0);
         let item = &page.items[index];
-        let mut footer = row().justify_between().child(
-            Button::new("export-back", tr!("返回实例"))
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .on_click(
-                    cx.listener(|view, _, window, cx| view.close_instance_export(window, cx)),
-                ),
-        );
-
         if page.phase == Phase::Review {
-            footer = footer.child(
-                Button::new("export-confirm", tr!("导出 .mrpack"))
-                    .tile()
-                    .variant(ButtonVariant::Primary)
-                    .state(ButtonState::disabled_if(ready == 0))
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.choose_export_destination(window, cx)
-                    })),
+            scaffold = scaffold.footer(
+                row().justify_end().child(
+                    Button::new("export-confirm", tr!("导出 .mrpack"))
+                        .tile()
+                        .variant(ButtonVariant::Primary)
+                        .state(ButtonState::disabled_if(ready == 0))
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.choose_export_destination(window, cx)
+                        })),
+                ),
             );
         }
 
@@ -365,15 +363,15 @@ impl AppShell {
             && let Some(path) = &page.destination
         {
             let path = path.clone();
-            footer = footer.child(
-                Button::new("export-open-folder", tr!("打开输出文件夹"))
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .on_click(move |_, _, cx| cx.open_with_system(&path)),
+            scaffold = scaffold.footer(
+                row().justify_end().child(
+                    Button::new("export-open-folder", tr!("打开输出文件夹"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(move |_, _, cx| cx.open_with_system(&path)),
+                ),
             );
         }
-
-        scaffold = scaffold.footer(footer);
 
         if matches!(page.phase, Phase::Write | Phase::Done) {
             return export_results(

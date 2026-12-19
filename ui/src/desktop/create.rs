@@ -646,12 +646,16 @@ impl AppShell {
         change: &LoaderChange,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        let page = PageScaffold::new(
+        let mut page = PageScaffold::new(
             "instance-loader-change",
             tr!("更换 Mod 加载器"),
             DESKTOP_MAIN_PADDING,
         );
 
+        page.place_back(
+            Button::back("cancel-loader-change", tr!("实例详情"))
+                .on_click(cx.listener(|view, _, window, cx| view.cancel_create(window, cx))),
+        );
         let Some(instance) = self.library.instance(change.instance) else {
             return page.body(empty(tr!("此实例已删除。"), cx));
         };
@@ -706,25 +710,15 @@ impl AppShell {
                 .child(self.loader_step(wizard, cx)),
         )
         .footer(
-            row()
-                .justify_between()
-                .child(
-                    Button::new("cancel-loader-change", tr!("取消"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .on_click(
-                            cx.listener(|view, _, window, cx| view.cancel_create(window, cx)),
-                        ),
-                )
-                .child(
-                    Button::new("apply-loader-change", tr!("应用更改"))
-                        .tile()
-                        .variant(ButtonVariant::Primary)
-                        .state(ButtonState::disabled_if(!available))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.confirm_loader_change(window, cx)
-                        })),
-                ),
+            row().justify_end().child(
+                Button::new("apply-loader-change", tr!("应用更改"))
+                    .tile()
+                    .variant(ButtonVariant::Primary)
+                    .state(ButtonState::disabled_if(!available))
+                    .on_click(
+                        cx.listener(|view, _, window, cx| view.confirm_loader_change(window, cx)),
+                    ),
+            ),
         )
     }
 
@@ -951,16 +945,14 @@ impl AppShell {
                     }),
             );
         let step = wizard.step;
-        let label = match (step, self.create_origin) {
-            (Step::Game, Route::Home) => tr!("返回首页"),
-            (Step::Game, _) => tr!("返回实例"),
-            _ => tr!("上一步"),
+        let parent = match step {
+            Step::Game => self.create_origin.title(),
+            Step::Loader => tr!("游戏版本"),
+            Step::Settings => tr!("Mod 加载器"),
         };
-        let back =
-            Button::back("create-back", label).on_click(cx.listener(move |view, _, window, cx| {
-                view.change_wizard_step(step, StepAction::Back, window, cx)
-            }));
-        let back = base.place_back(back, compact_header);
+        base.place_back(Button::back("create-back", parent).on_click(cx.listener(
+            move |view, _, window, cx| view.change_wizard_step(step, StepAction::Back, window, cx),
+        )));
         let create = (step == Step::Settings).then(|| {
             Button::new("create-instance", tr!("创建实例"))
                 .tile()
@@ -973,8 +965,8 @@ impl AppShell {
                 }))
         });
 
-        if back.is_some() || create.is_some() {
-            base = base.actions(row().children(back).children(create));
+        if let Some(create) = create {
+            base = base.actions(create);
         }
 
         let steps = if compact_header && step != Step::Settings {

@@ -987,12 +987,12 @@ impl AppShell {
         if state.showing_detail() {
             let mut page =
                 PageScaffold::new("resources-page", tr!("资源详情"), DESKTOP_MAIN_PADDING);
-            let back = Button::back("resource-results-back", tr!("返回列表")).on_click(
-                cx.listener(|view, _, _, cx| {
+            let back = Button::back("resource-results-back", tr!("列表")).on_click(cx.listener(
+                |view, _, _, cx| {
                     view.return_to_results(cx);
-                }),
-            );
-            let _ = page.place_back(back, true);
+                },
+            ));
+            page.place_back(back);
             return page
                 .fixed_body()
                 .body(self.resource_inspector(workspace_width, cx));
@@ -1075,26 +1075,18 @@ impl AppShell {
             }),
             cx,
         );
-        let back = state.origin.map(|origin| {
-            Button::labeled_icon(
-                "resource-back",
-                if origin.tab == DetailTab::Mods {
-                    tr!("返回模组管理")
-                } else {
-                    tr!("返回内容管理")
-                },
-                IconName::ArrowLeft,
-            )
-            .tile()
-            .size(ControlSize::Small)
-            .variant(ButtonVariant::Outline)
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.restore_detail(origin.instance, origin.return_route, origin.tab, window, cx)
-            }))
-        });
         let mut page = PageScaffold::new("resources-page", tr!("资源"), DESKTOP_MAIN_PADDING);
-        if let Some(back) = back.and_then(|back| page.place_back(back, compact_header)) {
-            page = page.leading(row().child(back));
+        if let Some(origin) = state.origin {
+            let parent = if origin.tab == DetailTab::Mods {
+                tr!("模组管理")
+            } else {
+                tr!("内容管理")
+            };
+            page.place_back(Button::back("resource-back", parent).on_click(cx.listener(
+                |view, _, window, cx| {
+                    view.leave_resources_origin(window, cx);
+                },
+            )));
         }
         let half_span = columns.div_ceil(2);
         let mod_search = state.kind == ResourceKind::Mod;
@@ -1181,7 +1173,11 @@ impl AppShell {
         } else {
             (None, body)
         };
-        let title_width = px(112.) * self.appearance.ui_scale();
+        let title_width = match (state.origin.is_some(), cfg!(target_os = "android")) {
+            (true, true) => px(0.),
+            (true, false) => px(260.),
+            _ => px(112.),
+        } * self.appearance.ui_scale();
         let category_width =
             (workspace_width - 2. * DESKTOP_MAIN_PADDING - title_width).max(px(48.));
         let category_strip = div()
