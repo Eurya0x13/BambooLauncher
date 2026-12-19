@@ -137,6 +137,7 @@ jobs:
             bamboo-glibc/private-images
           unzip -p "$expected/worker.jar" bamboo-glibc/guest-images.tsv > "$expected/catalog"
           test ! -s "$expected/catalog"
+          bash scripts/android/glibc-worker/test-images.sh --packaged "$expected/worker.jar"
       - uses: actions/upload-artifact@v7
         with:
           name: bamboo-android-arm64-validation

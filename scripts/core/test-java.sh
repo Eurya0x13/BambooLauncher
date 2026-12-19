@@ -20,7 +20,7 @@ cache = Path(sys.argv[1])
 with urllib.request.urlopen("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
                         timeout=30) as response:
     manifest = json.load(response)
-for version_id in ("1.21.4", "1.12.2"):
+for version_id in ("1.21.4", "1.12.2", "1.20.1", "26.4"):
     version = next(item for item in manifest["versions"] if item["id"] == version_id)
     with urllib.request.urlopen(version["url"], timeout=30) as response:
         metadata = response.read()
@@ -54,7 +54,10 @@ mkdir -p "$stage/classes"
 classpath="$cache/asm-9.11.1.jar:$cache/asm-tree-9.11.1.jar:$cache/lwjgl-3.3.3.jar"
 classpath+=":$cache/lwjgl-opengl-3.3.3.jar:$cache/modern-libraries/*"
 javac --release 17 -cp "$classpath" -sourcepath android/java:test/android/java \
-    -d "$stage/classes" test/android/java/GpuHudTest.java
+    -d "$stage/classes" test/android/java/{GpuHudTest,FrameLimitHookTest}.java
+java -ea -Xverify:all -cp "$stage/classes:$classpath" dev.bamboo.terrain.FrameLimitHookTest \
+    "$cache"/{1.20.1,1.21.4,26.4}.jar
+bash scripts/android/check-startup.sh "$cache" "$cache/26.4.jar"
 java -ea -Xverify:all -cp "$stage/classes:$classpath" dev.bamboo.terrain.GpuHudTest \
     "$cache/1.21.4.jar" "$(sha1sum "$cache/1.21.4.jar" | cut -d' ' -f1)"
 

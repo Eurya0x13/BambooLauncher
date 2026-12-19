@@ -8,7 +8,7 @@ cache=${BAMBOO_PACING_TEST_CACHE:-$root/target/pacing-checks}
 bash scripts/android/build-frame-context.sh "$cache" "$cache/frame-lifecycle.jar"
 bash scripts/android/test-presenter.sh
 PYTHONPATH="$root/scripts/android${PYTHONPATH:+:$PYTHONPATH}" \
-    python3 -B -m unittest discover -s test/android/python -p 'test_android*.py'
+    python3 -B -m unittest discover -s test/android/python
 if (( $# >= 1 )); then
     bash scripts/android/test-pacing-android.sh "$@"
 fi
