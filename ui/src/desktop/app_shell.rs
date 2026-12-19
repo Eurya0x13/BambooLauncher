@@ -1313,11 +1313,10 @@ impl Render for AppShell {
                         div()
                             .block_mouse_except_scroll()
                             .max_w(DESKTOP_INSPECTOR_WIDTH)
-                            .px(SPACE_S4)
-                            .py(SPACE_S3)
                             .bg(colors.surface_raised)
                             .border(STROKE_DIVIDER)
-                            .border_color(colors.accent),
+                            .border_color(colors.border)
+                            .shadow(vec![popover_shadow(colors.shadow)]),
                     )
                 };
 
@@ -1330,8 +1329,11 @@ impl Render for AppShell {
                         .gap(SPACE_S2)
                         .children(self.notice.as_ref().map(|notice| {
                             let now = Instant::now();
+                            let tone = notice.tone.color(colors);
 
                             panel()
+                                .px(SPACE_S3)
+                                .py(SPACE_S2)
                                 .when(
                                     !cx.reduce_motion()
                                         && now.duration_since(notice.shown_at) < MOTION_FAST,
@@ -1349,13 +1351,16 @@ impl Render for AppShell {
                                 })
                                 .child(
                                     row()
-                                        .gap(SPACE_S2)
+                                        .gap(SPACE_S3)
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
+                                                .justify_center()
                                                 .flex_shrink_0()
-                                                .text_color(notice.tone.color(colors))
+                                                .size(ui_length(SPACE_S6 + SPACE_S1))
+                                                .bg(tone.opacity(0.12))
+                                                .text_color(tone)
                                                 .child(scaled_icon(
                                                     notice.tone.marker().unwrap_or(IconName::Info),
                                                     1.,
@@ -1366,6 +1371,8 @@ impl Render for AppShell {
                         }))
                         .children(activities.into_iter().map(|activity| {
                             panel()
+                                .px(SPACE_S4)
+                                .py(SPACE_S3)
                                 .id(activity.id)
                                 .role(Role::Status)
                                 .flex()
