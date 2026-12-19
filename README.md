@@ -37,7 +37,7 @@
 <summary><strong>账户、皮肤与披风</strong></summary>
 
 - **微软账户**通过系统浏览器授权。在「皮肤与披风」里可上传或重置皮肤，也可穿戴或隐藏已有披风。
-- **离线账户**可选内置的 Steve、Alex 或本地 PNG。皮肤仅本机可见，首次保存会下载 [OfflineSkinInjector](https://github.com/NaivG/OfflineSkinInjector)。
+- **离线账户**可选内置的 Steve、Alex 或本地 PNG。皮肤仅本机可见，内置离线皮肤组件，无需额外下载。
 - **外置登录**使用可信皮肤站提供的 HTTPS Yggdrasil API 根地址和专用凭据。首次启动会下载 [authlib-injector](https://github.com/yushijinhun/authlib-injector)。**请勿向皮肤站提供微软密码。**
 
 选择 PNG 后可以先查看角色正反面，再决定是否保存或上传。64×32 的旧版皮肤仅支持粗手臂。上面两个 Java 组件均按固定版本下载并校验 SHA-256。

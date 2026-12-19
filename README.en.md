@@ -36,7 +36,7 @@ On desktop, go to **Settings → About → Check updates**. If no release is ava
 <summary><strong>Accounts, skins and capes</strong></summary>
 
 - **Microsoft sign-in** opens your browser for authorization. Use **Skin and capes** to upload or reset a skin and equip or hide a cape you own.
-- **Offline accounts** can use Steve, Alex or a local PNG. Only you see this skin. The first save downloads [OfflineSkinInjector](https://github.com/NaivG/OfflineSkinInjector).
+- **Offline accounts** can use Steve, Alex or a local PNG. Only you see this skin. The local skin agent is bundled and works offline.
 - **External sign-in** requires a trusted provider's HTTPS Yggdrasil API URL and separate credentials. The first launch downloads [authlib-injector](https://github.com/yushijinhun/authlib-injector). **Never enter your Microsoft password on a skin provider's site.**
 
 Preview both sides of your skin before saving or uploading. Legacy 64×32 skins require classic arms. The launcher checks both Java components against pinned versions and SHA-256 hashes.

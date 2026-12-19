@@ -304,7 +304,7 @@
 "待应用皮肤" = "Skin preview"
 "粗手臂" = "Classic"
 "恢复默认皮肤" = "Reset skin"
-"仅本机可见，下次启动时生效。首次使用需下载皮肤组件。" = "Only visible on this device. Applies on the next game launch. First use downloads the skin component."
+"仅本机可见，下次启动时生效。" = "Only visible on this device. Applies on the next game launch."
 "穿戴披风" = "Wear cape"
 "选择 PNG 皮肤，64×32 仅支持粗手臂。" = "Select a PNG skin. 64×32 skins require Classic."
 "离线账户不支持披风操作。" = "Offline accounts do not support capes."

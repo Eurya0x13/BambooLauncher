@@ -102,3 +102,31 @@ fn online_changes_target_the_correct_resource_with_private_authorization() -> Re
     }
     Ok(())
 }
+
+#[test]
+fn local_agent_uses_only_bundled_files() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let assets = root.path().join("assets");
+    let pixels = png(64, 64);
+    let skin = Skin::new(&pixels, Model::Slim)?;
+    let agent = local_agent(Uuid::nil(), root.path(), &assets, &skin)?;
+    assert!(fs::read(agent.jar)?.starts_with(b"PK"));
+    let url = url::Url::parse(
+        agent.properties[0]
+            .strip_prefix("-Dbamboo.skin.url=")
+            .unwrap(),
+    )?;
+    assert_eq!(fs::read(url.to_file_path().unwrap())?, pixels);
+    assert_eq!(agent.properties[2], "-Dbamboo.skin.model=slim");
+    let mut lengths = Vec::new();
+    for bucket in fs::read_dir(assets.join("skins"))? {
+        for file in fs::read_dir(bucket?.path())? {
+            let entry = file?;
+            lengths.push(entry.file_name().len());
+            assert_eq!(fs::read(entry.path())?, pixels);
+        }
+    }
+    lengths.sort();
+    assert_eq!(lengths, [40, 64]);
+    Ok(())
+}

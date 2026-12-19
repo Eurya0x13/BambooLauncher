@@ -198,9 +198,6 @@ impl AppShell {
                         Change::Reset => None,
                         _ => anyhow::bail!(tr!("离线账户不支持披风操作。")),
                     };
-                    if skin.is_some() {
-                        skin::prepare_offline()?;
-                    }
                     store::update_accounts(|users| users.set_skin(uuid, skin))?;
                 }
             }
@@ -488,7 +485,7 @@ impl AppShell {
                         if form.online {
                             tr!("上传会修改此微软账户的 Minecraft 皮肤。")
                         } else {
-                            tr!("仅本机可见，下次启动时生效。首次使用需下载皮肤组件。")
+                            tr!("仅本机可见，下次启动时生效。")
                         },
                         cx,
                     )

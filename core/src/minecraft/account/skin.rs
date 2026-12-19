@@ -112,29 +112,51 @@ pub fn offline(uuid: Uuid) -> Result<Option<Skin>> {
         .skin)
 }
 
-pub fn prepare_offline() -> Result<()> {
-    agent::offline().map(|_| ())
+pub(crate) fn offline_agent(uuid: Uuid, dir: &Path, assets: &Path) -> Result<Option<agent::Agent>> {
+    offline(uuid)?
+        .map(|skin| local_agent(uuid, dir, assets, &skin))
+        .transpose()
 }
 
-pub(crate) fn offline_agent(uuid: Uuid, dir: &Path) -> Result<Option<agent::Agent>> {
-    let Some(skin) = offline(uuid)? else {
-        return Ok(None);
-    };
-    let path = dir.join("bamboo-player.png");
-    fs::write(&path, skin.pixels()?)?;
-    Ok(Some(agent::Agent {
-        jar: agent::offline()?,
+fn local_agent(uuid: Uuid, dir: &Path, assets: &Path, skin: &Skin) -> Result<agent::Agent> {
+    use sha1::{Digest as _, Sha1};
+    use std::io::Write;
+
+    let png = skin.pixels()?;
+    let hash = hex::encode(sha2::Sha256::digest(&png));
+    // Older clients key skins by the URL basename. Newer clients use
+    // Guava sha1().hashUnencodedChars(basename), i.e. UTF-16LE.
+    let key = hex::encode(Sha1::digest(
+        hash.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    ));
+    for name in [&hash, &key] {
+        let bucket = assets.join("skins").join(&name[..2]);
+        fs::create_dir_all(&bucket)?;
+        let path = bucket.join(name);
+        if fs::read(&path).is_ok_and(|bytes| bytes == png) {
+            continue;
+        }
+        let mut pending = tempfile::NamedTempFile::new_in(&bucket)?;
+        pending.write_all(&png)?;
+        pending.persist(path)?;
+    }
+    let jar = dir.join("bamboo-skin.jar");
+    fs::write(&jar, include_bytes!("../../../assets/bamboo-skin.jar"))?;
+    let path = assets.join("skins").join(&hash[..2]).join(hash);
+    let url = url::Url::from_file_path(path.canonicalize()?)
+        .ok()
+        .context(tr!("账户组件路径无效。"))?;
+    Ok(agent::Agent {
+        jar,
         argument: None,
         properties: vec![
-            format!(
-                "-Dofflineskininjector.skin={}",
-                path.to_str().context(tr!("账户组件路径无效。"))?
-            ),
-            "-Dofflineskininjector.mode=self".into(),
-            format!("-Dofflineskininjector.uuid={uuid}"),
-            format!("-Dofflineskininjector.model={}", skin.model.value()),
+            format!("-Dbamboo.skin.url={url}"),
+            format!("-Dbamboo.skin.uuid={uuid}"),
+            format!("-Dbamboo.skin.model={}", skin.model.value()),
         ],
-    }))
+    })
 }
 
 #[derive(Deserialize)]

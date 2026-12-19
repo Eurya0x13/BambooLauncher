@@ -47,12 +47,6 @@ const AUTHLIB: Release = Release {
     bytes: 349681,
     sha256: "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10",
 };
-const SKIN: Release = Release {
-    path: "/NaivG/OfflineSkinInjector/releases/download/v0.1.2/offlineskininjector-0.1.2.jar",
-    bytes: 175821,
-    sha256: "ca9586df45a1ca8065e575f24fbf1eb057f1ec17f1996d170346d654ea0b76c0",
-};
-
 impl download::SourcePolicy for Release {
     fn allows(&self, url: &Url, redirected: bool) -> bool {
         url.scheme() == "https"
@@ -108,9 +102,6 @@ impl Release {
 
 pub(super) fn authlib() -> Result<PathBuf> {
     AUTHLIB.fetch(&crate::minecraft::private_data_dir()?)
-}
-pub(super) fn offline() -> Result<PathBuf> {
-    SKIN.fetch(&crate::minecraft::private_data_dir()?)
 }
 
 #[cfg(test)]

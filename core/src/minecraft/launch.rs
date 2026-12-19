@@ -611,7 +611,7 @@ fn run(
                     .transpose()?;
                 account_arguments(&mut variables, &request.player, request.uuid, session);
                 if matches!(login, Login::Offline) {
-                    skin::offline_agent(request.uuid, native_root)?
+                    skin::offline_agent(request.uuid, native_root, &cache.join("assets"))?
                 } else {
                     None
                 }

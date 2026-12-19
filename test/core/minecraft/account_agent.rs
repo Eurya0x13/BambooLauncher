@@ -32,12 +32,10 @@ fn host_agent_syntax_and_pinned_source() {
 
 #[test]
 #[ignore = "opt-in upstream JAR verification"]
-fn pinned_jars_download_and_reverify() -> Result<()> {
+fn pinned_authlib_download_and_reverify() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    for release in [AUTHLIB, SKIN] {
-        let jar = release.fetch(temp.path())?;
-        assert_eq!(fs::metadata(&jar)?.len(), release.bytes);
-        assert_eq!(release.fetch(temp.path())?, jar);
-    }
+    let jar = AUTHLIB.fetch(temp.path())?;
+    assert_eq!(fs::metadata(&jar)?.len(), AUTHLIB.bytes);
+    assert_eq!(AUTHLIB.fetch(temp.path())?, jar);
     Ok(())
 }
