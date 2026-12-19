@@ -541,6 +541,26 @@ impl AppShell {
         )
     }
 
+    pub(in crate::desktop) fn has_appearance_dialog(&self) -> bool {
+        self.appearance.color_dialog.is_some() || self.appearance.layout_dialog_open
+    }
+
+    pub(in crate::desktop) fn close_appearance_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.appearance.color_dialog.is_some() {
+            self.close_accent_dialog(window, cx);
+            return true;
+        }
+        if self.appearance.layout_dialog_open {
+            self.close_layout_dialog(window, cx);
+            return true;
+        }
+        false
+    }
+
     fn close_layout_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.appearance.layout_dialog_open = false;
         self.appearance.layout_trigger.focus(window, cx);

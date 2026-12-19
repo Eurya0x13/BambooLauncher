@@ -281,6 +281,16 @@ impl AppShell {
         self.detail.mods.repair = None;
     }
 
+    pub(super) fn dismiss_mod_audit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.detail.mods.audit.is_none() {
+            return false;
+        }
+        self.close_mod_audit();
+        reset_scroll(&self.detail.scroll);
+        cx.notify();
+        true
+    }
+
     pub(in crate::desktop) fn open_mod_audit(
         &mut self,
         id: ItemId,

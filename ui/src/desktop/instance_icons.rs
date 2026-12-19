@@ -194,6 +194,18 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn dismiss_instance_icon(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.icon_picker.is_none() {
+            return false;
+        }
+        self.close_instance_icon(None, window, cx);
+        true
+    }
+
     fn close_instance_icon(
         &mut self,
         selected: Option<InstanceIcon>,

@@ -52,8 +52,36 @@ fn android_main(app: AndroidApp) {
         pin_shortcut,
         resolve_shortcut,
         set_native_appearance,
+        set_can_handle_back,
         activity::set_native_editor_hint_provider,
     );
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeBack(
+    _env: *mut JNIEnv,
+    _class: jclass,
+) {
+    bamboo_ui::android::back();
+}
+
+fn set_can_handle_back(enabled: bool) {
+    if let Err(error) = activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("bambooSetCanHandleBack"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(enabled.into())],
+        )
+        .map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })?;
+        Ok(())
+    }) {
+        log::warn!("Android back callback update: {error}");
+    }
 }
 
 #[unsafe(no_mangle)]

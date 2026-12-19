@@ -794,6 +794,18 @@ fn version_order(version: &str) -> [u32; 3] {
 }
 
 impl AppShell {
+    pub(super) fn leave_resources_origin(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(origin) = self.resources.origin else {
+            return false;
+        };
+        self.restore_detail(origin.instance, origin.return_route, origin.tab, window, cx);
+        true
+    }
+
     pub(super) fn open_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.resources.origin = None;
         self.navigate(Route::Resources, window, cx);

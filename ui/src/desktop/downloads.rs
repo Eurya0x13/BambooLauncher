@@ -1762,7 +1762,7 @@ impl AppShell {
         self.navigate(Route::Download(id), window, cx);
     }
 
-    fn leave_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn leave_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let origin = match self.download_origin {
             Route::Detail(id) if self.library.instance(id).is_none() => Route::Instances,
             origin => origin,

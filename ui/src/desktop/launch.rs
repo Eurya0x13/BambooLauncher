@@ -879,6 +879,15 @@ impl AppShell {
         }
     }
 
+    pub(super) fn leave_launch(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        let origin = self
+            .game_launch
+            .sessions
+            .get(&id)
+            .map_or(Route::Instances, |session| session.origin);
+        self.navigate_back(origin, window, cx);
+    }
+
     pub(super) fn launch_page(
         &self,
         id: ItemId,

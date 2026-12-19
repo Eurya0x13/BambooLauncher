@@ -71,6 +71,30 @@ pub(crate) fn pending_shortcuts(cx: &App) -> (async_channel::Receiver<i64>, fn(i
     (PINS.1.clone(), cx.global::<Shortcuts>().resolve)
 }
 
+static BACK: std::sync::LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
+    std::sync::LazyLock::new(|| async_channel::bounded(4));
+
+pub fn back() {
+    let _ = BACK.0.try_send(());
+}
+pub(crate) fn pending_back() -> async_channel::Receiver<()> {
+    BACK.1.clone()
+}
+
+struct BackHandler {
+    enabled: Option<bool>,
+    publish: fn(bool),
+}
+impl Global for BackHandler {}
+
+pub(crate) fn set_can_handle_back(cx: &mut App, enabled: bool) {
+    let state = cx.global_mut::<BackHandler>();
+    if state.enabled != Some(enabled) {
+        state.enabled = Some(enabled);
+        (state.publish)(enabled);
+    }
+}
+
 struct NativeAppearance(fn([i32; 4], StartupAppearance));
 
 impl Global for NativeAppearance {}
@@ -85,6 +109,7 @@ pub fn run(
     pin: fn(&str, &str) -> Result<(), String>,
     resolve: fn(i64) -> String,
     native_appearance: fn([i32; 4], StartupAppearance),
+    publish_back: fn(bool),
     set_native_editor_hint_provider: fn(NativeEditorHintProvider),
 ) {
     application.with_assets(LauncherAssets).run(move |cx| {
@@ -93,6 +118,10 @@ pub fn run(
         cx.set_global(DownloadStatus {
             counts: (-1, -1),
             publish: publish_downloads,
+        });
+        cx.set_global(BackHandler {
+            enabled: None,
+            publish: publish_back,
         });
         cx.set_global(NativeAppearance(native_appearance));
         init(cx);

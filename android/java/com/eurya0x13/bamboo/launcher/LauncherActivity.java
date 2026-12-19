@@ -27,6 +27,8 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -58,13 +60,16 @@ public final class LauncherActivity extends GpuiInputActivity {
     private float startupPadding;
     private float startupTrackHeight;
     private boolean lightNavigationBar;
-
+    private volatile boolean canHandleBack;
+    private Object backCallback;
+    private boolean backCallbackRegistered;
 
     private static native void nativeDisplayCutout(int left, int top, int right, int bottom,
             int leftStart, int leftEnd, int rightStart, int rightEnd,
             int waterfallLeft, int waterfallRight);
     private static native void nativeGameResult(long id, int result);
     private static native void nativeLauncherSurfaceCreated(long surface);
+    private static native void nativeBack();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -73,7 +78,13 @@ public final class LauncherActivity extends GpuiInputActivity {
         if (state != null) {
             gameId = state.getLong("bambooGameId");
         }
-
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            OnBackInvokedCallback callback = this::handleBack;
+            backCallback = callback;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            backCallbackRegistered = true;
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             View decor = getWindow().getDecorView();
@@ -139,6 +150,50 @@ public final class LauncherActivity extends GpuiInputActivity {
         if (focused) {
             configureSystemBars();
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (editor != null) {
+            closeEditor(false);
+            return;
+        }
+        if (canHandleBack) {
+            nativeBack();
+            return;
+        }
+        // NativeActivity + GPUI runs one Application per process; keep the task alive in background
+        // rather than finishing the Activity and re-entering android_main in the same process.
+        moveTaskToBack(true);
+    }
+
+    @Override protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && backCallbackRegistered && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (OnBackInvokedCallback) backCallback);
+            backCallbackRegistered = false;
+        }
+        super.onDestroy();
+    }
+
+    public void bambooSetCanHandleBack(boolean enabled) {
+        canHandleBack = enabled;
+    }
+
+    private void handleBack() {
+        if (editor != null) {
+            closeEditor(false);
+            return;
+        }
+        if (canHandleBack) {
+            nativeBack();
+            return;
+        }
+        // NativeActivity + GPUI runs one Application per process; always keep the task alive in
+        // background rather than letting system Back finish() the Activity when launched from
+        // another app or OEM task transitions.
+        moveTaskToBack(true);
     }
 
     @Override protected void onResume() {
@@ -481,7 +536,9 @@ public final class LauncherActivity extends GpuiInputActivity {
             }
             editor = new KeyboardEditor(this, text, hint, start, end, multiline, editorFont,
                     (value, selectionStart, selectionEnd, closed) -> {
-                        if (closed) editor = null;
+                        if (closed) {
+                            editor = null;
+                        }
                         nativeIme(session, closed ? EDITOR_CLOSED : EDITOR_CHANGED,
                                 value, selectionStart, selectionEnd);
                     });

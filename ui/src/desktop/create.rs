@@ -1453,6 +1453,39 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn has_loader_dialog(&self) -> bool {
+        self.route == Route::Create
+            && self
+                .wizard
+                .as_ref()
+                .is_some_and(|wizard| wizard.picker.is_some())
+    }
+
+    pub(super) fn dismiss_loader_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_loader_dialog() {
+            return false;
+        }
+        self.close_loader_picker(window, cx);
+        true
+    }
+
+    pub(super) fn step_back_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(wizard) = &self.wizard else {
+            self.navigate_back(self.create_origin, window, cx);
+            return;
+        };
+        if wizard.loader_change.is_some() {
+            self.cancel_create(window, cx);
+            return;
+        }
+        let step = wizard.step;
+        self.change_wizard_step(step, StepAction::Back, window, cx);
+    }
+
     fn close_loader_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(wizard) = &mut self.wizard {
             wizard.picker = None;

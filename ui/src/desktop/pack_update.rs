@@ -247,6 +247,22 @@ impl AppShell {
         );
     }
 
+    pub(super) fn leave_pack_update(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore_detail(
+            id,
+            self.detail.origin,
+            super::instances::DetailTab::Overview,
+            window,
+            cx,
+        );
+        self.detail.pack_update_focus.focus(window, cx);
+    }
+
     pub(super) fn pack_update_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
         let mut page = PageScaffold::new("pack-update", tr!("更新整合包"), DESKTOP_MAIN_PADDING);
         let Some(update) = &self.pack_update else {

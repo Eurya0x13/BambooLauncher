@@ -1102,6 +1102,33 @@ impl AppShell {
         }
     }
 
+    pub(super) fn has_instance_multi_select(&self) -> bool {
+        self.route == Route::Instances && self.instance_list.multi_select
+    }
+
+    pub(super) fn exit_instance_multi_select(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.has_instance_multi_select() {
+            return false;
+        }
+        self.instance_list.multi_select = false;
+        self.instance_list.selected.clear();
+        cx.notify();
+        true
+    }
+
+    pub(super) fn step_back_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail.tab == DetailTab::Mods && self.dismiss_mod_audit(cx) {
+            return;
+        }
+        if self.detail.tab == DetailTab::Content && self.dismiss_world_backups(cx) {
+            return;
+        }
+        if self.detail.tab == DetailTab::Logs && self.dismiss_history_subview(cx) {
+            return;
+        }
+        self.leave_detail(window, cx);
+    }
+
     fn leave_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate_back(self.detail.origin, window, cx);
         if let Some(focus) = &self.detail.origin_focus {

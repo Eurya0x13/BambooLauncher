@@ -720,6 +720,22 @@ impl AppShell {
         }
     }
 
+    pub(super) fn has_account_dialog(&self) -> bool {
+        self.accounts.editor.is_some()
+    }
+
+    pub(super) fn dismiss_account_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.accounts.editor.is_none() {
+            return false;
+        }
+        self.close_account_editor(window, cx);
+        true
+    }
+
     fn close_account_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = self.accounts.editor.take() {
             if let MicrosoftLogin::Complete { uuid, .. } = editor.microsoft {

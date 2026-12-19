@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::Popover;
+use gpui_kit::base::{GlobalState, Popover, actions::Cancel};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, ClickEvent, Context, Edges, FocusHandle, InteractiveElement as _,
@@ -295,8 +295,102 @@ impl AppShell {
                 }
             })
             .detach();
+            let pending_back = crate::android::pending_back();
+            cx.spawn_in(window, async move |view, cx| {
+                while pending_back.recv().await.is_ok() {
+                    if view
+                        .update_in(cx, |view, window, cx| {
+                            view.handle_android_back(window, cx);
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
         }
         view
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn can_handle_android_back(&self, cx: &gpui_kit::App) -> bool {
+        GlobalState::is_in_deferred_context(cx)
+            || self.has_appearance_dialog()
+            || self.has_account_dialog()
+            || self.icon_picker.is_some()
+            || self.has_loader_dialog()
+            || self.overlay.is_some()
+            || self.has_tool_dialog()
+            || self.has_server_form()
+            || self.has_instance_multi_select()
+            || self.route != Route::Home
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn handle_android_back(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Popovers own their focus and dismiss handlers, including long-press menus.
+        if GlobalState::is_in_deferred_context(cx) && window.is_action_available(&Cancel, cx) {
+            window.dispatch_action(Box::new(Cancel), cx);
+            return true;
+        }
+
+        if self.close_appearance_dialog(window, cx)
+            || self.dismiss_account_dialog(window, cx)
+            || self.dismiss_instance_icon(window, cx)
+            || self.dismiss_loader_dialog(window, cx)
+            || self.dismiss_overlay(window, cx)
+            || self.close_tool_dialog(window, cx)
+            || self.dismiss_server_form(window, cx)
+            || self.exit_instance_multi_select(cx)
+        {
+            return true;
+        }
+        match self.route {
+            Route::Home => false,
+            Route::Detail(_) => {
+                self.step_back_detail(window, cx);
+                true
+            }
+            Route::Skins => {
+                self.leave_skins(window, cx);
+                true
+            }
+            Route::Create => {
+                self.step_back_create(window, cx);
+                true
+            }
+            Route::ExportInstances => {
+                self.close_instance_export(window, cx);
+                true
+            }
+            Route::PackUpdate(id) => {
+                self.leave_pack_update(id, window, cx);
+                true
+            }
+            Route::Download(_) => {
+                self.leave_download(window, cx);
+                true
+            }
+            Route::Launch(id) => {
+                self.leave_launch(id, window, cx);
+                true
+            }
+            Route::Resources => {
+                if !self.leave_resources_origin(window, cx) {
+                    self.navigate_back(Route::Home, window, cx);
+                }
+                true
+            }
+            Route::Instances | Route::Multiplayer | Route::Settings | Route::Accounts => {
+                self.navigate_back(Route::Home, window, cx);
+                true
+            }
+        }
     }
 
     pub(super) fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
@@ -993,7 +1087,11 @@ impl Render for AppShell {
         let backdrop = self.appearance.backdrop();
         let colors = palette(cx);
         #[cfg(target_os = "android")]
-        let (safe, topbar_safe) = crate::android_insets::logical(window);
+        let (safe, topbar_safe) = {
+            let enabled = self.can_handle_android_back(cx);
+            crate::android::set_can_handle_back(cx, enabled);
+            crate::android_insets::logical(window)
+        };
         #[cfg(not(target_os = "android"))]
         let (safe, topbar_safe) = (Edges::default(), Edges::default());
         let viewport_size = window.viewport_size();

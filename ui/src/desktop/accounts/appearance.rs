@@ -364,6 +364,14 @@ impl AppShell {
         self.accounts.appearance = None;
     }
 
+    pub(in crate::desktop) fn leave_skins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let uuid = self.accounts.appearance.as_ref().map(|form| form.uuid);
+        self.navigate_back(Route::Accounts, window, cx);
+        if let Some(uuid) = uuid {
+            self.focus_account(uuid, window, cx);
+        }
+    }
+
     fn skin_form(&mut self) -> Option<&mut Form> {
         self.accounts.appearance.as_mut()
     }

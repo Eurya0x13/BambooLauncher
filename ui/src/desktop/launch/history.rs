@@ -1212,6 +1212,23 @@ impl AppShell {
             .when(!self.appearance.has_backdrop(), |log| log.bg(colors.canvas))
             .child(scrollable(id, scroll, content).role(Role::Log).flex_1())
     }
+
+    pub(in crate::desktop) fn dismiss_history_subview(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.detail.logs.bundle.is_some() {
+            self.detail.logs.bundle = None;
+            reset_scroll(&self.detail.scroll);
+            cx.notify();
+            return true;
+        }
+        if self.detail.logs.selected.is_some() {
+            self.detail.logs.selected = None;
+            self.detail.logs.preview = None;
+            reset_scroll(&self.detail.scroll);
+            cx.notify();
+            return true;
+        }
+        false
+    }
 }
 
 #[cfg(test)]

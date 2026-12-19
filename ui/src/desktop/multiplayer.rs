@@ -245,6 +245,22 @@ impl AppShell {
         }
     }
 
+    pub(super) fn has_server_form(&self) -> bool {
+        self.route == Route::Multiplayer && self.multiplayer.adding_to.is_some()
+    }
+
+    pub(super) fn dismiss_server_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_server_form() {
+            return false;
+        }
+        self.close_server_form(window, cx);
+        true
+    }
+
     fn close_server_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.multiplayer.adding_to = None;
         for field in [&self.multiplayer.name, &self.multiplayer.address] {

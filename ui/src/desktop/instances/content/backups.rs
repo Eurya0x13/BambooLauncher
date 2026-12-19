@@ -368,4 +368,17 @@ impl AppShell {
                 })),
         )
     }
+
+    pub(in crate::desktop::instances) fn dismiss_world_backups(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.detail.content.backups.is_none() {
+            return false;
+        }
+        self.detail.content.backups = None;
+        reset_scroll(&self.detail.scroll);
+        cx.notify();
+        true
+    }
 }

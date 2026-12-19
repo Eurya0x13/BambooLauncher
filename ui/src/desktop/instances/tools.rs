@@ -213,6 +213,22 @@ impl AppShell {
         reset_scroll(&self.detail.lan_scroll);
     }
 
+    pub(in crate::desktop) fn has_tool_dialog(&self) -> bool {
+        matches!(self.route, Route::Detail(_)) && self.detail.tool.is_some()
+    }
+
+    pub(in crate::desktop) fn close_tool_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_tool_dialog() {
+            return false;
+        }
+        self.close_tool(window, cx);
+        true
+    }
+
     fn close_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tool) = self.detail.tool {
             self.dismiss_tool();

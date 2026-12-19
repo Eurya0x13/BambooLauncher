@@ -197,6 +197,14 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.overlay.is_none() {
+            return false;
+        }
+        self.close_overlay(window, cx);
+        true
+    }
+
     fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = self.overlay.as_mut() else {
             return;
