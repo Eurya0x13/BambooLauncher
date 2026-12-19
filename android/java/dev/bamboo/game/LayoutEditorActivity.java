@@ -24,6 +24,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.File;
 
@@ -36,6 +38,7 @@ public final class LayoutEditorActivity extends Activity {
     public static final String EXTRA_LANGUAGE = "dev.bamboo.game.LANGUAGE";
 
     private ControlEditorPanel panel;
+    private Runnable removeBackCallback;
     private static final int IMPORT = 101, EXPORT = 102;
     private static final int MAX_BYTES = 128 * 1024;
     private byte[] exportBytes;
@@ -167,7 +170,24 @@ public final class LayoutEditorActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+            OnBackInvokedCallback callback = this::onBackPressed;
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    callback);
+            removeBackCallback = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+        }
         hideSystemBars();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        hideSystemBars();
+    }
+
+    @Override protected void onDestroy() {
+        if (removeBackCallback != null) removeBackCallback.run();
+        super.onDestroy();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {

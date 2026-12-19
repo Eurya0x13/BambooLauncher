@@ -37,6 +37,9 @@ final class GameTextInput extends SurfaceView {
     final GameInputControls controls;
     private GameEditConnection connection;
     private String commandDraft;
+    private Runnable onSessionEnded;
+
+    void setOnSessionEnded(Runnable listener) { onSessionEnded = listener; }
 
     GameTextInput(Context context, boolean zh) {
         super(context);
@@ -177,12 +180,14 @@ final class GameTextInput extends SurfaceView {
     }
 
     private void endSession() {
+        boolean hadSession = session != 0 || awaitingChatUntil != 0 || sawKeyboard;
         session = awaitingChatUntil = 0;
         commandDraft = null;
         sawKeyboard = false;
         bottom = -1;
         applyOffset();
         discardConnection();
+        if (hadSession && onSessionEnded != null) onSessionEnded.run();
     }
 
     private void discardConnection() {

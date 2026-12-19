@@ -51,6 +51,7 @@
         <activity
             android:name="dev.bamboo.game.LayoutEditorActivity"
             android:exported="false"
+            android:enableOnBackInvokedCallback="true"
             android:configChanges=
                 "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
             android:screenOrientation="sensorLandscape"

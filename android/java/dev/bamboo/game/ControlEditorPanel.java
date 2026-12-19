@@ -215,7 +215,7 @@ public final class ControlEditorPanel extends ControlSurface {
 
     @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
         if (insets != null) {
-            Insets safe = StartupPanel.safeInsets(insets);
+            Insets safe = StartupPanel.controlInsets(insets);
             safeLeft = safe.left;
             safeTop = safe.top;
             safeRight = safe.right;

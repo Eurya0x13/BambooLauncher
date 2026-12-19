@@ -87,7 +87,7 @@ final class GameSettingsPanel extends ControlSurface {
         content.addView(stack, MATCH, WRAP);
         body.addView(content, new LinearLayout.LayoutParams(0, MATCH, 1));
         setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets safe = StartupPanel.safeInsets(insets);
+            Insets safe = StartupPanel.controlInsets(insets);
             setPadding(0, safe.top, 0, 0);
             header.setPadding(safe.left + dp(12), 0, safe.right + dp(12), 0);
             nav.setPadding(safe.left + dp(10), dp(12), dp(10), safe.bottom + dp(12));

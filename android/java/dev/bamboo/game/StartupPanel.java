@@ -397,6 +397,20 @@ final class StartupPanel extends FrameLayout {
         return cutoutInsets(insets);
     }
 
+    // Gesture navigation can reserve a larger bottom band than the visible bar.
+    // Keep the editor and live controls in the same coordinates, without moving the game.
+    @SuppressWarnings("deprecation")
+    static Insets controlInsets(WindowInsets insets) {
+        if (insets == null) return Insets.NONE;
+
+        Insets safe = safeInsets(insets);
+        Insets gestures = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? insets.getInsets(WindowInsets.Type.mandatorySystemGestures())
+                : insets.getMandatorySystemGestureInsets();
+        int bottom = Math.max(safe.bottom, gestures.bottom);
+        return Insets.of(safe.left, safe.top, safe.right, bottom);
+    }
+
     static Insets cutoutInsets(WindowInsets insets) {
         if (insets == null) return Insets.NONE;
         DisplayCutout cutout = insets.getDisplayCutout();

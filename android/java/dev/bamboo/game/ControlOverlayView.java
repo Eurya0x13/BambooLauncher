@@ -397,7 +397,7 @@ public final class ControlOverlayView extends View {
     }
 
     @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
-        Insets safe = StartupPanel.safeInsets(insets);
+        Insets safe = StartupPanel.controlInsets(insets);
         if (safeLeft != safe.left || safeTop != safe.top || safeRight != safe.right ||
                 safeBottom != safe.bottom) {
             if (mode == MODE_EDIT) finishEditorDrag(false);
@@ -416,7 +416,7 @@ public final class ControlOverlayView extends View {
 
     private void updateSafeInsets(WindowInsets insets) {
         if (insets != null) {
-            Insets safe = StartupPanel.safeInsets(insets);
+            Insets safe = StartupPanel.controlInsets(insets);
             safeLeft = safe.left;
             safeTop = safe.top;
             safeRight = safe.right;
@@ -443,9 +443,15 @@ public final class ControlOverlayView extends View {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || profile == null || getWidth() <= 0)
             return;
         exclusionRects.clear();
-        if (mode != MODE_EDIT || selectedIndex >= 0) {
+        boolean cap = effectiveCaptured();
+        boolean active = (mode == MODE_EDIT && selectedIndex >= 0)
+                || mode == MODE_TEST
+                || (mode == MODE_PLAY && cap);
+        if (active) {
             int edgeBand = Math.round(40f * density);
-            boolean cap = effectiveCaptured();
+            int maxHeight = Math.round(200f * density);
+            List<Rect> leftCandidates = new ArrayList<>();
+            List<Rect> rightCandidates = new ArrayList<>();
             for (int i = 0; i < profile.controlCount() && i < widgetRects.size(); i++) {
                 if (mode == MODE_EDIT && i != selectedIndex) continue;
                 ControlProfile.Widget w = profile.controlAt(i);
@@ -453,16 +459,40 @@ public final class ControlOverlayView extends View {
                     continue;
                 RectF r = widgetRects.get(i);
                 float pad = w.hitboxPad * density;
-                if (r.left - pad <= edgeBand || r.right + pad >= getWidth() - edgeBand) {
-                    exclusionRects.add(new Rect(
-                            Math.max(0, Math.round(r.left - pad)),
-                            Math.max(0, Math.round(r.top - pad)),
-                            Math.min(getWidth(), Math.round(r.right + pad)),
-                            Math.min(getHeight(), Math.round(r.bottom + pad))));
+                int top = Math.max(0, Math.round(r.top - pad));
+                int bottom = Math.min(getHeight(), Math.round(r.bottom + pad));
+                if (bottom <= top) continue;
+                if (r.left - pad <= safeLeft + edgeBand) {
+                    leftCandidates.add(new Rect(0, top,
+                            Math.min(getWidth(), Math.round(r.right + pad)), bottom));
+                }
+                if (r.right + pad >= getWidth() - safeRight - edgeBand) {
+                    rightCandidates.add(new Rect(Math.max(0, Math.round(r.left - pad)), top,
+                            getWidth(), bottom));
                 }
             }
+            addBudgetedEdgeExclusions(leftCandidates, maxHeight, exclusionRects);
+            addBudgetedEdgeExclusions(rightCandidates, maxHeight, exclusionRects);
         }
         setSystemGestureExclusionRects(exclusionRects);
+    }
+
+    static void addBudgetedEdgeExclusions(List<Rect> candidates, int budgetPx, List<Rect> out) {
+        if (candidates.isEmpty() || budgetPx <= 0) return;
+        candidates.sort((a, b) -> Integer.compare(b.bottom, a.bottom));
+        int remaining = budgetPx;
+        for (Rect rect : candidates) {
+            if (remaining <= 0) break;
+            int height = rect.bottom - rect.top;
+            if (height <= 0) continue;
+            if (height <= remaining) {
+                out.add(rect);
+                remaining -= height;
+            } else {
+                out.add(new Rect(rect.left, rect.bottom - remaining, rect.right, rect.bottom));
+                remaining = 0;
+            }
+        }
     }
 
     @Override public boolean onGenericMotionEvent(MotionEvent event) {

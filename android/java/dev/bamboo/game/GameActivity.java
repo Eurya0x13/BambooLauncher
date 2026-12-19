@@ -206,6 +206,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                                 Math.max(1, Math.round((b - t) * scale / 100f)));
                 });
             }
+            textInput.setOnSessionEnded(this::hideSystemBars);
             textInput.getHolder().addCallback(this);
             addContentView(textInput, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -382,6 +383,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         publishDisplayModes();
         super.onResume();
         resumed = true;
+        hideSystemBars();
         if (external != null) external.resume();
         if (performance != null) performance.resume(nativeGameScene());
         if (thermal != null) thermal.start();
@@ -936,6 +938,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                     preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
                     preview.setOnDismissListener(ignored -> {
                         if (logPreview == preview) logPreview = null;
+                        hideSystemBars();
                     });
                     preview.show();
                     logPreview = preview;
@@ -1005,6 +1008,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             settingsWindow = null;
             settingsPanel = null;
             layoutEditor = null;
+            hideSystemBars();
             refreshStartup();
         });
         try {
