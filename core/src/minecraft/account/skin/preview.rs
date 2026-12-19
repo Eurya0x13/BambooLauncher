@@ -3,6 +3,7 @@ use crate::minecraft::account::head::{local_texture, official_texture};
 use image::{ImageFormat, Pixel, RgbaImage};
 use std::io::Cursor;
 
+#[derive(Clone)]
 pub struct CapeTexture(RgbaImage);
 
 impl CapeTexture {

@@ -40,7 +40,11 @@ impl Item {
     pub(super) fn local(self, form: &Form) -> bool {
         match self {
             Self::Skin(index) => form.tiles.get(index).is_some_and(|t| t.local),
-            Self::Cape(id) => !form.online && form.local_capes.iter().any(|c| c.0 == id),
+            Self::Cape(id) => {
+                !form.online
+                    && !skin::capes::is_builtin(id)
+                    && form.local_capes.iter().any(|c| c.0 == id)
+            }
         }
     }
 

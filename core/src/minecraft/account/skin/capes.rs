@@ -9,10 +9,38 @@ struct File {
     png: String,
 }
 
+#[derive(Clone)]
 pub struct LocalCape {
     pub id: Uuid,
     pub alias: String,
     pub texture: CapeTexture,
+}
+
+// Keep the same pixel identity for the library, re-imports and the launch agent.
+// Resolve labels separately so switching language never changes an equipped id.
+const ART: [&[u8]; 3] = [
+    include_bytes!("../../../../assets/capes/sprout.png"),
+    include_bytes!("../../../../assets/capes/moon.png"),
+    include_bytes!("../../../../assets/capes/panda.png"),
+];
+
+static BUILTINS: std::sync::LazyLock<[LocalCape; 3]> = std::sync::LazyLock::new(|| {
+    ART.map(|bytes| decode(String::new(), bytes).expect("valid bundled cape texture"))
+});
+
+fn labels() -> [&'static str; 3] {
+    [tr!("青竹初生"), tr!("竹林月色"), tr!("抱竹团子")]
+}
+
+pub fn is_builtin(id: Uuid) -> bool {
+    BUILTINS.iter().any(|c| c.id == id)
+}
+
+fn builtin(index: usize) -> LocalCape {
+    LocalCape {
+        alias: labels()[index].to_owned(),
+        ..BUILTINS[index].clone()
+    }
 }
 
 fn directory() -> Result<std::path::PathBuf> {
@@ -48,7 +76,7 @@ fn save(path: &Path, dir: &Path) -> Result<LocalCape> {
     if let Ok(existing) = read(dir, cape.id) {
         return Ok(existing);
     }
-    cape.alias = names::imported(&dir.join(format!("{}.json", cape.id)), path, &[])?;
+    cape.alias = names::imported(&dir.join(format!("{}.json", cape.id)), path, &labels())?;
     write(dir, &cape)?;
     Ok(cape)
 }
@@ -58,8 +86,9 @@ pub fn rename(id: Uuid, alias: &str) -> Result<()> {
 }
 
 fn rename_in(dir: &Path, id: Uuid, alias: &str) -> Result<()> {
+    ensure!(!is_builtin(id), tr!("内置披风不能修改或移除。"));
     let mut cape = read(dir, id)?;
-    cape.alias = names::rename(&dir.join(format!("{id}.json")), alias, &[])?;
+    cape.alias = names::rename(&dir.join(format!("{id}.json")), alias, &labels())?;
     write(dir, &cape)
 }
 
@@ -76,6 +105,9 @@ fn write(dir: &Path, cape: &LocalCape) -> Result<()> {
 }
 
 fn read(dir: &Path, id: Uuid) -> Result<LocalCape> {
+    if let Some(index) = BUILTINS.iter().position(|c| c.id == id) {
+        return Ok(builtin(index));
+    }
     let file: File =
         serde_json::from_reader(fs::File::open(dir.join(format!("{id}.json")))?.take(2 * MAX))?;
     let cape = decode(file.alias, &STANDARD.decode(file.png)?)?;
@@ -84,23 +116,27 @@ fn read(dir: &Path, id: Uuid) -> Result<LocalCape> {
 }
 
 pub fn entries() -> Result<Vec<LocalCape>> {
-    let dir = directory()?;
+    entries_in(&directory()?)
+}
+
+fn entries_in(dir: &Path) -> Result<Vec<LocalCape>> {
     let mut items = Vec::new();
     if dir.try_exists()? {
-        for file in fs::read_dir(&dir)? {
+        for file in fs::read_dir(dir)? {
             let file = file?;
             let path = file.path();
             if file.file_type()?.is_file()
                 && path.extension().is_some_and(|ext| ext == "json")
                 && let Some(id) = path.file_stem().and_then(|s| s.to_str()?.parse().ok())
-                && let Ok(cape) = read(&dir, id)
+                && !is_builtin(id)
+                && let Ok(cape) = read(dir, id)
             {
                 items.push(cape);
             }
         }
     }
     items.sort_by(|a, b| a.alias.cmp(&b.alias));
-    Ok(items)
+    Ok((0..ART.len()).map(builtin).chain(items).collect())
 }
 
 pub(super) fn pixels(id: Uuid) -> Result<Vec<u8>> {
@@ -118,6 +154,7 @@ pub fn equip(uuid: Uuid, id: Option<Uuid>) -> Result<()> {
 }
 
 pub fn remove(id: Uuid) -> Result<()> {
+    ensure!(!is_builtin(id), tr!("内置披风不能修改或移除。"));
     let path = directory()?.join(format!("{id}.json"));
     store::update_accounts(|users| {
         ensure!(
@@ -133,6 +170,31 @@ pub fn remove(id: Uuid) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn builtins_load_without_files_and_reimport_by_pixels() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("library");
+        let entries = entries_in(&dir)?;
+        assert_eq!(entries.len(), ART.len());
+        let mut seen = std::collections::HashSet::new();
+        for cape in entries {
+            assert!(seen.insert(cape.id) && is_builtin(cape.id));
+            let path = temp.path().join("copy.png");
+            fs::write(&path, encode(&cape.texture)?)?;
+            assert_eq!(save(&path, &dir)?.id, cape.id);
+            assert_eq!(read(&dir, cape.id)?.alias, cape.alias);
+            assert!(rename_in(&dir, cape.id, "x").is_err());
+            assert!(remove(cape.id).is_err());
+            for y in 1..=16 {
+                for x in 0..22 {
+                    assert_eq!(cape.texture.rgba().get_pixel(x, y)[3], 255);
+                }
+            }
+        }
+        assert!(!dir.exists());
+        Ok(())
+    }
+
     #[test]
     fn import_validates_and_deduplicates_pixels() -> Result<()> {
         let temp = tempfile::tempdir()?;

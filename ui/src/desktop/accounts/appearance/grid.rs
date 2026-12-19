@@ -576,7 +576,7 @@ impl AppShell {
                 )
                 .children(
                     form.selected_cape()
-                        .filter(|_| !form.online)
+                        .filter(|id| Item::Cape(*id).local(form))
                         .map(|id| more(Item::Cape(id), form, cx)),
                 )
                 .children(choice.map(|id| {
