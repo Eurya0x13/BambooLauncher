@@ -1,8 +1,6 @@
 mod backups;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    App, Context, Entity, FocusHandle, IntoElement, ParentElement as _, Styled as _, Window, div,
-};
+use gpui_kit::{App, Context, Entity, FocusHandle, ParentElement as _, Styled as _, Window, div};
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState,
@@ -174,7 +172,7 @@ impl AppShell {
                 .filter(|item| item.record.name.to_lowercase().contains(&search))
                 .map(|item| {
                     let world = item.id;
-                    row()
+                    let line = row()
                         .min_h(BUTTON_LIST_ROW)
                         .py(SPACE_S2)
                         .border_b(STROKE_DIVIDER)
@@ -224,8 +222,8 @@ impl AppShell {
                                         cx,
                                     )
                                 })),
-                        )
-                        .into_any_element()
+                        );
+                    super::management::Target::World(world).wrap(id, &item.record.name, line, cx)
                 })
                 .collect()
         } else {
@@ -254,7 +252,7 @@ impl AppShell {
                                 .join(item.record.folder.name())
                                 .join(&item.record.filename)
                         });
-                    row()
+                    let line = row()
                         .min_h(BUTTON_LIST_ROW)
                         .py(SPACE_S2)
                         .border_b(STROKE_DIVIDER)
@@ -268,11 +266,16 @@ impl AppShell {
                                 .child(TEXT_CAPTION.apply(muted(version.to_owned(), cx))),
                         )
                         .children(file.map(|file| {
-                            Button::new(("locate-data-pack", item_id), tr!("定位文件"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .size(ControlSize::Small)
-                                .on_click(move |_, _, cx| cx.reveal_path(&file))
+                            Button::new(
+                                ("locate-data-pack", item_id),
+                                super::management::file_label(),
+                            )
+                            .tile()
+                            .variant(ButtonVariant::Outline)
+                            .size(ControlSize::Small)
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| super::management::show_file(&file, view, cx),
+                            ))
                         }))
                         .child(
                             Button::new(("remove-content", item_id), tr!("移除"))
@@ -283,8 +286,8 @@ impl AppShell {
                                 .on_click(cx.listener(move |view, _, window, cx| {
                                     view.remove_content(id, item_id, window, cx)
                                 })),
-                        )
-                        .into_any_element()
+                        );
+                    super::management::Target::Asset(item_id).wrap(id, &item.record.name, line, cx)
                 })
                 .collect()
         };
@@ -377,7 +380,10 @@ impl AppShell {
         let results = column()
             .children((!rows.is_empty()).then(|| {
                 TEXT_CAPTION.apply(muted(
-                    if kind == ResourceKind::Data && world.is_none() {
+                    if kind == ResourceKind::Data && world.is_none() && cfg!(target_os = "android")
+                    {
+                        tr!("这里显示保存在实例中的数据包，可复制路径后手动导入。")
+                    } else if kind == ResourceKind::Data && world.is_none() {
                         tr!("这里显示保存在实例中的数据包，可通过「定位文件」在游戏中手动导入。")
                     } else {
                         kind.content_hint()
@@ -407,7 +413,7 @@ impl AppShell {
         page.body_header(Some(toolbar)).body(results)
     }
 
-    fn rename_world(
+    pub(super) fn rename_world(
         &mut self,
         id: ItemId,
         world: ItemId,
@@ -465,7 +471,7 @@ impl AppShell {
         );
     }
 
-    fn remove_content(
+    pub(super) fn remove_content(
         &mut self,
         id: ItemId,
         item_id: ItemId,

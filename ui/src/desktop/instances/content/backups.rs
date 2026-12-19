@@ -48,7 +48,7 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn run_backup(
+    pub(in crate::desktop::instances) fn run_backup(
         &mut self,
         id: ItemId,
         action: Action,

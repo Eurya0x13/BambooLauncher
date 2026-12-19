@@ -456,6 +456,7 @@
 "完成" = "Done"
 "定位文件" = "Show file"
 "打开项目页" = "Open project page"
+"这里显示保存在实例中的数据包，可复制路径后手动导入。" = "Copy the path to manually import a data pack stored in this instance."
 "实体" = "Entities"
 "实例" = "Instances"
 "实例 Java" = "Instance Java"

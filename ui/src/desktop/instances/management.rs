@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy)]
 pub(super) enum Target {
     Mod(ItemId),
+    Asset(ItemId),
+    World(ItemId),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,6 +20,9 @@ enum Command {
     Update,
     CopyName,
     File,
+    Packs,
+    Backup,
+    Rename,
     Remove,
 }
 
@@ -56,6 +61,9 @@ impl Command {
                     IconName::FolderOpen
                 },
             ),
+            Self::Packs => (tr!("查看数据包"), IconName::Package),
+            Self::Backup => (tr!("备份"), IconName::ArchiveRestore),
+            Self::Rename => (tr!("重命名"), IconName::Pencil),
             Self::Remove => (tr!("移除"), IconName::Trash),
         }
     }
@@ -71,6 +79,8 @@ impl Target {
     ) -> AnyElement {
         let key = match self {
             Self::Mod(id) => ("mod-menu", id),
+            Self::Asset(id) => ("asset-menu", id),
+            Self::World(id) => ("world-menu", id),
         };
         let owner = cx.weak_entity();
         menu::attach(
@@ -134,12 +144,19 @@ impl Target {
                     }
                 }
             }
+            Self::World(_) => {
+                actions.push(Packs);
+                if writable {
+                    actions.extend([Backup, Rename]);
+                }
+            }
+            Self::Asset(_) => {}
         }
         actions.push(CopyName);
         if instance.content_directory().is_some() {
             actions.push(File);
         }
-        if writable {
+        if writable && !matches!(self, Self::World(_)) {
             actions.push(Remove);
         }
         actions
@@ -176,6 +193,35 @@ impl Target {
                 };
                 (&item.record.name, PathBuf::from("mods").join(file))
             }
+            Self::World(wid) => {
+                let Some(item) = instance.worlds.iter().find(|w| w.id == wid) else {
+                    return;
+                };
+                if command == Backup {
+                    let action =
+                        crate::minecraft::world::backup::Action::Save(item.record.folder.clone());
+                    return view.run_backup(id, action, window, cx);
+                }
+                (
+                    &item.record.name,
+                    PathBuf::from("saves").join(&item.record.folder),
+                )
+            }
+            Self::Asset(aid) => {
+                let Some(item) = instance.assets.iter().find(|a| a.id == aid) else {
+                    return;
+                };
+                let record = &item.record;
+                let owner = record
+                    .world
+                    .as_ref()
+                    .map(|w| PathBuf::from("saves").join(w))
+                    .unwrap_or_default();
+                (
+                    &record.name,
+                    owner.join(record.folder.name()).join(&record.filename),
+                )
+            }
         };
         match (self, command) {
             (_, CopyName) => {
@@ -198,6 +244,12 @@ impl Target {
                 };
                 view.apply_mod_action(id, kind, Some(mid), window, cx);
             }
+            (Self::Asset(aid), Remove) => view.remove_content(id, aid, window, cx),
+            (Self::World(wid), Packs) => {
+                view.set_content_kind(ResourceKind::Data, Some(wid), window, cx)
+            }
+            (Self::World(wid), Rename) => view.rename_world(id, wid, window, cx),
+            _ => {}
         }
     }
 }
@@ -230,5 +282,24 @@ mod tests {
         assert_eq!(target.commands(&instance, true), [Project, CopyName, File]);
         instance.mods.clear();
         assert!(target.commands(&instance, false).is_empty());
+    }
+
+    #[test]
+    fn worlds_have_backup_without_removal_and_busy_content_is_read_only() {
+        let mut instance = Instance::new(1, "Test".into(), "1.21".into(), Loader::Vanilla, None);
+        instance.directory = Some("test".into());
+        assert_eq!(
+            Target::World(2).commands(&instance, false),
+            [Packs, Backup, Rename, CopyName, File]
+        );
+        assert_eq!(
+            Target::World(2).commands(&instance, true),
+            [Packs, CopyName, File]
+        );
+        assert_eq!(
+            Target::Asset(3).commands(&instance, false),
+            [CopyName, File, Remove]
+        );
+        assert_eq!(Target::Asset(3).commands(&instance, true), [CopyName, File]);
     }
 }
