@@ -301,6 +301,7 @@ impl AppShell {
 
     pub(super) fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         let motion = match (self.route, route) {
+            (_, Route::Skins) => Some(PageMotion::slide_from(SPACE_S2)),
             (Route::Download(_), Route::Download(_)) | (Route::Launch(_), Route::Launch(_)) => None,
             (Route::Detail(_), Route::Resources) if self.resources.has_detail_origin() => {
                 Some(PageMotion::Forward)
@@ -308,7 +309,6 @@ impl AppShell {
             (
                 _,
                 Route::Create
-                | Route::Skins
                 | Route::ExportInstances
                 | Route::PackUpdate(_)
                 | Route::Detail(_)
@@ -327,7 +327,12 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.change_route(route, Some(PageMotion::Back), window, cx);
+        let motion = if self.route == Route::Skins {
+            PageMotion::slide_from(-SPACE_S2)
+        } else {
+            PageMotion::Back
+        };
+        self.change_route(route, Some(motion), window, cx);
     }
 
     fn change_route(
@@ -1035,7 +1040,7 @@ impl Render for AppShell {
             Route::Download(id) => self.download_page(id, compact_header, cx),
             Route::Launch(id) => self.launch_page(id, compact_header, cx),
             Route::Settings => self.settings_page(workspace_width, cx),
-            Route::Skins => self.skins_page(layout, cx),
+            Route::Skins => self.skins_page(layout, window, cx),
             Route::Accounts => self.accounts_page(layout, window, cx),
         };
         if matches!(

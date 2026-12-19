@@ -1,6 +1,7 @@
 mod model;
 mod player;
 use super::*;
+use crate::design_system::ButtonState;
 use crate::desktop::app_shell::Route;
 use crate::minecraft::account::skin::{self, Change, Model, Skin, Wardrobe};
 use gpui_kit::AppContext as _;
@@ -59,14 +60,16 @@ pub(in crate::desktop) fn head(
 #[derive(Clone)]
 struct Preview {
     skin: Skin,
-    views: Arc<Image>,
+    views: Arc<gpui_kit::RenderImage>,
     atlas: Arc<image::RgbaImage>,
 }
 impl Preview {
-    fn new(skin: Skin, cape: Option<&skin::CapeTexture>) -> anyhow::Result<Self> {
+    fn new(skin: Skin) -> anyhow::Result<Self> {
+        let atlas = Arc::new(skin.rgba()?);
+        let frame = model::thumbnail(&atlas, skin.model);
         Ok(Self {
-            atlas: Arc::new(skin.rgba()?),
-            views: Arc::new(Image::from_bytes(ImageFormat::Png, skin.preview(cape)?)),
+            atlas,
+            views: Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(frame)])),
             skin,
         })
     }
@@ -77,19 +80,19 @@ struct Tile {
     local: bool,
 }
 
-fn gallery(cape: Option<&skin::CapeTexture>) -> anyhow::Result<Vec<Tile>> {
+fn gallery() -> anyhow::Result<Vec<Tile>> {
     let mut tiles = Vec::new();
     for (name, model) in [("Steve", Model::Classic), ("Alex", Model::Slim)] {
         tiles.push(Tile {
             name: name.into(),
-            preview: Preview::new(Skin::builtin(model)?, cape)?,
+            preview: Preview::new(Skin::builtin(model)?)?,
             local: false,
         });
     }
     for entry in skin::library::entries()? {
         tiles.push(Tile {
             name: entry.name,
-            preview: Preview::new(entry.skin, cape)?,
+            preview: Preview::new(entry.skin)?,
             local: true,
         });
     }
@@ -98,8 +101,26 @@ fn gallery(cape: Option<&skin::CapeTexture>) -> anyhow::Result<Vec<Tile>> {
 
 enum Data {
     Offline(Option<Model>),
-    Online(Wardrobe),
+    Online(Arc<Wardrobe>),
 }
+fn load_cape(source: &Wardrobe, id: Uuid) -> Option<CapePreview> {
+    cape_preview(source.cape_texture(id)?)
+}
+
+fn cape_preview(texture: skin::CapeTexture) -> Option<CapePreview> {
+    let texture = Arc::new(texture);
+    let image = Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        texture.thumbnail().ok()?,
+    ));
+    Some(CapePreview { texture, image })
+}
+
+struct CapePreview {
+    texture: Arc<skin::CapeTexture>,
+    image: Arc<Image>,
+}
+
 pub(super) struct Form {
     key: Arc<()>,
     uuid: Uuid,
@@ -107,15 +128,75 @@ pub(super) struct Form {
     pub(super) online: bool,
     data: Option<Data>,
     current: Option<Preview>,
-    cape: Option<Arc<skin::CapeTexture>>,
+    cape: Option<Uuid>,
+    cape_previews: HashMap<Uuid, Option<CapePreview>>,
+    saving_cape: Option<Uuid>,
+    trying_cape: Option<Uuid>,
     tiles: Vec<Tile>,
     pending: Option<usize>,
     player: Entity<player::Player>,
+    refreshing: bool,
+    stale: bool,
     busy: bool,
     error: Option<String>,
 }
 
 impl Form {
+    fn selected_cape(&self) -> Option<Uuid> {
+        self.trying_cape.or(self.cape)
+    }
+
+    fn load_capes(
+        &self,
+        mut first: Option<gpui_kit::Task<Option<CapePreview>>>,
+        cx: &mut Context<AppShell>,
+    ) {
+        let Some(Data::Online(wardrobe)) = &self.data else {
+            return;
+        };
+        let mut ids: Vec<_> = wardrobe
+            .capes
+            .iter()
+            .map(|c| c.id)
+            .filter(|id| !matches!(self.cape_previews.get(id), Some(Some(_))))
+            .collect();
+        ids.sort_by_key(|id| Some(*id) != self.cape);
+        let key = self.key.clone();
+        let wardrobe = wardrobe.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |view, cx| {
+            use futures_util::{StreamExt, stream};
+            let mut requests = stream::iter(ids)
+                .map(|id| {
+                    let source = wardrobe.clone();
+                    let task = first
+                        .take()
+                        .unwrap_or_else(|| executor.spawn(async move { load_cape(&source, id) }));
+                    async move { (id, task.await) }
+                })
+                .buffer_unordered(3);
+            while let Some((id, preview)) = requests.next().await {
+                if view
+                    .update(cx, |view, cx| {
+                        let form = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key))?;
+                        form.cape_previews.insert(id, preview);
+                        if form.selected_cape() == Some(id) {
+                            form.sync_player(cx);
+                        }
+                        cx.notify();
+                        Some(())
+                    })
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn sync_player(&self, cx: &mut Context<AppShell>) {
         let preview = self
             .pending
@@ -123,7 +204,11 @@ impl Form {
             .map(|t| &t.preview)
             .or(self.current.as_ref());
         self.player.update(cx, |player, cx| {
-            player.select(preview, self.cape.clone(), cx)
+            let cape = self
+                .selected_cape()
+                .and_then(|id| self.cape_previews.get(&id)?.as_ref())
+                .map(|p| p.texture.clone());
+            player.select(preview, cape, cx)
         });
     }
 }
@@ -158,15 +243,20 @@ impl AppShell {
             data: None,
             current: None,
             cape: None,
+            cape_previews: HashMap::new(),
+            saving_cape: None,
+            trying_cape: None,
             tiles: Vec::new(),
             pending: None,
             player: cx.new(|cx| player::Player::new(window, cx)),
+            refreshing: true,
+            stale: false,
             busy: false,
             error: None,
         };
         self.accounts.appearance = Some(form);
         self.navigate(Route::Skins, window, cx);
-        self.load_appearance(None, cx);
+        self.prime_appearance(cx);
     }
 
     pub(in crate::desktop) fn close_skins(&mut self) {
@@ -175,6 +265,104 @@ impl AppShell {
 
     fn skin_form(&mut self) -> Option<&mut Form> {
         self.accounts.appearance.as_mut()
+    }
+
+    fn toggle_cape(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(form) = self.skin_form().filter(|f| !f.busy) else {
+            return;
+        };
+        let Some(Data::Online(wardrobe)) = &form.data else {
+            return;
+        };
+        let wardrobe = wardrobe.clone();
+        let key = form.key.clone();
+        let previous = form.cape;
+        let next = (previous != Some(id)).then_some(id);
+        form.busy = true;
+        form.saving_cape = Some(id);
+        form.error = None;
+        form.trying_cape = None;
+        form.cape = next;
+        form.sync_player(cx);
+        cx.notify();
+        let job = cx
+            .background_executor()
+            .spawn(async move { wardrobe.change_cape(next) });
+        cx.spawn(async move |view, cx| {
+            let result = job.await;
+            let _ = view.update(cx, |view, cx| {
+                let Some(form) = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key)) else {
+                    return;
+                };
+                form.busy = false;
+                form.saving_cape = None;
+                if let Err(error) = result {
+                    form.cape = previous;
+                    form.sync_player(cx);
+                    form.error = Some(format!("{error:#}"));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // Commit local results independently of authentication and remote textures.
+    fn prime_appearance(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.skin_form() else { return };
+        let key = form.key.clone();
+        let uuid = form.uuid;
+        let online = form.online;
+        let executor = cx.background_executor().clone();
+        let gallery_job = executor.spawn(async { gallery() });
+        let cache = executor.spawn(async move {
+            if !online {
+                return None;
+            }
+            let wardrobe = skin::cached_wardrobe(uuid)?;
+            let skin = if wardrobe.active_model().is_some() {
+                wardrobe.cached_skin()
+            } else {
+                crate::minecraft::account::head::default_skin(uuid).ok()
+            };
+            let current = skin.and_then(|s| Preview::new(s).ok());
+            let mut capes = HashMap::new();
+            for cape in &wardrobe.capes {
+                if let Some(preview) = wardrobe.cached_cape(cape.id).and_then(cape_preview) {
+                    capes.insert(cape.id, Some(preview));
+                }
+            }
+            Some((Arc::new(wardrobe), current, capes))
+        });
+        cx.spawn(async move |view, cx| {
+            let tiles = gallery_job.await;
+            let _ = view.update(cx, |view, cx| {
+                let Some(f) = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key)) else {
+                    return;
+                };
+                match tiles {
+                    Ok(tiles) => f.tiles = tiles,
+                    Err(error) => f.error = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+            let cached = cache.await;
+            let _ = view.update(cx, |view, cx| {
+                let Some(f) = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key)) else {
+                    return;
+                };
+                if let Some((wardrobe, current, capes)) = cached {
+                    f.cape = wardrobe.capes.iter().find(|c| c.active()).map(|c| c.id);
+                    f.cape_previews = capes;
+                    f.data = Some(Data::Online(wardrobe));
+                    f.current = current;
+                    f.stale = true;
+                    f.sync_player(cx);
+                }
+                view.load_appearance(None, cx);
+            });
+        })
+        .detach();
     }
 
     fn load_appearance(&mut self, action: Option<Change>, cx: &mut Context<Self>) {
@@ -187,6 +375,18 @@ impl AppShell {
         let uuid = form.uuid;
         let online = form.online;
         let changing = action.is_some();
+        let executor = cx.background_executor().clone();
+        form.refreshing = !changing;
+        let cached = match &form.data {
+            Some(Data::Online(previous)) => Some((
+                previous.clone(),
+                form.cape_previews
+                    .iter()
+                    .filter_map(|(id, p)| p.is_some().then_some(*id))
+                    .collect::<Vec<_>>(),
+            )),
+            _ => None,
+        };
         let changes_skin = matches!(action, Some(Change::Upload(_) | Change::Reset));
         let job = cx.background_executor().spawn(async move {
             if let Some(change) = action {
@@ -204,28 +404,39 @@ impl AppShell {
             // A failed read after a successful write must not replay the upload.
             let read = if online {
                 skin::wardrobe(uuid).map(|wardrobe| {
-                    let cape = wardrobe.active_cape().map(Arc::new);
+                    let cape = wardrobe.capes.iter().find(|c| c.active()).map(|c| c.id);
+                    let wardrobe = Arc::new(wardrobe);
+                    let first = cape
+                        .filter(|id| {
+                            !cached.as_ref().is_some_and(|(old, ids)| {
+                                ids.contains(id) && wardrobe.same_cape(old, *id)
+                            })
+                        })
+                        .map(|id| {
+                            let source = wardrobe.clone();
+                            executor.spawn(async move { load_cape(&source, id) })
+                        });
                     let skin = if wardrobe.active_model().is_some() {
                         wardrobe.active_skin()
                     } else {
                         crate::minecraft::account::head::default_skin(uuid).ok()
                     };
-                    let current = skin.and_then(|s| Preview::new(s, cape.as_deref()).ok());
-                    (Data::Online(wardrobe), current, cape)
+                    let current = skin.and_then(|s| Preview::new(s).ok());
+                    if current.is_some() {
+                        wardrobe.remember();
+                    }
+                    (Data::Online(wardrobe), current, cape, first)
                 })
             } else {
                 skin::offline(uuid).map(|skin| {
                     let model = skin.as_ref().map(|s| s.model);
                     let current = skin
                         .or_else(|| crate::minecraft::account::head::default_skin(uuid).ok())
-                        .and_then(|s| Preview::new(s, None).ok());
-                    (Data::Offline(model), current, None)
+                        .and_then(|s| Preview::new(s).ok());
+                    (Data::Offline(model), current, None, None)
                 })
             };
-            Ok::<_, anyhow::Error>(read.and_then(|(data, current, cape)| {
-                let tiles = gallery(cape.as_deref())?;
-                Ok((data, current, cape, tiles))
-            }))
+            Ok::<_, anyhow::Error>(read)
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -240,23 +451,42 @@ impl AppShell {
                     return;
                 };
                 form.busy = false;
+                form.refreshing = false;
                 match result {
-                    Err(e) => form.error = Some(format!("{e:#}")),
+                    Err(e) => {
+                        form.stale = !changing || form.stale;
+                        form.error = Some(format!("{e:#}"));
+                    }
                     Ok(read) => {
-                        form.pending = None;
+                        if changing {
+                            form.pending = None;
+                        }
                         match read {
-                            Ok((data, current, cape, tiles)) => {
-                                form.tiles = tiles;
+                            Ok((data, current, cape, first)) => {
+                                if let (Some(Data::Online(old)), Data::Online(new)) =
+                                    (&form.data, &data)
+                                {
+                                    form.cape_previews.retain(|id, _| new.same_cape(old, *id));
+                                    form.trying_cape = form
+                                        .trying_cape
+                                        .filter(|id| new.capes.iter().any(|c| c.id == *id));
+                                }
+                                form.stale = current.is_none();
+                                if let Some(preview) = current {
+                                    form.current = Some(preview);
+                                } else {
+                                    form.error = Some(tr!("暂时无法预览皮肤").into());
+                                }
                                 form.data = Some(data);
-                                form.current = current;
                                 form.cape = cape;
-                                form.sync_player(cx);
+                                form.load_capes(first, cx);
                             }
                             Err(e) => {
-                                form.data = None;
+                                form.stale = true;
                                 form.error = Some(format!("{e:#}"));
                             }
                         }
+                        form.sync_player(cx);
                         if changing {
                             view.notify_success(tr!("已更新角色外观"), cx);
                         }
@@ -276,7 +506,7 @@ impl AppShell {
         form.busy = true;
         form.error = None;
         let key = form.key.clone();
-        let cape = form.cape.clone();
+
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -303,7 +533,7 @@ impl AppShell {
                         let entry = skin::library::Entry::import(path, model)?;
                         Ok::<_, anyhow::Error>(Some(Tile {
                             name: entry.name,
-                            preview: Preview::new(entry.skin, cape.as_deref())?,
+                            preview: Preview::new(entry.skin)?,
                             local: true,
                         }))
                     })
@@ -380,6 +610,7 @@ impl AppShell {
     pub(in crate::desktop) fn skins_page(
         &self,
         layout: WorkspaceLayout,
+        window: &Window,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let mut page = PageScaffold::new("skin-library", tr!("皮肤库"), DESKTOP_MAIN_PADDING);
@@ -401,34 +632,32 @@ impl AppShell {
                 .clone()
                 .map(|e| status(e, StatusTone::Danger, cx)),
         );
-        if form.busy {
-            return page.body(body.child(status(tr!("正在处理角色外观…"), StatusTone::Active, cx)));
-        }
-        let Some(data) = &form.data else {
-            return page.body(
-                body.child(
-                    Button::new("reload-skin", tr!("重试"))
-                        .tile()
-                        .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx))),
-                ),
+        if form.stale && !form.refreshing {
+            body = body.child(
+                Button::new("reload-skin", tr!("重试"))
+                    .tile()
+                    .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx))),
             );
+        }
+        let current = match &form.data {
+            Some(Data::Offline(model)) => *model,
+            Some(Data::Online(wardrobe)) => wardrobe.active_model(),
+            None => None,
         };
-        let current = match data {
-            Data::Offline(model) => *model,
-            Data::Online(wardrobe) => wardrobe.active_model(),
-        };
+        let locked = form.busy && !form.refreshing && form.saving_cape.is_none();
+        let write_locked = form.busy || form.refreshing || form.stale;
         let pending = form.pending.and_then(|idx| form.tiles.get(idx));
         let preview = pending.map(|tile| &tile.preview).or(form.current.as_ref());
         let label = if pending.is_some() {
             tr!("待应用皮肤")
+        } else if form.refreshing {
+            tr!("正在同步外观…")
+        } else if form.stale && form.current.is_some() {
+            tr!("上次同步")
         } else if current.is_some() {
             tr!("当前皮肤")
         } else {
             tr!("默认皮肤")
-        };
-        let active = match data {
-            Data::Online(w) => w.capes.iter().find(|c| c.active()),
-            _ => None,
         };
         let width = f32::from(layout.width) / self.appearance.ui_scale();
         let stacked = width < 720.;
@@ -463,21 +692,20 @@ impl AppShell {
                             .child(form.player.clone())
                     }))
                     .when(preview.is_none(), |d| {
-                        d.child(muted(tr!("暂时无法预览皮肤"), cx))
-                    })
-                    .children(
-                        preview.map(|p| TEXT_CAPTION.apply(muted(model_label(p.skin.model), cx))),
-                    )
-                    .children(active.map(|cape| {
-                        muted(
-                            if form.cape.is_some() {
-                                format!("{} - {}", tr!("披风"), cape.alias)
-                            } else {
-                                tr!("暂时无法预览披风").to_string()
-                            },
-                            cx,
-                        )
-                    })),
+                        let height = f32::from(window.viewport_size().height) * 16.
+                            / f32::from(window.rem_size());
+                        let placeholder = div()
+                            .w_full()
+                            .h(ui_length(px((height - 282.).clamp(128., 284.) + 36.)))
+                            .flex()
+                            .items_center()
+                            .justify_center();
+                        d.child(if form.refreshing {
+                            placeholder.child(loading_spinner(ICON_MEDIUM, cx))
+                        } else {
+                            placeholder.child(muted(tr!("暂时无法预览皮肤"), cx))
+                        })
+                    }),
             )
             .child(
                 TEXT_CAPTION.apply(
@@ -498,13 +726,16 @@ impl AppShell {
                     .flex_wrap()
                     .child(
                         Button::new("cancel-skin", tr!("取消"))
+                            .state(ButtonState::disabled_if(locked))
                             .tile()
                             .variant(ButtonVariant::Ghost)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if let Some(f) = view.skin_form() {
                                     f.pending = None;
                                     f.sync_player(cx);
-                                    f.error = None;
+                                    if !f.stale {
+                                        f.error = None;
+                                    }
                                     cx.notify();
                                 }
                             })),
@@ -520,6 +751,7 @@ impl AppShell {
                         )
                         .tile()
                         .variant(ButtonVariant::Primary)
+                        .state(ButtonState::disabled_if(write_locked))
                         .on_click(cx.listener(|view, _, _, cx| {
                             if let Some(skin) = view
                                 .skin_form()
@@ -534,6 +766,7 @@ impl AppShell {
         } else if current.is_some() {
             left = left.child(
                 Button::new("reset-skin", tr!("恢复默认皮肤"))
+                    .state(ButtonState::disabled_if(write_locked))
                     .tile()
                     .variant(ButtonVariant::Outline)
                     .on_click(
@@ -547,26 +780,74 @@ impl AppShell {
             - if stacked { 0. } else { left_width + 16. };
         let columns = ((available - 20.) / 154.).floor().clamp(1., 5.) as u16;
         let selection = form.pending.or_else(|| {
+            if form.online {
+                return None;
+            }
             let current = form.current.as_ref()?;
             form.tiles
                 .iter()
                 .position(|tile| tile.preview.skin == current.skin)
         });
-        let tiles = div().grid().grid_cols(columns).gap(SPACE_S3).children(
-            form.tiles.iter().enumerate().map(|(index, tile)| {
-                let selected = selection == Some(index);
-                let content = column()
+        let official = form
+            .current
+            .as_ref()
+            .filter(|_| form.online)
+            .map(|p| (None, tr!("正版皮肤").to_string(), p));
+        let choices = official.into_iter().chain(
+            form.tiles
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (Some(i), t.name.clone(), &t.preview)),
+        );
+        let tiles = div()
+            .grid()
+            .grid_cols(columns)
+            .gap(SPACE_S3)
+            .when(form.online && form.current.is_none(), |grid| {
+                let placeholder = column()
                     .items_center()
                     .w_full()
                     .gap(SPACE_S1)
                     .child(
-                        img(tile.preview.views.clone())
-                            .w(ui_length(px(110.)))
-                            .h(ui_length(px(88.))),
+                        div()
+                            .size(ui_length(px(100.)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when_else(
+                                form.refreshing,
+                                |d| d.child(loading_spinner(ICON_MEDIUM, cx)),
+                                |d| {
+                                    d.child(
+                                        TEXT_CAPTION
+                                            .apply(muted(tr!("暂时无法预览皮肤"), cx))
+                                            .whitespace_normal(),
+                                    )
+                                },
+                            ),
                     )
-                    .child(TEXT_LABEL.apply(div().max_w_full().truncate().child(tile.name.clone())))
-                    .child(TEXT_CAPTION.apply(muted(model_label(tile.preview.skin.model), cx)));
-                Button::with_content(("skin-choice", index), tile.name.clone(), content)
+                    .child(TEXT_LABEL.apply(div().child(tr!("正版皮肤"))))
+                    .child(TEXT_CAPTION.apply(muted(" ", cx)));
+                grid.child(
+                    Button::with_content(("skin-choice", 0usize), tr!("正版皮肤"), placeholder)
+                        .tile()
+                        .full_width()
+                        .padding(SPACE_S2, SPACE_S3)
+                        .variant(ButtonVariant::Outline)
+                        .state(ButtonState::disabled_if(true)),
+                )
+            })
+            .children(choices.map(|(index, name, preview)| {
+                let selected = selection == index;
+                let content = column()
+                    .items_center()
+                    .w_full()
+                    .gap(SPACE_S1)
+                    .child(img(preview.views.clone()).size(ui_length(px(100.))))
+                    .child(TEXT_LABEL.apply(div().max_w_full().truncate().child(name.clone())))
+                    .child(TEXT_CAPTION.apply(muted(model_label(preview.skin.model), cx)));
+                Button::with_content(("skin-choice", index.map_or(0, |i| i + 1)), name, content)
+                    .state(ButtonState::disabled_if(locked))
                     .tile()
                     .full_width()
                     .padding(SPACE_S2, SPACE_S3)
@@ -574,19 +855,21 @@ impl AppShell {
                     .selected_on_panel(selected, surface)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(f) = view.skin_form() {
-                            f.pending = Some(index);
+                            f.pending = index;
                             f.sync_player(cx);
-                            f.error = None;
+                            if !f.stale {
+                                f.error = None;
+                            }
                             cx.notify();
                         }
                     }))
-            }),
-        );
+            }));
         let mut collection = self
             .workspace_panel(cx)
             .child(self.detail_section("02", tr!("皮肤库"), cx).children(
                 pending.filter(|t| t.local).map(|_| {
                     Button::new("remove-library-skin", tr!("移出皮肤库"))
+                        .state(ButtonState::disabled_if(locked))
                         .tile()
                         .variant(ButtonVariant::Ghost)
                         .on_click(
@@ -620,6 +903,7 @@ impl AppShell {
                         [Model::Classic, Model::Slim].into_iter().enumerate().map(
                             |(index, model)| {
                                 Button::new(("choose-skin", index), model_label(model))
+                                    .state(ButtonState::disabled_if(form.busy || form.refreshing))
                                     .tile()
                                     .variant(ButtonVariant::Outline)
                                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -633,45 +917,103 @@ impl AppShell {
             .gap(SPACE_S4)
             .when_else(stacked, |d| d.w_full(), |d| d.flex_1())
             .child(collection);
-        if let Data::Online(wardrobe) = data {
-            let mut capes =
+        if form.online && form.data.is_none() && form.refreshing {
+            right = right.child(
                 self.workspace_panel(cx)
-                    .child(self.detail_section("03", tr!("披风"), cx));
+                    .child(self.detail_section("03", tr!("披风库"), cx))
+                    .child(loading_spinner(ICON_MEDIUM, cx)),
+            );
+        }
+        if let Some(Data::Online(wardrobe)) = &form.data {
+            let choice = form
+                .selected_cape()
+                .or_else(|| wardrobe.capes.first().map(|c| c.id));
+            let heading = self
+                .detail_section("03", tr!("披风库"), cx)
+                .children(choice.map(|id| {
+                    Button::new(
+                        "toggle-cape",
+                        if form.cape == Some(id) {
+                            tr!("隐藏披风")
+                        } else {
+                            tr!("穿戴披风")
+                        },
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .tile()
+                    .size(ControlSize::Small)
+                    .state(if form.saving_cape.is_some() {
+                        ButtonState::Loading
+                    } else {
+                        ButtonState::disabled_if(write_locked)
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| view.toggle_cape(id, cx)))
+                }));
+            let mut capes = self.workspace_panel(cx).child(heading);
             if wardrobe.capes.is_empty() {
                 capes = capes.child(muted(tr!("此账户暂无披风。"), cx));
-            }
-            for (index, cape) in wardrobe.capes.iter().enumerate() {
-                let id = cape.id;
-                let active = cape.active();
-                capes = capes.child(
-                    row()
-                        .justify_between()
-                        .child(div().child(cape.alias.clone()))
-                        .child(
-                            Button::new(
-                                ("toggle-cape", index),
-                                if active {
-                                    tr!("隐藏披风")
-                                } else {
-                                    tr!("穿戴披风")
-                                },
+            } else {
+                capes = capes.child(div().grid().grid_cols(columns).gap(SPACE_S3).children(
+                    wardrobe.capes.iter().enumerate().map(|(index, cape)| {
+                        let id = cape.id;
+                        let thumbnail = div()
+                            .size(ui_length(px(100.)))
+                            .flex()
+                            .items_center()
+                            .justify_center();
+                        let thumbnail = match form.cape_previews.get(&id) {
+                            Some(Some(p)) => thumbnail.child(
+                                img(p.image.clone())
+                                    .w(ui_length(px(50.)))
+                                    .h(ui_length(px(80.))),
+                            ),
+                            Some(None) => thumbnail.child(
+                                TEXT_CAPTION
+                                    .apply(muted(tr!("暂时无法预览披风"), cx))
+                                    .whitespace_normal(),
+                            ),
+                            None => thumbnail.child(loading_spinner(ICON_MEDIUM, cx)),
+                        };
+                        let caption = if form.cape == Some(id) {
+                            tr!("已穿戴")
+                        } else if form.trying_cape == Some(id) {
+                            tr!("试穿中")
+                        } else {
+                            " "
+                        };
+                        let content = column()
+                            .items_center()
+                            .w_full()
+                            .gap(SPACE_S1)
+                            .child(thumbnail)
+                            .child(
+                                TEXT_LABEL
+                                    .apply(div().max_w_full().truncate().child(cape.alias.clone())),
                             )
-                            .variant(ButtonVariant::Outline)
+                            .child(TEXT_CAPTION.apply(muted(caption, cx)));
+                        Button::with_content(("cape-choice", index), cape.alias.clone(), content)
                             .tile()
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    view.load_appearance(
-                                        Some(if active {
-                                            Change::Hide
-                                        } else {
-                                            Change::Wear(id)
-                                        }),
-                                        cx,
-                                    )
-                                },
-                            )),
-                        ),
-                );
+                            .full_width()
+                            .padding(SPACE_S2, SPACE_S3)
+                            .variant(ButtonVariant::Outline)
+                            .selected_on_panel(choice == Some(id), surface)
+                            .state(ButtonState::disabled_if(
+                                locked || form.saving_cape.is_some(),
+                            ))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(f) =
+                                    view.skin_form().filter(|f| !f.busy || f.refreshing)
+                                {
+                                    f.trying_cape = (f.cape != Some(id)
+                                        && f.trying_cape != Some(id))
+                                    .then_some(id);
+                                    f.sync_player(cx);
+                                    f.player.update(cx, |player, cx| player.show_back(cx));
+                                    cx.notify();
+                                }
+                            }))
+                    }),
+                ));
             }
             right = right.child(capes);
         }

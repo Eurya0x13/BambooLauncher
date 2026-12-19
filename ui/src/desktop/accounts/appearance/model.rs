@@ -3,16 +3,6 @@ use super::skin::Model;
 use image::RgbaImage;
 use std::f32::consts::PI;
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Action {
-    Idle,
-    Walk,
-    Run,
-    Wave,
-    Jump,
-    Sneak,
-}
-
 #[derive(Clone, Copy)]
 struct V(f32, f32, f32);
 
@@ -40,103 +30,152 @@ impl V {
     }
 }
 
-// Blend joint parameters before evaluating pivots so attachments stay connected.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Motion {
-    stride: f32,
-    jump: f32,
-    bend: f32,
-    wave: f32,
-    breathe: f32,
-    flutter: f32,
-}
-
-impl Motion {
-    pub(super) fn sample(action: Action, t: f32) -> Self {
-        use Action::*;
-        let phase = t * if action == Run { 10. } else { 5. };
-        let stride = phase.sin()
-            * match action {
-                Walk => 0.56,
-                Run => 1.0,
-                _ => 0.,
-            };
-        let jump = if action == Jump {
-            let p = (t % 1.5).min(1.);
-            4. * p * (1. - p)
-        } else {
-            0.
-        };
-        let bend: f32 = if action == Sneak {
-            0.56 + 0.035 * (t * 2.).sin()
-        } else {
-            0.
-        };
-
-        let wave = if action == Wave {
-            2.36 + 0.28 * (t * 7.).sin()
-        } else {
-            0.
-        };
-        let breathe = (t * 2.).sin();
-        // Keep the cape raised between strides, with a slight delay behind the legs.
-        let flutter = match action {
-            Walk => 0.38,
-            Run => 0.82,
-            _ => 0.,
-        } * (0.87 - 0.13 * (2. * phase - 0.7).cos());
-        Self {
-            stride,
-            jump,
-            bend,
-            wave,
-            breathe,
-            flutter,
-        }
-    }
-
-    pub(super) fn blend(self, to: Self, progress: f32) -> Self {
-        if progress >= 1. {
-            return to;
-        }
-        let t = progress * progress * (3. - 2. * progress);
-        let mix = |a: f32, b: f32| a + (b - a) * t;
-        Self {
-            stride: mix(self.stride, to.stride),
-            jump: mix(self.jump, to.jump),
-            bend: mix(self.bend, to.bend),
-            wave: mix(self.wave, to.wave),
-            breathe: mix(self.breathe, to.breathe),
-            flutter: mix(self.flutter, to.flutter),
-        }
-    }
-}
-
 pub(super) struct Pose {
     pub yaw: f32,
     pub pitch: f32,
-    pub motion: Motion,
     pub gaze: (f32, f32),
 }
 
-const SIZE: usize = 384;
-struct Canvas {
+// Rotated grid: four distinct positions along either axis, even on shallow slopes.
+const OFFSETS: [(f32, f32); 4] = [
+    (0.375, 0.125),
+    (0.875, 0.375),
+    (0.125, 0.625),
+    (0.625, 0.875),
+];
+
+struct EdgePixel {
+    x: usize,
+    samples: [([u8; 4], f32); 4],
+}
+
+impl EdgePixel {
+    fn resolve(&self) -> [u8; 4] {
+        // Average coverage in premultiplied space, returning straight BGRA to GPUI.
+        let mut color = [0u32; 3];
+        let mut alpha = 0u32;
+        for (pixel, _) in self.samples {
+            let a = pixel[3] as u32;
+            alpha += a;
+            for (sum, c) in color.iter_mut().zip(pixel) {
+                *sum += c as u32 * a;
+            }
+        }
+        if alpha == 0 {
+            return [0; 4];
+        }
+        let [b, g, r] = color.map(|c| ((c + alpha / 2) / alpha) as u8);
+        [b, g, r, ((alpha + 2) / 4) as u8]
+    }
+}
+
+struct Face<'a> {
+    atlas: &'a RgbaImage,
+    a: V,
+    du: V,
+    dv: V,
+    det: f32,
+    light: f32,
+    uv: [u32; 4],
+    overlay: bool,
+    mirrored: bool,
+}
+
+impl Face<'_> {
+    #[inline(always)]
+    fn sample<const HAT_EDGE: bool>(&self, dx: f32, dy: f32, dst: &mut [u8; 4], depth: &mut f32) {
+        let Self {
+            atlas,
+            a,
+            du,
+            dv,
+            det,
+            light,
+            uv: [u, v, w, h],
+            overlay,
+            mirrored,
+        } = *self;
+        let s = (dx * dv.1 - dy * dv.0) / det;
+        let t = (dy * du.0 - dx * du.1) / det;
+        let end = if HAT_EDGE { 1. - t / 9. } else { 1. };
+        if !(0.0..1.0).contains(&t) || !(0.0..end).contains(&s) {
+            return;
+        }
+        let z = a.2 + s * du.2 + t * dv.2;
+        if z <= *depth {
+            return;
+        }
+        let dx = (s * w as f32) as u32;
+        let tx = if mirrored { w - 1 - dx } else { dx };
+        let [r, g, b, alpha] = atlas.get_pixel(u + tx, v + (t * h as f32) as u32).0;
+        if overlay && alpha == 0 {
+            return;
+        }
+        *depth = z;
+        // GPUI uploads BGRA. Base skin faces are always opaque.
+        let opacity = if overlay { alpha as f32 / 255. } else { 1. };
+        for (out, channel) in dst[..3].iter_mut().zip([b, g, r]) {
+            *out = (channel as f32 * light * opacity + *out as f32 * (1. - opacity)) as u8;
+        }
+        dst[3] = (255. * opacity + dst[3] as f32 * (1. - opacity)) as u8;
+    }
+}
+
+struct Canvas<const SIZE: usize> {
     pixels: RgbaImage,
     depth: Vec<f32>,
     camera: V,
+    edges: Vec<EdgePixel>,
+    rows: Vec<usize>,
 }
 
-impl Canvas {
+impl<const SIZE: usize> Canvas<SIZE> {
+    const SCALE: f32 = 9.5 * SIZE as f32 / 384.;
+
+    // Collect both sides of each silhouette transition in scanline order.
+    fn find_edges(&mut self) {
+        let covered = |i: usize| self.depth[i] != f32::NEG_INFINITY;
+        self.rows.reserve(SIZE + 1);
+        self.edges.reserve(SIZE * 4);
+        for y in 0..SIZE {
+            self.rows.push(self.edges.len());
+            for x in 0..SIZE {
+                let i = y * SIZE + x;
+                let inside = covered(i);
+                if (x > 0 && covered(i - 1) != inside)
+                    || (x + 1 < SIZE && covered(i + 1) != inside)
+                    || (y > 0 && covered(i - SIZE) != inside)
+                    || (y + 1 < SIZE && covered(i + SIZE) != inside)
+                {
+                    self.edges.push(EdgePixel {
+                        x,
+                        samples: [([0; 4], f32::NEG_INFINITY); 4],
+                    });
+                }
+            }
+        }
+        self.rows.push(self.edges.len());
+    }
+
+    fn resolve_edges(&mut self) {
+        for (y, row) in self.rows.windows(2).enumerate() {
+            for edge in &self.edges[row[0]..row[1]] {
+                self.pixels[(edge.x as u32, y as u32)].0 = edge.resolve();
+            }
+        }
+    }
+
     fn project(&self, p: V) -> V {
         // Orbit about the upright player before tilting the camera.
         let V(x, y, z) = p
             .rotate(V(0., self.camera.1, 0.))
             .rotate(V(self.camera.0, 0., 0.));
-        V(192. + x * 9.5, 192. + y * 9.5, z)
+        let center = SIZE as f32 / 2.;
+        V(center + x * Self::SCALE, center + y * Self::SCALE, z)
     }
 
     // Invert the projected face basis once, then interpolate texture and depth.
-    fn face(
+    fn face<const HAT_EDGE: bool>(
         &mut self,
         atlas: &RgbaImage,
         [a, b, c]: [V; 3],
@@ -157,36 +196,84 @@ impl Canvas {
         };
         let xs = bounds(a.0, b.0, c.0, d.0);
         let light = 0.72
-            + 0.30 * det / (9.5 * 9.5 * (w * h) as f32).max(det)
-            + 0.16 * (du.0 * dv.2 - du.2 * dv.0) / (9.5 * 9.5 * (w * h) as f32);
+            + 0.30 * det / (Self::SCALE * Self::SCALE * (w * h) as f32).max(det)
+            + 0.16 * (du.0 * dv.2 - du.2 * dv.0) / (Self::SCALE * Self::SCALE * (w * h) as f32);
+        let face = Face {
+            atlas,
+            a,
+            du,
+            dv,
+            det,
+            light,
+            uv: [u, v, w, h],
+            overlay,
+            mirrored,
+        };
         for y in bounds(a.1, b.1, c.1, d.1) {
-            let dy = y as f32 + 0.5 - a.1;
-            for x in xs.clone() {
-                let dx = x as f32 + 0.5 - a.0;
-                let s = (dx * dv.1 - dy * dv.0) / det;
-                let t = (dy * du.0 - dx * du.1) / det;
-                if !(0.0..1.0).contains(&s) || !(0.0..1.0).contains(&t) {
+            let dy = y as f32 - a.1;
+            if self.rows.is_empty() {
+                for x in xs.clone() {
+                    face.sample::<HAT_EDGE>(
+                        x as f32 + 0.5 - a.0,
+                        dy + 0.5,
+                        &mut self.pixels[(x as u32, y as u32)].0,
+                        &mut self.depth[y * SIZE + x],
+                    );
+                }
+            } else {
+                // Replay only the sparse edge pixels, keeping independent occlusion per sample.
+                for edge in &mut self.edges[self.rows[y]..self.rows[y + 1]] {
+                    if edge.x >= xs.end {
+                        break;
+                    }
+                    if edge.x < xs.start {
+                        continue;
+                    }
+                    for ((dst, depth), (ox, oy)) in edge.samples.iter_mut().zip(OFFSETS) {
+                        face.sample::<HAT_EDGE>(edge.x as f32 - a.0 + ox, dy + oy, dst, depth);
+                    }
+                }
+            }
+        }
+    }
+
+    // The hat is a 9-unit shell around an 8-unit head. Close exposed
+    // opaque texel edges down to the matching position on the inner cube.
+    // Orthographic projection preserves the 8/9 ratio even after rotation.
+    fn hat_edges(
+        &mut self,
+        atlas: &RgbaImage,
+        [a, b, c]: [V; 3],
+        [u, v, _, _]: [u32; 4],
+        center: V,
+    ) {
+        let scale = |p: V, k: f32| V(p.0 * k, p.1 * k, p.2 * k);
+        let du = scale(b - a, 0.125);
+        let dv = scale(c - a, 0.125);
+        for y in 0..8 {
+            for x in 0..8 {
+                let opaque = |x, y| atlas.get_pixel(u + x, v + y)[3] == 255;
+                if !opaque(x, y) {
                     continue;
                 }
-                let depth = &mut self.depth[y * SIZE + x];
-                let z = a.2 + s * du.2 + t * dv.2;
-                if z <= *depth {
-                    continue;
+                let p = a + scale(du, x as f32) + scale(dv, y as f32);
+                for (exposed, start, end) in [
+                    (x == 0 || !opaque(x - 1, y), p, p + dv),
+                    (x == 7 || !opaque(x + 1, y), p + du + dv, p + du),
+                    (y == 0 || !opaque(x, y - 1), p + du, p),
+                    (y == 7 || !opaque(x, y + 1), p + dv, p + du + dv),
+                ] {
+                    if exposed {
+                        let inside = start + scale(center - start, 1. / 9.);
+                        self.face::<true>(
+                            atlas,
+                            [start, end, inside],
+                            [u + x, v + y, 1, 1],
+                            true,
+                            false,
+                        );
+                    }
                 }
-                let dx = (s * w as f32) as u32;
-                let tx = if mirrored { w - 1 - dx } else { dx };
-                let [r, g, b, alpha] = atlas.get_pixel(u + tx, v + (t * h as f32) as u32).0;
-                if overlay && alpha == 0 {
-                    continue;
-                }
-                *depth = z;
-                let dst = &mut self.pixels.get_pixel_mut(x as u32, y as u32).0;
-                // GPUI uploads BGRA. Base skin faces are always opaque.
-                let opacity = if overlay { alpha as f32 / 255. } else { 1. };
-                for (out, channel) in dst[..3].iter_mut().zip([b, g, r]) {
-                    *out = (channel as f32 * light * opacity + *out as f32 * (1. - opacity)) as u8;
-                }
-                dst[3] = (255. * opacity + dst[3] as f32 * (1. - opacity)) as u8;
             }
         }
     }
@@ -240,7 +327,11 @@ impl Canvas {
             } else {
                 [a, b, c]
             };
-            self.face(atlas, face, uv, outer, part.mirror);
+            if outer && part.size == [8, 8, 8] {
+                let center = self.project(part.pivot + part.offset.rotate(part.rotation));
+                self.hat_edges(atlas, face, uv, center);
+            }
+            self.face::<false>(atlas, face, uv, outer, part.mirror);
         }
     }
 }
@@ -260,29 +351,41 @@ pub(super) fn render(
     cape: Option<&RgbaImage>,
     pose: Pose,
 ) -> RgbaImage {
-    let mut canvas = Canvas {
+    render_at::<384>(atlas, model, cape, pose)
+}
+
+pub(super) fn thumbnail(atlas: &RgbaImage, model: Model) -> RgbaImage {
+    let (yaw, pitch) = super::player::DEFAULT_VIEW;
+    render_at::<192>(
+        atlas,
+        model,
+        None,
+        Pose {
+            yaw,
+            pitch,
+            gaze: (0., 0.),
+        },
+    )
+}
+
+fn render_at<const SIZE: usize>(
+    atlas: &RgbaImage,
+    model: Model,
+    cape: Option<&RgbaImage>,
+    pose: Pose,
+) -> RgbaImage {
+    let mut canvas = Canvas::<SIZE> {
         pixels: RgbaImage::new(SIZE as u32, SIZE as u32),
         depth: vec![f32::NEG_INFINITY; SIZE * SIZE],
+        edges: Vec::new(),
+        rows: Vec::new(),
         camera: V(pose.pitch, pose.yaw, 0.),
     };
     let legacy = atlas.height() == 32;
     let hat = !legacy || (0..32).any(|y| (32..64).any(|x| atlas.get_pixel(x, y)[3] < 128));
     let arm = if model == Model::Slim { 3 } else { 4 };
-    let Motion {
-        stride,
-        jump,
-        bend,
-        wave,
-        breathe,
-        flutter,
-    } = pose.motion;
-    let hip = V(
-        0.,
-        4. + 12. * (1. - (bend * 0.25).cos()) - jump * 2.4 + 2. * stride.sin().abs(),
-        -bend * 3.,
-    );
-    let torso = V(-bend, 0., 0.);
-    let neck = hip + V(0., -12., 0.).rotate(torso);
+    let hip = V(0., 4., 0.);
+    let neck = V(0., -8., 0.);
     let mut parts = Vec::with_capacity(6);
     parts.extend([
         Part {
@@ -291,7 +394,7 @@ pub(super) fn render(
             outer: hat.then_some((32, 0)),
             pivot: neck,
             offset: V(0., -4., 0.),
-            rotation: V(pose.gaze.1 + 0.025 * breathe, pose.gaze.0, 0.),
+            rotation: V(pose.gaze.1, pose.gaze.0, 0.),
             mirror: false,
         },
         Part {
@@ -300,7 +403,7 @@ pub(super) fn render(
             outer: (!legacy).then_some((16, 32)),
             pivot: hip,
             offset: V(0., -6., 0.),
-            rotation: torso,
+            rotation: V(0., 0., 0.),
             mirror: false,
         },
     ]);
@@ -308,18 +411,14 @@ pub(super) fn render(
         let left = side > 0.;
         let mirror = left && legacy;
 
-        let shoulder = neck + V(side * (4. + arm as f32 / 2.), 2., 0.).rotate(torso);
+        let shoulder = neck + V(side * (4. + arm as f32 / 2.), 2., 0.);
         parts.push(Part {
             size: [arm, 12, 4],
             uv: if left && !legacy { (32, 48) } else { (40, 16) },
             outer: (!legacy).then_some(if left { (48, 48) } else { (40, 32) }),
             pivot: shoulder,
             offset: V(0., 4., 0.),
-            rotation: V(
-                -side * stride + 0.035 * breathe - bend * 0.6,
-                0.,
-                -side * (0.09 + 0.035 * breathe + jump * 1.1) + if left { 0. } else { wave },
-            ),
+            rotation: V(0., 0., -side * 0.06),
             mirror,
         });
         parts.push(Part {
@@ -328,31 +427,36 @@ pub(super) fn render(
             outer: (!legacy).then_some(if left { (0, 48) } else { (0, 32) }),
             pivot: hip + V(side * 2., 0., 0.),
             offset: V(0., 6., 0.),
-            rotation: V(side * (stride + jump * 0.4) + bend * 0.25, 0., 0.),
+            rotation: V(0., 0., 0.),
             mirror,
         });
     }
-    for outer in [false, true] {
-        for part in &parts {
-            canvas.draw(part, atlas, outer);
+    let draw = |canvas: &mut Canvas<SIZE>| {
+        for outer in [false, true] {
+            for part in &parts {
+                canvas.draw(part, atlas, outer);
+            }
         }
-    }
-    if let Some(cape) = cape {
-        let tilt = 0.16 + flutter + 0.045 * breathe + bend + jump * 0.6;
-        canvas.draw(
-            &Part {
-                size: [10, 16, 1],
-                uv: (0, 0),
-                outer: Some((0, 0)),
-                pivot: neck + V(0., 0., -3.).rotate(torso),
-                offset: V(0., 8., 0.),
-                rotation: V(tilt, PI, 0.),
-                mirror: false,
-            },
-            cape,
-            true,
-        );
-    }
+        if let Some(cape) = cape {
+            canvas.draw(
+                &Part {
+                    size: [10, 16, 1],
+                    uv: (0, 0),
+                    outer: Some((0, 0)),
+                    pivot: neck + V(0., 0., -3.),
+                    offset: V(0., 8., 0.),
+                    rotation: V(0.16, PI, 0.),
+                    mirror: false,
+                },
+                cape,
+                true,
+            );
+        }
+    };
+    draw(&mut canvas);
+    canvas.find_edges();
+    draw(&mut canvas);
+    canvas.resolve_edges();
     canvas.pixels
 }
 
@@ -361,11 +465,10 @@ mod tests {
     use super::*;
     use image::Rgba;
 
-    fn pose(yaw: f32, action: Action) -> Pose {
+    fn pose(yaw: f32) -> Pose {
         Pose {
             yaw,
             pitch: 0.,
-            motion: Motion::sample(action, 0.24),
             gaze: (0., 0.),
         }
     }
@@ -380,12 +483,57 @@ mod tests {
                 atlas.put_pixel(x + 32, y, Rgba([0, 255, 0, 128]));
             }
         }
-        let front = render(&atlas, Model::Classic, None, pose(0., Action::Idle));
-        let back = render(&atlas, Model::Classic, None, pose(PI, Action::Idle));
+        let front = render(&atlas, Model::Classic, None, pose(0.));
+        let back = render(&atlas, Model::Classic, None, pose(PI));
         let [b, g, r, a] = front.get_pixel(192, 78).0;
         assert!(g > 100 && r > 100 && b == 0 && a == 255);
         let [b, g, r, a] = back.get_pixel(192, 78).0;
         assert!(b > 220 && g == 0 && r == 0 && a == 255);
+    }
+
+    #[test]
+    fn isolated_top_texels_connect_to_head_without_filling_transparent_neighbors() {
+        let mut atlas = RgbaImage::new(64, 64);
+        atlas.put_pixel(44, 1, Rgba([255, 0, 0, 255]));
+        for pitch in [0., -0.08, -0.25] {
+            let frame = render(&atlas, Model::Slim, None, Pose { pitch, ..pose(0.) });
+            let first = (0..100).find(|&y| frame[(196, y)][3] >= 128).unwrap();
+            assert!(frame[(196, first)][2] > 0);
+            assert_eq!(frame[(183, first)][3], 0);
+            assert!((first..100).all(|y| frame[(196, y)][3] >= 128));
+        }
+    }
+
+    #[test]
+    fn supersampling_resolves_actual_coverage_and_preserves_texels() {
+        let mut canvas = Canvas::<12> {
+            pixels: RgbaImage::new(12, 12),
+            depth: vec![f32::NEG_INFINITY; 144],
+            camera: V(0., 0., 0.),
+            edges: Vec::new(),
+            rows: Vec::new(),
+        };
+        let atlas = RgbaImage::from_pixel(1, 1, Rgba([240, 30, 60, 255]));
+        let draw = |c: &mut Canvas<12>| {
+            c.face::<false>(
+                &atlas,
+                [V(2.25, 2., 0.), V(8.5, 2., 0.), V(2.25, 10., 0.)],
+                [0, 0, 1, 1],
+                false,
+                false,
+            )
+        };
+        draw(&mut canvas);
+        let solid = canvas.pixels[(5, 5)];
+        canvas.find_edges();
+        assert!(!canvas.edges.is_empty());
+        draw(&mut canvas);
+        canvas.resolve_edges();
+        assert_eq!(canvas.pixels[(5, 5)], solid);
+        assert_eq!(canvas.pixels[(1, 5)][3], 0);
+        assert_eq!(canvas.pixels[(2, 5)][3], 191);
+        assert_eq!(canvas.pixels[(8, 5)][3], 128);
+        assert_eq!(&canvas.pixels[(8, 5)].0[..3], &solid.0[..3]);
     }
 
     #[test]
@@ -396,7 +544,7 @@ mod tests {
                 atlas.put_pixel(x, y, Rgba([50 * (x - 43) as u8, 0, 0, 255]));
             }
         }
-        let front = render(&atlas, Model::Classic, None, pose(0., Action::Idle));
+        let front = render(&atlas, Model::Classic, None, pose(0.));
         assert_ne!(front.get_pixel(120, 165), front.get_pixel(145, 165));
         for x in 120..146 {
             assert_eq!(front.get_pixel(x, 165), front.get_pixel(383 - x, 165));
@@ -404,34 +552,28 @@ mod tests {
     }
 
     #[test]
-    fn both_models_support_all_actions() {
+    fn both_models_fit_the_default_view() {
+        let (yaw, pitch) = super::super::player::DEFAULT_VIEW;
         for model in [Model::Slim, Model::Classic] {
             let atlas = super::super::Skin::builtin(model).unwrap().rgba().unwrap();
-            let idle = render(&atlas, model, None, pose(-0.48, Action::Idle));
-            for action in [
-                Action::Walk,
-                Action::Run,
-                Action::Wave,
-                Action::Jump,
-                Action::Sneak,
-            ] {
-                let frame = render(&atlas, model, None, pose(-0.48, action));
-                assert!(frame != idle);
-                assert!(frame.pixels().filter(|p| p[3] != 0).count() > 12000);
-                assert!(frame.rows().next().unwrap().all(|p| p[3] == 0));
-            }
+            let frame = render(
+                &atlas,
+                model,
+                None,
+                Pose {
+                    yaw,
+                    pitch,
+                    gaze: (0., 0.),
+                },
+            );
+            assert!(frame.pixels().filter(|p| p[3] != 0).count() > 12000);
+            assert!(
+                frame
+                    .enumerate_pixels()
+                    .all(|(x, y, p)| p[3] == 0 || (x > 0 && y > 0 && x < 383 && y < 383))
+            );
+            assert!(frame != render(&atlas, model, None, pose(PI)));
         }
-    }
-
-    #[test]
-    fn interrupted_motion_starts_from_the_visible_pose() {
-        let idle = Motion::sample(Action::Idle, 0.);
-        let wave = Motion::sample(Action::Wave, 0.2);
-        let partial = idle.blend(wave, 0.5);
-        assert!(partial.wave > 0. && partial.wave < wave.wave);
-        let run = Motion::sample(Action::Run, 0.1);
-        assert_eq!(partial.blend(run, 0.), partial);
-        assert_eq!(partial.blend(run, 1.), run);
     }
 
     #[test]
@@ -443,11 +585,9 @@ mod tests {
                 cape.put_pixel(x, y, Rgba([255, 0, 0, 255]));
             }
         }
-        let draw = |angle, action| render(&atlas, Model::Classic, Some(&cape), pose(angle, action));
-        assert_eq!(draw(0., Action::Idle).get_pixel(192, 192)[2], 0);
-        let rear = draw(PI, Action::Idle);
+        let draw = |angle| render(&atlas, Model::Classic, Some(&cape), pose(angle));
+        assert_eq!(draw(0.).get_pixel(192, 192)[2], 0);
+        let rear = draw(PI);
         assert!(rear.get_pixel(192, 192)[2] > 200);
-        let red = |frame: &RgbaImage| frame.pixels().filter(|p| p[2] > 100).count();
-        assert!(red(&draw(PI, Action::Run)) < red(&rear));
     }
 }
