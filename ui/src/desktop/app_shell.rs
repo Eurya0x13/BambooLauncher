@@ -439,7 +439,7 @@ impl AppShell {
             .px(inset)
             .pl(inset + safe.left)
             .pt(padding)
-            .pb(padding + safe.bottom)
+            .pb(padding.max(safe.bottom))
             .when(!self.appearance.has_backdrop(), |sidebar| {
                 sidebar.bg(colors.surface)
             })
@@ -1054,7 +1054,12 @@ impl Render for AppShell {
         }
         let back = page.take_topbar_back();
         let activities = page.take_activities();
-        let page = page.in_workspace(layout, self.page_motion, self.appearance.has_backdrop());
+        let page = page.in_workspace(
+            layout,
+            self.page_motion,
+            self.appearance.has_backdrop(),
+            safe.bottom,
+        );
         let shell = div()
             .id("app-shell")
             .tab_group()
@@ -1092,7 +1097,6 @@ impl Render for AppShell {
                                 .min_w_0()
                                 .min_h_0()
                                 .pr(safe.right)
-                                .pb(safe.bottom)
                                 .child(page),
                         ),
                     ),

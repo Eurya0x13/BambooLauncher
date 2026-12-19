@@ -4,7 +4,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    Styled as _, Window, div, linear_color_stop, linear_gradient,
 };
 
 use crate::design_system::{
@@ -69,6 +69,7 @@ pub(super) struct PageScaffold {
     header_top: Pixels,
     header_bottom: Pixels,
     body_bottom: Pixels,
+    bottom_inset: Pixels,
     title_companion: Option<AnyElement>,
     topbar_back: Option<Button>,
     activities: Vec<PageActivity>,
@@ -242,6 +243,7 @@ impl PageScaffold {
             header_top: DESKTOP_PAGE_TOP_PADDING,
             header_bottom: SPACE_S4,
             body_bottom: padding,
+            bottom_inset: Pixels::ZERO,
             title_companion: None,
             topbar_back: None,
             activities: Vec::new(),
@@ -392,6 +394,7 @@ impl PageScaffold {
         layout: WorkspaceLayout,
         motion: Option<PageMotion>,
         has_backdrop: bool,
+        bottom_inset: Pixels,
     ) -> Self {
         self.short = layout.short;
         if layout.short {
@@ -400,6 +403,7 @@ impl PageScaffold {
         }
         self.motion = motion;
         self.has_backdrop = has_backdrop;
+        self.bottom_inset = bottom_inset;
         self
     }
 
@@ -488,6 +492,10 @@ impl RenderOnce for PageScaffold {
                 .pb(SPACE_S2)
                 .child(content)
         });
+        let bottom_inset = self.bottom_inset;
+        // Reserve the inset outside the scroll viewport. A footer already
+        // owns this space, otherwise both the body and inspector need it.
+        let reserve = bottom_inset > Pixels::ZERO && self.footer.is_none();
         let frame_body = frame(div(), self.padding, self.frame_width)
             .when(self.separated && body_header.is_none(), |body| {
                 body.pt(section_gap)
@@ -513,7 +521,29 @@ impl RenderOnce for PageScaffold {
                         .clone()
                 })
             });
-            scrollable("page-scroll", &scroll, frame_body)
+            let remaining = scroll.max_offset().y + scroll.offset().y;
+            scrollable("page-scroll", &scroll, frame_body).when(
+                reserve && remaining > Pixels::ZERO,
+                |body| {
+                    let alpha = if self.has_backdrop { 0.45 } else { 1. };
+                    let end = colors
+                        .canvas
+                        .opacity(alpha * (remaining / SPACE_S3).min(1.));
+                    body.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(SPACE_S3)
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(end.opacity(0.), 0.),
+                                linear_color_stop(end, 1.),
+                            )),
+                    )
+                },
+            )
         }
         .flex_1();
         let body = if let Some(header) = body_header {
@@ -535,6 +565,7 @@ impl RenderOnce for PageScaffold {
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .when(reserve, |area| area.pb(bottom_inset))
             .child(body)
             .children(self.inspector);
         let entry = self.motion.and_then(|motion| {
@@ -641,8 +672,9 @@ impl RenderOnce for PageScaffold {
                     .child(
                         frame(div().flex().flex_col(), self.padding, self.frame_width)
                             .justify_center()
-                            .min_h(footer.min_content_height + 2. * footer.padding)
-                            .py(footer.padding)
+                            .min_h(footer.min_content_height + 2. * footer.padding + bottom_inset)
+                            .pt(footer.padding)
+                            .pb(footer.padding + bottom_inset)
                             .child(footer.content),
                     ),
             )

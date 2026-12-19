@@ -5,6 +5,7 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -56,6 +57,8 @@ public final class LauncherActivity extends GpuiInputActivity {
     private boolean reduceMotion;
     private float startupPadding;
     private float startupTrackHeight;
+    private boolean lightNavigationBar;
+
 
     private static native void nativeDisplayCutout(int left, int top, int right, int bottom,
             int leftStart, int leftEnd, int rightStart, int rightEnd,
@@ -66,27 +69,57 @@ public final class LauncherActivity extends GpuiInputActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (state == null) handleAction(getIntent());
-        hideNavigationBar();
+        configureSystemBars();
         if (state != null) {
             gameId = state.getLong("bambooGameId");
         }
+
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             View decor = getWindow().getDecorView();
             decor.setOnApplyWindowInsetsListener((view, insets) -> {
                 DisplayCutout cutout = insets.getDisplayCutout();
-                if (cutout == null) {
-                    nativeDisplayCutout(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-                } else {
+                int safeLeft = cutout == null ? 0 : cutout.getSafeInsetLeft();
+                int safeTop = cutout == null ? 0 : cutout.getSafeInsetTop();
+                int safeRight = cutout == null ? 0 : cutout.getSafeInsetRight();
+                int safeBottom = cutout == null ? 0 : cutout.getSafeInsetBottom();
+                int leftStart = 0, leftEnd = 0, rightStart = 0, rightEnd = 0;
+                int waterfallLeft = 0, waterfallRight = 0;
+                if (cutout != null) {
                     Rect left = cutout.getBoundingRectLeft();
                     Rect right = cutout.getBoundingRectRight();
-                    Insets waterfall = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                            ? cutout.getWaterfallInsets() : Insets.NONE;
-                    nativeDisplayCutout(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(),
-                            cutout.getSafeInsetRight(), cutout.getSafeInsetBottom(),
-                            left.top, left.bottom, right.top, right.bottom,
-                            waterfall.left, waterfall.right);
+                    leftStart = left.top;
+                    leftEnd = left.bottom;
+                    rightStart = right.top;
+                    rightEnd = right.bottom;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Insets waterfall = cutout.getWaterfallInsets();
+                        waterfallLeft = waterfall.left;
+                        waterfallRight = waterfall.right;
+                    }
                 }
+                int navLeft = 0, navRight = 0, navBottom = 0;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
+                    navLeft = nav.left;
+                    navRight = nav.right;
+                    navBottom = nav.bottom;
+                } else {
+                    @SuppressWarnings("deprecation")
+                    int sysLeft = insets.getSystemWindowInsetLeft();
+                    @SuppressWarnings("deprecation")
+                    int sysRight = insets.getSystemWindowInsetRight();
+                    @SuppressWarnings("deprecation")
+                    int sysBottom = insets.getSystemWindowInsetBottom();
+                    navLeft = sysLeft;
+                    navRight = sysRight;
+                    navBottom = sysBottom;
+                }
+                nativeDisplayCutout(
+                        Math.max(safeLeft, navLeft), safeTop,
+                        Math.max(safeRight, navRight), Math.max(safeBottom, navBottom),
+                        leftStart, leftEnd, rightStart, rightEnd,
+                        Math.max(waterfallLeft, navLeft), Math.max(waterfallRight, navRight));
                 return view.onApplyWindowInsets(insets);
             });
             decor.requestApplyInsets();
@@ -104,7 +137,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) {
-            hideNavigationBar();
+            configureSystemBars();
         }
     }
 
@@ -304,18 +337,42 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     @SuppressWarnings("deprecation")
-    private void hideNavigationBar() {
+    private void configureSystemBars() {
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController controller = getWindow().getInsetsController();
             if (controller != null) {
                 controller.setSystemBarsBehavior(
                         WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                controller.hide(WindowInsets.Type.navigationBars());
+                controller.hide(WindowInsets.Type.statusBars());
+                controller.show(WindowInsets.Type.navigationBars());
+                controller.setSystemBarsAppearance(
+                        lightNavigationBar
+                                ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0,
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
             }
         } else {
             View decor = getWindow().getDecorView();
-            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN;
+            if (lightNavigationBar) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            decor.setSystemUiVisibility(flags);
+        }
+    }
+
+    private void updateNavigationBarLight(int backgroundColor) {
+        boolean light = (Color.red(backgroundColor) * 299
+                + Color.green(backgroundColor) * 587
+                + Color.blue(backgroundColor) * 114) > 128000;
+        if (lightNavigationBar != light) {
+            lightNavigationBar = light;
+            configureSystemBars();
         }
     }
 
@@ -326,6 +383,9 @@ public final class LauncherActivity extends GpuiInputActivity {
             reduceMotion = reduced;
             startupPadding = padding;
             startupTrackHeight = trackHeight;
+            if (colors != null && colors.length > 0) {
+                updateNavigationBarLight(colors[0]);
+            }
         });
     }
 
