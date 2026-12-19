@@ -8,12 +8,12 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, Slide, motion_progress, palette, scrollable,
+    Button, IconName, Slide, inline_icon, motion_progress, palette, scrollable,
     tokens::{
         ACCOUNT_INLINE_WIDTH, BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH,
         DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE,
         NARROW_SIDEBAR_WIDTH, OVERVIEW_SPLIT_WIDTH, SHELL_SIDEBAR_WIDTH, SPACE_S1, SPACE_S2,
-        SPACE_S3, SPACE_S4, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, ui_length,
+        SPACE_S3, SPACE_S4, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, TEXT_H3, ui_length,
     },
 };
 
@@ -68,7 +68,7 @@ impl WorkspaceLayout {
 #[derive(IntoElement)]
 pub(super) struct PageScaffold {
     id: ElementId,
-    title: Option<SharedString>,
+    title: SharedString,
     large_title: bool,
     section_number: Option<&'static str>,
     padding: Pixels,
@@ -248,7 +248,7 @@ impl PageScaffold {
     ) -> Self {
         Self {
             id: id.into(),
-            title: Some(title.into()),
+            title: title.into(),
             section_number: None,
             large_title: false,
             padding,
@@ -313,22 +313,8 @@ impl PageScaffold {
     }
 
     pub(super) fn subpage(&mut self, title: &'static str, button: Button) {
-        self.title = Some(title.into());
+        self.title = title.into();
         self.place_back(button);
-    }
-
-    // Transfer both elements together so the page never repeats a shell heading.
-    pub(super) fn take_topbar_back(&mut self) -> Option<(Button, SharedString)> {
-        let back = self.back.take()?;
-        Some((back, self.title.take()?))
-    }
-
-    fn has_heading(&self) -> bool {
-        self.title.is_some()
-            || self.subtitle.is_some()
-            || self.image.is_some()
-            || self.title_companion.is_some()
-            || self.actions.is_some()
     }
 
     // Only the current page contributes work indicators. The shell lays them out
@@ -456,15 +442,15 @@ impl RenderOnce for PageScaffold {
 
         let section_gap = if self.short { SPACE_S2 } else { SPACE_S4 };
 
-        let has_heading = self.has_heading();
-        let show_title = self.title.is_some();
-        let has_identity = show_title || self.subtitle.is_some();
+        let child_page = self.back.is_some();
         let title = div()
             .id("page-title")
             .role(Role::Heading)
             .aria_level(1)
-            .when(self.short || self.large_title, |heading| heading.truncate())
-            .children(self.title);
+            .when(self.short || self.large_title || child_page, |heading| {
+                heading.truncate()
+            })
+            .child(self.title);
 
         let heading = if let Some(number) = self.section_number {
             div()
@@ -474,6 +460,8 @@ impl RenderOnce for PageScaffold {
                 .child(div().text_color(colors.accent).child(number))
                 .child(div().text_color(colors.text_muted).child("/"))
                 .child(title)
+        } else if child_page && self.short {
+            div().child(TEXT_H3.apply(title))
         } else {
             div().child(TEXT_H1.apply(title).when(self.large_title, |title| {
                 title
@@ -482,29 +470,30 @@ impl RenderOnce for PageScaffold {
             }))
         };
 
-        let show_group = has_identity || self.title_companion.is_some();
         let title_group = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(SPACE_S3)
-            .when(has_identity, |group| {
-                group.child(
-                    div()
-                        .min_w_0()
-                        .when(show_title, |d| d.child(heading))
-                        .children(self.subtitle),
-                )
-            })
+            .child(div().min_w_0().child(heading).children(self.subtitle))
             .children(self.title_companion);
         let heading = div()
             .flex()
             .items_center()
             .gap(SPACE_S3)
             .min_h(ui_length(BUTTON_MEDIUM))
+            .when_some(self.back, |row, back| {
+                row.child(div().flex_shrink_0().child(back)).child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .text_color(colors.text_muted)
+                        .child(inline_icon(IconName::ChevronRight)),
+                )
+            })
             .children(self.image)
-            .when(show_group, |row| row.child(title_group))
+            .child(title_group)
             .children(self.actions);
         let header = frame(
             div()
@@ -514,16 +503,9 @@ impl RenderOnce for PageScaffold {
             self.padding,
             self.frame_width,
         )
-        .when_else(
-            has_heading || self.toolbar.is_some(),
-            |header| {
-                header
-                    .pt(self.header_top)
-                    .when(!self.separated, |header| header.pb(self.header_bottom))
-            },
-            |header| header.pt(SPACE_S3),
-        )
-        .when(has_heading, |header| header.child(heading))
+        .pt(self.header_top)
+        .when(!self.separated, |header| header.pb(self.header_bottom))
+        .child(heading)
         .children(self.toolbar);
 
         let body_header = self.body_header.map(|content| {

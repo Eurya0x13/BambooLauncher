@@ -370,13 +370,12 @@ impl Button {
             .flex()
             .items_center()
             .gap(SPACE_S2)
-            .child(scaled_icon(IconName::ArrowLeft, SHELL_SCALE))
-            .child(TEXT_H3.apply_scaled(div().whitespace_nowrap().child(destination), SHELL_SCALE));
+            .child(icon(IconName::ArrowLeft))
+            .child(TEXT_H3.apply(div().whitespace_nowrap().child(destination)));
 
         Self::with_content(id, label, content)
-            .topbar()
             .tile()
-            .padding(SPACE_S2, SPACE_S1)
+            .padding(Pixels::ZERO, SPACE_S1)
             .variant(ButtonVariant::AccentGhost)
     }
 

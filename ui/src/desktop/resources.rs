@@ -1174,10 +1174,10 @@ impl AppShell {
             (None, body)
         };
         let title_width = if state.origin.is_some() {
-            px(0.)
+            px(240.)
         } else {
-            px(112.) * self.appearance.ui_scale()
-        };
+            px(112.)
+        } * self.appearance.ui_scale();
         let category_width =
             (workspace_width - 2. * DESKTOP_MAIN_PADDING - title_width).max(px(48.));
         let category_strip = div()

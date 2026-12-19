@@ -5,12 +5,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, ClickEvent, Context, Edges, FocusHandle, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Pixels, Render, Role, ScrollDelta, ScrollEvent,
-    ScrollHandle, ScrollSource, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Task, TouchPhase, Window, div, img, px,
+    ScrollHandle, ScrollSource, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Task, TouchPhase, Window, div, img, px,
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, IconName, Slide, StatusTone, inline_icon, loading_spinner, menu_open_up,
+    Button, ButtonVariant, IconName, Slide, StatusTone, loading_spinner, menu_open_up,
     motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
 };
 
@@ -1046,7 +1046,6 @@ impl AppShell {
         &self,
         window: &Window,
         safe: Edges<Pixels>,
-        back: Option<(Button, SharedString)>,
         show_filters: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -1072,30 +1071,7 @@ impl AppShell {
             })
             .border_b(STROKE_DIVIDER)
             .border_color(self.appearance.workspace_divider(cx))
-            .child(if let Some((button, title)) = back {
-                row()
-                    .min_w_0()
-                    .gap(SPACE_S2 * SHELL_SCALE)
-                    .child(div().flex_shrink_0().child(button))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .text_color(colors.text_muted)
-                            .child(inline_icon(IconName::ChevronRight)),
-                    )
-                    .child(
-                        TEXT_H3.apply(
-                            div()
-                                .id("page-title")
-                                .role(Role::Heading)
-                                .aria_level(1)
-                                .min_w_0()
-                                .truncate()
-                                .child(title),
-                        ),
-                    )
-            } else {
+            .child(
                 row()
                     .min_w_0()
                     .gap(SPACE_S3 * SHELL_SCALE)
@@ -1103,8 +1079,8 @@ impl AppShell {
                     .child(TEXT_H3.apply_scaled(
                         div().min_w_0().truncate().child("Bamboo Launcher"),
                         SHELL_SCALE,
-                    ))
-            })
+                    )),
+            )
             .child(
                 row()
                     .flex_shrink_0()
@@ -1265,7 +1241,6 @@ impl Render for AppShell {
             page = page.large_title(!compact_header);
         }
 
-        let back = page.take_topbar_back();
         let activities = page.take_activities();
         let page = page.in_workspace(
             layout,
@@ -1294,7 +1269,7 @@ impl Render for AppShell {
                         .opacity(opacity),
                 )
             }))
-            .child(self.topbar(window, topbar_safe, back, show_filters, cx))
+            .child(self.topbar(window, topbar_safe, show_filters, cx))
             .child(
                 div()
                     .flex()
