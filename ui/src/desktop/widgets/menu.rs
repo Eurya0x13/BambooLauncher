@@ -81,9 +81,10 @@ pub(in crate::desktop) fn attach(
             .w(ui_length(px(216.)))
             .gap_0()
             .p(SPACE_S1)
-            .bg(colors.surface)
+            .bg(colors.surface_raised)
+            .shadow(vec![popover_shadow(colors.shadow)])
             .border(STROKE_CONTROL)
-            .border_color(colors.border_control)
+            .border_color(colors.border)
             .child(
                 TEXT_LABEL.apply(
                     div()

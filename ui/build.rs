@@ -254,21 +254,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         generated,
         "pub(crate) const RESOURCE_FILTER_MIN_COLUMN_WIDTH: Pixels = px({width}f32);"
     )?;
-    let elevation = spec["elevation"]["modal"]
-        .as_array()
-        .ok_or("invalid modal elevation")?;
-    let [x, y, blur, spread]: [i64; 4] = elevation
-        .iter()
-        .map(|value| value.as_integer().ok_or("invalid modal elevation value"))
-        .collect::<Result<Vec<_>, _>>()?
-        .try_into()
-        .map_err(|_| "modal elevation needs four values")?;
-    writeln!(
-        generated,
-        "pub(crate) fn modal_shadow(color: Hsla) -> BoxShadow {{ BoxShadow \
+    for layer in ["modal", "popover"] {
+        let elevation = spec["elevation"][layer]
+            .as_array()
+            .ok_or("invalid elevation")?;
+        let [x, y, blur, spread]: [i64; 4] = elevation
+            .iter()
+            .map(|value| value.as_integer().ok_or("invalid elevation value"))
+            .collect::<Result<Vec<_>, _>>()?
+            .try_into()
+            .map_err(|_| "elevation needs four values")?;
+        writeln!(
+            generated,
+            "pub(crate) fn {layer}_shadow(color: Hsla) -> BoxShadow {{ BoxShadow \
             {{ color, offset: point(px({x}f32), px({y}f32)), blur_radius: \
             px({blur}f32), spread_radius: px({spread}f32), inset: false }} }}"
-    )?;
+        )?;
+    }
 
     for (name, key) in [
         ("FAST", "fast_ms"),
