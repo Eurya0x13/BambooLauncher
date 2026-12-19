@@ -92,12 +92,29 @@ fn backup_names(taken: std::collections::HashSet<usize>) -> impl Iterator<Item =
         .map(|n| format!("{n:02}"))
 }
 
+fn builtin_preview(model: Model) -> anyhow::Result<Preview> {
+    use std::sync::OnceLock;
+
+    static CLASSIC: OnceLock<Preview> = OnceLock::new();
+    static SLIM: OnceLock<Preview> = OnceLock::new();
+    let slot = match model {
+        Model::Classic => &CLASSIC,
+        Model::Slim => &SLIM,
+    };
+    if let Some(preview) = slot.get() {
+        return Ok(preview.clone());
+    }
+
+    let preview = Preview::new(Skin::builtin(model)?)?;
+    Ok(slot.get_or_init(|| preview).clone())
+}
+
 fn gallery() -> anyhow::Result<Vec<Tile>> {
     let mut tiles = Vec::new();
     for (name, model) in [("Steve", Model::Classic), ("Alex", Model::Slim)] {
         tiles.push(Tile {
             name: name.into(),
-            preview: Preview::new(Skin::builtin(model)?)?,
+            preview: builtin_preview(model)?,
             local: false,
         });
     }
@@ -179,6 +196,7 @@ pub(super) struct Form {
     cape_scroll: UniformListScrollHandle,
     editing_library: bool,
     loading_gallery: bool,
+    loading_local_capes: bool,
     tiles: Vec<Tile>,
     pending: Option<usize>,
     player: Entity<player::Player>,
@@ -189,6 +207,11 @@ pub(super) struct Form {
 }
 
 impl Form {
+    // The equipped skin occupies the preview, never a second slot in the grid.
+    fn gallery_pending(&self) -> bool {
+        self.loading_gallery || (self.refreshing && self.current.is_none())
+    }
+
     // A Microsoft profile refresh reads the network, while a local skin import
     // writes only to the shared library. Neither should cancel the other.
     fn can_import(&self, skin: bool) -> bool {
@@ -196,9 +219,9 @@ impl Form {
             return false;
         }
         if skin {
-            !self.loading_gallery && (!self.busy || self.refreshing)
+            !self.gallery_pending() && (!self.busy || self.refreshing)
         } else {
-            !self.online && !self.busy && !self.refreshing
+            !self.online && !self.busy && !self.refreshing && !self.loading_local_capes
         }
     }
 
@@ -229,6 +252,7 @@ impl Form {
 
     fn load_capes(
         &self,
+        cache_only: bool,
         mut first: Option<(Uuid, gpui_kit::Task<Option<CapePreview>>)>,
         cx: &mut Context<AppShell>,
     ) {
@@ -253,6 +277,9 @@ impl Form {
                     // Another request can have completed between prefetch and this snapshot.
                     let task = match first.take() {
                         Some((prefetched, task)) if prefetched == id => task,
+                        _ if cache_only => executor.spawn(async move {
+                            source.cached_cape(id).and_then(cape_preview)
+                        }),
                         _ => executor.spawn(async move { load_cape(&source, id) }),
                     };
                     async move { (id, task.await) }
@@ -347,6 +374,7 @@ impl AppShell {
             cape_scroll: UniformListScrollHandle::new(),
             editing_library: false,
             loading_gallery: true,
+            loading_local_capes: account.kind == AccountKind::Offline,
             tiles: Vec::new(),
             pending: None,
             player: cx.new(|cx| player::Player::new(window, cx)),
@@ -431,6 +459,10 @@ impl AppShell {
         let uuid = form.uuid;
         let online = form.online;
         let executor = cx.background_executor().clone();
+        if !online {
+            self.load_appearance(None, cx);
+        }
+
         let gallery_job = executor.spawn(async { gallery() });
         let local = (!online).then(|| {
             executor.spawn(async {
@@ -453,13 +485,7 @@ impl AppShell {
                 crate::minecraft::account::head::default_skin(uuid).ok()
             };
             let current = skin.and_then(|s| Preview::new(s).ok());
-            let mut capes = HashMap::new();
-            for cape in &wardrobe.capes {
-                if let Some(preview) = wardrobe.cached_cape(cape.id).and_then(cape_preview) {
-                    capes.insert(cape.id, Some(preview));
-                }
-            }
-            Some((Arc::new(wardrobe), current, capes))
+            Some((Arc::new(wardrobe), current))
         });
         let gallery_key = key.clone();
         cx.spawn(async move |view, cx| {
@@ -491,6 +517,7 @@ impl AppShell {
                     return;
                 };
                 if let Some(result) = local {
+                    f.loading_local_capes = false;
                     match result {
                         Ok(items) => {
                             for (id, alias, preview) in items {
@@ -501,9 +528,16 @@ impl AppShell {
                         Err(e) => f.error = Some(e.to_string()),
                     }
                 }
-                if let Some((wardrobe, current, capes)) = cached {
+                if !online {
+                    if f.selected_cape().is_some() {
+                        f.sync_player(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+
+                if let Some((wardrobe, current)) = cached {
                     f.cape = wardrobe.capes.iter().find(|c| c.active()).map(|c| c.id);
-                    f.cape_previews = capes;
                     f.data = Some(Data::Online(wardrobe));
                     f.current = current;
                     if f.pending.is_some() && f.pending == f.equipped_skin() {
@@ -511,6 +545,7 @@ impl AppShell {
                     }
                     f.stale = true;
                     f.sync_player(cx);
+                    f.load_capes(true, None, cx);
                 }
                 view.load_appearance(None, cx);
             });
@@ -676,7 +711,11 @@ impl AppShell {
                                 }
                                 form.stale = current.is_none();
                                 if let Some(preview) = current {
-                                    form.current = Some(preview);
+                                    if form.current.as_ref().is_none_or(|p| p.skin != preview.skin)
+                                    {
+                                        form.current = Some(preview);
+                                    }
+
                                     if form.pending.is_some()
                                         && form.pending == form.equipped_skin()
                                     {
@@ -687,7 +726,7 @@ impl AppShell {
                                 }
                                 form.data = Some(data);
                                 form.cape = cape;
-                                form.load_capes(first, cx);
+                                form.load_capes(false, first, cx);
                             }
                             Err(e) => {
                                 form.stale = true;

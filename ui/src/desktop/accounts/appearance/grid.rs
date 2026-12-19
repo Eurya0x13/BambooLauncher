@@ -5,8 +5,7 @@ use gpui_kit::{Animation, AnimationExt as _, Div, WeakEntity, uniform_list};
 use gpui_kit::{MouseButton, TouchPhase};
 use std::sync::{Once, OnceLock};
 
-// The page owns these projections. Avoid retaining decoded images in GPUI's
-// process-wide asset cache after leaving the account.
+// Only the two bundled projections outlive the page.
 #[derive(Default)]
 pub(super) struct Thumbnail {
     started: Once,
@@ -52,6 +51,28 @@ struct Grid {
 }
 
 impl Grid {
+    fn placeholder(self, count: usize, cx: &App) -> Div {
+        let fill = palette(cx).text_muted.opacity(0.10);
+        row()
+            .gap(ui_length(SPACE_S2))
+            .h(ui_length(px(self.height + 8.)))
+            .children((0..count.min(self.columns)).map(|_| {
+                column()
+                    .w(ui_length(px(self.width)))
+                    .h(ui_length(px(self.height)))
+                    .items_center()
+                    .justify_center()
+                    .gap(ui_length(SPACE_S2))
+                    .child(
+                        div()
+                            .w(ui_length(px(24.)))
+                            .h(ui_length(px(self.image_height() * 0.8)))
+                            .bg(fill),
+                    )
+                    .child(div().w(ui_length(px(48.))).h(ui_length(px(8.))).bg(fill))
+            }))
+    }
+
     fn image_height(self) -> f32 {
         self.height - if self.short { 44. } else { 56. }
     }
@@ -515,6 +536,7 @@ impl AppShell {
                     h.min_h(BUTTON_SMALL + SPACE_S1).pb(SPACE_S1)
                 })
         };
+        let waiting = form.gallery_pending();
         let equipped = form.equipped_skin();
         let count = form.tiles.len() - usize::from(equipped.is_some());
         let locked = form.write_locked();
@@ -529,7 +551,7 @@ impl AppShell {
                             TEXT_LABEL.apply(div().min_w_0().truncate().child(form.name.clone())),
                         )
                         .children(
-                            (count + 1 > grid.columns * grid.skin_rows)
+                            (!waiting && count + 1 > grid.columns * grid.skin_rows)
                                 .then(|| jump("skin-end", count, &form.skin_scroll)),
                         )
                         .children(
@@ -539,8 +561,8 @@ impl AppShell {
                 ),
             )
             .when_else(
-                form.loading_gallery,
-                |d| d.child(loading_spinner(ICON_MEDIUM, cx)),
+                waiting,
+                |d| d.child(grid.placeholder(3, cx)),
                 |d| {
                     d.child(Library::Skins { equipped }.grid(
                         grid,
@@ -557,13 +579,11 @@ impl AppShell {
             .child(skins);
         let count = match &form.data {
             Some(Data::Online(w)) => w.capes.len(),
-            Some(Data::Offline(_)) => form.local_capes.len(),
-            None => {
-                return right.child(
-                    panel()
-                        .child(heading("03", tr!("披风库")))
-                        .children(form.refreshing.then(|| loading_spinner(ICON_MEDIUM, cx))),
-                );
+            Some(Data::Offline(_)) if !form.loading_local_capes => form.local_capes.len(),
+            _ => {
+                return right.child(panel().child(heading("03", tr!("披风库"))).children(
+                    (form.refreshing || form.loading_local_capes).then(|| grid.placeholder(4, cx)),
+                ));
             }
         };
         let choice = form.saving_cape.or(form.selected_cape());
