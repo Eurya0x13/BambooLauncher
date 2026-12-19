@@ -599,7 +599,8 @@ impl AppShell {
                     })
                     .children(self.navigation_buttons(compact, cx)),
             )
-            .when(!compact, |sidebar| sidebar.child(div().flex_1()));
+            .when(!compact, |sidebar| sidebar.child(div().flex_1()))
+            .child(div().flex_shrink_0().h(STROKE_DIVIDER).bg(colors.border));
 
         if compact {
             let width = layout.sidebar - inset * 2. - safe.left - STROKE_DIVIDER;
