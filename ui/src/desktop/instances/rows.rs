@@ -240,11 +240,18 @@ impl AppShell {
             .role(Role::ListItem)
             .border_b(STROKE_DIVIDER)
             .border_color(self.appearance.workspace_divider(cx))
-            .child(button.on_click(move |_, window, cx| {
-                let _ = owner.update(cx, |view, cx| {
-                    view.activate_instance(id, window, cx);
-                });
-            }))
+            .child(self.instance_menu(
+                instance,
+                button.on_click({
+                    let owner = owner.clone();
+                    move |_, window, cx| {
+                        let _ = owner.update(cx, |view, cx| {
+                            view.activate_instance(id, window, cx);
+                        });
+                    }
+                }),
+                owner,
+            ))
             .into_any_element()
     }
 }

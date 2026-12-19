@@ -328,7 +328,7 @@ impl AppShell {
                 .border_color(divider)
                 .children(recent.into_iter().map(|item| {
                     div().border_b(STROKE_DIVIDER).border_color(divider).child(
-                        Self::recent_instance_tile(
+                        self.recent_instance_tile(
                             item,
                             instance_id == item.id,
                             if item.id == instance_id { press } else { 1. },
@@ -359,6 +359,7 @@ impl AppShell {
     }
 
     fn recent_instance_tile(
+        &self,
         instance: &Instance,
         selected: bool,
         press: f32,
@@ -407,24 +408,28 @@ impl AppShell {
                     .child(icon(marker)),
             );
         div().flex().flex_col().min_w_0().child(
-            Button::with_content(("home-instance", id), instance.name.clone(), content)
-                .tile()
-                .full_width()
-                .fill_height(HOME_RECENT_TILE_MIN_HEIGHT)
-                .variant(ButtonVariant::Ghost)
-                .selected_in_content(selected)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    let now = Instant::now();
-                    if active_tile_press(view.home_tile_pressed, id, now).is_some() {
-                        return;
-                    }
-                    view.home_tile_pressed = Some((id, now));
-                    if selected {
-                        cx.notify();
-                    } else {
-                        view.select_home_instance(id, cx);
-                    }
-                })),
+            self.instance_menu(
+                instance,
+                Button::with_content(("home-instance", id), instance.name.clone(), content)
+                    .tile()
+                    .full_width()
+                    .fill_height(HOME_RECENT_TILE_MIN_HEIGHT)
+                    .variant(ButtonVariant::Ghost)
+                    .selected_in_content(selected)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let now = Instant::now();
+                        if active_tile_press(view.home_tile_pressed, id, now).is_some() {
+                            return;
+                        }
+                        view.home_tile_pressed = Some((id, now));
+                        if selected {
+                            cx.notify();
+                        } else {
+                            view.select_home_instance(id, cx);
+                        }
+                    })),
+                cx.weak_entity(),
+            ),
         )
     }
 

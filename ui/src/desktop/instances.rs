@@ -4,6 +4,7 @@ mod health;
 #[cfg(not(target_os = "android"))]
 mod incoming;
 mod lan;
+mod menu;
 #[cfg(target_os = "android")]
 mod mobile;
 mod mods;
@@ -882,49 +883,53 @@ impl AppShell {
                             .role(Role::ListItem)
                             .min_w_0()
                             .child(
-                                Button::with_content(
-                                    ("open-instance", id),
-                                    if list.multi_select {
-                                        tr_format!("选择实例 {}", instance.name)
+                                self.instance_menu(
+                                    instance,
+                                    Button::with_content(
+                                        ("open-instance", id),
+                                        if list.multi_select {
+                                            tr_format!("选择实例 {}", instance.name)
+                                        } else {
+                                            instance.name.clone()
+                                        },
+                                        tile,
+                                    )
+                                    .tile()
+                                    .full_width()
+                                    .variant(ButtonVariant::Secondary)
+                                    .fill_height(if mobile {
+                                        if compact { px(68.) } else { px(76.) }
+                                    } else if compact {
+                                        px(128.)
                                     } else {
-                                        instance.name.clone()
-                                    },
-                                    tile,
-                                )
-                                .tile()
-                                .full_width()
-                                .variant(ButtonVariant::Secondary)
-                                .fill_height(if mobile {
-                                    if compact { px(68.) } else { px(76.) }
-                                } else if compact {
-                                    px(128.)
-                                } else {
-                                    px(174.)
-                                })
-                                .padding(
-                                    if mobile || compact {
-                                        SPACE_S2
-                                    } else {
-                                        SPACE_S4
-                                    },
-                                    if mobile || compact {
-                                        SPACE_S2
-                                    } else {
-                                        SPACE_S4
-                                    },
-                                )
-                                .surface_opacity(field_surface.a)
-                                .track_focus(&list.row_focus[&id])
-                                .when(list.multi_select, |button| {
-                                    button.selected(checked).state(ButtonState::disabled_if(
-                                        instance.directory.is_none(),
-                                    ))
-                                })
-                                .on_click(cx.listener(
-                                    move |view, _, window, cx| {
-                                        view.activate_instance(id, window, cx)
-                                    },
-                                )),
+                                        px(174.)
+                                    })
+                                    .padding(
+                                        if mobile || compact {
+                                            SPACE_S2
+                                        } else {
+                                            SPACE_S4
+                                        },
+                                        if mobile || compact {
+                                            SPACE_S2
+                                        } else {
+                                            SPACE_S4
+                                        },
+                                    )
+                                    .surface_opacity(field_surface.a)
+                                    .track_focus(&list.row_focus[&id])
+                                    .when(list.multi_select, |button| {
+                                        button.selected(checked).state(ButtonState::disabled_if(
+                                            instance.directory.is_none(),
+                                        ))
+                                    })
+                                    .on_click(cx.listener(
+                                        move |view, _, window, cx| {
+                                            view.activate_instance(id, window, cx)
+                                        },
+                                    )),
+                                    cx.weak_entity(),
+                                ),
                             )
                     })),
             );
