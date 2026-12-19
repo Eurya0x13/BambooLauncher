@@ -311,10 +311,14 @@ impl Player {
                 self.blink = None;
             }
         }
+        let head_swing = if self.target == BACK { 0. } else { swing };
         let pose = Pose {
             yaw: self.view.0,
             pitch: self.view.1,
-            gaze: (self.gaze.0 + swing * 0.15, self.gaze.1 + swing * 0.08),
+            gaze: (
+                self.gaze.0 + head_swing * 0.15,
+                self.gaze.1 + head_swing * 0.08,
+            ),
             turn: swing,
             flourish,
             blink,
@@ -424,7 +428,10 @@ impl Render for Player {
                                 return;
                             }
                             let _ = player.update(cx, |this, cx| {
-                                if this.turn.is_some() || this.drag.is_some() || cx.reduce_motion()
+                                if this.turn.is_some()
+                                    || this.drag.is_some()
+                                    || this.view.0.cos() <= 0.
+                                    || cx.reduce_motion()
                                 {
                                     return;
                                 }
