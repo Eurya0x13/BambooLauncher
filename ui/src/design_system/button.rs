@@ -498,7 +498,25 @@ impl RenderOnce for Button {
             }
             .opacity(self.surface_opacity)
         };
-        let selected_background = selection_background(selection);
+        // Lists share a continuous surface. Keep the baseline, separators and
+        // selection rail stationary even while the press spring settles.
+        let list_row =
+            row || (self.full_width && self.tile && matches!(self.variant, ButtonVariant::Ghost));
+        let row_press = list_row && compression > 0.;
+        let selected_background = if row_press {
+            let base = selection_background(selection);
+            if selection > 0. {
+                base.blend(
+                    colors
+                        .accent
+                        .opacity(0.12 * compression * self.surface_opacity),
+                )
+            } else {
+                style.pressed.opacity(compression * self.surface_opacity)
+            }
+        } else {
+            selection_background(selection)
+        };
         let preview = |state: StyleRefinement| {
             state
                 .bg(selection_background(1.))
@@ -594,7 +612,7 @@ impl RenderOnce for Button {
             content
         };
 
-        let inset_face = depth != 0. && !compact_topbar;
+        let inset_face = depth != 0. && !compact_topbar && !list_row;
         let painted = |color| {
             if inset_face {
                 transparent_black()
@@ -680,7 +698,8 @@ impl RenderOnce for Button {
                     && ready
                     && selectable
                     && !compact_topbar
-                    && !inset_face,
+                    && !inset_face
+                    && !row_press,
                 |button| button.hover(preview).focus_visible(preview),
             )
             .when(
@@ -700,9 +719,18 @@ impl RenderOnce for Button {
                         .when(
                             self.selection.is_none()
                                 || (cfg!(target_os = "android") && content_selection),
-                            |button| button.hover(|state| feedback(state, style.hover)),
+                            |button| {
+                                let hover = if row_press {
+                                    style.hover.blend(style.pressed.opacity(compression))
+                                } else {
+                                    style.hover
+                                };
+                                button.hover(|state| feedback(state, hover))
+                            },
                         )
-                        .active(|state| feedback(state, style.pressed))
+                        .when(!list_row || cx.reduce_motion(), |button| {
+                            button.active(|state| feedback(state, style.pressed))
+                        })
                 },
             )
             .when(loading, |button| button.aria_description(tr!("正在处理")))
