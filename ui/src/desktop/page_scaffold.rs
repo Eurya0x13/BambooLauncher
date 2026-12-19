@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, IconName, Slide, inline_icon, motion_progress, palette, scrollable,
+    Button, Slide, motion_progress, palette, scrollable,
     tokens::{
         ACCOUNT_INLINE_WIDTH, BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH,
         DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE,
@@ -318,11 +318,7 @@ impl PageScaffold {
     }
 
     // Transfer both elements together so the page never repeats a shell heading.
-    pub(super) fn take_topbar_back(&mut self, android: bool) -> Option<(Button, SharedString)> {
-        if !android {
-            return None;
-        }
-
+    pub(super) fn take_topbar_back(&mut self) -> Option<(Button, SharedString)> {
         let back = self.back.take()?;
         Some((back, self.title.take()?))
     }
@@ -467,10 +463,7 @@ impl RenderOnce for PageScaffold {
             .id("page-title")
             .role(Role::Heading)
             .aria_level(1)
-            .when(
-                self.short || self.large_title || self.back.is_some(),
-                |heading| heading.truncate(),
-            )
+            .when(self.short || self.large_title, |heading| heading.truncate())
             .children(self.title);
 
         let heading = if let Some(number) = self.section_number {
@@ -510,18 +503,6 @@ impl RenderOnce for PageScaffold {
             .items_center()
             .gap(SPACE_S3)
             .min_h(ui_length(BUTTON_MEDIUM))
-            .when_some(self.back, |row, back| {
-                row.child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(SPACE_S3)
-                        .text_color(colors.text_muted)
-                        .child(back)
-                        .child(inline_icon(IconName::ChevronRight)),
-                )
-            })
             .children(self.image)
             .when(show_group, |row| row.child(title_group))
             .children(self.actions);

@@ -1173,11 +1173,11 @@ impl AppShell {
         } else {
             (None, body)
         };
-        let title_width = match (state.origin.is_some(), cfg!(target_os = "android")) {
-            (true, true) => px(0.),
-            (true, false) => px(260.),
-            _ => px(112.),
-        } * self.appearance.ui_scale();
+        let title_width = if state.origin.is_some() {
+            px(0.)
+        } else {
+            px(112.) * self.appearance.ui_scale()
+        };
         let category_width =
             (workspace_width - 2. * DESKTOP_MAIN_PADDING - title_width).max(px(48.));
         let category_strip = div()

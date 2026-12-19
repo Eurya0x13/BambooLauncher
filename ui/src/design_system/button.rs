@@ -366,14 +366,17 @@ impl Button {
 
     pub(crate) fn back(id: &'static str, destination: &'static str) -> Self {
         let label = tr_format!("返回{}", destination);
-        if cfg!(target_os = "android") {
-            return Self::topbar_icon(id, label, IconName::ArrowLeft)
-                .variant(ButtonVariant::AccentGhost);
-        }
+        let content = div()
+            .flex()
+            .items_center()
+            .gap(SPACE_S2)
+            .child(scaled_icon(IconName::ArrowLeft, SHELL_SCALE))
+            .child(TEXT_H3.apply_scaled(div().whitespace_nowrap().child(destination), SHELL_SCALE));
 
-        Self::with_content(id, label, TEXT_H3.apply(div().child(destination)))
+        Self::with_content(id, label, content)
+            .topbar()
             .tile()
-            .padding(Pixels::ZERO, SPACE_S1)
+            .padding(SPACE_S2, SPACE_S1)
             .variant(ButtonVariant::AccentGhost)
     }
 

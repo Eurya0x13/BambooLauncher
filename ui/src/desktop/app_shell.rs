@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, IconName, Slide, StatusTone, loading_spinner, menu_open_up,
+    Button, ButtonVariant, IconName, Slide, StatusTone, inline_icon, loading_spinner, menu_open_up,
     motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
 };
 
@@ -1075,8 +1075,15 @@ impl AppShell {
             .child(if let Some((button, title)) = back {
                 row()
                     .min_w_0()
-                    .gap_0()
+                    .gap(SPACE_S2 * SHELL_SCALE)
                     .child(div().flex_shrink_0().child(button))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .text_color(colors.text_muted)
+                            .child(inline_icon(IconName::ChevronRight)),
+                    )
                     .child(
                         TEXT_H3.apply(
                             div()
@@ -1258,7 +1265,7 @@ impl Render for AppShell {
             page = page.large_title(!compact_header);
         }
 
-        let back = page.take_topbar_back(cfg!(target_os = "android"));
+        let back = page.take_topbar_back();
         let activities = page.take_activities();
         let page = page.in_workspace(
             layout,

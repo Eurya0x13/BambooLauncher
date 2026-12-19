@@ -153,23 +153,22 @@ fn resource_panes_use_available_width_and_ui_scale_on_android() {
 #[test]
 fn top_level_pages_keep_their_heading_and_brand() {
     let mut page = PageScaffold::new("accounts", "Accounts", SPACE_S4);
-    assert!(page.take_topbar_back(true).is_none());
+    assert!(page.take_topbar_back().is_none());
     assert!(page.has_heading());
     assert_eq!(page.title.as_deref(), Some("Accounts"));
 }
 
 #[test]
-fn child_heading_and_back_action_move_together_only_on_android() {
+fn child_heading_and_back_action_move_together_on_every_platform() {
     let mut page = PageScaffold::new("skins", "Skins", SPACE_S4);
     page.place_back(Button::back("skins-back", "Accounts"));
-    assert!(page.take_topbar_back(false).is_none());
     assert!(page.back.is_some());
     assert!(page.has_heading());
 
-    let (_, title) = page.take_topbar_back(true).unwrap();
+    let (_, title) = page.take_topbar_back().unwrap();
     assert_eq!(title.as_ref(), "Skins");
     assert!(!page.has_heading());
-    assert!(page.take_topbar_back(true).is_none());
+    assert!(page.take_topbar_back().is_none());
 }
 
 #[test]
@@ -178,7 +177,7 @@ fn nested_page_replaces_the_parent_link_but_preserves_its_toolbar_actions() {
     page.place_back(Button::back("detail-back", "Instances"));
     page.subpage("Backups", Button::back("backups-back", "Worlds"));
 
-    let (_, title) = page.take_topbar_back(true).unwrap();
+    let (_, title) = page.take_topbar_back().unwrap();
     assert_eq!(title.as_ref(), "Backups");
     assert!(page.has_heading());
     assert!(page.actions.is_some());
