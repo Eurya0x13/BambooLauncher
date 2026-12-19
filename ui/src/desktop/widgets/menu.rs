@@ -3,8 +3,8 @@ use super::*;
 use crate::design_system::menu_open_up;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, Bounds, ElementId, HitboxBehavior, LongPressEvent, MouseButton, RenderOnce, TouchPhase,
-    WeakEntity, anchored,
+    Anchor, Animation, AnimationExt as _, Bounds, ElementId, HitboxBehavior, LongPressEvent,
+    MouseButton, RenderOnce, TouchPhase, WeakEntity, anchored,
     base::{POPUP_PRIORITY, Popover, PopoverState},
     canvas, deferred, px,
 };
@@ -140,7 +140,8 @@ pub(in crate::desktop) fn attach(
                         .border_b(STROKE_DIVIDER)
                         .border_color(colors.border)
                         .text_color(colors.text_muted)
-                        .whitespace_normal()
+                        .line_clamp(2)
+                        .text_ellipsis()
                         .child(title),
                 ),
             )
@@ -187,7 +188,21 @@ pub(in crate::desktop) fn entry(
                 })
                 .child(icon(glyph)),
         )
-        .child(label);
+        .child(label)
+        // Stagger the label and icon only. The full hit area stays stationary.
+        .with_animation(
+            ("menu-option", id),
+            Animation::new(MOTION_NORMAL),
+            move |content, t| {
+                let delay = (id.min(5) as f32) * 0.055;
+                let remaining = 1. - ((t - delay) / (1. - delay)).clamp(0., 1.);
+                let offset = remaining * remaining * remaining;
+                content
+                    .relative()
+                    .left(SPACE_S1 * offset)
+                    .opacity(1. - 0.65 * offset)
+            },
+        );
     column()
         .gap_0()
         .when(destructive, |d| {

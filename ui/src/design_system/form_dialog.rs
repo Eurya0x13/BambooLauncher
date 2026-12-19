@@ -27,6 +27,7 @@ pub(crate) struct FormDialog<'a> {
     focus: &'a FocusHandle,
     before: Option<AnyElement>,
     after: Option<AnyElement>,
+    exit: f32,
 }
 
 impl<'a> FormDialog<'a> {
@@ -36,7 +37,13 @@ impl<'a> FormDialog<'a> {
             focus,
             before: None,
             after: None,
+            exit: 0.,
         }
+    }
+
+    pub(crate) fn exit_progress(mut self, progress: f32) -> Self {
+        self.exit = progress;
+        self
     }
 
     pub(crate) fn leading(mut self, element: Option<impl IntoElement>) -> Self {
@@ -57,6 +64,7 @@ impl<'a> FormDialog<'a> {
         cx: &mut App,
     ) -> impl IntoElement {
         let colors = palette(cx);
+        let exit = self.exit;
         let viewport = window.viewport_size();
         let inset = if cfg!(target_os = "android") && viewport.height < COMPACT_HEADER_HEIGHT {
             SPACE_S4
@@ -76,7 +84,7 @@ impl<'a> FormDialog<'a> {
             .backdrop(div().size_full().occlude().bg(colors.scrim).with_animation(
                 "form-dialog-scrim",
                 Animation::new(MOTION_FAST).with_easing(super::motion::ease_out),
-                |scrim, t| scrim.opacity(0.5 + 0.5 * t),
+                move |scrim, t| scrim.opacity(t * (1. - exit)),
             ))
             .popup(
                 TEXT_BODY
@@ -122,12 +130,12 @@ impl<'a> FormDialog<'a> {
                     )
                     .with_animation(
                         "form-dialog-enter",
-                        Animation::new(MOTION_NORMAL),
-                        |panel, t| {
+                        Animation::new(MOTION_NORMAL).with_easing(super::motion::ease_out),
+                        move |panel, t| {
                             panel
                                 .relative()
-                                .top(SPACE_S2 * super::motion::settle_offset(t))
-                                .opacity(0.8 + 0.2 * super::motion::ease_out(t))
+                                .top(SPACE_S2 * (1. - t + exit))
+                                .opacity((0.38 + 0.62 * t) * (1. - exit))
                         },
                     ),
             )

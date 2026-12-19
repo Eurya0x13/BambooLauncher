@@ -2,10 +2,11 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
     ScrollHandle, Styled as _, Window, div,
 };
+use std::time::Instant;
 
 use crate::design_system::{
-    Button, ButtonVariant, InputEvent, InputState, form_dialog, palette, scrollable, text_field,
-    tokens::*,
+    Button, ButtonVariant, FormDialog, InputEvent, InputState, motion_progress, palette,
+    scrollable, text_field, tokens::*,
 };
 
 use super::{
@@ -43,6 +44,7 @@ pub(super) struct Overlay {
     focus: FocusHandle,
     cancel_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
+    closing: Option<Instant>,
     body: DialogBody,
 }
 
@@ -87,6 +89,7 @@ impl AppShell {
         let cancel_focus = cx.focus_handle();
         cancel_focus.focus(window, cx);
         self.overlay = Some(Overlay {
+            closing: None,
             title,
             button,
             variant,
@@ -175,6 +178,7 @@ impl AppShell {
         })
         .detach();
         self.overlay = Some(Overlay {
+            closing: None,
             title,
             button,
             variant: ButtonVariant::Primary,
@@ -194,6 +198,31 @@ impl AppShell {
     }
 
     fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.overlay.as_mut() else {
+            return;
+        };
+        if dialog.closing.is_some() {
+            return;
+        }
+        if cx.reduce_motion() {
+            return self.finish_close_overlay(window, cx);
+        }
+        let started = Instant::now();
+        dialog.closing = Some(started);
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(MOTION_FAST).await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                // An action elsewhere may already have opened another dialog.
+                if view.overlay.as_ref().and_then(|d| d.closing) == Some(started) {
+                    view.finish_close_overlay(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn finish_close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dialog) = self.overlay.take() {
             if let Some(focus) = dialog.return_focus {
                 focus.focus(window, cx);
@@ -203,6 +232,9 @@ impl AppShell {
     }
 
     fn submit_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.as_ref().is_some_and(|d| d.closing.is_some()) {
+            return;
+        }
         let Some(mut dialog) = self.overlay.take() else {
             return;
         };
@@ -309,18 +341,25 @@ impl AppShell {
                 ),
         );
         let owner = cx.weak_entity();
+        let exit = dialog.closing.map_or(0., |started| {
+            let progress = motion_progress(started, Instant::now(), MOTION_FAST);
+            if progress < 1. {
+                window.request_animation_frame();
+            }
+            progress
+        });
         Some(
-            form_dialog(
-                dialog.title,
-                &dialog.focus,
-                body,
-                move |window, cx| {
-                    let _ = owner.update(cx, |view, cx| view.close_overlay(window, cx));
-                },
-                window,
-                cx,
-            )
-            .into_any_element(),
+            FormDialog::new(dialog.title, &dialog.focus)
+                .exit_progress(exit)
+                .render(
+                    body,
+                    move |window, cx| {
+                        let _ = owner.update(cx, |view, cx| view.close_overlay(window, cx));
+                    },
+                    window,
+                    cx,
+                )
+                .into_any_element(),
         )
     }
 }
