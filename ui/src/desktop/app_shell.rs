@@ -355,6 +355,17 @@ impl AppShell {
             return true;
         }
 
+        let filters = match self.route {
+            Route::Instances => Some(&mut self.instance_list.filters_expanded),
+            Route::Resources => Some(&mut self.resources.filters_expanded),
+            _ => None,
+        };
+        if filters.is_some_and(std::mem::take) {
+            self.page_focus.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+
         match self.route {
             Route::Home => false,
             Route::Detail(_) => {
@@ -386,7 +397,7 @@ impl AppShell {
                 true
             }
             Route::Resources => {
-                if !self.leave_resources_origin(window, cx) {
+                if !self.return_to_results(cx) && !self.leave_resources_origin(window, cx) {
                     self.navigate_back(Route::Home, window, cx);
                 }
 
@@ -1023,7 +1034,9 @@ impl AppShell {
         let colors = palette(cx);
         let clear_filters = match self.route {
             Route::Instances => self.instance_list.filters_active(cx),
-            Route::Resources => self.resources.filters_active(cx),
+            Route::Resources if !self.resources.showing_detail() => {
+                self.resources.filters_active(cx)
+            }
             _ => false,
         };
 
@@ -1044,7 +1057,17 @@ impl AppShell {
                 row()
                     .gap(SPACE_S3 * SHELL_SCALE)
                     .child(scaled_bamboo_mark(cx, SHELL_SCALE))
-                    .child(TEXT_H3.apply_scaled(div().child("Bamboo Launcher"), SHELL_SCALE))
+                    .when(
+                        !cfg!(target_os = "android")
+                            || back.is_none()
+                            || window.viewport_size().width - safe.left - safe.right
+                                >= gpui_kit::px(640.),
+                        |title| {
+                            title.child(
+                                TEXT_H3.apply_scaled(div().child("Bamboo Launcher"), SHELL_SCALE),
+                            )
+                        },
+                    )
                     .children(back),
             )
             .child(
@@ -1147,6 +1170,8 @@ impl Render for AppShell {
         );
         let compact_header = layout.compact;
         let workspace_width = layout.width;
+        self.resources
+            .adapt_panes(layout.single_pane_resources(self.appearance.ui_scale()));
         let show_filters = match self.route {
             Route::Instances => {
                 compact_header
@@ -1155,6 +1180,7 @@ impl Render for AppShell {
             }
             Route::Resources => {
                 cfg!(target_os = "android")
+                    && !self.resources.showing_detail()
                     && (safe_height < COMPACT_RESOURCES_HEIGHT
                         || workspace_width
                             < RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4.
@@ -1163,6 +1189,15 @@ impl Render for AppShell {
             }
             _ => false,
         };
+        // An expanded filter strip that became inline must not consume Back.
+        if !show_filters {
+            match self.route {
+                Route::Instances => self.instance_list.filters_expanded = false,
+                Route::Resources => self.resources.filters_expanded = false,
+                _ => {}
+            }
+        }
+
         let mut page = match self.route {
             Route::Home => self.home_page(window, workspace_width, cx),
             Route::Instances => {

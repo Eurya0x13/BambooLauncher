@@ -51,6 +51,11 @@ impl WorkspaceLayout {
         }
     }
 
+    pub fn single_pane_resources(self, scale: f32) -> bool {
+        // Reserve room for readable results alongside a version picker.
+        self.compact && self.width < gpui_kit::px(720.) * scale
+    }
+
     pub fn stack_overview(self, scale: f32) -> bool {
         self.compact && self.width < OVERVIEW_SPLIT_WIDTH * scale
     }

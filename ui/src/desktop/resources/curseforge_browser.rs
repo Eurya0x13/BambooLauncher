@@ -317,8 +317,8 @@ impl AppShell {
                 return;
             }
             Err(error) => {
-                self.resources.reset_result_rows(0);
                 self.resources.curseforge.results = Remote::Failed(error.clone());
+                self.resources.reset_result_rows(0);
                 cx.notify();
                 return;
             }
@@ -394,7 +394,9 @@ impl AppShell {
                 view.resources.reset_result_rows(count);
                 view.resources.refresh_options(&view.library, window, cx);
                 view.resources.results_shown = first.map(|_| Instant::now());
-                if let Some(project) = first {
+                if view.resources.pane == super::Pane::Split
+                    && let Some(project) = first
+                {
                     view.select_curseforge_project(project, false, window, cx);
                 }
                 cx.notify();
@@ -575,7 +577,8 @@ impl AppShell {
                                 .iter()
                                 .map(|category| category.name.as_str())
                                 .collect(),
-                            selected: state.project == Some(id),
+                            selected: view.read(cx).resources.pane == super::Pane::Split
+                                && state.project == Some(id),
                         },
                         compact,
                         surface_opacity,
@@ -612,7 +615,10 @@ impl AppShell {
             );
         };
         let mut body = column()
-            .child(self.detail_section("02", tr!("资源详情"), cx))
+            .children(
+                (!self.resources.showing_detail())
+                    .then(|| self.detail_section("02", tr!("资源详情"), cx)),
+            )
             .child(TEXT_H2.apply(div().child(project.name.clone())))
             .child(labels(
                 project

@@ -38,6 +38,13 @@ impl Project {
         window: &mut Window,
         cx: &mut Context<AppShell>,
     ) {
+        if view.resources.pane == Pane::Results {
+            view.resources.pane = Pane::Detail;
+            view.resources.filters_expanded = false;
+            view.resources.wheel.set(None);
+            view.page_motion = Some(PageMotion::slide_from(SPACE_S3));
+            cx.notify();
+        }
         match self {
             Self::Modrinth(id) => view.select_modrinth_project(id.clone(), refresh, window, cx),
             Self::CurseForge(id) => view.select_curseforge_project(*id, refresh, window, cx),
@@ -174,6 +181,16 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn narrow_results_open_only_on_demand_and_keep_detail_on_redraw() {
+        use super::super::Pane;
+        assert_eq!(Pane::Split.resize(true), Pane::Results);
+        assert_eq!(Pane::Results.resize(true), Pane::Results);
+        assert_eq!(Pane::Detail.resize(true), Pane::Detail);
+        assert_eq!(Pane::Detail.resize(false), Pane::Split);
+        assert_eq!(Pane::Results.resize(false), Pane::Split);
+    }
+
     #[test]
     fn project_links_are_scoped_to_the_source_and_category() {
         use ResourceKind::*;

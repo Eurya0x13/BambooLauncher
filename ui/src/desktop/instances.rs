@@ -619,6 +619,30 @@ impl AppShell {
                     filters.when(mobile, |r| r.flex_1().flex_grow(2.).min_w_0().gap(SPACE_S2)),
                 )
             });
+        // Keep the page title readable beside the translated import and create actions.
+        let narrow = compact_header && width < px(560.) * self.appearance.ui_scale();
+        let count = (list.multi_select || !self.library.instances.is_empty()).then(|| {
+            let (id, caption) = if list.multi_select {
+                (
+                    "instance-selection-count",
+                    tr_format!("已选 {marked} 项", marked = marked),
+                )
+            } else {
+                (
+                    "instance-result-count",
+                    tr_format!("共 {} 项", visible.len()),
+                )
+            };
+
+            TEXT_LABEL.apply(
+                muted(caption, cx)
+                    .id(id)
+                    .role(Role::Status)
+                    .whitespace_nowrap(),
+            )
+        });
+        let (title_count, library_count) = if narrow { (None, count) } else { (count, None) };
+
         let switcher = row()
             .border_b(STROKE_DIVIDER)
             .border_color(self.appearance.workspace_divider(cx))
@@ -629,7 +653,8 @@ impl AppShell {
                     .flex_1()
                     .min_w(ui_length(px(120.)))
                     .child(TEXT_H3.apply(div().text_color(colors.accent).child("01")))
-                    .child(TEXT_H3.apply(div().child(tr!("实例库")))),
+                    .child(TEXT_H3.apply(div().child(tr!("实例库"))))
+                    .children(library_count),
             )
             .child(tabs(
                 "instance-view-tabs",
@@ -668,28 +693,7 @@ impl AppShell {
                 })),
             );
         let page = PageScaffold::new("instances-page", tr!("实例"), DESKTOP_MAIN_PADDING)
-            .title_companion(
-                (list.multi_select || !self.library.instances.is_empty()).then(|| {
-                    let (id, caption) = if list.multi_select {
-                        (
-                            "instance-selection-count",
-                            tr_format!("已选 {marked} 项", marked = marked),
-                        )
-                    } else {
-                        (
-                            "instance-result-count",
-                            tr_format!("共 {} 项", visible.len()),
-                        )
-                    };
-
-                    TEXT_LABEL.apply(
-                        muted(caption, cx)
-                            .id(id)
-                            .role(Role::Status)
-                            .whitespace_nowrap(),
-                    )
-                }),
-            )
+            .title_companion(title_count)
             .actions(if list.multi_select || self.instance_export.is_some() {
                 let actions = row();
                 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -736,11 +740,19 @@ impl AppShell {
                     })
                     .child(self.instance_import_menu(cx))
                     .child(
-                        Button::labeled_icon(
-                            "browse-modpacks",
-                            tr!("下载整合包"),
-                            IconName::Download,
-                        )
+                        if narrow {
+                            Button::icon_only(
+                                "browse-modpacks",
+                                tr!("下载整合包"),
+                                IconName::Download,
+                            )
+                        } else {
+                            Button::labeled_icon(
+                                "browse-modpacks",
+                                tr!("下载整合包"),
+                                IconName::Download,
+                            )
+                        }
                         .tile()
                         .variant(ButtonVariant::Outline)
                         .on_click(cx.listener(|view, _, window, cx| {

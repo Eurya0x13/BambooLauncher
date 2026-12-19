@@ -491,7 +491,9 @@ impl AppShell {
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
                 view.resources.results_shown = first.as_ref().map(|_| Instant::now());
-                if let Some(first) = first {
+                if view.resources.pane == super::Pane::Split
+                    && let Some(first) = first
+                {
                     view.select_modrinth_project(first, false, window, cx);
                 }
                 cx.notify();
@@ -661,7 +663,8 @@ impl AppShell {
                             icon: project_icon(&project.slug),
                             remote_icon: project.icon_url.as_deref(),
                             labels: project_labels(project, kind),
-                            selected: state.project.as_deref() == Some(id.as_str()),
+                            selected: view.read(cx).resources.pane == super::Pane::Split
+                                && state.project.as_deref() == Some(id.as_str()),
                         },
                         compact,
                         surface_opacity,
@@ -700,7 +703,10 @@ impl AppShell {
             );
         };
         let mut body = column()
-            .child(self.detail_section("02", tr!("资源详情"), cx))
+            .children(
+                (!self.resources.showing_detail())
+                    .then(|| self.detail_section("02", tr!("资源详情"), cx)),
+            )
             .child(
                 row()
                     .child(resource_mark(

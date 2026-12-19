@@ -37,7 +37,7 @@ use super::{
     catalog::ResourceKind,
     instances::DetailTab,
     model::{Instance, ItemId, Library, WorldSave},
-    page_scaffold::PageScaffold,
+    page_scaffold::{PageMotion, PageScaffold},
     widgets::{column, labels, muted, row},
 };
 
@@ -327,7 +327,26 @@ fn sync_menu<T: Clone + PartialEq + 'static>(
     });
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+enum Pane {
+    #[default]
+    Split,
+    Results,
+    Detail,
+}
+
+impl Pane {
+    fn resize(self, narrow: bool) -> Self {
+        match (self, narrow) {
+            (_, false) => Self::Split,
+            (Self::Split, true) => Self::Results,
+            _ => self,
+        }
+    }
+}
+
 pub(super) struct ResourceBrowser {
+    pane: Pane,
     kind: ResourceKind,
     menu_items: ResourceMenuItems,
     pub(super) filters_expanded: bool,
@@ -421,6 +440,7 @@ impl ResourceBrowser {
         Self {
             kind: ResourceKind::Pack,
             menu_items: ResourceMenuItems::default(),
+            pane: Pane::Split,
             filters_expanded: false,
             origin: None,
             query,
@@ -493,7 +513,18 @@ impl ResourceBrowser {
         self.reset_result_rows(0);
     }
 
-    fn reset_result_rows(&self, count: usize) {
+    pub(super) fn adapt_panes(&mut self, narrow: bool) {
+        self.pane = self.pane.resize(narrow);
+    }
+
+    pub(super) fn showing_detail(&self) -> bool {
+        self.pane == Pane::Detail
+    }
+
+    fn reset_result_rows(&mut self, count: usize) {
+        if self.showing_detail() {
+            self.pane = Pane::Results;
+        }
         self.wheel.set(None);
         self.results_scroll.reset(count);
     }
@@ -794,6 +825,17 @@ fn version_order(version: &str) -> [u32; 3] {
 }
 
 impl AppShell {
+    pub(super) fn return_to_results(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.resources.showing_detail() {
+            return false;
+        }
+
+        self.resources.pane = Pane::Results;
+        self.page_motion = Some(PageMotion::slide_from(-SPACE_S3));
+        cx.notify();
+        true
+    }
+
     pub(super) fn leave_resources_origin(
         &mut self,
         window: &mut Window,
@@ -807,6 +849,7 @@ impl AppShell {
     }
 
     pub(super) fn open_resources(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.return_to_results(cx);
         self.resources.origin = None;
         self.navigate(Route::Resources, window, cx);
         self.sync_resources(window, cx);
@@ -819,6 +862,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.return_to_results(cx);
         self.resources.origin = match (self.route, target) {
             (Route::Detail(instance), Some(_)) => Some(ResourceOrigin {
                 instance,
@@ -940,6 +984,20 @@ impl AppShell {
     ) -> PageScaffold {
         let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.resources;
+        if state.showing_detail() {
+            let mut page =
+                PageScaffold::new("resources-page", tr!("资源详情"), DESKTOP_MAIN_PADDING);
+            let back = Button::back("resource-results-back", tr!("返回列表")).on_click(
+                cx.listener(|view, _, _, cx| {
+                    view.return_to_results(cx);
+                }),
+            );
+            let _ = page.place_back(back, true);
+            return page
+                .fixed_body()
+                .body(self.resource_inspector(workspace_width, cx));
+        }
+
         let curseforge = state.source() == ResourceSource::CurseForge;
         let filter_width = RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4. + SPACE_S4 * 3.;
         let available_width = workspace_width - DESKTOP_MAIN_PADDING * 2.;
@@ -1123,14 +1181,20 @@ impl AppShell {
         } else {
             (None, body)
         };
-        let category_width = (workspace_width - 2. * DESKTOP_MAIN_PADDING - px(80.)).max(px(48.));
+        let title_width = px(112.) * self.appearance.ui_scale();
+        let category_width =
+            (workspace_width - 2. * DESKTOP_MAIN_PADDING - title_width).max(px(48.));
         let category_strip = div()
             .id("resource-category-strip")
             .flex_shrink_0()
             .role(Role::Group)
             .aria_label(tr!("资源类型"))
             .when(compact_header || compact, |strip| {
-                strip.max_w(category_width).overflow_x_scroll()
+                strip
+                    .max_w(category_width)
+                    .when(!cfg!(target_os = "android"), |strip| {
+                        strip.overflow_x_scroll()
+                    })
             })
             .child(categories);
         let page = page.actions(category_strip);
@@ -1147,7 +1211,9 @@ impl AppShell {
                 |page| page.fixed_body(),
             )
             .body(state_feedback(state.results_shown, body))
-            .inspector(self.resource_inspector(inspector_width, cx))
+            .when(state.pane == Pane::Split, |page| {
+                page.inspector(self.resource_inspector(inspector_width, cx))
+            })
     }
 
     fn results_heading(kind: ResourceKind, total: usize, cx: &App) -> Div {
@@ -1313,13 +1379,20 @@ impl AppShell {
             .flex()
             .flex_col()
             .h_full()
-            .w(width)
             .flex_shrink_0()
-            .when(!self.appearance.has_backdrop(), |inspector| {
-                inspector.bg(colors.surface)
-            })
-            .border_l(STROKE_DIVIDER)
-            .border_color(self.appearance.workspace_divider(cx));
+            .when_else(
+                self.resources.showing_detail(),
+                |detail| detail.w_full(),
+                |panel| {
+                    panel
+                        .w(width)
+                        .when(!self.appearance.has_backdrop(), |inspector| {
+                            inspector.bg(colors.surface)
+                        })
+                        .border_l(STROKE_DIVIDER)
+                        .border_color(self.appearance.workspace_divider(cx))
+                },
+            );
         if self.resources.searching() {
             return inspector.overflow_hidden().child(
                 column()

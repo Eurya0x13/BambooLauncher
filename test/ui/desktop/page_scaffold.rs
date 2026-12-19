@@ -134,3 +134,18 @@ fn late_tab_switch_gets_its_own_motion_without_a_position_jump() {
     assert!(next.remaining(start + MOTION_NORMAL) > 0.);
     assert_eq!(next.remaining(at + MOTION_NORMAL), 0.);
 }
+
+#[test]
+fn resource_panes_use_available_width_and_ui_scale_on_android() {
+    use gpui_kit::px;
+
+    for (left, right) in [(28., 0.), (0., 28.)] {
+        let layout = WorkspaceLayout::new(px(800.), px(360.), px(left), px(right), true);
+        assert!(layout.single_pane_resources(1.));
+    }
+    let wide = WorkspaceLayout::new(px(900.), px(360.), px(0.), px(0.), true);
+    assert!(!wide.single_pane_resources(1.));
+    assert!(wide.single_pane_resources(1.1));
+    let desktop = WorkspaceLayout::new(px(1280.), px(480.), px(0.), px(0.), false);
+    assert!(!desktop.single_pane_resources(1.5));
+}
