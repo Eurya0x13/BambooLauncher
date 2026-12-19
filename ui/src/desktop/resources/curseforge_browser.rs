@@ -11,8 +11,8 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, Choice, SelectFieldState, StatusTone, loading_indicator, new_select,
-        scrollable, select_field_on, status, tokens::*,
+        Button, ButtonVariant, Choice, SelectFieldState, StatusTone, new_select, scrollable,
+        select_field_on, status, tokens::*,
     },
     minecraft::{
         curseforge::{
@@ -41,7 +41,7 @@ pub(super) struct CurseForgeBrowser {
     pack_games_requested_at: Option<Instant>,
     pub(super) offset: usize,
     key: Option<Search>,
-    results: Remote<curseforge::Page<Project>>,
+    pub(super) results: Remote<curseforge::Page<Project>>,
     search_task: Option<Task<()>>,
     project: Option<u32>,
     versions: Remote<Vec<Arc<Release>>>,
@@ -498,11 +498,7 @@ impl AppShell {
             Remote::Idle | Remote::Loading => {
                 return (
                     None,
-                    list.child(loading_indicator(
-                        "curseforge-search",
-                        tr!("正在搜索 CurseForge…"),
-                        cx,
-                    )),
+                    super::skeleton::results(tr!("正在搜索 CurseForge…"), compact, cx),
                 );
             }
             Remote::Failed(error) => {
@@ -644,11 +640,7 @@ impl AppShell {
                 )
             }));
         body = match &state.versions {
-            Remote::Idle | Remote::Loading => body.child(loading_indicator(
-                "curseforge-files",
-                tr!("正在读取可用版本…"),
-                cx,
-            )),
+            Remote::Idle | Remote::Loading => body.child(super::skeleton::versions(cx)),
             Remote::Failed(error) => {
                 let id = project.id;
                 body.child(status(

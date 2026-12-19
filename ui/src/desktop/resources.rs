@@ -2,6 +2,7 @@ mod actions;
 mod curseforge_browser;
 mod install;
 mod modrinth_browser;
+mod skeleton;
 mod worlds;
 
 use std::{
@@ -48,6 +49,13 @@ struct WheelSlide {
 }
 
 impl ResourceBrowser {
+    fn searching(&self) -> bool {
+        match self.source() {
+            ResourceSource::Modrinth => self.remote.results.pending(),
+            ResourceSource::CurseForge => self.curseforge.results.pending(),
+        }
+    }
+
     fn animate_wheel(&self, window: &Window, cx: &App) {
         let Some(slide) = self.wheel.get() else {
             return;
@@ -1122,9 +1130,10 @@ impl AppShell {
         page.toolbar(toolbar)
             .separated()
             .body_header(header)
-            .when(state.results_scroll.item_count() > 0, |page| {
-                page.fixed_body()
-            })
+            .when(
+                state.searching() || state.results_scroll.item_count() > 0,
+                |page| page.fixed_body(),
+            )
             .body(state_feedback(state.results_shown, body))
             .inspector(self.resource_inspector(inspector_width, cx))
     }
@@ -1299,6 +1308,14 @@ impl AppShell {
             })
             .border_l(STROKE_DIVIDER)
             .border_color(self.appearance.workspace_divider(cx));
+        if self.resources.searching() {
+            return inspector.overflow_hidden().child(
+                column()
+                    .p(DESKTOP_INSPECTOR_PADDING)
+                    .child(self.detail_section("02", tr!("资源详情"), cx))
+                    .child(skeleton::detail(cx)),
+            );
+        }
         match self.resources.source() {
             ResourceSource::Modrinth => self.modrinth_inspector(inspector, cx),
             ResourceSource::CurseForge => self.curseforge_inspector(inspector, cx),

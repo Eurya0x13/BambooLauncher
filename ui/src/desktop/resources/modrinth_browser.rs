@@ -7,8 +7,8 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, Choice, ControlSize, StatusTone, loading_indicator, palette,
-        scrollable, select_field_on, status, tokens::*,
+        Button, ButtonVariant, Choice, ControlSize, StatusTone, palette, scrollable,
+        select_field_on, status, tokens::*,
     },
     minecraft::{
         modrinth::{self, ContentKind, PackDirectory, ProjectType},
@@ -137,6 +137,12 @@ pub(super) enum Remote<T> {
     Failed(String),
 }
 
+impl<T> Remote<T> {
+    pub(super) fn pending(&self) -> bool {
+        matches!(self, Self::Idle | Self::Loading)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ModrinthBrowser {
     pub(super) offset: usize,
@@ -145,7 +151,7 @@ pub(super) struct ModrinthBrowser {
     version_labels: RefCell<Option<(String, modrinth::SupportedGameVersions)>>,
     pack_games: HashMap<Option<Loader>, PackGameOptions>,
     key: Option<modrinth::Search<'static>>,
-    results: Remote<modrinth::Page>,
+    pub(super) results: Remote<modrinth::Page>,
     search_task: Option<Task<()>>,
     project: Option<String>,
     versions: Remote<Vec<Arc<modrinth::Version>>>,
@@ -596,11 +602,7 @@ impl AppShell {
             Remote::Idle | Remote::Loading => {
                 return (
                     None,
-                    list.child(loading_indicator(
-                        "modrinth-search-loading",
-                        tr!("正在搜索 Modrinth…"),
-                        cx,
-                    )),
+                    super::skeleton::results(tr!("正在搜索 Modrinth…"), compact, cx),
                 );
             }
             Remote::Failed(error) => {
@@ -731,11 +733,7 @@ impl AppShell {
             );
         match &state.versions {
             Remote::Idle | Remote::Loading => {
-                body = body.child(loading_indicator(
-                    "modrinth-versions-loading",
-                    tr!("正在读取可用版本…"),
-                    cx,
-                ));
+                body = body.child(super::skeleton::versions(cx));
             }
             Remote::Failed(error) => {
                 let project_id = project.project_id.clone();
