@@ -26,8 +26,10 @@ class BuildCacheTest(unittest.TestCase):
         payload.write_bytes(b"a" * (1024 * 1024))
         old = payload.stat()
         first = build_cache.digest(payload)
+
         with patch("hashlib.file_digest", side_effect=AssertionError("read unchanged payload")):
             self.assertEqual(first, build_cache.digest(payload))
+
         payload.write_bytes(b"b" * old.st_size)
         os.utime(payload, ns=(old.st_atime_ns, old.st_mtime_ns))
         self.assertNotEqual(first, build_cache.digest(payload))
@@ -57,10 +59,12 @@ cached_stage game produce src change.patch tools
             return result.stdout.strip()
 
         self.assertEqual(run(), "game.miss")
+
         for path in [*files, sources / "two.c"]:
             self.assertEqual(run(), "game.hit")
             path.write_text("b")
             self.assertEqual(run(), "game.miss")
+
         script.write_text(script.read_text() + "# changed recipe\n")
         self.assertEqual(run(), "game.miss")
         (self.root / "cache/game/files/lib.so").write_text("bad")

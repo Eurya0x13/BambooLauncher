@@ -19,15 +19,18 @@ static void test_slot_aligned_cadence(int fps, int64_t tick, int64_t work) {
     const int64_t period = (tick * 120 + fps / 2) / fps;
     int64_t now = 10 * tick, anchor = 0;
     int64_t last = 0;
+
     for (int i = 0; i <= 120; ++i) {
         const int64_t submit = now + work;
         const int64_t first = submit / tick + 1;
         BambooDisplaySlot slots[6];
+
         for (int j = 0; j < 6; ++j) {
             const int64_t cutoff = (first + j) * tick;
             slots[j] = (BambooDisplaySlot){submit, cutoff, cutoff + tick, first + j,
                 panel.revision};
         }
+
         assert(bamboo_frame_schedule_choose(&schedule, surface, panel, 1, fps * 1000, submit,
             1000000, NULL, slots, 6) == BAMBOO_PLAN_SELECTED);
         assert(bamboo_frame_schedule_verify(&schedule, surface, panel.revision, submit, NULL)
@@ -39,13 +42,16 @@ static void test_slot_aligned_cadence(int fps, int64_t tick, int64_t work) {
             const int64_t gap = schedule.cutoff_ns - last;
             assert(gap == (120 / fps) * tick || gap == ((120 + fps - 1) / fps) * tick);
         }
+
         last = schedule.cutoff_ns;
         assert(llabs(last - (anchor + i * period)) <= tick / 2 + 120);
+
         if (!schedule.vblanks) {
             // Test fractional presentation rounding independently of the CPU clock.
             now = anchor + i * period;
             continue;
         }
+
         const BambooFpsSlot slot = {last, schedule.period_ns,
                                     schedule.revision, schedule.target_millihz, 0};
         bamboo_fps_present(&p, false, true, true, &slot);
@@ -54,7 +60,9 @@ static void test_slot_aligned_cadence(int fps, int64_t tick, int64_t work) {
         assert(wake == anchor + i * period);
         now = wake;
     }
+
     if (!schedule.vblanks) return;
+
     // A missing forecast must not change the period or re-anchor to swap return.
     bamboo_fps_present(&p, false, true, true, NULL);
     assert(bamboo_fps_plan(&p, fps, panel, now + work) == now + period);
@@ -67,6 +75,7 @@ int main(void) {
     BambooFpsPacer p = {0};
     const int64_t t = 1000000000, d = 1000000000 / 60;
     BambooFpsPacer late = {0};
+
     bamboo_fps_present(&late, false, true, true, NULL);
     assert(!bamboo_fps_plan(&late, 90, panel, t));
     int64_t now = t;
@@ -75,6 +84,7 @@ int main(void) {
         now = bamboo_fps_plan(&late, 90, panel, now + 9000000);
         assert(now == t + i * INT64_C(11111111));
     }
+
     assert(llabs(now - t - INT64_C(2000000000)) < 100);
     bamboo_fps_present(&late, false, true, true, NULL);
     assert(!bamboo_fps_plan(&late, 90, panel, now + 13000000));
@@ -97,11 +107,13 @@ int main(void) {
     assert(p.reported_cap_millihz == 90000);
     bamboo_fps_present(&p, false, false, false, NULL);
     assert(!p.reported_cap_millihz && !p.next_deadline_ns);
+
     for (int i = 0; i < 3; i++) {
         bamboo_fps_present(&p, false, true, false, NULL);
         assert(!bamboo_fps_plan(&p, 120, panel, t));
         assert(!p.next_deadline_ns);
     }
+
     bamboo_fps_present(&p, true, false, false, NULL);
     assert(!bamboo_fps_plan(&p, 60, panel, t) && !p.next_deadline_ns);
     assert(!tick(&p, 120, t));

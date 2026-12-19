@@ -13,6 +13,7 @@ fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
         Some(8),
     );
     let control = Control::default();
+
     fs::write(&path, b"tampered")?;
     assert_eq!(spec.cached(&path, &control)?, None);
     assert!(spec.fetch(root.path(), &control, None).is_err());
@@ -20,6 +21,7 @@ fn cached_files_are_verified_even_when_the_size_matches() -> Result<()> {
 
     fs::write(&path, b"cache-ok")?;
     spec.fetch(root.path(), &control, None)?;
+
     Ok(())
 }
 
@@ -46,6 +48,7 @@ fn batch_verification_ignores_bytes_left_by_a_previous_file() -> Result<()> {
             Some(bytes.len() as u64),
         );
     }
+
     Ok(())
 }
 
@@ -69,10 +72,12 @@ fn modpack_reuse_preserves_the_manifest_checksums() -> Result<()> {
         "0".repeat(128),
         bytes.len() as u64,
     )?;
+
     // Keep this fixture offline even if a regression attempts to use a download.
     let DownloadSource::Pack { urls, .. } = &mut spec.source else {
         unreachable!()
     };
+
     urls.clear();
     LocalModFiles::attach(root.path(), None, [&mut spec], &control)?;
     assert!(spec.fetch(staged.path(), &control, None).is_err());
@@ -81,9 +86,11 @@ fn modpack_reuse_preserves_the_manifest_checksums() -> Result<()> {
     let DownloadSource::Pack { sha512, .. } = &mut spec.source else {
         unreachable!()
     };
+
     *sha512 = hex::encode(Sha512::digest(bytes));
     spec.fetch(staged.path(), &control, None)?;
     assert_eq!(fs::read(target)?, bytes);
+
     Ok(())
 }
 
@@ -96,7 +103,9 @@ fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
     let root = tempfile::tempdir()?;
     let target = root.path().join("client.jar");
     let other = root.path().join("untouched.jar");
+
     fs::write(&other, b"healthy")?;
+
     for (payload, verified) in [(b"verified", true), (b"bad hash", false)] {
         fs::write(&target, b"tampered")?;
         let server = TcpListener::bind(("127.0.0.1", 0))?;
@@ -109,6 +118,7 @@ fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
             8,
             CurseForgeAccess::Preview(origin),
         )?;
+
         server.set_nonblocking(true)?;
         let worker = std::thread::spawn(move || -> std::io::Result<()> {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -118,12 +128,15 @@ fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
                         stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
                         let mut request = BufReader::new(&mut stream);
                         let mut line = String::new();
+
                         loop {
                             line.clear();
+
                             if request.read_line(&mut line)? == 0 || line == "\r\n" {
                                 break;
                             }
                         }
+
                         stream.write_all(
                             b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n",
                         )?;
@@ -145,6 +158,7 @@ fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
                 before_replace.set(fs::read(&target).is_ok_and(|bytes| bytes == b"tampered"));
             }
         });
+
         worker.join().expect("local download fixture panicked")?;
         assert!(before_replace.get());
         assert_eq!(result.is_ok(), verified, "{result:?}");
@@ -154,6 +168,7 @@ fn repair_replaces_only_the_target_and_only_after_verification() -> Result<()> {
         );
         assert_eq!(fs::read(&other)?, b"healthy");
     }
+
     Ok(())
 }
 
@@ -162,6 +177,7 @@ fn modpack_checks_both_hashes_and_limits_redirect_hosts() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("file");
     let bytes = b"verified";
+
     fs::write(&path, bytes)?;
     let mut spec = FileSpec::pack(
         "file".into(),
@@ -173,9 +189,11 @@ fn modpack_checks_both_hashes_and_limits_redirect_hosts() -> Result<()> {
     )?;
     let control = Control::default();
     assert_eq!(spec.cached(&path, &control)?, Some(bytes.len() as u64));
+
     if let DownloadSource::Pack { sha512, .. } = &mut spec.source {
         *sha512 = "0".repeat(128);
     }
+
     assert_eq!(spec.cached(&path, &control)?, None);
 
     let release_asset = Url::parse("https://release-assets.githubusercontent.com/test")?;
@@ -189,6 +207,7 @@ fn modpack_checks_both_hashes_and_limits_redirect_hosts() -> Result<()> {
         &Url::parse("https://cdn.modrinth.com:8080/test")?,
         true
     ));
+
     Ok(())
 }
 
@@ -198,6 +217,7 @@ fn curseforge_authorizes_only_expected_download_origins() -> Result<()> {
     let preview = CurseForgeAccess::Preview(Url::parse("http://127.0.0.1:8913/v1/")?);
     let cdn = Url::parse("https://edge.forgecdn.net/files/1/2/test.zip")?;
     let local = Url::parse("http://127.0.0.1:8913/blobs/1")?;
+
     assert!(official.allows_download(&cdn));
     assert!(official.key().is_some());
     assert!(!official.allows_download(&local));
@@ -206,6 +226,7 @@ fn curseforge_authorizes_only_expected_download_origins() -> Result<()> {
     assert!(preview.key().is_none());
     assert!(!preview.allows_download(&cdn));
     assert!(!preview.allows_download(&Url::parse("http://127.0.0.1:8914/blobs/1")?));
+
     Ok(())
 }
 
@@ -234,12 +255,15 @@ fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Re
         let (mut socket, _) = listener.accept()?;
         let mut reader = BufReader::new(&socket);
         let mut line = String::new();
+
         loop {
             line.clear();
+
             if reader.read_line(&mut line)? == 0 || line == "\r\n" {
                 break;
             }
         }
+
         let limit = Instant::now() + Duration::from_secs(5);
         while Arc::strong_count(&observer.published) < 3 {
             ensure!(
@@ -248,15 +272,18 @@ fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Re
             );
             thread::sleep(Duration::from_millis(2));
         }
+
         socket.write_all(
             b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nshared-value",
         )?;
+
         Ok(())
     });
     let first = root.path().join("first");
     let second = root.path().join("second");
     let a = Control::default();
     let b = Control::default();
+
     transfer::run(async {
         futures_util::try_join!(
             spec.fetch_ready(&first, &a, 0, None, None),
@@ -268,6 +295,7 @@ fn overlapping_installs_share_one_transfer_and_publish_independent_files() -> Re
     assert_eq!((a.snapshot().files, b.snapshot().files), (1, 1));
     fs::write(first.join("mod.jar"), b"changed")?;
     assert_eq!(fs::read(second.join("mod.jar"))?, b"shared-value");
+
     Ok(())
 }
 
@@ -279,6 +307,7 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
     listener.set_nonblocking(true)?;
     let origin = Url::parse(&format!("http://{}/", listener.local_addr()?))?;
     let mut specs = Vec::new();
+
     for i in 0..70 {
         let name = format!("{i}.jar");
         let data = format!("file-{i:02}");
@@ -290,6 +319,7 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
             data.len() as u64,
             CurseForgeAccess::Preview(origin.clone()),
         )?);
+
         if i != 45 {
             fs::write(
                 root.path().join(name),
@@ -297,9 +327,11 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
             )?;
         }
     }
+
     let server = thread::spawn(move || -> Result<Vec<String>> {
         let mut paths = Vec::new();
         let until = std::time::Instant::now() + Duration::from_secs(5);
+
         while paths.len() < 2 {
             let mut socket = match listener.accept() {
                 Ok((s, _)) => s,
@@ -316,11 +348,13 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
             let mut lines = reader.lines();
             let line = lines.next().unwrap()?;
             let path = line.split_whitespace().nth(1).unwrap();
+
             for line in lines {
                 if line?.is_empty() {
                     break;
                 }
             }
+
             let i = path
                 .trim_start_matches('/')
                 .trim_end_matches(".jar")
@@ -331,7 +365,9 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
             )?;
             paths.push(path.to_owned());
         }
+
         paths.sort();
+
         Ok(paths)
     });
     let control = Control::default();
@@ -342,12 +378,14 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
         (70, 490)
     );
     assert_eq!(fs::read(root.path().join("9.jar"))?, b"file-09");
+
     Ok(())
 }
 
 #[test]
 fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
     use crate::download::{Endpoint, Policy};
+
     for (url, policy, probe) in [
         (
             "https://piston-data.mojang.com/v1/objects/digest/client.jar",
@@ -391,6 +429,7 @@ fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()>
     assert!(transfer::archive(&file.path, size, true));
     assert!(!transfer::archive(&file.path, size, false));
     assert!(!transfer::archive(&file.path, Some(1024), true));
+
     for mode in [
         GameDownloadSource::Official,
         GameDownloadSource::Bmclapi,
@@ -402,6 +441,7 @@ fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()>
             mode == GameDownloadSource::Auto
         );
     }
+
     let control = Control::with_source(GameDownloadSource::Auto);
     let mut urls = vec![
         (
@@ -434,5 +474,6 @@ fn cross_origin_ranges_require_auto_and_a_second_eligible_origin() -> Result<()>
         range_peer(&urls, &control).unwrap().0,
         "https://github.com/data"
     );
+
     Ok(())
 }

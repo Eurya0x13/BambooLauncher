@@ -6,17 +6,20 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
+
     if !matches!(
         reader.format(),
         Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)
     ) {
         return None;
     }
+
     let mut limits = Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
+
     // Dynamic image decoding reads the GIF's first frame for a static thumbnail.
     reader.decode().ok()
 }
@@ -47,14 +50,17 @@ pub const MAX_ICON_EDGE: u32 = 256;
 pub fn icon_at_size(image: &DynamicImage, edge: u32) -> RgbaImage {
     let edge = edge.clamp(1, MAX_ICON_EDGE);
     let longest = image.width().max(image.height());
+
     if longest == edge {
         return image.to_rgba8();
     }
+
     let filter = if longest <= 32 && edge.is_multiple_of(longest) {
         FilterType::Nearest
     } else {
         FilterType::CatmullRom
     };
+
     if longest > edge * 4 {
         image
             .thumbnail(edge * 2, edge * 2)

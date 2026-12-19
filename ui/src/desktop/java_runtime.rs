@@ -67,6 +67,7 @@ impl AppShell {
             self.java_settings.refresh_after_work = true;
             return;
         }
+
         self.java_operation(tr!("正在检查本机 Java…"), None, || Ok(()), window, cx);
     }
 
@@ -81,6 +82,7 @@ impl AppShell {
         if self.java_settings.work.is_some() {
             return;
         }
+
         self.java_settings.error = None;
         let request = cx.background_executor().spawn(async move {
             let outcome = operation();
@@ -106,12 +108,15 @@ impl AppShell {
                 let succeeded = settings.error.is_none();
                 let refresh = std::mem::take(&mut settings.refresh_after_work);
                 view.sync_game_java(window, cx);
+
                 if refresh && succeeded {
                     view.refresh_java(window, cx);
                 }
+
                 if succeeded && let Some(completion) = completion {
                     view.notify_success(completion, cx);
                 }
+
                 cx.notify();
             });
         });
@@ -168,6 +173,7 @@ impl AppShell {
         .min_h(BUTTON_SMALL);
         let jobs = self.java_downloads().map(|(id, release, label, tone)| {
             let package = release.clone();
+
             java_columns(
                 div().child(format!("Java {}", release.major)),
                 TEXT_BODY.apply(div().min_w_0().child(release.label())),
@@ -186,6 +192,7 @@ impl AppShell {
             .border_t(STROKE_DIVIDER)
             .border_color(colors.border)
         });
+
         let summary = if settings.scanned || count > 0 {
             tr_format!(
                 "{available} 个可用 / {count} 条记录",
@@ -195,11 +202,13 @@ impl AppShell {
         } else {
             String::new()
         };
+
         let counter = TEXT_CAPTION
             .apply(muted(summary, cx))
             .id("java-status")
             .role(Role::Status)
             .min_h(ui_length(TEXT_CAPTION.line_height));
+
         self.workspace_panel(cx)
             .gap_0()
             .py(SPACE_S2)
@@ -258,6 +267,7 @@ impl AppShell {
         let enabled = entry.enabled;
         let label = entry.label();
         let busy = self.java_settings.work.is_some();
+
         let (state, tone) = if !enabled {
             (tr!("已禁用"), StatusTone::Neutral)
         } else if entry.available() {
@@ -265,11 +275,13 @@ impl AppShell {
         } else {
             (tr!("不可用"), StatusTone::Warning)
         };
+
         let toggle = if enabled {
             tr!("禁用")
         } else {
             tr!("启用")
         };
+
         let toggle_button = Button::with_content(
             "toggle-java-runtime",
             format!("{toggle} {label}"),
@@ -286,6 +298,7 @@ impl AppShell {
             } else {
                 tr!("运行时已启用")
             };
+
             view.java_operation(
                 tr!("正在更新 Java 运行时…"),
                 Some(message),
@@ -301,6 +314,7 @@ impl AppShell {
         };
         let remove_button = remove.map(|verb| {
             let entry = entry.clone();
+
             Button::with_content(
                 "remove-java-runtime",
                 format!("{verb} {label}"),
@@ -315,6 +329,7 @@ impl AppShell {
             }))
         });
         let identity: Arc<Path> = entry.executable.as_path().into();
+
         java_columns(
             div().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(
                 entry

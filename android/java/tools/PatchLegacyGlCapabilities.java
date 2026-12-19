@@ -24,11 +24,13 @@ public final class PatchLegacyGlCapabilities {
         var patch = new ClassVisitor(Opcodes.ASM9, writer) {
             int replaced;
 
-            @Override public MethodVisitor visitMethod(int access, String name, String descriptor,
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor,
                     String signature, String[] exceptions) {
                 MethodVisitor method = super.visitMethod(access, name, descriptor, signature,
                         exceptions);
                 if (!name.equals(METHOD) || !descriptor.equals(DESCRIPTOR)) return method;
+
                 method.visitCode();
                 method.visitVarInsn(Opcodes.ALOAD, 0);
                 method.visitMethodInsn(
@@ -38,12 +40,15 @@ public final class PatchLegacyGlCapabilities {
                 method.visitMaxs(1, 2);
                 method.visitEnd();
                 replaced++;
+
                 return null;
             }
         };
         reader.accept(patch, 0);
+
         if (patch.replaced != 1)
             throw new IllegalStateException("Unexpected LWJGL 2 capability initializer");
+
         Files.write(Path.of(args[1]), writer.toByteArray());
     }
 }

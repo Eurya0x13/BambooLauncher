@@ -73,6 +73,7 @@ impl AppShell {
             self.navigate(Route::ExportInstances, window, cx);
             return;
         }
+
         let sources: Vec<_> = self
             .library
             .instances
@@ -81,6 +82,7 @@ impl AppShell {
                 if !self.instance_list.selected.contains(&instance.id) {
                     return None;
                 }
+
                 Some(ExportSource {
                     name: instance.name.clone(),
                     game: instance.version.clone(),
@@ -91,9 +93,11 @@ impl AppShell {
                 })
             })
             .collect();
+
         if sources.is_empty() {
             return;
         }
+
         let items: Vec<_> = sources
             .iter()
             .map(|source| {
@@ -102,6 +106,7 @@ impl AppShell {
                     || format!("Minecraft {} - {loader}", source.game),
                     |build| format!("Minecraft {} - {loader} {build}", source.game),
                 );
+
                 ExportItem {
                     name: source.name.clone(),
                     detail,
@@ -121,9 +126,11 @@ impl AppShell {
             if let Some(page) = &mut view.instance_export {
                 page.scroll = UniformListScrollHandle::new();
             }
+
             cx.notify();
         });
         let id = self.library.allocate_id();
+
         self.instance_export = Some(InstanceExport {
             id,
             items,
@@ -148,13 +155,17 @@ impl AppShell {
                     else {
                         return false;
                     };
+
                     page.items[index].plan = Some(result);
+
                     if index + 1 == page.items.len() {
                         page.phase = Phase::Review;
                     }
+
                     cx.notify();
                     true
                 });
+
                 if !matches!(active, Ok(true)) {
                     break;
                 }
@@ -169,6 +180,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.navigate_back(Route::Instances, window, cx);
+
         if self.instance_list.multi_select {
             self.instance_list.export_focus.focus(window, cx);
         }
@@ -183,6 +195,7 @@ impl AppShell {
         else {
             return;
         };
+
         page.phase = Phase::ChooseFolder;
         cx.notify();
         let id = page.id;
@@ -198,7 +211,9 @@ impl AppShell {
                 let Some(page) = view.instance_export.as_mut().filter(|page| page.id == id) else {
                     return;
                 };
+
                 page.phase = Phase::Review;
+
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.into_iter().next() {
@@ -208,6 +223,7 @@ impl AppShell {
                     Ok(Ok(None)) => {}
                     _ => view.notify_error(tr!("无法打开文件选择器"), cx),
                 }
+
                 cx.notify();
             });
         })
@@ -232,6 +248,7 @@ impl AppShell {
         else {
             return;
         };
+
         let jobs: Vec<_> = page
             .items
             .iter()
@@ -241,9 +258,11 @@ impl AppShell {
                 Some((index, plan, item.options))
             })
             .collect();
+
         if jobs.is_empty() {
             return;
         }
+
         let id = page.id;
         page.phase = Phase::Write;
         page.destination = destination.clone();
@@ -264,15 +283,19 @@ impl AppShell {
                     else {
                         return;
                     };
+
                     page.items[index].outcome = Some(result);
+
                     if job + 1 == jobs_total {
                         page.phase = Phase::Done;
+
                         if view.route != Route::ExportInstances {
                             let written = page
                                 .items
                                 .iter()
                                 .filter(|item| matches!(item.outcome, Some(Ok(_))))
                                 .count();
+
                             if written == page.items.len() {
                                 view.notify_success(tr!("已导出整合包"), cx);
                             } else if written == 0 {
@@ -282,6 +305,7 @@ impl AppShell {
                             }
                         }
                     }
+
                     cx.notify();
                 });
             }
@@ -292,9 +316,11 @@ impl AppShell {
     pub(in crate::desktop) fn instance_export_page(&self, cx: &Context<Self>) -> PageScaffold {
         let mut scaffold =
             PageScaffold::new("instance-export", tr!("导出整合包"), DESKTOP_MAIN_PADDING);
+
         let Some(page) = &self.instance_export else {
             return scaffold;
         };
+
         let ready = page
             .items
             .iter()
@@ -320,6 +346,7 @@ impl AppShell {
                     cx.listener(|view, _, window, cx| view.close_instance_export(window, cx)),
                 ),
         );
+
         if page.phase == Phase::Review {
             footer = footer.child(
                 Button::new("export-confirm", tr!("导出 .mrpack"))
@@ -331,6 +358,7 @@ impl AppShell {
                     })),
             );
         }
+
         #[cfg(not(target_os = "android"))]
         if page.phase == Phase::Done
             && exported > 0
@@ -344,7 +372,9 @@ impl AppShell {
                     .on_click(move |_, _, cx| cx.open_with_system(&path)),
             );
         }
+
         scaffold = scaffold.footer(footer);
+
         if matches!(page.phase, Phase::Write | Phase::Done) {
             return export_results(
                 scaffold,
@@ -356,6 +386,7 @@ impl AppShell {
                 cx,
             );
         }
+
         let mut toolbar =
             row()
                 .flex_wrap()
@@ -368,6 +399,7 @@ impl AppShell {
                     self.appearance.workspace_surface(cx),
                     cx,
                 )));
+
         if let Some(Ok(plan)) = &item.plan {
             let can_review = page.phase == Phase::Review;
             for (saves, label, checked, kind) in [
@@ -406,12 +438,14 @@ impl AppShell {
                             } else {
                                 options.local = *value;
                             }
+
                             cx.notify();
                         }
                     }),
                 ));
             }
         }
+
         let mut notes = column()
             .gap(SPACE_S1)
             .child(TEXT_LABEL.apply(muted(
@@ -431,12 +465,15 @@ impl AppShell {
             notes =
                 notes.child(TEXT_CAPTION.apply(muted(tr!("输出位置 - 下载/BambooLauncher"), cx)));
         }
+
         if item.shared {
             notes = notes.child(
                 TEXT_CAPTION.apply(muted(tr!("该实例使用共享游戏目录。请核对其中的文件。"), cx)),
             );
         }
+
         scaffold = scaffold.toolbar(toolbar).body(notes);
+
         let Some(result) = &item.plan else {
             return scaffold.body(loading_indicator(
                 "export-scanning",
@@ -444,6 +481,7 @@ impl AppShell {
                 cx,
             ));
         };
+
         match result {
             Ok(plan) => export_preview(scaffold, page, plan, item.options, cx),
             Err(error) => scaffold
@@ -467,12 +505,14 @@ fn export_preview(
         .iter()
         .filter(|file| file.included(options))
         .count();
+
     if plan.lookup_failed {
         scaffold = scaffold.body(TEXT_CAPTION.apply(muted(
             tr!("Modrinth 查询不完整。未确认的文件按本地内容处理。"),
             cx,
         )));
     }
+
     if plan.skipped_links > 0 {
         scaffold = scaffold.body(TEXT_CAPTION.apply(muted(
             tr_format!(
@@ -482,9 +522,11 @@ fn export_preview(
             cx,
         )));
     }
+
     if total == 0 {
         return scaffold.body(TEXT_LABEL.apply(muted(tr!("此包只记录游戏和加载器版本。"), cx)));
     }
+
     scaffold = scaffold.body(TEXT_LABEL.apply(muted(
         tr_format!(
             "包含 {included} / {total} 个文件",
@@ -504,11 +546,13 @@ fn export_preview(
                     ExportFileKind::Save => tr!("存档"),
                 };
                 let include = file.included(options);
+
                 let label = if include {
                     tr!("已包含")
                 } else {
                     tr!("未包含")
                 };
+
                 TEXT_LABEL.apply(
                     row()
                         .w_full()
@@ -519,6 +563,7 @@ fn export_preview(
                         .border_color(colors.border)
                         .child({
                             let path = file.path.clone();
+
                             div()
                                 .id(path.clone())
                                 .flex_1()
@@ -561,6 +606,7 @@ fn export_preview(
     .w_full()
     .flex_1()
     .min_h_0();
+
     scaffold
         .fixed_body()
         .body(list_scrollbar(list, &page.scroll).flex_1().min_h_0())
@@ -600,6 +646,7 @@ fn export_results(
             _ if Some(index) == current => (tr!("正在导出"), StatusTone::Active, None),
             _ => (tr!("等待中"), StatusTone::Neutral, None),
         };
+
         column()
             .gap(SPACE_S1)
             .px(SPACE_S4)
@@ -614,6 +661,7 @@ fn export_results(
             )
             .children(detail.map(|detail| TEXT_CAPTION.apply(muted(detail.clone(), cx))))
     });
+
     let summary = if page.phase == Phase::Done {
         tr_format!(
             "成功导出 {exported} / {total} 个整合包",
@@ -627,6 +675,7 @@ fn export_results(
             ready = ready
         )
     };
+
     scaffold = scaffold.body(
         TEXT_LABEL.apply(
             div()
@@ -635,6 +684,7 @@ fn export_results(
                 .child(summary),
         ),
     );
+
     if page.phase == Phase::Write {
         scaffold = scaffold.body(progress(
             "export-batch-progress",
@@ -643,6 +693,7 @@ fn export_results(
             cx,
         ));
     }
+
     scaffold.body(column().bg(surface).children(rows))
 }
 

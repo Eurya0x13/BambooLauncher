@@ -172,6 +172,7 @@ impl Platform {
             other => other,
         };
         let bits = if usize::BITS == 64 { "64" } else { "32" };
+
         Ok(Self {
             os,
             arch,
@@ -188,6 +189,7 @@ impl Library {
             if rule.features.values().any(|enabled| *enabled) {
                 continue;
             }
+
             if let Some(os) = &rule.os {
                 if os.name.as_deref().is_some_and(|name| name != platform.os)
                     || os
@@ -197,14 +199,17 @@ impl Library {
                 {
                     continue;
                 }
+
                 // Cache both OS-version variants. Launch-time rules choose between them.
                 if os.version.is_some() {
                     allowed |= matches!(rule.action, RuleAction::Allow);
                     continue;
                 }
             }
+
             allowed = matches!(rule.action, RuleAction::Allow);
         }
+
         allowed
     }
 
@@ -216,7 +221,9 @@ impl Library {
         let Some(downloads) = self.downloads.as_ref().filter(|_| self.supports(platform)) else {
             return Ok(Vec::new());
         };
+
         let mut artifacts: Vec<_> = downloads.artifact.iter().collect();
+
         if let Some(classifier) = self.natives.get(platform.os) {
             let classifier = classifier.replace("${arch}", platform.bits);
             artifacts.push(
@@ -226,6 +233,7 @@ impl Library {
                     .with_context(|| format!("{} 缺少本机依赖 {classifier}", self.name))?,
             );
         }
+
         Ok(artifacts)
     }
 
@@ -237,14 +245,17 @@ impl Library {
         if !Rule::allows(&self.rules, platform, os_version)? {
             return Ok(None);
         }
+
         let Some(downloads) = &self.downloads else {
             return Ok(Some((None, None)));
         };
+
         let native = self
             .natives
             .get(platform.os)
             .map(|classifier| {
                 let classifier = classifier.replace("${arch}", platform.bits);
+
                 downloads
                     .classifiers
                     .get(&classifier)
@@ -282,6 +293,7 @@ impl Rule {
             {
                 continue;
             }
+
             if let Some(os) = &rule.os {
                 if os.name.as_deref().is_some_and(|name| name != platform.os)
                     || os
@@ -291,14 +303,17 @@ impl Rule {
                 {
                     continue;
                 }
+
                 if let Some(version) = &os.version
                     && !matches_os_version(version, os_version)?
                 {
                     continue;
                 }
             }
+
             allowed = matches!(rule.action, RuleAction::Allow);
         }
+
         Ok(allowed)
     }
 }
@@ -311,6 +326,7 @@ fn matches_os_version(pattern: &str, os_version: &str) -> Result<bool> {
         let cache = OS_VERSION_REGEXES
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+
         if let Some(regex) = cache.get(pattern) {
             return Ok(regex.is_match(os_version));
         }
@@ -323,9 +339,11 @@ fn matches_os_version(pattern: &str, os_version: &str) -> Result<bool> {
     let mut cache = OS_VERSION_REGEXES
         .lock()
         .unwrap_or_else(|error| error.into_inner());
+
     if cache.len() < 64 {
         cache.insert(pattern.to_owned(), regex);
     }
+
     Ok(matched)
 }
 

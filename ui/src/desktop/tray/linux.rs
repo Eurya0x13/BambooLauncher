@@ -10,6 +10,7 @@ impl ksni::Tray for Tray {
     fn id(&self) -> String {
         "bamboo-launcher".into()
     }
+
     fn title(&self) -> String {
         "Bamboo Launcher".into()
     }
@@ -34,6 +35,7 @@ impl ksni::Tray for Tray {
             .iter()
             .map(|item| {
                 let action = item.action;
+
                 ksni::menu::StandardItem {
                     label: item.label.replace('_', "__"),
                     enabled: item.enabled,
@@ -57,10 +59,12 @@ pub(super) fn run(menu: Menu, updates: Receiver<Menu>, actions: Sender<Action>) 
             return;
         }
     };
+
     while let Ok(next) = updates.recv_blocking() {
         if handle.update(|tray| tray.menu = next).is_none() {
             return;
         }
     }
+
     handle.shutdown().wait();
 }

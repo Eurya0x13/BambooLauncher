@@ -6,6 +6,7 @@ fn installing_does_not_overwrite_an_existing_mod_and_restores_disabled_state() -
     let scratch = tempfile::tempdir()?;
     let directory = scratch.path();
     let mut instance = Instance::new(1, "Test".into(), "1.20.1".into(), Loader::Fabric, None);
+
     instance.directory = Some(directory.to_owned());
     let record = ModRecord {
         project_id: "TestMod1".into(),
@@ -20,6 +21,7 @@ fn installing_does_not_overwrite_an_existing_mod_and_restores_disabled_state() -
     let stage = || -> Result<StagedMods> {
         let directory = tempfile::tempdir_in(directory)?;
         fs::write(directory.path().join(&record.filename), b"downloaded")?;
+
         Ok(StagedMods {
             directory,
             records: vec![record.clone()],
@@ -40,6 +42,7 @@ fn installing_does_not_overwrite_an_existing_mod_and_restores_disabled_state() -
     remove_mod(directory, &record)?;
     assert!(installed(directory)?.is_empty());
     assert!(!disabled.exists());
+
     Ok(())
 }
 
@@ -48,6 +51,7 @@ fn manually_added_jar_can_be_toggled_and_removed_without_a_manifest() -> Result<
     let scratch = tempfile::tempdir()?;
     let root = scratch.path();
     let mods = root.join("game/mods");
+
     fs::create_dir_all(&mods)?;
     fs::write(mods.join("manually-added.jar.disabled"), b"disabled")?;
     fs::write(mods.join("readme.txt"), b"metadata")?;
@@ -61,5 +65,6 @@ fn manually_added_jar_can_be_toggled_and_removed_without_a_manifest() -> Result<
     remove_mod(root, record)?;
     assert!(installed(root)?.is_empty());
     assert!(mods.join("readme.txt").is_file());
+
     Ok(())
 }

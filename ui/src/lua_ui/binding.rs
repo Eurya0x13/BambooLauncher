@@ -131,6 +131,7 @@ impl<T: PartialEq> Binding<T> {
             }
             _ => (None, Scalar::from_lua(value, lua)?),
         };
+
         Ok(Self {
             source,
             value: decode(current)?,
@@ -142,9 +143,12 @@ impl<T: PartialEq> Binding<T> {
         let Some(source) = &self.source else {
             return Ok(false);
         };
+
         let next = (self.decode)(read(source)?)?;
         let changed = self.value != next;
+
         self.value = next;
+
         Ok(changed)
     }
 

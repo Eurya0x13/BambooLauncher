@@ -78,6 +78,7 @@ int bamboo_launch(ANativeActivity *activity) {
     const char *files = activity->internalDataPath;
     char jre[PATH_MAX], libraries[PATH_MAX], aliases[PATH_MAX];
     Dl_info info;
+
     if (!files || !dladdr((void *)bamboo_launch, &info) ||
         strlcpy(libraries, info.dli_fname, sizeof(libraries)) >= sizeof(libraries) ||
         snprintf(jre, sizeof(jre), "%s/java21", files) >= (int)sizeof(jre) ||
@@ -85,11 +86,14 @@ int bamboo_launch(ANativeActivity *activity) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Unable to locate the game runtime");
         return 1;
     }
+
     char *end = strrchr(libraries, '/');
     if (!end) {
         return 1;
     }
+
     *end = '\0';
+
     if (!bamboo_configure_mobilegl(files)) {
         return 1;
     }
@@ -99,19 +103,24 @@ int bamboo_launch(ANativeActivity *activity) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Probe requires one LWJGL profile");
         return 1;
     }
+
     if (!mkdtemp(aliases)) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Creating probe LWJGL directory failed (%s)",
                             strerror(errno));
         return 1;
     }
+
     char error[PATH_MAX + 256];
     int result = 1;
+
     if (bamboo_lwjgl_stage(lwjgl, libraries, aliases, error, sizeof(error))) {
         result = run_probe(files, jre, libraries, info.dli_fname, aliases);
         bamboo_lwjgl_unstage(lwjgl, aliases);
     } else {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", error);
     }
+
     rmdir(aliases);
+
     return result;
 }

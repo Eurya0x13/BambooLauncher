@@ -36,9 +36,11 @@ final class GpuHudPatch implements Opcodes {
             Instrumentation instrumentation) throws IOException {
         String client = findClient(jar, loader);
         if (client == null) return false;
+
         byte[] expected = ClientPatches.patchClasses(jar, loader, Set.of(client), (name, bytes) ->
                 bytes).get(client);
         if (transform(expected) == null) return false;
+
         instrumentation.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader definingLoader, String name, Class<?> type,
@@ -48,6 +50,7 @@ final class GpuHudPatch implements Opcodes {
                 return GpuHudPatch.transform(bytes);
             }
         });
+
         return true;
     }
 
@@ -56,9 +59,11 @@ final class GpuHudPatch implements Opcodes {
         String original = findClient(jar, null);
         if (original == null || transform(ClientPatches.patchClasses(jar, null, Set.of(original),
                 (name, bytes) -> bytes).get(original)) == null) return;
+
         Module helper = Class.forName(SAMPLER.replace('/', '.'), false, null).getModule();
         ClassLoader system = ClassLoader.getSystemClassLoader();
         boolean neoforge = "neoforge".equals(mode);
+
         instrumentation.addTransformer(new ClassFileTransformer() {
             private volatile Target target;
 
@@ -78,26 +83,32 @@ final class GpuHudPatch implements Opcodes {
                             if (owner != null) target = new Target(loader, owner);
                             return null;
                         }
+
                         Target current = target;
                         if (current == null || loader != current.loader() ||
                                 !name.equals(current.name()))
                             return null;
                     }
+
                     byte[] patched = GpuHudPatch.transform(bytes);
                     if (patched == null) {
                         System.err.println("Bamboo F3: using original GPU sampling " +
                                 "(unsupported loaded client)");
                         return null;
                     }
+
                     if (module != null && module.isNamed() && !module.canRead(helper)) {
                         instrumentation.redefineModule(module, Set.of(helper), java.util.Map.of(),
                                 java.util.Map.of(), Set.of(), java.util.Map.of());
                     }
+
                     System.err.println("Bamboo F3: GPU HUD sampling enabled (1 Hz)");
+
                     return patched;
                 } catch (RuntimeException | LinkageError error) {
                     System.err.println("Bamboo F3: using original GPU sampling (" + error + ")");
                 }
+
                 return null;
             }
         });
@@ -114,9 +125,11 @@ final class GpuHudPatch implements Opcodes {
     private static String findClient(byte[] main) {
         ClassNode entry = new ClassNode(ASM9);
         new ClassReader(main).accept(entry, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+
         for (MethodNode method : entry.methods) {
             if (!method.name.equals("main") || !method.desc.equals("([Ljava/lang/String;)V"))
                 continue;
+
             boolean initialized = false;
             for (AbstractInsnNode insn : method.instructions) {
                 // Vanilla Main constructs Minecraft after initializing the render thread.
@@ -124,11 +137,13 @@ final class GpuHudPatch implements Opcodes {
                         creation.getOpcode() == NEW) {
                     return creation.desc;
                 }
+
                 if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKESTATIC
                         && call.owner.equals(RENDER_SYSTEM) && call.name.equals("initRenderThread")
                         && call.desc.equals("()V")) initialized = true;
             }
         }
+
         return null;
     }
 
@@ -136,6 +151,7 @@ final class GpuHudPatch implements Opcodes {
         ClassReader reader = new ClassReader(bytes);
         ClassNode type = new ClassNode(ASM9);
         reader.accept(type, 0);
+
         for (MethodNode method : type.methods) {
             if (method.desc.equals("(Z)V") && (method.access & ACC_STATIC) == 0 &&
                     patch(method, type.name)) {
@@ -144,6 +160,7 @@ final class GpuHudPatch implements Opcodes {
                 return writer.toByteArray();
             }
         }
+
         return null;
     }
 
@@ -152,20 +169,24 @@ final class GpuHudPatch implements Opcodes {
                 .filter(insn -> insn.getOpcode() >= 0).toArray(AbstractInsnNode[]::new);
         int fpsUpdate = -1;
         int hud = -1;
+
         for (int i = 0; i < ops.length; i++) {
             if (ops[i] instanceof LdcInsnNode constant && "fpsUpdate".equals(constant.cst))
                 fpsUpdate = i;
+
             if (hudCondition(ops, i, client)) {
                 if (hud >= 0) return false;
                 hud = i;
             }
         }
+
         if (fpsUpdate < 0 || hud < 0) return false;
 
         FieldInsnNode duration = null;
         FieldInsnNode utilization = null;
         AbstractInsnNode zero = null;
         int flag = -1;
+
         // The result is GPU ns * 100 / the frame's wall time.
         for (int i = fpsUpdate + 1; i + 2 < ops.length; i++) {
             if (ops[i] instanceof FieldInsnNode field && field.getOpcode() == GETFIELD &&
@@ -178,6 +199,7 @@ final class GpuHudPatch implements Opcodes {
                 utilization = result;
             }
         }
+
         if (duration == null) return false;
         for (int i = 1; i < fpsUpdate; i++) {
             if (ops[i] instanceof FieldInsnNode field && field.getOpcode() == PUTFIELD
@@ -186,6 +208,7 @@ final class GpuHudPatch implements Opcodes {
                 zero = ops[i - 1];
             }
         }
+
         if (zero == null) return false;
         for (int i = hud + 2; i + 4 < fpsUpdate; i++) {
             if (ops[i] instanceof VarInsnNode local &&
@@ -198,12 +221,15 @@ final class GpuHudPatch implements Opcodes {
                 break;
             }
         }
+
         if (flag < 0) return false;
+
         FieldInsnNode durationStore = null;
         for (int i = 0; i < ops.length; i++) {
             if (ops[i] instanceof FieldInsnNode field && field.getOpcode() == PUTFIELD
                     && sameField(field, duration)) durationStore = field;
         }
+
         if (durationStore == null) return false;
 
         method.instructions.insert(ops[hud], hook("request", "(Z)Z"));
@@ -220,6 +246,7 @@ final class GpuHudPatch implements Opcodes {
         end.add(hook("endFrame", "(ZJ)V"));
         method.instructions.insert(durationStore, end);
         method.instructions.insert(duration, hook("duration", "(J)J"));
+
         return true;
     }
 
@@ -236,12 +263,15 @@ final class GpuHudPatch implements Opcodes {
                 !recorder.desc.equals("L" + recording.owner + ";") ||
                 !(ops[i + 5] instanceof JumpInsnNode recordingBranch))
             return false;
+
         if (recordingBranch.getOpcode() != IFEQ && (recordingBranch.getOpcode() != IFNE ||
                 recordingBranch.label != debugBranch.label))
             return false;
+
         if (call.desc.equals("()Z") && ops[i - 1] instanceof MethodInsnNode getter
                 && getter.getOpcode() == INVOKEVIRTUAL && getter.owner.equals(client)
                 && getter.desc.equals("()L" + call.owner + ";")) return true;
+
         // Newer clients ask the debug-entry list about the GPU utilization entry.
         return ops[i - 1] instanceof FieldInsnNode entry && entry.getOpcode() == GETSTATIC
                 && entry.desc.startsWith("L") && call.desc.equals("(" + entry.desc + ")Z");
@@ -260,6 +290,7 @@ final class GpuHudPatch implements Opcodes {
                     return true;
             }
         }
+
         return false;
     }
 

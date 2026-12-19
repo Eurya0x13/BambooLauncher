@@ -59,10 +59,12 @@ fn respects_pinned_dependencies_across_the_selected_batch() -> Result<()> {
         false,
     );
     let mut inputs = vec![dependency, dependant];
+
     assert!(check_dependencies(&inputs).is_err());
     inputs[1].selected = true;
     assert!(check_dependencies(&inputs).is_ok());
     inputs[0].installed.enabled = false;
     assert!(check_dependencies(&inputs).is_err());
+
     Ok(())
 }

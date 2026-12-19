@@ -44,8 +44,10 @@ final class GameEditConnection extends BaseInputConnection {
         if (ed.length() == 0 || ed.charAt(0) != SENTINEL) {
             ed.insert(0, String.valueOf(SENTINEL));
         }
+
         int start = Selection.getSelectionStart(ed);
         int end = Selection.getSelectionEnd(ed);
+
         if (start < SENTINEL_CURSOR || end < SENTINEL_CURSOR) {
             int clampedStart = Math.max(SENTINEL_CURSOR, start);
             int clampedEnd = Math.max(SENTINEL_CURSOR, end);
@@ -65,23 +67,28 @@ final class GameEditConnection extends BaseInputConnection {
     private String currentUserText() {
         Editable ed = getEditable();
         if (ed.length() <= SENTINEL_CURSOR) return "";
+
         StringBuilder builder = new StringBuilder(ed.length() - SENTINEL_CURSOR);
         for (int i = 0; i < ed.length(); i++) {
             char c = ed.charAt(i);
             if (c != SENTINEL) builder.append(c);
         }
+
         return builder.toString();
     }
 
     private void maybeSyncSelection() {
         if (batchDepth > 0 || !active || imm == null || !target.isAttachedToWindow()) return;
+
         Editable ed = getEditable();
         int selStart = Math.max(SENTINEL_CURSOR, Selection.getSelectionStart(ed));
         int selEnd = Math.max(SENTINEL_CURSOR, Selection.getSelectionEnd(ed));
         int compStart = getComposingSpanStart(ed);
         int compEnd = getComposingSpanEnd(ed);
+
         if (compStart >= 0 && compStart < SENTINEL_CURSOR) compStart = SENTINEL_CURSOR;
         if (compEnd >= 0 && compEnd < compStart) compStart = compEnd = -1;
+
         imm.updateSelection(target, selStart, selEnd, compStart, compEnd);
     }
 
@@ -93,55 +100,73 @@ final class GameEditConnection extends BaseInputConnection {
                 destination.edit(points, 0, 0, 0);
             }
         }
+
         resetToSentinel(true);
     }
 
-    @Override public boolean beginBatchEdit() {
+    @Override
+    public boolean beginBatchEdit() {
         batchDepth++;
         return true;
     }
 
-    @Override public boolean endBatchEdit() {
+    @Override
+    public boolean endBatchEdit() {
         if (batchDepth > 0) batchDepth--;
         if (batchDepth == 0) maybeSyncSelection();
         return batchDepth > 0;
     }
 
-    @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
+    @Override
+    public boolean setComposingText(CharSequence text, int newCursorPosition) {
         if (!active) return false;
+
         ensureSentinel();
         boolean result = super.setComposingText(text, newCursorPosition);
         ensureSentinel();
         maybeSyncSelection();
+
         return result;
     }
 
-    @Override public boolean setComposingRegion(int start, int end) {
+    @Override
+    public boolean setComposingRegion(int start, int end) {
         if (!active) return false;
+
         ensureSentinel();
         int clampedStart = Math.max(SENTINEL_CURSOR, start);
         int clampedEnd = Math.max(SENTINEL_CURSOR, end);
         boolean result = super.setComposingRegion(clampedStart, clampedEnd);
+
         maybeSyncSelection();
+
         return result;
     }
 
-    @Override public boolean setSelection(int start, int end) {
+    @Override
+    public boolean setSelection(int start, int end) {
         if (!active) return false;
+
         ensureSentinel();
         int clampedStart = Math.max(SENTINEL_CURSOR, start);
         int clampedEnd = Math.max(SENTINEL_CURSOR, end);
         boolean result = super.setSelection(clampedStart, clampedEnd);
+
         maybeSyncSelection();
+
         return result;
     }
 
-    @Override public boolean commitText(CharSequence text, int cursor) {
+    @Override
+    public boolean commitText(CharSequence text, int cursor) {
         if (!active) return false;
+
         ensureSentinel();
+
         // BaseInputConnection ends its own batch before we clear committed text.
         // Publish only the final cursor, never a transient position in MC's text.
         beginBatchEdit();
+
         try {
             if (!super.commitText(text, cursor)) return false;
             flush();
@@ -151,9 +176,12 @@ final class GameEditConnection extends BaseInputConnection {
         }
     }
 
-    @Override public boolean finishComposingText() {
+    @Override
+    public boolean finishComposingText() {
         if (!active) return false;
+
         beginBatchEdit();
+
         try {
             if (!super.finishComposingText()) return false;
             flush();
@@ -163,21 +191,25 @@ final class GameEditConnection extends BaseInputConnection {
         }
     }
 
-    @Override public void closeConnection() {
+    @Override
+    public void closeConnection() {
         invalidate();
         super.closeConnection();
     }
 
-    @Override public boolean deleteSurroundingText(int before, int after) {
+    @Override
+    public boolean deleteSurroundingText(int before, int after) {
         return deleteAroundCursor(before, after, false);
     }
 
-    @Override public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+    @Override
+    public boolean deleteSurroundingTextInCodePoints(int before, int after) {
         return deleteAroundCursor(before, after, true);
     }
 
     private boolean deleteAroundCursor(int before, int after, boolean codePoints) {
         if (!active || before < 0 || after < 0) return false;
+
         ensureSentinel();
         Editable ed = getEditable();
         if (ed.length() == SENTINEL_CURSOR) {
@@ -192,6 +224,7 @@ final class GameEditConnection extends BaseInputConnection {
         int a = Selection.getSelectionStart(ed), b = Selection.getSelectionEnd(ed);
         int lo = Math.min(a, b), hi = Math.max(a, b);
         if (splitsPair(ed, lo) || splitsPair(ed, hi)) return false;
+
         int left, right;
         if (codePoints) {
             int back = Math.min(before, Character.codePointCount(ed, SENTINEL_CURSOR, lo));
@@ -204,6 +237,7 @@ final class GameEditConnection extends BaseInputConnection {
             if (splitsPair(ed, left)) left--;
             if (splitsPair(ed, right)) right++;
         }
+
         if (right > hi) ed.delete(hi, right);
         if (left < lo) ed.delete(left, lo);
         if (ed.length() == SENTINEL_CURSOR) {
@@ -211,6 +245,7 @@ final class GameEditConnection extends BaseInputConnection {
         } else {
             maybeSyncSelection();
         }
+
         return true;
     }
 
@@ -225,19 +260,24 @@ final class GameEditConnection extends BaseInputConnection {
         destination.edit(null, GameInputKeys.ENTER, 0, 1);
     }
 
-    @Override public boolean performEditorAction(int id) {
+    @Override
+    public boolean performEditorAction(int id) {
         if (!active) return false;
         flushAndEnter();
         return true;
     }
 
-    @Override public boolean sendKeyEvent(KeyEvent event) {
+    @Override
+    public boolean sendKeyEvent(KeyEvent event) {
         if (!active) return false;
+
         int code = event.getKeyCode();
         int mods = (event.isShiftPressed() ? 1 : 0) | (event.isCtrlPressed() ? 2 : 0);
         int key = GameInputKeys.glfw(code, event.isCtrlPressed());
+
         if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null)
             return commitText(event.getCharacters(), 1);
+
         if (key == 0 && !validChar(event.getUnicodeChar())) return false;
         if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
         if (key == GameInputKeys.ENTER) return performEditorAction(EditorInfo.IME_ACTION_GO);
@@ -245,11 +285,13 @@ final class GameEditConnection extends BaseInputConnection {
             if (key == GameInputKeys.BACKSPACE) return deleteSurroundingTextInCodePoints(1, 0);
             if (key == GameInputKeys.DELETE) return deleteSurroundingTextInCodePoints(0, 1);
         }
+
         if (key != 0) {
             destination.edit(null, key, mods, 1);
         } else {
             commitText(new String(Character.toChars(event.getUnicodeChar())), 1);
         }
+
         return true;
     }
 }

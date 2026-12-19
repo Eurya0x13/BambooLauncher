@@ -11,6 +11,7 @@ fn summarizes_known_releases_without_bridging_missing_versions() {
         special: HashMap::new(),
     };
     let supported = ["1.20.4", "1.20", "1.20.1", "1.20.3", "24w10a", "1.20.4"].map(String::from);
+
     assert_eq!(
         catalog.supported_labels(&supported).releases,
         ["1.20–1.20.1", "1.20.3–1.20.4"]
@@ -39,6 +40,7 @@ fn classifies_special_versions_even_before_loading_the_catalog() {
     .map(String::from);
     let summary = GameVersions::default().supported_labels(&supported);
     assert!(summary.releases.is_empty());
+
     for (kind, entries) in [
         (SpecialVersionKind::Preview, &supported[..2]),
         (SpecialVersionKind::Candidate, &supported[2..4]),
@@ -76,6 +78,7 @@ fn checks_the_exact_minecraft_and_loader_pair_and_selects_an_installable_jar() -
     assert!(!version.compatible("1.20.1", Loader::Vanilla));
     assert!(!version.compatible("1.20.2", Loader::Fabric));
     assert_eq!(version.main_file().unwrap().filename, "test.jar");
+
     Ok(())
 }
 
@@ -119,6 +122,7 @@ fn checks_content_game_versions_and_selects_the_primary_pack_zip() -> Result<()>
     assert!(!valid_zip_name("folder/pack.zip"));
     assert!(!valid_zip_name("材质.zip "));
     assert!(!valid_zip_name("xyz"));
+
     Ok(())
 }
 

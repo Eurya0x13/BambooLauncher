@@ -38,30 +38,37 @@ public final class LegacyHardwareAgent {
 
     public static void premain(String arguments, Instrumentation instrumentation) {
         TextWidgetPatch.install(instrumentation, arguments);
+
         if (!Boolean.getBoolean("bamboo.probe.pacingHandoff")) {
             instrumentation.addTransformer(new ClassFileTransformer() {
                 public byte[] transform(ClassLoader loader, String name, Class<?> type,
                         ProtectionDomain domain, byte[] bytes) {
                     if (loader == null || type != null || !FrameLimitHook.matches(name))
                         return null;
+
                     String kind = loader.getClass().getName();
                     if (loader != ClassLoader.getSystemClassLoader() &&
                             !kind.endsWith(".KnotClassLoader") &&
                             !kind.endsWith(".KnotCompatibilityClassLoader") &&
                             !kind.startsWith("cpw.mods.modlauncher."))
                         return null;
+
                     return FrameLimitHook.transform(bytes, false);
                 }
             });
         }
+
         if (Boolean.getBoolean("bamboo.android.textInputOnly")) return;
+
         final ClassLoader game = ClassLoader.getSystemClassLoader();
         String sha1 = System.getProperty("bamboo.android.clientSha1");
         String loader = System.getProperty("bamboo.android.gameLoader", "vanilla");
+
         if ("forge".equals(loader)) {
             installStartup(arguments, game, instrumentation, true);
             return;
         }
+
         if (arguments != null && Boolean.getBoolean("bamboo.android.legacyMobileGL")) {
             try {
                 Path client = Paths.get(arguments);
@@ -74,6 +81,7 @@ public final class LegacyHardwareAgent {
                         error + ")");
             }
         }
+
         instrumentation.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> redefining,
@@ -121,9 +129,12 @@ public final class LegacyHardwareAgent {
         final boolean cpu = cpu189 || CPU_CLASS.equals(name);
         final boolean client = GAME_CLIENT.equals(name);
         final boolean overlay = DEBUG_OVERLAY.equals(name);
+
         if (!cpu && !client && !overlay) return null;
+
         String hash = cpu189 ? CPU_HASH_189 : cpu ? CPU_HASH : client ? CLIENT_HASH : OVERLAY_HASH;
         BigInteger expected = new BigInteger(hash, 16);
+
         if (!expected.equals(new BigInteger(1, MessageDigest.getInstance("SHA-256").digest(bytes))))
             return null;
 
@@ -134,6 +145,7 @@ public final class LegacyHardwareAgent {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(reader, client ? ClassWriter.COMPUTE_MAXS : 0);
         int[] patched = {0, 0};
+
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
             public MethodVisitor visitMethod(int access, String name, String desc, String generic,
@@ -143,7 +155,9 @@ public final class LegacyHardwareAgent {
                     return name.equals("az") && desc.equals("()V") ? timeFrame(target, patched)
                             : target;
                 }
+
                 if (!name.equals(method) || !desc.equals(signature)) return target;
+
                 return new MethodVisitor(Opcodes.ASM9, target) {
                     @Override
                     public void visitInsn(int op) {
@@ -152,15 +166,18 @@ public final class LegacyHardwareAgent {
                                     cpu ? "cpuName" : "addUsageLines", decoration, false);
                             patched[0]++;
                         }
+
                         super.visitInsn(op);
                     }
                 };
             }
         }, 0);
+
         if (patched[0] != (cpu || client ? 1 : 2) || patched[1] != (client ? 1 : 0)) {
             throw new IllegalStateException("unexpected legacy hardware display methods in " +
                     name);
         }
+
         return writer.toByteArray();
     }
 
@@ -185,6 +202,7 @@ public final class LegacyHardwareAgent {
                             false);
                     patched[1]++;
                 }
+
                 super.visitMethodInsn(op, owner, name, desc, itf);
             }
         };

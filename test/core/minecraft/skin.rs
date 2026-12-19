@@ -18,6 +18,7 @@ fn skin_validation_and_rename_do_not_change_other_profiles() -> Result<()> {
     ] {
         assert!(Skin::new(&invalid, Model::Classic).is_err());
     }
+
     assert!(Skin::new(&png(64, 32), Model::Slim).is_err());
     assert!(Skin::new(&png(64, 32), Model::Classic).is_ok());
     let mut bytes = png(64, 64);
@@ -25,12 +26,14 @@ fn skin_validation_and_rename_do_not_change_other_profiles() -> Result<()> {
     let skin = Skin::new(&bytes, Model::Slim)?;
     let mut users = store::Accounts::default();
     let id = users.add("Alice")?;
+
     users.add("Bob")?;
     users.set_skin(id, Some(skin))?;
     users.set_cape(id, Some(Uuid::nil()))?;
     let mut users: store::Accounts = serde_json::from_slice(&serde_json::to_vec(&users)?)?;
     let new = users.rename(id, "AliceX")?;
     let skin = users.profiles[0].skin.as_ref().unwrap();
+
     assert_eq!(skin.model, Model::Slim);
     assert_eq!(skin.pixels()?, png(64, 64));
     assert!(users.profiles[1].skin.is_none());
@@ -38,6 +41,7 @@ fn skin_validation_and_rename_do_not_change_other_profiles() -> Result<()> {
     assert_eq!(users.profiles[0].cape, Some(Uuid::nil()));
     assert!(users.profiles[1].cape.is_none());
     assert!(users.profiles[0].skin.is_none());
+
     Ok(())
 }
 
@@ -58,6 +62,7 @@ fn multipart_upload_and_active_cape_follow_services_contract() -> Result<()> {
     }))?;
     assert!(profile.capes[0].active());
     assert_eq!(profile.active_model(), Some(Model::Slim));
+
     Ok(())
 }
 
@@ -79,6 +84,7 @@ fn online_changes_target_the_correct_resource_with_private_authorization() -> Re
         assert_eq!(request.uri().to_string(), format!("{PROFILE}{path}"));
         assert!(request.headers()["Authorization"].is_sensitive());
         assert_eq!(request.headers()["Authorization"], "Bearer fixture");
+
         match method {
             "DELETE" => assert!(request.body().is_empty()),
             "PUT" => assert_eq!(
@@ -103,6 +109,7 @@ fn online_changes_target_the_correct_resource_with_private_authorization() -> Re
             }
         }
     }
+
     Ok(())
 }
 
@@ -113,6 +120,7 @@ fn local_agent_uses_only_bundled_files() -> Result<()> {
     let pixels = png(64, 64);
     let skin = Skin::new(&pixels, Model::Slim)?;
     let agent = local_agent(Uuid::nil(), root.path(), &assets, &skin, None)?;
+
     assert!(fs::read(agent.jar)?.starts_with(b"PK"));
     let url = url::Url::parse(
         agent.properties[0]
@@ -129,6 +137,7 @@ fn local_agent_uses_only_bundled_files() -> Result<()> {
             assert_eq!(fs::read(entry.path())?, pixels);
         }
     }
+
     lengths.sort();
     assert_eq!(lengths, [40, 64]);
     let cape = png(64, 32);
@@ -138,7 +147,9 @@ fn local_agent_uses_only_bundled_files() -> Result<()> {
             .strip_prefix("-Dbamboo.cape.url=")
             .unwrap(),
     )?;
+
     assert_eq!(fs::read(url.to_file_path().unwrap())?, cape);
+
     Ok(())
 }
 
@@ -152,6 +163,7 @@ fn wardrobe_cache_is_private_scoped_and_recoverable() -> Result<()> {
         "skins":[{"variant":"SLIM","state":"ACTIVE","url":"http://textures.minecraft.net/texture/abc123"}],
         "capes":[{"id":other,"state":"ACTIVE","alias":"Example","url":"https://example.com/?secret"}]
     }))?;
+
     profile.persist(root.path())?;
     let path = wardrobe_path(root.path(), id);
     let bytes = fs::read_to_string(&path)?;
@@ -167,5 +179,6 @@ fn wardrobe_cache_is_private_scoped_and_recoverable() -> Result<()> {
     assert!(read_cached(root.path(), id).is_none());
     forget_wardrobe(root.path(), id);
     assert!(!path.exists());
+
     Ok(())
 }

@@ -34,9 +34,11 @@ final class NeoForgePerformance {
                 try {
                     byte[] patched = patch(input);
                     if (patched == null) return null;
+
                     agent.redefineModule(module, Set.of(helper), Map.of(), Map.of(), Set.of(),
                             Map.of());
                     System.err.println("Bamboo: NeoForge startup CPU sampling active");
+
                     return patched;
                 } catch (Exception | LinkageError error) {
                     System.err.println("Bamboo: NeoForge startup CPU sampling unavailable (" +
@@ -50,17 +52,22 @@ final class NeoForgePerformance {
     static byte[] patch(byte[] bytes) {
         ClassReader reader = new ClassReader(bytes);
         if (!DISPLAY.equals(reader.getClassName())) return null;
+
         ClassNode type = new ClassNode();
         reader.accept(type, 0);
+
         for (MethodNode update : type.methods) {
             if (!update.name.equals("update") || !update.desc.equals("()V")) continue;
+
             MethodInsnNode process = null;
             MethodInsnNode systemFormat = null;
+
             for (AbstractInsnNode instruction : update.instructions) {
                 if (!(instruction instanceof MethodInsnNode call) ||
                         call.getOpcode() != INVOKEINTERFACE || !call.owner.equals(OS) ||
                         !call.desc.equals("()D"))
                     continue;
+
                 if (call.name.equals("getProcessCpuLoad")) {
                     if (process != null) return null;
                     process = call;
@@ -70,15 +77,19 @@ final class NeoForgePerformance {
                     if (systemFormat == null) return null;
                 }
             }
+
             if (process == null || systemFormat == null) return null;
+
             update.instructions.set(process, new MethodInsnNode(INVOKESTATIC, CPU, "processLoad",
                     "(L" + OS + ";)D", false));
             update.instructions.set(systemFormat, new MethodInsnNode(INVOKESTATIC, CPU,
                     "formatSystemLoad", FORMAT, false));
             ClassWriter writer = new ClassWriter(reader, 0);
             type.accept(writer);
+
             return writer.toByteArray();
         }
+
         return null;
     }
 
@@ -87,12 +98,14 @@ final class NeoForgePerformance {
             if (insn instanceof JumpInsnNode || insn.getOpcode() == ARETURN ||
                     insn.getOpcode() == RETURN)
                 break;
+
             if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKESTATIC &&
                     call.owner.equals("java/lang/String") && call.name.equals("format") &&
                     call.desc.equals(FORMAT)) {
                 return call;
             }
         }
+
         return null;
     }
 }

@@ -66,11 +66,13 @@ impl<'a> FormDialog<'a> {
         let colors = palette(cx);
         let exit = self.exit;
         let viewport = window.viewport_size();
+
         let inset = if cfg!(target_os = "android") && viewport.height < COMPACT_HEADER_HEIGHT {
             SPACE_S4
         } else {
             SPACE_S6
         };
+
         Dialog::new(cx)
             .accessibility_label(self.title)
             .focus_handle(self.focus.clone())

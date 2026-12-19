@@ -13,7 +13,9 @@ final class DownloadLifecycle {
         if (attached) return Action.REFRESH;
         if (starting) return Action.WAIT;
         if (active == 0) return Action.IDLE;
+
         starting = true;
+
         return Action.START;
     }
 

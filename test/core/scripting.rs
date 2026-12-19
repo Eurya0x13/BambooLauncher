@@ -24,6 +24,7 @@ fn keeps_states_separate_and_preserves_script_errors() {
     let error = first
         .run::<()>("@broken.lua", b"value = 42\nerror('script failed')")
         .unwrap_err();
+
     assert!(error.to_string().contains("broken.lua:2: script failed"));
     assert_eq!(first.run::<i64>("=first", b"return value").unwrap(), 42);
     assert!(
@@ -69,6 +70,7 @@ fn requires_the_native_downloader_as_an_ordinary_lua_module() {
             "#,
         )
         .unwrap();
+
     assert!(module_is_cached);
     assert!(
         lua.run::<()>("=unavailable", b"require('missing')")
@@ -108,6 +110,7 @@ fn native_download_binding_tracks_a_real_transfer_without_a_view() {
                 break;
             }
         }
+
         let len = body.len();
         write!(
             stream,
@@ -131,21 +134,25 @@ fn native_download_binding_tracks_a_real_transfer_without_a_view() {
         "#,
         data.len(),
     );
+
     lua.run::<()>("=main.lua", start.as_bytes()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let progress = lua
             .run::<Option<f32>>("=progress", b"return binding:get()")
             .unwrap();
+
         if progress == Some(0.5) {
             break;
         }
+
         assert!(
             Instant::now() < deadline,
             "binding never reported halfway: {progress:?}"
         );
         thread::sleep(Duration::from_millis(10));
     }
+
     lua.run::<()>(
         "=pause",
         br#"
@@ -248,6 +255,7 @@ fn core_modules_compose_in_one_main_lua_without_a_window() {
         )
         .unwrap();
     let staged = std::path::PathBuf::from(staged);
+
     assert_eq!(file, "example.jar");
     assert_eq!(
         std::fs::read(staged.join(file)).unwrap(),

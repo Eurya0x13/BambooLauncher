@@ -34,6 +34,7 @@ impl Transition {
         if now.duration_since(self.started) >= self.duration {
             return self.to;
         }
+
         self.from + (self.to - self.from) * motion_progress(self.started, now, self.duration)
     }
 
@@ -66,6 +67,7 @@ impl Transition {
         if self.from == self.to || now.duration_since(self.started) >= self.duration {
             return (self.to, false);
         }
+
         window.request_animation_frame();
         (self.value(now), true)
     }
@@ -87,6 +89,7 @@ pub(crate) fn motion_progress(started: Instant, now: Instant, duration: Duration
     if elapsed >= duration {
         return 1.;
     }
+
     ease_out(elapsed.as_secs_f32() / duration.as_secs_f32())
 }
 
@@ -120,6 +123,7 @@ impl Slide {
         if t >= 1. {
             return None;
         }
+
         let pulse = 16. * t * t * (1. - t) * (1. - t);
         Some(self.from * (1. - ease_out(t)) + self.cue * pulse)
     }
@@ -133,6 +137,7 @@ pub(crate) fn selection_amount(
 ) -> f32 {
     let now = Instant::now();
     let target = if selected { 1. } else { 0. };
+
     let state = window.with_element_namespace(id, |window| {
         window.use_keyed_state("selection-motion", cx, |_, _| {
             Cell::new(Transition::settled(target, now))
@@ -142,7 +147,9 @@ pub(crate) fn selection_amount(
     let next = state
         .get()
         .retarget(target, now, MOTION_FAST, cx.reduce_motion());
+
     state.set(next);
+
     next.sample(now, window).0
 }
 
@@ -172,19 +179,23 @@ impl RenderOnce for DisclosureBody {
         let now = Instant::now();
         let open = self.content.is_some();
         let target = if open { 1. } else { 0. };
+
         let state = window.use_keyed_state(self.id, cx, |_, _| DisclosureState {
             transition: Cell::new(Transition::settled(target, now)),
             height: Cell::new(Pixels::ZERO),
         });
         let value = state.read(cx);
         let duration = if open { MOTION_NORMAL } else { MOTION_FAST };
+
         let next = value
             .transition
             .get()
             .retarget(target, now, duration, cx.reduce_motion());
+
         value.transition.set(next);
         let (amount, running) = next.sample(now, window);
         let height = value.height.get() * amount;
+
         div()
             .w_full()
             .flex()
@@ -232,6 +243,7 @@ struct StateFeedback {
 impl RenderOnce for StateFeedback {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = Instant::now();
+
         self.element.when_some(
             self.started.filter(|&started| {
                 !cx.reduce_motion() && now.duration_since(started) < MOTION_FAST

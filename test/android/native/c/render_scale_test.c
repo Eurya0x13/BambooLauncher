@@ -9,11 +9,13 @@ int main(void) {
     assert(bamboo_view_bottom(-1, 1080, 864) == -1);
     assert(bamboo_view_bottom(INT_MAX, 1080, 864) == INT_MAX);
     assert(bamboo_view_bottom(432, 1080, 864) == 540);
+
     for (int i = 0; i < 1081; i++) {
         double y = bamboo_buffer_position(i, 1081, 811);
         assert(fabs(y * 1081 / 811 - i) < 1e-8);
         int anchor = bamboo_view_bottom((int)y, 1081, 811);
         assert(anchor <= i && i - anchor <= 1);
     }
+
     return 0;
 }

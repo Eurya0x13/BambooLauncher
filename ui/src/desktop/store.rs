@@ -61,6 +61,7 @@ fn home_instance(library: &Library, preference: &Path) -> Option<super::model::I
     let directory = File::open(preference)
         .ok()
         .and_then(|file| serde_json::from_reader::<_, PathBuf>(BufReader::new(file)).ok());
+
     directory
         .and_then(|directory| {
             library
@@ -180,6 +181,7 @@ impl Record {
             }),
         }
     }
+
     pub(super) fn into_instance(self, id: super::model::ItemId) -> Result<Instance> {
         let mut instance = Instance::new(id, self.name, self.version, self.loader, self.build);
         instance.version_kind = self.kind;
@@ -190,9 +192,11 @@ impl Record {
             jvm_args: (!self.args.trim().is_empty()).then_some(self.args),
             ..InstanceOptions::default()
         });
+
         if self.game_location == GameLocation::Shared {
             instance.shared_directory = Some(shared_directory()?);
         }
+
         instance.icon = self.icon.into();
         instance.pack = self.pack.map(|pack| InstalledPack {
             record: pack.record,
@@ -200,6 +204,7 @@ impl Record {
                 .icon
                 .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes))),
         });
+
         Ok(instance)
     }
 }
@@ -215,6 +220,7 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
     let roots = std::iter::once(private);
     let mut failed = 0;
     let mut saved = Vec::new();
+
     for root in roots {
         let path = root.join("instances");
         let entries = match fs::read_dir(&path) {
@@ -229,21 +235,25 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
             #[cfg(not(target_os = "android"))]
             Err(error) => return Err(error).with_context(|| tr_format!("读取 {}", path.display())),
         };
+
         for entry in entries {
             let Ok(entry) = entry else {
                 failed += 1;
                 continue;
             };
+
             if !entry.file_type().is_ok_and(|kind| kind.is_dir())
                 || !entry.file_name().to_string_lossy().starts_with("instance-")
             {
                 continue;
             }
+
             if let Err(error) = restore::recover(&entry.path()) {
                 log::warn!("Rollback recovery: {error:#}");
                 failed += 1;
                 continue;
             }
+
             if let Err(error) = pack_update::recover_pack_update(&entry.path()) {
                 log::warn!(
                     "Pack update recovery for {}: {error:#}",
@@ -251,6 +261,7 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
                 );
                 failed += 1;
             }
+
             let file = match File::open(entry.path().join(CONFIG_FILE)) {
                 Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -263,20 +274,26 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
                 .metadata()
                 .and_then(|metadata| metadata.modified())
                 .ok();
+
             match serde_json::from_reader::<_, Record>(BufReader::new(file)) {
                 Ok(record) => saved.push((time, entry.path(), record)),
                 Err(_) => failed += 1,
             }
         }
     }
+
     saved.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+
     for (_, path, record) in saved {
         let id = library.allocate_id();
         let mut instance = record.into_instance(id)?;
+
         if instance.launch_version.is_none() {
             instance.launch_version = Some(instance.version.clone());
         }
+
         instance.directory = Some(path);
+
         if let Some(shared) = instance.shared_directory.as_ref().and_then(|directory| {
             library
                 .instances
@@ -289,8 +306,10 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
         } else {
             failed += load_instance_contents(&mut instance, &mut library);
         }
+
         library.instances.push(instance);
     }
+
     if let Ok(root) = minecraft::data_dir() {
         library.local_game_versions = library
             .instances
@@ -301,7 +320,9 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
             .local_game_versions
             .retain(|version| minecraft::launch::has_local_game_version(&root, version));
     }
+
     library.home = home_instance(&library, &home);
+
     Ok((library, failed))
 }
 
@@ -309,7 +330,9 @@ pub(super) fn load_instance_contents(instance: &mut Instance, library: &mut Libr
     let Some(directory) = instance.content_directory().map(Path::to_owned) else {
         return 0;
     };
+
     let mut failed = 0;
+
     match mods::installed(&directory) {
         Ok(items) => {
             instance.mods = items
@@ -327,6 +350,7 @@ pub(super) fn load_instance_contents(instance: &mut Instance, library: &mut Libr
         }
         Err(_) => failed += 1,
     }
+
     let worlds = match installed_worlds(&directory) {
         Ok(worlds) => worlds,
         Err(_) => {
@@ -334,6 +358,7 @@ pub(super) fn load_instance_contents(instance: &mut Instance, library: &mut Libr
             return failed;
         }
     };
+
     match installed_content(&directory, &worlds) {
         Ok(items) => {
             instance.assets = items
@@ -354,6 +379,7 @@ pub(super) fn load_instance_contents(instance: &mut Instance, library: &mut Libr
         }
         Err(_) => failed += 1,
     }
+
     instance.worlds = worlds
         .into_iter()
         .map(|record| WorldSave {
@@ -376,8 +402,10 @@ pub(super) fn reload_instance_contents(library: &mut Library, id: super::model::
     else {
         return 0;
     };
+
     let mut instance = library.instances.remove(index);
     let failed = load_instance_contents(&mut instance, library);
+
     instance.mod_updates.invalidate();
     library.instances.insert(index, instance);
     failed
@@ -398,6 +426,7 @@ pub(super) fn save_new_instance(
     record.required_java = version.required_java;
     record.launch_version = Some(version.launch_version.clone());
     write(&directory.path().join(CONFIG_FILE), &record)?;
+
     if let Some(shared) = &instance.shared_directory {
         let game = shared.join("game");
         #[cfg(not(target_os = "android"))]
@@ -405,6 +434,7 @@ pub(super) fn save_new_instance(
         #[cfg(target_os = "android")]
         let created = {
             fs::create_dir_all(shared)?;
+
             match fs::create_dir(&game) {
                 Ok(()) => true,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists && game.is_dir() => {
@@ -413,9 +443,11 @@ pub(super) fn save_new_instance(
                 Err(error) => return Err(error).context(tr!("创建共用游戏目录")),
             }
         };
+
         if let Some((source, records)) = contents {
             shared_game::install_pack(shared, source, records)?;
         }
+
         #[cfg(target_os = "android")]
         if created {
             minecraft::launch::seed_android_options(&game)?;
@@ -428,11 +460,14 @@ pub(super) fn save_new_instance(
         } else {
             fs::create_dir(&game)?;
         }
+
         #[cfg(target_os = "android")]
         minecraft::launch::seed_android_options(&game)?;
     }
+
     ensure!(!destination.try_exists()?, "目标实例目录已存在");
     fs::rename(directory.path(), destination).context(tr!("保存实例目录"))?;
+
     Ok(destination.to_owned())
 }
 
@@ -449,9 +484,11 @@ pub(super) fn save_settings(
     let _lock = minecraft::game_directory::lock(directory)?;
     let file = directory.join(CONFIG_FILE);
     let mut config = load_matching_config(&file, instance)?;
+
     config["name"] = serde_json::Value::String(name.to_owned());
     config["options"] = serde_json::to_value(options)?;
     config["icon"] = serde_json::to_value(SavedIcon::from(icon))?;
+
     write(&file, &config)
 }
 
@@ -472,11 +509,13 @@ pub(super) fn save_loader_change(
         .then(|| minecraft::game_directory::lock(content))
         .transpose()?;
     let _active_game = minecraft::game_directory::lock_if_present(content)?;
+
     #[cfg(not(target_os = "android"))]
     minecraft::game_directory::check_game_processes(content)?;
     let file = directory.join(CONFIG_FILE);
     let mut config = load_matching_config(&file, instance)?;
     let original = config.clone();
+
     config["loader"] =
         serde_json::to_value(loader.map_or(Loader::Vanilla, |loader| loader.loader))?;
     config["build"] = serde_json::to_value(loader.map(|loader| loader.build.as_str()))?;
@@ -491,6 +530,7 @@ pub(super) fn save_loader_change(
     )?;
     write(&file, &config)?;
     point.complete();
+
     Ok(())
 }
 
@@ -526,10 +566,12 @@ pub(super) fn remove(instance: &Instance) -> Result<()> {
         .then(|| minecraft::game_directory::lock(content))
         .transpose()?;
     let _active_game = minecraft::game_directory::lock_if_present(content)?;
+
     #[cfg(not(target_os = "android"))]
     minecraft::game_directory::check_game_processes(content)?;
     #[cfg(windows)]
     drop(_active_game);
+
     match fs::remove_dir_all(directory) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result.with_context(|| tr_format!("删除 {}", directory.display())),
@@ -542,6 +584,7 @@ pub(super) fn write(path: &Path, record: &impl Serialize) -> Result<()> {
     staged.flush()?;
     staged.as_file().sync_all()?;
     staged.persist(path)?;
+
     Ok(())
 }
 
@@ -599,13 +642,16 @@ pub(super) fn apply_mobile_options(
     let file = directory.join(CONFIG_FILE);
     let original = load_matching_config(&file, instance)?;
     let mut updated = original.clone();
+
     updated["options"] = serde_json::to_value(options)?;
     write(&file, &updated)?;
+
     if let Err(error) =
         minecraft::launch::android_advice::apply_distance(&directory.join("game"), distance)
     {
         write(&file, &original)?;
         return Err(error);
     }
+
     Ok(())
 }

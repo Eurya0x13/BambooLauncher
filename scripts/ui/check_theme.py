@@ -24,6 +24,7 @@ def srgb_to_linear(channel):
 def luminance(color):
     if len(color) != 7:
         raise ValueError(f"contrast pairs require opaque colors, got {color}")
+
     red, green, blue = (
         srgb_to_linear(int(color[index:index + 2], 16) / 255)
         for index in (1, 3, 5)
@@ -46,6 +47,7 @@ def read_palettes(theme):
             digits = 8 if role in {"scrim", "shadow"} else 6
             if not re.fullmatch(rf"#[0-9A-Fa-f]{{{digits}}}", color):
                 raise ValueError(f"{name}.{role} must have {digits} hex digits")
+
     return palettes
 
 
@@ -66,6 +68,7 @@ def contrast_groups(rules):
         for foreground in rules["non_text_on_active_surfaces"]
         for background in surfaces
     ]
+
     return {
         "text": (rules["text_min"], text_pairs),
         "non-text": (rules["non_text_min"], non_text_pairs),
@@ -78,23 +81,28 @@ def wallpaper_surfaces(palette, opacity, backdrop):
         channels = bytes.fromhex(palette[role][1:])
         fill = bytes(round(channel * opacity + backdrop * (1 - opacity)) for channel in channels)
         composite[role] = "#" + fill.hex()
+
     return composite
 
 
 def check_contract(contract):
     if contract["schema_version"] not in (1, 2):
         raise ValueError("unsupported design contract schema")
+
     palettes = read_palettes(contract["theme"])
     groups = contrast_groups(contract["contrast"])
     violations = 0
+
     for name, palette in palettes.items():
         for category, (threshold, pairs) in groups.items():
             if not pairs or not 1 <= threshold <= 21:
                 raise ValueError(f"invalid {category} contrast group")
+
             ratios = [(contrast(palette, fg, bg), fg, bg) for fg, bg in pairs]
             minimum, foreground, background = min(ratios)
             print(f"{name} {category}: {len(pairs)} pairs, "
                   f"lowest {minimum:.3f}:1 ({foreground} on {background})")
+
             for ratio, foreground, background in ratios:
                 if ratio < threshold:
                     violations += 1
@@ -103,15 +111,18 @@ def check_contract(contract):
                         f"is {ratio:.3f}:1, requires {threshold}:1",
                         file=sys.stderr,
                     )
+
         if (opacity := contract["theme"].get("wallpaper_control_opacity")) is not None:
             if not 0 <= opacity <= 1:
                 raise ValueError("wallpaper_control_opacity must be between 0 and 1")
+
             checks = (
                 ("text", "surface", "text_min"),
                 ("text_muted", "surface", "text_min"),
                 ("on_selected", "surface_selected", "text_min"),
                 ("border_control", "surface", "non_text_min"),
             )
+
             for backdrop in (0, 255):
                 composite = wallpaper_surfaces(palette, opacity, backdrop)
                 for fg, bg, threshold in checks:
@@ -122,6 +133,7 @@ def check_contract(contract):
                             f"{name} wallpaper {backdrop}: {fg} on {bg} is {ratio:.3f}:1",
                             file=sys.stderr,
                         )
+
     return violations == 0
 
 

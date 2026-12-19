@@ -47,25 +47,32 @@ def glfw_inputs(report, plans, physical_period):
     attempts = {a["id"]: a for a in timeline.get("attempts", ())}
     game_frames = {(f["tid"], f["id"]): f["events"] for f in timeline.get("game_frames", ())}
     by_binding = defaultdict(list)
+
     for key, snapshots in plans.items():
         if len(snapshots) == 1:
             by_binding[key[:2]].append(snapshots[0])
+
     for snapshots in by_binding.values():
         snapshots.sort(key=lambda p: p.observed_ns)
+
     times = {binding: [p.observed_ns for p in snapshots]
              for binding, snapshots in by_binding.items()}
 
     inputs = {}
+
     for frame in report["frame_timeline"]["frames"]:
         binding = frame["surface_generation"], frame["surface_binding"]
         key = (*binding, frame["submission_sequence"])
         a = attempts.get(frame.get("host_attempt_id"))
+
         if (not a or a.get("surface_generation_at_entry") != binding[0]
                 or a.get("game_frame_id") is None or len(a["native_attempts"]) != 1):
             continue
+
         now = a["start_monotonic_ns"]
         if now > frame["swap_begin_monotonic_ns"]:
             continue
+
         tid, game_id = a["tid"], a["game_frame_id"]
         current = game_frames.get((tid, game_id), ())
         ready = [e for e in current if e["phase"] == "draw_ready" and e["monotonic_ns"] <= now]
@@ -73,17 +80,21 @@ def glfw_inputs(report, plans, physical_period):
         fps = [e for e in previous if e["phase"] == "fps_limit"
                and isinstance(e.get("value"), int) and 0 < e["value"] <= 260]
         previous_end = [e for e in previous if e["phase"] == "tick_end"]
+
         # The current iteration reads the limit after swap. Only the completed
         # previous iteration's value can inform this shadow decision.
         if (len(ready) != 1 or len(fps) != 1 or len(previous_end) != 1
                 or not fps[0]["monotonic_ns"] <= previous_end[0]["monotonic_ns"] <= now):
             continue
+
         index = bisect_right(times.get(binding, ()), now) - 1
         if index < 0:
             continue
+
         plan = by_binding[binding][index]
         if now - plan.observed_ns <= 2 * physical_period:
             inputs[key] = HostInputs(now, fps[0]["value"], fps[0]["monotonic_ns"], plan)
+
     return inputs
 
 
@@ -99,6 +110,7 @@ def trace_inputs(folder, processor, report):
     """)
     plans = defaultdict(list)
     candidates = []
+
     for row in rows:
         stamp = int(row["mono"])
         if match := PLAN.fullmatch(row["name"]):
@@ -108,6 +120,7 @@ def trace_inputs(folder, processor, report):
                 Plan(stamp, revision, deadline, period, latency))
         elif match := VSYNC.fullmatch(row["name"]):
             candidates.append(Candidate(stamp, *map(int, match.groups())))
+
     return plans, candidates
 
 
@@ -117,9 +130,11 @@ def surface_deadline(candidate, plan, tolerance):
     first_present = plan.deadline_ns + plan.latency_ns
     cycles = (candidate.expected_ns - first_present + plan.period_ns // 2) // plan.period_ns
     deadline = plan.deadline_ns + cycles * plan.period_ns
+
     if (cycles >= 0 and abs(candidate.expected_ns - deadline - plan.latency_ns) <= tolerance
             and abs(candidate.deadline_ns - deadline) <= tolerance):
         return deadline
+
     return None
 
 
@@ -127,11 +142,13 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
            host_inputs=None):
     if min(physical_period, target_vblanks) <= 0 or minimum_lead_ns < 0:
         raise ValueError("positive display period and cadence, and nonnegative lead time required")
+
     candidates = sorted(candidates, key=lambda c: c.observed_ns)
     observations = [candidate.observed_ns for candidate in candidates]
     tolerance = min(1_000_000, physical_period // 8)
     binding = last_target = None
     decisions = []
+
     for frame in frames:
         key = frame["surface_generation"], frame["surface_binding"], frame["submission_sequence"]
         plan_list = plans.get(key, ())
@@ -140,8 +157,10 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
         record = dict(zip(("surface_generation", "surface_binding", "submission_sequence"), key))
         record["egl_frame_id"] = frame["egl_frame_id"]
         record["host_attempt_id"] = host_id
+
         if interval != 1:
             last_target = None
+
         decisions.append(record)
         vblanks = target_vblanks
         if host_inputs is None:
@@ -149,37 +168,46 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
                 record["decision"] = ("missing_egl_timing" if not plan_list
                                       else "ambiguous_egl_timing")
                 continue
+
             plan, = plan_list
             now = plan.observed_ns
         elif context := host_inputs.get(key):
             plan = context.plan
             now = context.observed_ns
+
             if plan.observed_ns > now or context.fps_observed_ns > now:
                 record["decision"] = "glfw_context_from_future"
                 continue
+
             if context.game_fps_limit < 260:
                 panel_millihz = (1_000_000_000_000 + physical_period // 2) // physical_period
                 cap_millihz = context.game_fps_limit * 1000
                 vblanks = max(vblanks, (panel_millihz + cap_millihz - 1) // cap_millihz)
+
             record.update(prior_game_fps=context.game_fps_limit,
                           prior_game_fps_observed_ns=context.fps_observed_ns,
                           egl_plan_observed_ns=plan.observed_ns, target_vblanks=vblanks)
         else:
             record["decision"] = "missing_glfw_context"
             continue
+
         record["decision_monotonic_ns"] = now
         if now > frame["swap_begin_monotonic_ns"]:
             record["decision"] = "egl_timing_after_swap_entry"
             continue
+
         if binding != (*key[:2], plan.revision, vblanks):
             binding = (*key[:2], plan.revision, vblanks)
             last_target = None
+
         if interval != 1:
             record["decision"] = "vsync_interval_unavailable_or_not_one"
             continue
+
         if abs(plan.period_ns - physical_period) > tolerance:
             record["decision"] = "display_period_mismatch"
             continue
+
         cadence = vblanks * plan.period_ns
 
         low = bisect_left(observations, now - 2 * physical_period)
@@ -187,10 +215,12 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
         latest = {c.vsync_id: c for c in candidates[low:high] if c.revision == plan.revision}
         available = []
         rejected = Counter()
+
         for slot in latest.values():
             egl_deadline = surface_deadline(slot, plan, tolerance)
             cutoff = min(egl_deadline, slot.deadline_ns) if egl_deadline is not None else None
             expected = slot.expected_ns
+
             if cutoff is None:
                 rejected["egl_and_choreographer_disagree"] += 1
             elif cutoff < now + minimum_lead_ns:
@@ -204,6 +234,7 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
                 rejected["outside_cadence_phase"] += 1
             else:
                 available.append((slot, cutoff))
+
         if not available:
             record["decision"] = "no_eligible_slot"
             record["rejected_slots"] = dict(rejected) if latest else {"no_recent_candidates": 1}
@@ -231,6 +262,7 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
                                  if latest_plan.revision == plan.revision
                                  and abs(latest_plan.period_ns - physical_period) <= tolerance
                                  else None)
+
                 if native_cutoff is None:
                     checked = "prediction_changed"
                 elif min(native_cutoff, slot.deadline_ns,
@@ -238,6 +270,7 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
                     checked = "insufficient_lead"
                 else:
                     checked = "consistent"
+
             record["native_revalidation"] = checked
 
         # Observations below are for audit. The next choice only depends on
@@ -251,6 +284,7 @@ def replay(frames, intervals, plans, candidates, physical_period, target_vblanks
         record["recorded_present_in_candidate_time_window"] = (
             abs(present - slot.expected_ns) < physical_period // 2
             if frame["surfaceflinger_exact_present_match"] and present is not None else None)
+
     return {
         "decision_stage": "glfw" if host_inputs is not None else "native_egl",
         "software_frame_limit_owner": "game",
@@ -286,6 +320,7 @@ def main():
                         args.target_vblanks, args.minimum_lead_us * 1000,
                         glfw_inputs(report, plans, period) if args.decision_stage == "glfw"
                                 else None)
+
         print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(2, f"{error}\n")

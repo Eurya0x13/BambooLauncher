@@ -22,7 +22,8 @@ final class GameInputControls extends FrameLayout {
         addKey("↓", zh ? "下" : "Down", Gravity.RIGHT, 52, GameInputKeys.DOWN, send);
     }
 
-    @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
         DisplayCutout cutout = insets.getDisplayCutout();
         int gap = dp(8);
         setPadding(gap + (cutout == null ? 0 : cutout.getSafeInsetLeft()),
@@ -55,6 +56,7 @@ final class GameInputControls extends FrameLayout {
         shape.setColor(color);
         shape.setCornerRadius(dp(8));
         shape.setStroke(dp(1), 0x55ffffff);
+
         return shape;
     }
 

@@ -17,6 +17,7 @@ pub fn multiply(left: Matrix, right: Matrix) Matrix {
     const z: Vec = left[8..12].*;
     const w: Vec = left[12..16].*;
     var product: Matrix = undefined;
+
     inline for (0..4) |column| {
         const i = column * 4;
         const result = x * @as(Vec, @splat(right[i])) +
@@ -25,6 +26,7 @@ pub fn multiply(left: Matrix, right: Matrix) Matrix {
             w * @as(Vec, @splat(right[i + 3]));
         product[i..][0..4].* = result;
     }
+
     return product;
 }
 
@@ -39,12 +41,14 @@ pub fn scale(x: f32, y: f32, z: f32) Matrix {
     result[0] = x;
     result[5] = y;
     result[10] = z;
+
     return result;
 }
 
 pub fn rotation(degrees: f32, x: f32, y: f32, z: f32) Matrix {
     const size = @sqrt(x * x + y * y + z * z);
     if (size == 0) return identity;
+
     const a = x / size;
     const b = y / size;
     const c = z / size;
@@ -52,6 +56,7 @@ pub fn rotation(degrees: f32, x: f32, y: f32, z: f32) Matrix {
     const sin = @sin(radians);
     const cos = @cos(radians);
     const t = 1 - cos;
+
     return .{
         cos + a * a * t,     a * b * t + c * sin, a * c * t - b * sin, 0,
         a * b * t - c * sin, cos + b * b * t,     b * c * t + a * sin, 0,
@@ -64,7 +69,9 @@ pub fn ortho(left: f64, right: f64, bottom: f64, top: f64, near: f64, far: f64) 
     const dx = right - left;
     const dy = top - bottom;
     const dz = far - near;
+
     if (dx == 0 or dy == 0 or dz == 0) return null;
+
     var result = identity;
     result[0] = @floatCast(2 / dx);
     result[5] = @floatCast(2 / dy);
@@ -72,6 +79,7 @@ pub fn ortho(left: f64, right: f64, bottom: f64, top: f64, near: f64, far: f64) 
     result[12] = @floatCast(-(right + left) / dx);
     result[13] = @floatCast(-(top + bottom) / dy);
     result[14] = @floatCast(-(far + near) / dz);
+
     return result;
 }
 
@@ -95,7 +103,9 @@ pub fn normalTransform(m: Matrix) [9]f32 {
     const y = cross(c, a);
     const z = cross(a, b);
     const det = a[0] * x[0] + a[1] * x[1] + a[2] * x[2];
+
     if (det == 0) return .{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+
     const scale_inverse = 1 / det;
     return .{
         x[0] * scale_inverse,
@@ -123,6 +133,7 @@ fn Stack(comptime capacity: usize) type {
 
         fn push(self: *Self) bool {
             if (self.depth == capacity) return false;
+
             self.entries[self.depth] = self.current().*;
             self.depth += 1;
             return true;

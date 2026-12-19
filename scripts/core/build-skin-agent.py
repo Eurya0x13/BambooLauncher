@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(dir=cache) as temp:
     classes = stage / "classes"
     out = stage / "out"
     cp = os.pathsep.join(map(str, (asm, tree, commons, stage)))
+
     jdk("javac", "--release", 8, "-cp", asm, "-d", classes, java / "dev/bamboo/skin/LocalSkin.java")
     tools["embed_asm"](classes, [asm])
     jdk("javac", "--release", 17, "-cp", cp, "-d", stage, java / "tools/RelocateAsm.java")

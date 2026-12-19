@@ -27,6 +27,7 @@ fn saves_directory(instance: &Path) -> Result<PathBuf> {
     super::real_directory(&game)?;
     let saves = game.join("saves");
     super::real_directory(&saves)?;
+
     Ok(saves)
 }
 
@@ -49,11 +50,13 @@ pub(in crate::desktop) fn installed_worlds(instance: &Path) -> Result<Vec<WorldR
     };
     let mut names = read_names(instance)?;
     let mut worlds = Vec::new();
+
     for entry in entries {
         let entry = entry?;
         let Ok(folder) = entry.file_name().into_string() else {
             continue;
         };
+
         if valid_content_name(&folder)
             && entry.file_type()?.is_dir()
             && has_level_file(&entry.path())
@@ -65,7 +68,9 @@ pub(in crate::desktop) fn installed_worlds(instance: &Path) -> Result<Vec<WorldR
             worlds.push(WorldRecord { folder, name });
         }
     }
+
     worlds.sort_by(|a, b| a.name.cmp(&b.name).then(a.folder.cmp(&b.folder)));
+
     Ok(worlds)
 }
 
@@ -85,16 +90,21 @@ pub(in crate::desktop) fn install_world(
         } else {
             format!("{} ({number})", staged.name)
         };
+
         let path = saves.join(&folder);
+
         match fs::symlink_metadata(&path) {
             Ok(_) => number += 1,
             Err(error) if error.kind() == io::ErrorKind::NotFound => break (folder, path),
             Err(error) => return Err(error).with_context(|| tr_format!("检查 {}", path.display())),
         }
     };
+
     let data = super::content::local_datapacks(&staged.world(), &folder)?;
+
     save_destination(&folder)?;
     fs::rename(staged.world(), target).context(tr!("保存导入的存档"))?;
+
     Ok((
         WorldRecord {
             name: folder.clone(),
@@ -109,6 +119,7 @@ pub(in crate::desktop) fn rename_world(instance: &Path, folder: &str, name: &str
     world_directory(instance, folder)?;
     let mut names = read_names(instance)?;
     names.insert(folder.to_owned(), name.to_owned());
+
     super::write(&instance.join(NAMES_FILE), &names).context(tr!("保存存档显示名称"))
 }
 

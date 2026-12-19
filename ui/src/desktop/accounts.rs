@@ -84,6 +84,7 @@ impl AccountEditor {
                 editor.error = None;
             }
         });
+
         Self {
             step: AccountStep::Methods,
             external: None,
@@ -125,11 +126,13 @@ impl MicrosoftLogin {
         else {
             return None;
         };
+
         if let Some(now) = timer
             && now < (*open_at)?
         {
             return None;
         }
+
         *open_at = None;
         Some(&verification.uri)
     }
@@ -200,6 +203,7 @@ impl AppShell {
                         cx.listener(|view, _, window, cx| view.open_account_editor(window, cx)),
                     ),
             );
+
         if self.library.accounts.is_empty() {
             return page.body(empty(tr!("暂无账户，点击「添加账户」选择登录方式。"), cx));
         }
@@ -311,6 +315,7 @@ impl AppShell {
         let title = self
             .detail_section("01", tr!("账户列表"), cx)
             .child(TEXT_CAPTION.apply(muted(tr_format!("共 {total} 项", total = count), cx)));
+
         page.body(
             self.detail_tile(layout.compact, cx)
                 .child(title)
@@ -326,6 +331,7 @@ impl AppShell {
     ) -> gpui_kit::Div {
         let id = account.id;
         let colors = palette(cx);
+
         let action = |key: &'static str, label: &'static str, glyph| {
             Button::labeled_icon((key, id), label, glyph)
                 .tile()
@@ -338,6 +344,7 @@ impl AppShell {
                 })
                 .size(ControlSize::Small)
         };
+
         row()
             .gap(SPACE_S1)
             .min_w_0()
@@ -347,6 +354,7 @@ impl AppShell {
             .when(!compact, |actions| actions.pr(SPACE_S2))
             .children((account.kind != AccountKind::External).then(|| {
                 let label = tr!("皮肤与披风");
+
                 action("account-skin", label, IconName::Shirt).on_click(
                     cx.listener(move |view, _, window, cx| view.open_appearance(id, window, cx)),
                 )
@@ -369,13 +377,16 @@ impl AppShell {
             .children((account.kind != AccountKind::Offline).then(|| {
                 let uuid = account.uuid;
                 let server = account.server.clone();
+
                 action("sign-in-again", tr!("重新登录"), IconName::LogIn).on_click(cx.listener(
                     move |view, _, window, cx| {
                         view.open_account_editor(window, cx);
+
                         if let Some(editor) = &mut view.accounts.editor {
                             editor.return_focus = view.accounts.row_focus[&id].clone();
                             editor.reauth = Some(uuid);
                         }
+
                         if let Some(server) = &server {
                             view.open_external(Some(server), window, cx);
                         } else {
@@ -412,17 +423,21 @@ impl AppShell {
             self.open_external(None, window, cx);
             return;
         }
+
         let Some(editor) = &mut self.accounts.editor else {
             return;
         };
+
         editor.external = None;
         let previous = editor.step;
         editor.step = step;
         editor.error = None;
         editor.microsoft = MicrosoftLogin::Idle;
+
         if step == AccountStep::Methods {
             editor.reauth = None;
         }
+
         match step {
             AccountStep::Methods => {
                 let index = match previous {
@@ -435,9 +450,11 @@ impl AppShell {
             AccountStep::Offline => focus_text_on_desktop(&editor.name, &editor.focus, window, cx),
             AccountStep::Microsoft | AccountStep::External => editor.focus.focus(window, cx),
         }
+
         if step == AccountStep::Microsoft {
             self.start_microsoft_login(window, cx);
         }
+
         cx.notify();
     }
 
@@ -445,6 +462,7 @@ impl AppShell {
         let Some(editor) = self.accounts.editor.as_mut() else {
             return;
         };
+
         let id = Arc::new(());
         let (cancel, cancelled) = mpsc::channel();
         let (send, events) = mpsc::channel();
@@ -457,12 +475,14 @@ impl AppShell {
                 });
                 let _ = send.send(SignInEvent::Finished(account));
             });
+
         if worker.is_err() {
             editor.microsoft = MicrosoftLogin::Failed(tr!("无法启动微软登录任务。").into());
             editor.microsoft_action.focus(window, cx);
             cx.notify();
             return;
         }
+
         editor.microsoft = MicrosoftLogin::Running {
             id: id.clone(),
             _cancel: cancel,
@@ -485,6 +505,7 @@ impl AppShell {
                         let Some(editor) = view.accounts.editor.as_mut() else {
                             return false;
                         };
+
                         let MicrosoftLogin::Running {
                             id: current,
                             progress,
@@ -494,9 +515,11 @@ impl AppShell {
                         else {
                             return false;
                         };
+
                         if !Arc::ptr_eq(current, &id) {
                             return false;
                         }
+
                         match event {
                             None => {
                                 if let Some(uri) =
@@ -505,6 +528,7 @@ impl AppShell {
                                     cx.open_url(uri);
                                     cx.notify();
                                 }
+
                                 return true;
                             }
                             Some(SignInEvent::Progress(stage)) => {
@@ -513,6 +537,7 @@ impl AppShell {
                                         verification,
                                     ) => {
                                         editor.microsoft_action.focus(window, cx);
+
                                         if progress.is_none() {
                                             cx.write_to_clipboard(ClipboardItem::new_string(
                                                 verification.code.clone(),
@@ -526,6 +551,7 @@ impl AppShell {
                                         editor.focus.focus(window, cx);
                                     }
                                 }
+
                                 *progress = Some(stage);
                             }
                             Some(SignInEvent::Finished(result)) => {
@@ -539,14 +565,17 @@ impl AppShell {
                                     let (saved, ()) = store::update_accounts(|accounts| {
                                         accounts.set_microsoft(profile)
                                     })?;
+
                                     Ok((saved, uuid, name))
                                 });
+
                                 match result {
                                     Ok((saved, uuid, name)) => {
                                         appearance::invalidate(uuid, cx);
                                         editor.microsoft = MicrosoftLogin::Complete { uuid, name };
                                         editor.microsoft_action.focus(window, cx);
                                         view.restore_accounts(saved, cx);
+
                                         if let Some(account) = view
                                             .library
                                             .accounts
@@ -565,16 +594,20 @@ impl AppShell {
                                         cx.notify();
                                     }
                                 }
+
                                 return false;
                             }
                         }
+
                         cx.notify();
                         true
                     })
                     .unwrap_or(false);
+
                 if !active {
                     break;
                 }
+
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
                     .await;
@@ -601,6 +634,7 @@ impl AppShell {
                 .child(loading_spinner(ICON_MEDIUM, cx))
                 .child(status_text(label, StatusTone::Active, cx))
         };
+
         match &editor.microsoft {
             MicrosoftLogin::Idle | MicrosoftLogin::Running { progress: None, .. } => body
                 .child(activity(tr!("正在请求微软登录码…")))
@@ -625,6 +659,7 @@ impl AppShell {
                 let colors = palette(cx);
                 let code = verification.code.clone();
                 let copy_uri = verification.uri.clone();
+
                 body.child(
                     column()
                         .gap(SPACE_S1)
@@ -732,6 +767,7 @@ impl AppShell {
         if self.accounts.editor.is_none() {
             return false;
         }
+
         self.close_account_editor(window, cx);
         true
     }
@@ -743,6 +779,7 @@ impl AppShell {
             } else {
                 editor.return_focus.focus(window, cx);
             }
+
             cx.notify();
         }
     }
@@ -751,9 +788,11 @@ impl AppShell {
         let Some(editor) = &mut self.accounts.editor else {
             return;
         };
+
         if editor.step != AccountStep::Offline {
             return;
         }
+
         let name = editor.name.read(cx).value().trim().to_owned();
         if let Some(error) = account_name_error(&self.library.accounts, &name, None) {
             editor.error = Some(error);
@@ -761,6 +800,7 @@ impl AppShell {
             cx.notify();
             return;
         }
+
         match store::update_accounts(|accounts| accounts.add(&name)) {
             Ok((saved, uuid)) => {
                 let selected = saved.active == Some(uuid);
@@ -796,6 +836,7 @@ impl AppShell {
         else {
             return;
         };
+
         match store::update_accounts(|accounts| accounts.select(account.uuid)) {
             Ok((saved, ())) => {
                 self.restore_accounts(saved, cx);
@@ -825,12 +866,14 @@ impl AppShell {
         else {
             return;
         };
+
         if matches!(
             self.accounts.sessions.get(&id),
             Some(SessionState::Checking | SessionState::Reauthorize)
         ) {
             return;
         }
+
         self.accounts.sessions.insert(id, SessionState::Checking);
         cx.notify();
         let job = cx.background_executor().spawn(async move {
@@ -846,6 +889,7 @@ impl AppShell {
                 if view.accounts.sessions.get(&id) != Some(&SessionState::Checking) {
                     return;
                 }
+
                 let Some(account) = view
                     .library
                     .accounts
@@ -854,6 +898,7 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 let state = match result {
                     Ok(name) => {
                         account.name = name;
@@ -887,12 +932,14 @@ impl AppShell {
         self.accounts
             .sessions
             .retain(|id, _| self.accounts.row_focus.contains_key(id));
+
         for account in &self.library.accounts {
             self.accounts
                 .row_focus
                 .entry(account.id)
                 .or_insert_with(|| cx.focus_handle());
         }
+
         cx.notify();
     }
 
@@ -916,8 +963,10 @@ impl AppShell {
         else {
             return;
         };
+
         let name = account.name.clone();
         let uuid = account.uuid;
+
         self.prompt(
             tr!("重命名账户"),
             tr!("玩家名称"),
@@ -951,6 +1000,7 @@ impl AppShell {
         else {
             return;
         };
+
         let uuid = account.uuid;
         self.confirm(
             tr!("移除账户"),
@@ -1038,6 +1088,7 @@ impl AppShell {
             .variant(ButtonVariant::Ghost)
             .on_click(cx.listener(|view, _, window, cx| view.close_account_editor(window, cx)));
         let owner = cx.weak_entity();
+
         Some(
             FormDialog::new(title, &editor.focus)
                 .leading(back)
@@ -1072,7 +1123,9 @@ fn account_name_error(
     if let Some(error) = offline_name_error(name) {
         return Some(error);
     }
+
     let lower = name.to_lowercase();
+
     accounts
         .iter()
         .any(|account| {

@@ -22,11 +22,13 @@ fn names(root: &Path, subdir: &str) -> Result<HashSet<String>> {
     super::real_directory(&game)?;
     let dir = game.join(subdir);
     let mut files = HashSet::new();
+
     if super::real_directory(&dir)? {
         for entry in fs::read_dir(dir)? {
             files.insert(entry?.file_name().to_string_lossy().to_lowercase());
         }
     }
+
     Ok(files)
 }
 
@@ -37,6 +39,7 @@ pub(in crate::desktop) fn plan(root: &Path, items: Vec<Item>) -> Result<Plan> {
         skipped: vec![],
         world_copy: false,
     };
+
     for item in items {
         item.verify_source()?;
         let folder = match &item.kind {
@@ -53,12 +56,14 @@ pub(in crate::desktop) fn plan(root: &Path, items: Vec<Item>) -> Result<Plan> {
             std::collections::hash_map::Entry::Vacant(e) => e.insert(names(root, folder)?),
         };
         let key = item.name.to_lowercase();
+
         if (folder == "mods" && taken.contains(&format!("{key}.disabled"))) || !taken.insert(key) {
             result.skipped.push(format!("{folder}/{}", item.name));
         } else {
             result.files.push(item);
         }
     }
+
     Ok(result)
 }
 
@@ -74,10 +79,12 @@ pub(in crate::desktop) fn install(root: &Path, files: Vec<Item>) -> Result<Vec<C
     let mut records = super::content::read_manifest(root)?;
     let mut pending = Vec::new();
     let mut added = Vec::new();
+
     for item in batch.files {
         let Kind::Content(folder) = item.kind else {
             anyhow::bail!("{}", tr!("内容位置或文件名无效"));
         };
+
         let target = root.join("game").join(folder.name());
         fs::create_dir_all(&target)?;
         super::real_directory(&target)?;
@@ -108,6 +115,7 @@ pub(in crate::desktop) fn install(root: &Path, files: Vec<Item>) -> Result<Vec<C
             kind: folder.default_kind(),
         });
     }
+
     // A previously deleted download may have left an old release entry behind.
     let replaced: HashSet<(PackDirectory, &str)> = added
         .iter()
@@ -122,8 +130,10 @@ pub(in crate::desktop) fn install(root: &Path, files: Vec<Item>) -> Result<Vec<C
                 .with_context(|| tr_format!("安装 {}", path.display()))?;
             published.push(path);
         }
+
         super::write(&root.join(super::content::MANIFEST), &records)
     })();
+
     if let Err(e) = result {
         let mut failure = None;
         for path in published {
@@ -131,6 +141,7 @@ pub(in crate::desktop) fn install(root: &Path, files: Vec<Item>) -> Result<Vec<C
                 failure.get_or_insert((path, error));
             }
         }
+
         if let Some((path, err)) = failure {
             return Err(e.context(tr_format!(
                 "未能清理 {} - {cleanup}",
@@ -138,8 +149,10 @@ pub(in crate::desktop) fn install(root: &Path, files: Vec<Item>) -> Result<Vec<C
                 cleanup = err
             )));
         }
+
         return Err(e);
     }
+
     Ok(added)
 }
 

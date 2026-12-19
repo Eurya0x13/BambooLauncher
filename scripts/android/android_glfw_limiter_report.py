@@ -40,12 +40,15 @@ def analyze(rates, target):
     wait_starts = [start for start, _ in waits]
     left, right = rates["window_monotonic_ns"]
     complete = []
+
     for frame in host["game_frames"]:
         boundaries = {e["phase"]: e["monotonic_ns"] for e in frame["events"]
                       if e["phase"] in ("tick_begin", "tick_end")}
+
         if not (left <= boundaries.get("tick_begin", left - 1)
                 <= boundaries.get("tick_end", right + 1) <= right):
             continue
+
         begin = single_event(frame, "tick_begin")["monotonic_ns"]
         end = single_event(frame, "tick_end")["monotonic_ns"]
         cap = single_event(frame, "fps_limit")
@@ -53,6 +56,7 @@ def analyze(rates, target):
         receipt = single_event(frame, "pacing_receipt")
         entry = single_event(frame, "limiter_entry_us")
         ret = single_event(frame, "limiter_return_us")
+
         require(offer["value"] == cap["value"] == target and receipt["value"] == 0,
                 f"game frame {frame['id']} has a different cap or pacing owner")
         require(len(frame["host_attempt_ids"]) == 1, "expected one GLFW swap per game frame")
@@ -68,6 +72,7 @@ def analyze(rates, target):
                 <= cap["monotonic_ns"]
                 <= entry["monotonic_ns"] <= ret["monotonic_ns"] <= end,
                 "unexpected game, swap or limiter event order")
+
         # Both signed clock deltas are emitted after the last vanilla clock read.
         # Native waits must instead be matched between the actual cap read and these markers.
         first = bisect_left(wait_starts, begin)
@@ -79,11 +84,13 @@ def analyze(rates, target):
         initial, late = entry["value"], ret["value"]
         require(type(initial) is int and type(late) is int and late >= 0,
                 "invalid game clock deltas")
+
         if calls:
             require(initial <= 0, "game waited despite entering past its deadline")
         else:
             # Vanilla stores its first clock reading directly if it never enters its wait loop.
             require(initial == late, "game clock deltas require a wait absent from the trace")
+
         complete.append(Frame(frame["id"], begin, ret["monotonic_ns"], queue, calls, late))
 
     require(len(complete) >= 2, "need at least two complete timed game frames")
@@ -91,6 +98,7 @@ def analyze(rates, target):
                 and cur.queue_ns > prev.queue_ns
                 for prev, cur in zip(complete, complete[1:])),
             "complete game frame sequence has a gap or overlap")
+
     # Each return is scheduled from the previous actual return. Drop the first frame's
     # delta because its preceding return is outside this matched span.
     intervals = complete[1:]
@@ -102,6 +110,7 @@ def analyze(rates, target):
     begin_ms = (complete[-1].begin_ns - complete[0].begin_ns) / n / 1e6
     return_ms = (complete[-1].return_marker_ns - complete[0].return_marker_ns) / n / 1e6
     queue_ms = (complete[-1].queue_ns - complete[0].queue_ns) / n / 1e6
+
     return {
         "cap_fps": target, "complete_game_frames": len(complete), "matched_intervals": n,
         "entered_late_intervals": sum(not f.wait_calls and f.late_us > 0 for f in intervals),
@@ -134,6 +143,7 @@ def main():
     parser.add_argument("--target-fps", type=int, default=60)
     args = parser.parse_args()
     path = args.rates / "rates.json" if args.rates.is_dir() else args.rates
+
     try:
         rates = json.loads(path.read_text())
         if isinstance(rates, list):

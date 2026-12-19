@@ -89,6 +89,7 @@ impl RouteTimings {
         let cooling_down = |source: &SourceTiming| source.retry_at.is_some_and(|until| until > now);
         let official_waiting = cooling_down(official);
         let mirror_waiting = cooling_down(mirror);
+
         if official_waiting != mirror_waiting {
             return if official_waiting {
                 Source::Bmclapi
@@ -96,6 +97,7 @@ impl RouteTimings {
                 Source::Official
             };
         }
+
         if let Some(slow) = self.outpaced
             && self.sources[slow.other() as usize]
                 .recent_average(now)
@@ -107,6 +109,7 @@ impl RouteTimings {
                 slow.other()
             };
         }
+
         match (official.recent_average(now), mirror.recent_average(now)) {
             (None, None) if self.requests % 2 == 1 => Source::Bmclapi,
             (None, _) => Source::Official,
@@ -117,6 +120,7 @@ impl RouteTimings {
                 } else {
                     Source::Bmclapi
                 };
+
                 if self.requests % RESAMPLE_EVERY == 0 {
                     faster.other()
                 } else {
@@ -132,6 +136,7 @@ impl RouteTimings {
             if self.outpaced == Some(source) {
                 self.outpaced = None;
             }
+
             timing.retry_at = None;
             let average = timing
                 .recent_average(now)
@@ -212,9 +217,11 @@ async fn request<T>(
     official: impl AsyncFn(Option<&transfer::MetadataActivity>) -> Result<T>,
 ) -> Result<T> {
     control.ready().await?;
+
     let (Some(mirror), Some((url, route))) = (&control.mirror, target) else {
         return official(None).await;
     };
+
     let choice = Choice::preferred(mirror, (route, false));
     let fetch = async |source: Source, activity: Option<&transfer::MetadataActivity>| {
         control.ready().await?;
@@ -232,6 +239,7 @@ async fn request<T>(
             .and_then(&consume),
             Source::Official => official(activity).await,
         };
+
         if choice.auto && control.check_cancelled().is_ok() {
             TIMINGS
                 .lock()
@@ -244,8 +252,10 @@ async fn request<T>(
                     outcome.as_ref().ok().map(|_| start.elapsed().as_secs_f64()),
                 );
         }
+
         outcome
     };
+
     choice.resolve(fetch).await
 }
 
@@ -267,6 +277,7 @@ impl Choice {
         } else {
             Source::Bmclapi
         };
+
         Self {
             source,
             key,
@@ -293,6 +304,7 @@ impl Choice {
     ) -> Result<T> {
         let first = self.source;
         let next = first.other();
+
         if !self.hedge() {
             return fallback(fetch(first, None).await, first, async || {
                 fetch(next, None).await
@@ -331,6 +343,7 @@ impl Choice {
         if !self.auto || sample.elapsed.get().is_zero() {
             return;
         }
+
         let score = ok.then(|| {
             sample.elapsed.get().as_secs_f64()
                 / if self.key.1 {
@@ -358,6 +371,7 @@ pub(super) fn choices(
     Option<Choice>,
 )> {
     use super::transfer::Policy;
+
     let Some(mirror) = &control.mirror else {
         return vec![(
             raw_url.to_owned(),
@@ -366,6 +380,7 @@ pub(super) fn choices(
             None,
         )];
     };
+
     let Some((url, route)) = mirror_url(raw_url) else {
         return vec![(
             raw_url.to_owned(),
@@ -374,9 +389,11 @@ pub(super) fn choices(
             None,
         )];
     };
+
     let large = size.filter(|&bytes| bytes >= LARGE_FILE_BYTES);
     let key = (route, large.is_some());
     let preferred = Choice::preferred(mirror, key).source;
+
     [preferred, preferred.other()]
         .into_iter()
         .enumerate()
@@ -393,6 +410,7 @@ pub(super) fn choices(
                     1,
                 ),
             };
+
             (
                 url,
                 policy,
@@ -450,13 +468,16 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
             if !relative.starts_with("net/neoforged/") {
                 return None;
             }
+
             ("/maven/", relative, Route::NeoForgeMaven)
         }
         "meta.fabricmc.net" => ("/fabric-meta", path, Route::FabricMetadata),
         _ => return None,
     };
     let mut mapped = Url::parse(&format!("{BMCLAPI}{prefix}{suffix}")).ok()?;
+
     mapped.set_query(url.query());
+
     // A missing sidecar must not make the installer or all its dependencies
     // lose their mirror preference.
     let route = if prefix.starts_with("/maven") && path.ends_with(".sha1") {
@@ -464,6 +485,7 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
     } else {
         route
     };
+
     Some((mapped, route))
 }
 

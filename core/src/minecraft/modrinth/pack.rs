@@ -87,6 +87,7 @@ impl Index {
             .as_ref()
             .is_none_or(|env| matches!(env.client, ClientSupport::Required))
     }
+
     fn read<R: Read + io::Seek>(archive: &mut ZipArchive<R>) -> Result<Self> {
         let mut index = archive
             .by_name(INDEX_NAME)
@@ -107,6 +108,7 @@ impl Index {
             tr_format!("不支持整合包格式版本 {}", index.format_version)
         );
         ensure!(index.game == "minecraft", tr!("整合包不适用于 Minecraft"));
+
         Ok(index)
     }
 
@@ -117,6 +119,7 @@ impl Index {
                 .context(tr!("整合包未指定 Minecraft 版本"))?,
         )?;
         let mut loader = None;
+
         for (key, build) in &self.dependencies {
             let kind = match key.as_str() {
                 "minecraft" => continue,
@@ -127,27 +130,32 @@ impl Index {
                 _ => anyhow::bail!(tr_format!("暂不支持整合包依赖 {key}", key = key)),
             };
             ensure!(loader.is_none(), tr!("整合包指定了多个加载器"));
+
             let build = if kind == Loader::Forge || (kind == Loader::NeoForge && game == "1.20.1") {
                 build.strip_prefix(&format!("{game}-")).unwrap_or(build)
             } else {
                 build
             };
+
             loader = Some(LoaderSelection {
                 loader: kind,
                 build: safe_name(build)?.to_owned(),
                 java: None,
             });
         }
+
         Ok((game, loader))
     }
 
     fn client_files(self) -> Result<Vec<FileSpec>> {
         let mut paths = HashSet::new();
         let mut files = Vec::new();
+
         for entry in self.files {
             if !Self::includes(&entry) {
                 continue;
             }
+
             let path = pack_path(&entry.path)?;
             ensure!(
                 paths.insert(entry.path.to_lowercase()),
@@ -162,6 +170,7 @@ impl Index {
                 entry.file_size,
             )?);
         }
+
         Ok(files)
     }
 }
@@ -182,6 +191,7 @@ pub(in crate::minecraft) fn inspect_local(
     #[cfg(not(target_os = "android"))]
     let notes = Vec::new();
     let (game, loader) = index.runtime()?;
+
     Ok((
         PackPreview {
             game: game.to_owned(),
@@ -207,6 +217,7 @@ pub(in crate::minecraft) fn stage_local(
 ) -> Result<StagedPack> {
     let index = Index::read(&mut archive)?;
     let target = local_pack_target(preview, title);
+
     stage_archive(
         archive,
         index,
@@ -244,6 +255,7 @@ pub(in crate::minecraft) fn stage_pack(
         #[cfg(not(target_os = "android"))]
         java: request.java,
     };
+
     stage_archive(archive, index, directory, root, target, true, control)
 }
 
@@ -270,6 +282,7 @@ fn fetch_pack_archive(
         file.size,
     )?;
     let directory = staging_dir(root)?;
+
     control.stage(Stage::PackArchive, Some(file.filename.clone()));
     control.totals(1, file.size);
     archive_file.fetch(directory.path(), control, Some(0))?;
@@ -277,6 +290,7 @@ fn fetch_pack_archive(
     control.stage(Stage::Metadata, Some(INDEX_NAME.into()));
     let archive = ZipArchive::new(File::open(directory.path().join(&archive_file.path))?)
         .context(tr!("打开 Modrinth 整合包"))?;
+
     Ok((directory, archive))
 }
 
@@ -292,6 +306,7 @@ fn stage_archive(
     let (game, loader) = index.runtime()?;
     let game_id = game.to_owned();
     let mut client_files = index.client_files()?;
+
     if reuse_local_mods {
         LocalModFiles::attach(
             root,
@@ -307,6 +322,7 @@ fn stage_archive(
             control,
         )?;
     }
+
     let overrides = Overrides::read(&mut archive, "overrides", Some("client-overrides"))?;
     let (game, runtime, game_dir) = stage_game(
         root,
@@ -324,6 +340,7 @@ fn stage_archive(
         .filter(|file| file.path.parent() == Some(Path::new("mods")))
         .map(|file| (file.path, file.sha1.to_ascii_lowercase()))
         .collect();
+
     control.stage(Stage::PackOverrides, None);
     overrides.apply(&mut archive, &game_dir, &mut mod_hashes, control)?;
     let mods = installed_mods(&game_dir, &mod_hashes, control)?;
@@ -333,6 +350,7 @@ fn stage_archive(
         .and_then(|url| icon_png(url).ok());
     control.checkpoint()?;
     control.stage(Stage::Save, None);
+
     Ok(StagedPack {
         directory,
         pack: target.record,
@@ -381,22 +399,29 @@ fn installed_mods(
     let mut values: Vec<_> = hashes.values().map(String::as_str).collect();
     values.sort_unstable();
     values.dedup();
+
     for batch in values.chunks(64) {
         control.checkpoint()?;
+
         let Ok(versions) = known_mods(control, batch) else {
             break;
         };
+
         identified.extend(versions);
     }
+
     let mut records = Vec::new();
     for entry in mods {
         let entry = entry?;
         let filename = entry.file_name().into_string().unwrap_or_default();
+
         if !entry.file_type()?.is_file() || !valid_filename(&filename) {
             continue;
         }
+
         let stem = filename[..filename.len() - 4].to_owned();
         let hash = hashes.get(&Path::new("mods").join(&filename));
+
         let record = match hash.and_then(|hash| identified.get(hash)) {
             Some(version)
                 if checked_id(&version.project_id).is_ok() && checked_id(&version.id).is_ok() =>
@@ -421,13 +446,16 @@ fn installed_mods(
                 filename,
             },
         };
+
         records.push(record);
     }
+
     records.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
             .then_with(|| a.filename.cmp(&b.filename))
     });
+
     Ok(records)
 }
 

@@ -22,14 +22,17 @@ static void *post_event(void *arg) {
     Fixture *f = arg;
     atomic_store(&f->producer_ready, true);
     pthread_mutex_lock(&f->lock);
+
     if (f->send_spurious) {
         pthread_cond_signal(&f->wait.changed);
         pthread_mutex_unlock(&f->lock);
         nanosleep(&(struct timespec){.tv_nsec = 2000000}, NULL);
         pthread_mutex_lock(&f->lock);
     }
+
     bamboo_event_wake(&f->wait);
     pthread_mutex_unlock(&f->lock);
+
     return NULL;
 }
 
@@ -63,6 +66,7 @@ static void test_blocking_and_deadlines(void) {
 static void test_event_during_final_wait(void) {
     Fixture f = {.lock = PTHREAD_MUTEX_INITIALIZER};
     f.wait.wake_delay_ns = 1900000;
+
     // The producer must be able to publish while the consumer checks the clock.
     // Retry if the host scheduler used up the whole interval before it ran.
     bool interrupted = false;
@@ -72,15 +76,18 @@ static void test_event_during_final_wait(void) {
         atomic_store(&f.producer_ready, false);
         pthread_t producer;
         assert(pthread_create(&producer, NULL, post_event, &f) == 0);
+
         while (!atomic_load(&f.producer_ready)) {
             sched_yield();
         }
+
         int result = bamboo_event_wait(&f.wait, &f.lock, now_ns() + 1500000, true);
         assert(result == 0 || result == ETIMEDOUT);
         interrupted = result == 0;
         pthread_mutex_unlock(&f.lock);
         assert(pthread_join(producer, NULL) == 0);
     }
+
     assert(interrupted && !f.wait.initialized && f.wait.wake_delay_ns == 1900000);
     pthread_mutex_destroy(&f.lock);
 }

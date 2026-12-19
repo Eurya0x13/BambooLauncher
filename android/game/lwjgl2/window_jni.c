@@ -28,6 +28,7 @@ static jlong event_time(void) {
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
         return 0;
     }
+
     return (jlong)now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 }
 
@@ -35,11 +36,13 @@ static JNIEnv *event_env(void) {
     if (!input.vm || !input.type) {
         return NULL;
     }
+
     JNIEnv *env = NULL;
     if ((*input.vm)->GetEnv(input.vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK ||
         (*env)->ExceptionCheck(env)) {
         return NULL;
     }
+
     return env;
 }
 
@@ -110,30 +113,38 @@ static bool attach_input(JNIEnv *env, jclass type, GLFWwindow *window) {
         {"onKey", "(IZZJ)V", &input.key},
         {"onChar", "(IJ)V", &input.character},
     };
+
     for (size_t i = 0; i < sizeof(callbacks) / sizeof(callbacks[0]); i++) {
         *callbacks[i].method = (*env)->GetStaticMethodID(env, type, callbacks[i].name,
                                                          callbacks[i].descriptor);
+
         if (!*callbacks[i].method) {
             return false;
         }
     }
+
     if ((*env)->GetJavaVM(env, &input.vm) != JNI_OK) {
         return false;
     }
+
     if (input.type) {
         (*env)->DeleteGlobalRef(env, input.type);
         input.type = NULL;
     }
+
     input.type = (*env)->NewGlobalRef(env, type);
+
     if (!input.type) {
         return false;
     }
+
     glfwSetWindowSizeCallback(window, size_callback);
     glfwSetCursorPosCallback(window, cursor_callback);
     glfwSetMouseButtonCallback(window, mouse_callback);
     glfwSetScrollCallback(window, scroll_callback);
     glfwSetKeyCallback(window, key_callback);
     glfwSetCharCallback(window, char_callback);
+
     return true;
 }
 
@@ -150,11 +161,14 @@ JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getWindowSize(JNI
         width = 0;
         height = 0;
     }
+
     const jint size[] = {width, height};
     jintArray result = (*env)->NewIntArray(env, 2);
+
     if (result) {
         (*env)->SetIntArrayRegion(env, result, 0, 2, size);
     }
+
     return result;
 }
 
@@ -166,6 +180,7 @@ JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_getProcessCpuTime(JNI
     if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now) != 0) {
         return -1;
     }
+
     return (jlong)now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 }
 
@@ -179,20 +194,25 @@ static jintArray pack_display_modes(JNIEnv *env, const BambooDisplayMode *modes,
             count = 1;
         }
     }
+
     jintArray result = (*env)->NewIntArray(env, (jsize)(count * 3));
     if (!result || count == 0) {
         return result;
     }
+
     jint *packed = (*env)->GetIntArrayElements(env, result, NULL);
     if (!packed) {
         return NULL;
     }
+
     for (size_t i = 0; i < count; i++) {
         packed[i * 3] = modes[i].width;
         packed[i * 3 + 1] = modes[i].height;
         packed[i * 3 + 2] = modes[i].refresh_millihz;
     }
+
     (*env)->ReleaseIntArrayElements(env, result, packed, 0);
+
     return result;
 }
 
@@ -200,6 +220,7 @@ JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getDisplayModes(J
                                                                                jclass type,
     jboolean current_only) {
     (void)type;
+
     if (current_only) {
         BambooDisplayMode active;
         size_t count = bamboo_display_modes(NULL, 0, &active);
@@ -209,6 +230,7 @@ JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getDisplayModes(J
     BambooDisplayMode *modes = NULL;
     size_t capacity = 0;
     size_t count;
+
     while ((count = bamboo_display_modes(modes, capacity, NULL)) > capacity) {
         BambooDisplayMode *updated = realloc(modes, count * sizeof(*modes));
         if (!updated) {
@@ -217,13 +239,17 @@ JNIEXPORT jintArray JNICALL Java_org_lwjgl_opengl_BambooWindow_getDisplayModes(J
             if (failure) {
                 (*env)->ThrowNew(env, failure, "Could not copy Android display modes");
             }
+
             return NULL;
         }
+
         modes = updated;
         capacity = count;
     }
+
     jintArray result = pack_display_modes(env, modes, count);
     free(modes);
+
     return result;
 }
 
@@ -231,9 +257,11 @@ JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_createWindow(JNIEnv *
                                                                       jint width, jint height) {
     glfwSetErrorCallback(glfw_error);
     glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_NULL);
+
     if (!glfwInit()) {
         return 0;
     }
+
     glfwDefaultWindowHints();
     glfwWindowHint(GLFW_CONTEXT_CREATION_API, GLFW_EGL_CONTEXT_API);
     glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
@@ -243,6 +271,7 @@ JNIEXPORT jlong JNICALL Java_org_lwjgl_opengl_BambooWindow_createWindow(JNIEnv *
         glfwTerminate();
         return 0;
     }
+
     return (jlong)(intptr_t)window;
 }
 
@@ -251,10 +280,12 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_BambooWindow_destroyWindow(JNIEnv *
     (void)type;
     glfwDestroyWindow(window_from(handle));
     glfwTerminate();
+
     if (input.type) {
         (*env)->DeleteGlobalRef(env, input.type);
         input.type = NULL;
     }
+
     input.vm = NULL;
 }
 

@@ -45,6 +45,7 @@ class FrameTimelineTest(unittest.TestCase):
             native_markers, [FIRST, FIRST + 130], PERIOD, OFFSET, None)
         host = summarize_host_timeline(markers, native["frames"], FIRST, FIRST + 130, OFFSET)
         first, discarded, incomplete = host["attempts"]
+
         self.assertEqual([x["submission_sequence"] for x in first["native_attempts"]], [1, 2])
         self.assertEqual(discarded["result"], "discarded")
         self.assertEqual(discarded["native_attempts"], [])
@@ -82,6 +83,7 @@ class FrameTimelineTest(unittest.TestCase):
         displayed = [FIRST, FIRST + 100, FIRST + 300, FIRST + 600]
         timeline = summarize_frame_timeline(markers, displayed, PERIOD, OFFSET, 2)
         success, failure, pending = timeline["frames"]
+
         self.assertEqual(success["swap_begin_monotonic_ns"], FIRST + 22)
         self.assertEqual(success["queue_buffer_complete_monotonic_ns"], FIRST + 60)
         self.assertTrue(success["surfaceflinger_exact_present_match"])
@@ -118,6 +120,7 @@ class FrameTimelineTest(unittest.TestCase):
         ]
         timeline = summarize_frame_timeline(markers, [FIRST, FIRST + 100], PERIOD, OFFSET, None)
         first, second = timeline["frames"]
+
         self.assertIsNone(first["egl_frame_id"])
         self.assertEqual(first["timestamps"]["display_present"]["status"], "unsupported")
         self.assertIsNone(first["queue_buffer_complete_monotonic_ns"])
@@ -167,6 +170,7 @@ class QueueOccupancyTest(unittest.TestCase):
         second = counter_track(2, [(105, 2), (113, 1)])
         self.assertEqual(summarize_queue_track(first + second, 100, 110, 0)["state"],
                          "ambiguous_tracks")
+
         for depth in (-1, 1.5, "[NULL]"):
             malformed = counter_track(1, [(99, depth), (107, 2)])
             self.assertEqual(summarize_queue_track(malformed, 100, 110, 0)["state"],
@@ -181,6 +185,7 @@ class QueueOccupancyTest(unittest.TestCase):
         query.return_value = window + consumer
         measured = measure_buffer_queue(
             "perfetto", "trace", 10, "package/.GameActivity#8", 100, 110, 0, [2, 3])
+
         self.assertEqual(measured["window_blast_occupancy"]["state"],
                          "ambiguous_surface_generations")
         self.assertEqual(measured["surfaceflinger_buffer_transactions"]["state"], "observed")

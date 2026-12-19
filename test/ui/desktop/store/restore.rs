@@ -16,10 +16,12 @@ fn omitted_optional_settings_do_not_create_changes() -> Result<()> {
     "required_java":null,
     "launch_version":null,
     "pack":null});
+
     capture(dir, Operation::Loader, [], None, Some((&empty, &nulls)))?.complete();
     assert!(list(dir, dir)?.is_empty());
     assert_ne!(setting_value("version", Some(&Value::Null)), None);
     assert_ne!(setting_value("loader", Some(&Value::Null)), None);
+
     Ok(())
 }
 
@@ -38,6 +40,7 @@ fn loader_rollback_accepts_null_build_but_not_a_later_change() -> Result<()> {
     let id = list(dir, dir)?.pop().unwrap().id;
     let config = dir.join(CONFIG_FILE);
     let mut modified = vanilla.clone();
+
     modified["build"] = json!("different");
     write(&config, &modified)?;
     assert!(apply(dir, dir, &id, false).is_err());
@@ -52,6 +55,7 @@ fn loader_rollback_accepts_null_build_but_not_a_later_change() -> Result<()> {
         before
     );
     assert!(list(dir, dir)?.is_empty());
+
     Ok(())
 }
 
@@ -60,9 +64,11 @@ fn pack_rollback_preserves_saves_later_additions_and_custom_settings() -> Result
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     let game = dir.join("game");
+
     for name in ["config", "mods", "saves/My world"] {
         fs::create_dir_all(game.join(name))?;
     }
+
     let before =
         json!({"name":"Initial","icon":"bamboo","version":"1.20.4","loader":"Fabric","build":"1"});
     let mut after = before.clone();
@@ -73,6 +79,7 @@ fn pack_rollback_preserves_saves_later_additions_and_custom_settings() -> Result
     let old = ModRecord::local("old.jar");
     let new = ModRecord::local("new.jar");
     let extra = ModRecord::local("custom.jar");
+
     fs::write(game.join("mods/old.jar.disabled"), b"old jar")?;
     let paths = [
         ("config/pack.json".into(), sha(b"old"), sha(b"new")),
@@ -117,6 +124,7 @@ fn pack_rollback_preserves_saves_later_additions_and_custom_settings() -> Result
     );
     assert_eq!(mods::read_manifest(dir)?, vec![extra, old]);
     assert!(list(dir, dir)?.is_empty());
+
     Ok(())
 }
 
@@ -126,6 +134,7 @@ fn interrupted_rollback_recovers_or_preserves_conflicts() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path();
         let pending = dir.join(PENDING);
+
         fs::create_dir(&pending)?;
         fs::create_dir(dir.join("game"))?;
         let file = dir.join("game/options.txt");
@@ -140,6 +149,7 @@ fn interrupted_rollback_recovers_or_preserves_conflicts() -> Result<()> {
                 restored: inspect(&file)?,
             }],
         )?;
+
         if edited {
             fs::write(&file, b"external edit")?;
             assert!(recover(dir).is_err());
@@ -151,6 +161,7 @@ fn interrupted_rollback_recovers_or_preserves_conflicts() -> Result<()> {
             assert!(!pending.exists());
         }
     }
+
     Ok(())
 }
 
@@ -159,6 +170,7 @@ fn no_snapshot_for_failure_and_no_game_data_outside_the_allowed_tree() -> Result
     let temp = tempfile::tempdir()?;
     let dir = temp.path();
     fs::create_dir(dir.join("game"))?;
+
     for invalid in [
         "saves/world/level.dat",
         "../instance.json",
@@ -175,6 +187,7 @@ fn no_snapshot_for_failure_and_no_game_data_outside_the_allowed_tree() -> Result
             .is_err()
         );
     }
+
     drop(capture(
         dir,
         Operation::Loader,
@@ -183,6 +196,7 @@ fn no_snapshot_for_failure_and_no_game_data_outside_the_allowed_tree() -> Result
         Some((&json!({"build":"1"}), &json!({"build":"2"}))),
     )?);
     assert!(list(dir, dir)?.is_empty());
+
     Ok(())
 }
 
@@ -192,11 +206,13 @@ fn low_space_does_not_consume_the_point_or_change_shared_and_isolated_files() ->
         let tmp = tempfile::tempdir()?;
         let instance = tmp.path().join("instances/instance-1");
         fs::create_dir_all(&instance)?;
+
         let content = if shared {
             tmp.path().join("shared-game")
         } else {
             instance.clone()
         };
+
         let game = content.join("game");
         fs::create_dir_all(game.join("mods"))?;
         let file = game.join("mods/test.jar");
@@ -212,6 +228,7 @@ fn low_space_does_not_consume_the_point_or_change_shared_and_isolated_files() ->
         let json = serde_json::to_vec(&oversized)?;
         let key = snapshots::hash(&json);
         let extra = root.join(format!("{key}.json"));
+
         fs::write(&extra, json)?;
         let err = apply(&content, &content, &key, false).err().unwrap();
         assert_eq!(err.to_string(), tr!("目标存储空间不足。"));
@@ -223,5 +240,6 @@ fn low_space_does_not_consume_the_point_or_change_shared_and_isolated_files() ->
         assert_eq!(fs::read(&file)?, b"before");
         assert!(list(&instance, &content)?.is_empty());
     }
+
     Ok(())
 }

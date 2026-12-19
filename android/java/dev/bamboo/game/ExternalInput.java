@@ -13,8 +13,11 @@ import android.view.View;
 /** Physical inputs share GLFW's event thread, but never own a touch button. */
 final class ExternalInput implements InputManager.InputDeviceListener, Choreographer.FrameCallback {
     private static native void key(int binding, boolean down, int mods, int codepoint);
+
     private static native void wheel(double x, double y);
+
     private static native void motion(long session, double dx, double dy);
+
     static final String PREFS = "external-input";
     private final SharedPreferences options;
     private final InputManager devices;
@@ -44,15 +47,19 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
 
     void session(long next) {
         if (next == session) return;
+
         held.clear();
         resetStick();
         session = next;
         if ((next & 1) == 0 && surface.hasPointerCapture()) surface.releasePointerCapture();
         if (next == 0) return;
+
         deadZone = options.getInt("deadzone", 18) / 100f;
         speed = options.getInt("speed", 100) * 9f;
+
         for (int code : GameInputKeys.BUTTONS)
             mapping.put(code, options.getInt("button." + code, GameInputKeys.pad(code)));
+
         updateCapture();
     }
 
@@ -68,6 +75,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
                 return;
             }
         }
+
         if (surface.hasPointerCapture()) surface.releasePointerCapture();
     }
 
@@ -75,12 +83,19 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         held.releaseMouse();
     }
 
-    @Override public void onInputDeviceAdded(int id) { updateCapture(); }
-    @Override public void onInputDeviceChanged(int id) {
+    @Override
+    public void onInputDeviceAdded(int id) {
+        updateCapture();
+    }
+
+    @Override
+    public void onInputDeviceChanged(int id) {
         release(id);
         updateCapture();
     }
-    @Override public void onInputDeviceRemoved(int id) {
+
+    @Override
+    public void onInputDeviceRemoved(int id) {
         release(id);
         updateCapture();
     }
@@ -94,16 +109,20 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         if (session == 0 || event.getDeviceId() < 0 ||
                 event.getAction() == KeyEvent.ACTION_MULTIPLE)
             return false;
+
         int physical = event.getKeyCode();
         boolean pad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
                 event.isFromSource(InputDevice.SOURCE_JOYSTICK);
         int code = pad ? mapping.get(physical) : GameInputKeys.hardware(physical);
+
         if (code == 0) return false;
+
         int mods = (event.isShiftPressed() ? 1 : 0) | (event.isCtrlPressed() ? 2 : 0)
                 | (event.isAltPressed() ? 4 : 0) | (event.isMetaPressed() ? 8 : 0);
         int cp = pad || (mods & 10) != 0 ? 0 : event.getUnicodeChar();
         held.bind(event.getDeviceId(), physical, code, event.getAction() == KeyEvent.ACTION_DOWN,
                 mods, GameInputKeys.printable(cp) ? cp : 0);
+
         return true;
     }
 
@@ -114,30 +133,38 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
                     event.getAxisValue(MotionEvent.AXIS_VSCROLL));
             return true;
         }
+
         if (!surface.hasPointerCapture() || (session & 1) == 0) return false;
+
         int buttons = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0
                 : event.getButtonState();
+
         for (int i = 0; i < 3; i++) {
             held.bind(event.getDeviceId(), GameInputKeys.Held.MOUSE_LEFT - i,
                     -1 - i, (buttons & (1 << i)) != 0, 0, 0);
         }
+
         if (event.getActionMasked() == MotionEvent.ACTION_MOVE)
             motion(session, event.getX(), event.getY());
+
         return true;
     }
 
     boolean joystick(MotionEvent event) {
         if ((session & 1) == 0 || !event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return false;
+
         int id = event.getDeviceId();
         if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
             held.releaseStick(id);
             if (stick == id) resetStick();
             return true;
         }
+
         if (stick != id && stick != -1) {
             held.releaseStick(stick);
             resetStick();
         }
+
         stick = id;
         float x = axis(event, MotionEvent.AXIS_X), y = axis(event, MotionEvent.AXIS_Y);
         held.bind(id, -1, 'A', x < -0.25f, 0, 0);
@@ -152,11 +179,13 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         boolean z = device != null && device.getMotionRange(MotionEvent.AXIS_Z) != null;
         lookX = axis(event, z ? MotionEvent.AXIS_Z : MotionEvent.AXIS_RX);
         lookY = axis(event, z ? MotionEvent.AXIS_RZ : MotionEvent.AXIS_RY);
+
         if (!pending && (lookX != 0 || lookY != 0)) {
             pending = true;
             lastFrame = System.nanoTime();
             Choreographer.getInstance().postFrameCallback(this);
         }
+
         return true;
     }
 
@@ -164,6 +193,7 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         InputDevice device = event.getDevice();
         InputDevice.MotionRange range = device == null ? null : device.getMotionRange(axis);
         float flat = range == null ? 0 : range.getFlat();
+
         return GameInputKeys.axis(event.getAxisValue(axis), Math.max(flat, deadZone));
     }
 
@@ -171,12 +201,15 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
         stick = -1;
         lookX = lookY = 0;
         if (pending) Choreographer.getInstance().removeFrameCallback(this);
+
         pending = false;
     }
 
-    @Override public void doFrame(long now) {
+    @Override
+    public void doFrame(long now) {
         pending = false;
         if ((session & 1) == 0 || (lookX == 0 && lookY == 0)) return;
+
         double amount = speed * Math.min(0.05, Math.max(0, (now - lastFrame) / 1e9));
         motion(session, lookX * amount, lookY * amount);
         lastFrame = now;

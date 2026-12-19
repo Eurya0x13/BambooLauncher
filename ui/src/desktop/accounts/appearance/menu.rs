@@ -68,6 +68,7 @@ impl Item {
         if f.busy && !f.refreshing && !(matches!(self, Self::Skin(_)) && f.saving_cape.is_some()) {
             return;
         }
+
         match self {
             Self::Skin(i) if i < f.tiles.len() && f.equipped_skin() != Some(i) => {
                 f.preview_skin((f.pending != Some(i)).then_some(i), cx);
@@ -93,6 +94,7 @@ impl Item {
         let Some(name) = self.name(form).map(str::to_owned) else {
             return trigger.into_any_element();
         };
+
         let header = button == MouseButton::Left;
         let (trying, equipped, id) = match self {
             Self::Skin(i) => (
@@ -107,6 +109,7 @@ impl Item {
             ),
         };
         let editable = self.local(form) && !form.editing_library && (!form.busy || form.refreshing);
+
         menu::attach(
             if header { format!("{id}-header") } else { id },
             trigger,
@@ -125,6 +128,7 @@ impl Item {
                             Action::Remove => (tr!("移除"), IconName::Trash),
                         };
                         let owner = owner.clone();
+
                         menu::entry(
                             i,
                             label,
@@ -154,6 +158,7 @@ impl Item {
         let Some(name) = self.name(f).map(str::to_owned) else {
             return;
         };
+
         match action {
             Action::Preview | Action::Restore => self.preview(view, cx),
             Action::Copy => {
@@ -209,9 +214,11 @@ impl Item {
         else {
             return;
         };
+
         if self.name(f) == Some(name.as_str()) {
             return;
         }
+
         let key = f.key.clone();
         f.editing_library = true;
         let job = match self {
@@ -220,6 +227,7 @@ impl Item {
                     name: f.tiles[i].name.clone(),
                     skin: f.tiles[i].preview.skin.clone(),
                 };
+
                 cx.background_executor()
                     .spawn(async move { (entry.rename(&name), name) })
             }
@@ -233,7 +241,9 @@ impl Item {
                 let Some(f) = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key)) else {
                     return;
                 };
+
                 f.editing_library = false;
+
                 match result {
                     Ok(()) => {
                         match self {
@@ -244,10 +254,12 @@ impl Item {
                                 }
                             }
                         }
+
                         view.notify_success(tr!("已保存名称"), cx);
                     }
                     Err(e) => view.notify_error(format!("{e:#}"), cx),
                 }
+
                 cx.notify();
             });
         })
@@ -265,19 +277,24 @@ fn actions(editable: bool, trying: bool, equipped: bool) -> Vec<Action> {
             Action::Preview
         });
     }
+
     items.push(Action::Copy);
+
     if editable {
         items.push(Action::Rename);
+
         if !equipped {
             items.push(Action::Remove);
         }
     }
+
     items
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Action::*, actions};
+
     #[test]
     fn menu_protects_builtins_official_capes_and_worn_items() {
         assert_eq!(actions(false, false, false), [Preview, Copy]);

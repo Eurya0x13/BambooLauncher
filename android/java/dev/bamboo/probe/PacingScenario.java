@@ -45,12 +45,14 @@ final class PacingScenario {
                 setOption = getOption.getReturnType().getMethod("a", Object.class);
                 readOption = getOption.getReturnType().getMethod("c");
             }
+
             recording = world.get(client) != null;
             if (!recording) return;
             if (option == null) {
                 option = getOption.invoke(options.get(client));
                 previousCap = (int)readOption.invoke(option);
             }
+
             switch (frame) {
                 case 0 -> set(30);
                 case 60 -> set(60);
@@ -59,6 +61,7 @@ final class PacingScenario {
                 case 350 -> set(260);
                 case 410 -> set(30);
             }
+
             offered = effective = -1;
             beginNs = System.nanoTime();
             deadline = updatedClock = Double.NaN;
@@ -74,23 +77,38 @@ final class PacingScenario {
 
     void swapped(int fps, boolean receipt, boolean focus) {
         if (!recording) return;
+
         offered = fps;
         paced = receipt;
         focused = focus;
+
         // Deliberately put one real option change between swap and the game's final read.
         if (frame == 299) set(30);
     }
 
-    void effective(int fps) { if (recording) effective = fps; }
-    void deadline(double value) { if (recording) deadline = value; }
-    void updatedClock(double value) { if (recording) updatedClock = value; }
-    void waited() { if (recording) ++waits; }
+    void effective(int fps) {
+        if (recording) effective = fps;
+    }
+
+    void deadline(double value) {
+        if (recording) deadline = value;
+    }
+
+    void updatedClock(double value) {
+        if (recording) updatedClock = value;
+    }
+
+    void waited() {
+        if (recording) ++waits;
+    }
 
     void finish() {
         if (!recording) return;
+
         String phase = frame < 60 ? "30" : frame < 120 ? "60" : frame < 240 ? "90"
                 : frame < 299 ? "120" : frame == 299 ? "post_swap_30"
                 : frame < 350 ? "30_after_swap" : frame < 410 ? "unlimited" : "focus_30";
+
         try {
             report.write(frame + "\t" + phase + "\t" + offered + "\t" + effective + "\t" + (paced
                     ? 1 : 0) + "\t" + waits + "\t" + (focused ? 1 : 0) + "\t" + deadline + "\t" +
@@ -102,6 +120,7 @@ final class PacingScenario {
                 done = true;
             }
         } catch (IOException e) { throw new IllegalStateException(e); }
+
         recording = false;
     }
 }

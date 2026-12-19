@@ -82,10 +82,12 @@ impl AppShell {
                 Ok(Err(_)) => Err(anyhow!(import_picker_error())),
                 Err(_) => Err(anyhow!(tr!("无法打开文件选择器"))),
             };
+
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.route != Route::Instances || view.overlay.is_some() {
                     return;
                 }
+
                 match result {
                     Ok(Some(ImportSelection::Directory(found))) => {
                         view.choose_migration_profile(found, window, cx)
@@ -125,6 +127,7 @@ impl AppShell {
             .into_iter()
             .chain(request.android_notes.iter().cloned())
             .collect();
+
         self.confirm(
             tr!("导入本地整合包"),
             if preview.version.is_empty() {
@@ -156,6 +159,7 @@ impl AppShell {
                     Some(loader) => format!("{} {}", loader.loader.label(), loader.build),
                     None => tr!("原版").to_owned(),
                 };
+
                 Choice::new(
                     index,
                     format!("{} - Minecraft {} - {runtime}", profile.name, profile.game),
@@ -164,6 +168,7 @@ impl AppShell {
             .collect();
         let picker = select(choices, 0, window, cx, |_, _, _| {});
         let selected = picker.clone();
+
         let summary = if found.unsupported.is_empty() {
             tr!("将复制存档和内容，并为所选版本准备运行文件。").to_owned()
         } else {
@@ -173,6 +178,7 @@ impl AppShell {
                 count = count
             )
         };
+
         self.prompt_with_fields(
             tr!("导入已有实例"),
             tr!("实例名称"),
@@ -210,12 +216,14 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let name = tr_format!("{name} 副本", name = instance.name);
         let options = Rc::new(Cell::new(CopyOptions {
             saves: true,
             content: true,
         }));
         let fields = options.clone();
+
         self.prompt_with_fields(
             tr!("复制实例"),
             tr!("实例名称"),
@@ -228,6 +236,7 @@ impl AppShell {
                 let current = fields.get();
                 let saves = fields.clone();
                 let content = fields.clone();
+
                 column()
                     .items_start()
                     .child(labeled_checkbox(
@@ -274,16 +283,20 @@ impl AppShell {
             self.notify_warning(tr!("请等待该实例的游戏和任务结束。"), cx);
             return;
         }
+
         let new_id = self.library.allocate_id();
         let Some(source) = self.library.instance(id) else {
             return;
         };
+
         let Some(directory) = source.directory.clone() else {
             return;
         };
+
         let Some(content) = source.content_directory().map(PathBuf::from) else {
             return;
         };
+
         let mut copy = Instance::new(
             new_id,
             name,
@@ -291,17 +304,20 @@ impl AppShell {
             source.loader,
             source.build.clone(),
         );
+
         copy.version_kind = source.version_kind;
         copy.java_requirement = source.java_requirement;
         copy.launch_version = source.launch_version.clone();
         copy.options = source.options.clone();
         copy.icon = source.icon.clone();
+
         if options.content {
             copy.pack = source.pack.as_ref().map(|pack| InstalledPack {
                 record: pack.record.clone(),
                 icon: pack.icon.clone(),
             });
         }
+
         self.notify_message(tr!("正在复制实例…"), cx);
         cx.spawn_in(window, async move |view, cx| {
             let result = cx
@@ -315,10 +331,12 @@ impl AppShell {
             let _ = view.update_in(cx, |view, window, cx| match result {
                 Ok(copy) => {
                     view.insert_transferred_instance(copy, window, cx);
+
                     if view.route == Route::Detail(id) {
                         view.reveal_created_instance(new_id, window, cx);
                         view.show_detail(new_id, Route::Instances, DetailTab::Overview, window, cx);
                     }
+
                     view.notify_success(tr!("已复制实例"), cx);
                 }
                 Err(error) => {
@@ -338,9 +356,11 @@ impl AppShell {
         if store::load_instance_contents(&mut instance, &mut self.library) != 0 {
             self.notify_warning(tr!("部分实例内容读取失败。"), cx);
         }
+
         if self.library.home.is_none() {
             self.library.home = Some(instance.id);
         }
+
         self.library.instances.insert(0, instance);
         self.instance_list
             .refresh(&self.library.instances, window, cx);
@@ -355,6 +375,7 @@ impl AppShell {
         if self.route != Route::Detail(id) || self.instance_busy(id) {
             return;
         }
+
         #[cfg(not(target_os = "android"))]
         self.pick_incoming(window, cx);
         #[cfg(target_os = "android")]
@@ -386,12 +407,15 @@ impl AppShell {
                 {
                     return;
                 }
+
                 let Some(instance) = view.library.instance(id) else {
                     return;
                 };
+
                 let Some(directory) = instance.content_directory() else {
                     return;
                 };
+
                 match sources {
                     Ok(files) if !files.is_empty() => view.start_local_mods(
                         id,

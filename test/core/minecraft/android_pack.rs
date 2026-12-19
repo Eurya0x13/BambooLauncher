@@ -36,6 +36,7 @@ fn installed_uses_elf_headers_and_ignores_disabled_mods() {
             header[18] = cpu;
             jar.write_all(&header).unwrap();
         }
+
         jar.finish().unwrap();
     };
     write("multi.jar", &[62, 183]);

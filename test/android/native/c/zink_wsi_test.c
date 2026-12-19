@@ -15,6 +15,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL query(VkPhysicalDevice device, VkSurfaceKH
     (void)surface;
     ++queries;
     *out = caps;
+
     return status;
 }
 
@@ -30,8 +31,10 @@ int main(void) {
     assert(!bamboo_zink_keep_rotated_chain(VK_SUBOPTIMAL_KHR, &info, info.preTransform, NULL,
                                            query));
     assert(queries == 0);
+
     for (unsigned i = 0; i < 120; ++i)
         assert(bamboo_zink_keep_rotated_chain(VK_SUBOPTIMAL_KHR, &info, initial, NULL, query));
+
     caps.currentExtent.width++;
     assert(!bamboo_zink_keep_rotated_chain(VK_SUBOPTIMAL_KHR, &info, initial, NULL, query));
     caps.currentExtent = info.imageExtent;
@@ -46,5 +49,6 @@ int main(void) {
     caps.supportedTransforms |= info.preTransform;
     status = VK_ERROR_SURFACE_LOST_KHR;
     assert(!bamboo_zink_keep_rotated_chain(VK_SUBOPTIMAL_KHR, &info, initial, NULL, query));
+
     return 0;
 }

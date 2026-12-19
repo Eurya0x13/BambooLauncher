@@ -83,6 +83,7 @@ impl Target {
             Self::World(id) => ("world-menu", id),
         };
         let owner = cx.weak_entity();
+
         menu::attach(
             key,
             row,
@@ -92,16 +93,20 @@ impl Target {
                 let Some(shell) = owner.upgrade() else {
                     return vec![];
                 };
+
                 let view = shell.read(cx);
+
                 let Some(item) = view.library.instance(instance) else {
                     return vec![];
                 };
+
                 self.commands(item, view.instance_busy(instance))
                     .into_iter()
                     .enumerate()
                     .map(|(i, action)| {
                         let (label, icon) = action.label();
                         let owner = owner.clone();
+
                         menu::entry(
                             i,
                             label,
@@ -125,11 +130,13 @@ impl Target {
         use Command::*;
         let mut actions = vec![];
         let writable = !busy && instance.content_directory().is_some();
+
         match self {
             Self::Mod(id) => {
                 let Some(item) = instance.mods.iter().find(|m| m.id == id) else {
                     return actions;
                 };
+
                 if !matches!(
                     instance.mod_updates.results.get(&item.record.filename),
                     Some(crate::desktop::model::ModCheckResult::Unidentified)
@@ -137,8 +144,10 @@ impl Target {
                 {
                     actions.push(Project);
                 }
+
                 if writable {
                     actions.push(if item.enabled { Disable } else { Enable });
+
                     if instance.mod_updates.available(item).is_some() {
                         actions.push(Update);
                     }
@@ -146,19 +155,24 @@ impl Target {
             }
             Self::World(_) => {
                 actions.push(Packs);
+
                 if writable {
                     actions.extend([Backup, Rename]);
                 }
             }
             Self::Asset(_) => {}
         }
+
         actions.push(CopyName);
+
         if instance.content_directory().is_some() {
             actions.push(File);
         }
+
         if writable && !matches!(self, Self::World(_)) {
             actions.push(Remove);
         }
+
         actions
     }
 
@@ -171,37 +185,45 @@ impl Target {
         cx: &mut Context<AppShell>,
     ) {
         use Command::*;
+
         let Some(instance) = view.library.instance(id) else {
             return;
         };
+
         if !self
             .commands(instance, view.instance_busy(id))
             .contains(&command)
         {
             return;
         }
+
         let (name, relative) = match self {
             Self::Mod(mid) => {
                 let Some(item) = instance.mods.iter().find(|m| m.id == mid) else {
                     return;
                 };
+
                 let filename = &item.record.filename;
+
                 let file = if item.enabled {
                     filename.clone()
                 } else {
                     format!("{filename}.disabled")
                 };
+
                 (&item.record.name, PathBuf::from("mods").join(file))
             }
             Self::World(wid) => {
                 let Some(item) = instance.worlds.iter().find(|w| w.id == wid) else {
                     return;
                 };
+
                 if command == Backup {
                     let action =
                         crate::minecraft::world::backup::Action::Save(item.record.folder.clone());
                     return view.run_backup(id, action, window, cx);
                 }
+
                 (
                     &item.record.name,
                     PathBuf::from("saves").join(&item.record.folder),
@@ -211,18 +233,21 @@ impl Target {
                 let Some(item) = instance.assets.iter().find(|a| a.id == aid) else {
                     return;
                 };
+
                 let record = &item.record;
                 let owner = record
                     .world
                     .as_ref()
                     .map(|w| PathBuf::from("saves").join(w))
                     .unwrap_or_default();
+
                 (
                     &record.name,
                     owner.join(record.folder.name()).join(&record.filename),
                 )
             }
         };
+
         match (self, command) {
             (_, CopyName) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));

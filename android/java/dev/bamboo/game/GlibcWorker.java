@@ -16,6 +16,7 @@ final class GlibcWorker {
 
     private static native int initialize(String nativeDirectory, String libraryPath,
             String imageCatalog);
+
     private static native int armExit();
 
     private static InputStream catalog(String name) throws IOException {
@@ -23,6 +24,7 @@ final class GlibcWorker {
         if (input == null) {
             throw new IOException("Missing glibc-worker catalog " + name);
         }
+
         return input;
     }
 
@@ -39,6 +41,7 @@ final class GlibcWorker {
         try (InputStream input = catalog("glibc-libs.tsv")) {
             libraries = GuestLibraries.prepare(storage.toFile(), new File(nativeDirectory), input);
         }
+
         // The SDK consults the catalog again when a mod calls System.load.
         String catalogPath = images.toRealPath().toString();
         String libraryPath = libraries.getPath() + File.pathSeparator + nativeDirectory;
@@ -48,16 +51,19 @@ final class GlibcWorker {
         if (status != 0) {
             throw new IOException("BambooJDK Guest startup failed (status " + status + ")");
         }
+
         started = true;
     }
 
     // Called on the launch thread after main, immediately before DestroyJavaVM.
     static void finishGame() throws IOException {
         if (!started) return;
+
         int status = armExit();
         if (status != 0) {
             throw new IOException("BambooJDK Guest exit failed (status " + status + ")");
         }
+
         started = false;
     }
 }

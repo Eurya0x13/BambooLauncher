@@ -30,6 +30,7 @@ final class LwjglJniTable implements ClassFileTransformer {
             default -> 0;
         };
         if (slots == 0) return null;
+
         ClassNode type = new ClassNode();
         new ClassReader(bytes).accept(type, 0);
         if (!OWNER.equals(type.name)) return null;
@@ -47,10 +48,12 @@ final class LwjglJniTable implements ClassFileTransformer {
                     method.instructions.set(count, new IntInsnNode(Opcodes.SIPUSH, slots));
                     ClassWriter writer = new ClassWriter(0);
                     type.accept(writer);
+
                     return writer.toByteArray();
                 }
             }
         }
+
         return null;
     }
 }

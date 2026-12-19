@@ -7,11 +7,13 @@ fn profile() -> Profile {
         build: Some("0.16.9".into()),
     }
 }
+
 fn setup() -> Result<tempfile::TempDir> {
     let dir = tempfile::tempdir()?;
     fs::create_dir_all(dir.path().join("game/mods"))?;
     Ok(dir)
 }
+
 fn start(from: &Path, scope: Scope) -> Result<Share> {
     share(
         from.to_owned(),
@@ -21,6 +23,7 @@ fn start(from: &Path, scope: Scope) -> Result<Share> {
         Progress::default(),
     )
 }
+
 fn check(to: &Path, s: &Share) -> Result<Review> {
     inspect(
         to.to_owned(),
@@ -29,9 +32,11 @@ fn check(to: &Path, s: &Share) -> Result<Review> {
         &Progress::default(),
     )
 }
+
 fn receive(to: &Path, s: &Share) -> Result<Outcome> {
     check(to, s)?.receive(&Progress::default())
 }
+
 fn world(root: &Path, region: &[u8]) -> Result<()> {
     use flate2::{Compression, write::GzEncoder};
     let path = root.join("game/saves/River");
@@ -41,6 +46,7 @@ fn world(root: &Path, region: &[u8]) -> Result<()> {
     level.finish()?;
     fs::write(path.join("region/a.mca"), region)?;
     fs::write(path.join("session.lock"), "reserved")?;
+
     Ok(())
 }
 
@@ -52,20 +58,24 @@ fn pairing_code_in_a_light_launcher_screenshot() -> Result<()> {
     }
     .text();
     let mut qr = image::load_from_memory(&qr_png(&invite)?)?.into_luma8();
+
     // Simulate a dimmed QR panel against a brighter page and a gray sidebar.
     let mut screen = image::GrayImage::from_fn(1280, 720, |x, _| {
         image::Luma([if x < 390 { 160 } else { 248 }])
     });
+
     for pixel in qr.pixels_mut() {
         if pixel[0] == 255 {
             pixel[0] = 192;
         }
     }
+
     image::imageops::replace(&mut screen, &qr, 431, 245);
     let dst = setup()?;
     let file = dst.path().join("screenshot.png");
     screen.save(&file)?;
     assert_eq!(invitation_from_image(&file)?, invite);
+
     Ok(())
 }
 
@@ -91,6 +101,7 @@ fn invitation_round_trips_and_rejects_bad_keys_and_different_builds() -> Result<
     fs::write(dst.path().join("game/mods/a.jar"), "local")?;
     assert!(review.receive(&progress).is_err());
     assert_eq!(fs::read(dst.path().join("game/mods/a.jar"))?, b"local");
+
     Ok(())
 }
 
@@ -99,6 +110,7 @@ fn only_missing_hashes_are_sent_and_local_settings_stay_local() -> Result<()> {
     let (src, dst) = (setup()?, setup()?);
     let game = src.path().join("game");
     let out = dst.path().join("game");
+
     world(src.path(), b"private")?;
     fs::write(game.join("mods/a.jar"), "A")?;
     fs::write(game.join("mods/b.jar.disabled"), "A")?;
@@ -122,6 +134,7 @@ fn only_missing_hashes_are_sent_and_local_settings_stay_local() -> Result<()> {
     assert_eq!(fs::read(out.join("mods/d.jar"))?, b"D");
     assert_eq!(fs::read(out.join("mods/c.jar.disabled"))?, b"custom");
     assert_eq!(fs::read(out.join("options.txt"))?, b"keep-me");
+
     for path in [
         "mods/c.jar",
         "mods/password.json",
@@ -130,8 +143,10 @@ fn only_missing_hashes_are_sent_and_local_settings_stay_local() -> Result<()> {
     ] {
         assert!(!out.join(path).exists());
     }
+
     let s = start(src.path(), Scope::Content)?;
     assert_eq!(receive(dst.path(), &s)?.received, 0);
+
     Ok(())
 }
 
@@ -140,6 +155,7 @@ fn interrupted_transfer_reuses_only_a_verified_object_and_rejects_corruption() -
     let (src, dst) = (setup()?, setup()?);
     let content = vec![42; 512 * 1024];
     let key = "game/mods/archive.jar";
+
     fs::write(src.path().join(key), &content)?;
     let s = start(src.path(), Scope::Content)?;
     let cache = dst.path().join("lan-partials");
@@ -158,6 +174,7 @@ fn interrupted_transfer_reuses_only_a_verified_object_and_rejects_corruption() -
     );
     assert_eq!(fs::read(dst.path().join(key))?, content);
     assert!(!part.exists());
+
     Ok(())
 }
 
@@ -195,6 +212,7 @@ fn world_fast_forward_has_history_and_two_sided_changes_fork_once() -> Result<()
         receive(dst.path(), &start(src.path(), Scope::Worlds)?)?.files,
         0
     );
+
     Ok(())
 }
 
@@ -212,11 +230,13 @@ fn scope_rejects_unapproved_paths_and_active_world() -> Result<()> {
     ] {
         assert!(!accepted(path, Scope::Both));
     }
+
     let src = setup()?;
     world(src.path(), b"block")?;
     let lock = File::open(src.path().join("game/saves/River/session.lock"))?;
     lock.try_lock()?;
     assert!(start(src.path(), Scope::Both).is_err());
+
     Ok(())
 }
 
@@ -240,6 +260,7 @@ fn swap_roles_and_keep_independent_baselines_for_each_peer() -> Result<()> {
     assert_eq!(incoming.copies, ["River (2)"]);
     assert!(incoming.receive(&Progress::default())?.confirmed);
     assert_eq!(fs::read(a.path().join(key))?, b"second");
+
     Ok(())
 }
 
@@ -248,6 +269,7 @@ fn interrupted_socket_reuses_received_prefix_after_pairing_again() -> Result<()>
     let (src, dst) = (setup()?, setup()?);
     let content = vec![0x5a; 4 * 1024 * 1024];
     let key = "game/mods/large.jar";
+
     fs::write(src.path().join(key), &content)?;
     let s = start(src.path(), Scope::Content)?;
     let review = check(dst.path(), &s)?;
@@ -257,19 +279,23 @@ fn interrupted_socket_reuses_received_prefix_after_pairing_again() -> Result<()>
         move || review.receive(&progress)
     });
     let deadline = Instant::now() + Duration::from_secs(20);
+
     while progress.bytes() == 0 && !task.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
     }
+
     drop(s);
     assert!(task.join().unwrap().is_err());
     assert!(!dst.path().join(key).exists());
     let s = start(src.path(), Scope::Content)?;
     let review = check(dst.path(), &s)?;
     let prefix = review.resumed;
+
     assert!(prefix > 0 && prefix < content.len() as u64);
     let out = review.receive(&Progress::default())?;
     assert_eq!(out.received + prefix, content.len() as u64);
     assert_eq!(fs::read(dst.path().join(key))?, content);
+
     Ok(())
 }
 
@@ -280,6 +306,7 @@ fn interrupted_transfer_offers_repairing_without_publishing() -> Result<()> {
     fs::write(src.path().join(key), b"original")?;
     let host = start(src.path(), Scope::Content)?;
     let review = check(dst.path(), &host)?;
+
     // The sender closes the connection when a file disappears after review.
     fs::remove_file(src.path().join(key))?;
     let error = review
@@ -291,6 +318,7 @@ fn interrupted_transfer_offers_repairing_without_publishing() -> Result<()> {
         tr!("局域网传输已中断。请重新配对，未完成的文件可断点续传。")
     );
     assert!(!dst.path().join(key).exists());
+
     Ok(())
 }
 
@@ -299,6 +327,7 @@ fn a_changed_sender_cannot_publish_a_partial_batch() -> Result<()> {
     let (a, b) = (setup()?, setup()?);
     let first = "game/mods/first.jar";
     let last = "game/mods/last.jar";
+
     fs::write(a.path().join(first), b"first")?;
     fs::write(a.path().join(last), b"original")?;
     let host = start(a.path(), Scope::Content)?;
@@ -314,6 +343,7 @@ fn a_changed_sender_cannot_publish_a_partial_batch() -> Result<()> {
     assert_eq!(review.network, 8);
     review.receive(&Progress::default())?;
     assert_eq!(fs::read(b.path().join(last))?, b"modified");
+
     Ok(())
 }
 
@@ -326,11 +356,13 @@ fn replaced_directory_is_not_followed_after_review() -> Result<()> {
     let host = start(a.path(), Scope::Content)?;
     let review = check(b.path(), &host)?;
     let outside = tempfile::tempdir()?;
+
     fs::write(outside.path().join("test.jar"), b"data")?;
     fs::rename(a.path().join("game/mods"), a.path().join("original"))?;
     std::os::unix::fs::symlink(outside.path(), a.path().join("game/mods"))?;
     assert!(review.receive(&Progress::default()).is_err());
     assert!(!b.path().join(key).exists());
+
     Ok(())
 }
 
@@ -342,6 +374,7 @@ fn a_local_edit_during_transfer_blocks_world_replacement() -> Result<()> {
     let mut guard = Guard::acquire(dst.path())?;
     let initial = inventory(dst.path(), Scope::Worlds, &mut guard, &Progress::default())?;
     let baseline = receive::worlds(&initial);
+
     fs::write(dst.path().join(key), b"edited")?;
     assert!(
         guard
@@ -350,5 +383,6 @@ fn a_local_edit_during_transfer_blocks_world_replacement() -> Result<()> {
             .is_err()
     );
     assert_eq!(fs::read(dst.path().join(key))?, b"edited");
+
     Ok(())
 }

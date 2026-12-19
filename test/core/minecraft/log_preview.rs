@@ -42,6 +42,7 @@ fn bounded_tail_recovers_after_partial_and_bad_events() {
         preview(xml, &Utc),
         "first\n<log4j:Event>broken\n[WARN] second\n<log4j:Event>last"
     );
+
     for raw in [
         "text\r\n\tat example\n",
         "<log4j:Event><broken></log4j:Event>",

@@ -50,8 +50,10 @@ pub const Capture = struct {
         self.count = 0;
         self.layout = .{};
         self.pending = .empty;
+
         // A static display-list draw owns the attributes explicitly set in the list.
         var attributes = stored_attributes.iterator();
+
         while (attributes.next()) |slot| self.layout.add(slot);
     }
 
@@ -63,6 +65,7 @@ pub const Capture = struct {
         var next = self.layout;
         var added: Fields = .empty;
         var pending = self.pending.iterator();
+
         while (pending.next()) |slot| {
             const i = @intFromEnum(slot);
             if (std.mem.eql(
@@ -70,31 +73,39 @@ pub const Capture = struct {
                 std.mem.asBytes(&self.first[i]),
                 std.mem.asBytes(&values[i]),
             )) continue;
+
             next.add(slot);
             added.insert(slot);
         }
+
         if (next.stride != self.layout.stride) {
             const capacity = std.math.mul(usize, self.count +
                 1, next.stride) catch return error.OutOfMemory;
             try self.data.ensureTotalCapacity(allocator, capacity);
             self.data.items.len = self.count * next.stride;
+
             // Grow in place, preserving the attributes used by earlier vertices.
             var i = self.count;
+
             while (i > 0) {
                 i -= 1;
                 const dest = self.data.items[i * next.stride ..][0..next.stride];
                 const prior = self.data.items[i * self.layout.stride ..][0..self.layout.stride];
+
                 @memmove(dest[0..prior.len], prior);
                 next.write(dest, &self.first, added);
             }
+
             self.layout = next;
         }
+
         self.pending = .empty;
     }
 
     pub fn append(self: *Capture, position: [3]f32, values: *const Values) !void {
         if (self.count == 0) self.first = values.*;
         if (!self.pending.eql(.empty)) try self.promoteFields(values);
+
         const vertex = try self.data.addManyAsSlice(allocator, self.layout.stride);
         @memcpy(vertex[0..position.len], &position);
         self.layout.write(vertex, values, self.layout.attributes);
@@ -118,6 +129,7 @@ pub const Capture = struct {
                 },
             };
         }
+
         return result;
     }
 };

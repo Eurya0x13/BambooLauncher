@@ -160,6 +160,7 @@ impl Appearance {
                 .thumb(thumb)
                 .thumb_hover(thumb)
                 .thumb_active(thumb);
+
             theme.scrollbar = theme.scrollbar.clone().with_styles(styles);
         }
     }

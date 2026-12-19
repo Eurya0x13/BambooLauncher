@@ -6,6 +6,7 @@ use crate::design_system::{Button, ButtonVariant, tokens::*};
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _};
 use std::{path::Path, process::Command};
+
 #[cfg(target_os = "linux")]
 pub(super) fn command(exe: &Path, args: &[String]) -> Result<String> {
     // Desktop Entry strings are unescaped once before the Exec argument parser runs.
@@ -15,14 +16,18 @@ pub(super) fn command(exe: &Path, args: &[String]) -> Result<String> {
             if matches!(c, '\\' | '"' | '$' | '\x60') {
                 out.push('\\');
             }
+
             if c == '%' {
                 out.push('%');
             }
+
             out.push(c);
         }
+
         out.push('"');
         out.replace('\\', "\\\\")
     }
+
     let exe = exe.to_str().context("Executable path is not UTF-8")?;
     ensure!(
         !exe.chars().any(char::is_control),
@@ -33,6 +38,7 @@ pub(super) fn command(exe: &Path, args: &[String]) -> Result<String> {
         .map(quote)
         .collect::<Vec<_>>()
         .join(" ");
+
     Ok(command)
 }
 
@@ -50,6 +56,7 @@ impl AppShell {
                     .on_click(cx.listener(move |view, _, _, cx| view.associate_files(enable, cx))),
             );
         }
+
         self.workspace_panel(cx)
             .mt(SPACE_S4)
             .child(self.detail_section("02",tr!("整合包文件关联"),cx))
@@ -97,6 +104,7 @@ fn register(data: &Path, exe: &Path, enable: bool) -> Result<()> {
     let mime = data.join("mime");
     let package = mime.join("packages/bamboo-launcher-mrpack.xml");
     let handler = apps.join("com.eurya0x13.BambooLauncher.mrpack.desktop");
+
     const XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-modrinth-modpack+zip">
@@ -122,6 +130,7 @@ fn register(data: &Path, exe: &Path, enable: bool) -> Result<()> {
         }
     };
     let original = [read(&handler)?, read(&package)?];
+
     ensure!(
         original[0]
             .as_deref()
@@ -129,9 +138,11 @@ fn register(data: &Path, exe: &Path, enable: bool) -> Result<()> {
             && original[1].as_deref().is_none_or(|s| s == XML),
         tr!("已有文件不属于 Bamboo，未修改。")
     );
+
     if !enable && original.iter().all(Option::is_none) {
         return Ok(());
     }
+
     let update = |path: &Path, content: Option<&str>| -> Result<()> {
         if let Some(text) = content {
             let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
@@ -140,6 +151,7 @@ fn register(data: &Path, exe: &Path, enable: bool) -> Result<()> {
         } else if path.try_exists()? {
             fs::remove_file(path)?;
         }
+
         Ok(())
     };
     let refresh = || -> Result<()> {
@@ -154,6 +166,7 @@ fn register(data: &Path, exe: &Path, enable: bool) -> Result<()> {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+
         Ok(())
     };
     fs::create_dir_all(&apps)?;
@@ -163,18 +176,22 @@ fn register(data: &Path, exe: &Path, enable: bool) -> Result<()> {
         update(&package, xml)?;
         refresh()
     };
+
     if let Err(error) = apply(enable.then_some(entry.as_str()), enable.then_some(XML)) {
         if let Err(recovery) = apply(original[0].as_deref(), original[1].as_deref()) {
             return Err(error.context(recovery));
         }
+
         return Err(error);
     }
+
     Ok(())
 }
 
 #[cfg(windows)]
 fn register(_data: &Path, exe: &Path, enable: bool) -> Result<()> {
     use std::os::windows::process::CommandExt;
+
     // Register a per-user Open With candidate. Never set the default value of
     // the .mrpack key or alter Explorer's UserChoice.
     let script = r#"
@@ -210,6 +227,7 @@ if ($env:BAMBOO_ASSOCIATE -eq '1') {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+
     Ok(())
 }
 

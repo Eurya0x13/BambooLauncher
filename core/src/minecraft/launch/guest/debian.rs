@@ -28,13 +28,16 @@ impl Provider {
             .find(|row| row.split_once('\t').is_some_and(|(key, _)| key == name))
             .context("not in Debian ARM64 lock")?;
         let fields: Vec<_> = row.split('\t').collect();
+
         let [_, hash, member, _package, _version, path, digest, size] = fields.as_slice() else {
             bail!("invalid guest lock")
         };
+
         let image = cache_image(&self.root.join("dependencies"), name, hash, || {
             let bytes = self.package(path, digest, size.parse()?)?;
             extract(&bytes, member)
         })?;
+
         Ok((hash.to_string(), image))
     }
 
@@ -46,6 +49,7 @@ impl Provider {
         let file = dir.join(format!("{digest}.deb"));
         let url = format!("https://deb.debian.org/debian/{path}");
         let control = download::Control::default();
+
         download::run(async {
             let _guard = download::lock(&file, &control, None).await?;
             ensure!(!file.is_symlink());
@@ -67,6 +71,7 @@ impl Provider {
                 .await?;
             let data = fs::read(&file)?;
             ensure!(sha(&data) == digest, "Debian package digest mismatch");
+
             Ok(data)
         })
     }
@@ -78,17 +83,20 @@ pub(super) fn extract(data: &[u8], member: &str) -> Result<Vec<u8>> {
         if entry.name() != b"data.tar.xz" {
             continue;
         }
+
         let payload = xz2::read::XzDecoder::new(entry.data(data)?).take(64 << 20);
         for file in tar::Archive::new(payload).entries()? {
             let mut file = file?;
             if file.path_bytes().as_ref() != member.as_bytes() {
                 continue;
             }
+
             ensure!(file.header().entry_type().is_file() && file.size() <= MAX_IMAGE);
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)?;
             return Ok(bytes);
         }
     }
+
     bail!("missing Debian library {member}")
 }

@@ -18,6 +18,7 @@ fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Re
     let server = std::thread::spawn(move || -> Result<()> {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut requests = Vec::new();
+
         // Keep each response pending until the other missing object is requested.
         while requests.len() < 2 {
             anyhow::ensure!(std::time::Instant::now() < deadline, "repairs ran serially");
@@ -38,13 +39,16 @@ fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Re
                 Some("/corrupt") => b"correct".as_slice(),
                 _ => anyhow::bail!("unexpected request {request:?}"),
             };
+
             for line in (&mut reader).lines() {
                 if line?.is_empty() {
                     break;
                 }
             }
+
             requests.push((reader.into_inner(), body));
         }
+
         for (mut socket, body) in requests {
             write!(
                 socket,
@@ -53,6 +57,7 @@ fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Re
             )?;
             socket.write_all(body)?;
         }
+
         Ok(())
     });
 
@@ -68,6 +73,7 @@ fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Re
     let cached = spec("cached", b"cached")?;
     let corrupt = spec("corrupt", b"correct")?;
     let missing = spec("missing", b"missing")?;
+
     fs::write(root.path().join(&cached.path), b"cached")?;
     fs::write(root.path().join(&corrupt.path), b"damaged")?;
     let control = Control::default();
@@ -87,15 +93,18 @@ fn launch_asset_repair_fetches_a_second_object_before_the_first_response() -> Re
         assert!(p.files >= completed && p.files <= specs.len());
         completed = p.files;
     });
+
     server.join().unwrap()?;
     result?;
     assert_eq!(completed, specs.len());
+
     for spec in specs {
         assert!(
             spec.cached(&root.path().join(&spec.path), &control)?
                 .is_some()
         );
     }
+
     Ok(())
 }
 
@@ -111,9 +120,11 @@ fn launch_asset_batch_failure_does_not_look_like_user_cancellation() -> Result<(
         Some(0),
     );
     let result = repair_batch(root.path(), &control, Stage::Assets, &[bad], true, |_| {});
+
     assert!(format!("{:#}", result.unwrap_err()).contains("SHA-1"));
     control.check_cancelled()?;
     assert!(!root.path().join("invalid").exists());
+
     Ok(())
 }
 
@@ -126,9 +137,11 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
     let server_gate = gate.clone();
     let server = std::thread::spawn(move || -> Result<()> {
         listener.set_nonblocking(true)?;
+
         std::thread::scope(|scope| {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             let mut workers = Vec::new();
+
             for _ in 0..4 {
                 let mut socket = loop {
                     match listener.accept() {
@@ -149,12 +162,14 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
                     let mut request = BufReader::new(&socket);
                     let mut method = String::new();
                     request.read_line(&mut method)?;
+
                     loop {
                         let mut line = String::new();
                         if request.read_line(&mut line)? == 0 || line == "\r\n" {
                             break;
                         }
                     }
+
                     let path = method
                         .split_ascii_whitespace()
                         .nth(1)
@@ -186,12 +201,15 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
                         bytes.len()
                     )?;
                     socket.write_all(bytes)?;
+
                     Ok(())
                 }));
             }
+
             for worker in workers {
                 worker.join().unwrap()?;
             }
+
             Ok(())
         })
     });
@@ -222,6 +240,7 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
         },
     ];
     let control = Control::default();
+
     install(
         workspace.path(),
         &index,
@@ -241,6 +260,7 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
             *gate.0.lock().unwrap() = true;
             gate.1.notify_all();
             control.phase_finished(Stage::Processors);
+
             Ok(())
         },
     )?;
@@ -250,6 +270,7 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
     assert_eq!((progress.files, progress.total_files), (3, 3));
     assert_eq!(progress.bytes, progress.total_bytes);
     assert!(control.progress.lock().unwrap().pending.is_empty());
+
     Ok(())
 }
 
@@ -259,18 +280,21 @@ fn independent_files_and_processors_do_not_wait_for_the_index() -> Result<()> {
 #[ignore = "loopback performance comparison, run alone with --nocapture"]
 fn download_pipeline_benchmark() -> Result<()> {
     use std::time::Instant;
+
     for slow in [false, true] {
         let root = tempfile::tempdir()?;
         let primary = TcpListener::bind("127.0.0.1:0")?;
         let secondary = TcpListener::bind("127.0.0.1:0")?;
         let mut files = Vec::new();
         let count = if slow { 48 } else { 256 };
+
         for i in 0..=count {
             let addr = if i == count {
                 secondary.local_addr()?
             } else {
                 primary.local_addr()?
             };
+
             files.push(FileSpec::verified_url(
                 format!("{i}"),
                 Url::parse(&format!("http://{addr}/{i}"))?,
@@ -278,6 +302,7 @@ fn download_pipeline_benchmark() -> Result<()> {
                 i.to_string().len() as u64,
             ));
         }
+
         let serve = |listener: TcpListener, n, delay| {
             std::thread::spawn(move || -> Result<Instant> {
                 let mut first = None;
@@ -285,40 +310,48 @@ fn download_pipeline_benchmark() -> Result<()> {
                     let (stream, _) = listener.accept()?;
                     let mut lines = BufReader::new(stream);
                     let mut request = String::new();
+
                     lines.read_line(&mut request)?;
                     let body = request
                         .split_ascii_whitespace()
                         .nth(1)
                         .unwrap()
                         .trim_start_matches('/');
+
                     for line in (&mut lines).lines() {
                         if line?.is_empty() {
                             break;
                         }
                     }
+
                     if first.is_none() {
                         first = Some(Instant::now());
+
                         if delay {
                             std::thread::sleep(Duration::from_millis(150));
                         }
                     }
+
                     write!(
                         lines.into_inner(),
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     )?;
                 }
+
                 Ok(first.unwrap())
             })
         };
         let a = serve(primary, count, slow);
         let b = serve(secondary, 1, false);
         let start = Instant::now();
+
         batch(root.path(), &Control::default(), &files)?;
         let elapsed = start.elapsed();
         let first = a.join().unwrap()?;
         let other = b.join().unwrap()?;
         let warm_start = Instant::now();
+
         batch(root.path(), &Control::default(), &files)?;
         let warm = warm_start.elapsed();
         for (i, spec) in files.iter().enumerate() {
@@ -327,6 +360,7 @@ fn download_pipeline_benchmark() -> Result<()> {
                 i.to_string().as_bytes()
             );
         }
+
         eprintln!(
             "pipeline slow={slow} total_us={} other_us={} warm_us={}",
             elapsed.as_micros(),
@@ -334,6 +368,7 @@ fn download_pipeline_benchmark() -> Result<()> {
             warm.as_micros()
         );
     }
+
     Ok(())
 }
 
@@ -348,6 +383,7 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
     let (healthy, healthy_server) = serve(vec![HEALTHY]);
     let cold = Url::parse(&cold)?;
     let healthy = Url::parse(&healthy)?;
+
     note(&cold, StatusCode::TOO_MANY_REQUESTS, "1");
 
     let root = tempfile::tempdir()?;
@@ -373,12 +409,14 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
     let snapshot = control.snapshot();
     assert_eq!(snapshot.files, COOLING + 1);
     assert_eq!(snapshot.bytes, 3 * (COOLING as u64 + 1));
+
     for i in 0..COOLING {
         assert_eq!(
             std::fs::read(root.path().join(format!("duplicate-{i}")))?,
             b"abc"
         );
     }
+
     assert_eq!(std::fs::read(root.path().join("healthy"))?, b"xyz");
 
     // Only the owner of the content lock sends a request. The copies consume
@@ -386,6 +424,7 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
     let cold = cold_server.join().unwrap();
     let healthy = healthy_server.join().unwrap();
     assert!(healthy[0].at < cold[0].at);
+
     Ok(())
 }
 
@@ -411,6 +450,7 @@ fn paused_installations_leave_capacity_for_new_jobs_and_cancel_without_running()
         })
     })?;
     assert_eq!(active.result.recv_timeout(Duration::from_secs(3))??, 2);
+
     for (i, job) in queued.into_iter().enumerate() {
         if i == 0 {
             job.set_paused(false);
@@ -420,6 +460,7 @@ fn paused_installations_leave_capacity_for_new_jobs_and_cancel_without_running()
             assert!(job.result.recv_timeout(Duration::from_secs(3))?.is_err());
         }
     }
+
     Ok(())
 }
 
@@ -429,6 +470,7 @@ fn paused_installations_leave_capacity_for_new_jobs_and_cancel_without_running()
 #[ignore = "loopback installation graph comparison, run alone with --nocapture"]
 fn install_graph_benchmark() -> Result<()> {
     use std::time::Instant;
+
     for required in [true, false] {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
@@ -446,6 +488,7 @@ fn install_graph_benchmark() -> Result<()> {
         let client = spec("client", b"client")?;
         let tool = spec("tool", b"tool")?;
         let slow = spec("library", b"library")?;
+
         fs::write(root.join("index"), br#"{"objects":{}}"#)?;
         fs::write(root.join("client"), b"client")?;
         fs::write(root.join("tool"), b"tool")?;
@@ -454,16 +497,19 @@ fn install_graph_benchmark() -> Result<()> {
             socket.set_read_timeout(Some(Duration::from_secs(3)))?;
             let mut request = BufReader::new(&socket).lines();
             assert!(request.next().unwrap()?.starts_with("GET /library "));
+
             for line in request {
                 if line?.is_empty() {
                     break;
                 }
             }
+
             std::thread::sleep(Duration::from_millis(120));
             write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nlibrary"
             )?;
+
             Ok(())
         });
         let control = Control::default();
@@ -485,21 +531,27 @@ fn install_graph_benchmark() -> Result<()> {
                 dependencies.discovered(&[slow], &[tool])?;
                 require(&control, Path::new("client"))?;
                 require(&control, Path::new("tool"))?;
+
                 if required {
                     require(&control, Path::new("library"))?;
                 }
+
                 let began = start.elapsed();
                 assert_eq!(fs::read(root.join("tool"))?, b"tool");
                 assert_eq!(fs::read(root.join("client"))?, b"client");
+
                 if required {
                     assert_eq!(fs::read(root.join("library"))?, b"library");
                 }
+
                 std::thread::sleep(Duration::from_millis(70));
                 control.phase_finished(Stage::Processors);
+
                 Ok(began)
             },
         )?;
         let elapsed = start.elapsed();
+
         server.join().unwrap()?;
         assert_eq!(fs::read(root.join("library"))?, b"library");
         assert_eq!(control.snapshot().files, 3);
@@ -509,11 +561,13 @@ fn install_graph_benchmark() -> Result<()> {
             elapsed.as_micros()
         );
     }
+
     Ok(())
 }
 
 fn cached_input(root: &Path, name: &str, bytes: &[u8]) -> Result<FileSpec> {
     fs::write(root.join(name), bytes)?;
+
     Ok(FileSpec::verified_url(
         name.to_owned(),
         Url::parse("http://127.0.0.1:1/unused")?,
@@ -538,6 +592,7 @@ fn processor_reads_only_verified_inputs_while_an_unrelated_library_is_pending() 
         hex::encode(Sha1::digest(b"MP1")),
         3,
     );
+
     fs::write(root.join("mapping"), b"bad")?;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let library = FileSpec::verified_url(
@@ -550,18 +605,22 @@ fn processor_reads_only_verified_inputs_while_an_unrelated_library_is_pending() 
     let worker = std::thread::spawn(move || -> Result<()> {
         let (mut socket, _) = server.accept()?;
         socket.set_read_timeout(Some(Duration::from_secs(3)))?;
+
         for line in BufReader::new(&socket).lines() {
             if line?.is_empty() {
                 break;
             }
         }
+
         wait.recv_timeout(Duration::from_secs(3))?;
         socket.write_all(
             "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nLB2".as_bytes(),
         )?;
+
         Ok(())
     });
     let control = Control::default();
+
     install(
         root,
         &index,
@@ -577,13 +636,16 @@ fn processor_reads_only_verified_inputs_while_an_unrelated_library_is_pending() 
             #[cfg(not(target_os = "android"))]
             runtime_ready(&control);
             dependencies.discovered(&[library], &[tool, input])?;
+
             for path in ["client", "tool", "mapping"] {
                 require(&control, Path::new(path))?;
             }
+
             assert_eq!(fs::read(root.join("mapping"))?, b"MP1");
             assert!(!root.join("unrelated").exists());
             control.phase_finished(Stage::Processors);
             release.send(())?;
+
             Ok(())
         },
     )?;
@@ -591,6 +653,7 @@ fn processor_reads_only_verified_inputs_while_an_unrelated_library_is_pending() 
     worker.join().unwrap()?;
     assert_eq!(fs::read(root.join("unrelated"))?, b"LB2");
     assert_eq!(control.snapshot().files, 4);
+
     Ok(())
 }
 
@@ -599,6 +662,7 @@ fn preparation_failure_wakes_sibling_and_preserves_the_cause() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
+
     for java_fails in [false, true] {
         let control = Control::default();
         let error = install(root, &index, &[], true, true, &control, |_dependencies| {
@@ -611,6 +675,7 @@ fn preparation_failure_wakes_sibling_and_preserves_the_cause() -> Result<()> {
                             "loader failed"
                         });
                     }
+
                     transfer::run(async {
                         tokio::time::timeout(
                             Duration::from_secs(2),
@@ -621,6 +686,7 @@ fn preparation_failure_wakes_sibling_and_preserves_the_cause() -> Result<()> {
                     })
                 })
             };
+
             std::thread::scope(|scope| {
                 let java = scope.spawn(|| step(true));
                 let loader = step(false);
@@ -638,6 +704,7 @@ fn preparation_failure_wakes_sibling_and_preserves_the_cause() -> Result<()> {
         );
         assert!(control.progress.lock().unwrap().inventory.is_none());
     }
+
     Ok(())
 }
 
@@ -646,6 +713,7 @@ fn failed_pack_file_is_repaired_without_repeating_verified_downloads() -> Result
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let pack = root.join("pack");
+
     fs::create_dir(&pack)?;
     let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
     let client = cached_input(root, "client", b"client")?;
@@ -672,6 +740,7 @@ fn failed_pack_file_is_repaired_without_repeating_verified_downloads() -> Result
             files: &[kept, missing],
         },
     ];
+
     for retry in [false, true] {
         let control = Control::default();
         let result = install(
@@ -687,9 +756,11 @@ fn failed_pack_file_is_repaired_without_repeating_verified_downloads() -> Result
                 dependencies.discovered(&[], &[])?;
                 require(&control, Path::new("client"))?;
                 control.phase_finished(Stage::Processors);
+
                 Ok(())
             },
         );
+
         if retry {
             result?;
             assert_eq!(fs::read(pack.join("missing"))?, b"PK3");
@@ -698,10 +769,13 @@ fn failed_pack_file_is_repaired_without_repeating_verified_downloads() -> Result
             assert!(format!("{:#}", result.unwrap_err()).contains("404"));
             assert!(!pack.join("missing").exists());
         }
+
         assert_eq!(fs::read(root.join("client"))?, b"client");
         assert_eq!(fs::read(pack.join("client"))?, b"pack data");
     }
+
     assert_eq!(server.join().unwrap().len(), 2);
+
     Ok(())
 }
 
@@ -711,6 +785,7 @@ fn cancelling_a_processor_waiting_for_a_file_releases_the_installation() -> Resu
     let root = dir.path();
     let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
+
     listener.set_nonblocking(true)?;
     let tool = FileSpec::verified_url(
         "tool".into(),
@@ -719,6 +794,7 @@ fn cancelling_a_processor_waiting_for_a_file_releases_the_installation() -> Resu
         12,
     );
     let control = Control::default();
+
     std::thread::scope(|scope| -> Result<()> {
         let job = scope.spawn(|| {
             install(root, &index, &[], true, true, &control, |dependencies| {
@@ -745,11 +821,13 @@ fn cancelling_a_processor_waiting_for_a_file_releases_the_installation() -> Resu
                 }
             }
         };
+
         control.cancel();
         let result: Result<()> = job.join().unwrap();
         assert!(result.is_err());
         assert!(!root.join("tool").exists());
         assert!(control.progress.lock().unwrap().inventory.is_none());
+
         Ok(())
     })
 }

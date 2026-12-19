@@ -37,6 +37,7 @@ impl IconDraft {
             InstanceIcon::Custom(image) => Some(image.clone()),
             _ => None,
         };
+
         Self {
             selected,
             custom_image,
@@ -48,6 +49,7 @@ impl IconDraft {
         if let InstanceIcon::Custom(image) = &icon {
             self.custom_image = Some(image.clone());
         }
+
         self.selected = icon;
     }
 }
@@ -136,6 +138,7 @@ impl AppShell {
             } else {
                 label.to_owned()
             };
+
         let content = row()
             .w_full()
             .py(SPACE_S1)
@@ -155,6 +158,7 @@ impl AppShell {
             )
             .child(TEXT_LABEL.centered_label(div(), tr!("更换"), 1.0))
             .child(inline_icon(IconName::ChevronRight));
+
         Button::with_content("change-instance-icon", tr!("更换实例图标"), content)
             .tile()
             .full_width()
@@ -175,6 +179,7 @@ impl AppShell {
         let Some(draft) = self.icon_draft(target) else {
             return;
         };
+
         let custom_selected = matches!(draft.selected, InstanceIcon::Custom(_));
         let picker = IconPicker {
             target,
@@ -185,11 +190,13 @@ impl AppShell {
             loading: false,
             error: None,
         };
+
         if custom_selected {
             picker.browse_focus.focus(window, cx);
         } else {
             picker.preset_focus.focus(window, cx);
         }
+
         self.icon_picker = Some(picker);
         cx.notify();
     }
@@ -202,6 +209,7 @@ impl AppShell {
         if self.icon_picker.is_none() {
             return false;
         }
+
         self.close_instance_icon(None, window, cx);
         true
     }
@@ -215,6 +223,7 @@ impl AppShell {
         let Some(picker) = self.icon_picker.take() else {
             return;
         };
+
         if let Some(draft) = self
             .icon_draft_mut(picker.target)
             .filter(|draft| draft.trigger == picker.trigger)
@@ -222,8 +231,10 @@ impl AppShell {
             if let Some(icon) = selected {
                 draft.select(icon);
             }
+
             picker.trigger.focus(window, cx);
         }
+
         cx.notify();
     }
 
@@ -231,9 +242,11 @@ impl AppShell {
         let Some(picker) = &mut self.icon_picker else {
             return;
         };
+
         if picker.loading {
             return;
         }
+
         picker.loading = true;
         picker.error = None;
         let identity = picker.focus.clone();
@@ -245,6 +258,7 @@ impl AppShell {
             multiple: false,
             prompt: Some(tr!("选择实例图标").into()),
         });
+
         cx.spawn_in(window, async move |view, cx| {
             let result = match selection.await {
                 Ok(Ok(Some(mut paths))) => {
@@ -259,6 +273,7 @@ impl AppShell {
                 Ok(Ok(None)) => Ok(None),
                 _ => Err(tr!("未能打开文件选择器。")),
             };
+
             let _ = view.update_in(cx, |view, window, cx| {
                 if !view
                     .icon_draft(target)
@@ -266,6 +281,7 @@ impl AppShell {
                 {
                     return;
                 }
+
                 let Some(picker) = view
                     .icon_picker
                     .as_mut()
@@ -273,7 +289,9 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 picker.loading = false;
+
                 if let Ok(Some(image)) = result {
                     view.close_instance_icon(Some(InstanceIcon::Custom(image)), window, cx);
                 } else {
@@ -294,6 +312,7 @@ impl AppShell {
     ) -> Option<AnyElement> {
         let picker = self.icon_picker.as_ref()?;
         let draft = self.icon_draft(picker.target)?;
+
         match picker.target {
             IconTarget::Wizard => {
                 let instance = self.wizard.as_ref()?.settings_model(cx)?;
@@ -347,11 +366,13 @@ impl AppShell {
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.close_instance_icon(Some(preset.clone()), window, cx);
                     }));
+
                     let button = if selected {
                         button.track_focus(&picker.preset_focus)
                     } else {
                         button
                     };
+
                     div().flex_1().child(button)
                 }))
             }))
@@ -393,6 +414,7 @@ impl AppShell {
                             .children(draft.custom_image.as_ref().filter(|_| !using_local).map(
                                 |image| {
                                     let image = image.clone();
+
                                     Button::new("reuse-local-icon", tr!("使用已选图片"))
                                         .tile()
                                         .variant(ButtonVariant::Outline)
@@ -440,6 +462,7 @@ impl AppShell {
                 cx.listener(|view, _, window, cx| view.close_instance_icon(None, window, cx)),
             );
         let owner = cx.weak_entity();
+
         FormDialog::new(tr!("选择实例图标"), &picker.focus)
             .trailing(close)
             .render(
@@ -457,9 +480,11 @@ impl AppShell {
 fn load_icon(path: PathBuf) -> Result<Arc<Image>, &'static str> {
     let file = File::open(path).map_err(|_| tr!("无法读取图片。"))?;
     let metadata = file.metadata().map_err(|_| tr!("无法读取图片。"))?;
+
     if !metadata.is_file() {
         return Err(tr!("请选择本地图片文件。"));
     }
+
     if metadata.len() > IMAGE_LIMIT as u64 {
         return Err(tr!("请选择不超过 8 MB 的图片。"));
     }
@@ -468,9 +493,11 @@ fn load_icon(path: PathBuf) -> Result<Arc<Image>, &'static str> {
     file.take(IMAGE_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| tr!("无法读取图片。"))?;
+
     if bytes.len() > IMAGE_LIMIT {
         return Err(tr!("请选择不超过 8 MB 的图片。"));
     }
+
     decode_thumbnail(&bytes, 192, 192)
         .ok_or(tr!("无法打开图片。请选择有效的 PNG、JPEG、WebP 或 GIF。"))
 }

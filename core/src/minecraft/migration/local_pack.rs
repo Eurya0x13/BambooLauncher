@@ -49,6 +49,7 @@ impl LocalPack {
     pub fn open(source: WorldSource) -> Result<Self> {
         let path = source.path();
         let mut archive = open_pack(path)?;
+
         let format = if archive.index_for_name("modrinth.index.json").is_some() {
             PackFormat::Modrinth
         } else if archive.index_for_name("manifest.json").is_some() {
@@ -56,7 +57,9 @@ impl LocalPack {
         } else {
             bail!("{}", tr!("找不到受支持的整合包清单"));
         };
+
         let (preview, android_notes) = inspect_pack(format, &mut archive)?;
+
         let title = if preview.name.trim().is_empty() {
             path.file_stem()
                 .and_then(|name| name.to_str())
@@ -65,6 +68,7 @@ impl LocalPack {
         } else {
             preview.name.clone()
         };
+
         Ok(Self {
             android_notes,
             format,
@@ -96,6 +100,7 @@ fn inspect_pack(
                 minecraft::diagnostics::android_pack::preview(archive.file_names().flatten());
             #[cfg(not(target_os = "android"))]
             let notes = Vec::new();
+
             Ok((preview, notes))
         }
     }
@@ -130,6 +135,7 @@ pub(in crate::minecraft) fn stage_local_pack(
         preview == request.preview,
         tr!("整合包清单已有变化，请重新导入")
     );
+
     match request.format {
         PackFormat::Modrinth => {
             minecraft::modrinth::stage_local_pack(archive, preview, request.title, root, control)

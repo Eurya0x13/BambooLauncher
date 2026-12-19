@@ -173,10 +173,12 @@ impl LaunchSession {
     fn progress_counts(&self) -> (usize, usize) {
         let mut completed = self.completed.iter().flatten().count();
         let mut total = PHASES.len();
+
         if let Some(repair) = &self.loader_repair {
             total += 1;
             completed += usize::from(repair.finished);
         }
+
         for repair in self.repair.iter().flatten() {
             total += 2;
             completed += match repair.stage {
@@ -185,6 +187,7 @@ impl LaunchSession {
                 RepairStage::Done => 2,
             };
         }
+
         (completed, total)
     }
 
@@ -200,9 +203,11 @@ impl LaunchSession {
         {
             return label;
         }
+
         if self.state != LaunchState::Preparing {
             return self.state.label();
         }
+
         match self
             .phase
             .and_then(|phase| self.repair[phase as usize].as_ref())
@@ -330,6 +335,7 @@ impl AppShell {
                         ),
                     ),
             );
+
         Some(
             Button::with_content(
                 ("launch-task", id),
@@ -352,6 +358,7 @@ impl AppShell {
 
     pub(super) fn launch_error_button(&self, id: ItemId, cx: &Context<Self>) -> Option<Button> {
         self.game_launch.sessions.get(&id)?.error.as_ref()?;
+
         Some(
             Button::new("view-launch-error", tr!("显示详情"))
                 .footer_action()
@@ -375,6 +382,7 @@ impl AppShell {
                 .instance(id)
                 .and_then(Instance::content_directory)
                 .is_none();
+
         Button::labeled_glyph(
             button,
             match session.map(|session| session.state) {
@@ -396,6 +404,7 @@ impl AppShell {
         if self.game_launch.is_active() {
             return true;
         }
+
         self.instance_busy(id)
     }
 
@@ -438,9 +447,11 @@ impl AppShell {
         if self.launch_blocked(id) {
             return;
         }
+
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         if instance
             .directory
             .as_deref()
@@ -449,9 +460,11 @@ impl AppShell {
             self.notify_warning(tr!("请重启启动器以恢复尚未完成的整合包更新。"), cx);
             return;
         }
+
         let Some(content) = instance.content_directory().map(Path::to_owned) else {
             return;
         };
+
         let requested = match overrides.account {
             Some(uuid) => self
                 .library
@@ -460,11 +473,13 @@ impl AppShell {
                 .find(|account| account.uuid == uuid),
             None => self.library.selected_account(),
         };
+
         let Some(account) = requested else {
             self.navigate(Route::Accounts, window, cx);
             self.notify_warning(tr!("请先选用账户，再启动游戏。"), cx);
             return;
         };
+
         let global = &self.game_settings.saved;
         let game = instance.options.resolve(&global.game);
         let instance_dir = instance.directory.clone().expect("installed instance");
@@ -558,6 +573,7 @@ impl AppShell {
             }
         };
         let report = capture.report(&session);
+
         self.game_launch.sessions.insert(id, session);
         self.navigate(Route::Launch(id), window, cx);
         cx.notify();
@@ -567,11 +583,14 @@ impl AppShell {
                     view.notify_error(error, cx);
                 });
             }
+
             let Some(events) = events else {
                 let _ = view.update_in(cx, |view, _, cx| view.refresh_logs_if_visible(id, cx));
                 return;
             };
+
             let mut game_spawned = false;
+
             loop {
                 let event = match events.try_recv() {
                     Ok(event) => event,
@@ -580,6 +599,7 @@ impl AppShell {
                             .update_in(cx, |view, _, cx| {
                                 #[cfg(not(target_os = "android"))]
                                 view.refresh_live_log(id, cx);
+
                                 if let Some(session) = view.game_launch.sessions.get_mut(&id)
                                     && let Some(control) = session.control.as_ref()
                                 {
@@ -590,6 +610,7 @@ impl AppShell {
                                         session.java_progress = Some(progress);
                                         cx.notify();
                                     }
+
                                     if let Some(repair) = session.loader_repair.as_mut()
                                         && !repair.finished
                                         && let Some(processor) = control.loader_processor()
@@ -604,6 +625,7 @@ impl AppShell {
                         {
                             break;
                         }
+
                         cx.background_executor()
                             .timer(Duration::from_millis(100))
                             .await;
@@ -615,12 +637,15 @@ impl AppShell {
                 };
                 let finished = matches!(event, Event::Finished(_) | Event::Cancelled);
                 let started = matches!(event, Event::Started);
+
                 if started {
                     capture.clock.started();
                 }
+
                 if finished || matches!(event, Event::AfterCommand) {
                     capture.clock.stopped();
                 }
+
                 game_spawned |= started || matches!(event, Event::ProcessSpawned);
                 let checkpoint = finished
                     || started
@@ -630,6 +655,7 @@ impl AppShell {
                             | Event::PhaseSkipped(_, _)
                             | Event::GraphicsRuntime(_)
                     );
+
                 let log_error = if finished || started {
                     capture
                         .copy_logs(
@@ -641,8 +667,10 @@ impl AppShell {
                 } else {
                     None
                 };
+
                 let kept = if finished && let Some(session) = isolated.as_ref() {
                     let session = session.clone();
+
                     cx.background_executor()
                         .spawn(async move {
                             session
@@ -653,24 +681,32 @@ impl AppShell {
                 } else {
                     None
                 };
+
                 let Ok(report) = view.update_in(cx, |view, window, cx| {
                     if let Some(dir) = kept {
                         let message =
                             tr_format!("安全启动创建了存档或截图，已保留在 {}", dir.display());
+
                         if let Some(session) = view.game_launch.sessions.get_mut(&id) {
                             session.warnings.push(message.clone());
                         }
+
                         view.notify_message(message, cx);
                     }
+
                     view.apply_launch_event(id, event, window, cx);
+
                     #[cfg(not(target_os = "android"))]
                     if finished {
                         view.restore_after_game(window, cx);
                     }
+
                     if let Some(error) = log_error {
                         view.notify_error(error, cx);
                     }
+
                     cx.notify();
+
                     checkpoint
                         .then(|| view.game_launch.sessions.get(&id))
                         .flatten()
@@ -678,6 +714,7 @@ impl AppShell {
                 }) else {
                     break;
                 };
+
                 if let Some(report) = report {
                     let error = capture.persist(report, cx.background_executor()).await;
                     let _ = view.update_in(cx, |view, _window, cx| {
@@ -687,13 +724,16 @@ impl AppShell {
                             #[cfg(not(target_os = "android"))]
                             view.game_ready_window(id, capture.id, _window, cx);
                         }
+
                         view.refresh_logs_if_visible(id, cx);
                     });
                 }
+
                 if finished {
                     break;
                 }
             }
+
             if let Some(session) = isolated {
                 cx.background_executor()
                     .spawn(async move { drop(session) })
@@ -713,10 +753,12 @@ impl AppShell {
         let Some(session) = self.game_launch.sessions.get_mut(&id) else {
             return;
         };
+
         match event {
             Event::PhaseStarted(phase) => {
                 session.phase = Some(phase);
                 session.checked = None;
+
                 if phase == Phase::Start {
                     session.control = None;
                 }
@@ -731,11 +773,13 @@ impl AppShell {
                 {
                     self.library.local_game_versions.insert(version);
                 }
+
                 let detail = if matches!(phase, Phase::Files | Phase::Assets) {
                     session.checked.as_ref().map_or(detail, FileCheck::label)
                 } else {
                     detail
                 };
+
                 session.completed_at[phase as usize].get_or_insert_with(Instant::now);
                 session.completed[phase as usize] = Some(CheckResult::Passed(detail));
             }
@@ -810,13 +854,16 @@ impl AppShell {
                     Some(CheckResult::Passed(tr!("Minecraft 已启动").into()));
                 let origin = session.origin;
                 self.mark_played(id);
+
                 if self.route == Route::Launch(id) {
                     self.navigate_back(origin, window, cx);
                 }
+
                 self.notify_success(tr!("Minecraft 已启动"), cx);
             }
             Event::Warning(message) => {
                 session.warnings.push(message.clone());
+
                 if self.route != Route::Launch(id) {
                     self.notify_warning(message, cx);
                 }
@@ -829,6 +876,7 @@ impl AppShell {
                 let started = session.state == LaunchState::Running;
                 let successful = result.is_ok();
                 let isolated = session.overrides.exclusions.is_some();
+
                 session.control = None;
                 #[cfg(not(target_os = "android"))]
                 let stopped = session
@@ -841,34 +889,41 @@ impl AppShell {
                     });
                 #[cfg(target_os = "android")]
                 let stopped: Option<&'static str> = None;
+
                 if let Some(message) = stopped {
                     session.state = LaunchState::Stopped;
                     session.warnings.push(message.into());
                     self.notify_message(message, cx);
                 } else if let Err(error) = result {
                     session.fail(format!("{error:#}"));
+
                     if self.route != Route::Launch(id) {
                         self.notify_error(tr_format!("启动游戏失败 - {}", error.root_cause()), cx);
                     }
                 } else {
                     session.state = LaunchState::Exited;
+
                     if cfg!(target_os = "android") && started && self.route != Route::Launch(id) {
                         self.notify_success(tr!("Minecraft 已正常退出"), cx);
                     }
                 }
+
                 if started && successful && stopped.is_none() && !isolated {
                     self.backup_after_exit(id, cx);
                 } else {
                     self.refresh_launch_health(id, cx);
                 }
+
                 if started {
                     store::reload_instance_contents(&mut self.library, id);
                     self.sync_shared_content(id, window, cx);
+
                     if self.route == Route::Detail(id) {
                         self.sync_content_worlds(id, window, cx);
                         self.prune_mod_selection(cx);
                     }
                 }
+
                 #[cfg(target_os = "android")]
                 if self.route == Route::Settings
                     && self.settings_tab == super::settings::SettingsTab::Java
@@ -896,6 +951,7 @@ impl AppShell {
     ) -> PageScaffold {
         let mut page =
             PageScaffold::new(("game-launch", id), tr!("游戏启动"), DESKTOP_MAIN_PADDING);
+
         let Some((session, instance)) = self
             .game_launch
             .sessions
@@ -910,6 +966,7 @@ impl AppShell {
                 .body(empty(tr!("暂无启动任务。"), cx))
                 .actions(div().children(back));
         };
+
         let back = Button::back(
             "launch-back",
             match session.origin {
@@ -949,6 +1006,7 @@ impl AppShell {
             .children(can_retry.then(|| {
                 let overrides = session.overrides.clone();
                 let origin = session.origin;
+
                 Button::new("retry-launch", tr!("重试"))
                     .tile()
                     .variant(ButtonVariant::Primary)
@@ -1034,6 +1092,7 @@ impl AppShell {
                     .map(|message| status(message.clone(), StatusTone::Warning, cx)),
             );
         let mut metadata = instance_meta(instance, cx);
+
         if let Some(back) = page.place_back(back, compact_header) {
             page = page.leading(
                 row()
@@ -1046,6 +1105,7 @@ impl AppShell {
                 .flex_wrap()
                 .child(status(task_status.0, task_status.1, cx));
         }
+
         let page = page
             .identity(
                 instance_mark(instance, true, SPACE_S12, cx),
@@ -1067,6 +1127,7 @@ impl AppShell {
                     )
                     .child(feedback),
             );
+
         if session.control.is_some() || can_retry {
             page.footer(actions)
         } else {
@@ -1086,6 +1147,7 @@ impl AppShell {
             .selected_account()
             .is_none_or(|account| account.kind != AccountKind::Offline);
         let log = instance.directory.as_deref().map(launch::log_path);
+
         self.workspace_panel(cx)
             .id(("launch-error", id))
             .role(Role::Alert)
@@ -1100,6 +1162,7 @@ impl AppShell {
                             Route::Detail(_) => self.detail.origin,
                             origin => origin,
                         };
+
                         Button::new("launch-diagnosis", tr!("查看故障分析"))
                             .tile()
                             .variant(ButtonVariant::Outline)
@@ -1147,6 +1210,7 @@ impl AppShell {
             self.appearance.workspace_surface(cx),
             palette(cx),
         );
+
         for phase in PHASES {
             let name = phase_name(phase);
             let current = session.phase == Some(phase);
@@ -1160,6 +1224,7 @@ impl AppShell {
                 (phase == Phase::Java && current && session.state == LaunchState::Preparing)
                     .then(|| session.java_progress.as_ref())
                     .flatten();
+
             let detail = if let Some(checking) = checking {
                 checking.file.as_ref().map_or_else(
                     || checking.label(),
@@ -1177,6 +1242,7 @@ impl AppShell {
             } else {
                 outcome.map_or("", CheckResult::detail).to_owned()
             };
+
             let (label, tone) = if matches!(outcome, Some(CheckResult::Skipped(_))) {
                 (tr!("已跳过"), StatusTone::Neutral)
             } else if current
@@ -1187,6 +1253,7 @@ impl AppShell {
             } else {
                 step_status(session, current, outcome.is_some())
             };
+
             if let Some(outcome) = outcome {
                 let expanded = session.expanded[phase as usize];
                 let summary = match (phase, outcome) {
@@ -1249,6 +1316,7 @@ impl AppShell {
                     cx,
                 ));
             }
+
             if phase == Phase::Files
                 && let Some(repair) = session.loader_repair.as_ref()
             {
@@ -1271,6 +1339,7 @@ impl AppShell {
                     cx,
                 ));
             }
+
             if let Some(runtime) = java_progress
                 .filter(|progress| progress.stage == Stage::JavaFiles && progress.total_bytes > 0)
             {
@@ -1281,6 +1350,7 @@ impl AppShell {
                     cx,
                 )));
             }
+
             if let Some(checking) = checking
                 && let Some(total) = checking.total.filter(|total| *total > 0)
             {
@@ -1291,11 +1361,13 @@ impl AppShell {
                     cx,
                 )));
             }
+
             if let Some(repair) = repair {
                 let downloading = repair.stage == RepairStage::Download;
                 let verifying = repair.stage == RepairStage::Verify;
                 let done = repair.stage == RepairStage::Done;
                 let (label, tone) = step_status(session, downloading, !downloading);
+
                 let detail = if downloading {
                     format!(
                         "{} - {}",
@@ -1305,6 +1377,7 @@ impl AppShell {
                 } else {
                     repair.file.clone()
                 };
+
                 list = list.child(launch_step(
                     ("launch-file-repair", phase as usize),
                     tr!("重新下载异常文件"),
@@ -1314,6 +1387,7 @@ impl AppShell {
                     selection_fill,
                     cx,
                 ));
+
                 if downloading
                     && session.state == LaunchState::Preparing
                     && let Some(total) = repair.total.filter(|total| *total > 0)
@@ -1325,12 +1399,14 @@ impl AppShell {
                         cx,
                     )));
                 }
+
                 let (label, tone) = step_status(session, verifying, done);
                 let detail = if repair.completed == 0 {
                     String::new()
                 } else {
                     tr_format!("已修复 {} 个文件", repair.completed)
                 };
+
                 list = list.child(launch_step(
                     ("launch-repair-verify", phase as usize),
                     tr!("复检已下载文件"),
@@ -1342,6 +1418,7 @@ impl AppShell {
                 ));
             }
         }
+
         self.workspace_panel(cx)
             .flex_grow(1.6)
             .flex_basis(gpui_kit::px(0.))
@@ -1378,6 +1455,7 @@ impl AppShell {
             Phase::Graphics | Phase::Language => {}
             Phase::Start => {
                 fields.push((tr!("游戏目录"), session.game_dir.display().to_string()));
+
                 if let Some(directory) = self
                     .library
                     .instance(id)
@@ -1390,6 +1468,7 @@ impl AppShell {
                 }
             }
         }
+
         column()
             .gap_0()
             .px(SPACE_S3)
@@ -1449,6 +1528,7 @@ fn launch_step(
     cx: &gpui_kit::App,
 ) -> impl IntoElement {
     let colors = palette(cx);
+
     row()
         .id(id)
         .justify_between()
@@ -1482,6 +1562,7 @@ fn launch_step_body(
     cx: &gpui_kit::App,
 ) -> Div {
     let colors = palette(cx);
+
     row()
         .w_full()
         .gap(SPACE_S2)
@@ -1530,6 +1611,7 @@ fn launch_step_body(
 
 fn byte_progress(bytes: u64, total: Option<u64>) -> String {
     let mib = |size| size as f64 / (1024. * 1024.);
+
     total.map_or_else(
         || tr_format!("已接收 {:.2} MiB", mib(bytes)),
         |total| format!("{:.2} / {:.2} MiB", mib(bytes), mib(total)),

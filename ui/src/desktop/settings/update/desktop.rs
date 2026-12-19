@@ -20,6 +20,7 @@ impl Phase {
     pub(super) fn busy(&self) -> bool {
         matches!(self, Self::Downloading(..) | Self::Installing(_))
     }
+
     pub(super) fn version(&self) -> &str {
         match self {
             Self::Downloading(p, ..)
@@ -29,6 +30,7 @@ impl Phase {
             | Self::Retry(p, _) => p.version(),
         }
     }
+
     pub(super) fn feedback(&self, cx: &App) -> Div {
         match self {
             Self::Downloading(p, t, bytes) => {
@@ -38,6 +40,7 @@ impl Phase {
                 } else {
                     tr!("下载启动器更新")
                 };
+
                 status(
                     format!(
                         "{} - {} - {:.1} / {:.1} MiB",
@@ -73,6 +76,7 @@ impl AppShell {
         let State::Desktop(Phase::Downloading(package, _, bytes)) = &self.updates else {
             return None;
         };
+
         Some(progress(
             "desktop-update-progress",
             tr!("下载启动器更新"),
@@ -101,11 +105,13 @@ impl AppShell {
             State::Desktop(Phase::Cancelled(p) | Phase::Retry(p, _)) => (p.clone(), false),
             _ => return None,
         };
+
         let label = if ready {
             tr!("安装并重启")
         } else {
             tr!("下载新版本")
         };
+
         Some(
             Button::new("download-update", label)
                 .tile()
@@ -114,6 +120,7 @@ impl AppShell {
                     if view.update_busy() {
                         return;
                     }
+
                     if ready {
                         view.confirm_desktop_update(package.clone(), window, cx);
                     } else {
@@ -140,6 +147,7 @@ impl AppShell {
                 cx.background_executor()
                     .timer(Duration::from_millis(250))
                     .await;
+
                 if !view
                     .update(cx, |view, cx| {
                         if matches!(view.updates, State::Desktop(Phase::Downloading(..))) {
@@ -176,6 +184,7 @@ impl AppShell {
             self.notify_error(tr!("无法定位启动器文件"), cx);
             return;
         };
+
         self.confirm(
             tr!("安装并重启"),
             tr_format!("将启动器更新到 {}，保留实例和设置。", p.version()),
@@ -195,6 +204,7 @@ impl AppShell {
         if !matches!(&self.updates, State::Desktop(Phase::Ready(ready)) if *ready == p) {
             return;
         }
+
         if self.game_launch.is_active()
             || self.forwarding_room()
             || self.downloads.iter().any(|d| d.in_progress())
@@ -209,6 +219,7 @@ impl AppShell {
             );
             return;
         }
+
         self.updates = State::Desktop(Phase::Installing(p.clone()));
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {

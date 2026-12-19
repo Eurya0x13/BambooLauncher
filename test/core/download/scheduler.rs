@@ -24,6 +24,7 @@ fn a_later_batch_runs_before_the_first_origin_is_released() -> Result<()> {
                 } else {
                     "http://localhost:8001"
                 };
+
                 Some(url::Url::parse(url).unwrap().origin())
             },
             |_, i, candidate| {
@@ -32,6 +33,7 @@ fn a_later_batch_runs_before_the_first_origin_is_released() -> Result<()> {
                 let gate = &gate;
                 let control = &control;
                 let full = &full;
+
                 async move {
                     let _file = FileAdmission::acquire(
                         control,
@@ -40,23 +42,28 @@ fn a_later_batch_runs_before_the_first_origin_is_released() -> Result<()> {
                         Some(&candidate),
                     )
                     .await?;
+
                     if i == HOST_LIMIT - 1 {
                         full.notify_one();
                     }
+
                     if i == 128 {
                         gate.send_replace(true);
                     } else {
                         rx.wait_for(|open| *open).await?;
                     }
+
                     Ok(())
                 }
             },
         );
+
         tokio::time::timeout(Duration::from_secs(3), work).await??;
         let mut sent = sent.into_inner();
         assert!(sent.iter().position(|&i| i == 128).unwrap() <= HOST_LIMIT);
         sent.retain(|&i| i != 128);
         assert_eq!(sent, (0..128).collect::<Vec<_>>());
+
         Ok(())
     })
 }
@@ -78,8 +85,10 @@ fn scan_failure_cancels_pending_work_and_keeps_the_cause() -> Result<()> {
         )
         .await
         .unwrap_err();
+
         assert_eq!(err.to_string(), "scan failed");
         assert!(control.check_cancelled().is_err());
+
         Ok(())
     })
 }

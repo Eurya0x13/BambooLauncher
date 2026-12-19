@@ -64,27 +64,45 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     }
 
     private static native void nativeBindOpenAL();
+
     private static native void nativeQuickKey(int key);
+
     private static native void nativeGameBack();
+
     private static native long nativePadSession();
+
     private static native void nativePadInput(long session, int binding, boolean pressed,
             boolean menuLayer);
+
     private static native void nativePadLook(long session, double dx, double dy);
+
     private static native void nativeViewport(int width, int height, int bufferWidth,
             int bufferHeight);
+
     private static native void nativeMenuTouch(long session, int phase, int id, float x, float y,
             long timeNs);
+
     private static native void nativeMenuMouse(long session, int kind, float x, float y,
             int buttons);
+
     private static native void nativeShowFrameRates(boolean visible);
+
     private static native long nativeFrameRates(boolean world);
+
     private static native int nativeDisplayVoteMilliHz();
+
     private static native void nativeSurfacePaused();
+
     private static native void nativeBeginStartup();
+
     private static native int nativeGameScene();
+
     private static native void nativeThermalStatus(int status);
+
     private static native int[] nativeStartupSnapshot();
+
     private static native boolean nativeCompleteStartup(int stage);
+
     private static native void nativeDisplayModes(
             int displayId, int rotation, int refreshMilliHz, int[] modes, int activeModeId);
 
@@ -132,6 +150,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             startupFinished = true;
             if (thermal != null) thermal.stop();
             if (performance != null) performance.pause();
+
             clearOverlays();
             setResult(result == 0 ? RESULT_OK : RESULT_FIRST_USER);
             finish();
@@ -150,6 +169,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             microphone.unavailable();
             return;
         }
+
         try {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MICROPHONE_REQUEST);
         } catch (RuntimeException error) {
@@ -158,9 +178,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
-    @Override public void onRequestPermissionsResult(int request, String[] permissions,
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions,
             int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+
         if (request == MICROPHONE_REQUEST) {
             microphone.answer(results.length == 1 && permissions.length == 1 &&
                     Manifest.permission.RECORD_AUDIO.equals(permissions[0]) &&
@@ -168,7 +190,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
-    @Override protected void onCreate(Bundle state) {
+    @Override
+    protected void onCreate(Bundle state) {
         if (getIntent().hasExtra(LAUNCH_REQUEST)) {
             System.loadLibrary("openal");
             OpenALOutput.initialize(this);
@@ -179,14 +202,18 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                     ? new AndroidGameHints() : new NoGameHints());
             thermal = new ThermalMonitor();
         }
+
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SPLIT_TOUCH);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams attributes = getWindow().getAttributes();
             attributes.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(attributes);
         }
+
         super.onCreate(state);
+
         if (getIntent().hasExtra(LAUNCH_REQUEST)) {
             getWindow().takeSurface(null);
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
@@ -201,11 +228,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             if (scale >= 50 && scale < 100) {
                 textInput.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
                     if (r <= l || b <= t || (r - l == or - ol && b - t == ob - ot)) return;
+
                     textInput.getHolder()
                             .setFixedSize(Math.max(1, Math.round((r - l) * scale / 100f)),
                                 Math.max(1, Math.round((b - t) * scale / 100f)));
                 });
             }
+
             textInput.setOnSessionEnded(this::hideSystemBars);
             textInput.getHolder().addCallback(this);
             addContentView(textInput, new ViewGroup.LayoutParams(
@@ -213,6 +242,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             addContentView(textInput.controls, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
             OnBackInvokedCallback callback = this::onBackPressed;
@@ -220,43 +250,57 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                     callback);
             removeBackCallback = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);
         }
+
         hideSystemBars();
     }
 
     @SuppressWarnings("deprecation")
-    @Override public void onBackPressed() {
+    @Override
+    public void onBackPressed() {
         if (logPreview != null) {
             logPreview.dismiss();
             return;
         }
+
         if (settingsWindow != null) {
             settingsWindow.dismiss();
             return;
         }
+
         if (textInput == null || !textInput.cancel()) nativeGameBack();
     }
 
-    @Override public void onAttachedToWindow() {
+    @Override
+    public void onAttachedToWindow() {
         super.onAttachedToWindow();
         displayManager = getSystemService(DisplayManager.class);
+
         if (displayManager != null) {
             displayManager.registerDisplayListener(this, null);
         }
+
         publishDisplayModes();
     }
 
-    @Override public void onDetachedFromWindow() {
+    @Override
+    public void onDetachedFromWindow() {
         clearOverlays();
         stopObservingDisplay();
         super.onDetachedFromWindow();
     }
 
     private static final class NoGameHints implements GamePerformanceManager.Platform {
-        @Override public void readMode() {}
-        @Override public boolean reportState(boolean loading, int scene) { return false; }
+        @Override
+        public void readMode() {}
+
+        @Override
+        public boolean reportState(boolean loading, int scene) {
+            return false;
+        }
     }
 
     // Android 10 exposes status callbacks. Android 11 adds the normalized severe
@@ -279,11 +323,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                     Log.w("BambooGame", "Cannot observe thermal status", error);
                 }
             }
+
             try {
                 publish(power.getCurrentThermalStatus());
             } catch (RuntimeException error) {
                 Log.w("BambooGame", "Cannot read thermal status", error);
             }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) run();
         }
 
@@ -300,18 +346,21 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             }
         }
 
-        @Override public void onThermalStatusChanged(int status) {
+        @Override
+        public void onThermalStatusChanged(int status) {
             if (resumed && registered) publish(status);
         }
 
         private void publish(int status) {
             if (status == lastStatus) return;
+
             nativeThermalStatus(status);
             lastStatus = status;
             Log.i("BambooGame", "BAMBOO_THERMAL status=" + status);
         }
 
-        @Override public void run() {
+        @Override
+        public void run() {
             uiHandler.removeCallbacks(this);
             long delay = performance.sampleDelayMs(SystemClock.elapsedRealtime());
             if (delay < 0) return;
@@ -322,14 +371,17 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 } catch (RuntimeException error) {
                     value = Float.NaN;
                 }
+
                 if (!sampled || Float.compare(value, lastHeadroom) != 0) {
                     sampled = true;
                     lastHeadroom = value;
                     Log.i("BambooGame", "BAMBOO_THERMAL headroom=" +
                             (Float.isFinite(value) ? Float.toString(value) : "unavailable"));
                 }
+
                 delay = GamePerformanceManager.THERMAL_INTERVAL_MS;
             }
+
             uiHandler.postDelayed(this, delay);
         }
     }
@@ -339,9 +391,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private final class AndroidGameHints implements GamePerformanceManager.Platform {
         private GameManager manager;
 
-        @Override public void readMode() {
+        @Override
+        public void readMode() {
             try {
                 manager = getSystemService(GameManager.class);
+
                 if (manager != null) {
                     Log.i("BambooGame", "BAMBOO_GAME_MODE mode=" + manager.getGameMode());
                 }
@@ -350,9 +404,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             }
         }
 
-        @Override public boolean reportState(boolean loading, int scene) {
+        @Override
+        public boolean reportState(boolean loading, int scene) {
             if (manager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
                 return false;
+
             try {
                 int mode = scene == GamePerformanceManager.WORLD
                         ? GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
@@ -368,18 +424,22 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
-    @Override protected void onDestroy() {
+    @Override
+    protected void onDestroy() {
         if (thermal != null) thermal.stop();
         if (performance != null) performance.pause();
         if (activeMicrophone == microphone) activeMicrophone = null;
+
         microphone.close();
         clearOverlays();
         stopObservingDisplay();
         if (removeBackCallback != null) removeBackCallback.run();
+
         super.onDestroy();
     }
 
-    @Override protected void onResume() {
+    @Override
+    protected void onResume() {
         publishDisplayModes();
         super.onResume();
         resumed = true;
@@ -387,11 +447,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (external != null) external.resume();
         if (performance != null) performance.resume(nativeGameScene());
         if (thermal != null) thermal.start();
+
         syncWindowRefreshRate();
         refreshStartup();
     }
 
-    @Override public void surfaceCreated(SurfaceHolder holder) {
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
         publishDisplayModes();
         super.surfaceCreated(holder);
         surfaceLive = true;
@@ -399,44 +461,54 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         refreshStartup();
     }
 
-    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceLive = false;
         syncWindowRefreshRate();
         if (textInput != null) textInput.cancel();
+
         stopControlOverlay();
         stopFrameRates();
         cancelFade();
         super.surfaceDestroyed(holder);
     }
 
-    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         publishDisplayModes();
+
         if (textInput != null) {
             nativeViewport(textInput.getWidth(), textInput.getHeight(), width, height);
             android.util.Log.i("BambooGame", "Game viewport " + textInput.getWidth() + "x"
                     + textInput.getHeight() + " buffer " + width + "x" + height);
         }
+
         super.surfaceChanged(holder, format, width, height);
     }
 
-    @Override public void onConfigurationChanged(Configuration configuration) {
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
         publishDisplayModes();
         super.onConfigurationChanged(configuration);
         if (textInput != null) textInput.cancel();
+
         dismissStartup();
         stopControlOverlay();
         stopFrameRates();
         refreshStartup();
     }
 
-    @Override public void onPointerCaptureChanged(boolean captured) {
+    @Override
+    public void onPointerCaptureChanged(boolean captured) {
         super.onPointerCaptureChanged(captured);
         if (!captured && external != null) external.captureLost();
     }
 
-    @Override public void onWindowFocusChanged(boolean focused) {
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         syncWindowRefreshRate();
+
         if (focused) {
             publishDisplayModes();
             hideSystemBars();
@@ -449,26 +521,31 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
-    @Override protected void onPause() {
+    @Override
+    protected void onPause() {
         resumed = false;
         if (external != null) external.pause();
         if (thermal != null) thermal.stop();
         if (performance != null) performance.pause();
+
         syncWindowRefreshRate();
         clearOverlays();
         nativeSurfacePaused();
         super.onPause();
     }
 
-    @Override public void onDisplayAdded(int displayId) {
+    @Override
+    public void onDisplayAdded(int displayId) {
         onDisplayChanged(displayId);
     }
 
-    @Override public void onDisplayRemoved(int displayId) {
+    @Override
+    public void onDisplayRemoved(int displayId) {
         onDisplayChanged(displayId);
     }
 
-    @Override public void onDisplayChanged(int displayId) {
+    @Override
+    public void onDisplayChanged(int displayId) {
         if (displayManager != null) {
             publishDisplayModes();
         }
@@ -479,6 +556,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             displayManager.unregisterDisplayListener(this);
             displayManager = null;
         }
+
         publishDisplayModes(Display.INVALID_DISPLAY, 0, 0, NO_DISPLAY_MODES, 0);
     }
 
@@ -491,6 +569,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 return null;
             }
         }
+
         return getWindowManager().getDefaultDisplay();
     }
 
@@ -504,12 +583,15 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private void publishDisplayModes() {
         Display display = gameDisplay();
         Display.Mode active = display != null && display.isValid() ? display.getMode() : null;
+
         if (active == null) {
             publishDisplayModes(Display.INVALID_DISPLAY, 0, 0, NO_DISPLAY_MODES, 0);
             return;
         }
+
         Display.Mode[] supported = display.getSupportedModes();
         int[] modes = new int[4 * (supported.length + 1)];
+
         // Preserve the active mode even if it is missing from the supported list.
         packMode(modes, 0, active);
         int count = 4;
@@ -519,7 +601,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 count += 4;
             }
         }
+
         int[] packed = count == modes.length ? modes : Arrays.copyOf(modes, count);
+
         // Android may apply a different cadence to this Activity than the physical mode.
         publishDisplayModes(display.getDisplayId(), display.getRotation(),
                 Math.round(display.getRefreshRate() * 1000f), packed, active.getModeId());
@@ -528,11 +612,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void syncWindowRefreshRate() {
         if (!getIntent().hasExtra(LAUNCH_REQUEST)) return;
+
         int targetModeId = 0;
         float targetRate = 0f;
+
         if (resumed && surfaceLive && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
             Display display = gameDisplay();
             Display.Mode active = display != null && display.isValid() ? display.getMode() : null;
+
             if (active != null) {
                 int voteMilliHz = nativeDisplayVoteMilliHz();
                 float wantedHz = voteMilliHz > 0 ? voteMilliHz / 1000f : 0f;
@@ -540,11 +627,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 Display.Mode highest = active;
                 Display.Mode lowestAbove = null;
                 Display.Mode exact = null;
+
                 for (Display.Mode mode : display.getSupportedModes()) {
                     if (mode.getPhysicalWidth() != active.getPhysicalWidth() ||
                             mode.getPhysicalHeight() != active.getPhysicalHeight()) {
                         continue;
                     }
+
                     float rate = mode.getRefreshRate();
                     if (rate > highest.getRefreshRate()) highest = mode;
                     if (wantedHz > 0f) {
@@ -556,15 +645,18 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                         }
                     }
                 }
+
                 if (wantedHz > 0f) {
                     best = exact != null ? exact : (lowestAbove != null ? lowestAbove : highest);
                 } else {
                     best = highest;
                 }
+
                 targetModeId = best.getModeId();
                 targetRate = best.getRefreshRate();
             }
         }
+
         if (targetModeId != appliedPreferredModeId ||
                 Math.abs(targetRate - appliedPreferredRefreshRate) >= 0.01f) {
             WindowManager.LayoutParams attributes = getWindow().getAttributes();
@@ -574,20 +666,25 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             appliedPreferredModeId = targetModeId;
             appliedPreferredRefreshRate = targetRate;
         }
+
         syncOverlayRefreshRates(appliedPreferredModeId, appliedPreferredRefreshRate);
     }
 
     private void applyOverlayRefreshRate(View view, int modeId, float rate) {
         if (view == null) return;
+
         View root = view.getRootView();
         if (root == null || !(root.getLayoutParams() instanceof WindowManager.LayoutParams)) return;
+
         WindowManager.LayoutParams params = (WindowManager.LayoutParams) root.getLayoutParams();
         if (params.preferredDisplayModeId == modeId &&
                 Math.abs(params.preferredRefreshRate - rate) < 0.01f) {
             return;
         }
+
         params.preferredDisplayModeId = modeId;
         params.preferredRefreshRate = rate;
+
         try {
             getWindowManager().updateViewLayout(root, params);
         } catch (IllegalArgumentException ignored) {
@@ -597,9 +694,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private void syncOverlayRefreshRates(int modeId, float rate) {
         applyOverlayRefreshRate(startupPanel, modeId, rate);
         applyOverlayRefreshRate(controlOverlay, modeId, rate);
+
         if (settingsWindow != null) {
             applyOverlayRefreshRate(settingsWindow.getContentView(), modeId, rate);
         }
+
         if (frameRateHud != null) {
             frameRateHud.syncDisplayMode(modeId, rate);
         }
@@ -612,6 +711,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 activeModeId == publishedActiveModeId && Arrays.equals(publishedModes, modes)) {
             return;
         }
+
         nativeDisplayModes(displayId, rotation, refreshMilliHz, modes, activeModeId);
         publishedDisplayId = displayId;
         publishedRotation = rotation;
@@ -626,22 +726,27 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (!resumed || !hasWindowFocus() || !decor.isAttachedToWindow() || isFinishing() ||
                 isDestroyed())
             return;
+
         if (startupFinished || !getIntent().hasExtra(LAUNCH_REQUEST)) {
             showProbeDebugButton();
             refreshControlOverlay();
             if (frameRateHud == null) refreshFrameRates();
+
             return;
         }
+
         int[] snapshot = nativeStartupSnapshot();
         if (snapshot == null) {
             uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
             return;
         }
+
         int stage = snapshot[0];
         if (stage == 0) {
             finishStartup();
             return;
         }
+
         if ((stage == StartupPanel.SPLASH || stage == StartupPanel.READY) && surfaceLive) {
             if (stage == StartupPanel.SPLASH || startupPanel == null) {
                 confirmGameFrame(null, stage);
@@ -652,19 +757,23 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 panel.animate().alpha(0f).setDuration(180).withEndAction(() ->
                         confirmGameFrame(panel, stage));
             }
+
             return;
         }
+
         if (startupPanel == null) showStartup(decor);
         if (stage == StartupPanel.SPLASH || stage == StartupPanel.READY) {
             startupPanel.awaitSurface();
         } else {
             startupPanel.update(stage, snapshot[1], snapshot[2], snapshot[3], snapshot[4]);
         }
+
         uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
     }
 
     private void showStartup(View decor) {
         StartupPanel panel = new StartupPanel(this, getIntent());
+
         // The game keeps keyboard focus while the startup window absorbs pointer input.
         panel.setClickable(true);
         WindowManager.LayoutParams window = new WindowManager.LayoutParams(
@@ -678,6 +787,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         window.setTitle("Bamboo Startup");
         window.preferredDisplayModeId = appliedPreferredModeId;
         window.preferredRefreshRate = appliedPreferredRefreshRate;
+
         // Sub-windows have their own cutout policy and insets.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.layoutInDisplayCutoutMode =
@@ -687,6 +797,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             window.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
+
         try {
             getWindowManager().addView(panel, window);
             startupPanel = panel;
@@ -697,6 +808,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private void cancelFade() {
         View panel = fadingPanel;
         fadingPanel = null;
+
         if (panel != null) {
             panel.animate().withEndAction(null).cancel();
             panel.setAlpha(1f);
@@ -705,6 +817,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void dismissStartup() {
         cancelFade();
+
         if (startupPanel != null) {
             getWindowManager().removeViewImmediate(startupPanel);
             startupPanel = null;
@@ -717,6 +830,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             cancelFade();
             return;
         }
+
         if (nativeCompleteStartup(stage)) {
             String ready = getIntent().getStringExtra(STARTUP_READY_FILE);
             if (ready != null) {
@@ -727,12 +841,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                             error);
                 }
             }
+
             fadingPanel = null;
             finishStartup();
         } else {
             // A replacement Surface has to submit its own game frame.
             cancelFade();
             if (startupPanel == null) showStartup(getWindow().getDecorView());
+
             startupPanel.awaitSurface();
             uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
         }
@@ -741,7 +857,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private void finishStartup() {
         startupFinished = true;
         if (performance != null) performance.startupFinished(nativeGameScene());
+
         dismissStartup();
+
         if (resumed && hasWindowFocus() && !isFinishing() && !isDestroyed()) {
             refreshControlOverlay();
             showProbeDebugButton();
@@ -751,12 +869,15 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void clearOverlays() {
         if (textInput != null) textInput.cancel();
+
         uiHandler.removeCallbacks(pollStartup);
         dismissStartup();
         layoutEditor = null;
         if (settingsWindow != null) settingsWindow.dismiss();
+
         stopControlOverlay();
         stopFrameRates();
+
         if (debugButton != null) {
             debugButton.dismiss();
             debugButton = null;
@@ -772,44 +893,56 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             dismissControlOverlay();
             return;
         }
+
         // Reuse the existing UI tick. Reading the latest snapshot also covers
         // scene changes made while the Surface or the Activity was paused.
         if (performance != null) performance.sceneChanged(nativeGameScene());
+
         long session = nativePadSession();
         if (session == 0) {
             dismissControlOverlay();
             uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
             return;
         }
+
         boolean captured = (session & 1L) != 0;
         if (textInput != null) textInput.cursorChanged(captured);
+
         boolean hideForImeOrEditor = (textInput != null && textInput.isOpen()) ||
                 settingsWindow != null;
+
         if (hideForImeOrEditor) {
             dismissControlOverlay();
             uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
             return;
         }
+
         if (controlOverlay != null && controlSession != session) {
             controlOverlay.releaseAllInputs();
         }
+
         external.session(session);
         controlSession = session;
         ensureControlOverlay(decor);
+
         if (controlOverlay != null) {
             controlOverlay.setCaptured(captured);
         }
+
         syncWindowRefreshRate();
         uiHandler.postDelayed(pollControlOverlay, CONTROL_OVERLAY_POLL_MS);
     }
 
     private void ensureControlOverlay(View decor) {
         if (controlOverlayWindow != null && controlOverlayWindow.isShowing()) return;
+
         String lang = getIntent().getStringExtra(STARTUP_LANGUAGE);
         boolean zh = lang == null || lang.startsWith("zh");
+
         if (controlProfile == null) {
             controlProfile = ControlProfile.defaultStore(zh).active();
         }
+
         ControlOverlayView view = new ControlOverlayView(this);
         view.setLanguage(zh);
         view.setProfile(controlProfile);
@@ -820,10 +953,12 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         view.setInputAction(() -> {
             if (controlOverlay != view || settingsWindow != null || textInput == null
                     || !resumed || !hasWindowFocus() || !surfaceLive) return;
+
             view.releaseAllInputs();
             textInput.open();
             refreshControlOverlay();
         });
+
         // Cursor capture can change between overlay polls. Hit-test each new finger
         // against the live layer, without reassigning an existing drag to a new screen.
         view.setOnTouchListener((v, event) -> {
@@ -833,29 +968,35 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                     && controlOverlay == view && nativePadSession() != controlSession) {
                 refreshControlOverlay();
             }
+
             return controlOverlay != view;
         });
         view.setSink(new ControlOverlayView.Sink() {
-            @Override public void onPadKey(int binding, boolean pressed, boolean menuLayer) {
+            @Override
+            public void onPadKey(int binding, boolean pressed, boolean menuLayer) {
                 nativePadInput(controlSession, binding, pressed, menuLayer);
             }
 
-            @Override public void onPadLook(double dx, double dy) {
+            @Override
+            public void onPadLook(double dx, double dy) {
                 if (controlSession != 0) {
                     nativePadLook(controlSession, dx, dy);
                 }
             }
 
-            @Override public void onMenuTouch(int phase, int pointerId, float x, float y,
+            @Override
+            public void onMenuTouch(int phase, int pointerId, float x, float y,
                     long timeNs) {
                 nativeMenuTouch(controlSession, phase, pointerId, x, y, timeNs);
             }
 
-            @Override public boolean onWheel(android.view.MotionEvent event) {
+            @Override
+            public boolean onWheel(android.view.MotionEvent event) {
                 return external.mouse(event);
             }
 
-            @Override public void onMenuMouse(int kind, float x, float y, int buttons) {
+            @Override
+            public void onMenuMouse(int kind, float x, float y, int buttons) {
                 nativeMenuMouse(controlSession, kind, x, y, buttons);
             }
         });
@@ -868,6 +1009,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         window.setClippingEnabled(false);
         window.setTouchModal(false);
         window.setSplitTouchEnabled(true);
+
         try {
             window.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, 0);
             controlOverlay = view;
@@ -879,19 +1021,22 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
     }
 
-    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (settingsWindow != null && event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK
                 && !event.isSystem()) return true;
         return (external != null && external.button(event)) || super.dispatchKeyEvent(event);
     }
 
-    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
         if (settingsWindow != null) return true;
         if (external != null && (external.joystick(event) ||
                 (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
                     event.getActionMasked() == android.view.MotionEvent.ACTION_SCROLL &&
                     external.mouse(event))))
             return true;
+
         return super.dispatchGenericMotionEvent(event);
     }
 
@@ -905,8 +1050,11 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             controlOverlay.setSink(null);
             controlOverlay = null;
         }
+
         if (external != null) external.session(0);
+
         controlSession = 0;
+
         if (controlOverlayWindow != null) {
             controlOverlayWindow.dismiss();
             controlOverlayWindow = null;
@@ -915,6 +1063,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void executeTool(GameSettingsPanel.Tool tool) {
         if (settingsWindow == null) return;
+
         Context strings = StartupPanel.localizedContext(this, getIntent());
         if (tool == GameSettingsPanel.Tool.LOG) {
             PopupWindow owner = settingsWindow;
@@ -926,12 +1075,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 } catch (IOException | SecurityException e) {
                     text = "";
                 }
+
                 final String content = text.isEmpty() ? strings.getString(R.string.game_log_empty)
                         : text;
                 runOnUiThread(() -> {
                     if (!resumed || isFinishing() || isDestroyed() || settingsWindow != owner ||
                             logPreview != null || layoutEditor != null || !hasWindowFocus())
                         return;
+
                     android.app.AlertDialog preview = new android.app.AlertDialog.Builder(this)
                             .setTitle(strings.getString(tool.title)).setMessage(content)
                             .setPositiveButton(android.R.string.ok, null).create();
@@ -946,8 +1097,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             }, "Game log preview").start();
             return;
         }
+
         settingsWindow.dismiss();
         if (!resumed || !surfaceLive || !hasWindowFocus()) return;
+
         long session = nativePadSession();
         if (session == 0) return;
         if (tool.key != 0) {
@@ -962,14 +1115,17 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private static String readLogTail(String root) throws IOException {
         if (root == null) return "";
+
         File log = new File(new File(root).getCanonicalFile(), "logs/latest.log");
         if (!log.isFile() || !log.equals(log.getCanonicalFile())) return "";
+
         try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(log, "r")) {
             long length = file.length();
             byte[] tail = new byte[(int)Math.min(length, 16384)];
             file.seek(length - tail.length);
             file.readFully(tail);
             String text = new String(tail, java.nio.charset.StandardCharsets.UTF_8);
+
             return length > tail.length ? text.substring(text.indexOf('\n') + 1) : text;
         }
     }
@@ -978,6 +1134,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         View decor = getWindow().getDecorView();
         if (settingsWindow != null || !resumed || !surfaceLive || !hasWindowFocus()
                 || !decor.isAttachedToWindow() || isFinishing() || isDestroyed()) return;
+
         FrameLayout root = new FrameLayout(this);
         root.setMotionEventSplittingEnabled(false);
         settingsPanel = new GameSettingsPanel(StartupPanel.localizedContext(this, getIntent()),
@@ -986,12 +1143,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 getIntent().getBooleanExtra(REDUCE_MOTION, false), controlsFile(),
                         this::executeTool);
         root.addView(settingsPanel);
+
         // A focusable popup makes NativeActivity report focus loss to GLFW.
         // Minecraft would pause before a screenshot or chat draft could run.
         PopupWindow window = new PopupWindow(root, ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT, false) {
             // PopupDecorView handles Back itself. Keep the editor's discard guard in that path.
-            @Override public void dismiss() {
+            @Override
+            public void dismiss() {
                 if (layoutEditor != null && resumed && !isFinishing() && !isDestroyed()) {
                     layoutEditor.handleBack();
                 } else {
@@ -1005,12 +1164,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         window.setOnDismissListener(() -> {
             if (logPreview != null) logPreview.dismiss();
             if (settingsPanel != null) settingsPanel.commitSensitivity();
+
             settingsWindow = null;
             settingsPanel = null;
             layoutEditor = null;
             hideSystemBars();
             refreshStartup();
         });
+
         try {
             window.showAtLocation(decor, Gravity.TOP | Gravity.START, 0, 0);
             settingsWindow = window;
@@ -1032,12 +1193,14 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         if (layoutEditor != null || settingsWindow == null || !resumed || isFinishing() ||
                 isDestroyed())
             return;
+
         String lang = getIntent().getStringExtra(STARTUP_LANGUAGE);
         boolean zh = lang == null || lang.startsWith("zh");
         settingsPanel.commitSensitivity();
         File file = controlsFile();
         ControlProfile.Store store = ControlProfile.loadStoreFile(file, zh);
         String globalProfile = store.activeProfileId;
+
         if (controlProfile != null) {
             // A profile migrated from the old Lua layout may only exist in memory.
             boolean matched = false;
@@ -1048,29 +1211,37 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                     break;
                 }
             }
+
             if (!matched && store.profiles.size() < ControlProfile.MAX_PROFILES) {
                 store.profiles.add(controlProfile.copy());
                 store.activeProfileId = controlProfile.id;
             }
         }
+
         int[] colors = getIntent().getIntArrayExtra(STARTUP_COLORS);
         ControlEditorPanel panel = new ControlEditorPanel(this, store, zh, colors,
                 new ControlEditorPanel.Callbacks() {
-            @Override public boolean onSave(ControlProfile.Store updated) {
+            @Override
+            public boolean onSave(ControlProfile.Store updated) {
                 ControlProfile.Profile selected = updated.active().copy();
                 String active = updated.activeProfileId;
+
                 if (getIntent().getBooleanExtra(PROFILE_BOUND, false)) {
                     updated.activeProfileId = globalProfile;
                 }
+
                 boolean saved = ControlProfile.saveStoreFile(file, updated, zh);
                 updated.activeProfileId = active;
                 if (!saved) return false;
+
                 controlProfile = selected;
                 dismissInGameLayoutEditor();
+
                 return true;
             }
 
-            @Override public void onCancel() {
+            @Override
+            public void onCancel() {
                 dismissInGameLayoutEditor();
             }
         });
@@ -1085,6 +1256,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void dismissInGameLayoutEditor() {
         if (layoutEditor == null || settingsWindow == null) return;
+
         FrameLayout root = (FrameLayout) settingsWindow.getContentView();
         root.removeView(layoutEditor);
         layoutEditor = null;
@@ -1102,6 +1274,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             stopFrameRates();
             return;
         }
+
         if (frameRateHud == null) {
             frameRateHud = new FrameRateHud(this, decor, hudOptions, controlProfile);
             nativeShowFrameRates(hudOptions.needsFrames());
@@ -1109,6 +1282,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             frameRateHud.update(hudOptions.needsFrames()
                     ? nativeFrameRates(nativeGameScene() == GamePerformanceManager.WORLD) : -1L);
         }
+
         syncWindowRefreshRate();
         uiHandler.removeCallbacks(pollFrameRates);
         uiHandler.postDelayed(pollFrameRates, FRAME_RATE_POLL_MS);
@@ -1116,6 +1290,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     private void stopFrameRates() {
         uiHandler.removeCallbacks(pollFrameRates);
+
         if (frameRateHud != null) {
             nativeShowFrameRates(false);
             frameRateHud.dismiss();
@@ -1128,14 +1303,17 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 getPackageName().equals("com.eurya0x13.bamboo.launcher.ballgame")) {
             return;
         }
+
         Context strings = StartupPanel.localizedContext(this, getIntent());
         int size = Math.round(48 * getResources().getDisplayMetrics().density);
         int inset = Math.round(12 * getResources().getDisplayMetrics().density);
         Button debug = gameButton(strings.getString(R.string.game_debug_key),
                 strings.getString(R.string.game_debug_hud));
+
         debug.setOnClickListener(v -> nativeQuickKey(GameSettingsPanel.Tool.DEBUG.key));
         debugButton = new PopupWindow(debug, size, size, false);
         debugButton.setAnimationStyle(0);
+
         try {
             debugButton.showAtLocation(getWindow().getDecorView(), Gravity.TOP | Gravity.END, inset,
                     inset);
@@ -1152,6 +1330,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         button.setBackgroundColor(0xcc245b46);
         button.setStateListAnimator(null);
         button.setPadding(0, 0, 0, 0);
+
         return button;
     }
 

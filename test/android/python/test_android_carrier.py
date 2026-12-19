@@ -24,6 +24,7 @@ class AndroidCarrierTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.cache = self.root / "cache"
         self.cache.mkdir()
+
         for major in (8, 17, 21, 25):
             self.make_runtime(major)
 
@@ -35,7 +36,9 @@ class AndroidCarrierTest(unittest.TestCase):
         manifest = folder / f"{name}.guest.json"
         lib = "lib/aarch64" if major == 8 else "lib"
         profile = dict.fromkeys(RUNTIMES["REQUIRED"], 1)
+
         profile.update(major=major, abi="arm64-v8a")
+
         with tarfile.open(archive, "w:xz", preset=0) as tar:
             for key, path in [
                 ("libjava", f"{lib}/libjava.so"),
@@ -47,12 +50,14 @@ class AndroidCarrierTest(unittest.TestCase):
                 entry.size = len(content)
                 tar.addfile(entry, io.BytesIO(content))
                 profile[key] = hashlib.sha256(content).hexdigest()
+
         profile.update(changes)
         manifest.write_text(json.dumps(profile))
         (folder / "SHA256SUMS").write_text("".join(
             f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
             for path in sorted(folder.glob("jre*-android-arm64.*"))
         ))
+
         return archive
 
     def release_env(self):
@@ -65,6 +70,7 @@ test "$2" = -o
 cp "$FIXTURE/dist/${1##*/}" "$3"
 """)
         curl.chmod(0o755)
+
         return {
             "PATH": f"{self.root}:{os.environ['PATH']}",
             "FIXTURE": str(self.root),
@@ -105,6 +111,7 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
         env = self.release_env()
         for key in ("BAMBOO_JDK_RELEASE", "BAMBOO_JDK_SUMS_SHA256"):
             self.run_release({**env, key: ""}, success=False)
+
         self.assertFalse((self.root / "calls").exists())
         self.run_release({**env, "BAMBOO_JDK_SUMS_SHA256": "0" * 64}, success=False)
         self.assertFalse(list(self.cache.rglob("SHA256SUMS*")))
@@ -113,10 +120,13 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
     def test_sdk_digest_cache_and_local_override(self):
         env = self.release_env()
         archive = self.root / "dist/glibc-worker-android-arm64-v8a.tar.gz"
+
         with tarfile.open(archive, "w:gz") as tar:
             tar.addfile(tarfile.TarInfo("borrowed/probe"))
+
         env.update(BAMBOO_GLIBC_WORKER_RELEASE="fixture",
                    BAMBOO_GLIBC_WORKER_SHA256=RUNTIMES["digest"](archive))
+
         # Stop after extraction at the mandatory inner SDK checksum check.
         def stage(folder, options):
             result = subprocess.run(
@@ -146,6 +156,7 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
         rows = (self.cache / "runtimes.sha256").read_text().splitlines()
         self.assertEqual([line.split()[1] for line in rows],
                          [f"jre{v}-android-arm64.tar.xz" for v in (8, 17, 21, 25)])
+
         for row in rows:
             digest, name = row.split()
             self.assertEqual(digest, hashlib.sha256((self.cache / name).read_bytes()).hexdigest())
@@ -154,12 +165,15 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
         for major in (8, 17, 21, 25):
             folder = self.root / f"jdk-{major}"
             folder.mkdir()
+
             for path in (self.root / "dist").glob(f"jre{major}-android-arm64.*"):
                 path.rename(folder / path.name)
+
             (folder / "SHA256SUMS").write_text("".join(
                 f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
                 for path in folder.glob("jre*")
             ))
+
         RUNTIMES["prepare"](self.root / "jdk-{major}", self.cache)
         self.assertEqual(len((self.cache / "runtimes.sha256").read_text().splitlines()), 4)
 
@@ -167,8 +181,10 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
         self.make_runtime(25, guest_carrier_router=0, guest_env_router=1)
         catalog = self.cache / "runtimes.sha256"
         catalog.write_text("previous")
+
         with self.assertRaisesRegex(ValueError, "guest_carrier_router"):
             RUNTIMES["prepare"](self.root / "dist", self.cache)
+
         self.assertEqual(list(self.cache.iterdir()), [catalog])
         self.assertEqual(catalog.read_text(), "previous")
 
@@ -188,6 +204,7 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
         prepare = RUNTIMES["prepare"]
         source = self.root / "dist"
         prepare(source, self.cache)
+
         with patch.object(tarfile, "open", wraps=tarfile.open) as opened:
             prepare(source, self.cache)
             opened.assert_not_called()
@@ -196,6 +213,8 @@ cp "$FIXTURE/dist/${1##*/}" "$3"
             prepare(source, self.cache)
             self.assertEqual(opened.call_count, 1)
             self.assertEqual((self.cache / name).read_bytes(), (source / name).read_bytes())
+
         self.make_runtime(21, libjvm="wrong")
+
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             prepare(source, self.cache)

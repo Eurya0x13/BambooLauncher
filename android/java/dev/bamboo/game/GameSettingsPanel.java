@@ -79,6 +79,7 @@ final class GameSettingsPanel extends ControlSurface {
         body.addView(rail, WRAP, MATCH);
         body.addView(divider(), dp(1), MATCH);
         content = new ScrollView(strings);
+
         // Short pages need the full viewport while their rows slide into place.
         content.setFillViewport(true);
         content.setClipToPadding(false);
@@ -92,8 +93,10 @@ final class GameSettingsPanel extends ControlSurface {
             header.setPadding(safe.left + dp(12), 0, safe.right + dp(12), 0);
             nav.setPadding(safe.left + dp(10), dp(12), dp(10), safe.bottom + dp(12));
             stack.setPadding(dp(12), dp(12), safe.right + dp(12), safe.bottom + dp(12));
+
             return insets;
         });
+
         for (int i = 0; i < TITLES.length; ++i) {
             final int index = i;
             Button tab = tabs[i] = action(TITLES[i], () -> select(index));
@@ -172,17 +175,23 @@ final class GameSettingsPanel extends ControlSurface {
             }
         }
 
-        @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+        @Override
+        public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
             if (!fromUser) return;
+
             int percent = MIN + STEP * progress;
             show(percent);
             apply(percent / 100f);
             if (!tracking) commit();
         }
 
-        @Override public void onStartTrackingTouch(SeekBar bar) { tracking = true; }
+        @Override
+        public void onStartTrackingTouch(SeekBar bar) {
+            tracking = true;
+        }
 
-        @Override public void onStopTrackingTouch(SeekBar bar) {
+        @Override
+        public void onStopTrackingTouch(SeekBar bar) {
             tracking = false;
             commit();
         }
@@ -210,6 +219,7 @@ final class GameSettingsPanel extends ControlSurface {
                 Context.MODE_PRIVATE);
         LinearLayout group = section(pages[0], R.string.pad_title, null);
         Button configure = barButton(strings.getString(R.string.game_edit), false);
+
         configure.setOnClickListener(anchor -> {
             android.widget.PopupMenu menu = new android.widget.PopupMenu(strings, anchor);
             for (int physical : GameInputKeys.BUTTONS) {
@@ -219,6 +229,7 @@ final class GameSettingsPanel extends ControlSurface {
                 int selected = prefs.getInt(pref, GameInputKeys.pad(physical));
                 android.view.SubMenu choices = menu.getMenu().addSubMenu(
                         name + " · " + ControlProfile.bindingName(selected, zh));
+
                 for (ControlProfile.BindingChoice binding : ControlProfile.BINDING_CHOICES) {
                     choices.add(binding.display(zh)).setCheckable(true)
                             .setChecked(binding.code == selected)
@@ -228,6 +239,7 @@ final class GameSettingsPanel extends ControlSurface {
                             });
                 }
             }
+
             menu.show();
         });
         addRow(group, R.string.pad_buttons, R.string.pad_mapping, configure);
@@ -247,7 +259,9 @@ final class GameSettingsPanel extends ControlSurface {
         line.addView(value, dp(52), WRAP);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar seek) {}
+
             public void onStopTrackingTouch(SeekBar seek) {}
+
             public void onProgressChanged(SeekBar seek, int v, boolean user) {
                 value.setText(v + "%");
                 if (user) prefs.edit().putInt(key, v).apply();
@@ -280,21 +294,25 @@ final class GameSettingsPanel extends ControlSurface {
     private void addTools(java.util.function.Consumer<Tool> execute) {
         LinearLayout keys = section(pages[2], R.string.game_shortcuts, null);
         LinearLayout commands = section(pages[2], R.string.game_commands, null);
+
         for (Tool tool : Tool.values()) {
             boolean command = tool.draft != null;
             addRow(command ? commands : keys, tool.title, 0, action(command ? R.string.game_fill
                     : R.string.game_run, () -> execute.accept(tool)));
         }
+
         LinearLayout tools = section(pages[2], R.string.game_device_info, null);
         String model = Build.MODEL;
         String system = "Android " + Build.VERSION.RELEASE + " - " + Build.SUPPORTED_ABIS[0];
         TextView screen = settingText("", 13, false);
+
         addRow(tools, R.string.game_device, 0, settingText(model, 13, false));
         addRow(tools, R.string.game_system, 0, settingText(system, 13, false));
         addRow(tools, R.string.game_screen, 0, screen);
         pages[2].addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
             Display display = getDisplay();
             if (display == null) return;
+
             String info = strings.getString(R.string.game_screen_mode, getWidth(), getHeight(),
                     Math.round(display.getRefreshRate()));
             if (!info.contentEquals(screen.getText())) screen.setText(info);
@@ -304,6 +322,7 @@ final class GameSettingsPanel extends ControlSurface {
             String info = model + "\n" + system + "\n" + screen.getText();
             clipboard.setPrimaryClip(ClipData.newPlainText(strings.getString(
                     R.string.game_device_info), info));
+
             if (Build.VERSION.SDK_INT < 33) {
                 Toast.makeText(strings, R.string.game_copied, Toast.LENGTH_SHORT).show();
             }
@@ -320,12 +339,14 @@ final class GameSettingsPanel extends ControlSurface {
         Runnable refresh = () -> {
             int size = Integer.bitCount(options.mask);
             count.setText(strings.getString(R.string.game_metric_count, size, items.length));
+
             for (CheckBox choice : choices) {
                 boolean enabled = options.enabled && (size > 1 || !choice.isChecked());
                 choice.setEnabled(enabled);
                 choice.setAlpha(enabled ? 1f : 0.55f);
             }
         };
+
         display.addView(settingSwitch(R.string.game_performance, options.enabled, enabled -> {
             options.enabled = enabled;
             options.save();
@@ -340,6 +361,7 @@ final class GameSettingsPanel extends ControlSurface {
             } else {
                 line.addView(divider(), dp(1), dp(26));
             }
+
             choices[i] = settingSwitch(item.title, options.includes(item), enabled -> {
                 options.mask = enabled ? options.mask | item.bit : options.mask & ~item.bit;
                 options.save();
@@ -347,6 +369,7 @@ final class GameSettingsPanel extends ControlSurface {
             });
             line.addView(choices[i], weighted());
         }
+
         refresh.run();
     }
 
@@ -362,6 +385,7 @@ final class GameSettingsPanel extends ControlSurface {
         control.setTextSize(13);
         control.setIncludeFontPadding(false);
         control.setPadding(dp(12), dp(4), dp(12), dp(4));
+
         return control;
     }
 
@@ -378,12 +402,14 @@ final class GameSettingsPanel extends ControlSurface {
         target.setAlpha(animate ? 0.6f : 1f);
         target.setTranslationX(animate ? direction * dp(12) : 0);
         target.setTranslationY(0);
+
         if (animate) target.animate().alpha(1f).translationX(0).setDuration(160)
                 .setInterpolator(new DecelerateInterpolator()).start();
     }
 
     private void select(int index) {
         if (index == currentPage) return;
+
         int previous = currentPage;
         currentPage = index;
         if (previous >= 0) pages[previous].animate().cancel();
@@ -391,6 +417,7 @@ final class GameSettingsPanel extends ControlSurface {
             boolean selected = index == i;
             Button tab = tabs[i];
             int foreground = colors[selected ? 9 : 4];
+
             tab.setSelected(selected);
             tab.setTextColor(foreground);
             tab.setTypeface(font, selected ? Typeface.BOLD : Typeface.NORMAL);
@@ -409,6 +436,7 @@ final class GameSettingsPanel extends ControlSurface {
             tab.setBackground(background);
             pages[i].setVisibility(selected ? VISIBLE : GONE);
         }
+
         content.scrollTo(0, 0);
         View page = pages[index];
         if (previous >= 0 && !reduceMotion && ValueAnimator.areAnimatorsEnabled()) {
@@ -425,6 +453,7 @@ final class GameSettingsPanel extends ControlSurface {
     private void icon(TextView label, int id, int size, Integer color) {
         Drawable icon = strings.getDrawable(id).mutate();
         if (color != null) icon.setTint(color);
+
         icon.setBounds(0, 0, dp(size), dp(size));
         label.setCompoundDrawablesRelative(icon, null, null, null);
         label.setCompoundDrawablePadding(dp(8));
@@ -443,10 +472,12 @@ final class GameSettingsPanel extends ControlSurface {
         TextView text = settingText(strings.getString(title), 15, true);
         heading.addView(text, weighted());
         if (extra != null) heading.addView(extra);
+
         page.addView(heading);
         LinearLayout group = column();
         group.setBackground(surface(colors[1], colors[2]));
         page.addView(group, MATCH, WRAP);
+
         return group;
     }
 
@@ -458,12 +489,14 @@ final class GameSettingsPanel extends ControlSurface {
         labels.setPadding(0, 0, dp(12), 0);
         TextView text = settingText(strings.getString(title), 13, false);
         labels.addView(text);
+
         if (hint != 0) {
             TextView detail = settingText(strings.getString(hint), 11, false);
             detail.setPadding(0, dp(2), 0, 0);
             detail.setTextColor(colors[5]);
             labels.addView(detail);
         }
+
         line.addView(labels, weighted());
         line.addView(value, WRAP, value instanceof Button ? dp(32) : WRAP);
         append(group, line);

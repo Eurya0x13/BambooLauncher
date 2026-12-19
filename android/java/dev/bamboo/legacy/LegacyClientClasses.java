@@ -27,6 +27,7 @@ final class LegacyClientClasses {
                 ZipEntry entry = entries.nextElement();
                 String name = entry.getName();
                 if (!name.endsWith(".class") || name.indexOf('/') != -1) continue;
+
                 try (DataInputStream stream = new DataInputStream(zip.getInputStream(entry))) {
                     byte[] code = new byte[(int) entry.getSize()];
                     stream.readFully(code);
@@ -43,6 +44,7 @@ final class LegacyClientClasses {
 
     ClassNode get(String name) {
         if (!has(name)) throw new IllegalStateException("missing vanilla class " + name);
+
         return parsed.computeIfAbsent(name, key -> {
             ClassNode node = new ClassNode(Opcodes.ASM9);
             new ClassReader(bytes.get(key))
@@ -67,6 +69,7 @@ final class LegacyClientClasses {
             while (j < needle.length && code[i + j] == needle[j]) j++;
             if (j == needle.length) return true;
         }
+
         return false;
     }
 }

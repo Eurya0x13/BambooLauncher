@@ -25,9 +25,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 // Notification callbacks run on Android's main thread. Only the GPUI thread
 // may change the persisted queue, using the same operations as the task page.
 static DOWNLOAD_ACTION: AtomicI32 = AtomicI32::new(0);
+
 pub fn download_action(action: i32) {
     DOWNLOAD_ACTION.store(action, Ordering::Release);
 }
+
 pub(crate) fn take_download_action() -> Option<bool> {
     match DOWNLOAD_ACTION.swap(0, Ordering::AcqRel) {
         1 => Some(true),
@@ -41,6 +43,7 @@ struct DownloadStatus {
     publish: fn(i32, i32),
 }
 impl Global for DownloadStatus {}
+
 pub(crate) fn downloads(cx: &mut App, active: i32, paused: i32) {
     let status = cx.global_mut::<DownloadStatus>();
     if status.counts != (active, paused) {
@@ -64,9 +67,11 @@ static PINS: std::sync::LazyLock<(async_channel::Sender<i64>, async_channel::Rec
 pub fn shortcut(token: i64) {
     let _ = PINS.0.try_send(token);
 }
+
 pub(crate) fn pin(key: &str, title: &str, cx: &App) -> Result<(), String> {
     (cx.global::<Shortcuts>().pin)(key, title)
 }
+
 pub(crate) fn pending_shortcuts(cx: &App) -> (async_channel::Receiver<i64>, fn(i64) -> String) {
     (PINS.1.clone(), cx.global::<Shortcuts>().resolve)
 }
@@ -77,6 +82,7 @@ static BACK: std::sync::LazyLock<(async_channel::Sender<()>, async_channel::Rece
 pub fn back() {
     let _ = BACK.0.try_send(());
 }
+
 pub(crate) fn pending_back() -> async_channel::Receiver<()> {
     BACK.1.clone()
 }
@@ -137,12 +143,14 @@ pub fn run(
                         if !focus.is_focused(window) {
                             return None;
                         }
+
                         let presentation = match window.focused_input(cx)? {
                             AnyInputState::Input(state) => state.read(cx).presentation(),
                             AnyInputState::Textarea(state) => state.read(cx).presentation(),
                             AnyInputState::Editor(state) => state.read(cx).presentation(),
                             AnyInputState::Otp(_) => return None,
                         };
+
                         // The GPUI host carries only an edit hint across JNI.
                         // Reserve a non-printing prefix for masked native inputs.
                         if presentation.is_masked() {

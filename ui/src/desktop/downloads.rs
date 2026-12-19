@@ -258,6 +258,7 @@ impl DownloadKind {
             } => {
                 let choices = choices.clone();
                 let directory = directory.clone();
+
                 Job::start_pack_update(
                     options,
                     plan.clone(),
@@ -282,6 +283,7 @@ impl DownloadKind {
             Self::Content { request, .. } => Job::start_content(options, request.clone())?,
             Self::World { request, .. } => Job::start_world(options, request.clone())?,
         };
+
         Ok(DownloadState::Running {
             job,
             paused,
@@ -307,6 +309,7 @@ impl DownloadKind {
             (Self::World { .. }, Stage::Save) => tr!("保存世界存档"),
             (Self::CurseForgeResource { request, .. }, stage) => {
                 use curseforge::ResourceTarget;
+
                 match (&request.target, stage) {
                     (ResourceTarget::Mod { .. }, Stage::Metadata) => tr!("解析模组与依赖"),
                     (ResourceTarget::Mod { .. }, Stage::Save) => tr!("安装模组"),
@@ -327,6 +330,7 @@ impl DownloadKind {
                 ..Progress::default()
             };
         }
+
         Progress {
             stage: match self {
                 Self::LocalMods { .. } => Stage::ModFiles,
@@ -396,6 +400,7 @@ impl DownloadKind {
                 if !matches!(self, Self::LocalPack(_) | Self::PackUpdate { .. }) {
                     stages.push(Stage::PackArchive);
                 }
+
                 if let Some(runtime) = &progress.pack_runtime {
                     stages.extend(instance_stages(
                         runtime.loader.as_ref().map(|loader| loader.loader),
@@ -407,6 +412,7 @@ impl DownloadKind {
                 } else {
                     stages.extend(Stage::ALL);
                 }
+
                 stages.splice(
                     stages.len() - 1..stages.len() - 1,
                     [Stage::PackFiles, Stage::PackOverrides],
@@ -421,6 +427,7 @@ impl DownloadKind {
         if !matches!(self, Self::Java(_)) && matches!(stage, Stage::JavaFiles | Stage::JavaSetup) {
             return Stage::JavaCheck;
         }
+
         stage
     }
 
@@ -429,6 +436,7 @@ impl DownloadKind {
         if !matches!(self, Self::Java(_)) && stage == Stage::JavaCheck {
             return tr!("准备 Java");
         }
+
         self.stage_label(stage)
     }
 }
@@ -460,6 +468,7 @@ impl Download {
         if matches!(self.progress.stage, Stage::JavaCheck | Stage::JavaSetup) {
             return None;
         }
+
         if matches!(
             self.progress.stage,
             Stage::Metadata | Stage::Processors | Stage::PackOverrides | Stage::Save
@@ -526,6 +535,7 @@ impl AppShell {
             cx,
         );
     }
+
     pub(super) fn start_migration(
         &mut self,
         name: String,
@@ -555,6 +565,7 @@ impl AppShell {
             cx,
         );
     }
+
     pub(super) fn sync_shared_content(
         &mut self,
         id: ItemId,
@@ -572,6 +583,7 @@ impl AppShell {
             self.sync_content_worlds(active, window, cx);
             self.prune_mod_selection(cx);
         }
+
         cx.notify();
     }
 
@@ -580,11 +592,13 @@ impl AppShell {
             .library
             .instance(id)
             .and_then(Instance::content_directory);
+
         if directory.is_some_and(|dir| self.repairing.contains(dir))
             || self.game_launch.uses(id, directory)
         {
             return true;
         }
+
         self.downloads.iter().any(|job| {
             matches!(job.state, DownloadState::Running { .. })
                 && (job.id == id
@@ -618,6 +632,7 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Option<Button> {
         let job = self.downloads.iter().find(|job| job.id == id)?;
+
         Some(
             Button::new(
                 "view-instance-progress",
@@ -639,6 +654,7 @@ impl AppShell {
     ) -> Option<(String, StatusTone, Option<f32>)> {
         let job = self.downloads.iter().find(|job| job.id == id)?;
         let tone = job.tone();
+
         Some((
             job.feedback(),
             tone,
@@ -658,11 +674,13 @@ impl AppShell {
             self.notify_warning(tr!("选择的版本和实例配置不一致"), cx);
             return;
         }
+
         let java = instance
             .options
             .resolve(&self.game_settings.saved.game)
             .java;
         let location = self.game_settings.saved.isolation.location(instance.loader);
+
         if let Err(error) = self.apply_storage_policy(&mut instance, location) {
             self.notify_error(
                 tr_format!("无法确定实例目录 - {error:#}", error = error),
@@ -670,6 +688,7 @@ impl AppShell {
             );
             return;
         }
+
         let loader = if instance.loader == Loader::Vanilla {
             None
         } else {
@@ -677,6 +696,7 @@ impl AppShell {
                 self.notify_warning(tr!("请先选择加载器版本"), cx);
                 return;
             };
+
             Some(LoaderSelection {
                 loader: instance.loader,
                 build: build.clone(),
@@ -686,8 +706,10 @@ impl AppShell {
                 },
             })
         };
+
         let id = instance.id;
         let title = instance.name.clone();
+
         self.library.instances.insert(0, instance);
         self.instance_list
             .refresh(&self.library.instances, window, cx);
@@ -716,19 +738,23 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return false;
         };
+
         if self.instance_busy(id) || instance.directory.is_none() || instance.version != version.id
         {
             return false;
         }
+
         let java = instance
             .options
             .resolve(&self.game_settings.saved.game)
             .java;
+
         if let Some(selection) = &mut loader
             && let minecraft::settings::JavaChoice::Major(major) = java
         {
             selection.java = Some(major);
         }
+
         self.start_download(
             id,
             instance.name.clone(),
@@ -784,6 +810,7 @@ impl AppShell {
             self.open_download(id, window, cx);
             return;
         }
+
         let id = self.library.allocate_id();
         self.start_download(id, release.label(), DownloadKind::Java(release), window, cx);
     }
@@ -796,11 +823,13 @@ impl AppShell {
         let download = self.downloads.iter().find(
             |download| matches!(download.kind, DownloadKind::Java(queued) if queued == major),
         )?;
+
         let label = if matches!(download.tone(), StatusTone::Active) {
             tr!("正在解包 Java…")
         } else {
             download.stage()
         };
+
         Some((download.id, label, download.tone()))
     }
 
@@ -958,6 +987,7 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(instance) = self
             .library
             .instance(id)
@@ -965,9 +995,11 @@ impl AppShell {
         else {
             return;
         };
+
         let Some(directory) = instance.directory.clone() else {
             return;
         };
+
         self.start_download(
             id,
             instance.name.clone(),
@@ -985,6 +1017,7 @@ impl AppShell {
             window,
             cx,
         );
+
         if self.route == Route::Download(id) {
             self.download_origin = Route::Detail(id);
         }
@@ -1043,6 +1076,7 @@ impl AppShell {
             } else {
                 persistence::Target::Independent
             };
+
             let mut download = Download {
                 id,
                 title,
@@ -1059,8 +1093,10 @@ impl AppShell {
                 .kind
                 .with_imports(world::WorldSource::retain_for_download);
             download.start(false);
+
             Ok(download)
         });
+
         match prepared {
             Ok(download) => self.downloads.push(download),
             Err(error) => {
@@ -1069,10 +1105,12 @@ impl AppShell {
                     self.instance_list
                         .refresh(&self.library.instances, window, cx);
                 }
+
                 self.notify_error(format!("{error:#}"), cx);
                 return;
             }
         }
+
         self.open_download(id, window, cx);
         self.watch_download(id, window, cx);
     }
@@ -1092,6 +1130,7 @@ impl AppShell {
                 }
             }
         }
+
         crate::android::downloads(cx, active, paused_count);
     }
 
@@ -1100,6 +1139,7 @@ impl AppShell {
         let Some(next) = crate::android::take_download_action() else {
             return;
         };
+
         let ids: Vec<_> = self
             .downloads
             .iter()
@@ -1112,9 +1152,11 @@ impl AppShell {
                 _ => None,
             })
             .collect();
+
         for id in ids {
             self.toggle_download_pause(id, cx);
         }
+
         self.publish_downloads(cx);
     }
 
@@ -1134,8 +1176,10 @@ impl AppShell {
                     if !running {
                         view.publish_downloads(cx);
                     }
+
                     running
                 });
+
                 if !matches!(active, Ok(true)) {
                     break;
                 }
@@ -1148,22 +1192,29 @@ impl AppShell {
         let Some(index) = self.downloads.iter().position(|job| job.id == id) else {
             return false;
         };
+
         let download = &mut self.downloads[index];
+
         let DownloadState::Running {
             job, cancelling, ..
         } = &download.state
         else {
             return false;
         };
+
         let progress = job.progress();
+
         if progress != download.progress {
             download.progress = progress;
             cx.notify();
         }
+
         let Some(result) = job.result() else {
             return true;
         };
+
         download.progress = job.progress();
+
         if *cancelling
             && (!(download.kind.is_java_extract()
                 || matches!(
@@ -1180,6 +1231,7 @@ impl AppShell {
             self.discard_download(index, window, cx);
             return false;
         }
+
         if let Err(error) =
             result.and_then(|installed| self.complete_download(id, installed, window, cx))
         {
@@ -1226,11 +1278,13 @@ impl AppShell {
             },
             _ => tr!("已安装"),
         };
+
         if let Err(error) = download.ticket.finish() {
             log::warn!("Clear finished download: {error:#}");
         } else {
             download.kind.release_imports();
         }
+
         if self.route == Route::Download(id) {
             match download.kind {
                 DownloadKind::Java(_) => {
@@ -1300,6 +1354,7 @@ impl AppShell {
         } else if self.route == Route::Resources {
             self.sync_resources(window, cx);
         }
+
         self.check_visible_mod_updates(id, cx);
         self.notify_success(format!("「{}」{action}", download.title), cx);
         false
@@ -1340,6 +1395,7 @@ impl AppShell {
             .ok_or_else(|| anyhow::anyhow!(tr!("下载任务不存在")))?
             .ticket
             .destination()?;
+
         match result {
             InstallResult::Migration(staged) => {
                 let download = self
@@ -1347,9 +1403,11 @@ impl AppShell {
                     .iter()
                     .find(|download| download.id == id)
                     .ok_or_else(|| anyhow::anyhow!(tr!("下载任务不存在")))?;
+
                 let DownloadKind::Migration(profile) = &download.kind else {
                     unreachable!("migration result");
                 };
+
                 let mut instance = Instance::new(
                     id,
                     download.title.clone(),
@@ -1360,6 +1418,7 @@ impl AppShell {
                         .map_or(Loader::Vanilla, |loader| loader.loader),
                     profile.loader.as_ref().map(|loader| loader.build.clone()),
                 );
+
                 instance.version_kind = Some(version_kind(&staged.version));
                 instance.java_requirement = staged.runtime.required_java;
                 instance.launch_version = Some(staged.runtime.launch_version);
@@ -1377,6 +1436,7 @@ impl AppShell {
                 if self.route != Route::Download(id) {
                     self.refresh_java(window, cx);
                 }
+
                 return Ok(());
             }
             InstallResult::Instance(version) => {
@@ -1398,6 +1458,7 @@ impl AppShell {
                     instance.java_requirement = version.required_java;
                     instance.launch_version = Some(version.launch_version);
                     instance.mod_updates.invalidate();
+
                     if let Some(form) = self.detail.settings.get_mut(&id) {
                         form.game.set_java_requirement(
                             version.required_java,
@@ -1406,10 +1467,12 @@ impl AppShell {
                             cx,
                         );
                     }
+
                     self.instance_list
                         .refresh(&self.library.instances, window, cx);
                     return Ok(());
                 }
+
                 let instance = self
                     .library
                     .instance_mut(id)
@@ -1431,14 +1494,17 @@ impl AppShell {
                         cx,
                     );
                 }
+
                 if !self.library.inherit_shared_content(id)
                     && store::reload_instance_contents(&mut self.library, id) != 0
                 {
                     self.notify_warning(tr!("实例已创建，部分共享内容读取失败。"), cx);
                 }
+
                 if self.library.home.is_none() {
                     self.library.home = Some(id);
                 }
+
                 self.library.local_game_versions.insert(installed_game);
             }
             InstallResult::Mods(staged) => {
@@ -1458,6 +1524,7 @@ impl AppShell {
                     .library
                     .instance_mut(id)
                     .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
+
                 instance.mods.splice(0..0, installed);
                 instance.mod_updates.invalidate();
             }
@@ -1466,6 +1533,7 @@ impl AppShell {
                     .library
                     .instance_mut(id)
                     .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
+
                 for change in staged.updates {
                     if let Some(item) = instance
                         .mods
@@ -1476,6 +1544,7 @@ impl AppShell {
                         item.enabled = change.before.enabled;
                     }
                 }
+
                 instance.mod_updates.invalidate();
                 self.prune_mod_selection(cx);
             }
@@ -1490,6 +1559,7 @@ impl AppShell {
                     id: self.library.allocate_id(),
                     record,
                 };
+
                 self.library
                     .instance_mut(id)
                     .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?
@@ -1522,6 +1592,7 @@ impl AppShell {
                     .library
                     .instance_mut(id)
                     .ok_or_else(|| anyhow::anyhow!(tr!("目标实例不存在")))?;
+
                 instance.worlds.insert(
                     0,
                     WorldSave {
@@ -1530,6 +1601,7 @@ impl AppShell {
                     },
                 );
                 instance.assets.extend(assets);
+
                 if self.route == Route::Detail(id) {
                     self.sync_content_worlds(id, window, cx);
                 }
@@ -1548,14 +1620,17 @@ impl AppShell {
                 instance.build = staged.loader.map(|loader| loader.build);
                 instance.java_requirement = staged.runtime.required_java;
                 instance.launch_version = Some(staged.runtime.launch_version);
+
                 if let Some(pack) = &mut instance.pack {
                     pack.record = staged.pack;
                 }
+
                 self.library.local_game_versions.insert(staged.game.id);
                 let failed = store::reload_instance_contents(&mut self.library, id);
                 if failed != 0 {
                     self.notify_warning(tr!("部分实例内容读取失败。"), cx);
                 }
+
                 if let Some(form) = self.detail.settings.get_mut(&id) {
                     form.game.set_java_requirement(
                         staged.runtime.required_java,
@@ -1564,6 +1639,7 @@ impl AppShell {
                         cx,
                     );
                 }
+
                 self.instance_list
                     .refresh(&self.library.instances, window, cx);
             }
@@ -1619,6 +1695,7 @@ impl AppShell {
                         enabled: true,
                     })
                     .collect();
+
                 if instance.shared_directory.is_some()
                     || self.downloads.iter().any(|download| {
                         download.id == id && matches!(download.kind, DownloadKind::LocalPack(_))
@@ -1629,17 +1706,21 @@ impl AppShell {
                         self.notify_warning(tr!("部分实例内容读取失败。"), cx);
                     }
                 }
+
                 self.library
                     .local_game_versions
                     .insert(instance.version.clone());
                 self.library.instances.insert(0, instance);
+
                 if self.library.home.is_none() {
                     self.library.home = Some(id);
                 }
+
                 self.instance_list
                     .refresh(&self.library.instances, window, cx);
             }
         }
+
         self.sync_shared_content(id, window, cx);
         Ok(())
     }
@@ -1649,19 +1730,23 @@ impl AppShell {
             self.notify_warning(tr!("实例正在使用，请稍后重试下载。"), cx);
             return;
         }
+
         let Some(download) = self.downloads.iter_mut().find(|job| job.id == id) else {
             return;
         };
+
         if matches!(download.state, DownloadState::Failed(_)) {
             download.progress = download.kind.initial_progress();
             download.pause_changed_at = None;
             let previous = download.source;
             download.source = self.game_settings.saved.download_source;
+
             if let Err(error) = download.save(persistence::State::Running) {
                 download.source = previous;
                 self.notify_error(format!("{error:#}"), cx);
                 return;
             }
+
             download.start(false);
             self.watch_download(id, window, cx);
             cx.notify();
@@ -1678,6 +1763,7 @@ impl AppShell {
                 } => !paused,
                 _ => return,
             };
+
             if let Err(error) = download.save(if next {
                 persistence::State::Paused
             } else {
@@ -1686,6 +1772,7 @@ impl AppShell {
                 self.notify_error(format!("{error:#}"), cx);
                 return;
             }
+
             if let DownloadState::Running {
                 job,
                 paused,
@@ -1706,10 +1793,12 @@ impl AppShell {
         let Some(index) = self.downloads.iter().position(|job| job.id == id) else {
             return;
         };
+
         if let Err(error) = self.downloads[index].save(persistence::State::Cancelled) {
             self.notify_error(format!("{error:#}"), cx);
             return;
         }
+
         match &mut self.downloads[index].state {
             DownloadState::Running {
                 job, cancelling, ..
@@ -1726,12 +1815,14 @@ impl AppShell {
         let download = self.downloads.remove(index);
         let id = download.id;
         let creates_instance = matches!(download.kind, DownloadKind::Instance { .. });
+
         if creates_instance {
             self.library.instances.retain(|instance| instance.id != id);
             self.detail.settings.remove(&id);
             self.instance_list
                 .refresh(&self.library.instances, window, cx);
         }
+
         if self.route == Route::Download(id)
             || (creates_instance && self.route == Route::Detail(id))
         {
@@ -1739,11 +1830,13 @@ impl AppShell {
         } else if self.route == Route::Resources {
             self.sync_resources(window, cx);
         }
+
         let message = if download.kind.is_java_extract() {
             tr!("已取消解包")
         } else {
             tr!("已取消下载")
         };
+
         download.finish();
         self.notify_message(message, cx);
     }
@@ -1759,6 +1852,7 @@ impl AppShell {
         } else if !matches!(self.route, Route::Download(_)) {
             self.download_origin = self.route;
         }
+
         self.navigate(Route::Download(id), window, cx);
     }
 
@@ -1768,6 +1862,7 @@ impl AppShell {
             origin => origin,
         };
         self.navigate_back(origin, window, cx);
+
         if origin == Route::Resources {
             self.sync_resources(window, cx);
         }
@@ -1801,6 +1896,7 @@ impl AppShell {
             StatusTone::Warning => colors.warning,
             _ => colors.accent,
         };
+
         let subtitle = if !compact && extra > 0 {
             tr_format!(
                 "{feedback} - 另有 {extra} 项",
@@ -1812,6 +1908,7 @@ impl AppShell {
         } else {
             feedback
         };
+
         let title = match &job.kind {
             DownloadKind::Instance { version, .. } | DownloadKind::LoaderChange { version, .. } => {
                 &version.id
@@ -1855,6 +1952,7 @@ impl AppShell {
             .when(!compact && extra > 0, |content| {
                 content.child(TEXT_CAPTION.apply_scaled(muted(format!("+{extra}"), cx), scale))
             });
+
         div()
             .relative()
             .flex()
@@ -1905,6 +2003,7 @@ impl AppShell {
             return PageScaffold::new("no-downloads", tr!("下载"), DESKTOP_MAIN_PADDING)
                 .body(empty(tr!("暂无活动下载。"), cx));
         };
+
         let colors = palette(cx);
         let (paused, cancelling, error) = match &job.state {
             DownloadState::Running {
@@ -1917,6 +2016,7 @@ impl AppShell {
             .variant(ButtonVariant::AccentGhost)
             .size(ControlSize::Small)
             .on_click(cx.listener(|view, _, window, cx| view.leave_download(window, cx)));
+
         let actions = |back| {
             row()
                 .gap(SPACE_S2)
@@ -2000,6 +2100,7 @@ impl AppShell {
                     .library
                     .instance(id)
                     .map_or("", |target| target.name.as_str());
+
                 (
                     tr!("安装模组").into(),
                     format!(
@@ -2014,6 +2115,7 @@ impl AppShell {
                     .library
                     .instance(id)
                     .map_or("", |target| target.name.as_str());
+
                 (
                     if request
                         .inputs
@@ -2066,11 +2168,13 @@ impl AppShell {
                 use curseforge::ResourceTarget;
                 let target = self.library.instance(id);
                 let name = target.map_or("", |target| target.name.as_str());
+
                 let source = if request.client.preview() {
                     tr!("CurseForge 预览")
                 } else {
                     "CurseForge"
                 };
+
                 let (title, detail) = match &request.target {
                     ResourceTarget::Mod { loader, .. } => {
                         (tr!("安装模组").into(), format!(" - {}", loader.label()))
@@ -2081,6 +2185,7 @@ impl AppShell {
                         } else {
                             tr_format!("安装{}", ResourceKind::from(*kind).label())
                         };
+
                         let detail = world
                             .as_deref()
                             .and_then(|folder| {
@@ -2094,6 +2199,7 @@ impl AppShell {
                     }
                     ResourceTarget::World => (tr!("导入世界存档").into(), String::new()),
                 };
+
                 (
                     title,
                     format!("{name}{detail} - Minecraft {} - {source}", request.game),
@@ -2112,6 +2218,7 @@ impl AppShell {
                             .find(|world| world.record.folder == folder)
                     })
                     .map_or_else(String::new, |world| format!(" - {}", world.record.name));
+
                 (
                     if request.kind == modrinth::ContentKind::DataPack && request.world.is_none() {
                         tr!("下载数据包").into()
@@ -2133,7 +2240,9 @@ impl AppShell {
                     }),
             ),
         };
+
         let fraction = job.fraction().filter(|_| error.is_none());
+
         let progress_label = if job.progress.stage == Stage::PackArchive {
             tr!("整合包下载进度")
         } else if job.kind.is_java_extract() {
@@ -2141,6 +2250,7 @@ impl AppShell {
         } else {
             tr!("文件进度")
         };
+
         let waiting =
             (fraction.is_none() && error.is_none() && !paused && !cancelling).then(|| {
                 match job.progress.stage {
@@ -2170,6 +2280,7 @@ impl AppShell {
                 item = item,
                 message = message
             );
+
             self.workspace_panel(cx)
                 .id("install-error")
                 .role(Role::Alert)
@@ -2291,11 +2402,13 @@ impl AppShell {
                         (job.progress.total_bytes > 0 || job.progress.bytes > 0).then(|| {
                             let transferred = job.progress.bytes as f64 / (1024. * 1024.);
                             let total = job.progress.total_bytes as f64 / (1024. * 1024.);
+
                             let label = if total > 0. {
                                 format!("{transferred:.1} / {total:.1} MiB")
                             } else {
                                 tr_format!("已接收 {transferred:.1} MiB", transferred = transferred)
                             };
+
                             TEXT_CAPTION.apply(muted(label, cx))
                         }),
                     ),
@@ -2328,6 +2441,7 @@ impl AppShell {
                                 std::cmp::Ordering::Equal => (job.stage(), job.tone()),
                                 std::cmp::Ordering::Greater => (tr!("等待中"), StatusTone::Neutral),
                             };
+
                             row()
                                 .id(("install-task", index))
                                 .role(Role::ListItem)
@@ -2370,6 +2484,7 @@ impl AppShell {
 
         let mut page = PageScaffold::new(("download-page", id), page_title, DESKTOP_MAIN_PADDING);
         let back = page.place_back(back, compact_header);
+
         page.frame_width(INSTALL_DESKTOP_MAX_WIDTH)
             .actions(actions(back))
             .body(
@@ -2380,6 +2495,7 @@ impl AppShell {
                             .flex_wrap()
                             .children(self.downloads.iter().map(|other| {
                                 let other_id = other.id;
+
                                 Button::new(("download-task", other_id), other.title.clone())
                                     .tile()
                                     .variant(ButtonVariant::Outline)

@@ -58,6 +58,7 @@ pub(super) fn dialog_item(
                 .child(TEXT_CAPTION.apply(muted(detail, cx))),
         )
         .child(icon(IconName::ChevronRight));
+
     Button::with_content(id, label, content)
         .tile()
         .full_width()
@@ -86,6 +87,7 @@ impl AppShell {
 
     pub(super) fn tile_icon(&self, glyph: IconName, compact: bool, cx: &App) -> Div {
         let colors = palette(cx);
+
         div()
             .flex()
             .flex_shrink_0()
@@ -108,6 +110,7 @@ impl AppShell {
         cx: &App,
     ) -> Div {
         let colors = palette(cx);
+
         row()
             .min_h(ui_length(BUTTON_SMALL + SPACE_S2 + STROKE_DIVIDER))
             .flex_wrap()
@@ -171,6 +174,7 @@ pub(super) fn picture(path: &'static str, size: Pixels) -> impl IntoElement {
 
 pub(super) fn mark(path: Option<&'static str>, fallback: IconName, size: Pixels, cx: &App) -> Div {
     let colors = palette(cx);
+
     div()
         .size(size)
         .flex_shrink_0()
@@ -245,6 +249,7 @@ pub(super) fn labels<'a>(
     cx: &App,
 ) -> impl IntoElement {
     let border = palette(cx).accent;
+
     div()
         .flex()
         .flex_wrap()
@@ -292,6 +297,7 @@ fn version_tag_with_icon(
     } else {
         colors.text_muted
     };
+
     tag(
         label,
         show_icon.then(|| picture(kind.icon(), ICON_SMALL)),
@@ -363,6 +369,7 @@ pub(super) fn runtime_summary(
         .children(loader_icon(instance.loader).map(|path| picture(path, ICON_SMALL)))
         .child(instance.loader.label());
     let applied = settings.map(|settings| instance.options.resolve(&settings.saved.game));
+
     div()
         .flex()
         .flex_col()
@@ -464,6 +471,7 @@ impl InstanceForm {
         name.update(cx, |name, cx| {
             name.set_value(instance.name.clone(), window, cx)
         });
+
         Self {
             name,
             game: AdvancedForm::instance(

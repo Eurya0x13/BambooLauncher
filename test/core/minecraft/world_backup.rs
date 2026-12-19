@@ -9,6 +9,7 @@ fn world(content: &Path, name: &str) -> Result<PathBuf> {
     level.finish()?;
     fs::write(world.join("session.lock"), "lock")?;
     fs::write(world.join("region/r.0.mca"), "original")?;
+
     Ok(world)
 }
 
@@ -17,6 +18,7 @@ fn changed_files_are_incremental_and_manual_copies_survive_retention() -> Result
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let source = world(root, "Forest")?;
+
     assert_eq!(automatic(root)?, 0);
     assert!(!root.join("world-backups").exists());
     let (list, _) = perform(root, Action::Save("Forest".into()))?;
@@ -24,11 +26,13 @@ fn changed_files_are_incremental_and_manual_copies_survive_retention() -> Result
     let manual = list.backups[0].id.clone();
     perform(root, Action::SetAutomatic(3))?;
     assert_eq!(automatic(root)?, 0);
+
     for n in 0..4 {
         fs::write(source.join("region/r.0.mca"), n.to_string())?;
         assert_eq!(automatic(root)?, 1);
         assert_eq!(automatic(root)?, 0);
     }
+
     assert_eq!(fs::read_dir(root.join("world-backups/objects"))?.count(), 5);
     let (list, restored) = perform(
         root,
@@ -63,6 +67,7 @@ fn changed_files_are_incremental_and_manual_copies_survive_retention() -> Result
     );
     perform(root, Action::Delete(manual))?;
     assert_eq!(fs::read_dir(root.join("world-backups/objects"))?.count(), 4);
+
     Ok(())
 }
 
@@ -72,6 +77,7 @@ fn locking_and_corruption_never_replace_a_world() -> Result<()> {
     let root = temp.path();
     let source = world(root, "River")?;
     let lock = File::open(source.join("session.lock"))?;
+
     lock.try_lock()?;
     let error = perform(root, Action::Save("River".into()))
         .err()
@@ -108,6 +114,7 @@ fn locking_and_corruption_never_replace_a_world() -> Result<()> {
     )?;
     assert!(perform(root, Action::List).is_err());
     assert!(source.join(LEVEL_FILE).exists());
+
     Ok(())
 }
 
@@ -118,11 +125,13 @@ fn restoration_survives_removal_of_the_source() -> Result<()> {
     let source = world(root, "River")?;
     let (list, _) = perform(root, Action::Save("River".into()))?;
     let id = list.backups[0].id.clone();
+
     fs::rename(&source, root.join("elsewhere"))?;
     let (_, restored) = perform(root, Action::Restore { id, replace: false })?;
     assert_eq!(restored.as_deref(), Some("River"));
     assert!(source.join(LEVEL_FILE).exists());
     assert!(!source.join("session.lock").exists());
+
     Ok(())
 }
 
@@ -132,11 +141,15 @@ fn refuses_redirected_paths_and_ambiguous_folders() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let source = world(root, "River")?;
+
     std::os::unix::fs::symlink(root, source.join("other"))?;
+
     for name in ["River", "../River", "..", "/", ""] {
         assert!(perform(root, Action::Save(name.into())).is_err());
     }
+
     assert!(perform(root, Action::List)?.0.backups.is_empty());
+
     Ok(())
 }
 
@@ -149,6 +162,7 @@ fn exchange_keeps_world_visible_without_staging_cleanup() -> Result<()> {
         let original = world(&root, "Lake")?;
         let staged = root.join("game/.restore-test/new");
         let region = original.join("region/r.0.mca");
+
         assert_eq!(
             exchange_world(&original, &staged).unwrap_err().kind(),
             io::ErrorKind::NotFound
@@ -158,6 +172,7 @@ fn exchange_keeps_world_visible_without_staging_cleanup() -> Result<()> {
         fs::copy(original.join(LEVEL_FILE), staged.join(LEVEL_FILE))?;
         fs::write(staged.join("region/r.0.mca"), "restored")?;
         assert!(exchange_world(&original, &staged)?);
+
         // A killed process leaves the previous directory behind.
         assert_eq!(fs::read_to_string(&region)?, "restored");
         assert_eq!(
@@ -167,6 +182,7 @@ fn exchange_keeps_world_visible_without_staging_cleanup() -> Result<()> {
         perform(&root, Action::SetAutomatic(3))?;
         assert_eq!(automatic(&root)?, 1);
     }
+
     Ok(())
 }
 
@@ -182,10 +198,13 @@ fn insufficient_staging_space_preserves_shared_and_isolated_worlds() -> Result<(
         fs::write(&region, "local edits")?;
         let mut store = Store::open(&root)?;
         let id = store.records[0].0.clone();
+
         // Exercise the real space check without allocating or filling the disk.
         let file = "region/r.0.mca";
         let original_size = store.records[0].1.files[file].size;
+
         store.records[0].1.files.get_mut(file).unwrap().size = u64::MAX;
+
         for replace in [false, true] {
             let error = store.restore(&id, replace).unwrap_err();
             assert_eq!(error.to_string(), tr!("目标存储空间不足。"));
@@ -193,6 +212,7 @@ fn insufficient_staging_space_preserves_shared_and_isolated_worlds() -> Result<(
             assert_eq!(store.records.len(), 1);
             assert_eq!(fs::read_dir(&store.saves)?.count(), 1);
         }
+
         store.records[0].1.files.get_mut(file).unwrap().size = original_size;
         store.restore(&id, true)?;
         assert_eq!(fs::read_to_string(&region)?, "original");
@@ -211,5 +231,6 @@ fn insufficient_staging_space_preserves_shared_and_isolated_worlds() -> Result<(
         )?;
         assert_eq!(fs::read_to_string(&region)?, "local edits");
     }
+
     Ok(())
 }

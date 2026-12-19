@@ -35,6 +35,7 @@ impl Session {
         let temp = tempfile::Builder::new()
             .prefix(".safe-")
             .tempdir_in(instance)?;
+
         Ok(Self {
             temp: Some(temp),
             skip,
@@ -50,6 +51,7 @@ impl Session {
         let from = content.join("game");
         let to = self.root().join("game");
         fs::create_dir(&to)?;
+
         if snapshots::directory(&from, false)? {
             for (path, include) in [
                 ("options.txt", true),
@@ -66,6 +68,7 @@ impl Session {
                 }
             }
         }
+
         if self.skip.resource_packs {
             for (name, value) in [
                 ("resourcePacks", "[]"),
@@ -75,6 +78,7 @@ impl Session {
                 GameOptionsFile::open(&to)?.set(name, Some(value))?;
             }
         }
+
         if self.skip.shaders {
             // Iris and Oculus store the enabled flag outside shaderpacks.
             for file in ["iris.properties", "oculus.properties"] {
@@ -83,8 +87,10 @@ impl Session {
                     fs::write(path, b"enableShaders=false\nshaderPack=\n")?;
                 }
             }
+
             fs::write(to.join("optionsshaders.txt"), b"shaderPack=OFF\n")?;
         }
+
         Ok(())
     }
 
@@ -114,10 +120,12 @@ fn copy_tree(from: &Path, to: &Path, control: &Control, depth: u32) -> Result<()
     ensure!(depth <= 64, tr!("游戏目录层级过深"));
     let meta =
         snapshots::metadata(from)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+
     if meta.is_file() {
         fs::copy(from, to)?;
     } else {
         fs::create_dir(to)?;
+
         for child in fs::read_dir(from)? {
             let child = child?;
             copy_tree(
@@ -128,12 +136,14 @@ fn copy_tree(from: &Path, to: &Path, control: &Control, depth: u32) -> Result<()
             )?;
         }
     }
+
     Ok(())
 }
 
 pub(super) fn check_directory(args: &mut Vec<String>, game: &Path) -> Result<()> {
     let path = super::path_text(game)?;
     let mut seen = false;
+
     for (i, arg) in args.iter().enumerate() {
         if arg == "--gameDir" || arg.starts_with("--gameDir=") {
             let target = arg
@@ -146,9 +156,11 @@ pub(super) fn check_directory(args: &mut Vec<String>, game: &Path) -> Result<()>
             seen = true;
         }
     }
+
     if !seen {
         args.extend(["--gameDir".to_string(), path]);
     }
+
     Ok(())
 }
 

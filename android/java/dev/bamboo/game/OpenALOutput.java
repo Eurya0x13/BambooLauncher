@@ -11,12 +11,14 @@ public final class OpenALOutput {
 
     public static synchronized void initialize(Context context) {
         if (initialized) return;
+
         AudioManager manager = context.getSystemService(AudioManager.class);
         if (manager != null) {
             setDefaults(positiveInt(manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)),
                     positiveInt(manager.getProperty(
                             AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)));
         }
+
         initialized = true;
     }
 

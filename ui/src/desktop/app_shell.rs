@@ -179,11 +179,13 @@ impl AppShell {
         let instance_list = InstanceList::new(&library.instances, window, cx);
         let detail = InstanceDetail::new(window, cx);
         let (appearance, theme_error) = AppearanceSettings::new(window, cx);
+
         appearance.apply_theme(window, cx);
         cx.on_app_quit(|view, _| {
             if let Err(error) = view.appearance.flush() {
                 log::warn!("Could not save appearance: {error:#}");
             }
+
             std::future::ready(())
         })
         .detach();
@@ -276,9 +278,11 @@ impl AppShell {
         .into_iter()
         .flatten()
         .collect();
+
         if !errors.is_empty() {
             view.notify_error(errors.join(" - "), cx);
         }
+
         view.refresh_wallpaper(window, cx);
         #[cfg(target_os = "android")]
         {
@@ -350,6 +354,7 @@ impl AppShell {
         {
             return true;
         }
+
         match self.route {
             Route::Home => false,
             Route::Detail(_) => {
@@ -384,6 +389,7 @@ impl AppShell {
                 if !self.leave_resources_origin(window, cx) {
                     self.navigate_back(Route::Home, window, cx);
                 }
+
                 true
             }
             Route::Instances | Route::Multiplayer | Route::Settings | Route::Accounts => {
@@ -426,6 +432,7 @@ impl AppShell {
         } else {
             PageMotion::Back
         };
+
         self.change_route(route, Some(motion), window, cx);
     }
 
@@ -440,10 +447,12 @@ impl AppShell {
             if self.route == Route::Skins {
                 self.close_skins();
             }
+
             if matches!(self.route, Route::PackUpdate(_)) && !matches!(route, Route::PackUpdate(_))
             {
                 self.pack_update = None;
             }
+
             if self.route == Route::ExportInstances
                 && self
                     .instance_export
@@ -452,18 +461,22 @@ impl AppShell {
             {
                 self.instance_export = None;
             }
+
             self.dismiss_tool();
             self.cancel_mod_source_lookup();
             self.icon_picker = None;
             self.page_motion = motion;
             self.route = route;
             self.page_focus.focus(window, cx);
+
             if route == Route::Settings {
                 self.open_settings_tab(window, cx);
             }
+
             if route == Route::Multiplayer {
                 self.prepare_multiplayer(window, cx);
             }
+
             cx.notify();
         }
     }
@@ -515,11 +528,13 @@ impl AppShell {
         let colors = palette(cx);
         let compact = layout.compact;
         let inset = if compact { SPACE_S2 } else { SPACE_S4 } * SIDEBAR_SCALE;
+
         let padding = if compact {
             DESKTOP_MAIN_PADDING
         } else {
             SHELL_SIDEBAR_PADDING
         };
+
         let sidebar = div()
             .id("app-navigation")
             .role(Role::Navigation)
@@ -556,6 +571,7 @@ impl AppShell {
                     .children(self.navigation_buttons(compact, cx)),
             )
             .when(!compact, |sidebar| sidebar.child(div().flex_1()));
+
         if compact {
             let width = layout.sidebar - inset * 2. - safe.left - STROKE_DIVIDER;
             sidebar.child(self.sidebar_pager(width, window, cx))
@@ -563,6 +579,7 @@ impl AppShell {
             self.sidebar_swipe = None;
             self.sidebar_slide = None;
             self.sidebar_menu_open = false;
+
             sidebar
                 .children(self.download_tile(SIDEBAR_SCALE, cx))
                 .children(self.launch_tile(SIDEBAR_SCALE, cx))
@@ -588,6 +605,7 @@ impl AppShell {
     fn navigation_buttons(&self, compact: bool, cx: &Context<Self>) -> [Button; Route::NAV.len()] {
         let current = self.current_navigation();
         let surface_opacity = self.appearance.workspace_surface_opacity();
+
         Route::NAV.map(|(route, id, label, glyph)| {
             Button::labeled_icon_scaled(id, tr!(label), glyph, SIDEBAR_SCALE)
                 .tile()
@@ -626,6 +644,7 @@ impl AppShell {
             } else {
                 SPACE_S6 + SPACE_S4
             };
+
             account_head(account, size * SIDEBAR_SCALE, window, cx)
         });
         let content = row()
@@ -653,6 +672,7 @@ impl AppShell {
             .when(!compact, |content| {
                 content.child(scaled_icon(IconName::ChevronRight, SIDEBAR_SCALE))
             });
+
         Button::with_content(
             "manage-accounts",
             tr_format!(
@@ -697,10 +717,12 @@ impl AppShell {
             self.sidebar_swipe = None;
             self.sidebar_slide = None;
         }
+
         let with_switch = cards.len() > 1;
         if !with_switch {
             self.sidebar_menu_open = false;
         }
+
         let index = cards
             .iter()
             .position(|card| *card == self.sidebar_card)
@@ -723,6 +745,7 @@ impl AppShell {
         };
 
         let mut offset = Pixels::ZERO;
+
         if let Some(slide) = self.sidebar_slide {
             if let Some(current) = slide.sample(Instant::now()).filter(|_| !cx.reduce_motion()) {
                 offset = current;
@@ -731,6 +754,7 @@ impl AppShell {
                 self.sidebar_slide = None;
             }
         }
+
         div()
             .id("sidebar-card-pager")
             .relative()
@@ -746,9 +770,11 @@ impl AppShell {
                         if event.source != ScrollSource::Touch {
                             return;
                         }
+
                         let ScrollDelta::Pixels(delta) = event.delta else {
                             return;
                         };
+
                         match event.touch_phase {
                             TouchPhase::Started => {
                                 view.sidebar_swipe = (delta.x != Pixels::ZERO).then_some(delta.x);
@@ -759,14 +785,17 @@ impl AppShell {
                             }
                             TouchPhase::Cancelled => view.sidebar_swipe = None,
                         }
+
                         if let Some(total) = view.sidebar_swipe
                             && (total >= SPACE_S6 || total <= -SPACE_S6)
                         {
                             if let Some(card) = if total < Pixels::ZERO { next } else { previous } {
                                 view.select_sidebar_card(card, total < Pixels::ZERO, cx);
                             }
+
                             view.sidebar_swipe = None;
                         }
+
                         if event.touch_phase == TouchPhase::Ended {
                             view.sidebar_swipe = None;
                         }
@@ -783,6 +812,7 @@ impl AppShell {
                 Slide::start(self.sidebar_slide, offset, Instant::now())
             });
         }
+
         self.sidebar_menu_open = false;
         cx.notify();
     }
@@ -808,6 +838,7 @@ impl AppShell {
                 cx.notify();
             }
         });
+
         Popover::new("sidebar-card-menu")
             .absolute()
             .top(STROKE_DIVIDER)
@@ -846,6 +877,7 @@ impl AppShell {
                 let popup = cx.weak_entity();
                 let rows = shell.upgrade().map(|view| {
                     let view = view.read(cx);
+
                     cards
                         .into_iter()
                         .enumerate()
@@ -886,6 +918,7 @@ impl AppShell {
                                             .child(scaled_icon(IconName::Check, SIDEBAR_SCALE)),
                                     )
                                 });
+
                             Some(
                                 Button::with_content(id, format!("{title} - {detail}"), content)
                                     .tile()
@@ -914,6 +947,7 @@ impl AppShell {
                     .border(STROKE_CONTROL)
                     .border_color(colors.border_control)
                     .children(rows.into_iter().flatten());
+
                 menu_open_up("sidebar-card-menu-motion", menu)
             })
     }
@@ -952,6 +986,7 @@ impl AppShell {
         } else {
             (tr!("全屏"), IconName::Maximize)
         };
+
         [
             Button::topbar_icon("window-minimize", tr!("最小化"), IconName::Minus)
                 .on_click(|_, window, _| window.minimize_window()),
@@ -991,6 +1026,7 @@ impl AppShell {
             Route::Resources => self.resources.filters_active(cx),
             _ => false,
         };
+
         row()
             .id("app-topbar")
             .justify_between()
@@ -1022,11 +1058,13 @@ impl AppShell {
                         } else {
                             self.resources.filters_expanded
                         };
+
                         let label = if expanded {
                             tr!("收起筛选")
                         } else {
                             tr!("展开筛选")
                         };
+
                         Button::topbar_icon(
                             if instances {
                                 "instance-filter-disclosure"
@@ -1043,6 +1081,7 @@ impl AppShell {
                             } else {
                                 view.resources.filters_expanded = !expanded;
                             }
+
                             cx.notify();
                         }))
                     }))
@@ -1055,6 +1094,7 @@ impl AppShell {
                         .tile()
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.page_focus.focus(window, cx);
+
                             match view.route {
                                 Route::Instances => view.clear_instance_filters(window, cx),
                                 Route::Resources => view.clear_resource_filters(window, cx),
@@ -1070,6 +1110,7 @@ impl AppShell {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(px(16.) * self.appearance.ui_scale());
+
         #[cfg(any(windows, target_os = "linux"))]
         if self.installing_launcher() {
             let colors = palette(cx);
@@ -1084,6 +1125,7 @@ impl Render for AppShell {
                 .child(loading_spinner(ICON_SMALL, cx))
                 .child(TEXT_LABEL.apply(div().child(tr!("正在安装并等待新版窗口就绪"))));
         }
+
         let backdrop = self.appearance.backdrop();
         let colors = palette(cx);
         #[cfg(target_os = "android")]
@@ -1140,6 +1182,7 @@ impl Render for AppShell {
             Route::Skins => self.skins_page(layout, safe_height, cx),
             Route::Accounts => self.accounts_page(layout, window, cx),
         };
+
         if matches!(
             self.route,
             Route::Instances
@@ -1150,6 +1193,7 @@ impl Render for AppShell {
         ) {
             page = page.large_title(!compact_header);
         }
+
         let back = page.take_topbar_back();
         let activities = page.take_activities();
         let page = page.in_workspace(
@@ -1212,6 +1256,7 @@ impl Render for AppShell {
                             .border_color(colors.accent),
                     )
                 };
+
                 shell.child(
                     column()
                         .absolute()
@@ -1221,6 +1266,7 @@ impl Render for AppShell {
                         .gap(SPACE_S2)
                         .children(self.notice.as_ref().map(|notice| {
                             let now = Instant::now();
+
                             panel()
                                 .when(
                                     !cx.reduce_motion()
@@ -1307,6 +1353,7 @@ impl Render for AppShell {
             .children(self.account_dialog(window, cx));
         #[cfg(not(target_os = "android"))]
         let viewport = viewport.children(self.java_dialog(window, cx));
+
         viewport.children(self.appearance_dialog(window, cx))
     }
 }

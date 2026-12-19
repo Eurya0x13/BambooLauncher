@@ -101,11 +101,13 @@ impl Release {
         let Ok(url) = Url::parse(&self.url) else {
             return false;
         };
+
         let segments: Vec<_> = url.path_segments().into_iter().flatten().collect();
         let name = self.filename.as_str();
         let matches_file = segments.last().is_some_and(|segment| {
             *segment == name || segment.replace("%2B", "+").replace("%2b", "+") == name
         });
+
         files::secure_url(&url)
             && url.query().is_none()
             && version_key(&self.version)
@@ -164,6 +166,7 @@ pub fn releases(distribution: Distribution, major: u8) -> Result<Vec<Release>> {
         ("windows", _) | ("mac", Distribution::Zulu) => ArchiveType::Zip,
         _ => ArchiveType::TarGz,
     };
+
     let mut packages = match distribution {
         Distribution::Zulu => {
             let os = match os {
@@ -173,6 +176,7 @@ pub fn releases(distribution: Distribution, major: u8) -> Result<Vec<Release>> {
                 os => os,
             };
             let arch = if is_32_bit { "i686" } else { arch };
+
             get::<ZuluPackage>(
                 "https://api.azul.com/metadata/v1/zulu/packages/",
                 &[
@@ -229,6 +233,7 @@ pub fn releases(distribution: Distribution, major: u8) -> Result<Vec<Release>> {
         .filter(|release| release.version_data.major == major)
         .flat_map(|release| {
             let version = release.version_data.openjdk_version;
+
             release
                 .binaries
                 .into_iter()
@@ -254,6 +259,7 @@ pub fn releases(distribution: Distribution, major: u8) -> Result<Vec<Release>> {
                 os => os,
             };
             let arch = if arch == "aarch64" { "arm" } else { "x86" };
+
             get::<LibericaPackage>(
                 "https://api.bell-sw.com/v1/liberica/releases",
                 &[
@@ -282,10 +288,12 @@ pub fn releases(distribution: Distribution, major: u8) -> Result<Vec<Release>> {
             .collect()
         }
     };
+
     packages.retain(Release::valid);
     packages.sort_by_cached_key(|package| std::cmp::Reverse(release_order(&package.version)));
     let mut seen = HashSet::new();
     packages.retain(|package| seen.insert(package.version.clone()));
+
     Ok(packages)
 }
 
@@ -296,6 +304,7 @@ fn release_order(version: &str) -> [u32; 6] {
         .unwrap_or((version, ""));
     let release = release.split('-').next().unwrap_or_default();
     let mut order = [0; 6];
+
     if let Some(update) = release.strip_prefix("8u") {
         order[0] = 8;
         order[2] = update.parse().unwrap_or_default();
@@ -304,10 +313,12 @@ fn release_order(version: &str) -> [u32; 6] {
             .strip_prefix("1.")
             .filter(|legacy| legacy.starts_with("8."))
             .unwrap_or(release);
+
         for (part, slot) in release.split(['.', '_']).zip(&mut order[..5]) {
             *slot = part.parse().unwrap_or_default();
         }
     }
+
     order[5] = build
         .split('-')
         .next()
@@ -330,10 +341,13 @@ fn get<T: serde::de::DeserializeOwned>(
         &Control::default(),
     ))
     .context("请求发行版 JRE 目录")?;
+
     if reply.status == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new());
     }
+
     let bytes = reply.success().context("读取 JRE 版本目录")?;
+
     serde_json::from_slice(&bytes).context("解析 JRE 版本目录")
 }
 

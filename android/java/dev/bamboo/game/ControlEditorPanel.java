@@ -38,7 +38,9 @@ import java.util.Deque;
 public final class ControlEditorPanel extends ControlSurface {
     public interface Callbacks {
         boolean onSave(ControlProfile.Store store);
+
         void onCancel();
+
         default void onTestModeChanged(boolean testing) {}
     }
 
@@ -72,6 +74,7 @@ public final class ControlEditorPanel extends ControlSurface {
         super(context, zh, appearance);
         this.store = store;
         initialStore = storeSnapshot();
+
         // A second finger must not save, undo or select a different tool mid-drag.
         // The canvas itself still receives every pointer in test mode.
         setMotionEventSplittingEnabled(false);
@@ -84,15 +87,18 @@ public final class ControlEditorPanel extends ControlSurface {
         overlay.setMode(ControlOverlayView.MODE_EDIT);
         overlay.setSnapEnabled(true);
         overlay.setEditorListener(new ControlOverlayView.EditorListener() {
-            @Override public void onWidgetSelected(int index) {
+            @Override
+            public void onWidgetSelected(int index) {
                 refreshInspector();
             }
 
-            @Override public void onWidgetChanged(int index) {
+            @Override
+            public void onWidgetChanged(int index) {
                 pushUndoSnapshot();
             }
 
-            @Override public void onDragging(boolean dragging) {
+            @Override
+            public void onDragging(boolean dragging) {
                 if (dragging) {
                     topBar.setVisibility(INVISIBLE);
                     inspector.setVisibility(INVISIBLE);
@@ -133,6 +139,7 @@ public final class ControlEditorPanel extends ControlSurface {
         styleBarButton(saveBtn, false, true);
         saveBtn.setOnClickListener(v -> {
             store.sanitize(zh);
+
             if (!callbacks.onSave(store)) {
                 Toast.makeText(getContext(), zh ? "无法保存触控布局" : "Unable to save touch layout",
                         Toast.LENGTH_SHORT).show();
@@ -147,10 +154,12 @@ public final class ControlEditorPanel extends ControlSurface {
         LinearLayout tools = new LinearLayout(context);
         tools.setOrientation(LinearLayout.HORIZONTAL);
         tools.setGravity(Gravity.CENTER_VERTICAL);
+
         for (Button button : new Button[]{profileBtn, layerBtn, addBtn, undoBtn, redoBtn, testBtn,
                 moreBtn}) {
             tools.addView(button, toolbarItem());
         }
+
         toolsScroll.addView(tools, new LayoutParams(LayoutParams.WRAP_CONTENT, dp(40)));
         topBar.addView(toolsScroll, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(40),
                 1f));
@@ -213,7 +222,8 @@ public final class ControlEditorPanel extends ControlSurface {
         updateUndoButtons();
     }
 
-    @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
         if (insets != null) {
             Insets safe = StartupPanel.controlInsets(insets);
             safeLeft = safe.left;
@@ -226,6 +236,7 @@ public final class ControlEditorPanel extends ControlSurface {
             showToolsBtn.setLayoutParams(showLp);
             updateInspectorDock();
         }
+
         return super.onApplyWindowInsets(insets);
     }
 
@@ -257,6 +268,7 @@ public final class ControlEditorPanel extends ControlSurface {
             callbacks.onCancel();
             return;
         }
+
         confirm(zh ? "放弃更改" : "Discard changes",
                 zh ? "未保存的布局更改将丢失。" : "Your unsaved layout changes will be lost.",
                 zh ? "继续编辑" : "Keep editing", zh ? "放弃更改" : "Discard", callbacks::onCancel);
@@ -276,12 +288,14 @@ public final class ControlEditorPanel extends ControlSurface {
         }
     }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK ||
                 event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) handleBack();
             return true;
         }
+
         return super.dispatchKeyEvent(event);
     }
 
@@ -292,7 +306,8 @@ public final class ControlEditorPanel extends ControlSurface {
         return params;
     }
 
-    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         updateInspectorDock();
     }
@@ -319,21 +334,25 @@ public final class ControlEditorPanel extends ControlSurface {
     private void showWidgetList() {
         ControlProfile.Profile profile = store.active();
         String[] names = new String[profile.controlCount()];
+
         for (int i = 0; i < names.length; i++) {
             ControlProfile.Widget w = profile.controlAt(i);
             if (w == profile.settings) {
                 names[i] = zh ? "游戏设置 - 常驻" : "Game settings - Always visible";
                 continue;
             }
+
             if (w == profile.input) {
                 names[i] = zh ? "输入 - 常驻" : "Keyboard - Always visible";
                 continue;
             }
+
             String layer = "always".equals(w.visibility) ? (zh ? "始终" : "Always")
                     : "menu".equals(w.visibility) ? (zh ? "菜单" : "Menu") : (zh ? "游戏内" : "In-game");
             names[i] = (i + 1) + ". " + (w.isJoystick() ? (zh ? "摇杆" : "Joystick") : w.label +
                     " - " + ControlProfile.bindingName(w.binding, zh)) + "  /  " + layer;
         }
+
         choose(zh ? "选择控件" : "Select control", names, overlay.getSelectedIndex(), which -> {
             ControlProfile.Widget w = profile.controlAt(which);
             if (!"always".equals(w.visibility)) setLayer("menu".equals(w.visibility));
@@ -345,21 +364,31 @@ public final class ControlEditorPanel extends ControlSurface {
         String[] tools = zh
                 ? new String[]{"选择控件", "磁吸对齐", "隐藏工具栏", "重置当前布局"}
                 : new String[]{"Select control", "Snap to guides", "Hide toolbar", "Reset layout"};
+
         if (getContext() instanceof LayoutEditorActivity) {
             tools = new String[]{tools[0], tools[1], tools[2], tools[3],
                     zh ? "导入方案" : "Import profile", zh ? "导出方案" : "Export profile",
                     zh ? "分享方案" : "Share profile"};
         }
+
         choose(zh ? "布局工具" : "Layout tools", tools, snapEnabled ? 1 : -1, which -> {
             switch (which) {
-                case 0: showWidgetList(); break;
+                case 0:
+                    showWidgetList();
+                    break;
                 case 1:
                     snapEnabled = !snapEnabled;
                     overlay.setSnapEnabled(snapEnabled);
                     break;
-                case 2: showTools(false); break;
-                case 3: confirmReset(); break;
-                case 4: case 5: case 6:
+                case 2:
+                    showTools(false);
+                    break;
+                case 3:
+                    confirmReset();
+                    break;
+                case 4:
+                case 5:
+                case 6:
                     ((LayoutEditorActivity)getContext()).transfer(which - 4, store.active());
                     break;
             }
@@ -371,8 +400,10 @@ public final class ControlEditorPanel extends ControlSurface {
                 object.getJSONArray("widgets").length() > ControlProfile.MAX_WIDGETS) {
             throw new JSONException("Profile limit");
         }
+
         ControlProfile.Profile profile = ControlProfile.Profile.fromJson(object);
         if (profile.widgets.isEmpty()) throw new JSONException("Empty layout");
+
         profile.id = java.util.UUID.randomUUID().toString();
         profile.preset = "custom";
         store.profiles.add(profile);
@@ -394,14 +425,17 @@ public final class ControlEditorPanel extends ControlSurface {
     private void showProfileChooser() {
         String[] names = new String[store.profiles.size()];
         int current = 0;
+
         for (int i = 0; i < store.profiles.size(); i++) {
             names[i] = store.profiles.get(i).name;
             if (store.profiles.get(i).id.equals(store.activeProfileId)) current = i;
         }
+
         choose(zh ? "切换布局方案" : "Select layout", names, current, which -> {
             if (store.activeProfileId.equals(store.profiles.get(which).id)) {
                 return;
             }
+
             selectProfile(store.profiles.get(which));
         });
     }
@@ -409,8 +443,10 @@ public final class ControlEditorPanel extends ControlSurface {
     private String nextWidgetId(String prefix) {
         java.util.HashSet<String> ids = new java.util.HashSet<>();
         for (ControlProfile.Widget widget : store.active().widgets) ids.add(widget.id);
+
         int id = ids.size() + 1;
         while (ids.contains(prefix + id)) id++;
+
         return prefix + id;
     }
 
@@ -426,6 +462,7 @@ public final class ControlEditorPanel extends ControlSurface {
                         : "Control limit reached", Toast.LENGTH_SHORT).show();
                 return;
             }
+
             if (which == 0) {
                 ControlProfile.Widget w = new ControlProfile.Widget();
                 w.id = nextWidgetId("btn-");
@@ -491,6 +528,7 @@ public final class ControlEditorPanel extends ControlSurface {
         ControlProfile.Profile active = store.active();
         String kind = "custom".equals(active.preset) ? "two_finger" : active.preset;
         ControlProfile.Profile fresh = ControlProfile.preset(kind, zh);
+
         active.widgets.clear();
         active.widgets.addAll(fresh.widgets);
         active.settings = fresh.settings;
@@ -505,8 +543,10 @@ public final class ControlEditorPanel extends ControlSurface {
         try {
             String snap = store.active().toJson().toString();
             if (!undoStack.isEmpty() && snap.equals(undoStack.peek())) return;
+
             undoStack.push(snap);
             while (undoStack.size() > MAX_UNDO) undoStack.removeLast();
+
             redoStack.clear();
             updateUndoButtons();
         } catch (JSONException ignored) {}
@@ -514,6 +554,7 @@ public final class ControlEditorPanel extends ControlSurface {
 
     private void undo() {
         if (undoStack.size() <= 1) return;
+
         redoStack.push(undoStack.pop());
         restoreActiveSnapshot(undoStack.peek());
         updateUndoButtons();
@@ -521,6 +562,7 @@ public final class ControlEditorPanel extends ControlSurface {
 
     private void redo() {
         if (redoStack.isEmpty()) return;
+
         String snap = redoStack.pop();
         undoStack.push(snap);
         restoreActiveSnapshot(snap);
@@ -532,6 +574,7 @@ public final class ControlEditorPanel extends ControlSurface {
             ControlProfile.Profile restored = ControlProfile.Profile.fromJson(new JSONObject(json));
             String selectedId = inspected == null ? null : inspected.id;
             ControlProfile.Profile active = store.active();
+
             active.look = restored.look;
             active.settings = restored.settings;
             active.input = restored.input;
@@ -540,6 +583,7 @@ public final class ControlEditorPanel extends ControlSurface {
             active.widgets.addAll(restored.widgets);
             overlay.setSelectedIndex(-1);
             overlay.setProfile(active);
+
             for (int i = 0; i < active.controlCount(); i++) {
                 ControlProfile.Widget widget = active.controlAt(i);
                 if (widget.id.equals(selectedId) &&
@@ -548,6 +592,7 @@ public final class ControlEditorPanel extends ControlSurface {
                     break;
                 }
             }
+
             refreshInspector();
         } catch (JSONException ignored) {}
     }
@@ -561,6 +606,7 @@ public final class ControlEditorPanel extends ControlSurface {
 
     private void updateInspectorDock() {
         if (inspector == null) return;
+
         boolean bottom = overlay.selectionUnderToolbar(dp(56), topBar.getWidth());
         LayoutParams bar = (LayoutParams) topBar.getLayoutParams();
         bar.gravity = Gravity.CENTER_HORIZONTAL | (bottom ? Gravity.BOTTOM : Gravity.TOP);
@@ -571,6 +617,7 @@ public final class ControlEditorPanel extends ControlSurface {
         LayoutParams params = (LayoutParams) inspector.getLayoutParams();
         int available = getWidth() - safeLeft - safeRight;
         if (available > 0) params.width = Math.min(dp(264), Math.max(1, (available - dp(24)) / 2));
+
         params.gravity = (overlay.selectedOnRight() ? Gravity.LEFT : Gravity.RIGHT)
                 | (bottom ? Gravity.BOTTOM : Gravity.TOP);
         params.setMargins(safeLeft + dp(12), safeTop + dp(bottom ? 12 : 56),
@@ -583,6 +630,7 @@ public final class ControlEditorPanel extends ControlSurface {
         int idx = overlay.getSelectedIndex();
         ControlProfile.Widget next = idx >= 0 && idx < store.active().controlCount()
                 ? store.active().controlAt(idx) : null;
+
         if (inspected != next) {
             advanced = false;
             inspectorScrollY = 0;
@@ -590,10 +638,12 @@ public final class ControlEditorPanel extends ControlSurface {
         } else {
             inspectorScrollY = inspectorScroll.getScrollY();
         }
+
         if (toolsHidden || overlay.getMode() != ControlOverlayView.MODE_EDIT || next == null) {
             inspector.setVisibility(GONE);
             return;
         }
+
         renderInspector();
     }
 
@@ -611,6 +661,7 @@ public final class ControlEditorPanel extends ControlSurface {
         styleBarButton(detailBtn, advanced, false);
         inspectorContent.removeAllViews();
         inspectorScroll.post(() -> inspectorScroll.scrollTo(0, inspectorScrollY));
+
         if (settings || input) {
             if (input) {
                 addShapeControls(w);
@@ -620,6 +671,7 @@ public final class ControlEditorPanel extends ControlSurface {
                         : "Always visible. Drag to reposition.", 12, false));
                 addNudgeControls();
             }
+
             Button reset = barButton(input ? (zh ? "恢复默认样式和位置" : "Reset style and position")
                     : (zh ? "恢复右上角位置" : "Restore top right"), false);
             reset.setOnClickListener(v -> {
@@ -628,17 +680,21 @@ public final class ControlEditorPanel extends ControlSurface {
                 } else {
                     store.active().settings = ControlProfile.settingsButton(null);
                 }
+
                 overlay.notifyWidgetsChanged();
                 pushUndoSnapshot();
                 refreshInspector();
             });
             inspectorContent.addView(reset, fullRowLp());
+
             return;
         }
+
         if (!advanced) {
             addQuickControls(w);
             return;
         }
+
         if (!w.isJoystick()) {
             Button bindBtn = barButton((zh ? "键位: "
                     : "Key: ") + ControlProfile.bindingName(w.binding, zh), false);
@@ -680,6 +736,7 @@ public final class ControlEditorPanel extends ControlSurface {
             trigRow.setPadding(0, dp(2), 0, dp(4));
             String[][] trigs = {{"hold", zh ? "按住" : "Hold"}, {"down", zh ? "点按" : "Tap"},
                     {"toggle", zh ? "切换" : "Toggle"}};
+
             for (String[] t : trigs) {
                 Button tb = barButton(t[1], t[0].equals(w.trigger));
                 tb.setOnClickListener(v -> {
@@ -689,6 +746,7 @@ public final class ControlEditorPanel extends ControlSurface {
                 });
                 trigRow.addView(tb, weightLp());
             }
+
             inspectorContent.addView(trigRow);
 
             addCheckBox(zh ? "拖动此键同时转视角" : "Drag to look while holding", w.dragLook, checked -> {
@@ -707,21 +765,25 @@ public final class ControlEditorPanel extends ControlSurface {
             visRow.setPadding(0, dp(4), 0, dp(4));
             String[][] vis = {{"in_game", zh ? "游戏内" : "Game"}, {"menu", zh ? "菜单" : "Menu"},
                     {"always", zh ? "始终" : "Always"}};
+
             for (String[] item : vis) {
                 Button vb = barButton(item[1], item[0].equals(w.visibility));
                 vb.setOnClickListener(v -> {
                     w.visibility = item[0];
+
                     if (!"always".equals(w.visibility) &&
                             "menu".equals(w.visibility) != overlay.isEditMenuLayer()) {
                         setLayer("menu".equals(w.visibility));
                         overlay.setSelectedIndex(idx);
                     }
+
                     overlay.notifyWidgetsChanged();
                     pushUndoSnapshot();
                     refreshInspector();
                 });
                 visRow.addView(vb, weightLp());
             }
+
             inspectorContent.addView(visRow);
         }
 
@@ -790,6 +852,7 @@ public final class ControlEditorPanel extends ControlSurface {
         int min = w.isJoystick() ? 84 : 32;
         boolean input = w == store.active().input;
         int max = input ? 80 : w.isJoystick() ? 220 : 160;
+
         if (input || w.isCircle()) {
             addSliderRow(zh ? "大小" : "Size", Math.round(w.width), min, max, " dp",
                     value -> overlay.resizeSelected(value, value));
@@ -799,6 +862,7 @@ public final class ControlEditorPanel extends ControlSurface {
             addSliderRow(zh ? "高度" : "Height", Math.round(w.height), min, max, " dp",
                     value -> overlay.resizeSelected(w.width, value));
         }
+
         addSliderRow(zh ? "不透明度" : "Opacity", Math.round(w.opacity * 100f), 15, 100, "%", value -> {
             w.opacity = value / 100f;
             overlay.invalidate();
@@ -819,16 +883,20 @@ public final class ControlEditorPanel extends ControlSurface {
     private void showBindingPicker(ControlProfile.Widget w) {
         int current = -1;
         String[] labels = new String[ControlProfile.BINDING_CHOICES.length];
+
         for (int i = 0; i < labels.length; i++) {
             labels[i] = ControlProfile.BINDING_CHOICES[i].display(zh);
             if (ControlProfile.BINDING_CHOICES[i].code == w.binding) current = i;
         }
+
         choose(zh ? "选择按键绑定" : "Choose key binding", labels, current, which -> {
             ControlProfile.BindingChoice choice = ControlProfile.BINDING_CHOICES[which];
             w.binding = choice.code;
+
             if (w.label == null || w.label.length() <= 3) {
                 w.label = zh ? choice.shortName : choice.enLabel.split(" ")[0];
             }
+
             overlay.notifyWidgetsChanged();
             pushUndoSnapshot();
             refreshInspector();
@@ -839,6 +907,7 @@ public final class ControlEditorPanel extends ControlSurface {
         EditorDialog dialog = new EditorDialog(zh ? "修改按钮文字" : "Button label");
         EditText edit = new EditText(getContext());
         GradientDrawable cursor = new GradientDrawable();
+
         cursor.setColor(colors[6]);
         cursor.setSize(dp(2), dp(16));
         edit.setTextCursorDrawable(cursor);
@@ -863,12 +932,17 @@ public final class ControlEditorPanel extends ControlSurface {
         });
         ok.setEnabled(!edit.getText().toString().trim().isEmpty());
         edit.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count,
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count,
                     int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
                 ok.setEnabled(!s.toString().trim().isEmpty());
             }
-            @Override public void afterTextChanged(android.text.Editable s) {}
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {}
         });
         dialog.show();
     }
@@ -887,10 +961,12 @@ public final class ControlEditorPanel extends ControlSurface {
         if (items.length == 0) {
             dialog.body.addView(labelText(zh ? "请先添加控件" : "Add a control first", 14, false));
         }
+
         for (int i = 0; i < items.length; i++) {
             final int index = i;
             boolean active = i == selected;
             LinearLayout row = new LinearLayout(getContext());
+
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(12), dp(4), dp(12), dp(4));
             row.setMinimumHeight(dp(48));
@@ -904,19 +980,23 @@ public final class ControlEditorPanel extends ControlSurface {
             TextView text = labelText(items[i], 14, active);
             text.setTextColor(colors[active ? 9 : 4]);
             row.addView(text, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
             if (active) {
                 TextView mark = labelText("✓", 16, true);
                 mark.setTextColor(colors[9]);
                 row.addView(mark);
             }
+
             row.setOnClickListener(v -> {
                 dialog.dismiss();
                 onPick.accept(index);
             });
             dialog.body.addView(row);
+
             if (active && i > 2) dialog.scroll.post(() -> dialog.scroll.scrollTo(0,
                     Math.max(0, row.getTop() - dialog.scroll.getHeight() / 2)));
         }
+
         dialog.show();
     }
 
@@ -940,6 +1020,7 @@ public final class ControlEditorPanel extends ControlSurface {
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
             window.getDecorView()
                     .setSystemUiVisibility(ControlEditorPanel.this.getWindowSystemUiVisibility());
+
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 setOnShowListener(d -> {
                     android.view.WindowInsetsController controller = window.getInsetsController();
@@ -950,6 +1031,7 @@ public final class ControlEditorPanel extends ControlSurface {
                     }
                 });
             }
+
             FrameLayout root = new FrameLayout(context);
             root.setPadding(dp(16), dp(12), dp(16), dp(12));
             LinearLayout form = new LinearLayout(context);
@@ -988,6 +1070,7 @@ public final class ControlEditorPanel extends ControlSurface {
             } else {
                 styleBarButton(accept, false, true);
             }
+
             accept.setOnClickListener(v -> {
                 dismiss();
                 onAccept.run();
@@ -995,6 +1078,7 @@ public final class ControlEditorPanel extends ControlSurface {
             LinearLayout.LayoutParams params = toolbarItem();
             params.leftMargin = dp(6);
             footer.addView(accept, params);
+
             return accept;
         }
     }
@@ -1012,19 +1096,23 @@ public final class ControlEditorPanel extends ControlSurface {
         value.setGravity(Gravity.END);
         boolean inline = !advanced && getWidth() - safeLeft - safeRight >= dp(520)
                 && getResources().getConfiguration().fontScale <= 1.15f;
+
         if (inline) {
             row.addView(label, new LinearLayout.LayoutParams(dp(56), LayoutParams.WRAP_CONTENT));
         } else {
             row.addView(label, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
             row.addView(value);
         }
+
         inspectorContent.addView(row);
 
         SeekBar bar = slider(title, min, max, current);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress,
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress,
                     boolean fromUser) {
                 value.setText(progress + unit);
+
                 if (fromUser) {
                     onChange.accept(progress);
                     if (!tracking) pushUndoSnapshot();
@@ -1033,15 +1121,18 @@ public final class ControlEditorPanel extends ControlSurface {
 
             private boolean tracking;
 
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
                 tracking = true;
             }
 
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
                 tracking = false;
                 pushUndoSnapshot();
             }
         });
+
         if (inline) {
             row.addView(bar, new LinearLayout.LayoutParams(0, dp(48), 1f));
             row.addView(value, new LinearLayout.LayoutParams(dp(52), LayoutParams.WRAP_CONTENT));

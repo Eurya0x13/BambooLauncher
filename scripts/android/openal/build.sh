@@ -10,12 +10,17 @@ archive="$cache/openal-soft-$version.tar.gz"
 source="$cache/openal-soft-$version"
 digest=7e1fecdeb45e7f78722b776c5cf30bd33934b961d7fd2a11e0494e064cc631ce
 url="https://codeload.github.com/kcat/openal-soft/tar.gz/refs/tags/$version"
-verify() { printf '%s  %s\n' "${2:-$digest}" "$1" | sha256sum --check --status; }
+
+verify() {
+    printf '%s  %s\n' "${2:-$digest}" "$1" | sha256sum --check --status
+}
+
 if ! verify "$archive" 2>/dev/null; then
     curl -fsSL --retry 2 --connect-timeout 15 --max-time 180 "$url" -o "$archive.part"
     verify "$archive.part"
     mv -- "$archive.part" "$archive"
 fi
+
 patch_file="$root/android/third_party/openal/capture-permission.patch"
 oboe_patch="$root/android/third_party/openal/oboe-playback.patch"
 limiter_patch="$root/android/third_party/openal/limiter-idle-bypass.patch"

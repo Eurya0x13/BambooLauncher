@@ -64,6 +64,7 @@ impl AssetSource for LauncherAssets {
             let Some(svg) = AllAssets.load(original)? else {
                 return Ok(None);
             };
+
             // Only the root stroke changes. Filled paths and their geometry stay intact.
             let xml = std::str::from_utf8(&svg)?;
             return Ok(Some(Cow::Owned(
@@ -71,9 +72,11 @@ impl AssetSource for LauncherAssets {
                     .into_bytes(),
             )));
         }
+
         if let Some((_, bytes)) = IMAGES.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
+
         AllAssets.load(path)
     }
 
@@ -128,6 +131,7 @@ fn render_icon(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);
     }
+
     Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
 }
 
@@ -154,7 +158,9 @@ impl ModrinthIcon {
         let Some(index) = sources.iter().position(|(key, _)| key.as_ref() == url) else {
             return;
         };
+
         let (url, source) = sources.remove(index).unwrap();
+
         for edge in source.sizes {
             cx.remove_asset::<Self>(&(url.clone(), edge));
         }
@@ -175,6 +181,7 @@ impl Asset for ModrinthIcon {
             Some(index) => sources.remove(index).unwrap().1,
             None => {
                 let url = url.clone();
+
                 ProjectIconSource {
                     artwork: async move { modrinth::icon_artwork(&url).ok().map(Arc::new) }
                         .boxed()
@@ -184,6 +191,7 @@ impl Asset for ModrinthIcon {
             }
         };
         let artwork = source.artwork.clone();
+
         source.sizes.push(edge);
         let old_size = (source.sizes.len() > RETAINED_ICON_SIZES).then(|| source.sizes.remove(0));
         sources.push_back((url.clone(), source));
@@ -191,9 +199,11 @@ impl Asset for ModrinthIcon {
         if let Some(old_size) = old_size {
             cx.remove_asset::<Self>(&(url, old_size));
         }
+
         if let Some(oldest) = oldest {
             Self::release(&oldest, cx);
         }
+
         async move {
             let artwork = artwork.await?;
             Some(render_icon(crate::images::icon_at_size(&artwork, edge)))
@@ -211,6 +221,7 @@ pub(super) fn resource_mark(
     let Some(url) = url.filter(|url| !url.is_empty()).map(SharedString::from) else {
         return fallback;
     };
+
     asset_mark(fallback, size, cx, move |edge, window, cx| {
         window.use_asset::<ModrinthIcon>(&(url, edge), cx).flatten()
     })
@@ -240,11 +251,13 @@ impl Asset for InstalledModIcon {
         if let Some(index) = retained.iter().position(|existing| existing == &source) {
             retained.remove(index);
         }
+
         retained.push_back(source.clone());
         let oldest = (retained.len() > RETAINED_INSTALLED_MOD_ICONS).then(|| retained.pop_front());
         if let Some(Some(oldest)) = oldest {
             cx.remove_asset::<Self>(&oldest);
         }
+
         async move {
             crate::minecraft::mod_icon::thumbnail_at(&source.path, source.edge).map(render_icon)
         }
@@ -269,11 +282,13 @@ impl Asset for ModProjectIconUrl {
         if let Some(index) = retained.iter().position(|existing| existing == &id) {
             retained.remove(index);
         }
+
         retained.push_back(id.clone());
         let oldest = (retained.len() > RETAINED_MOD_PROJECT_URLS).then(|| retained.pop_front());
         if let Some(Some(oldest)) = oldest {
             cx.remove_asset::<Self>(&oldest);
         }
+
         async move { modrinth::mod_icon_url(&id).map(Into::into) }
     }
 }
@@ -294,14 +309,18 @@ pub(super) fn installed_mod_mark(
             } else {
                 mods.join(format!("{filename}.disabled"))
             };
+
             (path, item.id, item.record.version_id.clone())
         });
     let bundled = project_icon(project_id);
     let fallback = mark(bundled, IconName::Package, size, cx);
+
     let Some((path, id, version)) = source else {
         return fallback;
     };
+
     let project_id = project_id.to_owned();
+
     asset_mark(fallback, size, cx, move |edge, window, cx| match window
         .use_asset::<InstalledModIcon>(
             &InstalledModIcon {
@@ -328,6 +347,7 @@ fn asset_mark(
     resolve: impl FnOnce(u32, &mut Window, &mut App) -> Option<Arc<RenderImage>> + 'static,
 ) -> Div {
     let background = palette(cx).surface_hover;
+
     fallback.relative().child(
         canvas(
             move |bounds, window, cx| {
@@ -335,8 +355,10 @@ fn asset_mark(
                 if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
                     return None;
                 }
+
                 let edge =
                     f32::from(bounds.size.width.max(bounds.size.height)) * window.scale_factor();
+
                 resolve(
                     (edge.round() as u32).clamp(1, crate::images::MAX_ICON_EDGE),
                     window,

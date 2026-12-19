@@ -189,6 +189,7 @@ pub(super) fn require(response: Response<Body>, stage: &'static str) -> Result<R
 
 fn verification_uri(uri: &str) -> Option<Url> {
     let url = Url::parse(uri).ok()?;
+
     (url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
@@ -223,6 +224,7 @@ pub fn sign_in(
     let code: DeviceCode = json_body(require(response, microsoft)?)?;
     let uri =
         verification_uri(&code.verification_uri).context(tr!("微软返回了无效的登录地址。"))?;
+
     ensure!(
         !code.user_code.is_empty()
             && code.user_code.len() <= 32
@@ -244,12 +246,15 @@ pub fn sign_in(
         if remaining.is_zero() {
             bail!(tr!("登录码已过期，请重试。"));
         }
+
         if cancelled.recv_timeout(interval.min(remaining)) != Err(RecvTimeoutError::Timeout) {
             bail!(tr!("已取消微软登录。"));
         }
+
         if started.elapsed() >= lifetime {
             bail!(tr!("登录码已过期，请重试。"));
         }
+
         let response = send(
             agent.post(TOKEN).send_form([
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
@@ -258,11 +263,14 @@ pub fn sign_in(
             ]),
             microsoft,
         )?;
+
         if response.status().is_success() {
             break json_body::<MicrosoftToken>(response)?;
         }
+
         let status = response.status().as_u16();
         let error = json_body::<ServiceError>(response).unwrap_or_default();
+
         match error.error.as_deref() {
             Some("authorization_pending") => {}
             Some("slow_down") => interval = interval.saturating_add(Duration::from_secs(5)),
@@ -281,10 +289,12 @@ pub fn sign_in(
         .refresh_token
         .filter(|token| !token.is_empty())
         .context(tr!("微软未返回用于保持登录的令牌。"))?;
+
     progress(SignInProgress::CheckingXbox)?;
     let (profile, _) = exchange(&agent, &tokens.access_token, id, || {
         progress(SignInProgress::CheckingMinecraft)
     })?;
+
     Ok(Account {
         uuid: profile.id,
         name: profile.name,
@@ -308,6 +318,7 @@ impl Account {
             microsoft,
         )?;
         let status = response.status().as_u16();
+
         if status == 400 || status == 401 {
             let error = json_body::<ServiceError>(response).unwrap_or_default();
             if matches!(
@@ -321,12 +332,14 @@ impl Account {
             ) {
                 return Err(ReauthorizationRequired.into());
             }
+
             bail!(tr_format!(
                 "{stage}请求失败（HTTP {status}）。",
                 stage = microsoft,
                 status = status
             ));
         }
+
         let tokens: MicrosoftToken = json_body(require(response, microsoft)?)?;
         let (profile, session) = exchange(&agent, &tokens.access_token, self.client_id, || Ok(()))?;
         ensure!(
@@ -342,6 +355,7 @@ impl Account {
                 .filter(|token| !token.is_empty())
                 .unwrap_or_else(|| self.refresh_token.clone()),
         };
+
         Ok((updated, session))
     }
 }
@@ -398,6 +412,7 @@ fn exchange(
         }),
         xbox,
     )?;
+
     if xsts.status().as_u16() == 401 {
         match json_body::<ServiceError>(xsts).unwrap_or_default().xbox {
             Some(2148916233) => bail!(tr!("请先为此微软账户创建 Xbox 档案。")),
@@ -408,6 +423,7 @@ fn exchange(
             _ => bail!(tr!("Xbox 拒绝了此账户的登录请求。")),
         }
     }
+
     let xsts: XboxToken = json_body(require(xsts, xbox)?)?;
     let claim = xsts
         .claims
@@ -419,6 +435,7 @@ fn exchange(
         .xui
         .first()
         .context(tr!("Xbox 未返回账户资料。"))?;
+
     ensure!(
         !claim.uhs.is_empty() && claim.uhs == user_claim.uhs,
         tr!("登录服务返回了无效数据。")
@@ -433,11 +450,13 @@ fn exchange(
         }),
         minecraft,
     )?;
+
     if response.status().as_u16() == 403 {
         bail!(tr!(
             "Minecraft 拒绝了此应用的登录请求，请确认应用 ID 已通过 Minecraft API 审核。"
         ));
     }
+
     let issued = SystemTime::now();
     let token: MinecraftToken = json_body(require(response, minecraft)?)?;
     let license = tr!("Minecraft Java 版许可查询");
@@ -450,12 +469,14 @@ fn exchange(
             stage,
         )
     };
+
     require(get(ENTITLEMENTS, license)?, license)?;
 
     // Java players with a current profile can use the game. If the profile is
     // missing, the license endpoint distinguishes missing ownership from setup.
     let profile_stage = tr!("Minecraft 玩家资料");
     let profile = get(PROFILE, profile_stage)?;
+
     if profile.status().as_u16() == 404 {
         let entitlements: Entitlements = json_body(require(get(LICENSE, license)?, license)?)?;
         ensure!(
@@ -467,6 +488,7 @@ fn exchange(
         );
         bail!(tr!("请先在 Minecraft 官网创建 Java 版玩家档案。"));
     }
+
     let profile: Profile = json_body(require(profile, profile_stage)?)?;
     ensure!(
         !profile.name.is_empty() && !profile.id.is_nil(),
@@ -479,6 +501,7 @@ fn exchange(
         xuid: claim.xid.clone().or_else(|| user_claim.xid.clone()),
         expires_at: issued + Duration::from_secs(token.expires_in.min(24 * 60 * 60)),
     };
+
     Ok((profile, session))
 }
 
@@ -490,6 +513,7 @@ mod tests {
     fn only_opens_known_microsoft_verification_pages() {
         assert!(verification_uri("https://www.microsoft.com/link").is_some());
         assert!(verification_uri("https://microsoft.com/devicelogin").is_some());
+
         for invalid in [
             "http://www.microsoft.com/link",
             "https://www.microsoft.com.evil.invalid/link",
@@ -509,11 +533,14 @@ mod tests {
             let SignInProgress::AwaitingAuthorization(verification) = progress else {
                 panic!("verification must be the first event");
             };
+
             ensure!(!verification.code.is_empty());
             received_code = true;
             cancel.send(())?;
+
             Ok(())
         });
+
         assert!(received_code, "{}", result.err().unwrap());
         assert_eq!(result.err().unwrap().to_string(), tr!("已取消微软登录。"));
     }

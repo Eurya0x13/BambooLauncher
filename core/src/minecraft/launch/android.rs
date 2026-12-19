@@ -24,11 +24,14 @@ fn unpack_jar(asset: &CStr, directory: &Path) -> Result<Option<tempfile::NamedTe
     let Some(mut jar) = assets.open(asset) else {
         return Ok(None);
     };
+
     let mut output = tempfile::Builder::new()
         .suffix(".jar")
         .tempfile_in(directory)?;
+
     io::copy(&mut jar, &mut output)?;
     output.flush()?;
+
     Ok(Some(output))
 }
 
@@ -44,6 +47,7 @@ fn hardware_compatibility(
     }) else {
         return Ok(None);
     };
+
     let (size, fingerprint, asset) = match oshi.file_name().and_then(|name| name.to_str()) {
         Some("oshi-core-6.4.5.jar") => (
             970_546,
@@ -57,24 +61,32 @@ fn hardware_compatibility(
         ),
         _ => return Ok(None),
     };
+
     // These class overrides are generated from the exact Mojang dependency at build time.
     let mut source = File::open(oshi)?;
+
     if source.metadata()?.len() != size {
         return Ok(None);
     }
+
     let mut digest = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
+
     loop {
         let read = source.read(&mut buffer)?;
         if read == 0 {
             break;
         }
+
         digest.update(&buffer[..read]);
     }
+
     if hex::encode(digest.finalize()) != fingerprint {
         return Ok(None);
     }
+
     let jar = unpack_jar(asset, directory)?.context(tr!("APK 缺少 Android 硬件兼容组件。"))?;
+
     Ok(Some(jar))
 }
 
@@ -118,6 +130,7 @@ impl Game<'_> {
             .join("libraries/de/oceanlabs/mcp/mcp_config")
             .join(&artifact)
             .join(format!("mcp_config-{artifact}-mappings-merged.txt"));
+
         path.is_file().then_some(path)
     }
 
@@ -139,11 +152,13 @@ impl Game<'_> {
         {
             return Ok(None);
         }
+
         let asset = if legacy_agent {
             c"game/lwjgl2/bamboo-lwjgl2-hardware.jar"
         } else {
             c"game/bamboo-terrain.jar"
         };
+
         unpack_jar(asset, private)
     }
 
@@ -151,6 +166,7 @@ impl Game<'_> {
         let private = private_data_dir()?;
         let modular = self.loader == Loader::NeoForge
             && self.main == "cpw.mods.bootstraplauncher.BootstrapLauncher";
+
         let compatibility = if modular {
             // BootstrapLauncher turns class-path JARs into modules. A class-path
             // overlay would export the same packages as the real library.
@@ -158,6 +174,7 @@ impl Game<'_> {
         } else {
             hardware_compatibility(self.classpath, &private)?
         };
+
         let legacy = if matches!(self.lwjgl, Lwjgl::Legacy) {
             Some(
                 unpack_jar(c"game/lwjgl2/bamboo-lwjgl2.jar", &private)?
@@ -166,10 +183,13 @@ impl Game<'_> {
         } else {
             None
         };
+
         let mut classpath = Vec::new();
+
         for jar in [&compatibility, &legacy].into_iter().flatten() {
             classpath.push(path_text(jar.path())?);
         }
+
         // NeoForge supplies its patched Minecraft module from the installer outputs.
         // Including the original client creates a second module with the same packages.
         classpath.extend(
@@ -187,15 +207,18 @@ impl Game<'_> {
         let mut exit_status = tempfile::NamedTempFile::new_in(&private)?;
         let ready = tempfile::NamedTempFile::new_in(&private)?;
         let mut jvm = invocation_arguments(self.java)?;
+
         // Mods commonly unpack Linux JNI libraries under java.io.tmpdir. Shared Android
         // storage can be mounted noexec. Keep the private directory for this whole session.
         let native_tmp = tempfile::Builder::new()
             .prefix("jni-")
             .tempdir_in(&private)?;
         let managed_tmp = !jvm.iter().any(|arg| arg.starts_with("-Djava.io.tmpdir="));
+
         if managed_tmp {
             jvm.push(format!("-Djava.io.tmpdir={}", path_text(native_tmp.path())?).into());
         }
+
         jvm.push(format!("-Dbamboo.android.privateDir={}", path_text(&private)?).into());
         let java8 = self.runtime.join("lib/rt.jar").is_file();
         let (library_dir, jli) = if java8 {
@@ -206,6 +229,7 @@ impl Game<'_> {
         } else {
             (self.runtime.join("lib"), "libjli.so")
         };
+
         let instrument = library_dir.join("libinstrument.so");
         let lwjgl2 = matches!(self.lwjgl, Lwjgl::Legacy);
         let agent_kind = AndroidAgent::select(java8, lwjgl2, self.input_only_entry);
@@ -220,6 +244,7 @@ impl Game<'_> {
                 if let Ok(mut log) = OpenOptions::new().append(true).open(self.log) {
                     let _ = writeln!(log, "Bamboo launcher agent: {error}");
                 }
+
                 None
             });
         let launcher_arg = launcher
@@ -234,6 +259,7 @@ impl Game<'_> {
                 ))
             })
             .transpose()?;
+
         // Some Android HotSpot builds cannot append a JAR from an agent after VM creation.
         let bootstrap = if launcher_arg.is_some()
             && agent_kind == AndroidAgent::Modern
@@ -243,14 +269,17 @@ impl Game<'_> {
         } else {
             None
         };
+
         let startup = if launcher_arg.is_some() {
             unpack_jar(c"game/bamboo-startup.jar", &private)?
         } else {
             None
         };
+
         // Bootstrap visibility also works with loaders that rebuild the system class path.
         let glibc = unpack_jar(c"game/glibc-worker-native.jar", &private)?
             .context(tr!("APK 缺少 glibc JNI 运行时。"))?;
+
         if managed_tmp
             && let Err(error) = super::guest::prepare(
                 super::guest::Sources {
@@ -269,37 +298,46 @@ impl Game<'_> {
         {
             let _ = writeln!(log, "Bamboo GNU JNI: {error:#}");
         }
+
         let boot_path = [Some(&glibc), bootstrap.as_ref(), startup.as_ref()]
             .into_iter()
             .flatten()
             .map(|jar| path_text(jar.path()))
             .collect::<Result<Vec<_>>>()?;
+
         if !boot_path.is_empty() {
             jvm.push(format!("-Xbootclasspath/a:{}", boot_path.join(":")).into());
         }
+
         // JNI starts HotSpot without the java launcher. Load both trusted agents
         // through the bundled libinstrument, independently of user JVM options.
         if !java8 && (launcher_arg.is_some() || self.account_agent.is_some()) {
             jvm.push("--add-modules=java.instrument".into());
         }
+
         if let Some(agent) = self.account_agent {
             jvm.push(agent.option(Some(&instrument))?.into());
             jvm.extend(agent.properties.iter().map(|p| p.as_str().into()));
         }
+
         if let Some(agent) = &launcher_arg {
             jvm.push(agent.as_str().into());
         }
+
         let client_digest = if launcher_arg.is_some() {
             self.client
                 .map(|(_, sha1)| format!("-Dbamboo.android.clientSha1={sha1}"))
         } else {
             None
         };
+
         if let Some(digest) = &client_digest {
             jvm.push(digest.as_str().into());
+
             if agent_kind == AndroidAgent::TextInputOnly {
                 jvm.push("-Dbamboo.android.textInputOnly=true".into());
             }
+
             jvm.push(
                 match self.loader {
                     Loader::Fabric => "-Dbamboo.android.gameLoader=fabric",
@@ -310,9 +348,11 @@ impl Game<'_> {
                 }
                 .into(),
             );
+
             if let Some(path) = self.client_mappings {
                 jvm.push(format!("-Dbamboo.android.clientMappings={}", path_text(path)?).into());
             }
+
             if modular && let Some(path) = self.loader_mappings() {
                 jvm.push(format!("-Dbamboo.android.loaderMappings={}", path_text(&path)?).into());
             }
@@ -333,6 +373,7 @@ impl Game<'_> {
             self.vulkan.opengl.wire().into(),
             jvm.len().to_string(),
         ];
+
         for field in fields
             .iter()
             .map(String::as_str)
@@ -343,6 +384,7 @@ impl Game<'_> {
             file.write_all(field.as_bytes())?;
             file.write_all(&[0])?;
         }
+
         file.flush()?;
 
         let id = NEXT_GAME.fetch_add(1, Ordering::Relaxed);
@@ -369,6 +411,7 @@ impl Game<'_> {
                 use std::io::{Seek, SeekFrom};
                 let mut bytes = Vec::new();
                 let _ = (&mut log).take(1024 * 1024).read_to_end(&mut bytes);
+
                 if let Ok(size) = log.metadata().map(|m| m.len())
                     && size > bytes.len() as u64
                 {
@@ -376,10 +419,12 @@ impl Game<'_> {
                     if offset > bytes.len() as u64 {
                         bytes.push(b'\n');
                     }
+
                     if log.seek(SeekFrom::Start(offset)).is_ok() {
                         let _ = log.take(128 * 1024).read_to_end(&mut bytes);
                     }
                 }
+
                 report(Event::GraphicsRuntime(
                     super::android_vulkan::runtime_details(self.vulkan.primary(), &bytes),
                 ));
@@ -400,13 +445,16 @@ impl Game<'_> {
             }
         };
         report_graphics();
+
         if result == -1 {
             ensure!(started, tr!("Minecraft 在提交首帧前退出。"));
             return Ok(()); // Activity.RESULT_OK
         }
+
         if result == 2 {
             bail!(tr!("无法打开 Android 游戏窗口。"));
         }
+
         if result == 0 {
             // Activity.RESULT_CANCELED also arrives when the game process dies.
             let mut bytes = [0; size_of::<i32>()];
@@ -416,12 +464,14 @@ impl Game<'_> {
                     ensure!(started, tr!("Minecraft 在提交首帧前退出。"));
                     return Ok(());
                 }
+
                 bail!(tr_format!(
                     "Android 游戏异常退出（状态码 {code}）。请查看启动日志。",
                     code = code
                 ));
             }
         }
+
         bail!(tr!("Android 游戏异常退出。请查看启动日志。"));
     }
 }

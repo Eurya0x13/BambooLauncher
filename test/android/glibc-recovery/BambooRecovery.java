@@ -26,20 +26,29 @@ public final class BambooRecovery extends Runner {
 
     private Context probeStorage(Path scratch) {
         return new ContextWrapper(getContext()) {
-            @Override public File getFilesDir() { return scratch.toFile(); }
-            @Override public File getCacheDir() { return scratch.toFile(); }
+            @Override
+            public File getFilesDir() {
+                return scratch.toFile();
+            }
+
+            @Override
+            public File getCacheDir() {
+                return scratch.toFile();
+            }
         };
     }
 
     private static void removeProbeFiles(Path scratch) throws IOException {
         Files.walkFileTree(scratch, new SimpleFileVisitor<Path>() {
-            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
                     throws IOException {
                 Files.delete(file);
                 return FileVisitResult.CONTINUE;
             }
 
-            @Override public FileVisitResult postVisitDirectory(Path dir, IOException error)
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException error)
                     throws IOException {
                 if (error != null) throw error;
                 Files.delete(dir);
@@ -48,21 +57,25 @@ public final class BambooRecovery extends Runner {
         });
     }
 
-    @Override public void onStart() {
+    @Override
+    public void onStart() {
         Activity launcher = null;
         Path scratch = null;
         Bundle result = new Bundle();
         int status = Activity.RESULT_CANCELED;
+
         try {
             Context target = getTargetContext();
             if (!PACKAGE.equals(target.getPackageName()) ||
                     !PACKAGE.equals(Application.getProcessName())) {
                 throw new IllegalStateException("Wrong launcher process");
             }
+
             Intent intent = new Intent(Intent.ACTION_MAIN).setClassName(PACKAGE, ACTIVITY)
                     .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             launcher = startActivitySync(intent);
             waitForIdleSync();
+
             if (!ACTIVITY.equals(launcher.getClass().getName()) || launcher.isFinishing()) {
                 throw new IllegalStateException("Launcher did not start");
             }
@@ -72,6 +85,7 @@ public final class BambooRecovery extends Runner {
             if (launcher.isDestroyed() || launcher.isFinishing()) {
                 throw new IllegalStateException("Launcher did not survive Guest recovery");
             }
+
             try (Stream<String> maps = Files.lines(Paths.get("/proc/self/maps"))) {
                 if (!maps.anyMatch(line -> line.contains("/libbamboo_launcher.so"))) {
                     throw new IllegalStateException("Launcher native library is not mapped");
@@ -92,6 +106,7 @@ public final class BambooRecovery extends Runner {
                 status = Activity.RESULT_CANCELED;
             }
         }
+
         finish(status, result);
     }
 }

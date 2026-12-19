@@ -19,9 +19,11 @@ impl AppShell {
         else {
             return;
         };
+
         if !self.repairing.insert(content.clone()) {
             return;
         }
+
         let path = content.clone();
         let save = cx
             .background_executor()
@@ -30,18 +32,22 @@ impl AppShell {
             let result = save.await;
             let _ = view.update(cx, |view, cx| {
                 view.repairing.remove(&content);
+
                 // Health inspection needs the same game directory lock as backup.
                 view.refresh_launch_health(id, cx);
+
                 match result {
                     Ok(0) => (),
                     Ok(n) => {
                         if view.detail.instance == Some(id) {
                             view.detail.content.backups = None
                         }
+
                         view.notify_success(tr_format!("已自动备份 {} 个存档", n), cx)
                     }
                     Err(e) => view.notify_error(tr_format!("存档自动备份失败 - {e:#}", e = e), cx),
                 }
+
                 cx.notify();
             });
         })
@@ -58,6 +64,7 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(content) = self
             .library
             .instance(id)
@@ -66,6 +73,7 @@ impl AppShell {
         else {
             return;
         };
+
         let (label, success) = match &action {
             Action::List => (tr!("读取备份记录"), None),
             Action::Save(_) => (tr!("正在备份存档"), Some(tr!("已备份存档"))),
@@ -94,6 +102,7 @@ impl AppShell {
                         } else if let Some(text) = success {
                             view.notify_success(text, cx);
                         }
+
                         Page::Ready(catalog, PAGE)
                     }
                     Err(e) => {
@@ -101,11 +110,13 @@ impl AppShell {
                         Page::Error(format!("{e:#}"))
                     }
                 };
+
                 if view.detail.instance == Some(id)
                     && matches!(view.detail.content.backups, Some(Page::Pending(_)))
                 {
                     view.detail.content.backups = Some(page);
                 }
+
                 cx.notify();
             });
         })
@@ -177,15 +188,18 @@ impl AppShell {
                         {
                             let mut per_world = std::collections::HashMap::new();
                             let mut remove = 0;
+
                             for b in &data.backups {
                                 if b.kind == Kind::Automatic {
                                     let n = per_world.entry(&b.folder).or_insert(0usize);
                                     *n += 1;
+
                                     if *n > count {
                                         remove += 1
                                     }
                                 }
                             }
+
                             if remove > 0 {
                                 view.confirm(
                                 tr!("更新保留策略"),
@@ -205,6 +219,7 @@ impl AppShell {
                                 return;
                             }
                         }
+
                         view.run_backup(id, Action::SetAutomatic(count), window, cx);
                     }))
                 }));
@@ -257,6 +272,7 @@ impl AppShell {
                         .variant(ButtonVariant::Outline)
                         .state(ButtonState::disabled_if(busy))
                 };
+
                 self.workspace_panel(cx)
                     .gap(SPACE_S2)
                     .child(TEXT_LABEL.apply(div().child(backup.folder.clone())))
@@ -285,6 +301,7 @@ impl AppShell {
                                     .state(ButtonState::disabled_if(busy || self.archive_exporting))
                                     .on_click(cx.listener(move |view, _, window, cx| {
                                         let Some(path) = content.clone() else { return };
+
                                         let key = export.clone();
                                         view.export_archive(window, cx, move |folder| {
                                             backup::export(&path, &key, folder)
@@ -345,6 +362,7 @@ impl AppShell {
                             ),
                     )
             });
+
         page.body(
             column()
                 .gap(SPACE_S3)
@@ -376,6 +394,7 @@ impl AppShell {
         if self.detail.content.backups.is_none() {
             return false;
         }
+
         self.detail.content.backups = None;
         reset_scroll(&self.detail.scroll);
         cx.notify();

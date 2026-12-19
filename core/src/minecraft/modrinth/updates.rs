@@ -70,6 +70,7 @@ fn installed_file(mods: &Path, filename: &str) -> Result<PathBuf> {
             Err(error) => return Err(error.into()),
         }
     }
+
     found.context(tr!("未找到已安装的模组文件"))
 }
 
@@ -82,18 +83,22 @@ pub(super) fn fingerprint(
     let metadata = file.metadata()?;
     let size = metadata.len();
     let modified = metadata.modified().ok();
+
     ensure!(metadata.is_file() && size != 0, tr!("没有可识别的模组文件"));
+
     if let Some(cached) = cached
         .filter(|entry| modified.is_some() && entry.modified == modified && entry.size == size)
     {
         return Ok(cached.clone());
     }
+
     let sha1 = files::file_sha1(&mut file, size, control)?;
     let after = file.metadata()?;
     ensure!(
         after.len() == size && after.modified().ok() == modified,
         tr!("模组文件已更改")
     );
+
     Ok(ModFingerprint {
         modified,
         size,
@@ -127,6 +132,7 @@ fn newer(
     {
         return false;
     }
+
     match (
         DateTime::parse_from_rfc3339(&current.date_published),
         DateTime::parse_from_rfc3339(&version.date_published),
@@ -175,11 +181,13 @@ impl ModUpdateChecker {
             }
         };
         let sha1 = identity.sha1.clone();
+
         *cached = Some(identity);
 
         let Some(current) = self.client.identify(&sha1)? else {
             return Ok(None);
         };
+
         let body = serde_json::to_vec(&json!({
             "loaders": [self.code],
             "game_versions": [&self.game],
@@ -193,6 +201,7 @@ impl ModUpdateChecker {
             )?
             .filter(|latest| newer(&current, latest, &sha1, &self.game, self.loader))
             .map(Arc::new);
+
         Ok(Some(ModVersionCheck {
             current: Arc::new(current),
             available,
@@ -211,6 +220,7 @@ impl ModUpdateChecker {
         if items.is_empty() {
             return Vec::new();
         }
+
         let workers = thread::available_parallelism()
             .map(|count| count.get())
             .unwrap_or(1)
@@ -219,6 +229,7 @@ impl ModUpdateChecker {
         let next = AtomicUsize::new(0);
         let mut fingerprinted: Vec<Option<(Option<ModFingerprint>, Result<String>)>> =
             (0..items.len()).map(|_| None).collect();
+
         if workers == 1 {
             for (slot, (filename, cached)) in fingerprinted.iter_mut().zip(items) {
                 let result = installed_file(&self.mods, filename)
@@ -243,10 +254,12 @@ impl ModUpdateChecker {
                                 let Some((filename, cached)) = items.get(index) else {
                                     break;
                                 };
+
                                 let result =
                                     installed_file(&self.mods, filename).and_then(|path| {
                                         fingerprint(&path, cached.as_ref(), &Control::default())
                                     });
+
                                 match result {
                                     Ok(identity) => {
                                         let sha1 = identity.sha1.clone();
@@ -255,14 +268,17 @@ impl ModUpdateChecker {
                                     Err(error) => local.push((index, None, Err(error))),
                                 }
                             }
+
                             local
                         }));
                     }
+
                     handles
                         .into_iter()
                         .map(|handle| handle.join().unwrap_or_default())
                         .collect()
                 });
+
             for chunk in results {
                 for (index, fp, sha1) in chunk {
                     fingerprinted[index] = Some((fp, sha1));
@@ -272,6 +288,7 @@ impl ModUpdateChecker {
 
         let mut unique_hashes = Vec::new();
         let mut seen = HashSet::new();
+
         for (_, result) in fingerprinted.iter().flatten() {
             if let Ok(sha1) = result
                 && seen.insert(sha1.as_str())
@@ -282,6 +299,7 @@ impl ModUpdateChecker {
 
         let mut identified: HashMap<String, Result<Arc<Version>>> = HashMap::new();
         let mut batch_errors: HashMap<String, String> = HashMap::new();
+
         for chunk in unique_hashes.chunks(64) {
             let body = match serde_json::to_vec(&json!({
                 "hashes": chunk,
@@ -293,9 +311,11 @@ impl ModUpdateChecker {
                     for &sha1 in chunk {
                         batch_errors.insert(sha1.to_owned(), message.clone());
                     }
+
                     continue;
                 }
             };
+
             match self
                 .client
                 .post_json::<HashMap<String, Version>>("version_files", &body)
@@ -339,9 +359,11 @@ impl ModUpdateChecker {
                         for sha1 in chunk {
                             batch_errors.insert(sha1.clone(), message.clone());
                         }
+
                         continue;
                     }
                 };
+
                 match self
                     .client
                     .post_json::<HashMap<String, Version>>("version_files/update", &body)
@@ -383,6 +405,7 @@ impl ModUpdateChecker {
                                             newer(current, latest, &sha1, &self.game, self.loader)
                                         })
                                         .map(Arc::clone);
+
                                     Ok(Some(ModVersionCheck {
                                         current: Arc::clone(current),
                                         available,
@@ -393,6 +416,7 @@ impl ModUpdateChecker {
                         }
                     }
                 };
+
                 (filename.clone(), fp, checked)
             })
             .collect()
@@ -437,6 +461,7 @@ impl VersionClient {
         else {
             return Ok(None);
         };
+
         validate_identified(current, sha1).map(Some)
     }
 
@@ -455,6 +480,7 @@ impl VersionClient {
         body: Option<&[u8]>,
     ) -> Result<Option<T>> {
         let url = format!("{API}/{endpoint}");
+
         transfer::run(self.lookup(
             &url,
             transfer::Policy::Source(&files::Repository::Official),
@@ -484,11 +510,13 @@ impl VersionClient {
                     .await?;
                 self.cooldown = None;
             }
+
             let reply = transfer::query(url, policy, body, files::METADATA_LIMIT, &self.control)
                 .await
                 .context(tr!("请求 Modrinth"))?;
             let code = reply.status.as_u16();
             let seconds = |name: &str| reply.headers.get(name)?.to_str().ok()?.parse::<u64>().ok();
+
             if code == 429 || seconds("x-ratelimit-remaining") == Some(0) {
                 let delay = reply
                     .headers
@@ -501,6 +529,7 @@ impl VersionClient {
                     .max(Duration::from_secs(1));
                 self.cooldown = Some((Instant::now(), delay));
             }
+
             match code {
                 429 if !retried => retried = true,
                 404 => return Ok(None),

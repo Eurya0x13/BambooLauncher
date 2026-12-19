@@ -34,6 +34,7 @@ def audit_submissions(rates, backend, game_cap, protocol="legacy"):
     ticks = {t["id"]: t for t in host["game_frames"]}
     waits = sum(s["event"] == "wait" for s in host["scopes"])
     swappy = backend == "swappy"
+
     require(frames and len(frames) == rates["egl_swap_calls"],
             "native frame and swap counts disagree")
     require(rates["egl_swaps_in_swappy"] == (len(frames) if swappy else 0),
@@ -55,6 +56,7 @@ def audit_submissions(rates, backend, game_cap, protocol="legacy"):
                 and attempt["native_attempts"][0]["submission_sequence"]
                 == frame["submission_sequence"],
                 "native submission cannot be linked to one successful GLFW swap")
+
         if attempt["result"] != "ok":
             # Native and GLFW returns can follow the final physical presentation.
             require(attempt["result"] is None
@@ -62,6 +64,7 @@ def audit_submissions(rates, backend, game_cap, protocol="legacy"):
                     and attempt["end_monotonic_ns"] >= frame["swap_return_monotonic_ns"],
                     "missing or failed GLFW return inside the observation window")
             edge_returns += 1
+
         tick = ticks.get(attempt["game_frame_id"])
         require(tick and tick["host_attempt_ids"] == [attempt["id"]],
                 "missing or ambiguous game-frame link")
@@ -71,6 +74,7 @@ def audit_submissions(rates, backend, game_cap, protocol="legacy"):
                 "missing or incorrect post-swap game limiter observation")
         before = [e for e in tick["events"] if e["phase"] == "pacing_cap"]
         receipts = [e for e in tick["events"] if e["phase"] == "pacing_receipt"]
+
         if protocol == "same_frame":
             require(len(before) == len(receipts) == 1 and before[0]["value"] == game_cap
                     and before[0]["monotonic_ns"] <= attempt["start_monotonic_ns"],
@@ -81,6 +85,7 @@ def audit_submissions(rates, backend, game_cap, protocol="legacy"):
                     "handoff receipt disagrees with native swap route or game limiter order")
         else:
             require(not before and not receipts, "same-frame evidence in a legacy capture")
+
     return {"submissions": len(frames), "swappy_submissions": rates["egl_swaps_in_swappy"],
             "host_return_marker_beyond_right_edge": edge_returns,
             "game_cap_per_submission": game_cap, "game_timed_waits": waits}
@@ -113,6 +118,7 @@ def thermal_window(folder, window):
             "thermal status zero throughout the observed samples")
     means = {k: statistics.mean(s[k] for s in inside[1:]) for k in TEMPERATURES}
     require(all(math.isfinite(v) for v in means.values()), "invalid thermal reading")
+
     return {"limits": limits, "loaded_intervals": len(inside)-1, "mean_c": means}
 
 
@@ -123,10 +129,12 @@ def summarize(folder, processor):
             "unexpected presentation backend")
     require(audit["trace_data_loss"] == [] and audit["fallback_messages"] == [],
             "trace loss or presentation fallback")
+
     if processor:
         rates = measure(folder, processor, prefer_swappy=backend == "swappy")
     else:
         rates, = read_json(folder / "rates.json")
+
     stamps, period, _ = presentation_window(folder)
     require(rates["window_monotonic_ns"] == [stamps[0], stamps[-1]],
             "Perfetto and game-layer windows disagree")
@@ -154,6 +162,7 @@ def summarize(folder, processor):
     observed_size = re.search(r"\bsize=(\d+)x(\d+)", audit["display_mode"])
     require(observed_size and list(map(int, observed_size.groups())) == scene["resolution"],
             "observed display resolution differs from scenario")
+
     if backend == "swappy":
         require(state["reason"] == "exclusive_interval_zero" and
                 int(state["vblanks"]) == target_ticks and
@@ -164,6 +173,7 @@ def summarize(folder, processor):
         vsync_off = (not scene["vsync"] and state["reason"] == "vsync_disabled"
                      and state["interval"] == "0")
         require(game_owns or vsync_off, "unverified game-owned EGL route")
+
     game_cap = int(audit["options"]["maxFps"])
     protocol = scene.get("limiter_protocol", "legacy")
     require(protocol in ("legacy", "same_frame"), "unknown game limiter protocol")
@@ -172,10 +182,12 @@ def summarize(folder, processor):
     submissions = audit_submissions(rates, backend, game_cap, protocol)
     gaps = sorted(b-a for a, b in zip(stamps, stamps[1:]))
     fps, low, _ = render_rates(stamps)
+
     require(low is not None, "need at least 100 actual presentation intervals for display 1% low")
     hist = cadence(stamps, period, target_ticks)["interval_counts_by_vblanks"]
     stamp_set = set(stamps)
     queue_to_display = []
+
     for frame in rates["frame_timeline"]["frames"]:
         if frame.get("surfaceflinger_exact_present_match"):
             present = frame["timestamps"]["display_present"]["monotonic_ns"]
@@ -183,6 +195,7 @@ def summarize(folder, processor):
             require(present in stamp_set and present >= queue,
                     "invalid same-frame queue-to-display match")
             queue_to_display.append(present-queue)
+
     require(queue_to_display, "no queue completion could be linked to its actual presentation")
     queue_to_display.sort()
     metrics = {"display_fps": fps, "one_tick_percent": 100*hist.get(1,0)/len(gaps),
@@ -194,10 +207,12 @@ def summarize(folder, processor):
     manifest = audit["build"]["frame_baseline"]
     options_path = folder.parent / f"{folder.name}-preflight" / "options.txt"
     options_hash = None
+
     if options_path.exists():
         lines = sorted(s for s in options_path.read_text().splitlines()
                        if not s.startswith("maxFps:"))
         options_hash = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+
     context = {"serial": audit["serial"], "device": audit["device"], "package": audit["package"],
                "activity": audit["activity"], "scenario": {k: scene[k] for k in SCENE},
                "options_except_cap": {k: v for k,v in audit["options"].items() if k != "maxFps"},
@@ -208,6 +223,7 @@ def summarize(folder, processor):
                "limiter_protocol": protocol,
                "probe_flags": {k: manifest[k] for k in (
                    "frame_timeline", "qa_host_frame_context", "qa_frame_lifecycle")}}
+
     return {"capture": str(folder), "backend": backend, "context": context,
             "ro_serialno_sha256": audit.get("ro_serialno_sha256"),
             "apk_sha256": audit["build"]["apk_sha256"], "native_sha256": manifest["native_sha256"],
@@ -223,17 +239,22 @@ def device_identity_evidence(reference, candidate):
     for digest in (left, right):
         require(digest is None or re.fullmatch(r"[0-9a-f]{64}", digest),
                 "invalid ro.serialno digest in capture")
+
     if left and right:
         require(left == right, "stable device identities differ")
         return "ro.serialno SHA-256"
+
     ref_serial, test_serial = (run["context"]["serial"] for run in (reference, candidate))
+
     # A legacy USB selector can be the hardware serial itself. Its hash gives
     # positive evidence even when the newer capture used a wireless endpoint.
     if left or right:
         legacy_serial = test_serial if left else ref_serial
         if hashlib.sha256(legacy_serial.encode()).hexdigest() == (left or right):
             return "legacy ADB serial matches ro.serialno SHA-256"
+
     require(ref_serial == test_serial, "cannot match legacy device with a different ADB endpoint")
+
     return "legacy ADB endpoint and recorded device metadata"
 
 
@@ -244,11 +265,14 @@ def compare(reference, candidate, max_temp_delta=None, allowed_native_changes=()
         other = candidate["context"][key]
         equal = abs(value-other) <= 1 if key == "refresh_period_ns" else value == other
         require(equal, f"incompatible captures: {key} differs")
+
     require(candidate["backend"] == "swappy", "candidate must have the Swappy handoff")
+
     if (reference["context"].get("limiter_protocol") == "same_frame"
             and reference["backend"] == "system-egl"):
         require(reference["apk_sha256"] == candidate["apk_sha256"],
                 "same-frame owner comparison requires the same QA APK")
+
     a, b = reference["actual_window_monotonic_ns"], candidate["actual_window_monotonic_ns"]
     require(a[1] <= b[0] or b[1] <= a[0], "same capture window or overlapping measurements")
     identity = device_identity_evidence(reference, candidate)
@@ -259,17 +283,21 @@ def compare(reference, candidate, max_temp_delta=None, allowed_native_changes=()
         for k, limit in zip(TEMPERATURES, max_temp_delta):
             require(math.isfinite(limit) and limit >= 0 and abs(delta_c[k]) <= limit,
                     f"{k} pair difference outside requested temperature limit")
+
     libs = set(reference["native_sha256"]) | set(candidate["native_sha256"])
     changed = sorted(k for k in libs
                      if reference["native_sha256"].get(k) != candidate["native_sha256"].get(k))
     allowed = {"libswappy.so", "libbamboo_game.so"}
+
     for library in allowed_native_changes:
         require(re.fullmatch(r"lib[\w.+-]+\.so", library) and library in libs,
                 f"expected a literal native library name present in a manifest: {library}")
         allowed.add(library)
+
     unexpected = sorted(set(changed)-allowed)
     require(not unexpected, f"unexpected native payload change: {unexpected}")
     delta = {k: candidate["metrics"][k]-v for k,v in reference["metrics"].items()}
+
     return {"reference": reference, "candidate": candidate, "candidate_minus_reference": delta,
             "device_identity_evidence": identity, "allowed_native_changes": sorted(allowed),
             "changed_native_libraries": changed, "temperature_delta_c": delta_c,
@@ -302,6 +330,7 @@ def main():
                          args.allow_native_change)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Invalid pacing comparison: {exc}\n")
+
     json.dump(result, sys.stdout, indent=2, allow_nan=False)
     print()
 

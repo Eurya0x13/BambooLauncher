@@ -34,19 +34,24 @@ static void finish_session(ANativeActivity *activity, int result) {
     if ((*activity->vm)->AttachCurrentThread(activity->vm, &env, NULL) == JNI_OK) {
         jclass cls = (*env)->GetObjectClass(env, activity->clazz);
         jmethodID finish = cls ? (*env)->GetMethodID(env, cls, "bambooFinishGame", "(I)V") : NULL;
+
         if (finish) {
             (*env)->CallVoidMethod(env, activity->clazz, finish, (jint)result);
         }
+
         bool sent = finish && !(*env)->ExceptionCheck(env);
         if ((*env)->ExceptionCheck(env)) {
             (*env)->ExceptionDescribe(env);
             (*env)->ExceptionClear(env);
         }
+
         (*activity->vm)->DetachCurrentThread(activity->vm);
+
         if (sent) {
             return;
         }
     }
+
     ANativeActivity_finish(activity);
 }
 
@@ -58,10 +63,12 @@ static void *run_session(void *opaque) {
     if (bamboo_finish_window() && result == 0) {
         result = 1;
     }
+
     bamboo_startup_stop();
     __android_log_print(result ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, TAG, "Game JVM exit %d",
                         result);
     finish_session(session->app->activity, result);
+
     return NULL;
 }
 
@@ -164,9 +171,11 @@ void android_main(struct android_app *app) {
     bamboo_observe_display(false);
 #endif
     bamboo_stop_window();
+
     if (session.started) {
         pthread_join(session.thread, NULL);
     }
+
     bamboo_retire_window();
 #if BAMBOO_ANDROID_EMBEDDED_SESSION
     atomic_store(&session_active, false);

@@ -18,17 +18,31 @@ public final class StartupPatchTest {
     public static class Client {
         public Level level;
         private Level lastLevel;
+
         public void setLevel(Level value) {
             lastLevel = level;
             level = value;
         }
-        public void setOverlay(Overlay value) { overlay = value; }
+
+        public void setOverlay(Overlay value) {
+            overlay = value;
+        }
+
         public boolean ready;
         public Overlay overlay;
         public Gui gui = new Gui();
-        public boolean isGameLoadFinished() { return ready; }
-        private void onGameLoadFinished() { ready = true; }
-        public Overlay getOverlay() { return overlay; }
+
+        public boolean isGameLoadFinished() {
+            return ready;
+        }
+
+        private void onGameLoadFinished() {
+            ready = true;
+        }
+
+        public Overlay getOverlay() {
+            return overlay;
+        }
     }
 
     public static class Overlay {}
@@ -36,7 +50,9 @@ public final class StartupPatchTest {
     public static class InteractionPrompt extends LoadingOverlay {}
     public interface Reload {
         float getActualProgress();
+
         CompletableFuture<?> done();
+
         default void checkExceptions() {
             CompletableFuture<?> future = done();
             if (future.isCompletedExceptionally()) future.join();
@@ -44,13 +60,19 @@ public final class StartupPatchTest {
     }
 
     public static class Simple implements Reload {
-        public float getActualProgress() { return .625f; }
-        public CompletableFuture<?> done() { return CompletableFuture.completedFuture(null); }
+        public float getActualProgress() {
+            return .625f;
+        }
+
+        public CompletableFuture<?> done() {
+            return CompletableFuture.completedFuture(null);
+        }
     }
 
     public static class Renderer {
         public Client client = new Client();
         public String image;
+
         public void render(boolean draw) {
             if (!draw) return;
             if (client.getOverlay() != null) {
@@ -63,8 +85,15 @@ public final class StartupPatchTest {
 
     public static class Gui {
         public Overlay overlay;
-        public Overlay overlay() { return overlay; }
-        public void setOverlay(Overlay value) { overlay = value; }
+
+        public Overlay overlay() {
+            return overlay;
+        }
+
+        public void setOverlay(Overlay value) {
+            overlay = value;
+        }
+
         public void extractRenderState(boolean draw, boolean ready) {}
     }
 
@@ -72,14 +101,17 @@ public final class StartupPatchTest {
         public Client client = new Client();
         public boolean draw;
         public String image;
+
         public void extract(boolean draw) {
             this.draw = draw;
             client.gui.extractRenderState(draw, client.ready);
         }
+
         public void render() {
             if (!draw) return;
             image = "game";
         }
+
         public void render(boolean display) {
             if (!draw || !display) return;
             image = "game";
@@ -90,10 +122,12 @@ public final class StartupPatchTest {
         public Client client = new Client();
         public boolean draw;
         public String image;
+
         public void extract(boolean draw) {
             this.draw = draw;
             extractOverlay(draw, client.ready);
         }
+
         private void extractOverlay(boolean draw, boolean ready) {
             if (client.getOverlay() != null) {
                 image = "loading";
@@ -101,6 +135,7 @@ public final class StartupPatchTest {
                 image = "game geometry";
             }
         }
+
         public void render(boolean display) {
             if (!draw || !display) return;
             image = "game";
@@ -110,39 +145,68 @@ public final class StartupPatchTest {
     public static class Signals {
         public static boolean active = true;
         public static String scenes = "";
-        public static void levelTrackingReady() { scenes += "M"; }
-        public static void levelChanged(Object value) { scenes += value == null ? "M" : "W"; }
+
+        public static void levelTrackingReady() {
+            scenes += "M";
+        }
+
+        public static void levelChanged(Object value) {
+            scenes += value == null ? "M" : "W";
+        }
+
         public static void overlayChanged(Object overlay, Class<?> vanilla, boolean forge) {
             scenes += overlay != null && isLoadingOverlay(overlay.getClass(), vanilla, forge) ? "+"
                     : "-";
         }
+
         public static int began, drawn, fallbacks;
         public static float progress;
         private static boolean candidate;
         private static boolean completedLoad;
-        public static boolean observingFrames() { return active; }
-        public static void clearFrame() { candidate = false; }
+
+        public static boolean observingFrames() {
+            return active;
+        }
+
+        public static void clearFrame() {
+            candidate = false;
+        }
+
         public static void beginFrame() {
             ++began;
             candidate = true;
         }
+
         public static void frameDrawn() {
             if (candidate) ++drawn;
             clearFrame();
         }
-        public static void resources(float value) { progress = value; }
+
+        public static void resources(float value) {
+            progress = value;
+        }
+
         public static void useGameSplash() {
             ++fallbacks;
             active = false;
         }
-        public static void gameLoadCompleted() { completedLoad = true; }
-        public static boolean gameLoadComplete() { return completedLoad; }
+
+        public static void gameLoadCompleted() {
+            completedLoad = true;
+        }
+
+        public static boolean gameLoadComplete() {
+            return completedLoad;
+        }
+
         public static boolean isLoadingOverlay(Class<?> actual, Class<?> vanilla, boolean forge) {
             return dev.bamboo.startup.StartupSignals.isLoadingOverlay(actual, vanilla, forge);
         }
     }
 
-    private static String name(Class<?> type) { return type.getName().replace('.', '/'); }
+    private static String name(Class<?> type) {
+        return type.getName().replace('.', '/');
+    }
 
     private static Class<?> transformed(Class<?> source, StartupNames names,
             boolean neoForge) throws Exception {
@@ -158,10 +222,13 @@ public final class StartupPatchTest {
         }
         if (source == Renderer.class) input = discardLocalsAtReturn(input, "render");
         if (source == Client.class) input = discardLocalsAtReturn(input, "<init>");
+
         byte[] patched = StartupPatch.patch(names, owner, input, neoForge, frames);
         if (patched == null) throw new AssertionError(owner + " was not patched");
+
         ClassNode type = new ClassNode();
         new ClassReader(patched).accept(type, 0);
+
         for (MethodNode method : type.methods) {
             for (AbstractInsnNode insn : method.instructions) {
                 if (insn instanceof MethodInsnNode call &&
@@ -170,8 +237,10 @@ public final class StartupPatchTest {
                 }
             }
         }
+
         ClassWriter writer = new ClassWriter(0);
         type.accept(writer);
+
         return define(writer.toByteArray());
     }
 
@@ -188,17 +257,21 @@ public final class StartupPatchTest {
             if (before instanceof FrameNode) render.instructions.remove(before);
             before = previous;
         }
+
         // The original renderer can discard this and every argument at a void return.
         render.instructions.insertBefore(last, new LabelNode());
         render.instructions.insertBefore(last, new FrameNode(Opcodes.F_NEW, 0, null, 0, null));
         ClassWriter writer = new ClassWriter(0);
         type.accept(writer);
+
         return writer.toByteArray();
     }
 
     private static Class<?> define(byte[] bytes) {
         return new ClassLoader(StartupPatchTest.class.getClassLoader()) {
-            Class<?> define() { return defineClass(null, bytes, 0, bytes.length); }
+            Class<?> define() {
+                return defineClass(null, bytes, 0, bytes.length);
+            }
         }.define();
     }
 
@@ -215,6 +288,7 @@ public final class StartupPatchTest {
         init.visitMaxs(0, 0);
         init.visitEnd();
         writer.visitEnd();
+
         return (Overlay)define(writer.toByteArray()).getConstructor().newInstance();
     }
 
@@ -232,6 +306,7 @@ public final class StartupPatchTest {
         verifySplitDraws(SplitRenderer.class, new StartupPatch.SplitFrames("()V", gui));
         verifySplitDraws(SplitRenderer.class, new StartupPatch.SplitFrames("(Z)V", gui));
         verifySplitDraws(ClientSplitRenderer.class, new StartupPatch.SplitFrames("(Z)V", null));
+
         if (args.length != 0 && !StartupPatch.verifyJar(Path.of(args[0]),
                 StartupNames.mojang(args.length == 2 ? Path.of(args[1]) : null))) {
             throw new AssertionError("known client failed lifecycle preflight");
@@ -243,9 +318,12 @@ public final class StartupPatchTest {
         Class<?> client = transformed(Client.class, n, false);
         Object game = client.getConstructor().newInstance();
         Level level = new Level();
+
         client.getMethod("setLevel", Level.class).invoke(game, level);
+
         if (client.getField("level").get(game) != level)
             throw new AssertionError("lost level assignment");
+
         var set = client.getMethod("setOverlay", Overlay.class);
         set.invoke(game, new LoadingOverlay());
         set.invoke(game, new InteractionPrompt());
@@ -254,9 +332,11 @@ public final class StartupPatchTest {
                 "gui", "overlay"));
         Class<?> gui = transformed(Gui.class, n, false, frames);
         Object instance = gui.getConstructor().newInstance();
+
         gui.getMethod("setOverlay", Overlay.class).invoke(instance, new LoadingOverlay());
         gui.getMethod("setOverlay", Overlay.class).invoke(instance, (Object)null);
         if (!Signals.scenes.equals("MW+-M+-")) throw new AssertionError(Signals.scenes);
+
         Signals.active = true;
     }
 
@@ -276,25 +356,32 @@ public final class StartupPatchTest {
         var render = takesDisplay ? renderer.getMethod("render", boolean.class)
                 : renderer.getMethod("render");
         Object[] drawArgs = takesDisplay ? new Object[]{true} : new Object[]{};
+
         client.ready = true;
+
         if (frames.gui() == null) {
             client.overlay = new LoadingOverlay();
         } else {
             client.gui.overlay = new LoadingOverlay();
         }
+
         extract.invoke(instance, true);
         client.overlay = null;
         client.gui.overlay = null;
         render.invoke(instance, drawArgs);
+
         if (Signals.began != 0 || Signals.drawn != 0)
             throw new AssertionError("extracted loading frame was accepted");
 
         extract.invoke(instance, false);
         render.invoke(instance, drawArgs);
         if (Signals.drawn != 0) throw new AssertionError("skipped draw was accepted");
+
         extract.invoke(instance, true);
+
         if (Signals.began != 2 || Signals.drawn != 0)
             throw new AssertionError("wrong extraction signal");
+
         render.invoke(instance, drawArgs);
         if (Signals.drawn != 1) throw new AssertionError("missing split frame draw");
     }
@@ -306,12 +393,15 @@ public final class StartupPatchTest {
         Object instance = renderer.getConstructor().newInstance();
         Client client = (Client)renderer.getField("client").get(instance);
         var render = renderer.getMethod("render", boolean.class);
+
         render.invoke(instance, true);
         if (Signals.drawn != 0) throw new AssertionError("unready frame was counted");
+
         client.overlay = new LoadingOverlay();
         render.invoke(instance, true);
         client.ready = true;
         render.invoke(instance, true);
+
         if (neoForge) {
             client.overlay =
                     loaderOverlay("net/neoforged/neoforge/client/loading/NeoForgeLoadingOverlay");
@@ -319,24 +409,32 @@ public final class StartupPatchTest {
             client.overlay = loaderOverlay("net/minecraftforge/client/loading/ForgeLoadingOverlay");
             render.invoke(instance, true);
         }
+
         if (Signals.began != 0 || Signals.drawn != 0 || Signals.fallbacks != 0) {
             throw new AssertionError("loading overlay caused an early handoff");
         }
+
         client.overlay = null;
         render.invoke(instance, false);
         if (Signals.drawn != 0) throw new AssertionError("early return marked drawn");
+
         int before = Signals.began;
         render.invoke(instance, true);
+
         if (Signals.began != before + 1 || Signals.drawn != 1)
             throw new AssertionError("normal frame missing");
+
         Signals.active = false;
         render.invoke(instance, true);
+
         if (Signals.began != before + 1 || Signals.drawn != 1)
             throw new AssertionError("continued after handoff");
+
         Signals.active = true;
         client.ready = false;
         client.overlay = new InteractionPrompt();
         render.invoke(instance, true);
+
         if (Signals.fallbacks != 1 || Signals.drawn != 1)
             throw new AssertionError("interactive prompt was hidden");
     }
@@ -352,22 +450,28 @@ public final class StartupPatchTest {
         Class<?> renderer = transformed(Renderer.class, n, false);
         Object instance = renderer.getConstructor().newInstance();
         var render = renderer.getMethod("render", boolean.class);
+
         render.invoke(instance, true);
+
         if (Signals.drawn != 0)
             throw new AssertionError("handed off before the completion callback");
 
         Class<?> clientType = transformed(Client.class, n, false);
         Object clientInstance = clientType.getConstructor().newInstance();
         var completion = clientType.getDeclaredMethod("onGameLoadFinished");
+
         completion.setAccessible(true);
         completion.invoke(clientInstance);
         Client client = (Client)renderer.getField("client").get(instance);
         client.overlay = new LoadingOverlay();
         render.invoke(instance, true);
+
         if (Signals.drawn != 0)
             throw new AssertionError("handed off before the loading overlay cleared");
+
         client.overlay = null;
         render.invoke(instance, true);
+
         if (Signals.drawn != 1)
             throw new AssertionError("completion callback did not admit a normal frame");
     }
@@ -377,6 +481,7 @@ public final class StartupPatchTest {
         Class<?> simple = transformed(Simple.class, n, false);
         float value = (float)simple.getMethod("getActualProgress").invoke(simple.getConstructor()
                 .newInstance());
+
         if (Signals.progress != .625f || value != .625f)
             throw new AssertionError("wrong progress value");
 
@@ -384,10 +489,12 @@ public final class StartupPatchTest {
         var error = new IllegalStateException("broken resources");
         var ready = CompletableFuture.completedFuture(null);
         var broken = CompletableFuture.failedFuture(error);
+
         for (var future : java.util.List.of(ready, broken)) {
             Object proxy = Proxy.newProxyInstance(reload.getClassLoader(), new Class<?>[]{reload},
                     (self, method, values) -> method.isDefault()
                     ? InvocationHandler.invokeDefault(self, method) : future);
+
             try {
                 reload.getMethod("checkExceptions").invoke(proxy);
                 if (future == broken || Signals.fallbacks != 0)

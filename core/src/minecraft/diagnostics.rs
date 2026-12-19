@@ -85,6 +85,7 @@ pub fn diagnose<'a>(
             if line.is_empty() || line.len() > 8192 || line.contains("[CHAT]") {
                 continue;
             }
+
             let cause = if line.contains("OutOfMemoryError: Java heap space")
                 || line.contains("OutOfMemoryError: GC overhead limit exceeded")
             {
@@ -148,6 +149,7 @@ pub fn diagnose<'a>(
             } else {
                 continue;
             };
+
             if result
                 .as_ref()
                 .is_none_or(|prev| cause.priority() > prev.cause.priority())
@@ -160,6 +162,7 @@ pub fn diagnose<'a>(
             }
         }
     }
+
     result
 }
 

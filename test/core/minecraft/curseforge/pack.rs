@@ -17,10 +17,12 @@ fn pack_manifest_prefers_the_pinned_primary_loader() -> Result<()> {
     }))?;
     let (game, loader) = manifest.runtime()?;
     let loader = loader.context("missing loader")?;
+
     assert_eq!(game, "1.20.1");
     assert_eq!(loader.loader, Loader::Forge);
     assert_eq!(loader.build, "47.4.29");
     manifest.minecraft.mod_loaders[0].primary = true;
     assert!(manifest.runtime().is_err());
+
     Ok(())
 }

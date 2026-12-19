@@ -91,6 +91,7 @@ fn ranges(value: &Value) -> Option<Vec<String>> {
     if let Some(range) = value.as_str() {
         return Some(vec![range.to_owned()]);
     }
+
     let all = value.get("all").is_some();
     let items = value
         .get("all")
@@ -102,12 +103,14 @@ fn ranges(value: &Value) -> Option<Vec<String>> {
         .map(|range| range.as_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>()
         .filter(|v| !v.is_empty())?;
+
     Some(if all { vec![ranges.join(" ")] } else { ranges })
 }
 
 fn json_mod(data: &[u8], quilt: bool) -> Option<Metadata> {
     let root: Value = serde_json::from_slice(data).ok()?;
     let m = if quilt { &root["quilt_loader"] } else { &root };
+
     let id = m["id"].as_str()?;
     let version = m["version"].as_str().unwrap_or_default();
     let mut result = Metadata {
@@ -116,6 +119,7 @@ fn json_mod(data: &[u8], quilt: bool) -> Option<Metadata> {
             || root["minecraft"]["environment"] == "dedicated_server",
         ..Metadata::default()
     };
+
     for alias in m["provides"].as_array().into_iter().flatten() {
         if let Some(name) = alias.as_str().or_else(|| alias["id"].as_str()) {
             result.aliases.push((
@@ -124,11 +128,13 @@ fn json_mod(data: &[u8], quilt: bool) -> Option<Metadata> {
             ));
         }
     }
+
     for jar in m["jars"].as_array().into_iter().flatten() {
         if let Some(path) = jar.as_str().or_else(|| jar["file"].as_str()) {
             result.nested.push(path.into());
         }
     }
+
     for key in ["depends", "breaks"] {
         let incompatible = key == "breaks";
         let Some(deps) = m.get(key) else { continue };
@@ -149,10 +155,12 @@ fn json_mod(data: &[u8], quilt: bool) -> Option<Metadata> {
                 if item["optional"] == true {
                     continue;
                 }
+
                 let name = item.as_str().or_else(|| item["id"].as_str());
                 let req = item
                     .get("versions")
                     .map_or_else(|| Some(vec!["*".into()]), ranges);
+
                 if let (Some(id), Some(ranges), None) = (name, req, item.get("unless")) {
                     result.dependencies.push(Dependency {
                         id: id.into(),
@@ -167,6 +175,7 @@ fn json_mod(data: &[u8], quilt: bool) -> Option<Metadata> {
             result.partial = true;
         }
     }
+
     Some(result)
 }
 
@@ -180,6 +189,7 @@ fn forge_mod(data: &[u8], manifest: Option<Vec<u8>>) -> Option<Metadata> {
                 .find_map(|line| line.strip_prefix("Implementation-Version: "))
         });
     let mut result = Metadata::default();
+
     for m in root.get("mods")?.as_array()? {
         let id = m.get("modId")?.as_str()?;
         let version = match m.get("version").and_then(toml::Value::as_str) {
@@ -187,6 +197,7 @@ fn forge_mod(data: &[u8], manifest: Option<Vec<u8>>) -> Option<Metadata> {
             other => other.unwrap_or_default(),
         };
         result.ids.push((id.into(), version.into()));
+
         let Some(deps) = root
             .get("dependencies")
             .and_then(|t| t.get(id))
@@ -194,6 +205,7 @@ fn forge_mod(data: &[u8], manifest: Option<Vec<u8>>) -> Option<Metadata> {
         else {
             continue;
         };
+
         for dep in deps {
             let field = |name: &str| dep.get(name).and_then(toml::Value::as_str);
             if field("side") == Some("SERVER")
@@ -202,6 +214,7 @@ fn forge_mod(data: &[u8], manifest: Option<Vec<u8>>) -> Option<Metadata> {
             {
                 continue;
             }
+
             let range = field("versionRange").unwrap_or("*").trim();
             result.dependencies.push(Dependency {
                 id: field("modId")?.into(),
@@ -214,6 +227,7 @@ fn forge_mod(data: &[u8], manifest: Option<Vec<u8>>) -> Option<Metadata> {
             });
         }
     }
+
     (!result.ids.is_empty()).then_some(result)
 }
 
@@ -222,8 +236,10 @@ fn read<R: Read + Seek>(jar: &mut ZipArchive<R>, path: &str, limit: u64) -> Opti
     if !file.is_file() || file.size() > limit {
         return None;
     }
+
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+
     (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
@@ -241,6 +257,7 @@ fn metadata<R: Read + Seek>(jar: &mut ZipArchive<R>, loader: Loader) -> Result<M
         Loader::NeoForge => &[NEO, FORGE],
         _ => &[],
     };
+
     let Some(&name) = supported
         .iter()
         .find(|name| jar.index_for_name(name).is_some())
@@ -256,22 +273,28 @@ fn metadata<R: Read + Seek>(jar: &mut ZipArchive<R>, loader: Loader) -> Result<M
             },
         );
     };
+
     let data = read(jar, name, META_LIMIT).ok_or(Problem::Unreadable)?;
+
     if matches!(name, FABRIC | QUILT) {
         return json_mod(&data, name == QUILT).ok_or(Problem::Unknown);
     }
+
     let mut m =
         forge_mod(&data, read(jar, "META-INF/MANIFEST.MF", META_LIMIT)).ok_or(Problem::Unknown)?;
     let jarjar = "META-INF/jarjar/metadata.json";
+
     if jar.index_for_name(jarjar).is_some() {
         let raw = read(jar, jarjar, META_LIMIT).ok_or(Problem::Unknown)?;
         let nested: Value = serde_json::from_slice(&raw).map_err(|_| Problem::Unknown)?;
+
         for item in nested["jars"].as_array().into_iter().flatten() {
             if let Some(path) = item["path"].as_str() {
                 m.nested.push(path.into());
             }
         }
     }
+
     Ok(m)
 }
 
@@ -289,15 +312,19 @@ fn bundled<R: Read + Seek>(
             m.partial = true;
             break;
         }
+
         let Some(bytes) = read(jar, &path, *budget) else {
             m.partial = true;
             continue;
         };
+
         *budget -= bytes.len() as u64;
+
         let Ok(mut inner) = ZipArchive::new(Cursor::new(bytes)) else {
             m.partial = true;
             continue;
         };
+
         match metadata(&mut inner, loader) {
             Ok(mut child) if !child.server_only => {
                 bundled(&mut inner, loader, &mut child, budget, depth + 1);
@@ -315,11 +342,14 @@ fn inspect(path: &Path, loader: Loader) -> Result<Metadata, Problem> {
     let file = File::open(path).map_err(|_| Problem::Unreadable)?;
     let mut jar = ZipArchive::new(BufReader::new(file)).map_err(|_| Problem::Unreadable)?;
     let mut m = metadata(&mut jar, loader)?;
+
     if m.server_only {
         return Err(Problem::ServerOnly);
     }
+
     let mut budget = 32 * 1024 * 1024;
     bundled(&mut jar, loader, &mut m, &mut budget, 0);
+
     Ok(m)
 }
 
@@ -340,6 +370,7 @@ pub(super) fn loader_metadata(
         .join(artifact)
         .join(build)
         .join(format!("{artifact}-{build}.jar"));
+
     inspect(&file, loader).ok()
 }
 
@@ -371,10 +402,12 @@ fn scan(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(audit),
         other => other?,
     };
+
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
         let file = entry.file_name().to_string_lossy().into_owned();
+
         if overlay.as_ref().and_then(|o| o.omit) == Some(file.as_str())
             || file.starts_with('.')
             || !path
@@ -384,12 +417,15 @@ fn scan(
         {
             continue;
         }
+
         audit.checked += 1;
+
         let meta = if entry.file_type()?.is_file() {
             inspect(&path, loader)
         } else {
             Err(Problem::Unreadable)
         };
+
         match meta {
             Ok(m) => {
                 mods.insert(file, m);
@@ -406,21 +442,26 @@ fn scan(
             }),
         }
     }
+
     if let Some(overlay) = overlay {
         for name in overlay.names {
             let m = inspect(&overlay.staged.join(name), loader)
                 .map_err(|p| io::Error::other(p.label()))?;
+
             if mods.insert(name.clone(), m).is_some() {
                 return Err(io::Error::other(tr!("模组文件名重复")));
             }
+
             audit.checked += 1;
         }
     }
+
     let bundled_loader = crate::minecraft::data_dir()
         .ok()
         .and_then(|root| loader_metadata(&root, loader, build));
     let mut providers: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
     let mut primary = BTreeMap::<&str, Vec<&str>>::new();
+
     providers.insert("minecraft", vec![("Minecraft", minecraft)]);
     let platform = match loader {
         Loader::Fabric => "fabricloader",
@@ -430,6 +471,7 @@ fn scan(
         _ => "",
     };
     providers.insert(platform, vec![(loader.label(), build.unwrap_or_default())]);
+
     if let Some(loader_mod) = &bundled_loader {
         for (id, version) in &loader_mod.aliases {
             providers
@@ -438,14 +480,17 @@ fn scan(
                 .push((loader.label(), version));
         }
     }
+
     for (file, m) in &mods {
         for (id, version) in m.ids.iter().chain(&m.aliases) {
             providers.entry(id).or_default().push((file, version));
         }
+
         for (id, _) in &m.ids {
             primary.entry(id).or_default().push(file);
         }
     }
+
     for (&id, files) in &primary {
         if files.len() > 1 {
             audit.findings.push(Finding {
@@ -456,6 +501,7 @@ fn scan(
             });
         }
     }
+
     for (file, m) in &mods {
         if m.partial {
             audit.findings.push(Finding {
@@ -465,10 +511,12 @@ fn scan(
                 detail: String::new(),
             });
         }
+
         for dep in &m.dependencies {
             if dep.id == "java" || (loader == Loader::Quilt && dep.id == "fabricloader") {
                 continue;
             }
+
             let candidates = providers.get(dep.id.as_str());
             let problem = match candidates {
                 None if dep.incompatible => continue,
@@ -479,6 +527,7 @@ fn scan(
                             .iter()
                             .map(move |req| versions::matches(version, req))
                     }));
+
                     match ok {
                         None => Problem::Unverified,
                         Some(true) if dep.incompatible => Problem::Conflict,
@@ -488,11 +537,13 @@ fn scan(
                 }
             };
             let mut detail = format!("{} {}", dep.id, dep.ranges.join(" | "));
+
             if let Some(items) = candidates {
                 for (name, version) in items.iter().take(4) {
                     detail.push_str(&format!(" - {name} {version}"));
                 }
             }
+
             let target = |replace| RepairTarget {
                 requester: file.clone(),
                 dependency: dep.id.clone(),
@@ -518,7 +569,9 @@ fn scan(
             });
         }
     }
+
     audit.findings.sort_by(|a, b| a.file.cmp(&b.file));
+
     Ok(audit)
 }
 
@@ -545,6 +598,7 @@ pub(in crate::minecraft) fn verify_repair(
         .first()
         .ok_or_else(|| anyhow::anyhow!(tr!("没有已校验的模组更新")))?;
     let candidate = inspect(&staged.join(root), loader).map_err(|p| anyhow::anyhow!(p.label()))?;
+
     if let Some(old) = &target.replace {
         let original =
             inspect(&directory.join(old), loader).map_err(|p| anyhow::anyhow!(p.label()))?;
@@ -556,6 +610,7 @@ pub(in crate::minecraft) fn verify_repair(
             tr!("候选文件的模组 ID 不匹配")
         );
     }
+
     if target.replace.as_ref() != Some(&target.requester) {
         ensure!(
             candidate
@@ -566,6 +621,7 @@ pub(in crate::minecraft) fn verify_repair(
             tr!("候选文件未提供所需的模组或版本")
         );
     }
+
     let after = scan(
         directory,
         loader,
@@ -577,6 +633,7 @@ pub(in crate::minecraft) fn verify_repair(
             names,
         }),
     )?;
+
     for issue in after.findings {
         ensure!(
             issue.repair.as_ref() != Some(target) && before.findings.contains(&issue),
@@ -586,5 +643,6 @@ pub(in crate::minecraft) fn verify_repair(
             issue.detail
         );
     }
+
     Ok(())
 }

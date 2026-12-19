@@ -131,6 +131,7 @@ impl InstanceList {
         let loader = select(loaders, None, window, cx, |view, _, cx| {
             view.instance_filter_changed(cx);
         });
+
         Self {
             organizer: organize::Organizer::new(instances, window, cx),
             query,
@@ -166,6 +167,7 @@ impl InstanceList {
             .and_then(Option::as_deref);
         let loader = self.loader.read(cx).selected_value().copied().flatten();
         let group = self.organizer.filter.read(cx).selected_value();
+
         move |instance| {
             game.is_none_or(|game| game == instance.version)
                 && loader.is_none_or(|loader| loader == instance.loader)
@@ -179,14 +181,17 @@ impl InstanceList {
         self.row_focus
             .retain(|id, _| instances.iter().any(|item| item.id == *id));
         self.selected.retain(|id| self.row_focus.contains_key(id));
+
         for item in instances {
             self.row_focus
                 .entry(item.id)
                 .or_insert_with(|| cx.focus_handle());
         }
+
         self.version.update(cx, |state, cx| {
             state.set_items(version_choices(instances), window, cx)
         });
+
         if self.version.read(cx).selected_value().is_none() {
             self.version
                 .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
@@ -223,6 +228,7 @@ impl InstanceList {
         self.loader
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.reset_scroll();
+
         if !cfg!(target_os = "android") {
             self.query.focus_handle(cx).focus(window, cx);
         }
@@ -233,6 +239,7 @@ fn version_choices(instances: &[Instance]) -> Vec<Choice<Option<String>>> {
     let mut versions: Vec<_> = instances.iter().map(|item| item.version.as_str()).collect();
     versions.sort_unstable();
     versions.dedup();
+
     std::iter::once(Choice::localized(None, "全部版本"))
         .chain(
             versions
@@ -335,6 +342,7 @@ impl AppShell {
             {
                 return None;
             }
+
             instance.directory.as_ref()
         })
     }
@@ -345,6 +353,7 @@ impl AppShell {
         if self.instance_list.deduplicating || directories.len() < 2 {
             return;
         }
+
         self.instance_list.deduplicating = true;
         cx.notify();
         cx.spawn(async move |view, cx| {
@@ -393,6 +402,7 @@ impl AppShell {
         if !list.selected.is_empty() {
             let matching: HashSet<_> = {
                 let matches = list.filter(cx);
+
                 self.library
                     .instances
                     .iter()
@@ -402,6 +412,7 @@ impl AppShell {
             };
             list.selected.retain(|id| matching.contains(id));
         }
+
         list.reset_scroll();
         cx.notify();
     }
@@ -419,6 +430,7 @@ impl AppShell {
                 |field| field.w(SPACE_S12 * 3.),
             )
         };
+
         row()
             .child(field().child(select_field_on(
                 "instance-group-filter",
@@ -451,6 +463,7 @@ impl AppShell {
             self.open_detail(id, window, cx);
             return;
         }
+
         if !self
             .library
             .instance(id)
@@ -458,16 +471,19 @@ impl AppShell {
         {
             return;
         }
+
         let selected = &mut self.instance_list.selected;
         if !selected.remove(&id) {
             selected.insert(id);
         }
+
         cx.notify();
     }
 
     fn instance_import_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let shell = cx.weak_entity();
         let colors = palette(cx);
+
         gpui_kit::base::Popover::new("instance-import-menu")
             .anchor(gpui_kit::Anchor::TopLeft)
             .offset(SPACE_S1)
@@ -486,6 +502,7 @@ impl AppShell {
             })
             .content(move |_, _, cx| {
                 let popup = cx.weak_entity();
+
                 column()
                     .w(px(180.))
                     .gap_0()
@@ -500,6 +517,7 @@ impl AppShell {
                         .map(|(id, label, instance)| {
                             let shell = shell.clone();
                             let popup = popup.clone();
+
                             Button::new(id, label)
                                 .tile()
                                 .full_width()
@@ -527,9 +545,11 @@ impl AppShell {
         let colors = palette(cx);
         let compact = self.appearance.compact_instances();
         let icon_size = if compact { BUTTON_SMALL } else { INSTANCE_ICON };
+
         let list_inset = SPACE_S3 + STROKE_CONTROL;
         let mut visible: Vec<_> = {
             let matches = list.filter(cx);
+
             self.library
                 .instances
                 .iter()
@@ -537,6 +557,7 @@ impl AppShell {
                 .filter(|(_, item)| matches(item))
                 .collect()
         };
+
         list.organizer.sort(&mut visible, cx);
         let selectable: Vec<_> = visible
             .iter()
@@ -567,15 +588,18 @@ impl AppShell {
                     } else {
                         view.instance_list.selected.clear();
                     }
+
                     cx.notify();
                 }),
             )
         });
+
         let (grid_select_all, list_select_all) = if grid {
             (select_all, None)
         } else {
             (None, select_all)
         };
+
         let mobile = cfg!(target_os = "android");
         let toolbar = row()
             .items_end()
@@ -590,6 +614,7 @@ impl AppShell {
             )))
             .when(!collapse_filters, |toolbar| {
                 let filters = Self::instance_filters(list, field_surface, mobile, cx);
+
                 toolbar.child(
                     filters.when(mobile, |r| r.flex_1().flex_grow(2.).min_w_0().gap(SPACE_S2)),
                 )
@@ -656,6 +681,7 @@ impl AppShell {
                             tr_format!("共 {} 项", visible.len()),
                         )
                     };
+
                     TEXT_LABEL.apply(
                         muted(caption, cx)
                             .id(id)
@@ -683,6 +709,7 @@ impl AppShell {
                     ))
                     .on_click(cx.listener(|view, _, _, cx| view.deduplicate_mods(cx)))
                 }));
+
                 actions.child(
                     Button::new(
                         "export-instances",
@@ -742,6 +769,7 @@ impl AppShell {
             } else {
                 tr!("没有匹配的实例，请调整查询或清除筛选。")
             };
+
             return page.body(empty(caption, cx));
         }
 
@@ -752,10 +780,12 @@ impl AppShell {
             } else {
                 px(220.)
             };
+
             let cols = (f32::from(width - DESKTOP_MAIN_PADDING * 2. + gap)
                 / f32::from(min_tile + gap))
             .floor()
             .clamp(1., 6.) as u16;
+
             return page.track_scroll(&list.grid_scroll).body(
                 div()
                     .id("instance-grid")
@@ -767,6 +797,7 @@ impl AppShell {
                     .children(visible.into_iter().map(|(_, instance)| {
                         let id = instance.id;
                         let checked = list.selected.contains(&id);
+
                         let tile = if mobile {
                             column()
                                 .w_full()
@@ -877,6 +908,7 @@ impl AppShell {
                                         }),
                                 )
                         };
+
                         div()
                             .id(("instance-tile", id))
                             .flex()
@@ -980,6 +1012,7 @@ impl AppShell {
             self.appearance.ui_scale(),
             cx,
         );
+
         page.fixed_body().body(header).body(rows)
     }
 
@@ -996,6 +1029,7 @@ impl AppShell {
         {
             self.instance_list.clear(window, cx);
         }
+
         self.instance_list.reset_scroll();
     }
 
@@ -1005,6 +1039,7 @@ impl AppShell {
         } else {
             Route::Instances
         };
+
         let source = match origin {
             Route::Home => Some(self.home_details_focus.clone()),
             Route::Instances => self.instance_list.row_focus.get(&id).cloned(),
@@ -1025,6 +1060,7 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         self.instance_list.organizer.begin(id, window, cx);
         self.detail.instance = Some(id);
         self.detail.origin = origin;
@@ -1049,9 +1085,11 @@ impl AppShell {
         reset_scroll(&self.detail.scroll);
         self.navigate(Route::Detail(id), window, cx);
         self.detail.back_focus.focus(window, cx);
+
         if tab == DetailTab::Settings {
             self.prepare_instance_settings(id, window, cx);
         }
+
         self.refresh_logs_if_visible(id, cx);
         self.check_visible_mod_updates(id, cx);
     }
@@ -1083,6 +1121,7 @@ impl AppShell {
     ) {
         if self.detail.instance == Some(id) {
             self.navigate_back(Route::Detail(id), window, cx);
+
             if self.detail.tab != tab {
                 self.set_detail_tab(tab, window, cx);
             } else {
@@ -1091,6 +1130,7 @@ impl AppShell {
         } else {
             self.show_detail(id, origin, tab, window, cx);
         }
+
         if self.route == Route::Detail(id) {
             let busy = self.instance_busy(id);
             let focus = match tab {
@@ -1110,6 +1150,7 @@ impl AppShell {
         if !self.has_instance_multi_select() {
             return false;
         }
+
         self.instance_list.multi_select = false;
         self.instance_list.selected.clear();
         cx.notify();
@@ -1120,17 +1161,21 @@ impl AppShell {
         if self.detail.tab == DetailTab::Mods && self.dismiss_mod_audit(cx) {
             return;
         }
+
         if self.detail.tab == DetailTab::Content && self.dismiss_world_backups(cx) {
             return;
         }
+
         if self.detail.tab == DetailTab::Logs && self.dismiss_history_subview(cx) {
             return;
         }
+
         self.leave_detail(window, cx);
     }
 
     fn leave_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate_back(self.detail.origin, window, cx);
+
         if let Some(focus) = &self.detail.origin_focus {
             focus.focus(window, cx);
         }
@@ -1140,25 +1185,31 @@ impl AppShell {
         if self.detail.tab == tab {
             return;
         }
+
         self.cancel_mod_source_lookup();
         self.icon_picker = None;
+
         if matches!(self.route, Route::Detail(_)) {
             self.page_motion = Some(PageMotion::between_tabs(
                 self.detail.tab as usize,
                 tab as usize,
             ));
         }
+
         self.close_mod_audit();
         self.dismiss_tool();
         reset_scroll(&self.detail.lan_scroll);
         self.detail.tab = tab;
+
         if let Route::Detail(id) = self.route {
             if tab == DetailTab::Settings {
                 self.prepare_instance_settings(id, window, cx);
             }
+
             self.refresh_logs_if_visible(id, cx);
             self.check_visible_mod_updates(id, cx);
         }
+
         reset_scroll(&self.detail.scroll);
         cx.notify();
     }
@@ -1181,6 +1232,7 @@ impl AppShell {
             return PageScaffold::new("missing-instance", tr!("实例"), DESKTOP_MAIN_PADDING)
                 .body(empty(tr!("此实例已删除。"), cx));
         };
+
         let detail = &self.detail;
         let settings = detail
             .settings
@@ -1244,6 +1296,7 @@ impl AppShell {
                     let can_save = settings.is_some_and(|form| {
                         let name = form.name.read(cx).value();
                         let name = name.trim();
+
                         !busy
                             && instance.directory.is_some()
                             && !name.is_empty()
@@ -1252,6 +1305,7 @@ impl AppShell {
                                 || form.game.values(cx) != instance.options
                                 || form.icon.selected != instance.icon)
                     });
+
                     Button::labeled_icon("save-instance-settings", tr!("保存设置"), IconName::Save)
                         .footer_action()
                         .variant(ButtonVariant::Outline)
@@ -1291,6 +1345,7 @@ impl AppShell {
         );
         let metadata = TEXT_DETAIL.apply(muted(description, cx));
         let status = self.instance_status(instance, cx);
+
         let (page, metadata) = if compact_header {
             (
                 page,
@@ -1308,6 +1363,7 @@ impl AppShell {
                 .children(back);
             (page.actions(actions), metadata)
         };
+
         let page = page
             .header_padding(SPACE_S4, SPACE_S4)
             .identity(mark, metadata)
@@ -1317,8 +1373,10 @@ impl AppShell {
             .instance_footer(footer);
 
         let short = safe_height < DESKTOP_MIN_CLIENT.height + MODS_ROW_MIN_HEIGHT * 2.;
+
         // Keep the compact summary intact when the full rows would push content below the fold.
         let spacious = !compact_header && safe_height >= px(720.);
+
         match detail.tab {
             DetailTab::Overview => page.body_bottom(SPACE_S4).body(self.instance_overview(
                 instance,
@@ -1336,6 +1394,7 @@ impl AppShell {
                 let icon =
                     self.instance_icon_entry(instance, &form.icon, IconTarget::Instance(id), cx);
                 let name = form.name_field(no_name.then_some(tr!("请输入实例名称。")), surface, cx);
+
                 let identity = if compact_header {
                     column().child(icon).child(name)
                 } else {
@@ -1344,6 +1403,7 @@ impl AppShell {
                         .child(div().flex_1().min_w_0().child(name))
                         .child(div().w(DESKTOP_INSPECTOR_WIDTH + SPACE_S12).child(icon))
                 };
+
                 column()
                     .gap(if compact_header { SPACE_S3 } else { SPACE_S6 })
                     .child(
@@ -1380,6 +1440,7 @@ impl AppShell {
                             view.open_pack_update(id, window, cx)
                         }))
                 });
+
         row().gap(SPACE_S2).children(pack_update).child(
             Button::new("change-instance-loader", tr!("更换加载器"))
                 .tile()
@@ -1399,19 +1460,23 @@ impl AppShell {
         {
             return;
         }
+
         let (Some(form), Some(instance)) =
             (self.detail.settings.get(&id), self.library.instance_mut(id))
         else {
             return;
         };
+
         let name = form.name.read(cx).value().trim().to_owned();
         let options = form.game.values(cx);
+
         if !name.is_empty() && form.game.error(&self.game_settings, cx).is_none() {
             if let Err(error) = store::save_settings(instance, &name, &options, &form.icon.selected)
             {
                 self.notify_error(tr_format!("保存实例设置失败：{error:#}", error = error), cx);
                 return;
             }
+
             instance.name = name;
             instance.options = options;
             instance.icon = form.icon.selected.clone();
@@ -1423,9 +1488,11 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         if self.instance_busy(id) {
             return;
         }
+
         let shared = instance.shared_directory.is_some();
         let caption = if shared {
             tr_format!(
@@ -1438,6 +1505,7 @@ impl AppShell {
                 instance.name
             )
         };
+
         self.confirm(
             tr!("删除实例"),
             caption,
@@ -1450,16 +1518,20 @@ impl AppShell {
                 if view.instance_busy(id) {
                     return;
                 }
+
                 let Some(instance) = view.library.instance(id) else {
                     return;
                 };
+
                 if let Err(error) = store::remove(instance) {
                     view.notify_error(tr_format!("删除实例失败：{error:#}", error = error), cx);
                     return;
                 }
+
                 view.forget_failed_download(id);
                 view.library.instances.retain(|item| item.id != id);
                 view.detail.settings.remove(&id);
+
                 if view.library.home == Some(id) {
                     view.library.home = view
                         .library
@@ -1468,12 +1540,15 @@ impl AppShell {
                         .find(|item| item.directory.is_some())
                         .map(|item| item.id);
                 }
+
                 view.instance_list
                     .refresh(&view.library.instances, window, cx);
                 view.navigate(Route::Instances, window, cx);
+
                 if !cfg!(target_os = "android") {
                     view.instance_list.query.focus_handle(cx).focus(window, cx);
                 }
+
                 view.notify_success(tr!("已删除实例"), cx);
             },
         );
@@ -1483,6 +1558,7 @@ impl AppShell {
         if let Some((label, tone)) = self.game_launch.status(instance.id) {
             return status(label, tone, cx);
         }
+
         let (label, tone) = self
             .instance_install_state(instance.id)
             .unwrap_or((tr!("已安装"), StatusTone::Success));

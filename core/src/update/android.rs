@@ -21,6 +21,7 @@ impl AndroidTransfer {
     pub fn cancel(&self) {
         self.0.cancel();
     }
+
     pub fn cancelled(&self) -> bool {
         self.0.check_cancelled().is_err()
     }
@@ -30,6 +31,7 @@ impl AndroidPackage {
     pub(super) fn select(assets: &[Asset], version: &Version) -> Option<Self> {
         let name = format!("BambooLauncher-v{version}-{ARM64}");
         let (size, sha256) = artifact::metadata(assets, &name)?;
+
         Some(Self {
             version: version.to_string(),
             size,
@@ -40,9 +42,11 @@ impl AndroidPackage {
     pub fn version(&self) -> &str {
         &self.version
     }
+
     pub fn sha256(&self) -> &str {
         &self.sha256
     }
+
     pub fn size(&self) -> u64 {
         self.size
     }
@@ -57,11 +61,13 @@ impl AndroidPackage {
         let path = dir.join("pending.apk");
         let version = self.version();
         let url = format!("{RELEASES}/download/v{version}/BambooLauncher-v{version}-{ARM64}");
+
         std::fs::create_dir_all(&dir)?;
         ensure!(
             std::fs::symlink_metadata(&dir)?.is_dir(),
             "Invalid update directory"
         );
+
         artifact::fetch(
             &path,
             &url,

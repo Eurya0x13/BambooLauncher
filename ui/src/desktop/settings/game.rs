@@ -106,6 +106,7 @@ impl GameSettings {
             #[cfg(not(target_os = "android"))]
             {
                 let platform = minecraft::launch::HostOptions::read();
+
                 Platform {
                     borderless: platform.borderless,
                     software_gl: platform.software_gl,
@@ -118,6 +119,7 @@ impl GameSettings {
                     vulkan_scanning: cfg!(target_os = "linux"),
                 }
             }
+
             #[cfg(target_os = "android")]
             Platform {
                 vulkan_scanning: true,
@@ -164,6 +166,7 @@ impl GameSettings {
                 .map(|entry| entry.major),
         };
         let required = required?;
+
         major.filter(|&major| major < required).map(|_| {
             tr_format!(
                 "此实例需要 Java {required} 或更高版本。",
@@ -185,6 +188,7 @@ impl GameSettings {
                 .filter(|entry| required.is_none_or(|major| entry.major >= major))
                 .map(|entry| Choice::new(Some(entry.choice.clone()), entry.label.clone())),
         );
+
         if let Some(choice) = selected
             && !choices
                 .iter()
@@ -193,6 +197,7 @@ impl GameSettings {
             let label = self.java_label(&choice, None);
             choices.push(Choice::new(Some(choice), label));
         }
+
         choices
     }
 }
@@ -251,22 +256,27 @@ impl GlobalForm {
             window,
             cx,
         );
+
         cx.subscribe_in(&isolation, window, |view, field, event, window, cx| {
             let SelectEvent::Confirm(Some(choice)) = *event else {
                 return;
             };
+
             let Some(form) = &mut view.game_settings.form else {
                 return;
             };
+
             if form.isolation != *field {
                 return;
             }
+
             if choice != Isolation::None {
                 form.accepted_isolation = choice;
                 view.save_global_game(window, cx);
                 cx.notify();
                 return;
             }
+
             let previous = form.accepted_isolation;
             field.update(cx, |state, cx| {
                 state.set_selected_value(&previous, window, cx);
@@ -343,6 +353,7 @@ impl GlobalForm {
                 cx,
             ),
         };
+
         // Subscribe only to confirmed edits on the global form. Instance overrides
         // and programmatic choice refreshes must not write global preferences.
         fn watch<T: Clone + PartialEq + 'static>(
@@ -357,6 +368,7 @@ impl GlobalForm {
             })
             .detach();
         }
+
         watch(&form.language, window, cx);
         watch(&form.window_mode, window, cx);
         watch(&form.download_source, window, cx);
@@ -484,6 +496,7 @@ impl AdvancedForm {
                 .default_value(limit as f32)
         });
         let memory_ui = ui.clone();
+
         cx.subscribe_in(&slider, window, move |view, _, event, window, cx| {
             if let SliderEvent::Change(value) = event {
                 memory_ui.update(cx, |ui, _| {
@@ -492,9 +505,11 @@ impl AdvancedForm {
                         limit_mib: value.end().round() as u32,
                     })
                 });
+
                 if !local {
                     view.schedule_game_save(window, cx);
                 }
+
                 cx.notify();
             } else if !local {
                 view.save_global_game(window, cx);
@@ -504,12 +519,15 @@ impl AdvancedForm {
 
         let platform = settings.platform.as_ref();
         let mut api = options(local, []);
+
         if cfg!(any(target_os = "android", target_os = "linux"))
             || values.api == Some(GraphicsApi::Auto)
         {
             api.push(Choice::localized(Some(GraphicsApi::Auto), "自动"));
         }
+
         api.push(Choice::localized(Some(GraphicsApi::OpenGl), "OpenGL 优先"));
+
         if cfg!(any(target_os = "linux", target_os = "android"))
             || values.api == Some(GraphicsApi::Vulkan)
         {
@@ -518,26 +536,31 @@ impl AdvancedForm {
                 "原生 Vulkan 优先",
             ));
         }
+
         if values.api == Some(GraphicsApi::LegacyZink) {
             api.push(Choice::localized(
                 Some(GraphicsApi::LegacyZink),
                 "原设置 - Mesa Zink",
             ));
         }
+
         let mut scales = vec![Choice::localized(None, "原生分辨率")];
         for percent in [90, 80, 75, 70, 60, 50] {
             scales.push(Choice::new(Some(percent), format!("{percent}%")));
         }
+
         let mut layouts = vec![Choice::localized(None, "跟随全局")];
         if local && cfg!(target_os = "android") {
             let store = bamboo_core::touch_controls::load_store(
                 super::controls::controls_file_path().as_deref(),
                 super::controls::current_language(),
             );
+
             for profile in store.profiles {
                 layouts.push(Choice::new(Some(profile.id), profile.name));
             }
         }
+
         let mut gl = options(local, [(OpenGlRenderer::System, "系统默认")]);
         if cfg!(target_os = "android") {
             gl.push(Choice::new(Some(OpenGlRenderer::MobileGl), "MobileGL"));
@@ -548,11 +571,13 @@ impl AdvancedForm {
             {
                 gl.push(Choice::new(Some(OpenGlRenderer::LlvmPipe), "Mesa llvmpipe"));
             }
+
             if platform.is_some_and(|host| host.zink) || values.opengl == Some(OpenGlRenderer::Zink)
             {
                 gl.push(Choice::new(Some(OpenGlRenderer::Zink), "Mesa Zink"));
             }
         }
+
         let vk = vulkan_choices(local, settings, values.vulkan.as_ref());
 
         let args = cx.new(|cx| {
@@ -563,6 +588,7 @@ impl AdvancedForm {
                 },
             )
             .detach();
+
             TextareaState::new(window, cx)
                 .auto_grow(1, 4)
                 .placeholder(tr!("例如 -Dfile.encoding=UTF-8"))
@@ -579,6 +605,7 @@ impl AdvancedForm {
             }
         })
         .detach();
+
         Self {
             local,
             required,
@@ -726,6 +753,7 @@ impl AdvancedForm {
 
     pub(in crate::desktop) fn error(&self, settings: &GameSettings, cx: &App) -> Option<String> {
         let game = self.values(cx).resolve(&settings.saved.game);
+
         settings.java_error(&game.java, self.required).or_else(|| {
             jvm_arguments(&game.jvm_args)
                 .err()
@@ -771,6 +799,7 @@ impl AdvancedForm {
         if self.ui.read(cx).memory.is_none() {
             let slider = self.slider.read(cx);
             let limit = (memory.limit_mib as f32).clamp(slider.min_value(), slider.max_value());
+
             if slider.value().end() != limit {
                 self.slider
                     .update(cx, |slider, cx| slider.set_value(limit, window, cx));
@@ -821,11 +850,13 @@ impl AdvancedForm {
                 }))
         });
         let state = self.ui.clone();
+
         let status = if customized {
             tr!("已自定义")
         } else {
             tr!("跟随全局")
         };
+
         let collapse = Button::with_content(
             "instance-game-fold",
             format!(
@@ -852,6 +883,7 @@ impl AdvancedForm {
             state.update(cx, |state, _| state.expanded = !state.expanded);
             cx.notify();
         }));
+
         container
             .child(setting_row(
                 tr!("高级游戏设置"),
@@ -869,16 +901,19 @@ impl AdvancedForm {
         let ui = self.ui.read(cx);
         let values = self.values(cx);
         let game = values.resolve(&settings.saved.game);
+
         let java_label = if self.local && values.java.is_none() {
             tr!("跟随全局").into()
         } else {
             settings.java_label(&game.java, self.required)
         };
+
         let args_custom = !self.local || values.jvm_args.is_some();
         #[cfg(target_os = "linux")]
         let gpu_inherited = values.gpu.is_none();
         #[cfg(not(target_os = "linux"))]
         let gpu_inherited = true;
+
         let graphics = if self.local
             && gpu_inherited
             && values.api.is_none()
@@ -963,6 +998,7 @@ impl AdvancedForm {
                         let local = self.local;
                         let state = self.ui.clone();
                         let slider = self.slider.clone();
+
                         Button::new(("memory-mode", mode as u32), label)
                             .tile()
                             .size(ControlSize::Small)
@@ -974,6 +1010,7 @@ impl AdvancedForm {
                                 if mode == value.mode {
                                     return;
                                 }
+
                                 state.update(cx, |state, _| {
                                     state.memory = Some(MemorySetting { mode, ..value })
                                 });
@@ -981,9 +1018,11 @@ impl AdvancedForm {
                                 let limit = (value.limit_mib as f32)
                                     .clamp(slider_state.min_value(), slider_state.max_value());
                                 slider.update(cx, |slider, cx| slider.set_value(limit, window, cx));
+
                                 if !local {
                                     view.save_global_game(window, cx);
                                 }
+
                                 cx.notify();
                             }))
                     }),
@@ -1099,6 +1138,7 @@ impl AdvancedForm {
             menu("preferred-gpu", tr!("首选显卡"), &self.gpu, cx),
             cx,
         ));
+
         rows
             .children((android && self.local).then(|| setting_row(
                 tr!("游戏分辨率"), tr!("按屏幕宽高缩放游戏画面，不影响启动器和触控布局。"),
@@ -1168,6 +1208,7 @@ impl AdvancedForm {
         cx: &Context<AppShell>,
     ) -> Div {
         let state = self.ui.clone();
+
         disclosure(
             id,
             title,
@@ -1192,12 +1233,14 @@ impl AdvancedForm {
                 cx,
             ));
         };
+
         let colors = palette(cx);
         let limit = memory.limit_mib.clamp(host.minimum(), host.total_mib);
         let slider = square_slider(&self.slider, &self.slider_focus, tr!("最大游戏内存（MiB）"));
         let used = host.total_mib.saturating_sub(host.available_mib);
         let allocation = limit.min(host.available_mib);
         let percent = |value| relative(value as f32 / host.total_mib as f32);
+
         inset(cx)
             .px(SPACE_S4 + SLIDER_THUMB_SIZE / 2.)
             .gap_0()
@@ -1263,9 +1306,11 @@ impl AdvancedForm {
 impl AppShell {
     pub(super) fn prepare_game_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.game_settings.prepare();
+
         if self.game_settings.form.is_none() {
             self.game_settings.form = Some(GlobalForm::new(&self.game_settings, window, cx));
         }
+
         self.ensure_java_choices(window, cx);
         self.ensure_graphics_choices(window, cx);
     }
@@ -1280,9 +1325,11 @@ impl AppShell {
             if self.game_settings.vulkan_scan_started {
                 return;
             }
+
             let Some(_platform) = &self.game_settings.platform else {
                 return;
             };
+
             self.game_settings.vulkan_scan_started = true;
             #[cfg(target_os = "android")]
             let scan = {
@@ -1298,6 +1345,7 @@ impl AppShell {
                     minecraft::launch::vulkan::gpu::adapters(),
                 )
             });
+
             cx.spawn_in(window, async move |view, cx| {
                 let drivers = scan.await;
                 let _ = view.update_in(cx, |view, window, cx| {
@@ -1312,17 +1360,21 @@ impl AppShell {
                         }
                         host.vulkan_scanning = false;
                     }
+
                     let settings = &view.game_settings;
                     if let Some(form) = &settings.form {
                         form.game.sync_vulkan(settings, window, cx);
                     }
+
                     for form in view.detail.settings.values() {
                         form.game.sync_vulkan(settings, window, cx);
                     }
+
                     if let Some(form) = view.wizard.as_ref().and_then(|wizard| wizard.form.as_ref())
                     {
                         form.game.sync_vulkan(settings, window, cx);
                     }
+
                     cx.notify();
                 });
             })
@@ -1341,6 +1393,7 @@ impl AppShell {
         if self.java_settings.needs_scan() {
             self.refresh_java(window, cx);
         }
+
         #[cfg(target_os = "android")]
         let _ = (window, cx);
     }
@@ -1359,6 +1412,7 @@ impl AppShell {
             .filter_map(|entry| {
                 let major = entry.major()?;
                 let summary = entry.label();
+
                 Some(JavaEntry {
                     choice: JavaChoice::Runtime(entry.executable.clone()),
                     label: format!("Java {major} - {summary}"),
@@ -1367,12 +1421,15 @@ impl AppShell {
                 })
             })
             .collect();
+
         if let Some(form) = &self.game_settings.form {
             form.game.sync_java(&self.game_settings, window, cx);
         }
+
         for form in self.detail.settings.values() {
             form.game.sync_java(&self.game_settings, window, cx);
         }
+
         if let Some(form) = self.wizard.as_ref().and_then(|wizard| wizard.form.as_ref()) {
             form.game.sync_java(&self.game_settings, window, cx);
         }
@@ -1401,13 +1458,16 @@ impl AppShell {
         let Some(form) = self.game_settings.form.as_mut() else {
             return;
         };
+
         form.pending_save = None;
         let saved = &self.game_settings.saved;
         let mut value = form.value(saved, cx);
+
         // A partially typed JVM argument must not block unrelated settings.
         if jvm_arguments(&value.game.jvm_args).is_err() {
             value.game.jvm_args.clone_from(&saved.game.jvm_args);
         }
+
         if value != *saved {
             self.persist_game_settings(value, window, cx);
         }
@@ -1418,13 +1478,16 @@ impl AppShell {
         let Some(form) = &self.game_settings.form else {
             return;
         };
+
         let mut value = self.game_settings.saved.clone();
         value.commands = form.commands.value(cx);
+
         if value.commands != self.game_settings.saved.commands && !value.commands.is_empty() {
             if let Err(error) = value.commands.validate() {
                 self.notify_error(format!("{error:#}"), cx);
                 return;
             }
+
             self.confirm(
                 tr!("允许执行本机命令？"),
                 tr!("所有常规启动都会运行以下程序。请只使用你信任的程序，安全启动会跳过这些命令。")
@@ -1442,6 +1505,7 @@ impl AppShell {
             );
             return;
         }
+
         self.persist_game_settings(value, window, cx);
     }
 
@@ -1460,22 +1524,28 @@ impl AppShell {
             );
             return;
         }
+
         let locale = value.language.resolve();
         if value.download_source != self.game_settings.saved.download_source {
             self.game_versions = Default::default();
         }
+
         self.game_settings.saved = value;
+
         if locale != Locale::current() {
             crate::i18n::apply(locale, cx);
             self.resources.refresh_options(&self.library, window, cx);
         }
+
         let memory = self.game_settings.saved.game.memory;
         for form in self.detail.settings.values() {
             form.game.sync_inherited_memory(memory, window, cx);
         }
+
         if let Some(form) = self.wizard.as_ref().and_then(|wizard| wizard.form.as_ref()) {
             form.game.sync_inherited_memory(memory, window, cx);
         }
+
         cx.notify();
     }
 
@@ -1499,6 +1569,7 @@ impl AppShell {
         let Some(form) = &self.game_settings.form else {
             return page;
         };
+
         let settings = &self.game_settings;
         let surface = self.appearance.workspace_surface(cx);
         let integrity = form.integrity.clone();
@@ -1508,6 +1579,7 @@ impl AppShell {
             .child(form.game.rows(settings, surface, cx));
         #[cfg(not(target_os = "android"))]
         let advanced = advanced.child(form.commands.render(&settings.saved.commands, cx));
+
         let window: AnyElement = if cfg!(target_os = "android") {
             TEXT_LABEL.apply(muted(tr!("全屏"), cx)).into_any_element()
         } else {
@@ -1518,6 +1590,7 @@ impl AppShell {
                 cx,
             )
         };
+
         page = page.body(
             column()
                 .gap(SPACE_S4)
@@ -1627,6 +1700,7 @@ fn gpu_choices(
 ) -> Vec<Choice<Option<String>>> {
     let mut choices = options(local, [(String::new(), "系统默认")]);
     let host = settings.platform.as_ref();
+
     if let Some(host) = host {
         choices.extend(
             host.adapters
@@ -1634,6 +1708,7 @@ fn gpu_choices(
                 .map(|gpu| Choice::new(Some(gpu.key.clone()), gpu.label.clone())),
         );
     }
+
     if let Some(saved) = selected.filter(|k| !k.is_empty())
         && !host.is_some_and(|p| p.adapters.iter().any(|gpu| &gpu.key == saved))
     {
@@ -1642,8 +1717,10 @@ fn gpu_choices(
         } else {
             tr!("已保存的显卡不可用")
         };
+
         choices.push(Choice::new(Some(saved.clone()), label));
     }
+
     choices
 }
 
@@ -1661,12 +1738,14 @@ fn vulkan_choices(
                 (VulkanDriver::AndroidSystem, "系统 Vulkan"),
             ],
         );
+
         if let Some(name) = settings.platform.as_ref().and_then(|host| host.mesa_driver) {
             choices.push(Choice::new(Some(VulkanDriver::AndroidMesa), name));
         } else if _selected == Some(&VulkanDriver::AndroidMesa) {
             // Keep the saved preference while the GPU scan is still pending.
             choices.push(Choice::new(Some(VulkanDriver::AndroidMesa), "Mesa"));
         }
+
         choices
     }
     #[cfg(not(target_os = "android"))]
@@ -1677,6 +1756,7 @@ fn vulkan_choices(
                 Choice::new(Some(VulkanDriver::Manifest(path.clone())), label.clone())
             }));
         }
+
         choices
     }
 }
@@ -1793,6 +1873,7 @@ pub(super) fn setting_row(
                 .when(cfg!(target_os = "android"), |labels| labels.py(SPACE_S2)),
         )
         .child(control);
+
     content
         .border_t(STROKE_DIVIDER)
         .border_color(palette(cx).border)

@@ -88,6 +88,7 @@ impl Instance {
 
     pub(super) fn content_directory(&self) -> Option<&Path> {
         self.directory.as_ref()?;
+
         self.shared_directory
             .as_deref()
             .or(self.directory.as_deref())
@@ -107,6 +108,7 @@ impl Instance {
             for (slot, world) in names.iter_mut().zip(&self.worlds) {
                 *slot = &world.record.name;
             }
+
             self.worlds.len()
         } else {
             let mut count = 0;
@@ -115,11 +117,14 @@ impl Instance {
                     if let Some(slot) = names.get_mut(count) {
                         *slot = &asset.record.name;
                     }
+
                     count += 1;
                 }
             }
+
             count
         };
+
         (count, names)
     }
 
@@ -277,6 +282,7 @@ impl Library {
         else {
             return true;
         };
+
         if let Some(source) = self.instances.iter().find(|instance| {
             instance.id != id
                 && instance.directory.is_some()
@@ -291,6 +297,7 @@ impl Library {
             (target.mods, target.assets, target.worlds) = contents;
             return true;
         }
+
         false
     }
 
@@ -302,6 +309,7 @@ impl Library {
             instance.assets.clone(),
             instance.worlds.clone(),
         );
+
         for inner in &mut self.instances {
             if inner.id != id
                 && inner.directory.is_some()
@@ -313,6 +321,7 @@ impl Library {
                 inner.mod_updates.invalidate();
             }
         }
+
         Some(path)
     }
 

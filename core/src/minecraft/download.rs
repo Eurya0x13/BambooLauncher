@@ -32,22 +32,28 @@ fn batches<'a>(
 ) -> impl Iterator<Item = Batch<'a>> {
     const MAX_FILES: usize = 64;
     const MAX_BYTES: u64 = 2 * 1024 * 1024;
+
     std::iter::from_fn(move || {
         let mut bytes = 0;
         let mut count = 0;
+
         for spec in specs.iter().take(MAX_FILES) {
             let cost = spec.size.unwrap_or(MAX_BYTES).min(MAX_BYTES);
             if count > 0 && bytes + cost > MAX_BYTES {
                 break;
             }
+
             bytes += cost;
             count += 1;
         }
+
         if count == 0 {
             return None;
         }
+
         let (batch, remaining) = specs.split_at(count);
         specs = remaining;
+
         Some(Batch {
             root,
             stage,
@@ -79,6 +85,7 @@ pub(super) fn repair_batch(
         ..Control::default()
     };
     control.stage(stage, None);
+
     transfer::run(async {
         let mut changes = parent.changed.subscribe();
         parent.ready().await?;
@@ -90,10 +97,12 @@ pub(super) fn repair_batch(
         tokio::pin!(work);
         let mut updates = tokio::time::interval(Duration::from_millis(100));
         updates.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         loop {
             if parent.check_cancelled().is_err() {
                 control.cancel();
             }
+
             tokio::select! {
                 result = &mut work => {
                     parent.check_cancelled()?;
@@ -127,6 +136,7 @@ impl Inventory {
         if self.pending != 0 {
             return (0, 0);
         }
+
         let files = self.files + usize::from(self.runtime.is_some());
         let bytes = if !self.known || self.runtime.is_some_and(|size| size.is_none()) {
             0
@@ -134,6 +144,7 @@ impl Inventory {
             self.bytes
                 .saturating_add(self.runtime.flatten().unwrap_or(0))
         };
+
         (files, bytes)
     }
 }
@@ -150,6 +161,7 @@ pub(super) fn runtime_size(control: &Control, size: Option<u64>) -> bool {
     let Some(inventory) = &mut state.inventory else {
         return false;
     };
+
     inventory.runtime = Some(size);
     update_totals(&mut state);
     true
@@ -162,6 +174,7 @@ pub(super) fn runtime_ready(control: &Control) {
         inventory.pending -= 1;
         update_totals(&mut state);
     }
+
     drop(state);
     control.phase_finished(Stage::JavaCheck);
 }
@@ -178,10 +191,13 @@ impl Dependencies<'_> {
             let mut state = self.control.progress.lock().unwrap();
             let inventory = state.inventory.as_mut().expect("active install inventory");
             inventory.add(libraries.iter().chain(loader))?;
+
             if let Some(inputs) = &mut inventory.inputs {
                 inputs.register(libraries.iter().chain(loader));
             }
+
             inventory.pending -= 1;
+
             for (stage, count) in [
                 (Stage::Libraries, libraries.len()),
                 (Stage::Loader, loader.len()),
@@ -192,16 +208,19 @@ impl Dependencies<'_> {
                     state.pending.insert(stage, count);
                 }
             }
+
             state.complete_phase(Some(Stage::Metadata), 1);
             update_totals(&mut state);
         }
         self.control.wake();
+
         // Put loader tools ahead of ordinary runtime libraries in the ready queue.
         for (stage, files) in [(Stage::Loader, loader), (Stage::Libraries, libraries)] {
             for batch in batches(self.root, Some(stage), files) {
                 self.sender.send(batch).ok().context("实例下载已结束")?;
             }
         }
+
         Ok(())
     }
 }
@@ -221,8 +240,10 @@ pub(super) fn prepare_step<T>(control: &Control, work: impl FnOnce() -> Result<T
             control.cancel();
             anyhow::bail!(tr!("已取消下载"));
         }
+
         return Err(error);
     }
+
     result
 }
 
@@ -247,6 +268,7 @@ pub(super) fn install<T: Send>(
             failure: None,
         };
         inventory.add(groups.iter().flat_map(|group| group.files))?;
+
         if let Some(inputs) = &mut inventory.inputs {
             inputs.register(
                 groups
@@ -255,23 +277,29 @@ pub(super) fn install<T: Send>(
                     .flat_map(|group| group.files),
             );
         }
+
         state.inventory = Some(inventory);
         update_totals(&mut state);
+
         for group in groups {
             if !group.files.is_empty() {
                 *state.pending.entry(group.stage).or_default() += group.files.len();
             }
         }
+
         state
             .pending
             .insert(Stage::Metadata, 1 + usize::from(has_loader));
+
         if has_loader {
             state.pending.insert(Stage::Libraries, 1);
             state.pending.insert(Stage::Loader, 1);
         }
+
         if has_processors {
             state.pending.insert(Stage::Processors, 1);
         }
+
         #[cfg(not(target_os = "android"))]
         state.pending.insert(Stage::JavaCheck, 1);
         state.completed.file = Some(index.label.clone());
@@ -310,17 +338,21 @@ pub(super) fn install<T: Send>(
                         let inventory = state.inventory.as_mut().expect("active install inventory");
                         inventory.add(assets.iter())?;
                         inventory.pending -= 1;
+
                         if !assets.is_empty() {
                             state.pending.insert(Stage::Assets, assets.len());
                         }
+
                         state.completed.file = None;
                         state.complete_phase(Some(Stage::Metadata), 1);
                         update_totals(&mut state);
                     }
                     control.wake();
+
                     Ok::<_, anyhow::Error>(assets)
                 }
                 .await;
+
                 match result {
                     Ok(assets) => batches(root, Some(Stage::Assets), &assets)
                         .map(Ok)
@@ -329,6 +361,7 @@ pub(super) fn install<T: Send>(
                 }
             })
             .flat_map(stream::iter);
+
             fetch(
                 control,
                 stream::select(stream::select(assets, later), ready),
@@ -336,10 +369,13 @@ pub(super) fn install<T: Send>(
             )
             .await
         });
+
         if downloads.is_err() {
             control.cancel();
         }
+
         let prepared = prepared.join().expect("instance preparation worker");
+
         downloads.and(prepared)
     });
     let inventory = control
@@ -349,6 +385,7 @@ pub(super) fn install<T: Send>(
         .inventory
         .take()
         .expect("active install inventory");
+
     match inventory.failure {
         Some(cause) => Err(cause),
         None => result,
@@ -383,11 +420,13 @@ async fn fetch<'a>(
         .as_ref()
         .is_some_and(|inventory| inventory.inputs.is_some());
     let persistent = control.download_cache.is_some();
+
     let checks = if persistent {
         transfer::BASE_CACHE_LIMIT
     } else {
         *transfer::CACHE_CHECK_LIMIT
     };
+
     let scanned = batches
         .map(|batch| async {
             control.ready().await?;
@@ -405,6 +444,7 @@ async fn fetch<'a>(
                 let mut bytes = 0;
                 let mut buffer =
                     (integrity && !persistent).then(|| Box::new([0; files::BUFFER_SIZE]));
+
                 for spec in specs {
                     local.check_cancelled()?;
                     let path = path.join(&spec.path);
@@ -417,21 +457,26 @@ async fn fetch<'a>(
                             .filter(|file| file.is_file() && spec.size == Some(file.len()))
                             .map(|file| file.len())
                     };
+
                     match cached {
                         Some(size) => {
                             if track_inputs && graph::supplies_processor(stage) {
                                 published.push(spec.path);
                             }
+
                             hits += 1;
                             bytes += size;
                         }
                         None => misses.push(spec),
                     }
                 }
+
                 Ok((hits, bytes, misses, published))
             })
             .await?;
+
             transfer::trace::scan(checking, hits, bytes, misses.len());
+
             if hits != 0 {
                 let mut state = control.progress.lock().unwrap();
                 state.completed.files += hits;
@@ -442,14 +487,17 @@ async fn fetch<'a>(
                         wake |= inputs.published(&path);
                     }
                 }
+
                 if wake {
                     drop(state);
                     control.wake();
                 }
             }
+
             Ok::<_, anyhow::Error>(misses.into_iter().map(move |spec| (root, stage, spec)))
         })
         .buffer_unordered(checks);
+
     transfer::dispatch(
         control,
         scanned,
@@ -457,6 +505,7 @@ async fn fetch<'a>(
         |worker, (root, stage, spec), candidate| async move {
             spec.fetch_ready(root, control, worker, stage, Some(&candidate))
                 .await?;
+
             if track_inputs && graph::supplies_processor(stage) {
                 let wake = control
                     .progress
@@ -466,10 +515,12 @@ async fn fetch<'a>(
                     .as_mut()
                     .and_then(|inv| inv.inputs.as_mut())
                     .is_some_and(|inputs| inputs.published(&spec.path));
+
                 if wake {
                     control.wake();
                 }
             }
+
             Ok(())
         },
     )

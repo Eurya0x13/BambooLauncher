@@ -46,6 +46,7 @@ pub(crate) fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
     let [left_bounds, right_bounds] = cutout.side_bounds;
     let [left_waterfall, right_waterfall] = cutout.waterfall.map(to_dp);
     let topbar_bottom = top + SHELL_TOPBAR_HEIGHT;
+
     let topbar_inset = |[start, end]: [i32; 2], safe, waterfall| {
         // Keep the platform inset if the device reports no corresponding bounds.
         if start >= end || (to_dp(start) < topbar_bottom && to_dp(end) > top) {
@@ -54,6 +55,7 @@ pub(crate) fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
             waterfall
         }
     };
+
     (
         Edges {
             left,
@@ -77,9 +79,11 @@ pub fn update_cutout(insets: [i32; 4], side_bounds: [[i32; 2]; 2], waterfall: [i
         side_bounds,
         waterfall,
     };
+
     if state.physical != physical {
         state.physical = physical;
         log::info!("Display cutout insets (px) {insets:?}, side bounds {side_bounds:?}");
+
         if let Some(updates) = &state.updates {
             let _ = updates.try_send(());
         }

@@ -60,6 +60,7 @@ impl Widget {
         let node = Rc::make_mut(&mut self.0);
         node.id = *next;
         *next += 1;
+
         match &mut node.kind {
             Kind::Layout { children, .. } => {
                 for child in children {
@@ -71,6 +72,7 @@ impl Widget {
             Kind::Slider(slider) => slider.mount(window, cx)?,
             _ => {}
         }
+
         Ok(())
     }
 
@@ -85,6 +87,7 @@ impl Widget {
                 for child in children {
                     child.refresh(window, cx, update);
                 }
+
                 return;
             }
             Kind::Text { text } => text.refresh(),
@@ -202,6 +205,7 @@ impl Node {
                     Layout::Row => box_element.flex().flex_row(),
                     Layout::Column => box_element.flex().flex_col(),
                 };
+
                 self.style
                     .apply(element)
                     .children(children.iter().map(|child| child.render(window, cx)))
@@ -244,6 +248,7 @@ impl Node {
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.finish_event(click.call::<()>(()), window, cx);
                     }));
+
                 self.style
                     .apply(TEXT_LABEL.apply(button))
                     .child(label)
@@ -269,6 +274,7 @@ impl Node {
                         .map_or(Ok(()), |call| call.call(*checked));
                     view.finish_event(result, window, cx);
                 });
+
                 if *switch {
                     return self
                         .style
@@ -283,6 +289,7 @@ impl Node {
                         .child(div().child(label.clone()))
                         .into_any_element();
                 }
+
                 let control = checkbox(
                     self.id,
                     label.clone(),
@@ -294,6 +301,7 @@ impl Node {
                 .min_h(BUTTON_MEDIUM)
                 .justify_start()
                 .gap(SPACE_S1);
+
                 self.style
                     .apply(TEXT_LABEL.apply(control))
                     .child(div().child(label.clone()))
@@ -310,6 +318,7 @@ impl Node {
                     .aria_label(label.clone())
                     .w_full();
                 let fill = fill.map_or(colors.accent, |color| color.0);
+
                 match fraction.value {
                     Some(fraction) => self
                         .style
@@ -364,6 +373,7 @@ impl Editor {
         let value = self.value.clone();
         let on_change = self.on_change.clone();
         let committed = synced.clone();
+
         cx.subscribe_in(&entity, window, move |view, input, event, window, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value();
@@ -376,6 +386,7 @@ impl Editor {
         })
         .detach();
         self.mounted = Some(MountedEditor { entity, synced });
+
         Ok(())
     }
 
@@ -387,14 +398,17 @@ impl Editor {
         let text = self.value.get().text()?;
         let mounted = self.mounted();
         let mut synced = mounted.synced.borrow_mut();
+
         // IME composition is still being edited until InputEvent::Change.
         if synced.as_ref() == text {
             return Ok(false);
         }
+
         *synced = SharedString::from(text);
         mounted
             .entity
             .update(cx, |input, cx| input.set_value(synced.clone(), window, cx));
+
         Ok(true)
     }
 
@@ -419,6 +433,7 @@ impl Editor {
             .border(STROKE_CONTROL)
             .border_color(colors.border_control);
         let input = style.apply(TEXT_BODY.apply(input));
+
         input
             .when(
                 entity.read(cx).focus_handle(cx).is_focused(window),
@@ -447,6 +462,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
                     .sequence_values::<AnyUserData>()
                     .map(|result| Widget::from_userdata(&result?))
                     .collect::<Result<Vec<_>>>()?;
+
                 Ok(Widget::new(
                     Kind::Layout { layout, children },
                     Style::from_lua(lua, style)?,
@@ -454,6 +470,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             })?,
         )?;
     }
+
     for (name, layout) in [("box", Layout::Box), ("scroll", Layout::Scroll)] {
         module.raw_set(
             name,
@@ -464,6 +481,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
                     .transpose()?
                     .into_iter()
                     .collect();
+
                 Ok(Widget::new(
                     Kind::Layout { layout, children },
                     Style::from_lua(lua, style)?,
@@ -471,6 +489,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             })?,
         )?;
     }
+
     module.raw_set(
         "text",
         lua.create_function(|lua, (text, style): (Value, Value)| {
@@ -487,6 +506,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
         lua.create_function(
             |lua, (label, on_click, options): (Value, Function, Option<Table>)| {
                 let options = options.unwrap_or(lua.create_table()?);
+
                 Ok(Widget::new(
                     Kind::Button {
                         label: Binding::new(lua, label, Scalar::text)?,
@@ -506,6 +526,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             let value =
                 State::from_value(lua, options.raw_get("value")?, Scalar::Text(String::new()))?;
             value.get().text()?;
+
             Ok(Widget::new(
                 Kind::Input(Editor {
                     label: options.raw_get::<String>("label")?.into(),
@@ -524,6 +545,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             ))
         })?,
     )?;
+
     for (name, switch) in [("checkbox", false), ("switch", true)] {
         module.raw_set(
             name,
@@ -531,6 +553,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
                 let options = options.unwrap_or(lua.create_table()?);
                 let value =
                     State::from_value(lua, options.raw_get("checked")?, Scalar::Boolean(false))?;
+
                 Ok(Widget::new(
                     Kind::Check {
                         label: label.into(),
@@ -545,6 +568,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             })?,
         )?;
     }
+
     module.raw_set(
         "select",
         lua.create_function(|lua, options: Table| {
@@ -567,6 +591,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
         "progress",
         lua.create_function(|lua, (value, options): (Value, Option<Table>)| {
             let options = options.unwrap_or(lua.create_table()?);
+
             Ok(Widget::new(
                 Kind::Progress {
                     label: options
@@ -580,6 +605,7 @@ pub(super) fn register(lua: &Lua, module: &Table) -> Result<()> {
             ))
         })?,
     )?;
+
     Ok(())
 }
 
@@ -593,6 +619,7 @@ fn optional_color(lua: &Lua, options: &Table, key: &str) -> Result<Option<Color>
 
 pub(super) fn disabled(lua: &Lua, options: &Table) -> Result<Binding<bool>> {
     let value: Value = options.raw_get("disabled")?;
+
     Binding::new(
         lua,
         if value.is_nil() {

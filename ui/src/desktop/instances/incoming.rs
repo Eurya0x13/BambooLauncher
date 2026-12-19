@@ -42,6 +42,7 @@ impl AppShell {
                 if view.route != route {
                     return;
                 }
+
                 match selected {
                     Ok(Ok(Some(paths))) => view.receive_files(paths, window, cx),
                     Ok(Ok(None)) => {}
@@ -62,6 +63,7 @@ impl AppShell {
         if self.overlay.is_some() {
             return;
         }
+
         let route = self.route;
         let work = cx
             .background_executor()
@@ -72,6 +74,7 @@ impl AppShell {
                 if view.overlay.is_some() || view.route != route {
                     return;
                 }
+
                 match result {
                     Ok(Selection::Pack(pack)) => view.confirm_local_pack(*pack, window, cx),
                     Ok(Selection::Items(items)) => view.choose_file_target(items, window, cx),
@@ -92,6 +95,7 @@ impl AppShell {
             self.review_files(id, items, window, cx);
             return;
         }
+
         let choices: Vec<_> = self
             .library
             .instances
@@ -104,10 +108,12 @@ impl AppShell {
                 )
             })
             .collect();
+
         let Some(first) = choices.first() else {
             self.notify_warning(tr!("没有可导入的空闲实例。"), cx);
             return;
         };
+
         let selected = self
             .library
             .home
@@ -115,6 +121,7 @@ impl AppShell {
             .unwrap_or(first.value);
         let target = new_select(choices, selected, window, cx);
         let show = target.clone();
+
         self.confirm_with_fields(
             tr!("导入文件"),
             tr_format!("已识别 {} 个文件，下一步核对目标和冲突。", items.len()),
@@ -157,10 +164,12 @@ impl AppShell {
         else {
             return;
         };
+
         if self.instance_busy(id) {
             self.notify_warning(tr!("此实例正在安装或运行。"), cx);
             return;
         }
+
         let route = self.route;
         let work = cx
             .background_executor()
@@ -171,6 +180,7 @@ impl AppShell {
                 if view.route != route || view.overlay.is_some() {
                     return;
                 }
+
                 match result {
                     Ok(plan) => view.confirm_files(id, plan, window, cx),
                     Err(e) => view.notify_error(format!("{e:#}"), cx),
@@ -190,6 +200,7 @@ impl AppShell {
         let Some(item) = self.library.instance(id) else {
             return;
         };
+
         let summary = tr_format!(
             "目标实例 - {}，导入 {} 项，跳过 {} 项",
             item.name,
@@ -201,12 +212,15 @@ impl AppShell {
             .into_iter()
             .map(|s| tr_format!("同名跳过 - {}", s))
             .collect();
+
         if plan.world_copy {
             lines.push(tr!("已有同名存档，将自动编号保留两个存档。").into());
         }
+
         if item.shared_directory.is_some() {
             lines.push(tr!("此实例使用共用游戏目录，导入会影响其他共用实例。").into());
         }
+
         if plan.files.first().is_some_and(|f| f.kind == Kind::Mod) {
             if matches!(item.loader, Loader::Vanilla | Loader::OptiFine) {
                 lines.push(
@@ -216,6 +230,7 @@ impl AppShell {
                 lines.push(tr!("模组会在启动游戏时运行，请确认来源可信。").into());
             }
         }
+
         lines.extend(
             plan.files
                 .iter()
@@ -252,24 +267,30 @@ impl AppShell {
         let Some(item) = self.library.instance(id) else {
             return;
         };
+
         let Some(directory) = item.content_directory().map(PathBuf::from) else {
             return;
         };
+
         if self.instance_busy(id) {
             self.notify_warning(tr!("此实例正在安装或运行。"), cx);
             return;
         }
+
         let loader = item.loader;
         let kind = category(&files[0].kind);
+
         if let Err(e) = files.iter().try_for_each(Item::verify_source) {
             self.notify_error(e.to_string(), cx);
             return;
         }
+
         match kind {
             ResourceKind::Mod => {
                 if self.route != Route::Detail(id) {
                     self.show_detail(id, Route::Instances, DetailTab::Mods, window, cx);
                 }
+
                 self.start_local_mods(
                     id,
                     migration::LocalMods {
@@ -301,6 +322,7 @@ impl AppShell {
                     let _ = view.update_in(cx, |view, window, cx| {
                         view.repairing.remove(&dir);
                         cx.notify();
+
                         match result {
                             Ok(records) => {
                                 let count = records.len();
@@ -315,16 +337,20 @@ impl AppShell {
                                         item.assets.push(InstalledAsset { id: key, record });
                                     }
                                 }
+
                                 view.sync_shared_content(id, window, cx);
+
                                 if view.route == origin && view.overlay.is_none() {
                                     let back = if origin == Route::Detail(id) {
                                         view.detail.origin
                                     } else {
                                         Route::Instances
                                     };
+
                                     view.show_detail(id, back, DetailTab::Content, window, cx);
                                     view.set_content_kind(kind, None, window, cx);
                                 }
+
                                 view.notify_success(tr_format!("已导入 {} 个文件", count), cx);
                             }
                             Err(e) => view.notify_error(format!("{e:#}"), cx),

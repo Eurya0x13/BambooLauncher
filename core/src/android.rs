@@ -39,9 +39,11 @@ pub fn init(
     if let Some(path) = app.internal_data_path().filter(|path| path.is_absolute()) {
         PRIVATE_FILES.get_or_init(|| path);
     }
+
     if let Some(path) = app.external_data_path().filter(|path| path.is_absolute()) {
         EXTERNAL_FILES.get_or_init(|| path);
     }
+
     HOST.get_or_init(|| Host {
         app: app.clone(),
         start_game,

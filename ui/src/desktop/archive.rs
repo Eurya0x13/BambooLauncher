@@ -12,6 +12,7 @@ impl AppShell {
         if self.archive_exporting {
             return;
         }
+
         self.archive_exporting = true;
         cx.notify();
         #[cfg(not(target_os = "android"))]
@@ -31,6 +32,7 @@ impl AppShell {
                 else {
                     return Ok(None);
                 };
+
                 let write = cx.background_executor().spawn(async move {
                     #[cfg(target_os = "android")]
                     {
@@ -49,6 +51,7 @@ impl AppShell {
             .await;
             let _ = view.update_in(cx, |view, _, cx| {
                 view.archive_exporting = false;
+
                 match result {
                     Ok(None) => (),
                     Ok(Some(path)) => view.notify_success(tr_format!("已导出到 {}", path), cx),
@@ -56,6 +59,7 @@ impl AppShell {
                         view.notify_error(tr_format!("导出失败 - {error:#}", error = error), cx)
                     }
                 }
+
                 cx.notify();
             });
         })

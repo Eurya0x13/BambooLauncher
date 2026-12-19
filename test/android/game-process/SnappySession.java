@@ -31,6 +31,7 @@ public final class SnappySession implements ClientModInitializer {
             if (!JAR_SHA256.equals(digest(SNAPPY_JAR))) {
                 throw new AssertionError("Expected the original Snappy JAR");
             }
+
             URLClassLoader snappy = new URLClassLoader(
                     new URL[]{SNAPPY_JAR.toUri().toURL()}, ClassLoader.getPlatformClassLoader());
             Class<?> api = Class.forName("org.xerial.snappy.Snappy", false, snappy);
@@ -43,6 +44,7 @@ public final class SnappySession implements ClientModInitializer {
                         "aarch64".equals(System.getProperty("os.arch"))) {
                     System.setProperty("java.runtime.name", "OpenJDK Runtime Environment");
                 }
+
                 roundTrip();
             } finally {
                 System.setProperty("java.runtime.name", runtime);
@@ -55,6 +57,7 @@ public final class SnappySession implements ClientModInitializer {
             if (nativeFile == null) {
                 throw new AssertionError("Snappy did not extract a bundled library");
             }
+
             String sha256 = digest(nativeFile.toPath());
             if (!NATIVE_SHA256.equals(sha256)) {
                 throw new AssertionError("Unexpected bundled Snappy image " + sha256);
@@ -78,6 +81,7 @@ public final class SnappySession implements ClientModInitializer {
                     record("world");
                     return;
                 }
+
                 Thread.sleep(200);
             }
         } catch (Exception failure) {
@@ -90,8 +94,10 @@ public final class SnappySession implements ClientModInitializer {
         for (int i = 0; i < expected.length; i++) {
             expected[i] = (byte) (i ^ (i >>> 8));
         }
+
         byte[] encoded = (byte[]) compress.invoke(null, (Object) expected);
         byte[] decoded = (byte[]) uncompress.invoke(null, (Object) encoded);
+
         if (!Arrays.equals(expected, decoded)) {
             throw new AssertionError("Original Snappy JNI round trip failed");
         }
@@ -108,9 +114,11 @@ public final class SnappySession implements ClientModInitializer {
         boolean hotspot = maps.contains("/libjvm.so");
         boolean guest = maps.contains("/libguest_libc.so") ||
                 maps.contains("/libc.so.6") || maps.contains("/libguest_loader.so");
+
         if (!art || !hotspot || !guest) {
             throw new AssertionError("Expected ART, HotSpot and GNU guest in one PID");
         }
+
         String result = "phase=" + phase + " pid=" + ProcessHandle.current().pid()
                 + " art=" + art + " hotspot=" + hotspot + " guest=" + guest
                 + " snappy_sha256=" + NATIVE_SHA256;

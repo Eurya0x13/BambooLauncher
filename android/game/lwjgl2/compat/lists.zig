@@ -102,6 +102,7 @@ pub const State = struct {
     pub fn reserve(self: *State, range: u32) ?u32 {
         if (range == 0) return 0;
         if (self.next_name + range - 1 > std.math.maxInt(u32)) return null;
+
         const first: u32 = @intCast(self.next_name);
         self.next_name += range;
         return first;
@@ -118,6 +119,7 @@ pub const State = struct {
         slot.value_ptr.* = finished.commands;
         self.next_name = @max(self.next_name, @as(u64, finished.name) + 1);
         self.recording = null;
+
         return old;
     }
 
@@ -130,8 +132,10 @@ pub const State = struct {
     // Called as the host retires the EGL Context. EGL frees the buffer objects.
     pub fn deinit(self: *State) void {
         if (self.recording) |pending| free(pending.commands, null);
+
         var entries = self.entries.valueIterator();
         while (entries.next()) |list| free(list.*, null);
+
         self.entries.deinit(allocator);
     }
 };

@@ -22,35 +22,52 @@ static void record(Fixture *f, char kind, int code, double x) {
     assert(f->count < sizeof(f->calls) / sizeof(f->calls[0]));
     f->calls[f->count++] = (Record){kind, code, x};
 }
+
 static void key(void *w, int key, bool pressed, int mods) {
     record(w, pressed ? 'K' : 'k', key, mods);
 }
+
 static void button(void *w, int number, bool pressed) {
     Fixture *f = w;
     assert(!f->inside_button);
     f->inside_button = true;
     record(f, pressed ? 'B' : 'b', number, 0);
+
     if (f->close_menu_on_click && pressed)
         bamboo_input_cursor(&f->state, true, f->state.generation + 1);
+
     f->inside_button = false;
 }
+
 static void move(void *w, bool relative, double x, double y) {
     (void)y;
     record(w, relative ? 'R' : 'M', 0, x);
 }
-static void character(void *w, unsigned cp) { record(w, 'C', (int)cp, 0); }
-static void editor_tap(void *w, int y) { record(w, 'T', y, 0); }
-static void scroll(void *w, double x, double y) { record(w, 'S', (int)y, x); }
+
+static void character(void *w, unsigned cp) {
+    record(w, 'C', (int)cp, 0);
+}
+
+static void editor_tap(void *w, int y) {
+    record(w, 'T', y, 0);
+}
+
+static void scroll(void *w, double x, double y) {
+    record(w, 'S', (int)y, x);
+}
+
 static const InputSink sink = {key, button, move, character, editor_tap, scroll};
 
 static void dispatch(Fixture *f, InputEvent *events, size_t count) {
     InputQueue queue = {.events = events, .count = count};
     bamboo_input_dispatch(&f->state, &sink, f, &queue, 1, -1);
 }
+
 static void expect(Fixture *f, size_t index, char kind, int code) {
     assert(index < f->count);
     assert(f->calls[index].kind == kind && f->calls[index].code == code);
 }
+
 static InputEvent finger(TouchPhase phase, double x, unsigned generation) {
     return (InputEvent){.type = INPUT_TOUCH, .generation = generation,
                         .touch = {.phase = phase, .id = 7, .x = x, .y = 3}};
@@ -61,8 +78,10 @@ static void ordered_burst(void) {
     bamboo_input_cursor(&f.state, true, 1);
     InputQueue queue = {0};
     assert(bamboo_input_push(&queue, finger(TOUCH_DOWN, 0, 1)));
+
     for (int i = 1; i <= 512; i++)
         assert(bamboo_input_push(&queue, finger(TOUCH_MOVE, i, 1)));
+
     assert(bamboo_input_push(&queue, (InputEvent){.type = INPUT_KEY_TAP, .key.binding = ESC}));
     assert(bamboo_input_push(&queue, (InputEvent){.type = INPUT_KEY_TAP, .key.binding = F3}));
     assert(bamboo_input_push(&queue, finger(TOUCH_MOVE, 518, 1)));

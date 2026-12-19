@@ -30,6 +30,7 @@ pub(super) fn parse(data: &[u8]) -> Result<Image> {
     let file = ElfFile64::<LittleEndian>::parse(data)?;
     let header = file.elf_header();
     let e = file.endian();
+
     ensure!(
         header.e_machine(e) == elf::EM_AARCH64 && header.e_type(e) == elf::ET_DYN,
         "expected AArch64 shared object"
@@ -49,6 +50,7 @@ pub(super) fn parse(data: &[u8]) -> Result<Image> {
             _ => {}
         }
     }
+
     if let Some((mut needs, i)) = sections.gnu_verneed(e, data)? {
         let strings = sections.strings(e, data, i)?;
         while let Some((need, mut aux)) = needs.next()? {
@@ -56,11 +58,13 @@ pub(super) fn parse(data: &[u8]) -> Result<Image> {
                 .needs
                 .get_mut(&name(need.file(e, strings)?)?)
                 .context("version without DT_NEEDED")?;
+
             while let Some(v) = aux.next()? {
                 versions.insert(name(v.name(e, strings)?)?);
             }
         }
     }
+
     if let Some((mut defs, i)) = sections.gnu_verdef(e, data)? {
         let strings = sections.strings(e, data, i)?;
         while let Some((_, mut aux)) = defs.next()? {
@@ -69,5 +73,6 @@ pub(super) fn parse(data: &[u8]) -> Result<Image> {
             }
         }
     }
+
     Ok(image)
 }

@@ -110,9 +110,11 @@ fn fetch_news() -> Option<Vec<Article>> {
             {
                 return None;
             }
+
             let title = entry.title?.trim().to_owned();
             let date = entry.date?;
             let mut url = base.join(&entry.read_more_link?).ok()?;
+
             if title.is_empty()
                 || date.len() != 10
                 || url.scheme() != "https"
@@ -122,15 +124,18 @@ fn fetch_news() -> Option<Vec<Article>> {
             {
                 return None;
             }
+
             let pairs: Vec<_> = url
                 .query_pairs()
                 .into_owned()
                 .filter(|(name, _)| name != "OCID")
                 .collect();
             url.set_query(None);
+
             if !pairs.is_empty() {
                 url.query_pairs_mut().extend_pairs(pairs);
             }
+
             let image_url = entry
                 .news_page_image
                 .and_then(|image| image.url)
@@ -141,6 +146,7 @@ fn fetch_news() -> Option<Vec<Article>> {
                         && url.username().is_empty()
                         && url.password().is_none()
                 });
+
             seen.insert(url.clone()).then_some(Article {
                 title,
                 date,
@@ -150,8 +156,10 @@ fn fetch_news() -> Option<Vec<Article>> {
             })
         })
         .collect();
+
     articles.sort_by(|first, second| second.date.cmp(&first.date));
     articles.truncate(HOME_NEWS_LIMIT);
+
     Some(articles)
 }
 
@@ -169,6 +177,7 @@ impl AppShell {
                         }
                     }
                 }
+
                 view.news = news;
                 cx.notify();
             });
@@ -192,6 +201,7 @@ impl AppShell {
         });
         cx.spawn(async move |view, cx| {
             let Some(thumbnail) = task.await else { return };
+
             let _ = view.update(cx, |view, cx| {
                 if let News::Loaded(articles) = &mut view.news {
                     if let Some(article) = articles
@@ -240,6 +250,7 @@ impl AppShell {
         let current = installed
             .find(|instance| Some(instance.id) == self.library.home)
             .or_else(|| recent.first().copied());
+
         if let Some(instance) = current {
             let instance_id = instance.id;
             let press = active_tile_press(self.home_tile_pressed, instance_id, Instant::now())
@@ -249,10 +260,12 @@ impl AppShell {
                     elapsed.as_secs_f32() / MOTION_PAGE.as_secs_f32()
                 })
                 .unwrap_or(1.);
+
             if !recent.iter().any(|row| row.id == instance.id) {
                 recent.pop();
                 recent.push(instance);
             }
+
             let stacked = width < gpui_kit::px(640.);
             let summary = column()
                 .flex_1()
@@ -336,11 +349,13 @@ impl AppShell {
                         ),
                     )
                 }));
+
             let top = if stacked {
                 column().child(summary.flex_none()).child(list)
             } else {
                 row().items_start().gap(SPACE_S6).child(summary).child(list)
             };
+
             page = page.body(
                 column()
                     .gap(SPACE_S6)
@@ -355,6 +370,7 @@ impl AppShell {
                     .child(self.news_panel(width, cx)),
             );
         }
+
         page
     }
 
@@ -368,14 +384,17 @@ impl AppShell {
     ) -> impl IntoElement + use<> {
         let colors = palette(cx);
         let id = instance.id;
+
         // The icon moves inside its slot. Text and the button hit area stay fixed.
         let lift = 16. * press * press * (1. - press) * (1. - press);
         let reveal = 1. - (1. - press).powi(3);
+
         let marker = if selected {
             IconName::Check
         } else {
             IconName::ChevronRight
         };
+
         let content = row()
             .w_full()
             .gap(SPACE_S2)
@@ -407,6 +426,7 @@ impl AppShell {
                     .opacity(0.4 + 0.6 * reveal)
                     .child(icon(marker)),
             );
+
         div().flex().flex_col().min_w_0().child(
             self.instance_menu(
                 instance,
@@ -421,7 +441,9 @@ impl AppShell {
                         if active_tile_press(view.home_tile_pressed, id, now).is_some() {
                             return;
                         }
+
                         view.home_tile_pressed = Some((id, now));
+
                         if selected {
                             cx.notify();
                         } else {
@@ -437,9 +459,11 @@ impl AppShell {
         if self.library.home == Some(id) {
             return;
         }
+
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         match super::store::save_home_instance(instance) {
             Ok(()) => {
                 self.library.home = Some(id);
@@ -455,6 +479,7 @@ impl AppShell {
     fn news_panel(&self, width: gpui_kit::Pixels, cx: &Context<Self>) -> impl IntoElement {
         let divider = self.appearance.workspace_divider(cx);
         let count = if width < gpui_kit::px(640.) { 2 } else { 4 };
+
         let card = (width - SPACE_S4 * ((count - 1) as f32)) / (count as f32);
         let heading = row()
             .justify_between()
@@ -522,6 +547,7 @@ impl AppShell {
                                     .child(article.title.clone()),
                             ),
                         );
+
                     div().w(card).child(
                         Button::with_content(url.clone(), article.title.clone(), content)
                             .tile()
@@ -533,6 +559,7 @@ impl AppShell {
                 }))
                 .into_any_element(),
         };
+
         column().child(heading).child(body)
     }
 

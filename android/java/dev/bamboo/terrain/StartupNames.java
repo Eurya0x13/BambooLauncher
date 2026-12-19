@@ -52,11 +52,14 @@ record StartupNames(String client, String renderer, String overlay, String loadi
             if (owner.equals(src.client) && desc.equals(src.completionDescriptor()) &&
                     name.equals(src.gameLoaded))
                 loaded = value;
+
             if (owner.equals(src.client) && desc.equals("()L" + src.overlay + ";") &&
                     name.equals(src.getOverlay))
                 overlayGetter = value;
+
             if (owner.equals(src.reload) && desc.equals("()F") && name.equals(src.progress))
                 progress = value;
+
             if (owner.equals(src.renderer) && desc.equals(src.renderDesc) &&
                     name.equals(src.render))
                 render = value;
@@ -67,13 +70,16 @@ record StartupNames(String client, String renderer, String overlay, String loadi
                     src.loadingOverlay, src.reload, src.simple)) || loaded == null ||
                     overlayGetter == null || progress == null || render == null)
                 return null;
+
             String argument = renderArgument(renderDesc);
             String descriptor = renderDesc;
+
             if (argument != null) {
                 String mapped = classes.get(argument);
                 if (mapped == null) return null;
                 descriptor = renderDesc.replace("L" + argument + ";", "L" + mapped + ";");
             }
+
             return new StartupNames(classes.get(src.client), classes.get(src.renderer),
                     classes.get(src.overlay), classes.get(src.loadingOverlay),
                     classes.get(src.reload), classes.get(src.simple), loaded, overlayGetter,
@@ -88,6 +94,7 @@ record StartupNames(String client, String renderer, String overlay, String loadi
 
     static StartupNames mojang(Path file) throws IOException {
         if (file == null) return NAMED;
+
         Translation names = new Translation();
         String completion = null;
         try (BufferedReader in = Files.newBufferedReader(file)) {
@@ -98,7 +105,9 @@ record StartupNames(String client, String renderer, String overlay, String loadi
                     int arrow = line.indexOf(" -> ");
                     owner = "";
                     if (arrow < 0 || !line.endsWith(":")) continue;
+
                     owner = line.substring(0, arrow).replace('.', '/');
+
                     if (names.relevant(NAMED, owner))
                         names.classes.put(owner,
                                 line.substring(arrow + 4, line.length() - 1).replace('.', '/'));
@@ -106,25 +115,32 @@ record StartupNames(String client, String renderer, String overlay, String loadi
                         owner.equals(NAMED.renderer)) {
                     int arrow = line.lastIndexOf(" -> ");
                     if (arrow < 0) continue;
+
                     String signature = line.substring(0, arrow);
                     String value = line.substring(arrow + 4);
+
                     if (owner.equals(NAMED.client) &&
                             signature.endsWith("boolean isGameLoadFinished()"))
                         names.loaded = value;
+
                     if (owner.equals(NAMED.client) &&
                             signature.endsWith("void onGameLoadFinished()"))
                         completion = value;
+
                     if (owner.equals(NAMED.client) && signature.endsWith(
                             "net.minecraft.client.gui.screens.Overlay getOverlay()"))
                         names.overlayGetter = value;
+
                     if (owner.equals(NAMED.reload) &&
                             signature.endsWith("float getActualProgress()"))
                         names.progress = value;
+
                     if (owner.equals(NAMED.renderer) && signature.endsWith(
                             "void render(net.minecraft.client.DeltaTracker,boolean)")) {
                         names.render = value;
                         names.renderDesc = NAMED.renderDesc;
                     }
+
                     if (owner.equals(NAMED.renderer) &&
                             signature.endsWith("void render(float,long,boolean)")) {
                         names.render = value;
@@ -133,10 +149,12 @@ record StartupNames(String client, String renderer, String overlay, String loadi
                 }
             }
         }
+
         if (names.loaded == null && completion != null) {
             names.loaded = completion;
             names.completionCallback = true;
         }
+
         return names.finish(NAMED);
     }
 
@@ -148,12 +166,14 @@ record StartupNames(String client, String renderer, String overlay, String loadi
         String header = in.readLine();
         boolean v1 = "v1\tofficial\tintermediary".equals(header);
         if (!v1 && !"tiny\t2\t0\tofficial\thashed".equals(header)) return null;
+
         Translation names = new Translation();
         names.renderDesc = renderDesc;
         names.completionCallback = completionCallback;
         String owner = "";
         String ownerClass = v1 ? "CLASS\t" : "c\t";
         String ownerMethod = v1 ? "METHOD\t" : "\tm\t";
+
         for (String line; (line = in.readLine()) != null;) {
             if (line.startsWith(ownerClass)) {
                 String[] fields = line.split("\t", -1);
@@ -166,6 +186,7 @@ record StartupNames(String client, String renderer, String overlay, String loadi
                 names.translateMethod(this, owner, fields[2], fields[3], fields[4]);
             }
         }
+
         return names.finish(this);
     }
 
@@ -176,6 +197,7 @@ record StartupNames(String client, String renderer, String overlay, String loadi
         names.completionCallback = completionCallback;
         try (BufferedReader in = Files.newBufferedReader(path)) {
             if (!"tsrg2 left right".equals(in.readLine())) return null;
+
             String owner = "";
             for (String line; (line = in.readLine()) != null;) {
                 if (line.isEmpty() || line.startsWith("\t\t")) continue;
@@ -190,6 +212,7 @@ record StartupNames(String client, String renderer, String overlay, String loadi
                 }
             }
         }
+
         return names.finish(this);
     }
 }

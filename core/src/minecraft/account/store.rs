@@ -36,6 +36,7 @@ impl Accounts {
         let uuid = profile.uuid;
         self.profiles.push(profile);
         self.ensure_active();
+
         Ok(uuid)
     }
 
@@ -52,9 +53,11 @@ impl Accounts {
         profile.cape = self.profiles[position].cape;
         let renamed_uuid = profile.uuid;
         self.profiles[position] = profile;
+
         if self.active == Some(uuid) {
             self.active = Some(renamed_uuid);
         }
+
         Ok(renamed_uuid)
     }
 
@@ -66,6 +69,7 @@ impl Accounts {
             ensure!(!self.contains(key), tr!("账户标识冲突。"));
             self.external.push(account);
         }
+
         self.ensure_active();
         Ok(())
     }
@@ -94,6 +98,7 @@ impl Accounts {
                 .any(|profile| profile.uuid == account.uuid),
             tr!("此玩家标识已由离线账户使用。")
         );
+
         if let Some(existing) = self
             .microsoft
             .iter_mut()
@@ -103,7 +108,9 @@ impl Accounts {
         } else {
             self.microsoft.push(account);
         }
+
         self.ensure_active();
+
         Ok(())
     }
 
@@ -120,6 +127,7 @@ impl Accounts {
             let position = self.position(uuid)?;
             self.profiles.remove(position);
         }
+
         self.ensure_active();
         Ok(())
     }
@@ -215,6 +223,7 @@ fn update<T>(
         .truncate(false)
         .open(directory.join("offline-accounts.lock"))?;
     let deadline = Instant::now() + Duration::from_secs(1);
+
     loop {
         match lock.try_lock() {
             Ok(()) => break,
@@ -224,18 +233,23 @@ fn update<T>(
             Err(error) => return Err(error).context(tr!("另一个进程正在修改相关数据")),
         }
     }
+
     let path = directory.join(FILE);
     let mut accounts = read_accounts(directory)?;
     let mut previous: std::collections::HashSet<_> = accounts.keys().collect();
     let result = edit(&mut accounts)?;
+
     write(&path, &accounts).context(tr!("写入账户文件"))?;
+
     for key in accounts.keys() {
         previous.remove(&key);
     }
+
     for key in previous {
         super::head::forget(directory, key);
         super::skin::forget_wardrobe(directory, key);
     }
+
     Ok((accounts, result))
 }
 
@@ -247,6 +261,7 @@ fn write(path: &Path, accounts: &Accounts) -> Result<()> {
     staged.flush()?;
     staged.as_file().sync_all()?;
     staged.persist(path)?;
+
     Ok(())
 }
 
@@ -312,12 +327,14 @@ impl Sessions {
             .find(|a| a.uuid == uuid)
             .context(tr!("该账户已被修改或移除"))?;
         let original = credential(&account);
+
         if let Some(entry) = &*cached
             && entry.credential == original
             && entry.session.reusable()
         {
             return Ok(entry.session.clone());
         }
+
         *cached = None;
         let (refreshed, session) = refresh(&account)?;
         let renewed = credential(&refreshed);
@@ -338,6 +355,7 @@ impl Sessions {
             credential: renewed,
             session: session.clone(),
         });
+
         Ok(session)
     }
 }

@@ -9,6 +9,7 @@ fn rejects_wrong_platform_and_unrelated_paths() {
     ));
     assert!(eligible("LINUX/ARM64/libmixed.so"));
     assert!(!eligible("Linux-Musl/aarch64/libwrong.so"));
+
     for path in [
         "notlinux-aarch64/x.so",
         "../linux-arm64/x.so",
@@ -17,6 +18,7 @@ fn rejects_wrong_platform_and_unrelated_paths() {
     ] {
         assert!(!eligible(path));
     }
+
     assert!(elf::parse(&[0; 64]).is_err());
 }
 
@@ -59,21 +61,25 @@ fn voice_and_cache() -> Result<()> {
     let mut plan = Plan::default();
     let jar = std::env::var("BAMBOO_TEST_VOICE_JAR")?;
     let mut budget = Budget::default();
+
     plan.scan(Path::new(&jar), Some(Loader::Forge), &mut budget)?;
     assert!(plan.approved.is_empty());
     plan.scan(Path::new(&jar), Some(Loader::Fabric), &mut budget)?;
     assert_eq!(plan.approved.len(), 4);
     let sdk = std::env::var("BAMBOO_ANDROID_JNI_SDK")?;
     let mut runtime = Versions::new();
+
     for n in plan.needs.keys() {
         let image = elf::parse(&fs::read(Path::new(&sdk).join("glibc-libs").join(n))?)?;
         runtime.insert(n.clone(), image.exports);
     }
+
     assert!(resolve(plan.needs, runtime, |_| unreachable!())?.is_empty());
     let temp = tempfile::tempdir()?;
     let lib = "libm.so.6";
     let bytes = fs::read(Path::new(&sdk).join("glibc-libs").join(lib))?;
     let hash = sha(&bytes);
+
     cache_image(temp.path(), lib, &hash, || Ok(bytes.clone()))?;
     cache_image(temp.path(), lib, &hash, || unreachable!())?;
     let file = temp.path().join(&hash).join(lib);
@@ -82,6 +88,7 @@ fn voice_and_cache() -> Result<()> {
     assert!(cache_image(temp.path(), lib, &hash, || Ok(vec![])).is_err());
     cache_image(temp.path(), lib, &hash, || Ok(bytes))?;
     assert_eq!(sha(&fs::read(file)?), hash);
+
     Ok(())
 }
 
@@ -101,6 +108,7 @@ fn debian_payloads() -> Result<()> {
     let helper = std::env::var("BAMBOO_GUEST_HELPER")?;
     let mut jar = ZipArchive::new(File::open(helper)?)?;
     let mut runtime = String::new();
+
     jar.by_name("bamboo-glibc/versions.tsv")?
         .read_to_string(&mut runtime)?;
     let mut available: Versions = runtime
@@ -111,6 +119,7 @@ fn debian_payloads() -> Result<()> {
         })
         .collect();
     let mut needs = Versions::new();
+
     for row in include_str!("../../../core/src/minecraft/launch/guest/debian.tsv").lines() {
         let f: Vec<_> = row.split('\t').collect();
         let deb = fs::read(Path::new(&dir).join(Path::new(f[5]).file_name().unwrap()))?;
@@ -120,11 +129,14 @@ fn debian_payloads() -> Result<()> {
         let image = elf::parse(&data)?;
         assert_eq!(image.soname.as_deref(), Some(f[0]));
         assert!(available.insert(f[0].to_owned(), image.exports).is_none());
+
         for (n, v) in image.needs {
             needs.entry(n).or_default().extend(v);
         }
     }
+
     assert!(resolve(needs, available, |n| anyhow::bail!("missing {n}"))?.is_empty());
+
     Ok(())
 }
 
@@ -135,6 +147,7 @@ fn debian_network() -> Result<()> {
     let root = Path::new(&dir);
     let provider = Provider::new(root)?;
     let (_, png) = provider.get("libpng16.so.16")?;
+
     assert!(png.needs.contains_key("libz.so.1"));
     let (hash, _) = provider.get("libz.so.1")?;
     assert!(
@@ -143,6 +156,7 @@ fn debian_network() -> Result<()> {
             .join("libz.so.1")
             .is_file()
     );
+
     Ok(())
 }
 
@@ -153,6 +167,7 @@ fn launch_manifest_is_private_and_minimal() -> Result<()> {
     let fixtures = std::env::var("BAMBOO_DEBIAN_FIXTURES")?;
     let root = tempfile::tempdir()?;
     let mods = root.path().join("mods");
+
     fs::create_dir(&mods)?;
     let log = root.path().join("log");
     File::create(&log)?;
@@ -172,6 +187,7 @@ fn launch_manifest_is_private_and_minimal() -> Result<()> {
     let png = fields("libpng16.so.16\t");
     let z = fields("libz.so.1\t");
     let bytes = fs::read(Path::new(&fixtures).join(Path::new(png[2]).file_name().unwrap()))?;
+
     jar.write_all(&bytes)?;
     jar.finish()?;
     let cache = root.path().join("glibc-guest/dependencies");
@@ -215,6 +231,7 @@ fn launch_manifest_is_private_and_minimal() -> Result<()> {
         &mut Vec::new(),
     )?;
     assert!(!next.path().join("guest-images.tsv").exists());
+
     Ok(())
 }
 
@@ -241,6 +258,7 @@ fn classpath_only_uses_selected_libraries() -> Result<()> {
         sources.paths()?,
         BTreeMap::from([(chosen.canonicalize()?, None)])
     );
+
     Ok(())
 }
 
@@ -255,10 +273,12 @@ fn original_codec_jars_and_nested_libraries() -> Result<()> {
     let mut outer = zip::ZipWriter::new(File::create(tmp.path().join("mod.jar"))?);
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
     outer.start_file("fabric.mod.json", options)?;
     outer.write_all(b"{}")?;
     outer.start_file("META-INF/jars/broken.jar", options)?;
     outer.write_all(&[0; 64])?;
+
     for file in [
         "lz4-java-1.8.0.jar",
         "snappy-java-1.1.10.12.jar",
@@ -270,6 +290,7 @@ fn original_codec_jars_and_nested_libraries() -> Result<()> {
         outer.start_file(format!("META-INF/jars/{file}"), options)?;
         std::io::copy(&mut File::open(jar)?, &mut outer)?;
     }
+
     outer.finish()?;
     assert_eq!(plan.approved.len(), 4);
     let mut nested = Plan::default();
@@ -285,6 +306,7 @@ fn original_codec_jars_and_nested_libraries() -> Result<()> {
     let mut blocked = Plan::default();
     blocked.scan(&source, Some(Loader::Fabric), &mut limited)?;
     assert!(blocked.approved.is_empty());
+
     Ok(())
 }
 
@@ -296,10 +318,12 @@ fn sqlite_jdbc_respects_android_and_user_overrides() -> Result<()> {
     let fixtures = std::env::var("BAMBOO_CODEC_FIXTURES")?;
     let mut jar = ZipArchive::new(File::open(Path::new(&fixtures).join("lz4-java-1.8.0.jar"))?)?;
     let mut bytes = Vec::new();
+
     jar.by_name("net/jpountz/util/linux/aarch64/liblz4-java.so")?
         .read_to_end(&mut bytes)?;
     let mods = root.path().join("mods");
     fs::create_dir(&mods)?;
+
     for (android, custom) in [(false, false), (true, false), (false, true)] {
         let mut jar = zip::ZipWriter::new(File::create(mods.join("jdbc.jar"))?);
         let options = zip::write::SimpleFileOptions::default();
@@ -310,18 +334,22 @@ fn sqlite_jdbc_respects_android_and_user_overrides() -> Result<()> {
             options,
         )?;
         jar.write_all(&bytes)?;
+
         if android {
             jar.start_file(
                 "example/sqlite/native/Linux-Android/aarch64/libsqlitejdbc.so",
                 options,
             )?;
         }
+
         jar.finish()?;
         let session = tempfile::tempdir_in(root.path())?;
         let mut jvm = Vec::new();
+
         if custom {
             jvm.push("-Dexample.sqlite.lib.path=/user".into());
         }
+
         let before = jvm.clone();
         prepare(
             Sources {
@@ -348,5 +376,6 @@ fn sqlite_jdbc_respects_android_and_user_overrides() -> Result<()> {
             assert_eq!(fs::read(dir.join("libsqlitejdbc.so"))?, bytes);
         }
     }
+
     Ok(())
 }

@@ -16,9 +16,11 @@ fn latest(path: &Path, previous: Option<Stamp>) -> (Option<Stamp>, Option<String
     let Some(current) = stamp(path) else {
         return (None, Some(tr!("等待游戏写入日志").to_owned()));
     };
+
     if previous.as_ref() == Some(&current) {
         return (previous, None);
     }
+
     let text = match read_tail(path) {
         Ok(data) => {
             let mut lines = data.lines().rev().take(16).collect::<Vec<_>>();
@@ -40,9 +42,11 @@ impl AppShell {
         if self.route != Route::Detail(id) || self.detail.tab != DetailTab::Logs {
             return;
         }
+
         let Some(tail) = &mut self.detail.logs.live else {
             return;
         };
+
         if tail.pending
             || Instant::now() < tail.next
             || self
@@ -53,9 +57,11 @@ impl AppShell {
         {
             return;
         }
+
         let path = tail.path.clone();
         let record = tail.record;
         let previous = tail.stamp.take();
+
         tail.pending = true;
         let source = path.clone();
         let read = cx
@@ -73,15 +79,18 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 tail.stamp = stamp;
                 tail.pending = false;
                 tail.next = Instant::now() + Duration::from_millis(600);
+
                 if let Some(content) = content
                     && tail.text != content
                 {
                     if tail.scroll.offset().y + tail.scroll.max_offset().y <= SPACE_S1 {
                         tail.scroll.scroll_to_bottom();
                     }
+
                     tail.text = content;
                     cx.notify();
                 }
@@ -98,6 +107,7 @@ impl AppShell {
             .filter(|s| s.record_id == record)
             .and_then(|s| s.process.as_ref())
             .is_some_and(|p| p.stop_game(mode));
+
         if accepted {
             self.notify_message(
                 if mode == Stop::Force {
@@ -123,9 +133,11 @@ impl AppShell {
                 Some((key, item, s, pid))
             })
             .collect::<Vec<_>>();
+
         if sessions.is_empty() {
             return None;
         }
+
         sessions.sort_by_key(|(key, _, _, _)| *key);
         let mut panel = self
             .workspace_panel(cx)
@@ -137,6 +149,7 @@ impl AppShell {
                     .gap(SPACE_S2)
                     .children(sessions.iter().map(|(key, item, _, pid)| {
                         let key = *key;
+
                         Button::new(("live-game", key), format!("{} - PID {pid}", item.name))
                             .tile()
                             .variant(ButtonVariant::Outline)
@@ -155,10 +168,12 @@ impl AppShell {
                             }))
                     })),
             );
+
         let Some((_, item, session, _)) = sessions.into_iter().find(|(key, _, _, _)| *key == id)
         else {
             return Some((panel, false));
         };
+
         let record = session.record_id;
         let name = item.name.clone();
         let tail = self
@@ -184,6 +199,7 @@ impl AppShell {
             .gap(SPACE_S2)
             .children(sources.into_iter().map(|(key, label, path)| {
                 let active = tail.is_some_and(|t| t.path == path);
+
                 Button::new(key, label)
                     .tile()
                     .size(ControlSize::Small)
@@ -204,6 +220,7 @@ impl AppShell {
                         cx.notify();
                     }))
             }));
+
         panel = panel.child(
             row()
                 .flex_wrap()
@@ -253,12 +270,14 @@ impl AppShell {
                         ),
                 ),
         );
+
         if let Some(tail) = tail {
             panel = panel.child(
                 self.log_viewport("game-live-output", &tail.scroll, tail.text.clone(), cx)
                     .flex_1(),
             );
         }
+
         Some((panel, tail.is_some()))
     }
 }

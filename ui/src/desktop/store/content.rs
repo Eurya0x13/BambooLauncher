@@ -58,6 +58,7 @@ fn pack_directory(instance: &Path, folder: PackDirectory, world: Option<&str>) -
         super::real_directory(&game)?;
         game
     };
+
     let path = owner.join(folder.name());
     super::real_directory(&path)?;
     Ok(path)
@@ -77,10 +78,12 @@ pub(in crate::desktop) fn installed_content(
         })
         .collect();
     let mut installed = Vec::new();
+
     for folder in PackDirectory::INSTANCE {
         let path = pack_directory(instance, folder, None)?;
         installed.extend(scan_directory(&path, folder, None, &mut records)?);
     }
+
     for world in worlds {
         let folder = PackDirectory::DataPacks;
         let path = pack_directory(instance, folder, Some(&world.folder))?;
@@ -91,6 +94,7 @@ pub(in crate::desktop) fn installed_content(
             &mut records,
         )?);
     }
+
     Ok(installed)
 }
 
@@ -113,16 +117,20 @@ fn scan_directory(
         Err(error) => return Err(error).with_context(|| tr_format!("读取 {}", path.display())),
     };
     let mut installed = Vec::new();
+
     for entry in entries {
         let entry = entry?;
         let Ok(filename) = entry.file_name().into_string() else {
             continue;
         };
+
         if !valid_content_name(&filename) {
             continue;
         }
+
         let file_type = entry.file_type()?;
         let world = world.map(str::to_owned);
+
         if file_type.is_file() && valid_zip_name(&filename) {
             let existing = records.remove(&(folder, world.clone(), filename.clone()));
             installed.push(existing.unwrap_or_else(|| ContentRecord {
@@ -149,7 +157,9 @@ fn scan_directory(
             });
         }
     }
+
     installed.sort_by(|a, b| a.name.cmp(&b.name).then(a.filename.cmp(&b.filename)));
+
     Ok(installed)
 }
 
@@ -166,6 +176,7 @@ pub(in crate::desktop) fn install_content(
     let release = record.release.as_ref().context(tr!("缺少安装版本信息"))?;
     let folder = pack_directory(instance, record.folder, record.world.as_deref())?;
     let mut records = read_manifest(instance)?;
+
     records.retain(|item| {
         item.kind != record.kind
             || item.world != record.world
@@ -195,6 +206,7 @@ pub(in crate::desktop) fn install_content(
         })?;
     records.retain(|item| !same_location(item, &record));
     records.push(record.clone());
+
     if let Err(error) = super::write(&instance.join(MANIFEST), &records) {
         if let Err(cleanup) = fs::remove_file(&path) {
             return Err(error.context(tr_format!(
@@ -203,8 +215,10 @@ pub(in crate::desktop) fn install_content(
                 cleanup = cleanup
             )));
         }
+
         return Err(error.context(tr!("保存内容记录")));
     }
+
     Ok(record)
 }
 
@@ -241,8 +255,10 @@ pub(in crate::desktop) fn remove_content(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error).with_context(|| tr_format!("读取 {}", path.display())),
     };
+
     if saved.is_some() {
         records.retain(|item| !same_location(item, content));
+
         if let Err(error) = super::write(&instance.join(MANIFEST), &records) {
             if let Some(pending) = pending
                 && fs::rename(pending.path().join("content"), &path).is_err()
@@ -254,9 +270,11 @@ pub(in crate::desktop) fn remove_content(
                     error = error
                 ));
             }
+
             return Err(error.context(tr!("保存内容记录")));
         }
     }
+
     Ok(pending)
 }
 

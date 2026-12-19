@@ -76,6 +76,7 @@ pub(super) fn register(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
             "prepare_curseforge_pack",
             move |request: WithSource<CursePack>| {
                 let target = request.target;
+
                 Job::start_curseforge_pack(
                     DownloadOptions::default(),
                     curseforge::PackRequest {
@@ -108,6 +109,7 @@ pub(super) fn register(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
             },
         )?;
         let data = root.clone();
+
         start(
             module,
             "prepare_migration",
@@ -131,6 +133,7 @@ pub(super) fn migration(lua: &Lua) -> mlua::Result<()> {
         module.query("inspect_pack", |path: String| {
             migration::LocalPack::open(PathBuf::from(path).into())
         })?;
+
         module.data("has_level_file", |path: String| {
             Ok(world::has_level_file(Path::new(&path)))
         })
@@ -148,6 +151,7 @@ pub(super) fn packs(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
                 modrinth::ExportPlan::scan(source).map(Arc::new)
             })
             .map_err(native_error)?;
+
             task::bind(lua, job, |lua, plan| {
                 Ok(Value::UserData(
                     lua.create_userdata(ExportPlan(plan.as_ref().clone()))?,
@@ -169,6 +173,7 @@ pub(super) fn packs(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
                 .map(Arc::new)
             })
             .map_err(native_error)?;
+
             task::bind(lua, job, |lua, plan| {
                 Ok(Value::UserData(
                     lua.create_userdata(UpdatePlan(plan.as_ref().clone()))?,
@@ -176,6 +181,7 @@ pub(super) fn packs(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
             })
         })?;
         let data = root.clone();
+
         module.function(
             "prepare_update",
             move |lua, (plan, request): (AnyUserData, Value)| {
@@ -191,6 +197,7 @@ pub(super) fn packs(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
                     |_, _| Ok(()),
                 )
                 .map_err(native_error)?;
+
                 bind(lua, job)
             },
         )
@@ -275,16 +282,20 @@ impl UserData for UpdatePlan {
             |lua, plan, (game, conflicts): (String, Value)| {
                 let choices: Vec<usize> = decode(lua, conflicts)?;
                 let mut conflicts = BTreeSet::new();
+
                 for choice in choices {
                     if !(1..=plan.0.review.conflicts.len()).contains(&choice) {
                         return Err(mlua::Error::runtime("Pack conflict index is out of range"));
                     }
+
                     conflicts.insert(choice - 1);
                 }
+
                 let changes = plan
                     .0
                     .changes(Path::new(&game), &conflicts)
                     .map_err(native_error)?;
+
                 encode(lua, &changes)
             },
         );
@@ -311,6 +322,7 @@ impl UserData for ExportPlan {
                 )?;
                 files.raw_set(index + 1, record)?;
             }
+
             Ok(files)
         });
         fields.add_field_method_get("lookup_failed", |_, plan| Ok(plan.0.lookup_failed));
@@ -322,6 +334,7 @@ impl UserData for ExportPlan {
             "write",
             |lua, plan, (directory, saves, local): (String, bool, bool)| {
                 let plan = plan.0.clone();
+
                 super::module::background(lua, "lua-pack-export-write", move || {
                     plan.write(
                         Path::new(&directory),
@@ -396,6 +409,7 @@ impl UserData for Installation {
                         update_info.raw_set("sha1", update.sha1.as_str())?;
                         updates.raw_set(index + 1, update_info)?;
                     }
+
                     info.raw_set("updates", updates)?;
                 }
                 InstallResult::Content(content) => {
@@ -413,11 +427,13 @@ impl UserData for Installation {
                     info.raw_set("mods", encode(lua, &pack.mods)?)?;
                     info.raw_set("required_java", pack.runtime.required_java)?;
                     info.raw_set("launch_version", pack.runtime.launch_version.as_str())?;
+
                     if let Some(icon) = &pack.icon {
                         info.raw_set("icon", lua.create_string(icon)?)?;
                     }
                 }
             }
+
             Ok(info)
         });
     }

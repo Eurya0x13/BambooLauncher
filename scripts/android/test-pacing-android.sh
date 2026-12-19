@@ -3,11 +3,23 @@
 # for the active window. Does not install apps or change display settings.
 set -euo pipefail
 serial=${1:?pass the adb serial of a device with the pacing probe installed}
-if (( $# > 2 )); then echo "Usage: $0 adb-serial [expected-pacing.apk]" >&2; exit 2; fi
+
+if (( $# > 2 )); then
+    echo "Usage: $0 adb-serial [expected-pacing.apk]" >&2
+    exit 2
+fi
+
 app=com.eurya0x13.bamboo.launcher.gameprobe
 dir=files/pacing-checks
-phone() { adb -s "$serial" "$@"; }
-private() { phone shell run-as "$app" "$@"; }
+
+phone() {
+    adb -s "$serial" "$@"
+}
+
+private() {
+    phone shell run-as "$app" "$@"
+}
+
 if [[ -n "$(phone shell pidof "$app:game" || true)" ]]; then
     echo 'Close the running game probe before running these checks.' >&2
     exit 1
@@ -20,8 +32,10 @@ if (( $# == 2 )); then
     [[ "$installed" == "$expected" ]] \
         || { echo 'Installed probe APK differs from the expected build.' >&2; exit 1; }
 fi
+
 private mkdir -p files
 private mkdir "$dir"
+
 # Invoked by the EXIT trap, including failed device assertions.
 # shellcheck disable=SC2329
 cleanup() {

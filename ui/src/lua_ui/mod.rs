@@ -49,6 +49,7 @@ struct WindowCommands {
 impl WindowCommands {
     fn take_palette(&self, appearance: Appearance) -> Option<Palette> {
         let (dark, light) = self.theme.take()?;
+
         Some(match appearance {
             Appearance::Dark => dark,
             Appearance::Light => light,
@@ -75,11 +76,13 @@ pub fn run(path: &Path) -> Result<()> {
     application().with_assets(LauncherAssets).run(move |cx| {
         init(cx);
         register_fonts(cx);
+
         if let Some(colors) = commands.take_palette(spec.theme) {
             spec.theme.apply_palette(colors, cx);
         } else {
             spec.theme.apply(cx);
         }
+
         let bounds = Bounds::centered(None, size(px(spec.width), px(spec.height)), cx);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
@@ -89,6 +92,7 @@ pub fn run(path: &Path) -> Result<()> {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
+
         match open_window(options, cx, |window, cx| {
             cx.new(|cx| LuaView::new(runtime, spec.content, commands, window, cx))
         }) {
@@ -107,6 +111,7 @@ pub fn run(path: &Path) -> Result<()> {
             }
         }
     });
+
     match open_error.take() {
         Some(error) => Err(error).context("Open Lua UI window"),
         None => Ok(()),
@@ -131,6 +136,7 @@ fn register(lua: &Lua, commands: Rc<WindowCommands>) -> mlua::Result<()> {
                         Some("light") => Appearance::Light,
                         _ => return Err(mlua::Error::runtime("expected theme 'dark' or 'light'")),
                     };
+
                     Ok(WindowSpec {
                         title: options
                             .raw_get::<Option<String>>("title")?
@@ -170,6 +176,7 @@ fn register(lua: &Lua, commands: Rc<WindowCommands>) -> mlua::Result<()> {
                     Ok(())
                 })?,
             )?;
+
             Ok(module)
         })?,
     )
@@ -212,6 +219,7 @@ impl LuaView {
         };
         set_error(&mut view.binding_error, result);
         view.refresh(window, cx);
+
         if view.content.as_ref().is_some_and(Widget::needs_polling) {
             let weak = cx.weak_entity();
             window
@@ -220,6 +228,7 @@ impl LuaView {
                         cx.background_executor()
                             .timer(Duration::from_millis(100))
                             .await;
+
                         if !matches!(
                             cx.update(|window, cx| {
                                 weak.update(cx, |view, cx| view.refresh(window, cx))
@@ -232,6 +241,7 @@ impl LuaView {
                 })
                 .detach();
         }
+
         view
     }
 
@@ -240,15 +250,18 @@ impl LuaView {
             window.remove_window();
             return;
         }
+
         let mut update = Update::default();
         if let Some(content) = &mut self.content {
             content.refresh(window, cx, &mut update);
         }
+
         let appearance = Appearance::current(cx);
         if let Some(colors) = self.commands.take_palette(appearance) {
             appearance.apply_palette(colors, cx);
             update.changed = true;
         }
+
         if set_error(&mut self.binding_error, update.error.map_or(Ok(()), Err)) || update.changed {
             cx.notify();
         }
@@ -263,6 +276,7 @@ impl LuaView {
         if set_error(&mut self.callback_error, result) {
             cx.notify();
         }
+
         self.refresh(window, cx);
     }
 }
@@ -272,9 +286,11 @@ fn set_error(slot: &mut Option<String>, result: mlua::Result<()>) -> bool {
     if *slot == error {
         return false;
     }
+
     if let Some(text) = &error {
         eprintln!("Lua UI: {text}");
     }
+
     *slot = error;
     true
 }
@@ -282,6 +298,7 @@ fn set_error(slot: &mut Option<String>, result: mlua::Result<()>) -> bool {
 impl Render for LuaView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
+
         TEXT_BODY
             .apply(div().size_full().flex().flex_col())
             .bg(colors.canvas)

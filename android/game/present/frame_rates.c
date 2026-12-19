@@ -129,6 +129,7 @@ static unsigned pending_fields(const SubmittedFrame *frame) {
     if (frame->draw_epoch != rates.draw_epoch) fields &= ~READ_GPU;
     if (frame->draw_epoch != rates.draw_epoch && frame->hud_epoch != rates.hud_epoch)
         fields &= ~READ_PRESENT;
+
     return fields;
 }
 
@@ -138,6 +139,7 @@ static void account_present_time(int64_t present, bool missing) {
             rates.observed_ns += (uint64_t)(present - rates.interval_anchor);
             rates.observed_intervals++;
         }
+
         rates.last_present = present;
         rates.interval_anchor = present;
         rates.presented++;
@@ -158,6 +160,7 @@ static void account_draw_sample(const SubmittedFrame *frame, EGLnsecsANDROID pre
         if (budget > 0) {
             rates.feedback.budget_ns = bamboo_draw_gpu_budget(rates.feedback.budget_ns,
                 frame->started_ns, frame->swap_ns, gpu);
+
             // Rendering complete measures readiness. Reads-done would include
             // compositor ownership and move the wake earlier as the queue fills.
             const int64_t tail = gpu > frame->swap_ns ? gpu - frame->swap_ns : 0;
@@ -166,6 +169,7 @@ static void account_draw_sample(const SubmittedFrame *frame, EGLnsecsANDROID pre
             rates.gpu_sequence = frame->sequence;
         }
     }
+
     if (present > 0 && frame->sequence > rates.feedback.sequence) {
         rates.feedback.sequence = frame->sequence;
         rates.feedback.target_ns = frame->target_ns;
@@ -183,6 +187,7 @@ static void retire_hud_frame(const SubmittedFrame *frame) {
             rates.last_latch = frame->latch;
             const unsigned threshold = rates.seen_real_present
                 ? LATCH_FALLBACK_AFTER_PRESENT : LATCH_FALLBACK_INITIAL;
+
             if (++rates.latch_only_streak >= threshold) {
                 rates.using_fallback = true;
                 rates.next_probe_ns = monotonic_ns() + NS_PER_SECOND;
@@ -193,6 +198,7 @@ static void retire_hud_frame(const SubmittedFrame *frame) {
     } else if (rates.track_latch && frame->queried_display) {
         if (frame->present > rates.last_probe) {
             rates.last_probe = frame->present;
+
             if (++rates.recovery_streak >= 2) {
                 rates.using_fallback = false;
                 rates.seen_real_present = true;
@@ -201,6 +207,7 @@ static void retire_hud_frame(const SubmittedFrame *frame) {
             rates.recovery_streak = 0;
         }
     }
+
     if (rates.using_fallback != was_fallback) {
         // Never measure a duration between a latch and a scanout timestamp.
         rates.interval_anchor = rates.last_present = 0;
@@ -209,11 +216,13 @@ static void retire_hud_frame(const SubmittedFrame *frame) {
         RATES_LOG("BAMBOO_FRAME_RATES source=%s",
                   rates.using_fallback ? "composition_latch" : "display_present");
     }
+
     if (!rates.using_fallback && !frame->queried_display) {
         // A latch-only frame can retire after an older recovery probe.
         mark_missing_present();
         return;
     }
+
     if (rates.using_fallback) {
         rates.fallback_used = true;
         account_present_time(frame->latch, frame->latch <= 0);
@@ -226,6 +235,7 @@ static void retire_hud_frame(const SubmittedFrame *frame) {
 static void *read_frame_times(void *unused) {
     (void)unused;
     pthread_mutex_lock(&rates.lock);
+
     while (!rates.stopping) {
         // Read later frames before EGL evicts them, but retire in submission
         // order so a late receipt never gets discarded as an older timestamp.
@@ -234,9 +244,11 @@ static void *read_frame_times(void *unused) {
             if (frame->hud_epoch == rates.hud_epoch) {
                 retire_hud_frame(frame);
             }
+
             rates.head = (rates.head + 1) % QUEUE_CAPACITY;
             rates.count--;
         }
+
         SubmittedFrame *frame = NULL;
         for (unsigned i = 0; i < rates.count; ++i) {
             SubmittedFrame *candidate = &rates.queue[(rates.head + i) % QUEUE_CAPACITY];
@@ -245,6 +257,7 @@ static void *read_frame_times(void *unused) {
                 break;
             }
         }
+
         if (!frame) {
             pthread_cond_wait(&rates.changed, &rates.lock);
             continue;
@@ -254,10 +267,12 @@ static void *read_frame_times(void *unused) {
         const bool hud = frame->hud_epoch == rates.hud_epoch;
         const bool draw = frame->draw_epoch == rates.draw_epoch;
         const bool sample = pending & READ_PRESENT;
+
         // Keep real feedback for the controller. HUD-only fallback probes share
         // the latch query and retry the same frame while its fence is pending.
         bool display_time = rates.primary_field == EGL_DISPLAY_PRESENT_TIME_ANDROID &&
             (!rates.using_fallback || draw || frame->queried_display);
+
         if (sample && hud && rates.track_latch && !display_time) {
             const uint64_t now = monotonic_ns();
             if (now >= rates.next_probe_ns) {
@@ -265,22 +280,27 @@ static void *read_frame_times(void *unused) {
                 rates.next_probe_ns = now + NS_PER_SECOND;
             }
         }
+
         EGLint fields[3];
         EGLint count = 0;
         const int present_index = sample && display_time ? count++ : -1;
         const int latch_index = sample && hud && (rates.track_latch || !display_time) ? count++
             : -1;
         const int gpu_index = pending & READ_GPU ? count++ : -1;
+
         if (present_index >= 0) fields[present_index] = EGL_DISPLAY_PRESENT_TIME_ANDROID;
         if (latch_index >= 0) fields[latch_index] = rates.track_latch
             ? EGL_COMPOSITION_LATCH_TIME_ANDROID : rates.primary_field;
+
         if (gpu_index >= 0) fields[gpu_index] = EGL_RENDERING_COMPLETE_TIME_ANDROID;
+
         const EGLuint64KHR id = frame->id;
         const EGLDisplay display = rates.display;
         const EGLSurface surface = rates.surface;
         const PFNEGLGETFRAMETIMESTAMPSANDROIDPROC read = rates.read;
         const uint64_t binding = rates.binding;
         const uint64_t age = rates.sequence - frame->sequence;
+
         rates.querying = true;
         pthread_mutex_unlock(&rates.lock);
 
@@ -290,23 +310,29 @@ static void *read_frame_times(void *unused) {
 
         pthread_mutex_lock(&rates.lock);
         rates.querying = false;
+
         if (binding != rates.binding) {
             pthread_cond_broadcast(&rates.changed);
             continue;
         }
+
         const EGLnsecsANDROID present = read_ok && present_index >= 0
             ? times[present_index] : EGL_TIMESTAMP_INVALID_ANDROID;
         const EGLnsecsANDROID latch = read_ok && latch_index >= 0
             ? times[latch_index] : EGL_TIMESTAMP_INVALID_ANDROID;
         if (latch > 0) frame->latch = latch;
+
         const EGLnsecsANDROID gpu = read_ok && gpu_index >= 0
             ? times[gpu_index] : EGL_TIMESTAMP_INVALID_ANDROID;
         account_draw_sample(frame, present, gpu);
         frame->waiting &= ~pending;
+
         if (present_index >= 0) {
             if (age == LATE_PRESENT_AGE && error == EGL_BAD_ACCESS) rates.short_history = true;
+
             frame->present = present;
             frame->queried_display = true;
+
             // BLAST can leave both fields pending on a replaced buffer. A
             // delayed transaction callback looks identical. Keep real gaps
             // between confirmed presents and mark this sample as uncertain.
@@ -314,8 +340,10 @@ static void *read_frame_times(void *unused) {
                 frame->unresolved = present == EGL_TIMESTAMP_PENDING_ANDROID &&
                     latch_index >= 0 && times[latch_index] == EGL_TIMESTAMP_PENDING_ANDROID;
             }
+
             frame->missing_present = !frame->unresolved &&
                 (!read_ok || present == EGL_TIMESTAMP_PENDING_ANDROID);
+
             if (present == EGL_TIMESTAMP_PENDING_ANDROID &&
                 (age < MAX_QUERY_AGE || (age == MAX_QUERY_AGE && !rates.short_history &&
                                          frame->hud_epoch == rates.hud_epoch))) {
@@ -324,7 +352,9 @@ static void *read_frame_times(void *unused) {
         } else if (latch == EGL_TIMESTAMP_PENDING_ANDROID && age < MAX_QUERY_AGE) {
             frame->waiting |= READ_PRESENT;
         }
+
         if (gpu == EGL_TIMESTAMP_PENDING_ANDROID && age < MAX_QUERY_AGE) frame->waiting |= READ_GPU;
+
         // A pending query can refresh Android's Surface cache. Give fences
         // time to resolve and retry only fields still missing.
         if (frame->waiting) {
@@ -336,7 +366,9 @@ static void *read_frame_times(void *unused) {
             }
         }
     }
+
     pthread_mutex_unlock(&rates.lock);
+
     return NULL;
 }
 
@@ -346,12 +378,14 @@ static void bind_egl(EGLDisplay display, EGLSurface surface) {
     const char *extensions = eglQueryString(display, EGL_EXTENSIONS);
     const char *name = "EGL_ANDROID_get_frame_timestamps";
     const char *entry = extensions ? strstr(extensions, name) : NULL;
+
     if (!entry || (entry != extensions && entry[-1] != ' ') ||
         (entry[strlen(name)] != '\0' && entry[strlen(name)] != ' ')) {
         if (!extensions) (void)eglGetError();
         RATES_LOG("BAMBOO_FRAME_RATES egl_ext=missing");
         return;
     }
+
     const PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC supported =
         (PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC)eglGetProcAddress(
             "eglGetFrameTimestampSupportedANDROID");
@@ -359,19 +393,23 @@ static void bind_egl(EGLDisplay display, EGLSurface surface) {
         (PFNEGLGETFRAMETIMESTAMPSANDROIDPROC)eglGetProcAddress("eglGetFrameTimestampsANDROID");
     const PFNEGLGETNEXTFRAMEIDANDROIDPROC next =
         (PFNEGLGETNEXTFRAMEIDANDROIDPROC)eglGetProcAddress("eglGetNextFrameIdANDROID");
+
     if (!supported || !read || !next) {
         (void)eglGetError();
         RATES_LOG("BAMBOO_FRAME_RATES egl_procs=missing");
         return;
     }
+
     const bool has_present = supported(display, surface, EGL_DISPLAY_PRESENT_TIME_ANDROID);
     if (!has_present) (void)eglGetError();
+
     const bool has_latch = supported(display, surface, EGL_COMPOSITION_LATCH_TIME_ANDROID);
     if (!has_latch) (void)eglGetError();
 
     EGLint primary_field = 0;
     bool track_latch = false;
     bool using_fallback = false;
+
     if (has_present) {
         primary_field = EGL_DISPLAY_PRESENT_TIME_ANDROID;
         track_latch = has_latch;
@@ -388,8 +426,10 @@ static void bind_egl(EGLDisplay display, EGLSurface surface) {
     }
 
     pthread_mutex_lock(&rates.lock);
+
     if (!rates.started)
         rates.started = pthread_create(&rates.thread, NULL, read_frame_times, NULL) == 0;
+
     if (rates.started) {
         rates.display = display;
         rates.surface = surface;
@@ -406,6 +446,7 @@ static void bind_egl(EGLDisplay display, EGLSurface surface) {
         RATES_LOG("BAMBOO_FRAME_RATES bound field=%s track_latch=%d fallback=%d",
                   timestamp_field_name(primary_field), (int)track_latch, (int)using_fallback);
     }
+
     pthread_mutex_unlock(&rates.lock);
 }
 
@@ -419,13 +460,16 @@ bool bamboo_frame_rates_before_swap(void *display, void *surface, bool measure_d
         if (swap.surface) bamboo_frame_rates_detach();
         if (hud || measure_draw) bind_egl(display, surface);
     }
+
     swap.frame = (SubmittedFrame){0};
     swap.valid = false;
+
     if (measure_draw && swap.next_id && swap.has_display_present && !swap.gpu_checked) {
         swap.gpu_checked = true;
         swap.track_gpu = swap.supported(display, surface, EGL_RENDERING_COMPLETE_TIME_ANDROID);
         if (!swap.track_gpu) (void)eglGetError();
     }
+
     const bool draw = measure_draw && swap.has_display_present && swap.track_gpu;
     if (!draw) bamboo_frame_rates_invalidate_draw();
     if (!hud && !draw) {
@@ -436,6 +480,7 @@ bool bamboo_frame_rates_before_swap(void *display, void *surface, bool measure_d
         pthread_mutex_lock(&rates.lock);
         const bool idle = !rates.querying && !bamboo_frame_rates_hud_epoch();
         pthread_mutex_unlock(&rates.lock);
+
         if (idle) {
             if (eglSurfaceAttrib(display, surface, EGL_TIMESTAMPS_ANDROID, EGL_FALSE)) {
                 swap.enabled = false;
@@ -444,10 +489,13 @@ bool bamboo_frame_rates_before_swap(void *display, void *surface, bool measure_d
                 swap.disable_failed = true;
             }
         }
+
         return false;
     }
+
     if (swap.next_id && !swap.enabled) {
         swap.enabled = eglSurfaceAttrib(display, surface, EGL_TIMESTAMPS_ANDROID, EGL_TRUE);
+
         if (!swap.enabled) {
             swap.next_id = NULL;
             const EGLint err = eglGetError();
@@ -455,11 +503,14 @@ bool bamboo_frame_rates_before_swap(void *display, void *surface, bool measure_d
             RATES_LOG("BAMBOO_FRAME_RATES enable_failed error=0x%x", (unsigned)err);
         }
     }
+
     if (swap.enabled) {
         swap.valid = swap.next_id(display, surface, &swap.frame.id);
         if (!swap.valid) (void)eglGetError();
     }
+
     swap.draw_active = draw && swap.enabled;
+
     return swap.draw_active;
 }
 
@@ -471,18 +522,22 @@ void bamboo_frame_rates_stage_draw(int64_t started_ns, int64_t swap_ns, int64_t 
 
 BambooDrawFeedback bamboo_frame_rates_draw_feedback(void) {
     if (!swap.draw_active) return (BambooDrawFeedback){0};
+
     pthread_mutex_lock(&rates.lock);
     BambooDrawFeedback feedback = rates.feedback;
     if (!feedback.sequence || !rates.gpu_sequence ||
         rates.sequence - feedback.sequence > MAX_QUERY_AGE ||
         rates.sequence - rates.gpu_sequence > MAX_QUERY_AGE)
         feedback = (BambooDrawFeedback){0};
+
     pthread_mutex_unlock(&rates.lock);
+
     return feedback;
 }
 
 void bamboo_frame_rates_invalidate_draw(void) {
     if (!swap.draw_active) return;
+
     swap.draw_active = false;
     swap.frame.started_ns = 0;
     pthread_mutex_lock(&rates.lock);
@@ -490,6 +545,7 @@ void bamboo_frame_rates_invalidate_draw(void) {
     rates.feedback = (BambooDrawFeedback){0};
     rates.gpu_sequence = 0;
     if (rates.count && !rates.querying) pthread_cond_signal(&rates.changed);
+
     pthread_mutex_unlock(&rates.lock);
 }
 
@@ -500,11 +556,14 @@ void bamboo_frame_rates_after_swap(bool submitted) {
     swap.frame = (SubmittedFrame){0};
     const bool draw = swap.draw_active && frame.started_ns > 0;
     if (!submitted || (!draw && !bamboo_frame_rates_hud_epoch())) return;
+
     pthread_mutex_lock(&rates.lock);
     const bool hud = bamboo_frame_rates_hud_epoch() != 0;
     if (hud || draw) {
         if (hud) rates.submitted++;
+
         frame.sequence = ++rates.sequence;
+
         if (valid && rates.count < QUEUE_CAPACITY) {
             frame.hud_epoch = hud ? rates.hud_epoch : 0;
             frame.draw_epoch = draw ? rates.draw_epoch : 0;
@@ -515,22 +574,26 @@ void bamboo_frame_rates_after_swap(bool submitted) {
         } else if (hud && rates.read) {
             mark_missing_present();
         }
+
         if (!rates.querying && rates.count && (draw || rates.count > QUERY_AGE ||
                                                query_due(&rates.queue[rates.head])))
             pthread_cond_signal(&rates.changed);
     }
+
     pthread_mutex_unlock(&rates.lock);
 }
 
 void bamboo_frame_rates_record_vulkan(uint64_t epoch, const int64_t *present_ns, unsigned count,
                                       bool incomplete) {
     pthread_mutex_lock(&rates.lock);
+
     if (epoch && epoch == bamboo_frame_rates_hud_epoch()) {
         rates.submitted++;
         rates.vulkan = true;
         if (incomplete) mark_missing_present();
         for (unsigned i = 0; i < count; ++i) account_present_time(present_ns[i], false);
     }
+
     pthread_mutex_unlock(&rates.lock);
 }
 
@@ -585,6 +648,7 @@ void bamboo_frame_rates_stop(void) {
     pthread_cond_signal(&rates.changed);
     pthread_mutex_unlock(&rates.lock);
     if (started) pthread_join(rates.thread, NULL);
+
     pthread_mutex_lock(&rates.lock);
     rates.stopping = rates.started = false;
     pthread_mutex_unlock(&rates.lock);
@@ -611,6 +675,7 @@ BambooFrameMetrics bamboo_frame_rates_snapshot(void) {
     pthread_mutex_lock(&rates.lock);
     const uint64_t now = monotonic_ns();
     const uint64_t elapsed = now - rates.sample_ns;
+
     if (bamboo_frame_rates_hud_epoch() && elapsed >= NS_PER_SECOND * 9 / 10) {
         metrics.submit_fps = frame_metric((
             rates.submitted - rates.sampled_submitted) * NS_PER_SECOND, elapsed, false);
@@ -620,6 +685,7 @@ BambooFrameMetrics bamboo_frame_rates_snapshot(void) {
         bool fresh = true;
         bool full_span = false;
         const bool estimated = rates.unresolved || rates.fallback_used;
+
         if (rates.last_present && !rates.missing_data && (!rates.vulkan || confirmed)) {
             // Use display time for a full stream. The worker may retire a
             // batch on either side of the UI's one-second polling boundary.
@@ -641,28 +707,35 @@ BambooFrameMetrics bamboo_frame_rates_snapshot(void) {
             if (confirmed && rates.last_rate_ns && now - rates.last_rate_ns <= 2 * NS_PER_SECOND)
                 metrics.present_fps = BAMBOO_FRAME_METRIC_ESTIMATED | rates.last_rate;
         }
+
         if (fresh && metrics.present_fps != BAMBOO_FRAME_METRIC_UNAVAILABLE) {
             rates.last_rate = metrics.present_fps & ~BAMBOO_FRAME_METRIC_ESTIMATED;
             rates.last_rate_ns = now;
         }
+
         if (rates.observed_intervals && (!rates.missing_data || has_estimate)) {
             metrics.present_interval_tenths_ms = frame_metric(rates.observed_ns,
                 rates.observed_intervals * NS_PER_TENTH_MS, rates.missing_data || estimated);
         }
+
         if (metrics.present_fps == BAMBOO_FRAME_METRIC_UNAVAILABLE &&
             !rates.last_present && rates.fifo_fallback_active &&
             metrics.submit_fps != BAMBOO_FRAME_METRIC_UNAVAILABLE) {
             const uint64_t effective_millihz = (uint64_t)rates.fifo_refresh_millihz / (
                 uint64_t)rates.fifo_swap_interval;
             const uint64_t cap_fps = (effective_millihz + 500) / 1000;
+
             if (cap_fps > 0) {
                 const uint64_t submit = metrics.submit_fps & ~BAMBOO_FRAME_METRIC_ESTIMATED;
                 const uint64_t est_fps = submit <= cap_fps ? submit : cap_fps;
+
                 if (est_fps < BAMBOO_FRAME_METRIC_ESTIMATED - 1) {
                     metrics.present_fps = (uint16_t)(BAMBOO_FRAME_METRIC_ESTIMATED | est_fps);
+
                     if (est_fps > 0) {
                         metrics.present_interval_tenths_ms = frame_metric(10000, est_fps, true);
                     }
+
                     if (!rates.logged_fifo_fallback) {
                         rates.logged_fifo_fallback = true;
                         RATES_LOG("BAMBOO_FRAME_RATES fallback=fifo_estimate "
@@ -672,17 +745,22 @@ BambooFrameMetrics bamboo_frame_rates_snapshot(void) {
                 }
             }
         }
+
         rates.sampled_submitted = rates.submitted;
         rates.sampled_presented = rates.presented;
         rates.sample_ns = now;
+
         // Keep the interval across a polling boundary, including a missed
         // refresh on the very first frame of the next sample.
         if (!full_span) rates.interval_anchor = 0;
+
         rates.observed_ns = rates.observed_intervals = 0;
         rates.missing_data = false;
         rates.unresolved = false;
         rates.fallback_used = false;
     }
+
     pthread_mutex_unlock(&rates.lock);
+
     return metrics;
 }

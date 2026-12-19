@@ -35,6 +35,7 @@ fn runtime_health(
     if let Some(version) = installed {
         return Ok(format!("Java {version}"));
     }
+
     ensure!(
         archive_size()?.is_some_and(|size| size > 0),
         tr_format!("APK 缺少 Java {major} 运行时归档。", major = major)
@@ -81,6 +82,7 @@ fn executables_in(directory: &Path) -> impl Iterator<Item = PathBuf> {
         .flatten()
         .flat_map(|entry| {
             let path = entry.path();
+
             [
                 java_in(&path),
                 #[cfg(target_os = "macos")]
@@ -95,13 +97,16 @@ fn system_paths() -> impl Iterator<Item = PathBuf> {
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         paths.push(java_in(Path::new(&home)));
     }
+
     if let Some(path) = std::env::var_os("PATH") {
         paths.extend(std::env::split_paths(&path).map(|dir| dir.join(JAVA_EXECUTABLE)));
     }
+
     #[cfg(target_os = "linux")]
     for directory in ["/usr/lib/jvm", "/usr/lib64/jvm", "/usr/java"] {
         paths.extend(executables_in(Path::new(directory)));
     }
+
     #[cfg(target_os = "macos")]
     {
         // The system stub can open a Java-install prompt instead of reporting a JVM.
@@ -109,19 +114,23 @@ fn system_paths() -> impl Iterator<Item = PathBuf> {
         paths.extend(executables_in(Path::new(
             "/Library/Java/JavaVirtualMachines",
         )));
+
         if let Some(home) = dirs::home_dir() {
             paths.extend(executables_in(
                 &home.join("Library/Java/JavaVirtualMachines"),
             ));
         }
+
         for prefix in ["/opt/homebrew/opt", "/usr/local/opt"] {
             if let Ok(formulae) = fs::read_dir(prefix) {
                 paths.extend(formulae.flatten().filter_map(|formula| {
                     let name = formula.file_name();
                     let name = name.to_str()?;
+
                     if name != "openjdk" && !name.starts_with("openjdk@") {
                         return None;
                     }
+
                     Some(java_in(
                         &formula.path().join("libexec/openjdk.jdk/Contents/Home"),
                     ))
@@ -129,6 +138,7 @@ fn system_paths() -> impl Iterator<Item = PathBuf> {
             }
         }
     }
+
     #[cfg(windows)]
     for variable in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
         if let Some(program_files) = std::env::var_os(variable) {
@@ -143,7 +153,9 @@ fn system_paths() -> impl Iterator<Item = PathBuf> {
             }
         }
     }
+
     let mut seen = HashSet::new();
+
     paths
         .into_iter()
         .filter(|path| path.is_absolute())
@@ -153,6 +165,7 @@ fn system_paths() -> impl Iterator<Item = PathBuf> {
 
 fn major_version(version: &str) -> Option<u8> {
     let version = version.strip_prefix("1.").unwrap_or(version);
+
     version
         .split(|c: char| !c.is_ascii_digit())
         .next()?
@@ -191,6 +204,7 @@ pub(super) fn run_java(
         if let Some(status) = process.try_wait()? {
             break status;
         }
+
         if let Err(error) = control.check_cancelled().and_then(|()| {
             ensure!(started.elapsed() <= limit, "后台 Java 进程超时");
             Ok(())
@@ -199,11 +213,14 @@ pub(super) fn run_java(
             let _ = process.wait();
             return Err(error);
         }
+
         thread::sleep(Duration::from_millis(40));
     };
     let size = log.metadata()?.len();
+
     log.seek(SeekFrom::Start(size.saturating_sub(16 * 1024)))?;
     let mut tail = Vec::new();
     log.take(16 * 1024).read_to_end(&mut tail)?;
+
     Ok((status, String::from_utf8_lossy(&tail).into_owned()))
 }

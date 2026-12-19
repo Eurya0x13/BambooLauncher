@@ -67,6 +67,7 @@ pub(in crate::minecraft) fn stage_resource(
         request.game
     );
     control.stage(Stage::Metadata, Some(file.filename.clone()));
+
     match &request.target {
         ResourceTarget::Mod { loader, installed } => {
             stage_mods(&request, *loader, installed, control).map(InstallResult::Mods)
@@ -95,6 +96,7 @@ pub(in crate::minecraft) fn stage_resource(
             let spec = request
                 .client
                 .file_spec(file, PathBuf::from(&file.filename))?;
+
             stage_content_file(
                 &request.directory,
                 record,
@@ -115,6 +117,7 @@ pub(in crate::minecraft) fn stage_resource(
             control.totals(1, file.size);
             control.stage(Stage::ContentFile, Some(file.filename.clone()));
             spec.fetch(directory.path(), control, Some(0))?;
+
             stage_world(
                 WorldRequest {
                     instance: request.directory,
@@ -150,8 +153,10 @@ fn stage_mods(
     let mut resolved = HashSet::from([request.project]);
     let mut pending = VecDeque::from([(request.title.clone(), request.release.clone())]);
     let mut selected = Vec::new();
+
     while let Some((name, file)) = pending.pop_front() {
         control.checkpoint()?;
+
         for dependency in file
             .dependencies
             .iter()
@@ -161,10 +166,12 @@ fn stage_mods(
             if !resolved.insert(id) {
                 continue;
             }
+
             ensure!(
                 resolved.len() <= MAX_MODS_PER_INSTALL,
                 "此模组的依赖数量过多"
             );
+
             if let Some(installed) = installed_project(id) {
                 ensure!(
                     installed.enabled,
@@ -173,6 +180,7 @@ fn stage_mods(
                 );
                 continue;
             }
+
             control.checkpoint()?;
             let project = client
                 .required_project(id)
@@ -191,13 +199,16 @@ fn stage_mods(
                 .with_context(|| format!("必需模组「{}」缺少兼容文件", project.name))?;
             pending.push_back((project.name, file));
         }
+
         selected.push((name, file));
     }
 
     let mut downloads = Vec::new();
     let mut records = Vec::new();
+
     for (name, file) in selected {
         control.checkpoint()?;
+
         for conflict in file
             .dependencies
             .iter()
@@ -209,6 +220,7 @@ fn stage_mods(
                 "「{name}」与模组项目 {id} 不兼容"
             );
         }
+
         downloads.push(client.file_spec(&file, PathBuf::from(&file.filename))?);
         records.push(ModRecord {
             project_id: client.record_id(file.mod_id),
@@ -218,5 +230,6 @@ fn stage_mods(
             filename: file.filename.clone(),
         });
     }
+
     stage_mod_files(&request.directory, &downloads, records, control)
 }

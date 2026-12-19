@@ -327,6 +327,7 @@ impl MemoryInfo {
         system.refresh_memory();
         let mib = |value: u64| (value / (1024 * 1024)).min(u64::from(u32::MAX)) as u32;
         let total_mib = mib(system.total_memory());
+
         (total_mib != 0).then(|| Self {
             total_mib,
             available_mib: mib(system.available_memory()).min(total_mib),
@@ -348,6 +349,7 @@ impl MemoryInfo {
             )
         };
         let total_mib = get("MemTotal:")?;
+
         (total_mib != 0).then(|| Self {
             total_mib,
             available_mib: get("MemAvailable:").unwrap_or(total_mib).min(total_mib),
@@ -364,6 +366,7 @@ impl MemoryInfo {
                 setting.limit_mib.clamp(info.minimum(), info.total_mib)
             });
         }
+
         let base = Self::base_heap(modded);
         info.map_or(base, |host| host.heap_budget(base))
     }
@@ -376,6 +379,7 @@ impl MemoryInfo {
         } else {
             (self.total_mib / 16).clamp(512, 2048)
         };
+
         planned
             .min(self.available_mib.saturating_sub(reserve))
             .clamp(self.minimum(), self.total_mib)

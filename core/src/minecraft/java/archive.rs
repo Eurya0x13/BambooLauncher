@@ -36,6 +36,7 @@ fn extract_tar(file: File, destination: &Path, control: &Control) -> Result<()> 
     archive.set_overwrite(false);
     let mut total = 0;
     let mut links = Vec::new();
+
     for (index, entry) in archive.entries()?.enumerate() {
         control.checkpoint()?;
         ensure!(index < MAX_ENTRIES, "JRE 归档文件过多");
@@ -49,6 +50,7 @@ fn extract_tar(file: File, destination: &Path, control: &Control) -> Result<()> 
                 .trim_end_matches('/'),
         )?;
         let kind = entry.header().entry_type();
+
         if kind.is_symlink() {
             let target = entry.link_name()?.context("JRE 符号链接缺少目标")?;
             links.push((path, target.into_owned()));
@@ -60,6 +62,7 @@ fn extract_tar(file: File, destination: &Path, control: &Control) -> Result<()> 
             ensure!(entry.unpack_in(destination)?, "JRE 归档路径无效");
         }
     }
+
     create_links(destination, links)
 }
 
@@ -70,6 +73,7 @@ fn extract_zip(file: File, destination: &Path, control: &Control) -> Result<()> 
     ensure!(archive.len() <= MAX_ENTRIES, "JRE 归档文件过多");
     let mut total = 0;
     let mut links = Vec::new();
+
     for index in 0..archive.len() {
         control.checkpoint()?;
         let entry = archive.by_index(index)?;
@@ -77,6 +81,7 @@ fn extract_zip(file: File, destination: &Path, control: &Control) -> Result<()> 
         check_expanded(&mut total, size)?;
         let relative = files::archive_path(entry.name()?.trim_end_matches('/'))?;
         let path = destination.join(&relative);
+
         if entry.is_dir() {
             fs::create_dir_all(path)?;
         } else if entry.is_symlink() {
@@ -101,6 +106,7 @@ fn extract_zip(file: File, destination: &Path, control: &Control) -> Result<()> 
             }
         }
     }
+
     create_links(destination, links)
 }
 
@@ -129,6 +135,7 @@ fn create_links(destination: &Path, links: Vec<(PathBuf, PathBuf)>) -> Result<()
                     && target.as_os_str().len() as u64 <= MAX_LINK,
                 "JRE 符号链接路径无效"
             );
+
             for part in target.components() {
                 match part {
                     Component::Normal(_) => depth += 1,
@@ -137,11 +144,14 @@ fn create_links(destination: &Path, links: Vec<(PathBuf, PathBuf)>) -> Result<()
                     _ => anyhow::bail!("JRE 符号链接指向归档外"),
                 }
             }
+
             fs::create_dir_all(destination.join(parent))?;
         }
+
         for (link, target) in &links {
             std::os::unix::fs::symlink(target, destination.join(link))?;
         }
+
         let root = destination.canonicalize()?;
         for (link, _) in links {
             ensure!(
@@ -150,6 +160,7 @@ fn create_links(destination: &Path, links: Vec<(PathBuf, PathBuf)>) -> Result<()
             );
         }
     }
+
     Ok(())
 }
 

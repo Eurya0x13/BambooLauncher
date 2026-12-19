@@ -44,6 +44,7 @@ impl RenderOnce for SquareSlider {
         let position = relative(self.state.read(cx).percentage().end);
         let focus = self.focus.clone();
         let disabled = self.disabled;
+
         let paint = |color: gpui_kit::Hsla| {
             if disabled {
                 // Blend against the panel first so the track cannot show through the thumb.
@@ -52,6 +53,7 @@ impl RenderOnce for SquareSlider {
                 color
             }
         };
+
         let fill = colors.memory_used;
         let (track_color, border_color) = match Appearance::current(cx) {
             Appearance::Light => (colors.surface_pressed, colors.border_control),
@@ -94,6 +96,7 @@ impl RenderOnce for SquareSlider {
             .h(LINEAR_TRACK_HEIGHT)
             .child(track)
             .child(thumb);
+
         Slider::new(&self.state)
             .disabled(disabled)
             .when(!disabled, |slider| slider.track_focus(&self.focus))

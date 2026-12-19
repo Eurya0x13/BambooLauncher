@@ -25,6 +25,7 @@ impl Entry {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         serde_json::to_writer(&mut file, self)?;
         file.persist(dir.join(self.filename()))?;
+
         Ok(())
     }
 
@@ -38,9 +39,11 @@ impl Entry {
             skin: Skin::load(path, model)?,
         };
         let file = dir.join(entry.filename());
+
         if let Some(existing) = entry.existing(&file)? {
             return Ok(existing);
         }
+
         if entry.skin == Skin::builtin(model)? {
             entry.name = match model {
                 Model::Classic => "Steve",
@@ -49,8 +52,10 @@ impl Entry {
             .into();
             return Ok(entry);
         }
+
         entry.name = names::imported(&file, path, BUILTINS)?;
         entry.save(dir)?;
+
         Ok(entry)
     }
 
@@ -58,7 +63,9 @@ impl Entry {
         if !path.try_exists()? {
             return Ok(None);
         }
+
         let reader = BufReader::new(fs::File::open(path)?.take(2 * MAX));
+
         Ok(serde_json::from_reader::<_, Self>(reader)
             .ok()
             .filter(|item| item.skin == self.skin))
@@ -88,6 +95,7 @@ impl Entry {
         if self.existing(&path)?.is_some() {
             return Ok(());
         }
+
         self.save(dir)
     }
 
@@ -121,12 +129,14 @@ fn read_decoded(dir: &Path) -> Result<Vec<(Entry, image::RgbaImage)>> {
     if !dir.try_exists()? {
         return Ok(Vec::new());
     }
+
     let mut entries = Vec::new();
     for file in fs::read_dir(dir)? {
         let file = file?;
         if !file.file_type()?.is_file() || file.path().extension().is_none_or(|ext| ext != "json") {
             continue;
         }
+
         let reader = BufReader::new(fs::File::open(file.path())?.take(2 * MAX));
         if let Ok(entry) = serde_json::from_reader::<_, Entry>(reader)
             && file.file_name() == std::ffi::OsStr::new(&entry.filename())
@@ -135,11 +145,13 @@ fn read_decoded(dir: &Path) -> Result<Vec<(Entry, image::RgbaImage)>> {
             entries.push((entry, atlas));
         }
     }
+
     entries.sort_by(|(a, _), (b, _)| {
         a.name
             .cmp(&b.name)
             .then_with(|| a.skin.model.value().cmp(b.skin.model.value()))
     });
+
     Ok(entries)
 }
 
@@ -153,6 +165,7 @@ mod tests {
         let dir = temp.path().join("skins");
         let original = temp.path().join("Original.png");
         let copy = temp.path().join("Copy.png");
+
         image::RgbaImage::from_pixel(64, 64, image::Rgba([18, 74, 91, 255])).save(&original)?;
         fs::copy(&original, &copy)?;
         let first = Entry::import_in(&original, Model::Slim, &dir)?;
@@ -161,6 +174,7 @@ mod tests {
         fs::write(dir.join(first.filename()), b"broken")?;
         assert_eq!(Entry::import_in(&copy, Model::Slim, &dir)?.name, "Copy");
         assert_eq!(read(&dir)?.len(), 1);
+
         Ok(())
     }
 
@@ -169,6 +183,7 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path();
         let file = dir.join("Rain.png");
+
         image::RgbaImage::from_pixel(64, 64, image::Rgba([18, 74, 91, 255])).save(&file)?;
         let slim = Entry::import_in(&file, Model::Slim, dir)?;
         let classic = Entry::import_in(&file, Model::Classic, dir)?;
@@ -182,6 +197,7 @@ mod tests {
         fs::remove_file(dir.join(slim.filename()))?;
         assert!(slim.rename_in(dir, "Rain").is_err());
         assert_eq!(read(dir)?.len(), 1);
+
         Ok(())
     }
 
@@ -196,6 +212,7 @@ mod tests {
             name: "Personal".into(),
             skin: Skin::builtin(Model::Classic)?,
         };
+
         other.save(dir.path())?;
         old.preserve_in(dir.path())?;
         other.name = "Jade · 02".into();
@@ -213,6 +230,7 @@ mod tests {
         old.preserve_in(dir.path())?;
         assert_eq!(read(dir.path())?.len(), 2);
         assert!(old.preserve_in(&dir.path().join(other.filename())).is_err());
+
         Ok(())
     }
 
@@ -230,6 +248,7 @@ mod tests {
         let items = read_decoded(dir.path())?;
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].1, expected);
+
         Ok(())
     }
 
@@ -249,6 +268,7 @@ mod tests {
         assert_eq!(read(dir.path())?.len(), 2);
         fs::remove_file(dir.path().join(entry.filename()))?;
         assert_eq!(read(dir.path())?[0].skin.model, Model::Classic);
+
         Ok(())
     }
 }

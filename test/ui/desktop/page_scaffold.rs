@@ -35,6 +35,7 @@ fn page_entries_start_on_render_and_do_not_replay_after_reducing_motion() {
     let motion = PageMotion::slide_from(SPACE_S3);
     let now = Instant::now() + MOTION_PAGE_FADE;
     let entry = PageEntry::update(None, motion, now, false);
+
     assert_eq!(entry.remaining(now), 1.);
     let later = now + MOTION_NORMAL / 2;
     let redraw = PageEntry::update(Some(entry), motion, later, false);
@@ -60,6 +61,7 @@ fn rapid_tab_switches_keep_position_until_settled() {
     let first = PageEntry::update(None, PageMotion::between_tabs(0, 2), now, false);
     let halfway = now + MOTION_NORMAL / 2;
     let rapid = PageEntry::update(Some(first), PageMotion::between_tabs(2, 1), halfway, false);
+
     assert_eq!(rapid.offset, SPACE_S3);
     assert_eq!(rapid.remaining(halfway), first.remaining(halfway));
     let end = now + MOTION_NORMAL;
@@ -106,8 +108,10 @@ fn child_navigation_is_symmetric_and_respects_reduced_motion() {
     let now = Instant::now();
     let forward = PageEntry::update(None, PageMotion::Forward, now, false);
     let back = PageEntry::update(None, PageMotion::Back, now, false);
+
     assert_eq!(forward.offset, gpui_kit::px(12.));
     assert_eq!(back.offset, -forward.offset);
+
     for entry in [forward, back] {
         assert_eq!(entry.remaining(now + MOTION_PAGE_SLIDE / 2), 0.5);
         assert_eq!(entry.remaining(now + MOTION_PAGE_SLIDE), 0.);
@@ -125,6 +129,7 @@ fn late_tab_switch_gets_its_own_motion_without_a_position_jump() {
     let at = start + MOTION_NORMAL * 9 / 10;
     let next = PageEntry::update(Some(first), PageMotion::between_tabs(1, 0), at, false);
     let slide = next.interrupted.unwrap();
+
     assert_eq!(slide.sample(at), Some(first.offset * first.remaining(at)));
     assert!(next.remaining(start + MOTION_NORMAL) > 0.);
     assert_eq!(next.remaining(at + MOTION_NORMAL), 0.);

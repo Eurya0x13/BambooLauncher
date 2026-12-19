@@ -25,12 +25,15 @@ GLuint compile(GLenum type, const char* source) {
     glCompileShader(shader);
     GLint compiled = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+
     if (!compiled) {
         char log[2048]{};
         glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
         std::fprintf(stderr, "%s\n", log);
     }
+
     check(compiled == GL_TRUE, "glCompileShader");
+
     return shader;
 }
 
@@ -52,6 +55,7 @@ void main() {
 }
 )glsl");
     const GLuint program = glCreateProgram();
+
     glAttachShader(program, vs);
     glAttachShader(program, fs);
     glLinkProgram(program);
@@ -61,6 +65,7 @@ void main() {
     glUseProgram(program);
     glDeleteShader(vs);
     glDeleteShader(fs);
+
     return program;
 }
 
@@ -82,10 +87,12 @@ void expect_color(GLuint vao, const Pixel& want) {
     glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, nullptr);
     Pixel actual{};
     glReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, actual.data());
+
     if (actual != want) {
         std::fprintf(stderr, "VAO %u produced %u %u %u %u, expected %u %u %u %u\n", vao, actual[0],
                      actual[1], actual[2], actual[3], want[0], want[1], want[2], want[3]);
     }
+
     check(actual == want && glGetError() == GL_NO_ERROR, "VAO pixel readback");
 }
 
@@ -99,6 +106,7 @@ void run_draws(bool reverse_colors) {
     const std::array vertices{red_vertices, green_vertices};
     const std::array colors{red, green};
     std::array<GLuint, 2> vertex_buffers{};
+
     glGenBuffers(vertex_buffers.size(), vertex_buffers.data());
     GLuint index_buffer = 0;
     glGenBuffers(1, &index_buffer);
@@ -109,13 +117,16 @@ void run_draws(bool reverse_colors) {
         glBindBuffer(GL_ARRAY_BUFFER, vertex_buffers[i]);
         glBufferData(GL_ARRAY_BUFFER, sizeof(vertices[i]), vertices[i].data(), GL_STATIC_DRAW);
     }
+
     std::array<GLuint, vao_count> arrays{};
     glGenVertexArrays(arrays.size(), arrays.data());
+
     for (std::size_t i = 0; i < arrays.size(); ++i) {
         const auto index = (i + reverse_colors) % colors.size();
         configure_array(arrays[i], vertex_buffers[index], index_buffer);
         expect_color(arrays[i], colors[index]);
     }
+
     const auto red_array = reverse_colors ? 1 : 0;
     expect_color(arrays[red_array], red);
     glBindBuffer(GL_ARRAY_BUFFER, vertex_buffers[0]);
@@ -131,6 +142,7 @@ void run_draws(bool reverse_colors) {
         configure_array(arrays[i], vertex_buffers[(i + reverse_colors + 1) % colors.size()],
                         index_buffer);
     }
+
     for (std::size_t i = arrays.size(); i-- > 0;) {
         const auto index = (i + reverse_colors + (i % 3 == 0)) % colors.size();
         expect_color(arrays[i], colors[index]);
@@ -152,6 +164,7 @@ int main() {
         EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
     EGLConfig config{};
     EGLint count = 0;
+
     check(eglChooseConfig(display, config_attributes.data(), &config, 1, &count) && count > 0,
           "eglChooseConfig");
     constexpr EGLint surface_attributes[]{EGL_WIDTH, 4, EGL_HEIGHT, 4, EGL_NONE};

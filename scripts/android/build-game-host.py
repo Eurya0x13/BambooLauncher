@@ -39,9 +39,11 @@ def build(work, stage, compat, ndk, clang, *args):
             for old in dest.rglob("*"):
                 if old.is_file() and not (stage / old.relative_to(work)).exists():
                     old.unlink()
+
             for item in (glfw / folder).rglob("*"):
                 if item.is_file():
                     sync(item, work / item.relative_to(stage))
+
     sync(stage / "lwjgl-natives.inc", work / "lwjgl-natives.inc")
     native = stage / "lib/arm64-v8a"
     for name in ("libswappy.so", "libtuningfork.so"):
@@ -50,17 +52,22 @@ def build(work, stage, compat, ndk, clang, *args):
 
     if args[-2:] != ("-o", str(native / "libbamboo_game.so")):
         raise ValueError("Unexpected game host output")
+
     args = [a.replace(str(native), str(work)).replace(str(stage), str(work)) for a in args[:-2]]
     sources = [a for a in args if a.endswith(".c")]
     flags, link, libs = [], [], []
     options = iter(args)
+
     for arg in options:
         if arg in ("-I", "-L"):
             arg += next(options)
+
         if arg == str(work / "legacy-gl.o"):
             arg = "legacy-gl.o"
+
         if arg.endswith(".c"):
             continue
+
         if arg.startswith(("-I", "-D", "-std=", "-ffile-prefix-map=")):
             flags.append(arg)
         elif arg.startswith(("-Wl,", "-l", "-L")) or arg.endswith((".a", ".o")):
@@ -78,11 +85,14 @@ def build(work, stage, compat, ndk, clang, *args):
     zig = shutil.which("zig")
     if not zig:
         raise RuntimeError("zig not found")
+
     tool_id = hashlib.sha256((ndk / "source.properties").read_bytes() +
                              subprocess.check_output([clang, "--version"])).hexdigest()
+
     if os.getenv("BAMBOO_FAST_CACHE"):
         tool_id += hashlib.sha256(
             (Path(os.environ["BAMBOO_FAST_CACHE"]) / "tools").read_bytes()).hexdigest()
+
     zig_id = subprocess.check_output([zig, "version"], text=True).strip()
     lines = [
         "rule cc",
@@ -99,12 +109,14 @@ def build(work, stage, compat, ndk, clang, *args):
         f"  command = {quote([clang, *link])} $in {quote(libs)} -o $out # {tool_id}",
     ]
     zig_inputs = sorted([*compat.glob("*.zig"), *compat.glob("*.glsl")])
+
     lines.append("build legacy-gl.o: zig " + " ".join(map(path, zig_inputs)))
     objects = []
     for i, source in enumerate(sources):
         obj = f"{i}-{Path(source).stem}.o"
         lines.append(f"build {obj}: cc {path(source)}")
         objects.append(obj)
+
     deps = [arg for arg in libs if arg.endswith((".a", ".o"))]
     deps.extend(arg.split("=", 1)[1] for arg in libs if arg.startswith("-Wl,--version-script="))
     deps.extend(work / f"lib{arg[2:]}.so" for arg in libs if arg in ("-lswappy", "-ltuningfork"))
@@ -117,17 +129,21 @@ def build(work, stage, compat, ndk, clang, *args):
     log = work / ".ninja_log"
     offset = log.stat().st_size if log.exists() else 0
     start = time.time()
+
     subprocess.run(["ninja", "-C", work, "-j", os.getenv("BAMBOO_ANDROID_BUILD_JOBS") or "4",
                     "libbamboo_game.so"], check=True, env=env)
     finish("probe.ninja", start)
+
     if os.getenv("BAMBOO_BUILD_TIMING") == "1" and log.exists():
         with log.open("rb") as stream:
             stream.seek(offset if log.stat().st_size >= offset else 0)
+
             for line in stream:
                 fields = line.split(b"\t")
                 if len(fields) >= 4 and fields[3] == b"libbamboo_game.so":
                     finish("probe.ninja.link",
                            time.time() - (int(fields[1]) - int(fields[0])) / 1000)
+
     shutil.copyfile(work / "libbamboo_game.so", native / "libbamboo_game.so")
 
 

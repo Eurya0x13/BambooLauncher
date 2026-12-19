@@ -44,9 +44,11 @@ impl AppShell {
             .resources
             .target(&self.library, cx)
             .ok_or(InstallIssue::Target)?;
+
         if target.directory.is_none() || self.instance_busy(target.id) {
             return Err(InstallIssue::Busy);
         }
+
         Ok(target)
     }
 
@@ -59,6 +61,7 @@ impl AppShell {
         if kind != ContentKind::DataPack || self.resources.world_id(cx).is_none() {
             return Ok(None);
         }
+
         self.resources
             .selected_world(target, cx)
             .map(Some)
@@ -99,6 +102,7 @@ impl AppShell {
                 .then(|| self.resources.target_id(cx))
                 .flatten()
         });
+
         if let Some((id, (label, tone, fraction))) =
             job.and_then(|id| self.download_feedback(id).map(|feedback| (id, feedback)))
         {
@@ -107,6 +111,7 @@ impl AppShell {
             } else {
                 tr!("查看进度")
             };
+
             let caption = fraction.map_or(label.clone(), |fraction| {
                 format!("{label} - {:.0}%", fraction * 100.)
             });
@@ -127,6 +132,7 @@ impl AppShell {
                     ),
                 );
         }
+
         footer
             .children(issue.map(|issue| {
                 status(

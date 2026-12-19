@@ -106,6 +106,7 @@ fn adreno_missing_required_capabilities_can_use_verified_turnip() {
 fn reject_wrong_gpu_private_loader_fallback_and_missing_features() {
     let mut bad = adreno();
     bad.graphics_compute_queue = false;
+
     for rejected in [
         vec![],
         vec![adreno()],
@@ -129,6 +130,7 @@ fn reject_wrong_gpu_private_loader_fallback_and_missing_features() {
             Route::OpenGl
         );
     }
+
     for device in [
         Device {
             vendor_id: 0x13b5,
@@ -150,6 +152,7 @@ fn reject_wrong_gpu_private_loader_fallback_and_missing_features() {
             "opengl"
         );
     }
+
     assert_eq!(
         choose(&[], MC, &VulkanDriver::System, |_| panic!()).0,
         Route::OpenGl
@@ -188,6 +191,7 @@ fn manual_mesa_uses_the_matching_gpu_even_when_system_passes() {
         name: "Mali-G78 (PanVK)".into(),
         ..mali.clone()
     };
+
     for (system, mesa, expected, wire) in [
         (adreno(), turnip(), Hal::Turnip, "turnip"),
         (mali, panvk, Hal::PanVk, "panvk"),
@@ -197,9 +201,11 @@ fn manual_mesa_uses_the_matching_gpu_even_when_system_passes() {
             vec![mesa.clone()]
         };
         let devices = std::slice::from_ref(&system);
+
         for pref in [VulkanDriver::System, VulkanDriver::AndroidSystem] {
             assert_eq!(choose(devices, MC, &pref, |_| panic!()).0, Route::System);
         }
+
         let (route, label) = choose(devices, MC, &VulkanDriver::AndroidMesa, probe);
         assert_eq!(route.wire(), wire);
         assert_eq!(label, Some(format!("Mesa {}", expected.label())));
@@ -228,12 +234,14 @@ fn zink_inherits_the_driver_order_but_not_native_game_requirements() {
     let mut gpu = adreno();
     gpu.features.clear();
     gpu.version = vk::API_VERSION_1_1;
+
     for (vendor, name, auto, manual) in [
         (0x5143, "Adreno", "zink-auto-turnip", "zink-turnip"),
         (0x13b5, "Mali", "zink-auto-panvk", "zink-panvk"),
     ] {
         gpu.vendor_id = vendor;
         gpu.name = name.into();
+
         for (pref, expected) in [
             (VulkanDriver::System, auto),
             (VulkanDriver::AndroidMesa, manual),
@@ -246,6 +254,7 @@ fn zink_inherits_the_driver_order_but_not_native_game_requirements() {
             assert_eq!(args, ["--graphicsBackend", "opengl"]);
         }
     }
+
     assert_eq!(
         Route::Zink(drivers(&[], &VulkanDriver::AndroidMesa)).wire(),
         "opengl"
@@ -286,6 +295,7 @@ fn native_and_gl_choices_survive_both_failure_stages() {
         mesa: Some(Hal::PanVk),
     };
     let zink = Route::Zink(candidates);
+
     for native in [Route::Mesa(Hal::PanVk), Route::OpenGl] {
         let plan = Plan::new(native, true, candidates, |_| true);
         assert_eq!(
@@ -306,6 +316,7 @@ fn native_and_gl_choices_survive_both_failure_stages() {
             }
         );
     }
+
     let log = b"Zink libbamboo_vulkan_panvk.so - eglInitialize 0x3001\nZink \
         unavailable - MobileGL\n  <log4j:Message><![CDATA[Failed to create \
         backend Vulkan]]></log4j:Message>\n  <log4j:\
@@ -314,6 +325,7 @@ fn native_and_gl_choices_survive_both_failure_stages() {
         graphics backend OpenGL, using drivers: MobileGL 26\nUsing graphics \
         device: Espryt (MobileGL Core)\n";
     let report = runtime_details(Route::Mesa(Hal::PanVk), log).join("\n");
+
     for value in [
         "eglInitialize",
         "VK_ERROR_INITIALIZATION_FAILED",

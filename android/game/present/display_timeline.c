@@ -71,13 +71,16 @@ int64_t bamboo_monotonic_ns(void) {
 
 size_t bamboo_display_slots(BambooDisplaySlot slots[BAMBOO_DISPLAY_SLOTS]) {
     if (pthread_mutex_lock(&candidates.lock) != 0) return 0;
+
     size_t count = 0;
     for (size_t i = 0; i < DISPLAY_SNAPSHOTS; ++i) {
         const DisplaySnapshot *batch = &candidates.recent[i];
         memcpy(slots + count, batch->slots, batch->count * sizeof(slots[0]));
         count += batch->count;
     }
+
     pthread_mutex_unlock(&candidates.lock);
+
     return count;
 }
 
@@ -130,7 +133,9 @@ static void display_callback(const AChoreographerFrameCallbackData *data, void *
         const int64_t id = choreographer.id(data, i);
         const int64_t deadline = choreographer.deadline(data, i);
         const int64_t expected = choreographer.expected(data, i);
+
         if (id < 0 || deadline <= 0 || expected <= deadline) continue;
+
         snapshot.slots[snapshot.count++] = (BambooDisplaySlot){
             .observed_ns = observed, .deadline_ns = deadline, .present_ns = expected,
             .token = id, .revision = revision,
@@ -149,6 +154,7 @@ static void display_callback(const AChoreographerFrameCallbackData *data, void *
         }
 #endif
     }
+
     if (snapshot.count && revision == bamboo_display_revision()) {
 #if BAMBOO_ANDROID_FILAMENT_PACING
         if (choreographer.frame_time && count <= SLOTS_PER_SNAPSHOT && preferred_index < count) {
@@ -161,6 +167,7 @@ static void display_callback(const AChoreographerFrameCallbackData *data, void *
         candidates.next = (candidates.next + 1) % DISPLAY_SNAPSHOTS;
         pthread_mutex_unlock(&candidates.lock);
     }
+
     bamboo_observe_display(true);
 }
 
@@ -181,11 +188,13 @@ void bamboo_observe_display(bool foreground) {
         memset(candidates.recent, 0, sizeof(candidates.recent));
         pthread_mutex_unlock(&candidates.lock);
     }
+
     choreographer.observing = observing;
     if (!observing || choreographer.pending) return;
     if (!choreographer.checked) {
         choreographer.checked = true;
         if (android_get_device_api_level() < 33) return;
+
         choreographer.post = dlsym(RTLD_DEFAULT, "AChoreographer_postVsyncCallback");
         choreographer.count = dlsym(RTLD_DEFAULT,
                                     "AChoreographerFrameCallbackData_getFrameTimelinesLength");
@@ -206,6 +215,7 @@ void bamboo_observe_display(bool foreground) {
             choreographer.instance = AChoreographer_getInstance();
         }
     }
+
     if (choreographer.instance) {
         choreographer.pending = true;
         choreographer.post(choreographer.instance, display_callback, NULL);

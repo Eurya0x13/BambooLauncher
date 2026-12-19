@@ -75,6 +75,7 @@ impl RoomState {
             let address: IpAddr = url.host().parse()?;
             ensure!(address.is_loopback(), "陶瓦返回了无效的本地转发地址");
         }
+
         Ok(self)
     }
 }
@@ -110,6 +111,7 @@ mod tests {
             pair(true, true, true, "tcp", "tcp://1.2.3.7:11010"),
             pair(true, true, false, "Unknown", directory)
         ]);
+
         assert_eq!(
             connected_nodes(&peers),
             ["tcp://1.2.3.4:11010", "wss://relay.example.org/"]

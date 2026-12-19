@@ -28,6 +28,7 @@ impl RenderOnce for PointerMenu {
         let show = {
             let state = state.clone();
             let origin = origin.clone();
+
             move |position, window: &mut Window, cx: &mut App| {
                 origin.update(cx, |p, cx| {
                     *p = position;
@@ -43,6 +44,7 @@ impl RenderOnce for PointerMenu {
             .child(self.trigger)
             .on_mouse_down(MouseButton::Right, {
                 let show = show.clone();
+
                 move |event, window, cx| {
                     cx.stop_propagation();
                     show(event.position, window, cx);
@@ -52,6 +54,7 @@ impl RenderOnce for PointerMenu {
                 // Let GPUI arbitrate taps, scrolling and long presses. Claiming
                 // Started prevents release from activating the underlying row.
                 let state = state.clone();
+
                 trigger.child(
                     canvas(
                         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -61,16 +64,19 @@ impl RenderOnce for PointerMenu {
                                     if !phase.bubble() {
                                         return;
                                     }
+
                                     if event.phase == TouchPhase::Started {
                                         if window.default_prevented() || !hitbox.is_hovered(window)
                                         {
                                             return;
                                         }
+
                                         window.capture_long_press(&state);
                                         show(event.start_position, window, cx);
                                     } else if !window.has_long_press_capture(&state) {
                                         return;
                                     }
+
                                     window.prevent_default();
                                     cx.stop_propagation();
                                 },
@@ -83,9 +89,11 @@ impl RenderOnce for PointerMenu {
                     .size_full(),
                 )
             });
+
         if !open {
             return trigger;
         }
+
         let content = div()
             .id("pointer-actions")
             .occlude()
@@ -102,6 +110,7 @@ impl RenderOnce for PointerMenu {
                 state.update(cx, |s, cx| s.dismiss(window, cx))
             });
         let cursor = Bounds::new(*origin.read(cx), Default::default());
+
         trigger.child(
             deferred(
                 anchored()
@@ -124,6 +133,7 @@ pub(in crate::desktop) fn attach(
 ) -> AnyElement {
     let body = move |state, cx: &App| {
         let colors = palette(cx);
+
         column()
             .w(ui_length(px(216.)))
             .gap_0()
@@ -147,6 +157,7 @@ pub(in crate::desktop) fn attach(
             )
             .children(entries(state, cx))
     };
+
     if button == MouseButton::Left {
         Popover::new(id)
             .anchor(Anchor::TopRight)
@@ -197,12 +208,14 @@ pub(in crate::desktop) fn entry(
                 let delay = (id.min(5) as f32) * 0.055;
                 let remaining = 1. - ((t - delay) / (1. - delay)).clamp(0., 1.);
                 let offset = remaining * remaining * remaining;
+
                 content
                     .relative()
                     .left(SPACE_S1 * offset)
                     .opacity(1. - 0.65 * offset)
             },
         );
+
     column()
         .gap_0()
         .when(destructive, |d| {

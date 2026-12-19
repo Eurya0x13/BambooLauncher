@@ -37,6 +37,7 @@ fn android_main(app: AndroidApp) {
             gpui_mobile::packages::share::share_text(json, Some(name)).map_err(anyhow::Error::msg)
         },
     );
+
     if let Some(path) = app.external_data_path().filter(|path| path.is_absolute()) {
         log::info!("Android game files: {}", path.display());
     }
@@ -96,6 +97,7 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeSho
 fn can_update() -> bool {
     activity::with_env(|env| {
         let object = activity::activity(env)?;
+
         env.call_method(
             &object,
             jni::jni_str!("bambooCanUpdate"),
@@ -132,6 +134,7 @@ fn install_update(package: &bamboo_core::update::AndroidPackage) -> Result<(), S
                 let _ = env.exception_clear();
                 e.to_string()
             })?;
+
         match result {
             1 => Ok(()),
             2 => Err(tr!("请在系统设置中允许安装，返回后再次点击安装。").into()),
@@ -158,6 +161,7 @@ fn pin_shortcut(key: &str, title: &str) -> Result<(), String> {
                 let _ = env.exception_clear();
                 e.to_string()
             })?;
+
         if ok {
             Ok(())
         } else {
@@ -253,8 +257,10 @@ fn room_command(operation: &str, code: &str, player: &str) -> Result<String> {
                     ],
                 )?
                 .l()?;
+
             Ok(activity::get_string(env, &value))
         })();
+
         result.map_err(|error| {
             let _ = env.exception_clear();
             error.to_string()
@@ -276,6 +282,7 @@ fn publish_pack_export(path: &Path) -> Result<String> {
                 &[JValue::Object(&path)],
             )
             .and_then(|value| value.l());
+
         match result {
             Ok(saved) if !saved.is_null() => Ok(Some(activity::get_string(env, &saved))),
             Ok(_) => Ok(None),
@@ -310,6 +317,7 @@ fn processor_executable() -> Result<PathBuf> {
                 .l()?;
             Ok(activity::get_string(env, &directory))
         })();
+
         result.map_err(|error| {
             let _ = env.exception_clear();
             error.to_string()
@@ -328,6 +336,7 @@ fn processor_executable() -> Result<PathBuf> {
 
 fn bind_launcher_first_present() -> window::FirstPresentCallback {
     let surface = LAUNCHER_SURFACE.load(Ordering::Acquire);
+
     Box::new(move || {
         if let Err(error) = activity::with_env(|env| {
             let activity = activity::activity(env)?;
@@ -359,6 +368,7 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeLau
 
 fn set_native_appearance(editor: [i32; 4], startup: StartupAppearance) {
     activity::set_native_editor_colors(editor);
+
     if let Err(error) = activity::with_env(|env| {
         let activity = activity::activity(env)?;
         let colors = env
@@ -382,6 +392,7 @@ fn set_native_appearance(editor: [i32; 4], startup: StartupAppearance) {
             let _ = env.exception_clear();
             error.to_string()
         })?;
+
         Ok(())
     }) {
         log::warn!("Android startup appearance: {error}");
@@ -390,6 +401,7 @@ fn set_native_appearance(editor: [i32; 4], startup: StartupAppearance) {
 
 fn open_layout_editor(controls_path: &Path, language: &str) -> Result<()> {
     let controls_str = controls_path.to_string_lossy();
+
     activity::with_env(|env| {
         let activity = activity::activity(env)?;
         let controls = env
@@ -398,6 +410,7 @@ fn open_layout_editor(controls_path: &Path, language: &str) -> Result<()> {
         let language = env
             .new_string(language)
             .map_err(|error| error.to_string())?;
+
         env.call_method(
             &activity,
             jni::jni_str!("bambooOpenLayoutEditor"),
@@ -408,6 +421,7 @@ fn open_layout_editor(controls_path: &Path, language: &str) -> Result<()> {
             let _ = env.exception_clear();
             error.to_string()
         })?;
+
         Ok(())
     })
     .map_err(anyhow::Error::msg)
@@ -434,6 +448,7 @@ fn start_game(
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
+
     activity::with_env(|env| {
         let activity = activity::activity(env)?;
         let path = env.new_string(path).map_err(|error| error.to_string())?;
@@ -446,6 +461,7 @@ fn start_game(
         let controls_file = env
             .new_string(&controls_file)
             .map_err(|error| error.to_string())?;
+
         env.call_method(
             &activity,
             jni::jni_str!("bambooStartGame"),
@@ -469,6 +485,7 @@ fn start_game(
             let _ = env.exception_clear();
             error.to_string()
         })?;
+
         Ok(())
     })
     .map_err(anyhow::Error::msg)

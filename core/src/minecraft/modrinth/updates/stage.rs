@@ -30,9 +30,11 @@ impl ModUpdateInput {
     fn matches_dependency(&self, dependency: &Dependency, after: bool) -> bool {
         let record = &self.installed.record;
         let version = self.version(after);
+
         if dependency.project_id.is_some() || dependency.version_id.is_some() {
             let project = version.map_or(&record.project_id, |version| &version.project_id);
             let id = version.map_or(&record.version_id, |version| &version.id);
+
             dependency
                 .project_id
                 .as_ref()
@@ -49,6 +51,7 @@ impl ModUpdateInput {
             } else {
                 &record.filename
             };
+
             dependency.file_name.as_ref() == Some(filename)
         }
     }
@@ -89,7 +92,9 @@ fn check_dependencies(inputs: &[ModUpdateInput]) -> Result<()> {
         let Some(version) = input.version(true) else {
             continue;
         };
+
         let name = &input.installed.record.name;
+
         for dependency in &version.dependencies {
             if !matches!(
                 dependency.dependency_type.as_str(),
@@ -97,12 +102,14 @@ fn check_dependencies(inputs: &[ModUpdateInput]) -> Result<()> {
             ) {
                 continue;
             }
+
             let find = |after| {
                 inputs.iter().find(|other| {
                     other.installed.enabled && other.matches_dependency(dependency, after)
                 })
             };
             let after = find(true);
+
             if dependency.dependency_type == "required"
                 && after.is_none()
                 && (input.selected || find(false).is_some())
@@ -124,6 +131,7 @@ fn check_dependencies(inputs: &[ModUpdateInput]) -> Result<()> {
                     required = required
                 ));
             }
+
             if dependency.dependency_type == "incompatible"
                 && let Some(conflict) = after
                 && (input.selected || find(false).is_none())
@@ -136,6 +144,7 @@ fn check_dependencies(inputs: &[ModUpdateInput]) -> Result<()> {
             }
         }
     }
+
     Ok(())
 }
 
@@ -148,11 +157,13 @@ pub(in crate::minecraft) fn stage_mod_updates(
     let mut plans = Vec::new();
     let mut projects = HashSet::new();
     let mut filenames = HashSet::new();
+
     for input in request.inputs.iter().filter(|input| input.selected) {
         control.checkpoint()?;
         let before = &input.installed.record;
         let checked = input.checked.as_ref().context(tr!("缺少模组检查结果"))?;
         let version = checked.available.as_deref().context(tr!("缺少目标版本"))?;
+
         ensure!(
             newer(
                 &checked.current,
@@ -195,6 +206,7 @@ pub(in crate::minecraft) fn stage_mod_updates(
             file.hashes.sha1.clone(),
         ));
     }
+
     ensure!(!files.is_empty(), tr!("请选择有更新的模组"));
     check_dependencies(&request.inputs)?;
     let directory = tempfile::Builder::new()
@@ -207,6 +219,7 @@ pub(in crate::minecraft) fn stage_mod_updates(
 
     let mods = request.directory.join("game/mods");
     let mut updates = Vec::new();
+
     for (before, hash, after, sha1) in plans {
         control.checkpoint()?;
         let path = installed_file(&mods, &before.record.filename)
@@ -230,8 +243,10 @@ pub(in crate::minecraft) fn stage_mod_updates(
             sha1,
         });
     }
+
     control.checkpoint()?;
     control.stage(Stage::Save, None);
+
     Ok(StagedModUpdates {
         directory,
         updates,

@@ -48,10 +48,12 @@ fn restart(target: &Path, version: &str, timeout: Duration) -> Result<()> {
         ensure!(child.try_wait()?.is_none(), tr!("新版启动器提前退出"));
         Ok(())
     })();
+
     if ready.is_err() {
         let _ = child.kill();
         let _ = child.wait();
     }
+
     ready
 }
 
@@ -66,6 +68,7 @@ pub(super) fn apply(package: &Package, archive: &Path, target: &Path) -> Result<
             tr!("启动器文件已变化，请重启后检查更新。")
         );
     }
+
     replace(package, archive, target, |file| {
         restart(file, package.version(), Duration::from_secs(45))
     })
@@ -88,13 +91,16 @@ pub(super) fn replace(
         .context(tr!("无法写入启动器目录，请手动安装。"))?;
     let candidate = stage.path().join("candidate");
     let backup = stage.path().join("previous");
+
     package.extract(archive, &candidate)?;
+
     // Retain the original inode while replacing the path atomically on Linux.
     #[cfg(not(windows))]
     if fs::hard_link(target, &backup).is_err() {
         fs::copy(target, &backup)?;
         File::open(&backup)?.sync_all()?;
     }
+
     // Windows can move a running executable but cannot overwrite its image.
     #[cfg(windows)]
     fs::rename(target, &backup).context(tr!("无法备份当前启动器"))?;
@@ -104,9 +110,11 @@ pub(super) fn replace(
     if let Err(e) = published {
         return Err(e).context(tr!("无法替换启动器文件"));
     }
+
     let result = published
         .context(tr!("无法替换启动器文件"))
         .and_then(|()| launch(target));
+
     if let Err(error) = result {
         if let Err(restore) = fs::rename(&backup, target) {
             let path = stage.keep().join("previous");
@@ -116,8 +124,10 @@ pub(super) fn replace(
                 restore
             )));
         }
+
         return Err(error.context(tr!("新版未就绪，已恢复旧版启动器。")));
     }
+
     // A running Windows image can stay mapped until this process exits.
     #[cfg(windows)]
     {
@@ -128,5 +138,6 @@ pub(super) fn replace(
             .custom_flags(DELETE_ON_CLOSE)
             .open(&backup);
     }
+
     Ok(())
 }

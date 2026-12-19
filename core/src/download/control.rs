@@ -39,6 +39,7 @@ impl Control {
         while *paused && !self.cancelled.load(Ordering::Relaxed) {
             paused = self.resume.wait(paused).unwrap();
         }
+
         self.check_cancelled()
     }
 
@@ -46,9 +47,11 @@ impl Control {
         let mut changes = self.changed.subscribe();
         loop {
             self.check_cancelled()?;
+
             if !*self.paused.lock().unwrap() {
                 return Ok(());
             }
+
             changes.changed().await?;
         }
     }
@@ -59,11 +62,14 @@ impl Control {
     ) -> Result<F::Output> {
         let mut changes = self.changed.subscribe();
         tokio::pin!(work);
+
         loop {
             self.check_cancelled()?;
+
             if *self.paused.lock().unwrap() {
                 return Err(super::Paused.into());
             }
+
             tokio::select! {
                 result = &mut work => return Ok(result),
                 change = changes.changed() => change?,

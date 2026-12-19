@@ -8,12 +8,14 @@ struct V(f32, f32, f32);
 
 impl std::ops::Add for V {
     type Output = V;
+
     fn add(self, b: V) -> V {
         V(self.0 + b.0, self.1 + b.1, self.2 + b.2)
     }
 }
 impl std::ops::Sub for V {
     type Output = V;
+
     fn sub(self, b: V) -> V {
         V(self.0 - b.0, self.1 - b.1, self.2 - b.2)
     }
@@ -26,6 +28,7 @@ impl V {
         let (s, c) = angles.1.sin_cos();
         let (x, z) = (c * x + s * z, c * z - s * x);
         let (s, c) = angles.2.sin_cos();
+
         V(c * x - s * y, s * x + c * y, z)
     }
 }
@@ -55,11 +58,14 @@ impl Flourish {
             if t <= start || t >= end {
                 return 0.;
             }
+
             amplitude * (PI * (t - start) / (end - start)).sin().powi(2)
         };
+
         // The head leads the takeoff. The arms open before the apex,
         // while the cape settles a beat after the feet touch down.
         let airborne = ((t - 0.16) / 0.58).clamp(0., 1.);
+
         Self {
             lift: amplitude * 1.95 * 4. * airborne * (1. - airborne),
             reach: pulse(0.08, 0.81),
@@ -94,6 +100,7 @@ fn eye_rows(atlas: &RgbaImage) -> Option<(u32, u32)> {
             || !sides.iter().all(|&(white, pupil)| {
                 let eye = pixel(white, bottom);
                 let iris = pixel(pupil, bottom);
+
                 eye[..3].iter().all(|&c| c >= 196)
                     && iris[..3].iter().any(|&c| c < 150)
                     && close(pixel(white, bottom + 1), pixel(pupil, bottom + 1))
@@ -108,12 +115,14 @@ fn eye_rows(atlas: &RgbaImage) -> Option<(u32, u32)> {
         } else {
             bottom
         };
+
         let clear = [9, 10, 13, 14].into_iter().all(|x| {
             pixel(x, bottom + 1)[3] == 255
                 && (top..=bottom).all(|y| pixel(x, y)[3] == 255 && pixel(x + 32, y)[3] == 0)
         });
         return clear.then_some((top, bottom));
     }
+
     None
 }
 
@@ -146,17 +155,22 @@ impl EdgePixel {
         // Average coverage in premultiplied space, returning straight BGRA to GPUI.
         let mut color = [0u32; 3];
         let mut alpha = 0u32;
+
         for (pixel, _) in self.samples {
             let a = pixel[3] as u32;
             alpha += a;
+
             for (sum, c) in color.iter_mut().zip(pixel) {
                 *sum += c as u32 * a;
             }
         }
+
         if alpha == 0 {
             return [0; 4];
         }
+
         let [b, g, r] = color.map(|c| ((c + alpha / 2) / alpha) as u8);
+
         [b, g, r, ((alpha + 2) / 4) as u8]
     }
 }
@@ -192,39 +206,49 @@ impl Face<'_> {
         let s = (dx * dv.1 - dy * dv.0) / det;
         let t = (dy * du.0 - dx * du.1) / det;
         let end = if HAT_EDGE { 1. - t / 9. } else { 1. };
+
         if !(0.0..1.0).contains(&t) || !(0.0..end).contains(&s) {
             return;
         }
+
         let z = a.2 + s * du.2 + t * dv.2;
         if z <= *depth {
             return;
         }
+
         let dx = (s * w as f32) as u32;
         let tx = if mirrored { w - 1 - dx } else { dx };
+
         let ty = t * h as f32;
         let mut color = atlas.get_pixel(u + tx, v + ty as u32).0;
+
         if let Some(lid) = lid
             && matches!(tx, 1 | 2 | 5 | 6)
             && (lid.top..lid.edge).contains(&ty)
         {
             // Slide the lid down in face UV space, keeping a thin lash at its edge.
             color = atlas.get_pixel(u + tx, lid.cheek).0;
+
             if ty > lid.edge - 0.21 {
                 for c in &mut color[..3] {
                     *c = (*c as f32 * 0.48) as u8;
                 }
             }
         }
+
         let [r, g, b, alpha] = color;
         if overlay && alpha == 0 {
             return;
         }
+
         *depth = z;
+
         // GPUI uploads BGRA. Base skin faces are always opaque.
         let opacity = if overlay { alpha as f32 / 255. } else { 1. };
         for (out, channel) in dst[..3].iter_mut().zip([b, g, r]) {
             *out = (channel as f32 * light * opacity + *out as f32 * (1. - opacity)) as u8;
         }
+
         dst[3] = (255. * opacity + dst[3] as f32 * (1. - opacity)) as u8;
     }
 }
@@ -246,11 +270,14 @@ impl<const SIZE: usize> Canvas<SIZE> {
         let covered = |i: usize| self.depth[i] != f32::NEG_INFINITY;
         self.rows.reserve(SIZE + 1);
         self.edges.reserve(SIZE * 4);
+
         for y in 0..SIZE {
             self.rows.push(self.edges.len());
+
             for x in 0..SIZE {
                 let i = y * SIZE + x;
                 let inside = covered(i);
+
                 if (x > 0 && covered(i - 1) != inside)
                     || (x + 1 < SIZE && covered(i + 1) != inside)
                     || (y > 0 && covered(i - SIZE) != inside)
@@ -263,6 +290,7 @@ impl<const SIZE: usize> Canvas<SIZE> {
                 }
             }
         }
+
         self.rows.push(self.edges.len());
     }
 
@@ -295,9 +323,11 @@ impl<const SIZE: usize> Canvas<SIZE> {
         let du = b - a;
         let dv = c - a;
         let det = du.0 * dv.1 - du.1 * dv.0;
+
         if det <= 0.001 {
             return;
         }
+
         let d = b + dv;
         let bounds = |a: f32, b: f32, c: f32, d: f32| {
             a.min(b).min(c).min(d).floor() as usize
@@ -307,6 +337,7 @@ impl<const SIZE: usize> Canvas<SIZE> {
         let light = 0.72
             + 0.30 * det / (Self::SCALE * Self::SCALE * (w * h) as f32).max(det)
             + 0.16 * (du.0 * dv.2 - du.2 * dv.0) / (Self::SCALE * Self::SCALE * (w * h) as f32);
+
         let face = Face {
             atlas,
             a,
@@ -327,6 +358,7 @@ impl<const SIZE: usize> Canvas<SIZE> {
                 None
             },
         };
+
         for y in bounds(a.1, b.1, c.1, d.1) {
             let dy = y as f32 - a.1;
             if self.rows.is_empty() {
@@ -344,9 +376,11 @@ impl<const SIZE: usize> Canvas<SIZE> {
                     if edge.x >= xs.end {
                         break;
                     }
+
                     if edge.x < xs.start {
                         continue;
                     }
+
                     for ((dst, depth), (ox, oy)) in edge.samples.iter_mut().zip(OFFSETS) {
                         face.sample::<HAT_EDGE>(edge.x as f32 - a.0 + ox, dy + oy, dst, depth);
                     }
@@ -368,12 +402,14 @@ impl<const SIZE: usize> Canvas<SIZE> {
         let scale = |p: V, k: f32| V(p.0 * k, p.1 * k, p.2 * k);
         let du = scale(b - a, 0.125);
         let dv = scale(c - a, 0.125);
+
         for y in 0..8 {
             for x in 0..8 {
                 let opaque = |x, y| atlas.get_pixel(u + x, v + y)[3] == 255;
                 if !opaque(x, y) {
                     continue;
                 }
+
                 let p = a + scale(du, x as f32) + scale(dv, y as f32);
                 for (exposed, start, end) in [
                     (x == 0 || !opaque(x - 1, y), p, p + dv),
@@ -404,6 +440,7 @@ impl<const SIZE: usize> Canvas<SIZE> {
         } else {
             part.uv
         };
+
         let grow = if !outer || d == 1 {
             0.
         } else if h == 8 {
@@ -411,6 +448,7 @@ impl<const SIZE: usize> Canvas<SIZE> {
         } else {
             0.25
         };
+
         let x = w as f32 / 2. + grow;
         let y = h as f32 / 2. + grow;
         let z = d as f32 / 2. + grow;
@@ -428,8 +466,10 @@ impl<const SIZE: usize> Canvas<SIZE> {
             if part.mirror {
                 p.0 = -p.0;
             }
+
             self.project(part.pivot + (part.offset + p).rotate(part.rotation))
         });
+
         // First three corners in texture order: top left, top right, bottom left.
         for ([a, b, c], uv) in [
             ([0, 1, 2], [u + d, v + d, w, h]),
@@ -445,10 +485,12 @@ impl<const SIZE: usize> Canvas<SIZE> {
             } else {
                 [a, b, c]
             };
+
             if outer && part.size == [8, 8, 8] {
                 let center = self.project(part.pivot + part.offset.rotate(part.rotation));
                 self.hat_edges(atlas, face, uv, center);
             }
+
             self.face::<false>(atlas, face, uv, outer, part.mirror);
         }
     }
@@ -474,6 +516,7 @@ pub(super) fn render(
 
 pub(super) fn thumbnail(atlas: &RgbaImage, model: Model) -> RgbaImage {
     let (yaw, pitch) = super::player::DEFAULT_VIEW;
+
     render_at::<192>(
         atlas,
         model,
@@ -503,6 +546,7 @@ fn render_at<const SIZE: usize>(
     let legacy = atlas.height() == 32;
     let hat = !legacy || (0..32).any(|y| (32..64).any(|x| atlas.get_pixel(x, y)[3] < 128));
     let arm = if model == Model::Slim { 3 } else { 4 };
+
     let Flourish {
         lift,
         reach,
@@ -512,6 +556,7 @@ fn render_at<const SIZE: usize>(
     let hip = V(0., 4. - lift, 0.);
     let neck = hip + V(0., -12., 0.);
     let mut parts = Vec::with_capacity(6);
+
     parts.extend([
         Part {
             size: [8, 8, 8],
@@ -532,11 +577,13 @@ fn render_at<const SIZE: usize>(
             mirror: false,
         },
     ]);
+
     for side in [-1., 1.] {
         let left = side > 0.;
         let mirror = left && legacy;
 
         let shoulder = neck + V(side * (4. + arm as f32 / 2.), 2., 0.);
+
         parts.push(Part {
             size: [arm, 12, 4],
             uv: if left && !legacy { (32, 48) } else { (40, 16) },
@@ -560,12 +607,14 @@ fn render_at<const SIZE: usize>(
             mirror,
         });
     }
+
     let draw = |canvas: &mut Canvas<SIZE>| {
         for outer in [false, true] {
             for part in &parts {
                 canvas.draw(part, atlas, outer);
             }
         }
+
         if let Some(cape) = cape {
             canvas.draw(
                 &Part {
@@ -586,6 +635,7 @@ fn render_at<const SIZE: usize>(
     canvas.find_edges();
     draw(&mut canvas);
     canvas.resolve_edges();
+
     canvas.pixels
 }
 
@@ -612,9 +662,11 @@ mod tests {
                 atlas.put_pixel(x + 32, y, Rgba([0, 255, 0, 128]));
             }
         }
+
         let front = render(&atlas, Model::Classic, None, pose(0.));
         let back = render(&atlas, Model::Classic, None, pose(PI));
         let [b, g, r, a] = front.get_pixel(192, 78).0;
+
         assert!(g > 100 && r > 100 && b == 0 && a == 255);
         let [b, g, r, a] = back.get_pixel(192, 78).0;
         assert!(b > 220 && g == 0 && r == 0 && a == 255);
@@ -624,6 +676,7 @@ mod tests {
     fn isolated_top_texels_connect_to_head_without_filling_transparent_neighbors() {
         let mut atlas = RgbaImage::new(64, 64);
         atlas.put_pixel(44, 1, Rgba([255, 0, 0, 255]));
+
         for pitch in [0., -0.08, -0.25] {
             let frame = render(&atlas, Model::Slim, None, Pose { pitch, ..pose(0.) });
             let first = (0..100).find(|&y| frame[(196, y)][3] >= 128).unwrap();
@@ -653,6 +706,7 @@ mod tests {
                 false,
             )
         };
+
         draw(&mut canvas);
         let solid = canvas.pixels[(5, 5)];
         canvas.find_edges();
@@ -674,8 +728,10 @@ mod tests {
                 atlas.put_pixel(x, y, Rgba([50 * (x - 43) as u8, 0, 0, 255]));
             }
         }
+
         let front = render(&atlas, Model::Classic, None, pose(0.));
         assert_ne!(front.get_pixel(120, 165), front.get_pixel(145, 165));
+
         for x in 120..146 {
             assert_eq!(front.get_pixel(x, 165), front.get_pixel(383 - x, 165));
         }
@@ -691,6 +747,7 @@ mod tests {
             .rgba()
             .unwrap();
         let cape = RgbaImage::from_pixel(64, 32, Rgba([0, 128, 64, 255]));
+
         for i in 0..=24 {
             let t = i as f32 / 24.;
             for pitch in [-0.85, -0.3, 0., 0.3, 0.85] {
@@ -738,6 +795,7 @@ mod tests {
             atlas.put_pixel(42, 12, Rgba([0, 0, 0, 255]));
             assert!(!has_eyes(&atlas));
         }
+
         assert!(!has_eyes(&RgbaImage::new(64, 32)));
     }
 
@@ -804,11 +862,13 @@ mod tests {
     fn cape_displays_outward_face_behind_torso() {
         let atlas = RgbaImage::new(64, 64);
         let mut cape = RgbaImage::new(64, 32);
+
         for y in 1..17 {
             for x in 1..11 {
                 cape.put_pixel(x, y, Rgba([255, 0, 0, 255]));
             }
         }
+
         let draw = |angle| render(&atlas, Model::Classic, Some(&cape), pose(angle));
         assert_eq!(draw(0.).get_pixel(192, 192)[2], 0);
         let rear = draw(PI);

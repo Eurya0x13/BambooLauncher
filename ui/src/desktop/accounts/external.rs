@@ -25,11 +25,14 @@ impl AppShell {
         if let Some(url) = server {
             endpoint.update(cx, |state, cx| state.set_value(url.to_owned(), window, cx));
         }
+
         let user = input("输入皮肤站账户", window, cx, |_, _| {});
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+
         let Some(editor) = self.accounts.editor.as_mut() else {
             return;
         };
+
         editor.step = AccountStep::External;
         focus_text_on_desktop(
             if server.is_some() { &user } else { &endpoint },
@@ -56,16 +59,19 @@ impl AppShell {
                 .clone()
                 .map(|error| status(error, StatusTone::Danger, cx)),
         );
+
         if form.busy {
             return body
                 .child(status(tr!("正在验证外置账户…"), StatusTone::Active, cx))
                 .into_any_element();
         }
+
         if let Some(choices) = &form.choices {
             return body
                 .child(muted(tr!("选择要使用的角色"), cx))
                 .children(choices.profiles.iter().enumerate().map(|(index, p)| {
                     let id = p.id;
+
                     Button::new(("choose-profile", index), p.name.clone())
                         .tile()
                         .full_width()
@@ -76,10 +82,12 @@ impl AppShell {
                 }))
                 .into_any_element();
         }
+
         body = body.child(muted(
             tr!("只填写可信皮肤站的专用凭据，请勿输入微软密码。"),
             cx,
         ));
+
         if form.fixed {
             body = body.child(muted(form.server.read(cx).value().to_string(), cx));
         } else {
@@ -91,6 +99,7 @@ impl AppShell {
                 cx,
             ));
         }
+
         body.child(text_field(
             "external-user",
             tr!("皮肤站账户"),
@@ -123,15 +132,19 @@ impl AppShell {
         let Some(editor) = self.accounts.editor.as_mut() else {
             return;
         };
+
         let Some(form) = editor.external.as_mut() else {
             return;
         };
+
         if form.busy {
             return;
         }
+
         let server = form.server.read(cx).value().to_string();
         let user = form.user.read(cx).value().to_string();
         let password = form.password.read(cx).value().to_string();
+
         form.password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let choices = form.choices.clone();
         let id = form.id.clone();
@@ -151,10 +164,12 @@ impl AppShell {
                 let Some(editor) = view.accounts.editor.as_mut() else {
                     return;
                 };
+
                 let Some(form) = editor.external.as_mut().filter(|f| Arc::ptr_eq(&id, &f.id))
                 else {
                     return;
                 };
+
                 form.busy = false;
                 let result = result.and_then(|login| match login {
                     Login::Choose(list) => {
@@ -172,17 +187,20 @@ impl AppShell {
                         Ok(Some((saved, key)))
                     }
                 });
+
                 match result {
                     Ok(Some((saved, key))) => {
                         appearance::invalidate(key, cx);
                         view.accounts.editor = None;
                         view.restore_accounts(saved, cx);
+
                         if let Some(account) = view.library.accounts.iter().find(|a| a.uuid == key)
                         {
                             view.accounts
                                 .sessions
                                 .insert(account.id, SessionState::Ready);
                         }
+
                         view.focus_account(key, window, cx);
                         view.notify_success(tr!("已保存外置账户"), cx);
                     }
@@ -192,6 +210,7 @@ impl AppShell {
                         form.choices = None;
                     }
                 }
+
                 cx.notify();
             });
         })

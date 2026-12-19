@@ -25,6 +25,7 @@ pub fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
         );
     }
     ensure!(meta.is_dir() || meta.is_file(), tr!("备份不支持重定向路径"));
+
     Ok(Some(meta))
 }
 
@@ -53,12 +54,14 @@ pub fn atomic_json(path: &Path, data: &impl Serialize) -> Result<()> {
     serde_json::to_writer(&mut output, data)?;
     output.as_file().sync_all()?;
     output.persist(path)?;
+
     Ok(())
 }
 
 pub fn hash(input: &[u8]) -> String {
     hex::encode(Sha256::digest(input))
 }
+
 pub fn valid_hash(key: &str) -> bool {
     key.len() == 64
         && key
@@ -78,20 +81,24 @@ impl Blob {
         let mut hasher = Sha256::new();
         let mut bytes = [0u8; 64 * 1024];
         let mut size = 0;
+
         loop {
             let n = source.read(&mut bytes)?;
             if n == 0 {
                 break;
             }
+
             hasher.update(&bytes[..n]);
             output.write_all(&bytes[..n])?;
             size += n as u64;
         }
+
         Ok(Self {
             size,
             hash: hex::encode(hasher.finalize()),
         })
     }
+
     pub fn inspect(path: &Path) -> Result<Self> {
         Self::stream(path, io::sink())
     }
@@ -108,12 +115,15 @@ impl Objects {
     pub fn store(&self, source: &Path) -> Result<Blob> {
         let blob = Blob::inspect(source)?;
         let target = self.0.join(&blob.hash);
+
         if let Some(m) = metadata(&target)? {
             ensure!(m.is_file(), tr!("备份文件无效或缺失"));
+
             if m.len() == blob.size && Blob::inspect(&target)? == blob {
                 return Ok(blob);
             }
         }
+
         let mut temp = NamedTempFile::new_in(&self.0)?;
         ensure!(
             Blob::stream(source, &mut temp)? == blob,
@@ -121,6 +131,7 @@ impl Objects {
         );
         temp.as_file().sync_all()?;
         temp.persist(target)?;
+
         Ok(blob)
     }
 
@@ -147,6 +158,7 @@ impl Objects {
                 fs::remove_file(item.path())?;
             }
         }
+
         Ok(())
     }
 }
@@ -160,9 +172,11 @@ impl Unused {
     pub fn count(&self) -> usize {
         self.0.len()
     }
+
     pub fn bytes(&self) -> u64 {
         self.0.values().map(|v| v.0).sum()
     }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
     }
@@ -176,23 +190,30 @@ impl Objects {
             let Ok(name) = item.file_name().into_string() else {
                 continue;
             };
+
             if !valid_hash(&name) || referenced.contains(name.as_str()) {
                 continue;
             }
+
             let Some(meta) = metadata(&item.path())? else {
                 continue;
             };
+
             if !meta.is_file() {
                 continue;
             }
+
             result.0.insert(name, (meta.len(), meta.modified()?));
         }
+
         if let Some(approved) = approval {
             ensure!(result == *approved, tr!("清理清单已变化，请重新扫描。"));
+
             for name in result.names() {
                 fs::remove_file(self.0.join(name))?;
             }
         }
+
         Ok(result)
     }
 }

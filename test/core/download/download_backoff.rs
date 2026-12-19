@@ -29,12 +29,15 @@ fn parses_decimal_and_http_dates_including_expired_dates() {
             "{value}"
         );
     }
+
     for value in ["0", "Sun, 06 Nov 1994 08:49:30 GMT"] {
         assert_eq!(retry_after(value, now), Some(Duration::ZERO));
     }
+
     for value in ["", "+1", "-1", "1.5", "4 seconds", "yesterday"] {
         assert_eq!(retry_after(value, now), None, "{value}");
     }
+
     assert_eq!(
         retry_after("18446744073709551616", now),
         Some(Duration::from_secs(u64::MAX))
@@ -50,8 +53,10 @@ fn server_deadline_is_shared_and_cannot_be_shortened() {
     let same = Url::parse("https://cooldown.test:443/another-file").unwrap();
     let error = check(&same).unwrap_err();
     let deferred = error.downcast_ref::<Deferred>().unwrap();
+
     assert!(!deferred.sent);
     assert!(deferred.cooldown.remaining(Instant::now()) > Duration::from_secs(238));
+
     for other in [
         "http://cooldown.test:443/path",
         "https://cooldown.test:444/path",
@@ -59,6 +64,7 @@ fn server_deadline_is_shared_and_cannot_be_shortened() {
     ] {
         check(&Url::parse(other).unwrap()).unwrap();
     }
+
     let control = Control::default();
     let calls = Cell::new(0);
     let error = run(async {
@@ -72,6 +78,7 @@ fn server_deadline_is_shared_and_cannot_be_shortened() {
         .await?
     })
     .unwrap_err();
+
     assert!(error.is::<Deferred>());
     assert_eq!(calls.get(), 1);
 }
@@ -80,6 +87,7 @@ fn server_deadline_is_shared_and_cannot_be_shortened() {
 fn cooldown_wait_yields_to_pause_and_cancel() {
     let url = Url::parse("https://pause-backoff.test/file").unwrap();
     note(&url, StatusCode::TOO_MANY_REQUESTS, "30");
+
     for pause in [true, false] {
         let control = Control::default();
         let calls = Cell::new(0);
@@ -88,22 +96,27 @@ fn cooldown_wait_yields_to_pause_and_cancel() {
                 calls.set(calls.get() + 1);
                 check(&url)
             });
+
             let interrupt = async {
                 tokio::time::sleep(Duration::from_millis(10)).await;
+
                 if pause {
                     control.set_paused(true)
                 } else {
                     control.cancel()
                 }
             };
+
             let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
                 tokio::join!(pending, interrupt)
             })
             .await?;
             let error = result.unwrap_err();
+
             assert_eq!(error.is::<Paused>(), pause);
             assert!(!error.is::<Deferred>());
             assert_eq!(calls.get(), 1);
+
             Ok(())
         })
         .unwrap();
@@ -147,21 +160,26 @@ pub(crate) fn serve(
             let mut has_api_key = false;
             let mut length = 0;
             let mut reader = BufReader::new(&mut socket);
+
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                     break;
                 }
+
                 let lower = line.trim().to_ascii_lowercase();
                 post |= line.starts_with("POST ");
                 has_api_key |= lower.starts_with("x-api-key:");
+
                 if let Some(value) = lower.strip_prefix("content-length: ") {
                     length = value.parse().unwrap();
                 }
+
                 if let Some(value) = lower.strip_prefix("range: ") {
                     range = Some(value.to_owned());
                 }
             }
+
             let mut body = vec![0; length];
             std::io::Read::read_exact(&mut reader, &mut body).unwrap();
             arrivals.push(Request {
@@ -173,8 +191,10 @@ pub(crate) fn serve(
             });
             socket.write_all(response.as_ref().as_bytes()).unwrap();
         }
+
         arrivals
     });
+
     (url, handle)
 }
 
@@ -189,6 +209,7 @@ fn another_job_waits_for_origin_without_spending_its_only_attempt() {
     let (healthy_url, healthy_server) = serve(vec![OK]);
     let first = Control::default();
     let second = Control::default();
+
     run(async {
         let busy = Endpoint {
             url: &busy_url,
@@ -201,6 +222,7 @@ fn another_job_waits_for_origin_without_spending_its_only_attempt() {
             sample: Default::default(),
         };
         let error = busy.get(None, None, &first).await.err().unwrap();
+
         assert!(error.downcast_ref::<Deferred>().unwrap().sent);
         let (restored, other) = tokio::join!(
             retry(&second, [1].into_iter(), None, |_| busy
@@ -208,9 +230,11 @@ fn another_job_waits_for_origin_without_spending_its_only_attempt() {
             retry(&first, [1].into_iter(), None, |_| healthy
                 .get(None, None, &first)),
         );
+
         for response in [restored?, other?] {
             assert_eq!(&response.response.bytes().await?[..], b"abc");
         }
+
         Ok(())
     })
     .unwrap();
@@ -235,6 +259,7 @@ fn missing_fallback_returns_to_the_cooling_first_source() {
     let initial = Control::default();
     let install = Control::default();
     let sources = [endpoint(&first), endpoint(&missing)];
+
     run(async {
         assert!(
             sources[0]
@@ -264,6 +289,7 @@ fn chooses_the_first_recovering_source_when_both_are_cooling() {
     let slow = format!("http://{}/slow", slow_socket.local_addr().unwrap());
     let (fast, fast_server) = serve(vec![OK]);
     let sources = [endpoint(&slow), endpoint(&fast)];
+
     note(
         &Url::parse(&slow).unwrap(),
         StatusCode::SERVICE_UNAVAILABLE,
@@ -298,6 +324,7 @@ fn a_redirect_throttles_only_its_actual_target_origin() {
     );
     let (entry, entry_server) = serve(vec![redirect]);
     let control = Control::default();
+
     run(async {
         let response = endpoint(&entry)
             .get(None, None, &control)
@@ -317,6 +344,7 @@ fn a_redirect_throttles_only_its_actual_target_origin() {
         })
         .await?;
         assert_eq!(&body.response.bytes().await?[..], b"abc");
+
         Ok(())
     })
     .unwrap();
@@ -348,6 +376,7 @@ fn java_archive_retries_with_the_same_verified_prefix() {
     ]);
     let control = Control::default();
     let source = endpoint(&url);
+
     assert_eq!(
         run(retry(&control, [3].into_iter(), None, |_| archive.fetch(
             &source,
@@ -400,9 +429,11 @@ fn catalog_bridge_follows_checked_redirects_and_bounds_the_stream() -> anyhow::R
             &Control::default(),
         ))
     }))?;
+
     assert_eq!(bytes, b"abc");
     assert_eq!(redirect.join().unwrap().len(), 1);
     assert_eq!(origin.join().unwrap().len(), 1);
+
     for response in [
         OK,
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: \
@@ -420,5 +451,6 @@ fn catalog_bridge_follows_checked_redirects_and_bounds_the_stream() -> anyhow::R
         assert!(error.to_string().contains("超过大小限制"), "{error:#}");
         server.join().unwrap();
     }
+
     Ok(())
 }

@@ -14,6 +14,7 @@ pub fn lock(directory: &Path) -> Result<File> {
     let parent = directory.parent().context("游戏目录缺少上级目录")?;
     let name = directory.file_name().context("游戏目录缺少名称")?;
     let locks = parent.join(".game-use-locks");
+
     fs::create_dir_all(&locks).context("创建实例锁目录")?;
     let file = OpenOptions::new()
         .read(true)
@@ -23,6 +24,7 @@ pub fn lock(directory: &Path) -> Result<File> {
         .open(locks.join(name))?;
     try_lock_transient(&file)
         .context(tr!("游戏目录正在使用，请关闭对应游戏或等待整合包安装完成"))?;
+
     Ok(file)
 }
 
@@ -61,6 +63,7 @@ pub(super) fn inherit(command: &mut std::process::Command, lock: &File) {
     use std::{os::fd::AsRawFd, os::unix::process::CommandExt as _};
 
     let fd = lock.as_raw_fd();
+
     // The caller retains the file through spawn. Only the child changes its descriptor flags.
     unsafe {
         command.pre_exec(move || {
@@ -68,6 +71,7 @@ pub(super) fn inherit(command: &mut std::process::Command, lock: &File) {
             if flags == -1 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+
             Ok(())
         });
     }
@@ -81,6 +85,7 @@ pub fn check_game_processes(directory: &Path) -> Result<()> {
     if !game.try_exists()? {
         return Ok(());
     }
+
     let resolved_game = game.canonicalize()?;
     let mut system = System::new()?;
     system.refresh_processes_specifics(
@@ -107,6 +112,7 @@ pub fn check_game_processes(directory: &Path) -> Result<()> {
             }),
         tr!("游戏目录正在使用，请关闭对应游戏或等待整合包安装完成")
     );
+
     Ok(())
 }
 

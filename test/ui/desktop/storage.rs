@@ -1,4 +1,5 @@
 use super::*;
+
 fn fixture() -> Result<(tempfile::TempDir, Roots)> {
     let tmp = tempfile::tempdir()?;
     let data = tmp.path().to_path_buf();
@@ -8,6 +9,7 @@ fn fixture() -> Result<(tempfile::TempDir, Roots)> {
         private: data.clone(),
         data,
     };
+
     for dir in [
         &roots.instance,
         &roots.content,
@@ -16,16 +18,20 @@ fn fixture() -> Result<(tempfile::TempDir, Roots)> {
     ] {
         fs::create_dir_all(dir)?;
     }
+
     fs::write(roots.instance.join("mine"), b"own")?;
     fs::write(roots.content.join("shared"), b"shared")?;
     fs::write(roots.data.join("download-parts/task/unfinished"), b"part")?;
+
     Ok((tmp, roots))
 }
+
 #[test]
 fn protect_paused_downloads_and_revalidate_before_cleaning() -> Result<()> {
     let (_tmp, roots) = fixture()?;
     let dir = roots.downloads().cache()?.unwrap();
     let file = dir.join("a".repeat(40));
+
     fs::write(&file, b"reusable")?;
     fs::write(dir.join("user"), b"other")?;
     let before = roots.clone().scan()?;
@@ -44,8 +50,10 @@ fn protect_paused_downloads_and_revalidate_before_cleaning() -> Result<()> {
     assert!(dir.join("user").exists());
     assert!(roots.data.join("download-parts/task/unfinished").exists());
     assert!(roots.content.join("shared").exists());
+
     Ok(())
 }
+
 #[test]
 fn missing_or_corrupt_manifests_do_not_authorize_new_cleanup() -> Result<()> {
     let (_tmp, roots) = fixture()?;
@@ -56,6 +64,7 @@ fn missing_or_corrupt_manifests_do_not_authorize_new_cleanup() -> Result<()> {
     })?;
     let blob = objects.store(&roots.content.join("shared"))?;
     let preview = roots.clone().scan()?.plan;
+
     assert_eq!(preview.bytes(), 6);
     let broken = root.join("records/broken.json");
     fs::write(&broken, b"bad")?;
@@ -64,8 +73,10 @@ fn missing_or_corrupt_manifests_do_not_authorize_new_cleanup() -> Result<()> {
     fs::remove_file(broken)?;
     roots.clean(&preview)?;
     assert!(!root.join("objects").join(&blob.hash).exists());
+
     Ok(())
 }
+
 #[test]
 fn a_new_reference_invalidates_cleanup_approval() -> Result<()> {
     let (_tmp, roots) = fixture()?;
@@ -73,8 +84,10 @@ fn a_new_reference_invalidates_cleanup_approval() -> Result<()> {
     let blob = objects.store(&roots.content.join("shared"))?;
     let preview = objects.unused(&HashSet::new(), None)?;
     let active = HashSet::from([blob.hash.as_str()]);
+
     assert!(objects.unused(&active, Some(&preview)).is_err());
     objects.copy(&blob, std::io::sink())?;
+
     Ok(())
 }
 
@@ -86,6 +99,7 @@ fn global_cleanup_obeys_private_queue_and_keeps_unrecognized_files() -> Result<(
     let dir = cache.cache()?.unwrap();
     let downloaded = dir.join("8".repeat(64));
     let other = dir.join("readme");
+
     fs::write(&downloaded, b"verified")?;
     fs::write(&other, b"untouched")?;
     let before = cache.inspect()?.unwrap();
@@ -102,6 +116,7 @@ fn global_cleanup_obeys_private_queue_and_keeps_unrecognized_files() -> Result<(
     assert!(!downloaded.exists());
     assert!(other.is_file());
     assert!(roots.data.join("download-parts/task/unfinished").is_file());
+
     Ok(())
 }
 
@@ -111,6 +126,7 @@ fn global_cleanup_requires_the_same_collector_lock_as_downloads() -> Result<()> 
     let cache = roots.downloads();
     let dir = cache.cache()?.unwrap();
     let downloaded = dir.join("f".repeat(40));
+
     fs::write(&downloaded, b"existing")?;
     let plan = cache.inspect()?.unwrap();
     let guard = store::lock(&dir.join("gc.lock"))?;
@@ -119,6 +135,7 @@ fn global_cleanup_requires_the_same_collector_lock_as_downloads() -> Result<()> 
     drop(guard);
     cache.clean(&plan)?;
     assert!(!downloaded.exists());
+
     Ok(())
 }
 
@@ -129,6 +146,7 @@ fn cache_sweep_keeps_live_game_data_in_both_directory_modes() -> Result<()> {
         if !shared {
             roots.content = roots.instance.clone();
         }
+
         let saves = roots.content.join("game/saves/Lake");
         fs::create_dir_all(&saves)?;
         let world = saves.join("level.dat");
@@ -146,5 +164,6 @@ fn cache_sweep_keeps_live_game_data_in_both_directory_modes() -> Result<()> {
             b"part"
         );
     }
+
     Ok(())
 }

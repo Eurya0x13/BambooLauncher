@@ -43,6 +43,7 @@ abstract class ControlSurface extends FrameLayout {
         } catch (RuntimeException unavailable) {
             face = Typeface.DEFAULT;
         }
+
         font = face;
         this.density = context.getResources().getDisplayMetrics().density;
     }
@@ -73,6 +74,7 @@ abstract class ControlSurface extends FrameLayout {
         bar.setMin(min);
         bar.setMax(max);
         bar.setProgress(current);
+
         return bar;
     }
 
@@ -113,6 +115,7 @@ abstract class ControlSurface extends FrameLayout {
             thumb.move(isChecked, animate && cb.isShown());
             onChange.accept(isChecked);
         });
+
         return cb;
     }
 
@@ -127,6 +130,7 @@ abstract class ControlSurface extends FrameLayout {
 
         void move(boolean checked, boolean animate) {
             if (slide != null) slide.cancel();
+
             setColor(colors[checked ? 10 : 3]);
             int target = checked ? dp(14) : 0;
             if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
@@ -134,6 +138,7 @@ abstract class ControlSurface extends FrameLayout {
                 invalidateSelf();
                 return;
             }
+
             slide = ValueAnimator.ofInt(offset, target);
             slide.setDuration(100);
             slide.addUpdateListener(anim -> {
@@ -143,7 +148,8 @@ abstract class ControlSurface extends FrameLayout {
             slide.start();
         }
 
-        @Override public void draw(Canvas canvas) {
+        @Override
+        public void draw(Canvas canvas) {
             canvas.save();
             canvas.translate(offset, 0);
             super.draw(canvas);
@@ -168,6 +174,7 @@ abstract class ControlSurface extends FrameLayout {
         b.setIncludeFontPadding(false);
         b.setGravity(Gravity.CENTER);
         styleBarButton(b, active, false);
+
         return b;
     }
 
@@ -177,6 +184,7 @@ abstract class ControlSurface extends FrameLayout {
                 : Color.TRANSPARENT;
         int text = primary ? colors[10] : active ? colors[9] : colors[4];
         int border = primary || active ? colors[6] : colors[3];
+
         button.setTextColor(new ColorStateList(new int[][]{
             {-android.R.attr.state_enabled}, {android.R.attr.state_pressed}, {}
         }, new int[]{colors[5], colors[4], text}));
@@ -206,6 +214,7 @@ abstract class ControlSurface extends FrameLayout {
         tv.setTextSize(sp);
         tv.setTypeface(font, bold ? Typeface.BOLD : Typeface.NORMAL);
         tv.setPadding(0, dp(4), 0, dp(2));
+
         return tv;
     }
 

@@ -47,12 +47,14 @@ const Key = packed struct(u11) {
 fn compile(gl: Backend, kind: u32, definitions: [*:0]const u8, source: [*:0]const u8) !u32 {
     const name = gl.glCreateShader(kind);
     if (name == 0) return error.ShaderAllocation;
+
     errdefer gl.glDeleteShader(name);
     gl.glShaderSource(name, 3, &.{ "#version 330 core\n", definitions, source }, null);
     gl.glCompileShader(name);
     var status: i32 = 0;
     gl.glGetShaderiv(name, 0x8B81, &status); // GL_COMPILE_STATUS
     if (status == 0) return error.ShaderCompilation;
+
     return name;
 }
 
@@ -111,6 +113,7 @@ const FixedUniforms = struct {
             .lightAmbient = undefined,
             .lightDiffuse = undefined,
         };
+
         for (state.lights, 0..) |light, i| {
             values.lightDirection[i] = .{
                 light.direction[0],
@@ -121,6 +124,7 @@ const FixedUniforms = struct {
             values.lightAmbient[i] = light.ambient;
             values.lightDiffuse[i] = light.diffuse;
         }
+
         return values;
     }
 };
@@ -154,11 +158,13 @@ const Program = struct {
             },
         ) else "";
         const vertex = try compile(gl, 0x8B31, definitions, @embedFile("legacy.vert.glsl"));
+
         defer gl.glDeleteShader(vertex);
         const fragment = try compile(gl, 0x8B30, definitions, @embedFile("legacy.frag.glsl"));
         defer gl.glDeleteShader(fragment);
         const name = gl.glCreateProgram();
         if (name == 0) return error.ProgramAllocation;
+
         errdefer gl.glDeleteProgram(name);
         gl.glAttachShader(name, vertex);
         gl.glAttachShader(name, fragment);
@@ -173,6 +179,7 @@ const Program = struct {
                 @field(loc, field.name) = gl.glGetUniformLocation(name, field.name);
             }
         }
+
         inline for (0..matrix.texture_units) |i| {
             loc.textures[i] = gl.glGetUniformLocation(name, std.fmt.comptimePrint(
                 "textureMatrix{d}",
@@ -180,6 +187,7 @@ const Program = struct {
             ));
             loc.images[i] = gl.glGetUniformLocation(name, std.fmt.comptimePrint("image{d}", .{i}));
         }
+
         return .{ .name = name, .loc = loc };
     }
 
@@ -197,6 +205,7 @@ const Program = struct {
             &self.last_modelview.?,
             model,
         );
+
         if (loc.mvp >= 0 and (model_changed or
             self.last_projection == null or !std.mem.eql(f32, &self.last_projection.?, projection)))
         {
@@ -204,36 +213,45 @@ const Program = struct {
             gl.glUniformMatrix4fv(loc.mvp, 1, 0, &mvp);
             self.last_projection = projection.*;
         }
+
         if (model_changed) {
             if (loc.modelView >= 0) gl.glUniformMatrix4fv(loc.modelView, 1, 0, model);
             if (loc.normalMatrix >= 0) {
                 const normals = matrix.normalTransform(model.*);
                 gl.glUniformMatrix3fv(loc.normalMatrix, 1, 0, &normals);
             }
+
             self.last_modelview = model.*;
         }
+
         for (loc.textures, &self.last_textures, 0..) |location, *last, unit| {
             if (location < 0) continue;
+
             const value = matrices.texture(unit);
             if (last.* == null or !std.mem.eql(f32, &last.*.?, value)) {
                 gl.glUniformMatrix4fv(location, 1, 0, value);
                 last.* = value.*;
             }
         }
+
         const last = if (self.last_fixed) |*values| values else null;
         if (last == null) {
             for (loc.images, 0..) |location, unit| {
                 if (location >= 0) gl.glUniform1i(location, @intCast(unit));
             }
         }
+
         if (last != null and last.?.version == state.version) return;
+
         const values = FixedUniforms.capture(state);
         if (loc.options >= 0 and (last == null or !std.meta.eql(last.?.options, values.options))) {
             gl.glUniform4iv(loc.options, 1, &values.options);
         }
+
         if (loc.alphaRef >= 0 and (last == null or last.?.alphaRef != values.alphaRef)) {
             gl.glUniform1f(loc.alphaRef, values.alphaRef);
         }
+
         inline for (.{ "fogParams", "fogColor", "globalAmbient" }) |field| {
             const location = @field(loc, field);
             if (location >= 0 and (last == null or
@@ -242,6 +260,7 @@ const Program = struct {
                 gl.glUniform4fv(location, 1, &@field(values, field));
             }
         }
+
         inline for (.{ "lightDirection", "lightAmbient", "lightDiffuse" }) |field| {
             const location = @field(loc, field);
             if (location >= 0 and (last == null or
@@ -250,6 +269,7 @@ const Program = struct {
                 gl.glUniform4fv(location, 2, &@field(values, field)[0]);
             }
         }
+
         self.last_fixed = values;
     }
 };
@@ -278,10 +298,13 @@ pub const Cache = struct {
         for (self.entries[0..self.count], 0..) |*entry, i| {
             if (entry.key == bits) return if (entry.program == null) generic_index else i;
         }
+
         if (self.count == max_variants) return generic_index;
+
         const i = self.count;
         self.entries[i] = .{ .key = bits, .program = Program.create(self.gl, key) catch null };
         self.count += 1;
+
         return if (self.entries[i].program == null) generic_index else i;
     }
 
@@ -295,6 +318,7 @@ pub const Cache = struct {
                 self.lookup(key);
             self.selection = .{ .version = state.version, .key = bits, .index = index };
         }
+
         const index = self.selection.?.index;
         if (index != generic_index) return &self.entries[index].program.?;
         if (self.generic_failed) return error.ShaderFallback;
@@ -304,6 +328,7 @@ pub const Cache = struct {
                 return err;
             };
         }
+
         return &self.generic.?;
     }
 
@@ -313,6 +338,7 @@ pub const Cache = struct {
             self.gl.glUseProgram(program.name);
             self.bound = program.name;
         }
+
         program.uploadUniforms(self.gl, matrices, state);
     }
 

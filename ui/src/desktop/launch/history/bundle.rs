@@ -23,6 +23,7 @@ fn prepare(path: &Path, id: Uuid, names: &[String], game: String) -> io::Result<
         report.graphics_runtime.join("\n")
     );
     let mut checks = vec![report.outcome.display().0.to_owned()];
+
     for check in report.checks {
         checks.push(format!(
             "{} - {}\n{}",
@@ -31,12 +32,14 @@ fn prepare(path: &Path, id: Uuid, names: &[String], game: String) -> io::Result<
             check.detail
         ));
     }
+
     checks.extend(report.warnings);
     checks.extend(report.error);
     let mut sections = vec![
         Section::redact(Part::Environment, &environment, names),
         Section::redact(Part::Checks, &checks.join("\n"), names),
     ];
+
     for (part, file) in [
         (Part::Launcher, OUTPUT_LOG),
         (Part::Game, GAME_LOG),
@@ -46,13 +49,16 @@ fn prepare(path: &Path, id: Uuid, names: &[String], game: String) -> io::Result<
         if stamp(&path).is_none() {
             continue;
         }
+
         let input = if part == Part::Crash {
             read_excerpt(&path, PREVIEW_BYTES, true)?
         } else {
             read_tail(&path)?
         };
+
         sections.push(Section::redact(part, &input, names));
     }
+
     Ok(sections)
 }
 
@@ -71,9 +77,11 @@ impl AppShell {
         let Some(item) = self.library.instance(instance) else {
             return;
         };
+
         let Some(path) = item.directory.clone() else {
             return;
         };
+
         let game = format!("Minecraft {} - {}", item.version, item.loader.label());
         let names = self
             .library
@@ -82,6 +90,7 @@ impl AppShell {
             .map(|a| a.name.clone())
             .collect::<Vec<_>>();
         let request = Uuid::new_v4();
+
         self.detail.logs.bundle = Some(PreviewPage {
             request,
             sections: None,
@@ -108,9 +117,11 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 if let Ok(parts) = &result {
                     page.selected = parts.iter().map(Section::part).collect();
                 }
+
                 page.sections = Some(result);
                 cx.notify();
             });
@@ -146,6 +157,7 @@ impl AppShell {
             .gap(SPACE_S3)
             .children(sections.iter().map(|section| {
                 let kind = section.part();
+
                 labeled_checkbox(
                     kind.filename(),
                     label(kind),
@@ -155,8 +167,10 @@ impl AppShell {
                         let Some(page) = &mut view.detail.logs.bundle else {
                             return;
                         };
+
                         reset_scroll(&page.scroll);
                         page.selected.retain(|k| *k != kind);
+
                         if *value {
                             page.selected.push(kind);
                             page.active = kind;
@@ -165,6 +179,7 @@ impl AppShell {
                         {
                             page.active = *first;
                         }
+
                         cx.notify();
                     }),
                 )
@@ -175,6 +190,7 @@ impl AppShell {
                 .filter(|s| selected.contains(&s.part()))
                 .map(|section| {
                     let kind = section.part();
+
                     Button::new(("preview-section", kind as usize), label(kind))
                         .tile()
                         .size(ControlSize::Small)
@@ -193,6 +209,7 @@ impl AppShell {
             .iter()
             .find(|s| s.part() == page.active && selected.contains(&s.part()))
             .map(|s| s.text().to_owned());
+
         panel.child(muted(tr!("日志取末尾，崩溃报告取开头，各最多 32 KiB。已过滤常见敏感信息，分享前请逐项核对。"),cx))
             .child(row().justify_between().flex_wrap().gap(SPACE_S2).child(options)
                 .child(Button::new(

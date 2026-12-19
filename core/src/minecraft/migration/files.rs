@@ -54,6 +54,7 @@ pub(super) fn copy_game(
         fs::symlink_metadata(source)?.is_dir(),
         tr!("找不到实例游戏目录")
     );
+
     for entry in SAVES
         .iter()
         .filter(|_| saves)
@@ -71,6 +72,7 @@ pub(super) fn copy_game(
             Err(error) => return Err(error).with_context(|| source.display().to_string()),
         }
     }
+
     Ok(())
 }
 
@@ -81,6 +83,7 @@ pub fn copy_managed_game(
     content: bool,
 ) -> Result<()> {
     copy_game(source, destination, saves, false, |_| Ok(()))?;
+
     if content {
         for entry in fs::read_dir(source)? {
             let entry = entry?;
@@ -91,6 +94,7 @@ pub fn copy_managed_game(
             {
                 continue;
             }
+
             copy_entry(
                 &entry.path(),
                 &destination.join(entry.file_name()),
@@ -99,6 +103,7 @@ pub fn copy_managed_game(
             )?;
         }
     }
+
     Ok(())
 }
 
@@ -109,8 +114,10 @@ fn copy_entry(
     checkpoint: &mut impl FnMut(&Path) -> Result<()>,
 ) -> Result<()> {
     checkpoint(source)?;
+
     if metadata.is_dir() {
         fs::create_dir(destination)?;
+
         for entry in fs::read_dir(source)? {
             let entry = entry?;
             copy_entry(
@@ -127,17 +134,20 @@ fn copy_entry(
             .create_new(true)
             .open(destination)?;
         let mut buffer = vec![0; 256 * 1024];
+
         loop {
             checkpoint(source)?;
             let length = file.read(&mut buffer)?;
             if length == 0 {
                 break;
             }
+
             target.write_all(&buffer[..length])?;
         }
     } else {
         bail!("{} - {}", tr!("无法复制链接或特殊文件"), source.display());
     }
+
     Ok(())
 }
 
@@ -155,9 +165,11 @@ pub(in crate::minecraft) fn stage_local_mods(
     let directory = tempfile::tempdir_in(&request.directory)?;
     let mut names = HashSet::new();
     let mut records = Vec::new();
+
     ensure!(!request.files.is_empty(), tr!("请选择本地模组文件"));
     control.stage(Stage::ModFiles, None);
     control.totals(request.files.len(), 0);
+
     for source in &request.files {
         let path = source.path();
         let name = path
@@ -187,6 +199,8 @@ pub(in crate::minecraft) fn stage_local_mods(
         records.push(ModRecord::local(name));
         control.end(0, Some(0));
     }
+
     control.stage(Stage::Save, None);
+
     Ok(StagedMods { directory, records })
 }

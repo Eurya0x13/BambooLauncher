@@ -60,10 +60,12 @@ impl State {
         // Only build a load snapshot when two or more requests compete.
         let mut origins = HashMap::new();
         let mut jobs = HashMap::new();
+
         for active in &self.active {
             *origins.entry(&active.origin).or_insert(0usize) += 1;
             *jobs.entry(active.job).or_insert(0usize) += 1;
         }
+
         self.queue
             .iter()
             .enumerate()
@@ -79,18 +81,23 @@ impl State {
 
     fn hand_off(&mut self) -> Option<oneshot::Sender<()>> {
         let oldest = self.queue.front()?;
+
         // After a window of grants, alternate oldest-first and balancing.
         // Continuous arrivals cannot starve old work, and a deep backlog
         // cannot force every slot back to the same destination.
         let aged = self.grants.wrapping_sub(oldest.since) >= LIMIT as u64;
+
         let index = if self.queue.len() == 1 || (aged && self.grants.is_multiple_of(2)) {
             0
         } else {
             self.balanced_index()
         };
+
         let waiting = self.queue.remove(index).unwrap();
+
         self.grants = self.grants.wrapping_add(1);
         self.active.push(waiting.request);
+
         Some(waiting.wake)
     }
 }
@@ -103,10 +110,12 @@ impl Network {
             state.next = id.wrapping_add(1);
             let request = Request { id, job, origin };
             let slot = Slot { pool: self, id };
+
             if state.active.len() < LIMIT {
                 state.active.push(request);
                 return slot;
             }
+
             let (wake, receiver) = oneshot::channel();
             let since = state.grants;
             state.queue.push_back(Waiting {
@@ -114,6 +123,7 @@ impl Network {
                 since,
                 wake,
             });
+
             (slot, receiver)
         };
         receiver.await.expect("HTTP queue closed");
@@ -124,12 +134,14 @@ impl Network {
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
         let mut state = self.pool.0.lock().unwrap();
+
         // A grant is active before its wakeup is sent. If cancellation wins
         // that race we still return the slot and wake the next waiter.
         if let Some(index) = state.active.iter().position(|r| r.id == self.id) {
             state.active.swap_remove(index);
             let wake = state.hand_off();
             drop(state);
+
             if let Some(wake) = wake {
                 let _ = wake.send(());
             }

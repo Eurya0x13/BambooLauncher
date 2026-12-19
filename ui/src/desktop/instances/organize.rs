@@ -20,6 +20,7 @@ impl Tags {
             Err(error) => Err(error.into()),
         }
     }
+
     fn write(&self, dir: &Path, expected: &Self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.group.chars().count() <= 32 && !self.group.chars().any(char::is_control),
@@ -60,6 +61,7 @@ impl Filter {
             Self::Group(name) => entry.tags.group == *name,
         }
     }
+
     fn sort_key(&self, entry: &Entry) -> (bool, std::cmp::Reverse<Option<i64>>) {
         if *self == Self::Recent {
             (false, std::cmp::Reverse(entry.played))
@@ -101,6 +103,7 @@ fn load(instance: &Instance) -> Entry {
     let Some(dir) = instance.directory.as_deref() else {
         return Entry::default();
     };
+
     Entry {
         tags: Tags::read(dir).unwrap_or_default(),
         played: crate::desktop::launch::history::last_played(dir),
@@ -118,6 +121,7 @@ impl Organizer {
             view.instance_filter_changed(cx)
         });
         let group = input("留空取消分组", window, cx, |_, _| {});
+
         Self {
             entries,
             filter,
@@ -134,10 +138,13 @@ impl Organizer {
             if i.directory.is_none() {
                 entry = Entry::default();
             }
+
             self.entries.insert(i.id, entry);
         }
+
         self.refresh_choices(window, cx);
     }
+
     fn refresh_choices(&self, window: &mut Window, cx: &mut App) {
         let items = choices(&self.entries);
         let value = self
@@ -152,6 +159,7 @@ impl Organizer {
             state.set_selected_value(&value, window, cx)
         });
     }
+
     pub(super) fn begin(&mut self, id: ItemId, window: &mut Window, cx: &mut App) {
         self.draft = self
             .entries
@@ -162,6 +170,7 @@ impl Organizer {
             input.set_value(self.draft.group.clone(), window, cx)
         });
     }
+
     pub(super) fn matches(&self, id: ItemId, filter: Option<&Filter>) -> bool {
         filter.is_none_or(|f| {
             self.entries
@@ -169,6 +178,7 @@ impl Organizer {
                 .map_or(*f == Filter::All, |e| f.matches(e))
         })
     }
+
     pub(super) fn sort(&self, visible: &mut [(usize, &Instance)], cx: &App) {
         let f = self
             .filter
@@ -181,12 +191,14 @@ impl Organizer {
                 .map_or((true, std::cmp::Reverse(None)), |e| f.sort_key(e))
         });
     }
+
     pub(super) fn labels(&self, id: ItemId) -> impl Iterator<Item = &str> {
         self.markers(id).map(|(label, _)| label)
     }
 
     pub(super) fn markers(&self, id: ItemId) -> impl Iterator<Item = (&str, IconName)> {
         let tags = self.entries.get(&id).map(|e| &e.tags);
+
         [
             tags.filter(|t| t.pinned)
                 .map(|_| (tr!("置顶"), IconName::Pin)),
@@ -215,10 +227,13 @@ impl AppShell {
         let Some(dir) = self.library.instance(id).and_then(|i| i.directory.clone()) else {
             return;
         };
+
         let organizer = &mut self.instance_list.organizer;
+
         if organizer.saving.is_some() || self.detail.instance != Some(id) {
             return;
         }
+
         let mut tags = organizer.draft.clone();
         tags.group = organizer.group.read(cx).value().trim().to_string();
         let expected = organizer.entries.entry(id).or_default().tags.clone();
@@ -232,22 +247,27 @@ impl AppShell {
             let _ = view.update_in(cx, |view, window, cx| {
                 let org = &mut view.instance_list.organizer;
                 org.saving = None;
+
                 if view.library.instance(id).is_none() {
                     cx.notify();
                     return;
                 }
+
                 match result {
                     Ok(tags) => {
                         org.entries.entry(id).or_default().tags = tags;
                         org.refresh_choices(window, cx);
+
                         if view.detail.instance == Some(id) {
                             org.begin(id, window, cx);
                         }
+
                         view.instance_filter_changed(cx);
                         view.notify_success(tr!("实例整理已保存"), cx);
                     }
                     Err(e) => view.notify_error(e.to_string(), cx),
                 }
+
                 cx.notify();
             });
         })
@@ -258,8 +278,10 @@ impl AppShell {
         let org = &self.instance_list.organizer;
         let pending = org.saving.is_some();
         let mut draft = org.draft.clone();
+
         draft.group = org.group.read(cx).value().trim().to_owned();
         let unchanged = org.entries.get(&id).is_none_or(|e| e.tags == draft);
+
         column()
             .gap(SPACE_S2)
             .child(

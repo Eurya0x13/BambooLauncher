@@ -47,6 +47,7 @@ impl Downloader {
             || (self.loopback_fixture
                 && url.scheme() == "http"
                 && url.host_str() == Some("127.0.0.1"));
+
         ensure!(
             allowed && url.username().is_empty() && url.password().is_none(),
             "Download URL must use HTTPS without credentials"
@@ -63,6 +64,7 @@ impl Downloader {
         let root = self.root.clone();
         let label = request.filename.clone();
         let file = files::FileSpec::verified_url(request.filename, url, request.sha1, request.size);
+
         Job::spawn(DownloadOptions::default(), "lua-download", move |control| {
             control.stage(Stage::ContentFile, Some(label));
             control.totals(1, request.size);
@@ -71,6 +73,7 @@ impl Downloader {
                 .prefix("download-")
                 .tempdir_in(root)?;
             file.fetch(directory.path(), control, Some(0))?;
+
             Ok(directory.keep().join(file.path))
         })
     }

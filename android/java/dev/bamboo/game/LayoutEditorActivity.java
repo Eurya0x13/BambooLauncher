@@ -51,6 +51,7 @@ public final class LayoutEditorActivity extends Activity {
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"), IMPORT);
                 return;
             }
+
             String json = profile.toJson().toString(2);
             if (action == 1) {
                 exportBytes = json.getBytes(StandardCharsets.UTF_8);
@@ -73,29 +74,35 @@ public final class LayoutEditorActivity extends Activity {
                 .show();
     }
 
-    @Override protected void onActivityResult(int request, int result, Intent data) {
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || (request != IMPORT && request != EXPORT)) return;
+
         Uri uri = data == null ? null : data.getData();
         if (uri == null || !"content".equals(uri.getScheme())) {
             transferError();
             return;
         }
+
         byte[] bytes = exportBytes;
         exportBytes = null;
         new Thread(() -> {
             try {
                 if (request == EXPORT) {
                     if (bytes == null) throw new IOException("Missing profile");
+
                     try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                         if (out == null) throw new IOException("No output");
                         out.write(bytes);
                     }
                     return;
                 }
+
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                 try (InputStream in = getContentResolver().openInputStream(uri)) {
                     if (in == null) throw new IOException("No input");
+
                     byte[] block = new byte[4096];
                     for (int count; (count = in.read(block)) != -1;) {
                         if (buffer.size() + count > MAX_BYTES)
@@ -116,7 +123,8 @@ public final class LayoutEditorActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
-    @Override public void onBackPressed() {
+    @Override
+    public void onBackPressed() {
         if (panel != null) {
             panel.handleBack();
         } else {
@@ -124,14 +132,17 @@ public final class LayoutEditorActivity extends Activity {
         }
     }
 
-    @Override protected void onCreate(Bundle savedInstanceState) {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             getWindow().setAttributes(lp);
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);
         }
@@ -145,23 +156,28 @@ public final class LayoutEditorActivity extends Activity {
         int[] colors = getIntent().getIntArrayExtra(GameActivity.STARTUP_COLORS);
         FrameLayout root = new FrameLayout(this);
         PreviewBackdropView preview = new PreviewBackdropView(this, colors);
+
         root.addView(preview, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         panel = new ControlEditorPanel(this, store, zh, colors, new ControlEditorPanel.Callbacks() {
-            @Override public void onTestModeChanged(boolean testing) {
+            @Override
+            public void onTestModeChanged(boolean testing) {
                 preview.testing = testing;
                 preview.invalidate();
             }
 
-            @Override public boolean onSave(ControlProfile.Store updated) {
+            @Override
+            public boolean onSave(ControlProfile.Store updated) {
                 if (!ControlProfile.saveStoreFile(file, updated, zh)) return false;
+
                 setResult(RESULT_OK);
                 finish();
                 return true;
             }
 
-            @Override public void onCancel() {
+            @Override
+            public void onCancel() {
                 setResult(RESULT_CANCELED);
                 finish();
             }
@@ -170,6 +186,7 @@ public final class LayoutEditorActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
             OnBackInvokedCallback callback = this::onBackPressed;
@@ -177,20 +194,24 @@ public final class LayoutEditorActivity extends Activity {
                     callback);
             removeBackCallback = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
         }
+
         hideSystemBars();
     }
 
-    @Override protected void onResume() {
+    @Override
+    protected void onResume() {
         super.onResume();
         hideSystemBars();
     }
 
-    @Override protected void onDestroy() {
+    @Override
+    protected void onDestroy() {
         if (removeBackCallback != null) removeBackCallback.run();
         super.onDestroy();
     }
 
-    @Override public void onWindowFocusChanged(boolean hasFocus) {
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
     }
@@ -231,8 +252,10 @@ public final class LayoutEditorActivity extends Activity {
             dark = Color.valueOf(canvasColor).luminance() < 0.35f;
         }
 
-        @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        @Override
+        protected void onSizeChanged(int w, int h, int oldW, int oldH) {
             if (w <= 0 || h <= 0) return;
+
             horizon = h * 0.5f;
             focal = Math.min(w * 0.53f, h * 0.94f);
             layoutGradient = new LinearGradient(0, 0, w * 0.45f, h, canvasColor,
@@ -243,9 +266,11 @@ public final class LayoutEditorActivity extends Activity {
                     dark ? 0xff213240 : 0xff8298a7, Shader.TileMode.CLAMP);
         }
 
-        @Override protected void onDraw(Canvas canvas) {
+        @Override
+        protected void onDraw(Canvas canvas) {
             float cx = getWidth() / 2f;
             paint.setStyle(Paint.Style.FILL);
+
             if (testing) {
                 drawRange(canvas);
             } else {
@@ -258,11 +283,13 @@ public final class LayoutEditorActivity extends Activity {
                 paint.setStrokeWidth(Math.max(1f, density));
                 paint.setColor(guideColor);
                 canvas.drawRect(cx - slot * 4.5f, top, cx + slot * 4.5f, top + slot, paint);
+
                 for (int i = 1; i < 9; i++) {
                     float x = cx + (i - 4.5f) * slot;
                     canvas.drawLine(x, top, x, top + slot, paint);
                 }
             }
+
             paint.setColor(testing ? (dark ? Color.WHITE : 0xff162b36) : guideColor);
             paint.setStrokeWidth(2f * density);
             float arm = 7f * density;
@@ -271,9 +298,14 @@ public final class LayoutEditorActivity extends Activity {
         }
 
         // A level camera 1.6 units above a square grid. All faces share the same vanishing point.
-        private float x(float side, float depth) { return getWidth() / 2f + focal * side / depth; }
+        private float x(float side, float depth) {
+            return getWidth() / 2f + focal * side / depth;
+        }
+
         private float y(float height,
-                float depth) { return horizon + focal * (1.6f - height) / depth; }
+                float depth) {
+            return horizon + focal * (1.6f - height) / depth;
+        }
 
         private void drawRange(Canvas canvas) {
             paint.setShader(sky);
@@ -284,23 +316,28 @@ public final class LayoutEditorActivity extends Activity {
             float far = 16f;
             float base = y(0, far);
             float top = y(5, far);
+
             paint.setColor(dark ? 0xff394d5b : 0xffbccdd7);
             canvas.drawRect(0, top, getWidth(), base, paint);
             paint.setColor(dark ? 0xff658491 : 0xffedf9fe);
             canvas.drawRect(0, top, getWidth(), top + density * 2f, paint);
             paint.setColor(dark ? 0x30233645 : 0x30506778);
             paint.setStrokeWidth(Math.max(1f, density * 0.55f));
+
             for (int i = -24; i <= 24; i++) {
                 float edge = x(i, far);
                 canvas.drawLine(edge, top, edge, base, paint);
                 canvas.drawLine(edge, base, x(i, 1f), y(0, 1f), paint);
             }
+
             for (int i = 0; i < 5; i++) {
                 canvas.drawLine(0, y(i, far), getWidth(), y(i, far), paint);
             }
+
             for (int i = 1; i < far; i++) {
                 canvas.drawLine(0, y(0, i), getWidth(), y(0, i), paint);
             }
+
             // Back to front, with an open center lane for testing the crosshair.
             block(canvas, -9, -6, 12, 15, 5.5f);
             block(canvas, 5, 8, 11, 15, 4.5f);
@@ -318,6 +355,7 @@ public final class LayoutEditorActivity extends Activity {
             float side = left > 0 ? left : right;
             float sx = x(side, near), back = x(side, far);
             float backTop = y(height, far);
+
             paint.setColor(0x3023313d);
             canvas.drawRect(l - density, b, r + density, b + focal * 0.06f / near, paint);
             paint.setColor(dark ? 0xff293c4b : 0xff77909f);
@@ -328,6 +366,7 @@ public final class LayoutEditorActivity extends Activity {
             face.lineTo(sx, b);
             face.close();
             canvas.drawPath(face, paint);
+
             if (height < 1.6f) {
                 paint.setColor(dark ? 0xff7694a4 : 0xfff1f8fb);
                 face.rewind();
@@ -338,6 +377,7 @@ public final class LayoutEditorActivity extends Activity {
                 face.close();
                 canvas.drawPath(face, paint);
             }
+
             paint.setColor(dark ? 0xff526a7a : 0xffdce7ed);
             canvas.drawRect(l, t, r, b, paint);
             paint.setColor(dark ? 0xff54c3ce : 0xff429ead);

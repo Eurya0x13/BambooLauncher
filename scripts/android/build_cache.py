@@ -35,22 +35,30 @@ def digest(path):
     if not directory or path.stat().st_size < 1024 * 1024:
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
+
     info = identity(path)
+
     # Do not accumulate entries for random APK staging paths.
     if not path.is_symlink() and any(p.startswith("build.") for p in path.parts):
         with path.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
+
     memo = Path(directory) / "digests" / hashlib.sha256(os.fsencode(info[0])).hexdigest()
     data = load(memo)
+
     if (isinstance(data, list) and len(data) == 2 and data[0] == info
             and isinstance(data[1], str) and len(data[1]) == 64):
         return data[1]
+
     with path.open("rb") as stream:
         result = hashlib.file_digest(stream, "sha256").hexdigest()
+
     if info != identity(path):
         raise RuntimeError(f"Input changed while hashing {path}")
+
     memo.parent.mkdir(parents=True, exist_ok=True)
     save(memo, [info, result])
+
     return result
 
 
@@ -62,7 +70,9 @@ def manifest(paths):
                            and ".git" not in p.parts and "__pycache__" not in p.parts)
         else:
             files = [root]
+
         rows.append([str(root), [[str(p.relative_to(root)), digest(p)] for p in files]])
+
     return rows
 
 
@@ -91,14 +101,17 @@ def job_budget():
                      Path("/proc/meminfo").read_text().splitlines()
                      if row.startswith("MemAvailable:"))
     group = Path("/sys/fs/cgroup")
+
     if (group / "cpu.max").exists():
         quota, period = (group / "cpu.max").read_text().split()
         if quota != "max":
             cpus = min(cpus, max(1, int(quota) // int(period)))
+
     if (group / "memory.max").exists():
         limit = (group / "memory.max").read_text().strip()
         if limit != "max":
             available = min(available, int(limit) - int((group / "memory.current").read_text()))
+
     return jobs(cpus, available // (1024 * 1024))
 
 
@@ -109,7 +122,9 @@ def main(action, *args):
         tools = ["ninja", "cmake", "javac", "zig"]
         if not os.getenv("BAMBOO_VULKAN_PROBE_DRIVER_DIR"):
             tools.append("meson")
+
         print(key([*args, *(shutil.which(t) or t for t in tools)]))
+
         for tool in tools:
             version = "version" if tool == "zig" else "--version"
             print(subprocess.check_output([tool, version], text=True).splitlines()[0])

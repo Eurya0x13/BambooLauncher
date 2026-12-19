@@ -30,11 +30,14 @@ impl SourcePolicy for GitHub {
 pub(super) fn metadata(assets: &[Asset], name: &str) -> Option<(u64, String)> {
     let mut matches = assets.iter().filter(|a| a.name == name);
     let asset = matches.next()?;
+
     if matches.next().is_some() || asset.state != "uploaded" {
         return None;
     }
+
     let size = asset.size.filter(|n| (1..=LIMIT).contains(n))?;
     let hash = asset.digest.as_ref()?.strip_prefix("sha256:")?;
+
     (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| (size, hash.to_ascii_lowercase()))
 }
@@ -56,6 +59,7 @@ pub(super) fn fetch(
                 Err(e) => return Err(e.into()),
             }
         }
+
         let object = download::Object {
             size: Some(size),
             limit: LIMIT,
@@ -70,6 +74,7 @@ pub(super) fn fetch(
         let file = object
             .fetch_verified(&endpoint, None, path, control, &|n, _| progress(n), &|| {})
             .await?;
+
         file.sync(path, control, None).await
     })
 }

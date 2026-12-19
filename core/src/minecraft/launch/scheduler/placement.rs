@@ -29,10 +29,12 @@ pub(super) struct Placement {
 impl Placement {
     pub(super) fn detect(topology: &Topology) -> Option<Self> {
         let cpus = &topology.cpus;
+
         // A NUMA policy would also need to account for memory placement.
         if topology.nodes != 1 || cpus.iter().any(|c| c.node.is_none()) {
             return None;
         }
+
         // A hybrid CPU may itself have multiple L3 domains. Classify cores
         // first, so a large cache cannot accidentally select E-cores.
         let classes: HashSet<_> = cpus.iter().map(|cpu| cpu.capacity).collect();
@@ -53,16 +55,20 @@ impl Placement {
             let entry = caches
                 .entry(cpu.cache?)
                 .or_insert((size, HashSet::new(), cpu.id));
+
             if size == 0 || size != entry.0 {
                 return None;
             }
+
             entry.1.insert(cpu.core);
             entry.2 = entry.2.min(cpu.id);
         }
+
         // Choose by cache size, then available physical cores, then stable ID.
         let (&chosen, _) = caches
             .iter()
             .max_by_key(|(_, (size, cores, id))| (*size, cores.len(), std::cmp::Reverse(*id)))?;
+
         Self::split(cpus, |c| c.cache == Some(chosen), Strategy::SharedL3)
     }
 
@@ -79,8 +85,10 @@ impl Placement {
             game: Vec::new(),
             background: Vec::new(),
         };
+
         for cpu in cpus {
             result.allowed.push(cpu.id);
+
             if game(cpu) {
                 foreground.insert(cpu.core);
                 result.game.push(cpu.id);
@@ -89,18 +97,23 @@ impl Placement {
                 result.background.push(cpu.id);
             }
         }
+
         if foreground.len() < min_cores
             || other.len() < min_cores
             || !foreground.is_disjoint(&other)
         {
             return None;
         }
+
         result.allowed.sort_unstable();
+
         if result.allowed.windows(2).any(|w| w[0] == w[1]) {
             return None;
         }
+
         result.game.sort_unstable();
         result.background.sort_unstable();
+
         Some(result)
     }
 
@@ -148,6 +161,7 @@ impl Bindings {
         if !self.ready {
             return;
         }
+
         let target = match role {
             Some(Role::Render | Role::Server) => Some(Pool::Game),
             // A second CCD isn't a lower performance class. Leave non-game
@@ -163,10 +177,13 @@ impl Bindings {
             .get(&tid)
             .copied()
             .filter(|(start, _, _)| *start == born);
+
         if previous.map(|(_, pool, _)| pool) == target {
             return;
         }
+
         let old = previous.and_then(|(_, pool, owned)| owned.then_some(pool));
+
         // When a thread is renamed, only undo a mask we actually set.
         let owned = if old.is_none() && target.is_none() {
             false
@@ -178,6 +195,7 @@ impl Bindings {
                     } else {
                         self.restored += 1;
                     }
+
                     true
                 }
                 Ok(false) => {
@@ -190,6 +208,7 @@ impl Bindings {
                 }
             }
         };
+
         if let Some(pool) = target {
             self.active.insert(tid, (born, pool, owned));
         } else {

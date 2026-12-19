@@ -41,6 +41,7 @@ impl AppShell {
                     ThemePreference::Dark => ("dark", tr!("深色"), IconName::Moon),
                     ThemePreference::System => ("system", tr!("跟随系统"), IconName::Monitor),
                 };
+
                 Button::labeled_icon(id, label, glyph)
                     .tile()
                     .variant(ButtonVariant::Outline)
@@ -61,6 +62,7 @@ impl AppShell {
                         .map(|(index, (seed, name))| {
                             let choice = (index != 0).then_some(seed);
                             let selected = saved.accent == choice;
+
                             Button::with_content(
                                 ("appearance-swatch", index),
                                 tr!(name),
@@ -261,6 +263,7 @@ impl AppShell {
                 .selected_value()
                 .copied()
                 .unwrap_or_default();
+
             material.child(setting_row(
                 tr!("游戏启动后"),
                 match current {
@@ -293,6 +296,7 @@ impl AppShell {
                 cx,
             )))
         };
+
         column()
             .w_full()
             .gap(SPACE_S4)
@@ -368,6 +372,7 @@ impl AppShell {
                 ),
                 cx,
             ));
+
         self.settings_group("02", tr!("背景与壁纸"), cx)
             .child(content)
     }
@@ -375,6 +380,7 @@ impl AppShell {
     fn instance_view_preview(&self, cx: &Context<Self>) -> AnyElement {
         let state = &self.appearance;
         let compact = state.compact_instances();
+
         if state.instance_grid() {
             return row()
                 .gap(SPACE_S2)
@@ -389,8 +395,11 @@ impl AppShell {
                 }))
                 .into_any_element();
         }
+
         let row_height = if compact { px(44.) } else { px(52.) };
+
         let colors = palette(cx);
+
         column()
             .gap_0()
             .border(STROKE_CONTROL)
@@ -429,6 +438,7 @@ impl AppShell {
     ) -> Option<AnyElement> {
         let state = &self.appearance;
         let owner = cx.weak_entity();
+
         if let Some(dialog) = state.color_dialog.as_ref() {
             let body =
                 column()
@@ -478,6 +488,7 @@ impl AppShell {
         if !state.layout_dialog_open {
             return None;
         }
+
         let close = Button::icon_only("close-layout-management", tr!("关闭"), IconName::Close)
             .variant(ButtonVariant::Ghost)
             .on_click(cx.listener(|view, _, window, cx| view.close_layout_dialog(window, cx)));
@@ -523,6 +534,7 @@ impl AppShell {
                             .state(ButtonState::disabled_if(true)),
                     ),
             );
+
         Some(
             FormDialog::new(tr!("布局管理"), &state.layout_focus)
                 .trailing(close)
@@ -554,10 +566,12 @@ impl AppShell {
             self.close_accent_dialog(window, cx);
             return true;
         }
+
         if self.appearance.layout_dialog_open {
             self.close_layout_dialog(window, cx);
             return true;
         }
+
         false
     }
 
@@ -571,6 +585,7 @@ impl AppShell {
         let seed = self.appearance.saved.accent.unwrap_or(PALETTES[0].0);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(format!("#{seed:06X}")));
         let focus = cx.focus_handle();
+
         focus_text_on_desktop(&input, &focus, window, cx);
         self.appearance.color_dialog = Some(ColorDialog {
             focus,
@@ -590,17 +605,20 @@ impl AppShell {
         let Some(dialog) = self.appearance.color_dialog.as_mut() else {
             return;
         };
+
         let value = dialog.input.read(cx).value();
         let parsed = value
             .trim()
             .strip_prefix('#')
             .filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
             .and_then(|hex| u32::from_str_radix(hex, 16).ok());
+
         let Some(seed) = parsed else {
             dialog.error = true;
             cx.notify();
             return;
         };
+
         self.appearance.saved.accent = (seed != PALETTES[0].0).then_some(seed);
         self.apply_theme(window, cx);
         self.close_accent_dialog(window, cx);
@@ -621,6 +639,7 @@ fn swatch(seed: u32, selected: bool, cx: &App) -> Div {
             ((channel + 0.055) / 1.055).powf(2.4)
         }
     };
+
     let luminance = linear(fill.r) * 0.2126 + linear(fill.g) * 0.7152 + linear(fill.b) * 0.0722;
     let tick = rgb(if luminance > 0.179 {
         0x101612
@@ -628,6 +647,7 @@ fn swatch(seed: u32, selected: bool, cx: &App) -> Div {
         0xffffff
     });
     let colors = palette(cx);
+
     div()
         .size(ui_length(px(32.)))
         .flex()
@@ -664,6 +684,7 @@ fn range_control(control: &RangeControl, label: &'static str, value: String, ena
 
 fn instance_sample(index: usize, compact: bool, grid: bool, cx: &App) -> Div {
     let (name, info, image) = PREVIEW_INSTANCES[index];
+
     row()
         .gap(if compact { SPACE_S1 } else { SPACE_S2 })
         .when(grid, |row| row.flex_col().items_start())

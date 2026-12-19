@@ -53,6 +53,7 @@ static GLFW_COMPATIBILITY_JARS: LazyLock<Vec<(&str, Artifact)>> = LazyLock::new(
     .into_iter()
     .map(|(name, size, sha1)| {
         let path = format!("org/lwjgl/{name}/3.3.3/{name}-3.3.3.jar");
+
         (
             name,
             Artifact {
@@ -108,15 +109,19 @@ impl<'a> Module<'a> {
     fn lwjgl(coordinate: &'a str) -> Option<Self> {
         let mut parts = coordinate.split(':');
         let group = parts.next()?;
+
         if !matches!(group, "org.lwjgl" | "org.lwjgl.lwjgl") {
             return None;
         }
+
         let name = parts.next()?;
         let revision = parts.next();
         let classifier = parts.next();
+
         if classifier.is_some_and(|classifier| classifier.starts_with("natives-")) {
             return None;
         }
+
         Some(Self {
             group,
             name,
@@ -136,6 +141,7 @@ impl<'a> Module<'a> {
         {
             return None;
         }
+
         GLFW_COMPATIBILITY_JARS
             .iter()
             .find_map(|(name, artifact)| (*name == self.name).then_some(artifact))
@@ -172,6 +178,7 @@ impl Lwjgl {
                 version = revision.unwrap_or(tr!("未知版本"))
             )),
         };
+
         for module in modules {
             // Mojang ships its FreeType binding under a distinct revision. 26.1–26.2
             // also use the 3.4.1 profile, with the unsafe core classifier in 26.2.
@@ -232,6 +239,7 @@ impl Lwjgl {
                             )
                     }
                 };
+
             ensure!(
                 supported,
                 tr_format!(
@@ -240,6 +248,7 @@ impl Lwjgl {
                 )
             );
         }
+
         if use_compatibility_jars {
             for entry in libraries.iter_mut() {
                 if let Some(artifact) = compatibility_jar(&entry.library.name) {
@@ -257,6 +266,7 @@ impl Lwjgl {
                 tr!("游戏启动配置缺少 LWJGL 的 SDL3 Java 绑定。")
             );
         }
+
         if bindings == Self::Legacy {
             let is_core = |entry: &LaunchLibrary<'_>| {
                 Module::lwjgl(&entry.library.name).is_some_and(|module| module.is_legacy_core())
@@ -267,6 +277,7 @@ impl Lwjgl {
                     .any(|entry| entry.regular.is_some() && is_core(entry)),
                 "缺少原版 LWJGL 2 核心依赖。"
             );
+
             if revision != Some(LEGACY_294) {
                 ensure!(
                     libraries.iter().any(|entry| {
@@ -277,9 +288,11 @@ impl Lwjgl {
                     "缺少原版 LWJGL 2 工具库。"
                 );
             }
+
             // The bundled Java binding supplies the core that matches Bamboo's JNI.
             libraries.retain(|entry| !is_core(entry));
         }
+
         Ok(bindings)
     }
 
@@ -300,9 +313,11 @@ fn legacy_294_vbo_release(version: &str) -> bool {
     else {
         return false;
     };
+
     let (Ok(minor), Ok(patch)) = (minor.parse::<u32>(), patch.unwrap_or("0").parse::<u32>()) else {
         return false;
     };
+
     ((8, 2)..=(12, 2)).contains(&(minor, patch))
 }
 

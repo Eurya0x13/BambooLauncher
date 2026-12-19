@@ -20,6 +20,7 @@ static jint JNICALL acquire_surface(JNIEnv *env, jclass type) {
 
     unsigned generation = bamboo_window_current(&binding) ? binding.generation : 0;
     bamboo_window_release(&binding);
+
     return (jint)generation;
 }
 
@@ -31,8 +32,10 @@ static jboolean JNICALL report_session(JNIEnv *env, jclass type, jlong java_pid,
     if (java_pid != getpid() || generation <= 0) {
         return JNI_FALSE;
     }
+
     __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_SESSION_JAVA pid=%d run=%d surface=%d",
                         getpid(), run, generation);
+
     return JNI_TRUE;
 }
 
@@ -53,6 +56,7 @@ int bamboo_launch(ANativeActivity *activity) {
     const char *files = activity->internalDataPath;
     char jre[PATH_MAX], jar[PATH_MAX], libraries[PATH_MAX];
     Dl_info image;
+
     if (!files ||
         snprintf(jre, sizeof(jre), "%s/java17", files) >= (int)sizeof(jre) ||
         snprintf(jar, sizeof(jar), "%s/embedded-session.jar", files) >= (int)sizeof(jar) ||
@@ -65,6 +69,7 @@ int bamboo_launch(ANativeActivity *activity) {
     if (!basename) {
         return 1;
     }
+
     *basename = '\0';
 
     char cwd[PATH_MAX], after[PATH_MAX];
@@ -77,5 +82,6 @@ int bamboo_launch(ANativeActivity *activity) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "Launcher cwd changed");
         return 1;
     }
+
     return result;
 }

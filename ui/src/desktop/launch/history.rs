@@ -120,6 +120,7 @@ struct Stamp {
 
 fn stamp(path: &Path) -> Option<Stamp> {
     let file = fs::symlink_metadata(path).ok()?;
+
     file.is_file().then(|| Stamp {
         length: file.len(),
         modified: file.modified().ok(),
@@ -135,6 +136,7 @@ struct SourceLog {
 impl SourceLog {
     fn new(path: PathBuf, destination: &'static str) -> Self {
         let before = stamp(&path);
+
         Self {
             path,
             before,
@@ -146,14 +148,17 @@ impl SourceLog {
         let Some(current) = stamp(&self.path) else {
             return Ok(());
         };
+
         if Some(&current) == self.before.as_ref() {
             return Ok(());
         }
+
         fs::create_dir_all(directory)?;
         let mut stage = NamedTempFile::new_in(directory)?;
         io::copy(&mut File::open(&self.path)?, &mut stage)?;
         stage.as_file().sync_all()?;
         stage.persist(directory.join(self.destination))?;
+
         Ok(())
     }
 }
@@ -182,6 +187,7 @@ fn history_directory(instance: &Path) -> PathBuf {
 impl Capture {
     pub(super) fn new(instance: &Path, content: &Path) -> Self {
         let id = Uuid::new_v4();
+
         Self {
             directory: history_directory(instance).join(id.to_string()),
             instance: instance.to_owned(),
@@ -221,6 +227,7 @@ impl Capture {
                     }
                     None => (CheckState::NotRun, ""),
                 };
+
                 Check {
                     name: phase_name(phase).to_owned(),
                     detail: detail.to_owned(),
@@ -228,6 +235,7 @@ impl Capture {
                 }
             })
             .collect();
+
         if let Some(repair) = &session.loader_repair {
             checks.push(Check {
                 name: tr!("修复模组加载器").to_owned(),
@@ -239,6 +247,7 @@ impl Capture {
                 },
             });
         }
+
         Report {
             id: self.id,
             started: self.started,
@@ -267,6 +276,7 @@ impl Capture {
                 capture.clock.save(&capture.instance, report.id)
             })
             .await;
+
         result
             .err()
             .map(|error| tr_format!("无法保存启动记录 - {error:#}", error = error))
@@ -280,16 +290,19 @@ impl Capture {
         let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(self.started as u64);
         let end = SystemTime::now();
         let mut latest = None;
+
         for file in files {
             let file = file?;
             let name = file.file_name();
             let name = name.to_string_lossy();
+
             if !name.starts_with("crash-")
                 || !name.ends_with(".txt")
                 || !file.file_type()?.is_file()
             {
                 continue;
             }
+
             let modified = file.metadata()?.modified()?;
             if (start..=end).contains(&modified)
                 && latest.as_ref().is_none_or(|(time, _)| *time < modified)
@@ -297,6 +310,7 @@ impl Capture {
                 latest = Some((modified, file.path()));
             }
         }
+
         if let Some((_, path)) = latest {
             SourceLog {
                 path,
@@ -305,6 +319,7 @@ impl Capture {
             }
             .archive(&self.directory)?;
         }
+
         Ok(())
     }
 
@@ -327,12 +342,14 @@ impl Capture {
                             .map(|error| error.to_string())
                     })
                     .collect::<Vec<_>>();
+
                 if game_spawned
                     && failed
                     && let Err(error) = capture.archive_crash()
                 {
                     errors.push(error.to_string());
                 }
+
                 errors
             })
             .await;
@@ -365,11 +382,13 @@ fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
         Err(error) => return Err(error),
     };
     let mut entries = Vec::new();
+
     for directory in directories {
         let directory = directory?;
         if !directory.file_type()?.is_dir() {
             continue;
         }
+
         let path = directory.path();
         let report = match File::open(path.join(REPORT)) {
             Ok(file) => match serde_json::from_reader::<_, Report>(io::BufReader::new(file)) {
@@ -385,6 +404,7 @@ fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
         let output = path.join(OUTPUT_LOG);
         let game = path.join(GAME_LOG);
         let crash = path.join(CRASH);
+
         entries.push(Entry {
             report,
             output: stamp(&output).map(|_| output),
@@ -392,8 +412,10 @@ fn read_history(instance: &Path) -> io::Result<Vec<Entry>> {
             crash: stamp(&crash).map(|_| crash),
         });
     }
+
     entries
         .sort_unstable_by_key(|entry| std::cmp::Reverse((entry.report.started, entry.report.id)));
+
     Ok(entries)
 }
 
@@ -414,41 +436,50 @@ fn checked_record(instance: &Path, id: Uuid) -> io::Result<(PathBuf, Report)> {
         if !meta.is_dir() || meta.is_symlink() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt as _;
+
             if meta.file_attributes() & 0x400 != 0 {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
         }
     }
+
     if stamp(&path.join(REPORT)).is_none() {
         return Err(io::ErrorKind::InvalidData.into());
     }
+
     let report: Report = serde_json::from_reader(io::BufReader::new(
         File::open(path.join(REPORT))?.take(2 * 1024 * 1024),
     ))?;
+
     if report.id != id {
         return Err(io::ErrorKind::InvalidData.into());
     }
+
     Ok((path, report))
 }
 
 fn delete_record(instance: &Path, id: Uuid) -> io::Result<()> {
     let (path, _) = checked_record(instance, id)?;
     let names = [OUTPUT_LOG, GAME_LOG, CRASH, REPORT];
+
     for item in fs::read_dir(&path)? {
         let item = item?;
         if !item.file_type()?.is_file() || !names.iter().any(|name| item.file_name() == *name) {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
+
     for name in names {
         match fs::remove_file(path.join(name)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
             result => result?,
         }
     }
+
     fs::remove_dir(path)
 }
 
@@ -481,9 +512,11 @@ fn read_excerpt(path: &Path, limit: u64, head: bool) -> io::Result<String> {
     } else {
         file.metadata()?.len().saturating_sub(limit)
     };
+
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes)?;
+
     let visible = if start == 0 {
         bytes.as_slice()
     } else {
@@ -492,6 +525,7 @@ fn read_excerpt(path: &Path, limit: u64, head: bool) -> io::Result<String> {
             .position(|byte| *byte == b'\n')
             .map_or(bytes.as_slice(), |offset| &bytes[offset + 1..])
     };
+
     Ok(String::from_utf8_lossy(visible).into_owned())
 }
 
@@ -529,8 +563,10 @@ impl AppShell {
         else {
             return;
         };
+
         let page = &mut self.detail.logs;
         let refresh = page.refresh.wrapping_add(1);
+
         if page.instance != Some(id) {
             *page = HistoryPage {
                 instance: Some(id),
@@ -538,6 +574,7 @@ impl AppShell {
                 ..Default::default()
             };
         }
+
         page.refresh = refresh;
         let load = cx.background_executor().spawn(async move {
             (
@@ -557,6 +594,7 @@ impl AppShell {
                     {
                         page.preview = None;
                     }
+
                     page.data = Some(data);
                     page.stats = stats;
                     view.analyze_record(cx);
@@ -582,6 +620,7 @@ impl AppShell {
         let Some(Ok(entries)) = &page.data else {
             return;
         };
+
         let Some(entry) = entries
             .iter()
             .find(|e| Some(e.report.id) == page.selected)
@@ -589,12 +628,15 @@ impl AppShell {
         else {
             return;
         };
+
         let id = entry.report.id;
+
         if !matches!(entry.report.outcome, Outcome::Failed)
             || page.diagnosis.as_ref().is_some_and(|(key, _)| *key == id)
         {
             return;
         }
+
         page.diagnosis = None;
         let sources = [
             (CRASH, entry.crash.clone()),
@@ -611,9 +653,11 @@ impl AppShell {
                     excerpts.push((name, text));
                 }
             }
+
             excerpts.push((REPORT, error));
             diagnostics::diagnose(excerpts.iter().map(|(name, text)| (*name, text.as_str())))
         });
+
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |view, cx| {
@@ -643,22 +687,27 @@ impl AppShell {
         if self.instance_busy(instance) || page.deleting || page.instance != Some(instance) {
             return;
         }
+
         let Some(Ok(entries)) = &page.data else {
             return;
         };
+
         let ids: Vec<_> = entries
             .iter()
             .filter(|e| selected.is_none_or(|id| id == e.report.id))
             .map(|e| e.report.id)
             .collect();
+
         if ids.is_empty() {
             return;
         }
+
         let title = if selected.is_some() {
             tr!("删除本次记录")
         } else {
             tr!("清空历史")
         };
+
         let message = tr_format!(
             "删除 {} 条启动记录及归档日志？游戏目录中的原始日志、崩溃报告和存档会保留。",
             ids.len()
@@ -678,6 +727,7 @@ impl AppShell {
                 {
                     return;
                 }
+
                 let Some(root) = view
                     .library
                     .instance(instance)
@@ -685,6 +735,7 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 view.detail.logs.deleting = true;
                 cx.notify();
                 let job = cx.background_executor().spawn(async move {
@@ -698,6 +749,7 @@ impl AppShell {
                         } else {
                             view.notify_success(tr!("启动记录已删除"), cx);
                         }
+
                         if view.detail.logs.instance == Some(instance) {
                             let page = &mut view.detail.logs;
                             page.deleting = false;
@@ -708,6 +760,7 @@ impl AppShell {
                             reset_scroll(&view.detail.scroll);
                             view.load_instance_logs(instance, cx);
                         }
+
                         cx.notify();
                     });
                 })
@@ -765,22 +818,26 @@ impl AppShell {
         if history.instance == Some(id) && history.preview.is_some() && history.bundle.is_none() {
             return page.fixed_body().body(self.log_records(id, compact, cx));
         }
+
         #[cfg(not(target_os = "android"))]
         let panel = match self.process_panel(id, cx) {
             Some((active, true)) => return page.fixed_body().body(active.flex_1().min_h_0()),
             other => other.map(|(panel, _)| panel),
         };
         let mut records = self.log_records(id, compact, cx);
+
         if history.instance == Some(id)
             && history.bundle.is_none()
             && let Some(summary) = history.stats.as_ref().and_then(|s| s.display(cx))
         {
             records = column().gap(SPACE_S3).child(summary).child(records);
         }
+
         #[cfg(not(target_os = "android"))]
         if let Some(panel) = panel {
             return page.body(column().gap(SPACE_S3).child(panel).child(records));
         }
+
         page.body(records)
     }
 
@@ -794,6 +851,7 @@ impl AppShell {
                 .child(self.detail_section("01", tr!("启动记录"), cx))
                 .child(self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx));
         }
+
         let history = &self.detail.logs;
         let entries = match history
             .data
@@ -826,14 +884,17 @@ impl AppShell {
             }
             Some(Ok(entries)) => entries,
         };
+
         if let Some(page) = &history.bundle {
             return self.bundle_page(page, cx);
         }
+
         let selected = entries
             .iter()
             .find(|e| Some(e.report.id) == history.selected);
         let surface = self.appearance.workspace_surface(cx);
         let locked = self.instance_busy(id) || history.deleting;
+
         if !compact || selected.is_none() {
             let current = selected.unwrap_or(&entries[0]);
             let history_list = column()
@@ -857,6 +918,7 @@ impl AppShell {
                     let key = entry.report.id;
                     let time = entry.time();
                     let (label, tone) = entry.report.outcome.display();
+
                     Button::with_content(
                         key.to_string(),
                         format!("{time} - {label}"),
@@ -887,9 +949,11 @@ impl AppShell {
                             cx.notify();
                         }))
                 }));
+
             if compact {
                 return history_list;
             }
+
             let detail = self.launch_history_detail(id, current, compact, locked, cx);
             if history.preview.is_some() {
                 return row()
@@ -904,12 +968,14 @@ impl AppShell {
                     )
                     .child(detail);
             }
+
             return row()
                 .items_start()
                 .gap(SPACE_S4)
                 .child(history_list)
                 .child(detail);
         }
+
         self.launch_history_detail(id, selected.unwrap_or(&entries[0]), compact, locked, cx)
     }
 
@@ -932,6 +998,7 @@ impl AppShell {
             .filter(|item| entry.contains(&item.path));
         let mut labels = vec![tr!("启动检查")];
         let mut paths = Vec::new();
+
         for (label, path) in [
             (tr!("崩溃报告"), entry.crash.as_ref()),
             (tr!("启动输出"), entry.output.as_ref()),
@@ -942,6 +1009,7 @@ impl AppShell {
                 paths.push(path.clone());
             }
         }
+
         let selected = preview
             .and_then(|item| paths.iter().position(|path| *path == item.path))
             .map_or(0, |i| i + 1);
@@ -978,6 +1046,7 @@ impl AppShell {
                         cx.listener(move |view, _, _, cx| view.prepare_bundle(instance, id, cx)),
                     ),
             );
+
         if let Some(preview) = preview {
             return column()
                 .flex_1()
@@ -986,6 +1055,7 @@ impl AppShell {
                 .child(log_actions.flex_shrink_0())
                 .child(self.log_preview(preview, cx));
         }
+
         column()
             .when(!compact, |panel| panel.flex_1())
             .min_w_0()
@@ -1031,6 +1101,7 @@ impl AppShell {
                 {
                     Some((_, Some(result))) => {
                         let (reason, advice) = result.cause.guidance();
+
                         column()
                             .gap(SPACE_S1)
                             .child(status(
@@ -1080,6 +1151,7 @@ impl AppShell {
 
     fn history_checks(&self, report: &Report, cx: &Context<Self>) -> Div {
         let colors = palette(cx);
+
         column()
             .gap_0()
             .children(
@@ -1100,6 +1172,7 @@ impl AppShell {
             ))
             .children(report.checks.iter().enumerate().map(|(index, check)| {
                 let (label, tone) = check.state.display();
+
                 row()
                     .justify_between()
                     .py(SPACE_S1)
@@ -1149,6 +1222,7 @@ impl AppShell {
             }
         };
         let copy = tail.clone();
+
         column()
             .flex_1()
             .min_h_0()
@@ -1205,6 +1279,7 @@ impl AppShell {
     ) -> Div {
         let colors = palette(cx);
         let content = TEXT_MONO.apply(div().min_w_0().p(SPACE_S3).child(text));
+
         column()
             .min_h_0()
             .border(STROKE_DIVIDER)
@@ -1220,6 +1295,7 @@ impl AppShell {
             cx.notify();
             return true;
         }
+
         if self.detail.logs.selected.is_some() {
             self.detail.logs.selected = None;
             self.detail.logs.preview = None;
@@ -1227,6 +1303,7 @@ impl AppShell {
             cx.notify();
             return true;
         }
+
         false
     }
 }

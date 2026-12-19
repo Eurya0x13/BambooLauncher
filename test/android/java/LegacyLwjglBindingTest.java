@@ -16,6 +16,7 @@ public final class LegacyLwjglBindingTest {
             throw new IllegalArgumentException(
                     "Pass the vanilla JAR, the Bamboo JAR and the utility JAR");
         }
+
         Path client = Paths.get(args[0]);
         Path bindings = Paths.get(args[1]);
         Path utility = Paths.get(args[2]);
@@ -24,11 +25,14 @@ public final class LegacyLwjglBindingTest {
         requireSource(Sys.class, bindings);
         requireSource(Display.class, bindings);
         requireSource(Vector3f.class, utility);
+
         if (!Sys.getVersion().startsWith("2.9.4") || !Sys.is64Bit()) {
             throw new AssertionError("Unexpected LWJGL core or JNI binding");
         }
+
         FloatBuffer coordinates = BufferUtils.createFloatBuffer(3);
         new Vector3f(3, 4, 0).store(coordinates);
+
         if (coordinates.get(1) != 4) {
             throw new AssertionError("The original utility could not use the bundled core");
         }

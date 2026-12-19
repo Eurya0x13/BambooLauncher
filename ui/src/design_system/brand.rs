@@ -12,6 +12,7 @@ pub(crate) fn scaled_bamboo_mark(cx: &App, scale: f32) -> impl IntoElement {
         Appearance::Light => "desktop/bamboo-light.png",
         Appearance::Dark => "desktop/bamboo-dark.png",
     };
+
     div()
         .size(BUTTON_SMALL * scale)
         .flex_shrink_0()

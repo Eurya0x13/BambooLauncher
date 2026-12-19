@@ -86,6 +86,7 @@ impl AppShell {
     ) -> PageScaffold {
         let colors = palette(cx);
         let stacked = layout.width < px(540.) * self.appearance.ui_scale();
+
         let height = if layout.compact {
             CONTROL_ANDROID_MIN_TARGET_DP
         } else if spacious {
@@ -93,7 +94,9 @@ impl AppShell {
         } else {
             px(48.)
         };
+
         let sharing = Tool::SHARING;
+
         #[cfg(target_os = "android")]
         let sharing = if self.library.instance(id).is_some_and(|instance| {
             instance.directory.is_some() && instance.shared_directory.is_none()
@@ -102,6 +105,7 @@ impl AppShell {
         } else {
             sharing.strip_suffix(&[Tool::MoveGame]).unwrap_or(sharing)
         };
+
         let group = |title: &'static str, entries: &[Tool], start: usize| {
             self.detail_tile(!spacious, cx)
                 .flex_shrink_0()
@@ -139,6 +143,7 @@ impl AppShell {
                                     .text_color(colors.text_muted)
                                     .child(icon(IconName::ChevronRight)),
                             );
+
                         column()
                             .flex_shrink_0()
                             .when(position > 0, |r| {
@@ -174,8 +179,10 @@ impl AppShell {
                                             }
                                             _ => {}
                                         }
+
                                         view.detail.tool = Some(tool);
                                         reset_scroll(&view.detail.scroll);
+
                                         match tool {
                                             Tool::SafeLaunch => {
                                                 view.detail
@@ -190,6 +197,7 @@ impl AppShell {
                                             }
                                             _ => {}
                                         }
+
                                         view.detail.tool_focus.focus(window, cx);
                                         cx.notify();
                                     },
@@ -198,16 +206,19 @@ impl AppShell {
                     },
                 )))
         };
+
         let list = column()
             .gap(SPACE_S6)
             .flex_shrink_0()
             .child(group(tr!("实例维护"), Tool::MAINTENANCE, 0))
             .child(group(tr!("管理与共享"), sharing, Tool::MAINTENANCE.len()));
+
         page.track_scroll(&self.detail.tool_list_scroll).body(list)
     }
 
     pub(in crate::desktop) fn dismiss_tool(&mut self) {
         self.detail.tool = None;
+
         // Dropping the transfer panel also stops advertising a LAN share.
         self.detail.lan = None;
         reset_scroll(&self.detail.lan_scroll);
@@ -225,6 +236,7 @@ impl AppShell {
         if !self.has_tool_dialog() {
             return false;
         }
+
         self.close_tool(window, cx);
         true
     }
@@ -232,9 +244,11 @@ impl AppShell {
     fn close_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tool) = self.detail.tool {
             self.dismiss_tool();
+
             if let Some(index) = Tool::all().position(|entry| entry == tool) {
                 self.detail.tool_triggers[index].focus(window, cx);
             }
+
             cx.notify();
         }
     }
@@ -248,9 +262,11 @@ impl AppShell {
         let Route::Detail(id) = self.route else {
             return None;
         };
+
         if self.detail.tab != DetailTab::Tools || self.overlay.is_some() {
             return None;
         }
+
         let instance = self.library.instance(id)?;
         let viewport = window.viewport_size();
         let compact =
@@ -268,11 +284,13 @@ impl AppShell {
             #[cfg(target_os = "android")]
             Tool::Pin | Tool::MoveGame => return None,
         };
+
         let scroll = if tool == Tool::Transfer {
             &self.detail.lan_scroll
         } else {
             &self.detail.scroll
         };
+
         let body = if compact
             && tool == Tool::Transfer
             && let Some(image) = self.detail.lan.as_ref().and_then(lan::Panel::pairing_image)
@@ -298,6 +316,7 @@ impl AppShell {
         } else {
             // Let the scroll viewport include the focus ring without moving the fields.
             let ring = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
+
             div()
                 .id(("tool-dialog-body", tool as usize))
                 .min_h_0()
@@ -308,7 +327,9 @@ impl AppShell {
                 .child(panel)
                 .into_any_element()
         };
+
         let owner = cx.weak_entity();
+
         Some(
             FormDialog::new(title, &self.detail.tool_focus)
                 .leading(Some(

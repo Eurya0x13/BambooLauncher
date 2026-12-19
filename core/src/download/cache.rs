@@ -31,6 +31,7 @@ impl ObjectCache {
             Expected::Sha1(sha1, None) => (sha1, 40),
             Expected::Sha256(sha256) => (sha256, 64),
         };
+
         (hex.len() == len && hex.bytes().all(|c| c.is_ascii_hexdigit()))
             .then(|| self.root.join(hex.to_ascii_lowercase()))
     }
@@ -45,6 +46,7 @@ impl ObjectCache {
         {
             return;
         }
+
         // Amortize directory scans during large packs, including many tiny files.
         let weight = size.max(BYTES / FILES as u64);
         if self.pending_bytes.fetch_add(weight, Ordering::Relaxed) + weight >= BYTES / 8 {
@@ -69,19 +71,24 @@ fn trim(root: &Path, max_bytes: u64, max_files: usize) -> io::Result<()> {
         .create(true)
         .truncate(false)
         .open(root.join("gc.lock"))?;
+
     match guard.try_lock() {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => return Ok(()),
         Err(fs::TryLockError::Error(e)) => return Err(e),
     }
+
     let mut entries = Vec::new();
     let mut total = 0u64;
+
     for item in fs::read_dir(root)?.flatten() {
         let name = item.file_name();
         let name = name.as_encoded_bytes();
+
         if !matches!(name.len(), 40 | 64 | 128) || !name.iter().all(u8::is_ascii_hexdigit) {
             continue;
         }
+
         if let Ok(meta) = item.metadata()
             && meta.is_file()
         {
@@ -89,20 +96,25 @@ fn trim(root: &Path, max_bytes: u64, max_files: usize) -> io::Result<()> {
             entries.push((meta.modified()?, item.path(), meta.len()));
         }
     }
+
     let mut count = entries.len();
     if total <= max_bytes && count <= max_files {
         return Ok(());
     }
+
     entries.sort_unstable();
+
     for (_, path, size) in entries {
         if fs::remove_file(path).is_ok() {
             total -= size;
             count -= 1;
         }
+
         if total <= max_bytes && count <= max_files {
             break;
         }
     }
+
     Ok(())
 }
 

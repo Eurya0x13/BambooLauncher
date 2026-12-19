@@ -26,6 +26,7 @@ public final class SurfaceProbe {
         static MonitorMode read() {
             long monitor = GLFW.glfwGetPrimaryMonitor();
             GLFWVidMode mode = monitor == 0 ? null : GLFW.glfwGetVideoMode(monitor);
+
             return mode == null ? new MonitorMode(monitor, 0, 0, 0)
                     : new MonitorMode(monitor, mode.width(), mode.height(), mode.refreshRate());
         }
@@ -33,12 +34,14 @@ public final class SurfaceProbe {
         void recordModes(long window) throws Exception {
             StringJoiner supported = new StringJoiner(",", "[", "]");
             GLFWVidMode.Buffer modes = monitor == 0 ? null : GLFW.glfwGetVideoModes(monitor);
+
             if (modes != null) {
                 for (int index = modes.position(); index < modes.limit(); index++) {
                     GLFWVidMode mode = modes.get(index);
                     supported.add(mode.width() + "x" + mode.height() + "@" + mode.refreshRate());
                 }
             }
+
             int[] w = new int[1];
             int[] h = new int[1];
             GLFW.glfwGetWindowSize(window, w, h);
@@ -68,6 +71,7 @@ public final class SurfaceProbe {
             GLFW.glfwSetWindowSizeCallback(window, size);
             GLFW.glfwSetPreeditCallback(window, preedit);
             GLFW.glfwSetIMEStatusCallback(window, ime);
+
             try {
                 GLFW.glfwSetWindowSizeLimits(window, GLFW.GLFW_DONT_CARE, GLFW.GLFW_DONT_CARE,
                         width * 2, height * 2);
@@ -76,6 +80,7 @@ public final class SurfaceProbe {
                 GLFW.glfwGetFramebufferSize(window, actualWidth, actualHeight);
                 GLFW.glfwPollEvents();
                 GLFW.glfwPollEvents();
+
                 if (resized[0] || actualWidth[0] != width || actualHeight[0] != height ||
                         reportedSize[0] != 1 || reportedSize[1] != width ||
                         reportedSize[2] != height ||
@@ -97,9 +102,11 @@ public final class SurfaceProbe {
         GLFW.glfwSetErrorCallback((error,
                 description) -> System.err.println("GLFW " + Integer.toHexString(error) + ": " +
                     org.lwjgl.system.MemoryUtil.memUTF8(description)));
+
         if (!GLFW.glfwInit()) {
             throw new IllegalStateException("Unable to initialize GLFW");
         }
+
         GLFW.glfwWindowHint(GLFW.GLFW_CLIENT_API, GLFW.GLFW_OPENGL_API);
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3);
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 2);
@@ -108,6 +115,7 @@ public final class SurfaceProbe {
         if (window == 0) {
             throw new IllegalStateException("Unable to create the Android window");
         }
+
         GLFWMouseButtonCallback pointer = null;
         try {
             GLFW.glfwMakeContextCurrent(window);
@@ -115,14 +123,17 @@ public final class SurfaceProbe {
             int[] width = new int[1];
             int[] height = new int[1];
             GLFW.glfwGetFramebufferSize(window, width, height);
+
             if (width[0] < 1 || height[0] < 1) {
                 throw new IllegalStateException("Framebuffer is unavailable");
             }
+
             checkCompatibility(window, width[0], height[0]);
             String version = draw(0x245B46, true);
             if (version == null) {
                 throw new IllegalStateException("EGL context is unavailable");
             }
+
             record(version + " - framebuffer " + width[0] + " × " + height[0]);
 
             int[] touches = {0};
@@ -139,6 +150,7 @@ public final class SurfaceProbe {
             long[] samples = new long[120];
             int sample = 0;
             long frames = 0;
+
             while (!GLFW.glfwWindowShouldClose(window)) {
                 draw(touches[0] % 2 == 0 ? 0x245B46 : 0x60792D, false);
                 GLFW.glfwSwapBuffers(window);
@@ -153,15 +165,19 @@ public final class SurfaceProbe {
                         lastMode = mode;
                     }
                 }
+
                 if (sample < samples.length) {
                     samples[sample++] = now - last;
+
                     if (sample == samples.length) {
                         Arrays.sort(samples);
                         record(String.format("Presented %d frames - median %.2f ms - p95 %.2f ms",
                                 frames, samples[59] / 1e6, samples[113] / 1e6));
                     }
                 }
+
                 last = now;
+
                 if (written[0] != touches[0]) {
                     record("Pointer press " + touches[0]);
                     written[0] = touches[0];
@@ -172,6 +188,7 @@ public final class SurfaceProbe {
                 GLFW.glfwSetMouseButtonCallback(window, null);
                 pointer.free();
             }
+
             GLFW.glfwDestroyWindow(window);
             GLFW.glfwTerminate();
             record("Window closed");

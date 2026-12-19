@@ -17,6 +17,7 @@ public final class GpuHudTest {
     public static void main(String[] args) throws Exception {
         if (args.length != 2)
             throw new IllegalArgumentException("Pass vanilla client JAR and manifest SHA-1");
+
         verifyCadence();
         Path client = Path.of(args[0]);
         assert ClientPatches.matchesClientSha1(client, args[1]);
@@ -28,6 +29,7 @@ public final class GpuHudTest {
             byte[] original = ClientPatches.patchClasses(client, loader, Set.of(owner),
                     (name, bytes) -> bytes).get(owner);
             if (owner.equals("flk")) original = FrameLimitPatch.transformClient(original, null);
+
             transformed = GpuHudPatch.transform(original);
             assert transformed != null : "missing GPU HUD cadence hook";
         }
@@ -62,7 +64,9 @@ public final class GpuHudTest {
                 if (!(insn instanceof MethodInsnNode call)
                         || !call.owner.equals("dev/bamboo/terrain/GpuHudSampler")
                         || !call.name.equals("request")) continue;
+
                 hooks++;
+
                 // When the HUD skips a query, the original recorder predicate still runs.
                 var branch = nextOpcode(call);
                 assert branch.getOpcode() == Opcodes.IFNE;
@@ -76,6 +80,7 @@ public final class GpuHudTest {
                 assert nextOpcode(isRecording).getOpcode() == Opcodes.IFEQ;
             }
         }
+
         assert hooks == 1;
     }
 
@@ -83,6 +88,7 @@ public final class GpuHudTest {
         do {
             insn = insn.getNext();
         } while (insn.getOpcode() < 0);
+
         return insn;
     }
 
@@ -92,8 +98,10 @@ public final class GpuHudTest {
             @Override
             protected Class<?> findClass(String name) throws ClassNotFoundException {
                 if (name.equals(className)) return defineClass(name, bytes, 0, bytes.length);
+
                 URL resource = findResource(name.replace('.', '/') + ".class");
                 if (resource == null) throw new ClassNotFoundException(name);
+
                 // Define all client classes in the same test protection domain.
                 try (InputStream stream = resource.openStream()) {
                     byte[] original = stream.readAllBytes();

@@ -14,8 +14,10 @@ import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
 
-/** Keeps the existing launcher process alive while its Tokio queue is working.
- * The service never starts another downloader or reads a partial file. */
+/**
+ * Keeps the existing launcher process alive while its Tokio queue is working.
+ * The service never starts another downloader or reads a partial file.
+ */
 public final class DownloadService extends Service {
     private static final String CHANNEL = "downloads";
     private static final String PAUSE = "bamboo.download.pause";
@@ -26,6 +28,7 @@ public final class DownloadService extends Service {
     // Only accessed from the main looper, in the launcher process.
     private static DownloadService current;
     private static final DownloadLifecycle queue = new DownloadLifecycle();
+
     private static native void nativeAction(int action);
 
     // LauncherActivity is exported. Only notifications created by our own
@@ -34,10 +37,12 @@ public final class DownloadService extends Service {
         android.content.SharedPreferences prefs = context.getSharedPreferences(CHANNEL,
                 MODE_PRIVATE);
         String token = prefs.getString(RESUME, null);
+
         if (token == null) {
             token = java.util.UUID.randomUUID().toString();
             prefs.edit().putString(RESUME, token).apply();
         }
+
         return token;
     }
 
@@ -59,6 +64,7 @@ public final class DownloadService extends Service {
                     activity.getString(R.string.downloads_channel),
                     NotificationManager.IMPORTANCE_LOW));
         }
+
         if (running > 0 && visible && Build.VERSION.SDK_INT >= 33
                 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED
@@ -66,6 +72,7 @@ public final class DownloadService extends Service {
             activity.getPreferences(MODE_PRIVATE).edit().putBoolean("askedDownloads", true).apply();
             activity.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, ID);
         }
+
         switch (queue.update(running, pending, current != null)) {
             case REFRESH:
                 current.refresh();
@@ -92,6 +99,7 @@ public final class DownloadService extends Service {
         Intent intent = new Intent(context, LauncherActivity.class).setAction(action)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (RESUME.equals(action)) intent.putExtra(RESUME, resumeToken(context));
+
         return PendingIntent.getActivity(context, ID, intent, FLAGS);
     }
 
@@ -102,16 +110,19 @@ public final class DownloadService extends Service {
                 .setContentTitle(running
                     ? context.getString(R.string.downloads_running, queue.active, queue.paused)
                     : context.getString(R.string.downloads_paused, queue.paused));
+
         if (running) {
             PendingIntent pause = PendingIntent.getService(context, ID,
                     new Intent(context, DownloadService.class).setAction(PAUSE), FLAGS);
             builder.setProgress(0, 0, true).addAction(new Notification.Action.Builder(null,
                     context.getString(R.string.downloads_pause), pause).build());
         }
+
         if (queue.paused > 0) {
             builder.addAction(new Notification.Action.Builder(null,
                     context.getString(R.string.downloads_resume), open(context, RESUME)).build());
         }
+
         return builder.build();
     }
 
@@ -135,26 +146,36 @@ public final class DownloadService extends Service {
         }
     }
 
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && PAUSE.equals(intent.getAction())) {
             if (queue.active > 0) {
                 nativeAction(1);
             } else {
                 stopSelf(startId);
             }
+
             return START_NOT_STICKY;
         }
+
         queue.startCompleted();
         current = this;
+
         // A short transfer can finish between startForegroundService and this callback.
         startForeground(ID, notification(this, true));
         if (queue.active == 0) refresh();
+
         return START_NOT_STICKY;
     }
 
-    @Override public void onDestroy() {
+    @Override
+    public void onDestroy() {
         if (current == this) current = null;
         super.onDestroy();
     }
-    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
 }

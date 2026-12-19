@@ -24,8 +24,12 @@ struct AudioStreamBuilder {
     Result exclusive = Result::OK, shared = Result::OK, opensl = Result::OK;
     bool willUseAAudio() const { return aaudioAvailable && api != AudioApi::OpenSLES; }
     AudioApi getAudioApi() const { return api; }
-    void setAudioApi(AudioApi value) { api = value; }
-    void setSharingMode(SharingMode mode) { requested = mode; }
+    void setAudioApi(AudioApi value) {
+        api = value;
+    }
+    void setSharingMode(SharingMode mode) {
+        requested = mode;
+    }
     Result openManagedStream(ManagedStream&) {
         attempts.push_back(requested);
         apiAttempts.push_back(api);

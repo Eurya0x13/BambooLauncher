@@ -92,9 +92,11 @@ impl Manifest {
             manifest.manifest_type == "minecraftModpack" && manifest.manifest_version == 1,
             "该 ZIP 不是受支持的 CurseForge Java 整合包"
         );
+
         if !manifest.overrides.is_empty() {
             files::archive_path(&manifest.overrides)?;
         }
+
         Ok(manifest)
     }
 
@@ -108,10 +110,13 @@ impl Manifest {
         let selection = primary
             .next()
             .or_else(|| self.minecraft.mod_loaders.first());
+
         ensure!(primary.next().is_none(), "整合包指定了多个主要加载器");
+
         let Some(entry) = selection else {
             return Ok((game, None));
         };
+
         let (label, build) = entry.id.split_once('-').context("整合包的加载器版本无效")?;
         let loader = match label {
             "fabric" => Loader::Fabric,
@@ -120,11 +125,13 @@ impl Manifest {
             "quilt" => Loader::Quilt,
             _ => anyhow::bail!("暂不支持 CurseForge 加载器 {label}"),
         };
+
         let build = if loader == Loader::Forge || (loader == Loader::NeoForge && game == "1.20.1") {
             build.strip_prefix(&format!("{game}-")).unwrap_or(build)
         } else {
             build
         };
+
         Ok((
             game,
             Some(LoaderSelection {
@@ -154,9 +161,11 @@ impl Manifest {
                     .map(|project| (project.id, project)),
             );
         }
+
         let mut downloads = Vec::new();
         let mut mods = HashMap::new();
         let mut paths = HashSet::new();
+
         for batch in required.chunks(50) {
             control.checkpoint()?;
             let ids: Vec<_> = batch.iter().map(|file| file.file).collect();
@@ -165,6 +174,7 @@ impl Manifest {
                 .into_iter()
                 .map(|file| (file.id, file))
                 .collect();
+
             for required in batch {
                 let project = project_info
                     .get(&required.project)
@@ -197,12 +207,14 @@ impl Manifest {
                     _ => anyhow::bail!("暂不支持整合包中的必需文件「{}」", file.filename),
                 };
                 let path = Path::new(folder).join(&file.filename);
+
                 ensure!(
                     paths.insert(path.to_string_lossy().to_lowercase()),
                     "整合包含有重名文件 {}",
                     path.display()
                 );
                 downloads.push(client.file_spec(file, path.clone())?);
+
                 if folder == "mods" {
                     mods.insert(
                         path,
@@ -217,6 +229,7 @@ impl Manifest {
                 }
             }
         }
+
         Ok((downloads, mods))
     }
 }
@@ -224,6 +237,7 @@ impl Manifest {
 pub(in crate::minecraft) fn inspect_local(archive: &mut ZipArchive<File>) -> Result<PackPreview> {
     let manifest = Manifest::read(archive)?;
     let (game, loader) = manifest.runtime()?;
+
     Ok(PackPreview {
         game: game.to_owned(),
         loader,
@@ -246,7 +260,9 @@ pub(in crate::minecraft) fn stage_local(
     } else {
         None
     };
+
     let target = local_pack_target(preview, title);
+
     stage_archive(
         archive,
         manifest,
@@ -279,6 +295,7 @@ pub(in crate::minecraft) fn stage_pack(
         .context("打开 CurseForge 整合包 ZIP")?;
     let manifest = Manifest::read(&mut archive)?;
     let (game, loader) = manifest.runtime()?;
+
     ensure!(
         request
             .game
@@ -311,6 +328,7 @@ pub(in crate::minecraft) fn stage_pack(
         #[cfg(not(target_os = "android"))]
         java: request.java,
     };
+
     stage_archive(
         archive,
         manifest,
@@ -356,12 +374,14 @@ fn stage_archive(
         .filter(|file| known_mods.contains_key(&file.path))
         .map(|file| (file.path.clone(), file.sha1.clone()))
         .collect();
+
     control.stage(Stage::PackOverrides, None);
     overrides.apply(&mut archive, &game_dir, &mut installed_hashes, control)?;
     known_mods.retain(|path, _| installed_hashes.contains_key(path));
     let mods = installed_mods(&game_dir, known_mods)?;
     control.checkpoint()?;
     control.stage(Stage::Save, None);
+
     Ok(StagedPack {
         directory,
         pack: target.record,
@@ -382,12 +402,15 @@ fn installed_mods(game: &Path, mut known: HashMap<PathBuf, ModRecord>) -> Result
         Err(error) => return Err(error).context("读取整合包模组"),
     };
     let mut mods = Vec::new();
+
     for file in files {
         let file = file?;
         let filename = file.file_name().into_string().unwrap_or_default();
+
         if !file.file_type()?.is_file() || !valid_filename(&filename) {
             continue;
         }
+
         let relative = Path::new("mods").join(&filename);
         mods.push(known.remove(&relative).unwrap_or_else(|| ModRecord {
             project_id: format!("local:{filename}"),
@@ -397,7 +420,9 @@ fn installed_mods(game: &Path, mut known: HashMap<PathBuf, ModRecord>) -> Result
             filename,
         }));
     }
+
     mods.sort_by(|a, b| a.name.cmp(&b.name));
+
     Ok(mods)
 }
 

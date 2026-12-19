@@ -26,6 +26,7 @@ impl Preview {
                 let frame = model::thumbnail(&atlas, model);
                 Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(frame)]))
             });
+
             cx.spawn(async move |cx| {
                 let image = task.await;
                 if let Some(cache) = cache.upgrade() {
@@ -53,6 +54,7 @@ struct Grid {
 impl Grid {
     fn placeholder(self, count: usize, cx: &App) -> Div {
         let fill = palette(cx).text_muted.opacity(0.10);
+
         row()
             .gap(ui_length(SPACE_S2))
             .h(ui_length(px(self.height + 8.)))
@@ -82,12 +84,14 @@ impl Grid {
         let compact = height < 620. || width < 370.;
         let short = height < 440.;
         let space = width - if compact { 30. } else { 46. };
+
         let columns = ((space + 8.) / if short { 94. } else { 112. })
             .floor()
             .clamp(1., 8.) as usize;
         let width = (((space + 8.) / columns as f32) - 8.)
             .floor()
             .clamp(if short { 86. } else { 92. }, 148.);
+
         let budget = height
             - if short {
                 182.
@@ -96,11 +100,13 @@ impl Grid {
             } else {
                 344.
             };
+
         let rows = (budget / 140.).floor().clamp(2., 5.) as usize;
         let height = (budget / rows as f32 - 8.).floor().clamp(
             if short { 68. } else { 100. },
             if short { 100. } else { 152. },
         );
+
         Self {
             columns,
             width,
@@ -150,13 +156,17 @@ impl Library {
             let Some(shell) = owner.upgrade() else {
                 return Vec::new();
             };
+
             let view = shell.read(cx);
+
             let Some(form) = view.accounts.appearance.as_ref() else {
                 return Vec::new();
             };
+
             range
                 .map(|row_index| {
                     let start = row_index * grid.columns;
+
                     div()
                         .flex()
                         .gap(ui_length(SPACE_S2))
@@ -173,6 +183,7 @@ impl Library {
                                     }
                                     Self::Capes if !form.online && i + 1 == count => {
                                         let owner = owner.clone();
+
                                         add_frame(grid, cx)
                                             .child(
                                                 add_button(
@@ -191,6 +202,7 @@ impl Library {
                                     }
                                     Self::Capes => view.cape_tile(grid, form, i, owner.clone(), cx),
                                 };
+
                             div()
                                 .flex_none()
                                 .w(ui_length(px(grid.width)))
@@ -201,6 +213,7 @@ impl Library {
                 .collect::<Vec<_>>()
         })
         .size_full();
+
         div()
             .id(self.id())
             .w_full()
@@ -211,11 +224,13 @@ impl Library {
                 let handle = scroll.0.borrow().base_handle.clone();
                 let offset = handle.offset().y;
                 let gesture = gesture.clone();
+
                 pane.on_scroll(move |event, window, cx| {
                     let delta = event.delta.pixel_delta(window.line_height()).y;
                     if event.touch_phase == TouchPhase::Started {
                         gesture.set(page_edge(offset, handle.max_offset().y, delta));
                     }
+
                     if let Some(edge) = gesture.get() {
                         // A reversal in the same page gesture must not drag both.
                         let mut pos = handle.offset();
@@ -260,6 +275,7 @@ fn more(item: Item, form: &Form, cx: &Context<AppShell>) -> AnyElement {
 fn jump(id: &'static str, count: usize, scroll: &UniformListScrollHandle) -> Button {
     let scroll = scroll.clone();
     let at_end = scroll.is_scrolled_to_end() == Some(true);
+
     Button::with_content(
         id,
         if at_end {
@@ -286,6 +302,7 @@ fn jump(id: &'static str, count: usize, scroll: &UniformListScrollHandle) -> But
         } else {
             scroll.scroll_to_bottom();
         }
+
         window.on_next_frame(|window, _| window.refresh());
         window.refresh();
     })
@@ -323,9 +340,11 @@ fn add_button(grid: Grid, label: &'static str, format: &'static str, locked: boo
 fn add_skin(grid: Grid, locked: bool, owner: WeakEntity<AppShell>, cx: &App) -> AnyElement {
     let colors = palette(cx);
     let button = add_button(grid, tr!("导入皮肤"), "PNG", locked);
+
     if locked {
         return add_frame(grid, cx).child(button).into_any_element();
     }
+
     add_frame(grid, cx)
         .child(
             gpui_kit::base::Popover::new("choose-arm-type")
@@ -334,6 +353,7 @@ fn add_skin(grid: Grid, locked: bool, owner: WeakEntity<AppShell>, cx: &App) -> 
                 .trigger_with(move |_, _, _| button.into_any_element())
                 .content(move |_, _, cx| {
                     let popup = cx.weak_entity();
+
                     column()
                         .w(ui_length(px(224.)))
                         .p(SPACE_S2)
@@ -354,6 +374,7 @@ fn add_skin(grid: Grid, locked: bool, owner: WeakEntity<AppShell>, cx: &App) -> 
                                 |(i, model)| {
                                     let popup = popup.clone();
                                     let owner = owner.clone();
+
                                     div().flex_1().child(
                                         Button::new(("choose-skin", i), model_label(model))
                                             .tile()
@@ -394,11 +415,13 @@ impl AppShell {
                 .thumbnail(owner.clone(), cx)
                 .map(|t| img(t).size_full()),
         );
+
         let caption = if selected {
             tr!("试穿中")
         } else {
             model_label(tile.preview.skin.model)
         };
+
         let item = Item::Skin(index);
         let click = owner.clone();
         let trigger = self
@@ -409,6 +432,7 @@ impl AppShell {
             .on_click(move |_, _, cx| {
                 let _ = click.update(cx, |view, cx| item.preview(view, cx));
             });
+
         item.menu(form, trigger, MouseButton::Right, owner, cx)
     }
 
@@ -445,6 +469,7 @@ impl AppShell {
             ),
             None => image.child(loading_spinner(ICON_MEDIUM, cx)),
         };
+
         let caption = if form.cape == Some(id) {
             tr!("已穿戴")
         } else if form.trying_cape == Some(id) {
@@ -452,6 +477,7 @@ impl AppShell {
         } else {
             " "
         };
+
         let item = Item::Cape(id);
         let click = owner.clone();
         let trigger = self
@@ -468,6 +494,7 @@ impl AppShell {
             .on_click(move |_, _, cx| {
                 let _ = click.update(cx, |view, cx| item.preview(view, cx));
             });
+
         item.menu(form, trigger, MouseButton::Right, owner, cx)
     }
 
@@ -496,6 +523,7 @@ impl AppShell {
         } else {
             image.into_any_element()
         };
+
         let content = column()
             .gap_0()
             .items_center()
@@ -506,6 +534,7 @@ impl AppShell {
                 TEXT_CAPTION
                     .apply(muted(caption, cx).when(selected, |d| d.text_color(palette(cx).accent))),
             );
+
         Button::with_content(("texture", index), name.to_owned(), content)
             .tile()
             .full_width()
@@ -620,6 +649,7 @@ impl AppShell {
                 })),
         );
         let capes = panel().child(heading);
+
         right.child(if count == 0 && form.online {
             capes.child(muted(tr!("此账户暂无披风。"), cx))
         } else {
@@ -646,16 +676,19 @@ mod tests {
                 let index = skin_index(clicked, Some(old));
                 assert_ne!(index, old);
                 tiles.swap(old, index);
+
                 for position in 0..5 {
                     let expected = if position == clicked {
                         old
                     } else {
                         skin_index(position, Some(old))
                     };
+
                     assert_eq!(tiles[skin_index(position, Some(old))], expected);
                 }
             }
         }
+
         assert_eq!(skin_index(0, None), 0);
     }
 
@@ -668,6 +701,7 @@ mod tests {
             assert!(grid.image_height() >= 24.);
             assert!(2. * (grid.height + 8.) + 182. <= height);
         }
+
         assert_eq!(page_edge(px(0.), px(90.), px(-20.)), None);
         assert_eq!(page_edge(px(-10.), px(90.), px(20.)), None);
         assert_eq!(page_edge(px(0.), px(90.), px(20.)), Some(px(0.)));
@@ -680,6 +714,7 @@ mod tests {
             for height in [480., 502., 540., 619., 620., 720., 844., 965., 1200.] {
                 let grid = Grid::new(width, height);
                 let gutters = if grid.compact { 30. } else { 46. };
+
                 assert!((92. ..=148.).contains(&grid.width));
                 assert!((100. ..=152.).contains(&grid.height));
                 assert!((grid.width + 8.) * grid.columns as f32 - 8. <= width - gutters);

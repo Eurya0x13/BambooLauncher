@@ -20,6 +20,7 @@ fn legacy_natives_follow_host_rules_and_classifier() -> Result<()> {
         bits: "64",
     };
     let picked = library.artifacts(&platform)?;
+
     assert_eq!(picked.len(), 2);
     assert_eq!(picked[1].sha1, "native");
     platform.os = "linux";
@@ -28,12 +29,14 @@ fn legacy_natives_follow_host_rules_and_classifier() -> Result<()> {
     let picked = library.artifacts(&platform)?;
     assert_eq!(picked.len(), 1);
     assert_eq!(picked[0].sha1, "artifact");
+
     Ok(())
 }
 
 #[test]
 fn official_ids_with_spaces_are_valid_and_paths_cannot_escape_cache() {
     assert!(safe_name("3D Shareware v1.34").is_ok());
+
     for path in [
         "/absolute",
         "libs/../outside",

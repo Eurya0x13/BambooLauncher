@@ -39,12 +39,19 @@ fn fakeGetInt(_: u32, values: [*]i32) callconv(.c) void {
 }
 
 fn fakeClear(_: u32) callconv(.c) void {}
+
 fn fakeBindBuffer(_: u32, _: u32) callconv(.c) void {}
+
 fn fakeGenBuffers(_: i32, _: [*]u32) callconv(.c) void {}
+
 fn fakeDeleteBuffers(_: i32, _: [*]const u32) callconv(.c) void {}
+
 fn fakeFramebufferTexture(_: u32, _: u32, _: u32, _: u32, _: i32) callconv(.c) void {}
+
 fn fakeTextureParameteri(_: u32, _: u32, _: i32) callconv(.c) void {}
+
 fn fakeTextureParameterf(_: u32, _: u32, _: f32) callconv(.c) void {}
+
 fn fakeIsEnabled(_: u32) callconv(.c) u8 {
     return 0;
 }
@@ -56,6 +63,7 @@ fn fakeResolver(name: [*:0]const u8) callconv(.c) ?gl.Proc {
     if (std.mem.eql(u8, symbol, "glGetError")) return @ptrCast(&fakeGetError);
     if (std.mem.eql(u8, symbol, "glGetFloatv") and
         !fail_float_query) return @ptrCast(&fakeGetFloat);
+
     if (std.mem.eql(u8, symbol, "glGetIntegerv")) return @ptrCast(&fakeGetInt);
     if (std.mem.eql(u8, symbol, "glBindBuffer")) return @ptrCast(&fakeBindBuffer);
     if (std.mem.eql(u8, symbol, "glBindTexture")) return @ptrCast(&fakeBindBuffer);
@@ -71,6 +79,7 @@ fn fakeResolver(name: [*:0]const u8) callconv(.c) ?gl.Proc {
     if (std.mem.eql(u8, symbol, "glUseProgram")) return @ptrCast(&fakeClear);
     if (std.mem.eql(u8, symbol, "glClear")) return @ptrCast(&fakeClear);
     if (std.mem.eql(u8, symbol, "glGenBuffers")) return @ptrCast(&fakeGenBuffers);
+
     return null;
 }
 
@@ -103,6 +112,7 @@ test "backend forwards GL functions and refuses an incomplete table" {
 
     const before = lookups;
     for (0..8) |_| query_int(0x0BA0, &integer); // GL_MATRIX_MODE
+
     try std.testing.expectEqual(0x1700, integer[0]);
     try std.testing.expectEqual(before, lookups);
 }

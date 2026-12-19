@@ -9,6 +9,7 @@ fn missing_game_language_preference_defaults_to_sync_and_explicit_opt_out_is_pre
     assert!(!settings.check_integrity);
     let opted_out: GlobalSettings = serde_json::from_str(r#"{"sync_game_language":false}"#)?;
     assert!(!opted_out.sync_game_language);
+
     Ok(())
 }
 
@@ -26,6 +27,7 @@ fn instance_inherits_each_setting_independently() {
         ..Default::default()
     };
     let applied = local.resolve(&global);
+
     assert_eq!(applied.java, JavaChoice::Auto);
     assert!(applied.jvm_args.is_empty());
     assert_eq!(applied.priority, Priority::BelowNormal);
@@ -53,6 +55,7 @@ fn android_graphics_choices_preserve_inheritance_default_and_explicit_selection(
     };
     let overrides: InstanceOptions = serde_json::from_str(&serde_json::to_string(&overrides)?)?;
     let resolved = overrides.resolve(&global);
+
     assert_eq!(resolved.opengl, OpenGlRenderer::System);
     assert_eq!(resolved.vulkan, VulkanDriver::System);
     let mesa: InstanceOptions = serde_json::from_str(r#"{"vulkan":"android_mesa"}"#)?;
@@ -61,6 +64,7 @@ fn android_graphics_choices_preserve_inheritance_default_and_explicit_selection(
         serde_json::to_string(&mesa)?,
         r#"{"vulkan":"android_mesa"}"#
     );
+
     Ok(())
 }
 
@@ -87,10 +91,12 @@ fn game_scale_never_changes_launcher_scale_and_defaults_to_native() -> Result<()
     let global = GameOptions::default();
     let mut local: InstanceOptions = serde_json::from_str("{}")?;
     assert_eq!(local.resolve(&global).render_percent, None);
+
     for percent in [0, 1, 49, 101, 255] {
         local.render_percent = Some(percent);
         assert_eq!(local.resolve(&global).render_percent, None);
     }
+
     local.render_percent = Some(80);
     local.touch_profile = Some("two-finger".into());
     let saved: InstanceOptions = serde_json::from_slice(&serde_json::to_vec(&local)?)?;
@@ -100,5 +106,6 @@ fn game_scale_never_changes_launcher_scale_and_defaults_to_native() -> Result<()
         Some("two-finger")
     );
     assert_eq!(global, GameOptions::default());
+
     Ok(())
 }

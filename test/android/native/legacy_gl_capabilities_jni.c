@@ -63,6 +63,7 @@ JNIEXPORT void JNICALL Java_org_lwjgl_opengl_GLContext_nLoadOpenGLLibrary(JNIEnv
         EGL_OPENGL_BIT, EGL_NONE};
     EGLConfig format;
     EGLint count;
+
     assert(eglChooseConfig(display, formats, &format, 1, &count) && count == 1);
     const EGLint attrs[] = {
         EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
@@ -177,6 +178,7 @@ JNIEXPORT jintArray JNICALL Java_LegacyGlCapabilitiesTest_gpuQueryCalls(JNIEnv *
     jint counts[] = {(jint)gpu_query_id, gpu_begins, gpu_ends, gpu_polls, gpu_reads};
     jintArray array = (*env)->NewIntArray(env, 5);
     if (array) (*env)->SetIntArrayRegion(env, array, 0, 5, counts);
+
     return array;
 }
 
@@ -214,6 +216,7 @@ JNIEXPORT void JNICALL Java_LegacyGlCapabilitiesTest_prepareText(JNIEnv *env, jc
     void (*enable)(GLenum) = (void *)bambooLegacyGlGetProcAddress("glEnable");
     const GLubyte texels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
     GLuint texture;
+
     glGenTextures(1, &texture);
     bind_texture(GL_TEXTURE_2D, texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
@@ -235,5 +238,6 @@ JNIEXPORT jintArray JNICALL Java_LegacyGlCapabilitiesTest_readText(JNIEnv *env, 
     glReadPixels(0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, output + 1);
     jintArray result = (*env)->NewIntArray(env, 17);
     if (result) (*env)->SetIntArrayRegion(env, result, 0, 17, output);
+
     return result;
 }

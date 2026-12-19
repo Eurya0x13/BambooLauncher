@@ -84,6 +84,7 @@ final class StartupPanel extends FrameLayout {
         strings = localizedContext(context, launch);
         int[] palette = launch.getIntArrayExtra(GameActivity.STARTUP_COLORS);
         if (palette == null || palette.length < FALLBACK.length) palette = FALLBACK;
+
         pagePadding = dp(launch.getFloatExtra(GameActivity.STARTUP_PADDING, 12f));
         trackHeight = dp(launch.getFloatExtra(GameActivity.STARTUP_TRACK_HEIGHT, 8f));
         font = loadFont(context, "GoogleSans-Regular.ttf", Typeface.DEFAULT);
@@ -139,6 +140,7 @@ final class StartupPanel extends FrameLayout {
         Keyframe right = Keyframe.ofFloat(.32f, 6);
         Keyframe left = Keyframe.ofFloat(.68f, -4);
         Keyframe center = Keyframe.ofFloat(1, 0);
+
         right.setInterpolator(ease);
         left.setInterpolator(ease);
         center.setInterpolator(ease);
@@ -153,6 +155,7 @@ final class StartupPanel extends FrameLayout {
     void update(int stage, int completed, int total, int milestones, int milestoneTotal) {
         if (stage == lastStage && completed == lastCompleted && total == lastTotal
                 && milestones == lastMilestones && milestoneTotal == lastMilestoneTotal) return;
+
         if (lastStage < 0 || milestones != lastMilestones || milestoneTotal != lastMilestoneTotal) {
             overall.setMax(Math.max(1, milestoneTotal));
             overall.setProgress(milestones, milestoneTotal == lastMilestoneTotal
@@ -161,9 +164,12 @@ final class StartupPanel extends FrameLayout {
                     ? strings.getString(R.string.startup_stages_complete, milestones,
                         milestoneTotal) : "");
         }
+
         if (stage != lastStage) stageLabel.setText(STAGE_LABEL[stage]);
+
         boolean measured = total > 0;
         detail.setIndeterminate(!measured);
+
         if (measured) {
             stageCount.setText(stage == RESOURCES || stage == READY
                     ? strings.getString(R.string.startup_stage_percent, 100L * completed / total)
@@ -174,6 +180,7 @@ final class StartupPanel extends FrameLayout {
         } else {
             stageCount.setText("");
         }
+
         lastStage = stage;
         lastCompleted = completed;
         lastTotal = total;
@@ -192,11 +199,13 @@ final class StartupPanel extends FrameLayout {
                 pagePadding + safe.right), Math.max(dp(16), pagePadding + safe.bottom));
     }
 
-    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+    @Override
+    protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec);
         int height = MeasureSpec.getSize(heightSpec);
         int contentWidth = Math.max(0, width - getPaddingLeft() - getPaddingRight());
         int unoccludedHeight = Math.max(0, height - safe.top - safe.bottom);
+
         if (contentWidth != lastWidth || unoccludedHeight != lastHeight) {
             lastWidth = contentWidth;
             lastHeight = unoccludedHeight;
@@ -215,6 +224,7 @@ final class StartupPanel extends FrameLayout {
             bamboo.setPivotX(size * .5f);
             bamboo.setPivotY(size * .88f);
         }
+
         int progressWidth = Math.min(contentWidth, Math.min(dp(640),
                 Math.round(width * (width <= dp(640) ? .82f : .64f))));
         measureRow(title, contentWidth);
@@ -223,7 +233,8 @@ final class StartupPanel extends FrameLayout {
         setMeasuredDimension(width, height);
     }
 
-    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         int safeTop = getPaddingTop();
         int safeBottom = bottom - top - getPaddingBottom();
         int insetLeft = getPaddingLeft();
@@ -234,6 +245,7 @@ final class StartupPanel extends FrameLayout {
         int latestMidpoint = footerTop - dp(8) - progressStack.getMeasuredHeight() - gap;
         int midpoint = Math.max(safeTop + title.getMeasuredHeight() + gap,
                 Math.min((safeTop + safeBottom) / 2, latestMidpoint));
+
         layoutRow(title, insetLeft, midpoint - gap - title.getMeasuredHeight());
         layoutRow(progressStack, insetLeft + (contentWidth - progressStack.getMeasuredWidth()) / 2,
                 midpoint + gap);
@@ -249,7 +261,8 @@ final class StartupPanel extends FrameLayout {
         child.layout(left, top, left + child.getMeasuredWidth(), top + child.getMeasuredHeight());
     }
 
-    @Override protected void onWindowVisibilityChanged(int visibility) {
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         if (sway == null) return;
         if (visibility == VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
@@ -259,7 +272,8 @@ final class StartupPanel extends FrameLayout {
         }
     }
 
-    @Override protected void onDetachedFromWindow() {
+    @Override
+    protected void onDetachedFromWindow() {
         stopSway();
         super.onDetachedFromWindow();
     }
@@ -283,6 +297,7 @@ final class StartupPanel extends FrameLayout {
                 LayoutParams.WRAP_CONTENT);
         params.setMarginStart(dp(12));
         row.addView(value, params);
+
         return row;
     }
 
@@ -298,10 +313,12 @@ final class StartupPanel extends FrameLayout {
     private TextView label(int resource, int sp, int color, boolean bold) {
         TextView label = new TextView(strings);
         if (resource != 0) label.setText(resource);
+
         label.setTypeface(bold ? emphasized : font);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         label.setTextColor(color);
         label.setIncludeFontPadding(false);
+
         return label;
     }
 
@@ -311,6 +328,7 @@ final class StartupPanel extends FrameLayout {
         Drawable fill = new ClipDrawable(new ColorDrawable(palette[ACCENT]),
                 Gravity.START, ClipDrawable.HORIZONTAL);
         GradientDrawable track = new GradientDrawable();
+
         track.setColor(palette[TRACK]);
         track.setStroke(dp(1), palette[CONTROL_BORDER]);
         LayerDrawable drawable = new LayerDrawable(new Drawable[]{track, fill});
@@ -323,6 +341,7 @@ final class StartupPanel extends FrameLayout {
         bar.setProgressBackgroundTintList(null);
         bar.setIndeterminate(false);
         bar.setContentDescription(label);
+
         return bar;
     }
 
@@ -345,7 +364,8 @@ final class StartupPanel extends FrameLayout {
             });
         }
 
-        @Override public void draw(Canvas canvas) {
+        @Override
+        public void draw(Canvas canvas) {
             Rect bounds = getBounds();
             paint.setColor(border);
             canvas.drawRect(bounds, paint);
@@ -354,6 +374,7 @@ final class StartupPanel extends FrameLayout {
             float right = bounds.right - stroke;
             float bottom = bounds.bottom - stroke;
             float width = right - left;
+
             paint.setColor(fill);
             canvas.drawRect(left, top, right, bottom, paint);
             paint.setColor(accent);
@@ -361,16 +382,33 @@ final class StartupPanel extends FrameLayout {
                     left + width * Math.min(1, offset + .22f), bottom, paint);
         }
 
-        @Override public void start() { if (ValueAnimator.areAnimatorsEnabled()) sweep.start(); }
-        @Override public void stop() {
+        @Override
+        public void start() {
+            if (ValueAnimator.areAnimatorsEnabled()) sweep.start();
+        }
+
+        @Override
+        public void stop() {
             sweep.cancel();
             offset = 0;
             invalidateSelf();
         }
-        @Override public boolean isRunning() { return sweep.isRunning(); }
-        @Override public void setAlpha(int alpha) {}
-        @Override public void setColorFilter(ColorFilter filter) {}
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+
+        @Override
+        public boolean isRunning() {
+            return sweep.isRunning();
+        }
+
+        @Override
+        public void setAlpha(int alpha) {}
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {}
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
     }
 
     private static Typeface loadFont(Context context, String name, Typeface fallback) {
@@ -384,8 +422,10 @@ final class StartupPanel extends FrameLayout {
     static Context localizedContext(Context context, Intent launch) {
         String language = launch.getStringExtra(GameActivity.STARTUP_LANGUAGE);
         if (language == null) return context;
+
         Configuration configuration = new Configuration(context.getResources().getConfiguration());
         configuration.setLocale(Locale.forLanguageTag(language));
+
         return context.createConfigurationContext(configuration);
     }
 
@@ -394,6 +434,7 @@ final class StartupPanel extends FrameLayout {
             return insets.getInsets(WindowInsets.Type.systemBars() |
                     WindowInsets.Type.displayCutout());
         }
+
         return cutoutInsets(insets);
     }
 
@@ -408,12 +449,15 @@ final class StartupPanel extends FrameLayout {
                 ? insets.getInsets(WindowInsets.Type.mandatorySystemGestures())
                 : insets.getMandatorySystemGestureInsets();
         int bottom = Math.max(safe.bottom, gestures.bottom);
+
         return Insets.of(safe.left, safe.top, safe.right, bottom);
     }
 
     static Insets cutoutInsets(WindowInsets insets) {
         if (insets == null) return Insets.NONE;
+
         DisplayCutout cutout = insets.getDisplayCutout();
+
         return cutout == null ? Insets.NONE : Insets.of(cutout.getSafeInsetLeft(),
                 cutout.getSafeInsetTop(), cutout.getSafeInsetRight(), cutout.getSafeInsetBottom());
     }

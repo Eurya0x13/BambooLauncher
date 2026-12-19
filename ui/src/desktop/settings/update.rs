@@ -43,6 +43,7 @@ impl AppShell {
         if self.update_busy() {
             return;
         }
+
         self.updates = State::Checking;
         cx.spawn(async move |view, cx| {
             let result = cx
@@ -114,6 +115,7 @@ impl AppShell {
             .children(feedback);
         #[cfg(any(windows, target_os = "linux"))]
         let panel = panel.children(self.desktop_update_progress(cx));
+
         panel.child(
             row()
                 .flex_wrap()

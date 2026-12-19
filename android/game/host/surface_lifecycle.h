@@ -34,8 +34,10 @@ static inline void bamboo_surface_invalidate(BambooSurfaceLifecycle *surface) {
 
 static inline bool bamboo_surface_set_resumed(BambooSurfaceLifecycle *surface, bool resumed) {
     if (surface->resumed == resumed) return false;
+
     surface->resumed = resumed;
     if (!resumed) bamboo_surface_invalidate(surface);
+
     return true;
 }
 
@@ -44,9 +46,11 @@ static inline BambooSurfaceAction bamboo_surface_action(const BambooSurfaceLifec
                                                         bool available, bool stopped) {
     if (attached && (stopped || !bamboo_surface_current(surface, revision)))
         return BAMBOO_SURFACE_DETACH;
+
     if (stopped) return BAMBOO_SURFACE_STOP;
     if (!surface->resumed) return BAMBOO_SURFACE_WAIT;
     if (attached) return BAMBOO_SURFACE_READY;
+
     return available ? BAMBOO_SURFACE_ATTACH : BAMBOO_SURFACE_WAIT;
 }
 

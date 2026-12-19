@@ -23,6 +23,7 @@ impl AppShell {
                 ),
             )
             .child(runtime_summary(instance, Some(&self.game_settings), cx));
+
         let configuration = if spacious {
             column()
                 .gap(SPACE_S6)
@@ -31,13 +32,16 @@ impl AppShell {
         } else {
             configuration
         };
+
         let enabled = instance.mods.iter().filter(|item| item.enabled).count();
         let count = instance.available_mod_updates();
+
         let updates = if count == 0 {
             String::new()
         } else {
             tr_format!(" - {count} 个可更新", count = count)
         };
+
         let summary = tr_format!(
             "已启用 {enabled} 个，共 {} 个{updates}",
             instance.mods.len(),
@@ -68,6 +72,7 @@ impl AppShell {
         );
 
         let columns = if spacious { 1 } else { 2 };
+
         let content = column()
             .gap_0()
             .children(ResourceKind::CONTENT.chunks(columns).map(|pair| {
@@ -84,8 +89,10 @@ impl AppShell {
                             _ => unreachable!("only installed content is shown"),
                         };
                         let (count, names) = instance.content_summary(kind);
+
                         let label = if spacious {
                             let description = content_preview(kind, count, names);
+
                             column()
                                 .gap(SPACE_S1)
                                 .child(TEXT_H3.apply(div().child(kind.label())))
@@ -93,6 +100,7 @@ impl AppShell {
                         } else {
                             TEXT_DETAIL.apply(div().child(kind.label()))
                         };
+
                         let item = row()
                             .w_full()
                             .gap(if spacious { SPACE_S3 } else { SPACE_S2 })
@@ -104,6 +112,7 @@ impl AppShell {
                                     .text_color(colors.text_muted)
                                     .child(inline_icon(IconName::ChevronRight)),
                             );
+
                         column()
                             .flex_1()
                             .when(index > 0, |cell| {
@@ -158,6 +167,7 @@ impl AppShell {
             .into_iter()
             .find(|(value, _)| *value == priority)
             .map(|(_, label)| crate::i18n::text(label));
+
         self.detail_tile(false, cx)
             .child(
                 self.detail_section("02", tr!("启动设置"), cx).child(

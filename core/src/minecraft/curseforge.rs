@@ -69,6 +69,7 @@ impl<'de> Deserialize<'de> for Client {
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
         <()>::deserialize(deserializer)?;
+
         Self::from_env()
             .and_then(|client| client.context("配置 CurseForge API Key 或启动本地预览后恢复下载"))
             .map_err(serde::de::Error::custom)
@@ -101,6 +102,7 @@ impl Client {
                 access: CurseForgeAccess::Preview(origin),
             }));
         }
+
         let mut key = match env::var("CURSEFORGE_API_KEY") {
             Ok(key) if !key.trim().is_empty() => key
                 .trim()
@@ -110,6 +112,7 @@ impl Client {
             Err(_) => anyhow::bail!("CurseForge 凭据格式无效"),
         };
         key.set_sensitive(true);
+
         Ok(Some(Self {
             base: Url::parse(BASE)?,
             access: CurseForgeAccess::Official(key),
@@ -145,9 +148,11 @@ impl Client {
             &Control::default(),
         ))
         .context("请求 CurseForge")?;
+
         if matches!(reply.status.as_u16(), 401 | 403) {
             anyhow::bail!("CurseForge 未授权此请求");
         }
+
         serde_json::from_slice(&reply.success()?).context("读取 CurseForge 返回的数据")
     }
 
@@ -162,6 +167,7 @@ impl Client {
             .append_pair("classId", &kind.class_id().to_string());
         let mut response: Envelope<Vec<Category>> = self.get(url)?;
         response.data.retain(|category| !category.is_class);
+
         Ok(response.data)
     }
 
@@ -174,20 +180,25 @@ impl Client {
             .append_pair("searchFilter", &search.query)
             .append_pair("index", &search.offset.to_string())
             .append_pair("pageSize", &PAGE_SIZE.to_string());
+
         if let Some(game) = &search.game {
             query.append_pair("gameVersion", game);
+
             if let Some(loader) = search.loader.and_then(loader_type) {
                 query.append_pair("modLoaderType", &loader.to_string());
             }
         }
+
         if let Some(category) = search.category {
             query.append_pair("categoryId", &category.to_string());
         }
+
         if let Some(sort) = search.sort {
             query
                 .append_pair("sortField", &sort.to_string())
                 .append_pair("sortOrder", "desc");
         }
+
         drop(query);
         let mut page: Page<Project> = self.get(url)?;
         page.data.retain(|project| {
@@ -195,6 +206,7 @@ impl Client {
                 .class_id
                 .is_none_or(|id| id == search.kind.class_id())
         });
+
         Ok(page)
     }
 
@@ -207,6 +219,7 @@ impl Client {
     ) -> Result<Vec<Arc<Release>>> {
         let mut versions = Vec::new();
         let mut offset = 0;
+
         loop {
             let mut url = self.url(&format!("mods/{id}/files"))?;
             {
@@ -214,8 +227,10 @@ impl Client {
                 query
                     .append_pair("index", &offset.to_string())
                     .append_pair("pageSize", "50");
+
                 if let Some(game) = game {
                     query.append_pair("gameVersion", game);
+
                     if let Some(loader) = loader.and_then(loader_type) {
                         query.append_pair("modLoaderType", &loader.to_string());
                     }
@@ -224,6 +239,7 @@ impl Client {
             let page: Page<Release> = self.get(url)?;
             let total = page.total();
             let count = page.data.len();
+
             versions.extend(
                 page.data
                     .into_iter()
@@ -237,15 +253,18 @@ impl Client {
                     .map(Arc::new),
             );
             offset += count;
+
             if count == 0 || offset >= total || offset + 50 > MAX_INDEX {
                 break;
             }
         }
+
         versions.sort_by(|a, b| {
             (a.release_type != Some(1))
                 .cmp(&(b.release_type != Some(1)))
                 .then_with(|| b.file_date.cmp(&a.file_date))
         });
+
         Ok(versions)
     }
 
@@ -278,6 +297,7 @@ impl Client {
         let sha1 = file
             .sha1()
             .with_context(|| format!("「{}」缺少 SHA-1", file.name))?;
+
         let url = if let Some(url) = file.download_url.as_deref().filter(|url| !url.is_empty()) {
             url.to_owned()
         } else {
@@ -287,11 +307,13 @@ impl Client {
                     file.mod_id, file.id
                 ))?)
                 .with_context(|| format!("获取「{}」的下载地址", file.name))?;
+
             result
                 .data
                 .filter(|url| !url.is_empty())
                 .with_context(|| format!("「{}」无可用下载地址", file.name))?
         };
+
         files::FileSpec::curseforge(
             path,
             file.filename.clone(),

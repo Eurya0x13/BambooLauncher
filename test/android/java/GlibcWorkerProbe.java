@@ -28,14 +28,17 @@ public final class GlibcWorkerProbe {
             verifyAndRetire();
             return;
         }
+
         // The standalone Java processor loads both classes in the application loader.
         String original = System.getProperty("java.io.tmpdir");
         Path session = Files.createTempDirectory(Paths.get(original), "jni-");
         System.setProperty("bamboo.android.privateDir", original);
         System.setProperty("java.io.tmpdir", session.toString());
+
         try {
             prepareImages();
             GlibcWorker.startGame();
+
             try {
                 verifyAndRetire();
             } finally {
@@ -57,6 +60,7 @@ public final class GlibcWorkerProbe {
             System.runFinalization();
             Thread.sleep(10);
         }
+
         if (loader.get() != null) throw new IllegalStateException("LZ4 loader is still live");
     }
 
@@ -75,12 +79,15 @@ public final class GlibcWorkerProbe {
             for (int index = 0; index < input.length; index++) {
                 input[index] = (byte)(index % 211);
             }
+
             LZ4Factory factory = LZ4Factory.nativeInstance();
             byte[] compressed = factory.fastCompressor().compress(input);
             byte[] restored = factory.fastDecompressor().decompress(compressed, input.length);
+
             if (!Arrays.equals(input, restored)) {
                 throw new IllegalStateException("Native LZ4 round trip differs");
             }
+
             System.out.printf("BAMBOO_GLIBC_LZ4_OK java=%s input=%d compressed=%d%n",
                     System.getProperty("java.runtime.version"), input.length, compressed.length);
         }

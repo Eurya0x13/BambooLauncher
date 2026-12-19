@@ -42,6 +42,7 @@ fn review_keeps_local_changes_by_default() -> Result<()> {
     ] {
         write(game.path(), path, text)?;
     }
+
     let old = contents(&[
         ("config/edit.toml", "old"),
         ("config/untouched.toml", "old"),
@@ -58,6 +59,7 @@ fn review_keeps_local_changes_by_default() -> Result<()> {
         ("config/stable.txt", "old"),
     ]);
     let review = review_files(game.path(), &old, &new)?;
+
     assert_eq!(
         review
             .automatic
@@ -89,6 +91,7 @@ fn review_keeps_local_changes_by_default() -> Result<()> {
     assert_eq!(chosen.last().unwrap().after, Some(hash(b"new")));
     assert_eq!(fs::read(game.path().join("saves/QA/level.dat"))?, b"world");
     assert!(review.changes(&BTreeSet::from([3])).is_err());
+
     Ok(())
 }
 
@@ -99,9 +102,11 @@ fn review_preserves_disabled_and_locally_changed_mods_when_renamed() -> Result<(
     let after = Path::new("mods/example-2.jar");
     let mut old = contents(&[(before.to_str().unwrap(), "version one")]);
     let mut new = contents(&[(after.to_str().unwrap(), "version two")]);
+
     for file in old.values_mut().chain(new.values_mut()) {
         file.project = Some("ABCD".into());
     }
+
     write(game.path(), "mods/example-1.jar.disabled", "version one")?;
     let review = review_files(game.path(), &old, &new)?;
     assert!(review.conflicts.is_empty());
@@ -118,6 +123,7 @@ fn review_preserves_disabled_and_locally_changed_mods_when_renamed() -> Result<(
     assert_eq!(review.conflicts[0].kind, PackConflictKind::LocalEdit);
     assert!(review.changes(&BTreeSet::new())?.is_empty());
     assert_eq!(review.changes(&BTreeSet::from([0]))?.len(), 2);
+
     Ok(())
 }
 
@@ -133,6 +139,7 @@ fn ignores_pack_worlds_and_uses_client_override_hash() -> Result<()> {
         )
         .as_bytes(),
     )?;
+
     for (path, data) in [
         ("overrides/config/test", "common"),
         ("client-overrides/config/test", "client"),
@@ -142,6 +149,7 @@ fn ignores_pack_worlds_and_uses_client_override_hash() -> Result<()> {
         zip.start_file(path, SimpleFileOptions::default())?;
         zip.write_all(data.as_bytes())?;
     }
+
     zip.finish()?;
     let (game, loader, manifest) = archive_manifest(&mut ZipArchive::new(archive.reopen()?)?)?;
     assert_eq!(game, "1.21.4");
@@ -150,5 +158,6 @@ fn ignores_pack_worlds_and_uses_client_override_hash() -> Result<()> {
     assert_eq!(manifest[Path::new("config/test")].hash, hash(b"client"));
     assert!(safe_pack_update_path(Path::new("saves/Test/level.dat")).is_err());
     assert!(safe_pack_update_path(Path::new("config/../../instance.json")).is_err());
+
     Ok(())
 }

@@ -71,6 +71,7 @@ fn button(spec: Table) -> Result<Button> {
         _ => bail!("expected a matching press/release pair or one tap action"),
     };
     let anchor: String = spec.raw_get("anchor")?;
+
     ensure!(
         matches!(
             anchor.as_str(),
@@ -81,6 +82,7 @@ fn button(spec: Table) -> Result<Button> {
     let label: String = spec.raw_get("label")?;
     let description: Option<String> = spec.raw_get("description")?;
     let description = description.unwrap_or_else(|| label.clone());
+
     ensure!(
         !label.is_empty() && label.len() <= 128 && description.len() <= 256,
         "invalid button text"
@@ -88,6 +90,7 @@ fn button(spec: Table) -> Result<Button> {
     let width = spec.raw_get("width")?;
     let height = spec.raw_get("height")?;
     ensure!(width > 0 && height > 0, "button size must be positive");
+
     Ok(Button {
         label,
         description,
@@ -135,6 +138,7 @@ fn compile(source: &[u8], language: &str) -> Result<String> {
     let buttons = (1..=count)
         .map(|i| button(list.raw_get(i)?).with_context(|| format!("button {i}")))
         .collect::<Result<Vec<_>>>()?;
+
     Ok(serde_json::to_string(&buttons)?)
 }
 
@@ -150,6 +154,7 @@ pub fn load(path: Option<&Path>, language: &str) -> Result<String> {
             Err(err) => return Err(err.into()),
         }
     }
+
     compile(DEFAULT, language)
 }
 
@@ -183,6 +188,7 @@ mod tests {
         std::io::Write::write_all(&mut file, source).unwrap();
         let result = load(Some(file.path()), "en-US").unwrap();
         assert!(result.contains(r#""trigger":"up""#));
+
         for source in [
             "while true do end",
             "return os.execute('id')",

@@ -36,6 +36,7 @@ pub(super) fn java(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
             })?;
 
             let root = root.clone();
+
             module.function("install", move |lua, release: Value| {
                 let job = Job::start_java(
                     DownloadOptions::default(),
@@ -55,6 +56,7 @@ pub(super) fn java(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
                 Ok(java::android_auto_java(major))
             })?;
             module.query("remove", java::clear_android_runtime)?;
+
             module.function("install", |lua, major: u8| {
                 let job =
                     Job::start_java(DownloadOptions::default(), major).map_err(native_error)?;
@@ -67,6 +69,7 @@ pub(super) fn java(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
 #[cfg(not(target_os = "android"))]
 fn runtime(path: String) -> anyhow::Result<java::RuntimeEntry> {
     let path = PathBuf::from(path);
+
     java::discover()?
         .into_iter()
         .find(|entry| entry.executable == path)
@@ -115,6 +118,7 @@ pub(super) fn resources(lua: &Lua) -> mlua::Result<()> {
         module.request("format_supported_versions", |request: SupportedVersions| {
             Ok(modrinth::game_versions()?.supported_labels(&request.versions))
         })?;
+
         module.request("check_mod_update", |check: CheckMod| {
             let mut checker =
                 modrinth::ModUpdateChecker::new(&check.instance, check.game, check.loader)
@@ -122,6 +126,7 @@ pub(super) fn resources(lua: &Lua) -> mlua::Result<()> {
             checker.check(&check.filename, &mut None)
         })
     })?;
+
     Module::preload(lua, "bamboo.curseforge", |module| {
         module.value("page_size", &curseforge::PAGE_SIZE)?;
         module.data("available", |()| {
@@ -140,6 +145,7 @@ pub(super) fn resources(lua: &Lua) -> mlua::Result<()> {
                 sort: request.sort,
                 offset: request.offset,
             })?;
+
             Ok(CursePage {
                 total: page.total(),
                 projects: page
@@ -148,6 +154,7 @@ pub(super) fn resources(lua: &Lua) -> mlua::Result<()> {
                     .map(|project| {
                         let downloadable = project.downloadable();
                         let games = project.games(request.loader).map(str::to_owned).collect();
+
                         CurseProject {
                             id: project.id,
                             name: project.name,
@@ -162,6 +169,7 @@ pub(super) fn resources(lua: &Lua) -> mlua::Result<()> {
                     .collect(),
             })
         })?;
+
         module.request("versions", |request: Versions<u32>| {
             client()?.versions(
                 request.project,

@@ -59,17 +59,21 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let Some(pack) = &instance.pack else {
             return;
         };
+
         if !is_modrinth_pack(&pack.record) || self.instance_busy(id) || instance.directory.is_none()
         {
             return;
         }
+
         if instance.shared_directory.is_some() {
             self.notify_warning(tr!("共享目录中的整合包需要先复制为隔离实例。"), cx);
             return;
         }
+
         if instance
             .directory
             .as_deref()
@@ -78,9 +82,11 @@ impl AppShell {
             self.notify_warning(tr!("请重启启动器以恢复尚未完成的整合包更新。"), cx);
             return;
         }
+
         let pack = pack.record.clone();
         let game = instance.version.clone();
         let request = self.library.allocate_id();
+
         self.pack_update = Some(PackUpdatePage {
             request,
             instance: id,
@@ -113,6 +119,7 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 page.versions = Some(result.map(|catalog| {
                     let choices = catalog
                         .releases
@@ -152,25 +159,32 @@ impl AppShell {
         let Some(page) = self.pack_update.as_ref() else {
             return;
         };
+
         let id = page.instance;
         let request = page.request;
+
         if self.instance_busy(id) {
             return;
         }
+
         let Some(Ok(versions)) = &page.versions else {
             return;
         };
+
         let selection = versions
             .selected
             .read(cx)
             .selected_value()
             .copied()
             .unwrap_or(0);
+
         let Some(target) = versions.catalog.releases.get(selection).cloned() else {
             return;
         };
+
         let catalog = versions.catalog.clone();
         let current = page.current.clone();
+
         let Some(directory) = self
             .library
             .instance(id)
@@ -178,7 +192,9 @@ impl AppShell {
         else {
             return;
         };
+
         let review = self.library.allocate_id();
+
         self.pack_update.as_mut().expect("open review").preview = Preview::Reading(review);
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
@@ -207,9 +223,11 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 let Some(Ok(versions)) = &page.versions else {
                     return;
                 };
+
                 if !matches!(page.preview, Preview::Reading(active) if active == review)
                     || versions
                         .selected
@@ -221,6 +239,7 @@ impl AppShell {
                 {
                     return;
                 }
+
                 page.preview = match result {
                     Ok(plan) => Preview::Ready(plan),
                     Err(error) => Preview::Failed(error),
@@ -235,9 +254,11 @@ impl AppShell {
         let Some(page) = &self.pack_update else {
             return;
         };
+
         let Preview::Ready(plan) = &page.preview else {
             return;
         };
+
         self.start_pack_update(
             page.instance,
             plan.clone(),
@@ -268,6 +289,7 @@ impl AppShell {
         let Some(update) = &self.pack_update else {
             return page;
         };
+
         let busy = self.instance_busy(id);
         let mut footer = row().justify_between().child(
             Button::new("pack-update-back", tr!("返回实例"))
@@ -284,6 +306,7 @@ impl AppShell {
                     view.detail.pack_update_focus.focus(window, cx);
                 })),
         );
+
         let Some(versions) = &update.versions else {
             return page.footer(footer).body(loading_indicator(
                 "pack-versions-loading",
@@ -291,6 +314,7 @@ impl AppShell {
                 cx,
             ));
         };
+
         let versions = match versions {
             Ok(versions) => versions,
             Err(error) => {
@@ -310,6 +334,7 @@ impl AppShell {
         };
         let ready = matches!(update.preview, Preview::Ready(_));
         let reading = matches!(update.preview, Preview::Reading(_));
+
         if !versions.catalog.releases.is_empty() {
             footer = footer.child(
                 Button::new(
@@ -332,6 +357,7 @@ impl AppShell {
                 })),
             );
         }
+
         page = page.footer(footer).toolbar(
             row()
                 .items_end()
@@ -360,9 +386,11 @@ impl AppShell {
                     cx,
                 ))),
         );
+
         if versions.catalog.releases.is_empty() {
             return page.body(empty(tr!("这个整合包已经是最新版本。"), cx));
         }
+
         let Preview::Ready(plan) = &update.preview else {
             return match &update.preview {
                 Preview::Idle => {
@@ -379,11 +407,13 @@ impl AppShell {
                 Preview::Ready(_) => unreachable!(),
             };
         };
+
         let target_loader = plan.loader.as_ref().map_or_else(
             || tr!("原版").to_owned(),
             |loader| format!("{} {}", loader.loader.label(), loader.build),
         );
         let mut facts = self.workspace_panel(cx);
+
         if let Some(instance) = self.library.instance(id) {
             let loader = instance.build.as_ref().map_or_else(
                 || instance.loader.label().to_owned(),
@@ -395,6 +425,7 @@ impl AppShell {
                 cx,
             ));
         }
+
         facts = facts.child(field_row(
             tr!("目标运行配置"),
             format!("Minecraft {} - {target_loader}", plan.game),
@@ -414,9 +445,11 @@ impl AppShell {
                     cx,
                 ))),
         );
+
         if plan.review.conflicts.is_empty() {
             return page.body(status(tr!("未发现文件冲突"), StatusTone::Success, cx));
         }
+
         page.body(
             column()
                 .gap(SPACE_S3)
@@ -460,6 +493,7 @@ impl AppShell {
                                 .children(incoming.map(|path| {
                                     TEXT_CAPTION.apply(muted(path.display().to_string(), cx))
                                 }));
+
                             self.workspace_panel(cx).child(
                                 row().flex_wrap().child(data).child(
                                     row().gap(SPACE_S2).children(
@@ -504,6 +538,7 @@ impl AppShell {
                                                         } else {
                                                             page.use_pack.remove(&index);
                                                         }
+
                                                         cx.notify();
                                                     }
                                                 }))

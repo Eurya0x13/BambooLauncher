@@ -89,6 +89,7 @@ typedef struct {
 static bool ball_init(BallRenderer *ball, GLFWwindow *window, bool heavy) {
     glfwGetFramebufferSize(window, &ball->width, &ball->height);
     if (ball->width <= 0 || ball->height <= 0) return false;
+
     ball->scene = bamboo_ball_scene_create(ball->width, ball->height, heavy);
     return ball->scene != NULL;
 }
@@ -98,7 +99,9 @@ static bool read_benchmark_mode(const char *path, ReplayMode *mode) {
     static const char begin_frame[] = "begin-frame 120\n";
     char setting[sizeof(begin_frame)];
     FILE *marker = fopen(path, "r");
+
     if (!marker) return false;
+
     const size_t length = fread(setting, 1, sizeof(setting), marker);
     const bool complete = feof(marker) && !ferror(marker);
     if (fclose(marker) != 0 || !complete) return false;
@@ -107,10 +110,12 @@ static bool read_benchmark_mode(const char *path, ReplayMode *mode) {
         *mode = (ReplayMode){.target_fps = DEFAULT_FPS, .filament = true};
         return true;
     }
+
     if (length == sizeof(one_twenty) - 1 && memcmp(setting, one_twenty, length) == 0) {
         *mode = (ReplayMode){.target_fps = PANEL_HZ, .filament = true};
         return true;
     }
+
     if (length == sizeof(begin_frame) - 1 && memcmp(setting, begin_frame, length) == 0) {
         *mode = (ReplayMode){.target_fps = PANEL_HZ, .phase_only = true};
         return true;
@@ -138,8 +143,10 @@ typedef struct { int64_t jump_start_ns; } PlayInput;
 static void play_button(GLFWwindow *window, int button, int action, int mods) {
     (void)mods;
     if (button != GLFW_MOUSE_BUTTON_LEFT || action != GLFW_PRESS) return;
+
     PlayInput *input = glfwGetWindowUserPointer(window);
     const int64_t now = bamboo_monotonic_ns();
+
     if (now >= 0 && (!input->jump_start_ns || now - input->jump_start_ns >= jump_length_ns)) {
         input->jump_start_ns = now;
     }
@@ -148,21 +155,26 @@ static void play_button(GLFWwindow *window, int button, int action, int mods) {
 static const char *play(GLFWwindow *window, BallRenderer *ball) {
     const int64_t start_ns = bamboo_monotonic_ns();
     if (start_ns < 0) return "monotonic clock unavailable";
+
     PlayInput input = {0};
     glfwSetWindowUserPointer(window, &input);
     glfwSetMouseButtonCallback(window, play_button);
     __android_log_write(ANDROID_LOG_INFO, TAG, "BFR standalone ball game ready");
     const char *failure = NULL;
     bool first_frame = true;
+
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         if (glfwWindowShouldClose(window)) break;
+
         int width, height;
         glfwGetFramebufferSize(window, &width, &height);
+
         if (width <= 0 || height <= 0 || !glfwGetWindowAttrib(window, GLFW_FOCUSED)) {
             glfwWaitEventsTimeout(.1);
             continue;
         }
+
         if (width != ball->width || height != ball->height) {
             bamboo_ball_scene_resize(ball->scene, width, height);
             ball->width = width;
@@ -174,25 +186,32 @@ static const char *play(GLFWwindow *window, BallRenderer *ball) {
             failure = "monotonic clock unavailable";
             break;
         }
+
         const double elapsed = (double)(now - start_ns) / NS_PER_SECOND;
         const int64_t jump_ns = now - input.jump_start_ns;
         float jump_height = 0.f;
+
         if (input.jump_start_ns && jump_ns < jump_length_ns) {
             const float progress = (float)jump_ns / (float)jump_length_ns;
             jump_height = 4.4f * progress * (1.f - progress);
         }
+
         bamboo_ball_scene_prepare(ball->scene, elapsed, jump_height);
         bamboo_ball_scene_draw(ball->scene);
         glfwSwapBuffers(window);
+
         if (glfwGetError(NULL) != GLFW_NO_ERROR ||
             (first_frame && bamboo_ball_scene_error(ball->scene) != GL_NO_ERROR)) {
             failure = "could not render the 3D ball game";
             break;
         }
+
         first_frame = false;
     }
+
     glfwSetMouseButtonCallback(window, NULL);
     glfwSetWindowUserPointer(window, NULL);
+
     return failure;
 }
 #else
@@ -236,14 +255,17 @@ typedef struct {
 static GLuint compile_shader(const BallRenderer *ball, GLenum type, const char *source) {
     const GLuint shader = ball->glCreateShader(type);
     if (!shader) return 0;
+
     ball->glShaderSource(shader, 1, &source, NULL);
     ball->glCompileShader(shader);
     GLint compiled = GL_FALSE;
     ball->glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
     if (compiled) return shader;
+
     char log[512] = {0};
     ball->glGetShaderInfoLog(shader, sizeof(log), NULL, log);
     __android_log_print(ANDROID_LOG_ERROR, TAG, "BFR shader compilation failed: %s", log);
+
     return 0;
 }
 
@@ -318,15 +340,18 @@ static float ball_position(size_t frame) {
 static bool read_work(const char *path, ReplayFrame **frames, size_t *count) {
     FILE *input = fopen(path, "r");
     if (!input) return false;
+
     char *line = NULL;
     size_t line_capacity = 0, frame_capacity = 0;
     bool valid = false;
+
     for (;;) {
         const ssize_t length = getline(&line, &line_capacity, input);
         if (length < 0) {
             valid = feof(input) && !ferror(input) && *count >= WARMUP_FRAMES;
             break;
         }
+
         char *end;
         errno = 0;
         const long work_us = strtol(line, &end, 10);
@@ -335,14 +360,19 @@ static bool read_work(const char *path, ReplayFrame **frames, size_t *count) {
         if (end - line != length) break;
         if (*count == frame_capacity) {
             if (frame_capacity > SIZE_MAX / (2 * sizeof(**frames))) break;
+
             frame_capacity = frame_capacity ? frame_capacity * 2 : WARMUP_FRAMES;
             ReplayFrame *expanded = realloc(*frames, frame_capacity * sizeof(**frames));
             if (!expanded) break;
+
             *frames = expanded;
         }
+
         (*frames)[(*count)++].work_us = (unsigned)work_us;
     }
+
     free(line);
+
     return fclose(input) == 0 && valid;
 }
 #endif
@@ -362,6 +392,7 @@ static bool limit_after_swap(GLFWwindow *window, ReplayLimiter *limiter,
         int64_t advance = period_ns - panel_ns;
         if (advance < 0) advance = 0;
         if (advance > period_ns / 2) advance = period_ns / 2;
+
         limiter->planned_ns += period_ns;
         if (limiter->planned_ns > vanilla) limiter->planned_ns = vanilla;
         if (limiter->planned_ns < vanilla - advance) limiter->planned_ns = vanilla - advance;
@@ -379,11 +410,14 @@ static bool limit_after_swap(GLFWwindow *window, ReplayLimiter *limiter,
             glfwWaitEventsTimeout(timeout);
             now = bamboo_monotonic_ns();
         } while (now >= 0 && now < limiter->planned_ns && !glfwWindowShouldClose(window));
+
         if (tracing) ATrace_endSection();
     }
 
     if (now - limiter->planned_ns >= period_ns) limiter->capped = false;
+
     limiter->last_draw_ns = now;
+
     return now >= 0 && !glfwWindowShouldClose(window);
 }
 
@@ -427,14 +461,18 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
                         bamboo_draw_note_present(&deadline_state, feedback, panel_ns);
                         sample.present_feedback_sequence = deadline_state.feedback_sequence;
                     }
+
                     sample.present_error_ns = deadline_state.present_error_ns;
                 }
+
                 const int64_t budget = bamboo_frame_ball_render_budget();
                 BambooDrawPlan plan;
                 bool waited = false;
+
                 valid = budget > 0 &&
                     bamboo_draw_wait(&deadline_state, period_ns, panel_ns, display.revision,
                         budget + BAMBOO_DRAW_GUARD_NS, &plan, &waited);
+
                 if (valid) {
                     sample.begin = (BambooReplayBeginFrame){plan.start_ns, plan.slot.observed_ns,
                         plan.slot.deadline_ns, plan.slot.present_ns, plan.slot.token,
@@ -459,8 +497,10 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
                 ATrace_beginSection("BFR filament frame");
                 filament_tracing = true;
             }
+
             filament_prepared = bamboo_filament_prepare_frame(&filament_state, period_ns, panel_ns,
                 display.revision, *render_budget_ns, tracing, &sample.filament);
+
             if (!filament_prepared) {
                 failure = "no eligible Filament begin frame";
                 break;
@@ -526,6 +566,7 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
         if (mode.present_feedback && begin_frame) {
             request.target_ns = sample.begin.present_ns;
             request.deadline_ns = sample.begin.deadline_ns;
+
             // The compositor accepts a request before its predicted present.
             // Put the timestamp between the previous beat and the target beat.
             request.requested_ns = request.target_ns - panel_ns / 2;
@@ -540,6 +581,7 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
 #if BAMBOO_ANDROID_BALL_GAME && BAMBOO_ANDROID_FRAME_TIMELINE
         if (request.requested_ns) {
             bamboo_frame_ball_set_present_request(NULL);
+
             if (!request.applied) {
                 failure = "native EGL presentation request was not accepted";
                 break;
@@ -550,10 +592,12 @@ static const char *replay(GLFWwindow *window, const BallRenderer *ball, ReplayFr
         if (filament_prepared) {
             const bool submitted = bamboo_filament_finish_frame(&filament_state, &sample.filament);
             filament_prepared = false;
+
             if (!submitted) {
                 failure = "Filament native swap did not complete";
                 break;
             }
+
             sample.begin.frame_time_ns = sample.filament.frame_time_ns;
             sample.begin.deadline_ns = sample.filament.planned_deadline_ns;
             sample.begin.present_ns = sample.filament.planned_present_ns;
@@ -616,6 +660,7 @@ static bool wait_for_display(GLFWwindow *window, BambooDisplayTiming *display, R
     const int64_t timeout = bamboo_monotonic_ns() + 5 * NS_PER_SECOND;
     const unsigned rate = (unsigned)mode.target_fps * 1000;
     const unsigned beats = PANEL_HZ / (unsigned)mode.target_fps;
+
     do {
         glfwPollEvents();
         *display = bamboo_pacing_display_timing();
@@ -626,8 +671,10 @@ static bool wait_for_display(GLFWwindow *window, BambooDisplayTiming *display, R
             : display->physical_millihz > 0 && present.vblanks == beats &&
             bamboo_present_matches_rate(*display, present, rate);
         if (supported && glfwGetWindowAttrib(window, GLFW_FOCUSED)) return true;
+
         glfwWaitEventsTimeout(.05);
     } while (!glfwWindowShouldClose(window) && bamboo_monotonic_ns() < timeout);
+
     return false;
 }
 
@@ -657,6 +704,7 @@ static bool write_report(FILE *report, const ReplayFrame *frames,
                     mode.present_feedback ? "present" : mode.deadline ? "deadline" :
                     mode.phase_only ? "begin-frame" : "filament", mode.target_fps,
                     geometry.triangles, geometry.draws) < 0) return false;
+
         const ReplayArm arms[] = {POST_SWAP, mode.phase_only ? BEGIN_FRAME : FILAMENT_PACING};
         for (size_t i = 0; i < sizeof(arms) / sizeof(arms[0]); ++i) {
             const ReplayArm arm = arms[i];
@@ -671,6 +719,7 @@ static bool write_report(FILE *report, const ReplayFrame *frames,
     if (fprintf(report, "# display\t%dx%d\t%d\t%d\t%u\n", ball->width, ball->height,
                 display.physical_millihz, display.effective_millihz, display.revision) < 0)
         return false;
+
     for (ReplayArm arm = POST_SWAP; arm < ARM_COUNT; ++arm) {
         for (size_t i = 0; i < results[arm].completed; ++i) {
             const ReplaySample *sample = &frames[i].samples[arm];
@@ -698,6 +747,7 @@ static bool write_report(FILE *report, const ReplayFrame *frames,
             if (fputc('\n', report) < 0) return false;
         }
     }
+
     return failure ? fprintf(report, "# status\terror\t%s\n", failure) >= 0
                    : fputs("# status\tok\n", report) >= 0;
 }
@@ -732,6 +782,7 @@ int bamboo_launch(ANativeActivity *activity) {
     const bool benchmark = true;
 #endif
     FILE *report = benchmark ? fopen(report_path, "w") : NULL;
+
     if (benchmark && !report) {
         __android_log_write(ANDROID_LOG_ERROR, TAG, "BFR Cannot open ball-replay.tsv");
         return 1;
@@ -754,8 +805,10 @@ int bamboo_launch(ANativeActivity *activity) {
             failure = "invalid ball-benchmark contents";
             goto finish;
         }
+
         count = MEASURED_FRAMES;
         frames = calloc(count, sizeof(*frames));
+
         if (!frames) {
             failure = "could not allocate frame samples";
             goto finish;
@@ -768,10 +821,12 @@ int bamboo_launch(ANativeActivity *activity) {
     }
 #endif
     glfwSetErrorCallback(log_glfw_error);
+
     if (!bamboo_configure_mobilegl(files) || !glfwInit()) {
         failure = "could not initialize GLFW and MobileGL";
         goto finish;
     }
+
     initialized = true;
     bamboo_pacing_start(activity, BAMBOO_MOBILEGL_LIBRARY);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -787,12 +842,15 @@ int bamboo_launch(ANativeActivity *activity) {
         failure = "could not create GLFW window";
         goto finish;
     }
+
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
+
     if (glfwGetCurrentContext() != window || glfwGetError(NULL) != GLFW_NO_ERROR) {
         failure = "could not bind the GLFW context and enable VSync";
         goto finish;
     }
+
     if (benchmark && !wait_for_display(window, &display, mode)) {
         failure = "focused 120 Hz display unavailable";
         goto finish;
@@ -833,9 +891,11 @@ finish:
         if (!write_report(report, frames, results, &ball, display, mode, failure)) {
             failure = "could not write ball-replay.tsv";
         }
+
         if (fclose(report) != 0) failure = "could not close ball-replay.tsv";
     }
     free(frames);
+
     if (failure) {
         __android_log_print(ANDROID_LOG_ERROR, TAG, "BFR failed: %s (A=%zu B=%zu C=%zu)",
                             failure, results[POST_SWAP].completed, results[BEGIN_FRAME].completed,
@@ -843,6 +903,7 @@ finish:
     } else if (benchmark) {
         __android_log_print(ANDROID_LOG_INFO, TAG, "BFR complete: A=%zu %c=%zu", count,
                             mode.filament ? 'C' : 'B', count);
+
         // Leave the same layer and the final ball visible while the harness gathers its output.
         const int64_t timeout = bamboo_monotonic_ns() + 60 * NS_PER_SECOND;
         while (access(done_path, F_OK) != 0 && !glfwWindowShouldClose(window) &&
@@ -858,5 +919,6 @@ finish:
         bamboo_pacing_stop();
         glfwTerminate();
     }
+
     return failure ? 1 : 0;
 }

@@ -18,8 +18,11 @@ public final class FramePacing {
     private double vanillaDeadline, firstClock;
 
     static native void checkNative();
+
     private static native void offer(long window, int fps);
+
     private static native boolean receipt(long window);
+
     private static native boolean focused(long window);
 
     public static void arm(Object client, Object tracker, MethodHandle getLimit, long gameWindow) {
@@ -36,10 +39,12 @@ public final class FramePacing {
     public static void beforeSwap(long window) throws Throwable {
         FramePacing frame = CURRENT.get();
         if (frame.tracker == null || frame.consumed || window != frame.gameWindow) return;
+
         frame.consumed = true;
         frame.window = window;
         frame.offered = (int)frame.getLimit.invoke(frame.tracker);
         FrameLifecycle.record(FrameLifecycle.PACING_CAP, frame.offered);
+
         if (!GAME_OWNS_LIMITER && frame.offered > 0 && frame.offered < 260)
             offer(window, frame.offered);
     }
@@ -47,6 +52,7 @@ public final class FramePacing {
     public static void afterSwap(long window) {
         FramePacing frame = CURRENT.get();
         if (frame.window == 0 || frame.window != window) return;
+
         frame.paced = !GAME_OWNS_LIMITER && frame.offered > 0 && frame.offered < 260 &&
                 receipt(window);
         FrameLifecycle.record(FrameLifecycle.PACING_RECEIPT, frame.paced ? 1 : 0);
@@ -59,16 +65,19 @@ public final class FramePacing {
         frame.skipNextWait = frame.paced;
         frame.paced = false;
         if (SCENARIO != null) SCENARIO.effective(fps);
+
         return fps;
     }
 
     public static double deadline(double vanillaDeadline) {
         // The final clock read and lastDrawTime write still execute in vanilla.
         if (SCENARIO != null) SCENARIO.deadline(vanillaDeadline);
+
         FramePacing frame = CURRENT.get();
         boolean skip = frame.skipNextWait;
         frame.skipNextWait = false;
         if (LIMITER_TIMING) frame.vanillaDeadline = vanillaDeadline;
+
         return skip ? Double.NEGATIVE_INFINITY : vanillaDeadline;
     }
 
@@ -81,12 +90,14 @@ public final class FramePacing {
         if (SCENARIO != null) SCENARIO.updatedClock(time);
         if (LIMITER_TIMING) {
             FramePacing frame = CURRENT.get();
+
             // Emit after vanilla's clock reads so tracing the first read cannot delay its wait.
             FrameLifecycle.record(FrameLifecycle.LIMITER_ENTRY_US,
                     (int)Math.rint((frame.firstClock - frame.vanillaDeadline) * 1e6));
             FrameLifecycle.record(FrameLifecycle.LIMITER_RETURN_US,
                     (int)Math.rint((time - frame.vanillaDeadline) * 1e6));
         }
+
         return time;
     }
 

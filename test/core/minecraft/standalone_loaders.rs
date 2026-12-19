@@ -15,6 +15,7 @@ fn optifine_catalog_matches_exact_game_versions_and_deduplicates_links() -> Resu
     assert_eq!(builds[1].build, "HD_U_G6_pre1");
     assert!(!builds[1].stable);
     assert!(optifine::catalog(html, "1.21.4")?.is_empty());
+
     Ok(())
 }
 
@@ -35,10 +36,12 @@ fn liteloader_catalog_selects_an_exact_version_and_only_the_current_snapshot() -
     }});
     let bytes = serde_json::to_vec(&index)?;
     let builds = parse_lite_releases(&bytes, "1.12.2")?;
+
     assert_eq!(builds.len(), 1);
     assert!(builds[0].snapshot);
     assert!(parse_lite_releases(&bytes, "1.12.1")?.is_empty());
     assert!(!lite_game("1.12.2-pre"));
     assert!(!lite_game("1.21.4"));
+
     Ok(())
 }

@@ -27,6 +27,7 @@ pub(super) fn register(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
         module.data("offline", |name: String| {
             account::OfflineProfile::new(&name)
         })?;
+
         module.data("offline_name_error", |name: String| {
             Ok(account::offline_name_error(&name))
         })
@@ -34,6 +35,7 @@ pub(super) fn register(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
     Module::preload(lua, "bamboo.i18n", |module| {
         module.data("current", |()| Ok(locale_key(Locale::current())))?;
         module.data("text", |text: String| Ok(i18n::text(&text).to_owned()))?;
+
         module.function("resolve", |lua, key: Value| {
             let preference: LanguagePreference = decode(lua, key)?;
             Ok(locale_key(preference.resolve()))
@@ -48,12 +50,14 @@ pub(super) fn register(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
                         "Thumbnail dimensions must be 1 through 2048",
                     ));
                 }
+
                 images::thumbnail_png(&bytes.as_bytes(), width, height)
                     .map(|png| lua.create_string(png))
                     .transpose()
             },
         )
     })?;
+
     Module::preload(lua, "bamboo.settings", |module| {
         module.data("defaults", |()| Ok(GlobalSettings::default()))?;
         module.data("memory", |()| Ok(MemoryInfo::read()))?;
@@ -65,6 +69,7 @@ pub(super) fn register(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
             let global: GameOptions = decode(lua, global)?;
             encode(lua, &instance.resolve(&global))
         })?;
+
         module.function("location", |lua, (isolation, loader): (Value, Value)| {
             let isolation: Isolation = decode(lua, isolation)?;
             let loader: Loader = decode(lua, loader)?;
@@ -89,6 +94,7 @@ pub(super) fn minecraft(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
             minecraft::required_java_for(&request.version, request.source)
         })?;
         let root = root.clone();
+
         module.function("install", move |lua, request: Value| {
             let request: InstallRequest = decode(lua, request)?;
             let job = Job::start(
@@ -104,8 +110,10 @@ pub(super) fn minecraft(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
             installation::bind(lua, job)
         })
     })?;
+
     Module::preload(lua, "bamboo.loaders", |module| {
         module.value("available", &Loader::installable().collect::<Vec<_>>())?;
+
         module.request("builds", |request: LoaderRequest| {
             LoaderCatalog::new(request.game, request.source).builds(request.loader)
         })

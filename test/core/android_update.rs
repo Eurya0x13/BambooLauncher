@@ -29,6 +29,7 @@ fn package(assets: serde_json::Value) -> Option<AndroidPackage> {
 #[test]
 fn requires_unique_complete_release_metadata() {
     assert!(package(json!([asset(), asset()])).is_none());
+
     for (key, value) in [
         ("name", json!("BambooLauncher-android-arm64-validation.apk")),
         ("name", json!("BambooLauncher-v1.2.2-android-arm64.apk")),
@@ -55,6 +56,7 @@ fn restricts_original_and_redirect_origins() {
     let cdn = "https://release-assets.githubusercontent.com/file";
     assert!(allows(cdn, true));
     assert!(!allows(cdn, false));
+
     for url in [
         "http://release-assets.githubusercontent.com/file",
         "https://github.com/other",
@@ -92,5 +94,6 @@ fn rechecks_cached_apk_and_rejects_links() -> Result<()> {
         );
         assert!(!root.path().join("instance").exists());
     }
+
     Ok(())
 }

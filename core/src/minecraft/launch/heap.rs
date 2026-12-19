@@ -19,9 +19,11 @@ fn active_mods(game: &Path) -> Option<Vec<(String, u64)>> {
         Err(_) => return None,
     };
     let mut mods = Vec::new();
+
     for entry in entries {
         let entry = entry.ok()?;
         let name = entry.file_name().into_string().ok()?;
+
         if valid_mod_filename(&name) {
             let meta = entry.path().metadata().ok()?;
             if meta.is_file() {
@@ -29,7 +31,9 @@ fn active_mods(game: &Path) -> Option<Vec<(String, u64)>> {
             }
         }
     }
+
     mods.sort_unstable();
+
     Some(mods)
 }
 
@@ -39,13 +43,16 @@ fn estimate(required: u8, mods: Option<u32>, modded: bool) -> u32 {
         9..=17 => 2048,
         _ => MemoryInfo::base_heap(false),
     };
+
     if !modded {
         return base;
     }
+
     let jars = mods.unwrap_or(64).min(256);
     if jars == 0 {
         return base + 512;
     }
+
     // A small mod count does not imply a small working set. Give unknown
     // workloads headroom on first launch and let sustained samples trim it.
     MemoryInfo::base_heap(true).max(base + 512 + jars.div_ceil(32) * 512)
@@ -64,41 +71,52 @@ fn history(data: &str) -> Option<Sample> {
     let mut paused = 0.0;
     let mut elapsed = 0;
     let mut start = None;
+
     for line in data.lines() {
         let Some((time, event)) = line.split_once("ms] GC(") else {
             continue;
         };
+
         // Explicit collections (e.g. leaving a world) also run on healthy heaps.
         if !event.contains(") Pause ") || event.contains("(System.gc())") {
             continue;
         }
+
         let mut fields = event.split_whitespace().rev();
         let Some(duration) = fields.next()?.strip_suffix("ms") else {
             continue;
         };
+
         let Some((_, after)) = fields.next()?.split_once("->") else {
             continue;
         };
+
         let used = after.split_once("M(")?.0.parse::<u32>().ok()?;
         let time = time.strip_prefix('[')?.trim().parse::<u64>().ok()?;
+
         if time < elapsed || used > 65536 {
             return None;
         }
+
         let duration = duration.parse::<f64>().ok()?;
         if !duration.is_finite() || duration < 0.0 {
             return None;
         }
+
         start.get_or_insert(time);
         elapsed = time;
         paused += duration;
         samples.push(used);
     }
+
     let interval = elapsed - start?;
     if elapsed < 60_000 || interval < 30_000 || samples.len() < 8 || paused > interval as f64 {
         return None;
     }
+
     samples.sort_unstable();
     let live = samples[(samples.len() - 1) * 9 / 10];
+
     Some(Sample {
         live,
         pause_fraction: paused / interval as f64,
@@ -125,6 +143,7 @@ impl Controller {
             } else {
                 sample.live * 3 / 2
             };
+
             self.target = desired
                 .next_multiple_of(256)
                 .max(self.target + 256)
@@ -136,6 +155,7 @@ impl Controller {
             && sample.live * 10 < self.target * 4
         {
             self.low_sessions += 1;
+
             if self.low_sessions >= 3 {
                 self.target = (self.target - 256).max(floor);
                 self.low_sessions = 0;
@@ -174,6 +194,7 @@ fn learn(
             } else if let Some(sample) = history(data) {
                 state.observe(sample, floor, cap);
             }
+
             state
         }
         // The existing log belongs to the previous profile, or has no known owner.
@@ -185,11 +206,14 @@ fn learn(
             budget_limited: false,
         },
     };
+
     state.budget_limited = state.target > budget;
     state.last_log = digest;
+
     if snapshots::atomic_json(&path, &state).is_err() {
         return cold;
     }
+
     state.target
 }
 
@@ -204,6 +228,7 @@ fn initial_heap(arg: &str) -> Option<u32> {
         _ => (value, 1),
     };
     let bytes = digits.parse::<u64>().ok()?.checked_mul(unit)?;
+
     bytes.div_ceil(1 << 20).try_into().ok()
 }
 
@@ -214,6 +239,7 @@ fn gc_option(game: &Path, instance: &Path, jvm: &mut Vec<String>) -> Option<Stri
     let key = snapshots::hash(instance.as_os_str().as_encoded_bytes());
     let name = format!(".bamboo-gc-{}.log", &key[..16]);
     let path = game.join(&name);
+
     for file in [&path, &game.join(format!("{name}.0"))] {
         match file.symlink_metadata() {
             Ok(meta) if meta.is_file() => {}
@@ -221,6 +247,7 @@ fn gc_option(game: &Path, instance: &Path, jvm: &mut Vec<String>) -> Option<Stri
             _ => return None,
         }
     }
+
     let file = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -232,6 +259,7 @@ fn gc_option(game: &Path, instance: &Path, jvm: &mut Vec<String>) -> Option<Stri
     ));
     let mut data = String::new();
     file.take(512 * 1024).read_to_string(&mut data).ok()?;
+
     Some(data)
 }
 
@@ -251,9 +279,11 @@ pub(super) fn configure(
     {
         return Ok(());
     }
+
     let info = MemoryInfo::read();
     let setting = request.game.memory;
     let modded = request.loader != Loader::Vanilla;
+
     let heap = if let Some(host) = info
         && setting.mode == MemoryMode::Auto
     {
@@ -262,12 +292,15 @@ pub(super) fn configure(
         } else {
             Some(Vec::new())
         };
+
         let planned = estimate(required, mods.as_ref().map(|m| m.len() as u32), modded);
         let cap = if modded { 8192 } else { 4096 };
+
         let floor = estimate(required, Some(0), modded);
         let custom = jvm.iter().chain(extra).any(|arg| {
             arg.starts_with("-Xlog") || arg.starts_with("-XX:+PrintGC") || arg.starts_with('@')
         });
+
         let target = if unified_gc
             && !custom
             && let Some(mods) = mods
@@ -283,6 +316,7 @@ pub(super) fn configure(
                 mods,
             ))
             .expect("serializable heap profile");
+
             learn(
                 &request.instance,
                 snapshots::hash(&profile),
@@ -295,6 +329,7 @@ pub(super) fn configure(
         } else {
             planned
         };
+
         let initial = jvm
             .iter()
             .chain(extra)
@@ -302,6 +337,7 @@ pub(super) fn configure(
             .find_map(|arg| initial_heap(arg))
             .unwrap_or_default();
         let heap = host.heap_budget(target).max(initial);
+
         writeln!(
             log,
             "Bamboo heap (MiB): available={} estimate={planned} target={target} limit={heap}",
@@ -311,7 +347,9 @@ pub(super) fn configure(
     } else {
         MemoryInfo::allocation(info, setting, modded)
     };
+
     jvm.push(format!("-Xmx{heap}m"));
+
     Ok(())
 }
 

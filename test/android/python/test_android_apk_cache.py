@@ -19,11 +19,14 @@ class ApkCacheTest(unittest.TestCase):
         apk = self.root / "app.apk"
         source = self.root / "payload"
         source.write_bytes(b"content")
+
         with ZipFile(apk, "w") as archive:
             archive.writestr("manifest", b"xml", compress_type=ZIP_DEFLATED)
+
         with ZipFile(apk, "a", compression=ZIP_DEFLATED) as archive:
             for name in ("lib/arm64-v8a/liba.so", "assets/一.tar", "lib/arm64-v8a/libb.so"):
                 APK["append_aligned"](archive, source, name)
+
         with ZipFile(apk) as archive:
             for entry in archive.infolist()[1:]:
                 self.assertEqual(entry.compress_type, ZIP_STORED)
@@ -40,6 +43,7 @@ class ApkCacheTest(unittest.TestCase):
         fingerprint = APK["fingerprint"]
         expected = fingerprint(files, [key])
         copy = self.root / "another.dex"
+
         copy.write_bytes(source.read_bytes())
         self.assertEqual(expected, fingerprint([(copy, "classes.dex", ZIP_DEFLATED)], [key]))
         self.assertNotEqual(expected, fingerprint([(copy, "classes.dex", ZIP_STORED)], [key]))
@@ -54,6 +58,7 @@ class ApkCacheTest(unittest.TestCase):
         apk = self.root / "app.apk"
         stamp = self.root / "app.apk.sha256"
         matches = APK["matches"]
+
         apk.write_bytes(b"apk")
         self.assertFalse(matches(apk, "key"))
         stamp.write_bytes(b"key")

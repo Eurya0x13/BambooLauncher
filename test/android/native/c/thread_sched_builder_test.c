@@ -4,7 +4,10 @@
 #include <assert.h>
 
 static unsigned frame_pressure;
-unsigned bamboo_adpf_frame_pressure(void) { return frame_pressure; }
+
+unsigned bamboo_adpf_frame_pressure(void) {
+    return frame_pressure;
+}
 
 static const char *comm;
 static unsigned born = 42;
@@ -24,24 +27,29 @@ int __wrap_openat(int dir, const char *path, int flags, ...) {
     (void)flags;
     const bool renderer = atoi(path) == INT_MAX;
     if (!renderer && atoi(path) != getpid()) return -1;
+
     const char *slash = strchr(path, '/');
     if (slash && strcmp(slash, "/schedstat") == 0) {
         if (!use_schedstat) {
             errno = ENOENT;
             return -1;
         }
+
         int fds[2];
         assert(pipe(fds) == 0);
         assert(dprintf(fds[1], "%llu %llu 1\n", renderer ? render_run : sched_run_ns,
                        renderer ? render_wait : sched_wait_ns) > 0);
         close(fds[1]);
+
         return fds[0];
     }
+
     int fds[2];
     assert(pipe(fds) == 0);
     assert(dprintf(fds[1], "%d (%s) S 0 0 0 0 0 0 0 0 0 0 %u 0 0 0 0 0 1 0 %u\n",
                    getpid(), comm, ticks, born) > 0);
     close(fds[1]);
+
     return fds[0];
 }
 
@@ -50,9 +58,11 @@ int __wrap_clock_gettime(clockid_t clock, struct timespec *now) {
         *now = (struct timespec){.tv_sec = boot_seconds};
         return 0;
     }
+
     assert(clock == CLOCK_MONOTONIC);
     now->tv_sec = ++sample_time;
     now->tv_nsec = 0;
+
     return 0;
 }
 
@@ -65,11 +75,14 @@ int __wrap_sched_getaffinity(pid_t tid, size_t size, cpu_set_t *current) {
 int __wrap_sched_setaffinity(pid_t tid, size_t size, const cpu_set_t *next) {
     assert(tid == getpid() && size == sizeof(mask));
     ++writes;
+
     if (fail_write) {
         errno = EAGAIN;
         return -1;
     }
+
     mask = *next;
+
     return 0;
 }
 
@@ -82,11 +95,14 @@ int __wrap_getpriority(int which, id_t tid) {
 int __wrap_setpriority(int which, id_t tid, int value) {
     assert(which == PRIO_PROCESS && tid == (id_t)getpid());
     ++nice_writes;
+
     if (fail_write) {
         errno = EAGAIN;
         return -1;
     }
+
     current_nice = value;
+
     return 0;
 }
 
@@ -124,6 +140,7 @@ int main(void) {
         current_nice = priority;
         assert(!inherited_render_policy(&child, &policy, &pools));
     }
+
     current_nice = -20;
     scan(0, false);
     assert(policy.nice_value == -20 && inherited_render_policy(&child, &policy, &pools));
@@ -167,6 +184,7 @@ int main(void) {
     current_nice = -10;
     scan(0, false);
     assert(!count && !writes && !nice_writes);
+
     // A Java priority reset can leave just the render mask. Only release known
     // workers, including namesakes of the real renderer, without writing nice.
     const char *workers[] = {"HttpClient-1-Se", "Signaling", "Batterynotifier",
@@ -185,6 +203,7 @@ int main(void) {
     mask = pools.background;
     scan(0, false);
     assert(!count && !writes && !nice_writes);
+
     for (size_t i = 0; i < sizeof(workers) / sizeof(workers[0]); ++i) {
         ++born;
         comm = workers[i];
@@ -196,14 +215,18 @@ int main(void) {
         assert(CPU_EQUAL(&mask, &pools.allowed));
         assert(restore_task(tasks) && CPU_EQUAL(&mask, &pools.high) && !nice_writes);
     }
+
     ++born;
     writes = 0;
+
     // Clean unknown threads are left untouched even under high CPU load.
     mask = pools.allowed;
     current_nice = 0;
     comm = "Sound engine";
     for (int i = 0; i < 5; ++i) scan(90, false);
+
     assert(!count && !writes && !nice_writes);
+
     // Unknown threads inheriting Render thread affinity/nice are sanitized back to allowed + nice
     // 0,
     // without being fenced onto background cores.
@@ -213,6 +236,7 @@ int main(void) {
     scan(90, false);
     assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) &&
            current_nice == 0);
+
     // OEM boosters (e.g. HyperOS) can raise Render thread to nice -20; children inheriting -20 +
     // high
     // must still be sanitized back to allowed + nice 0.
@@ -224,6 +248,7 @@ int main(void) {
     scan(50, false);
     assert(count == 1 && writes == 1 && nice_writes == 1 && CPU_EQUAL(&mask, &pools.allowed) &&
            current_nice == 0);
+
     // Switching role restores the original affinity/nice before applying the new role.
     comm = "DH-LOD Builder ";
     writes = nice_writes = 0;
@@ -251,9 +276,11 @@ int main(void) {
     comm = "Netty Server IO";
     scan(70, true);
     scan(70, false);
+
     // After restoring DH-LOD Builder back to inherited high/-20, Netty Server IO is sanitized to
     // allowed/0.
     assert(count == 1 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 0);
+
     // Worker-Main can start before the render policy. A failed priority write
     // must not cancel the builder load samples or force initial placement.
     ++born;
@@ -271,6 +298,7 @@ int main(void) {
     scan(0, false);
     assert(writes == 2 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 4);
     assert(restore_task(tasks) && current_nice == -10);
+
     for (int baseline = 0; baseline <= 8; baseline += 8) {
         ++born;
         writes = nice_writes = 0;
@@ -278,9 +306,11 @@ int main(void) {
         scan(0, false);
         assert(!writes && !nice_writes && current_nice == baseline);
     }
+
     ++born;
     current_nice = -10;
     for (int i = 0; i < 5; ++i) scan(0, true);
+
     assert(nice_writes == 3 && !writes);
     assert(setenv("BAMBOO_DISABLE_BUILDER_NICE", "1", 1) == 0);
     ++born;
@@ -302,21 +332,25 @@ int main(void) {
     writes = nice_writes = 0;
     scan_sched(0, 100, 50, false);
     assert(!writes && nice_writes == 1 && current_nice == 4);
+
     // 10% run + 18% runqueue wait = 28% demand (>= 25%) restricts after two windows.
     scan_sched(10, 100, 180, false);
     assert(!writes);
     scan_sched(10, 100, 180, false);
     assert(writes == 1 && CPU_EQUAL(&mask, &pools.background));
+
     // While restricted, 5% run + 12% runqueue wait = 17% (> 10%) must NOT release back to big
     // cores.
     scan_sched(5, 50, 120, false);
     scan_sched(5, 50, 120, false);
     assert(writes == 1 && CPU_EQUAL(&mask, &pools.background));
+
     // Truly idle (2% run + 2% wait = 4% <= 10%) releases affinity after two windows, keeping nice =
     // 4.
     scan_sched(2, 20, 20, false);
     scan_sched(2, 20, 20, false);
     assert(writes == 2 && CPU_EQUAL(&mask, &pools.allowed) && current_nice == 4);
+
     // If schedstat stays 0/0 while stat ticks advance, fall back to stat ticks.
     ++born;
     sched_run_ns = sched_wait_ns = 0;
@@ -327,6 +361,7 @@ int main(void) {
     scan(40, false);
     scan(40, false);
     assert(writes == 1 && !nice_writes && CPU_EQUAL(&mask, &pools.background));
+
     // A nonzero snapshot can also freeze. Fall back to ticks in both windows.
     ++born;
     mask = pools.allowed;
@@ -419,13 +454,16 @@ int main(void) {
     const char *protected[] = {"Netty Local IO", "Netty Server IO", "Finalizer", "Reference Handl",
         "Service Thread", "Monitor Deflati", "Common-Cleaner", "Signal Dispatch", "VsyncReceiver",
         "InsetsAnimation"};
+
     for (size_t i = 0; i < sizeof(protected) / sizeof(*protected); ++i)
         assert(!candidate(bamboo_thread_role(protected[i], false), protected[i]));
+
     Pressure severe = {.scene = 2, .heat = 3};
     assert(!desired_cap(BAMBOO_THREAD_OTHER, false, &severe));
     assert(desired_cap(BAMBOO_THREAD_OTHER, true, &severe) == 10);
     BambooThreadRole pools_to_limit[] = {BAMBOO_THREAD_COMPILER, BAMBOO_THREAD_BUILDER,
         BAMBOO_THREAD_CONCURRENT_GC, BAMBOO_THREAD_WORKER, BAMBOO_THREAD_NORMAL};
+
     for (size_t i = 0; i < sizeof(pools_to_limit) / sizeof(*pools_to_limit); ++i)
         assert(desired_cap(pools_to_limit[i], false, &severe) == 10);
 
@@ -436,12 +474,14 @@ int main(void) {
 
     Pressure pressure = {0};
     for (int i = 0; i < 4; ++i) update_pressure(&pressure, .01, 1500, 0);
+
     assert(!pressure.contended);
     update_pressure(&pressure, .04, 1100, 0);
     assert(!pressure.contended);
     update_pressure(&pressure, .04, 1100, 0);
     assert(pressure.contended);
     for (int i = 0; i < 3; ++i) update_pressure(&pressure, .03, 1100, 0);
+
     assert(pressure.contended);
     update_pressure(&pressure, .01, 1100, 0);
     update_pressure(&pressure, .01, 1100, 0);
@@ -465,6 +505,7 @@ int main(void) {
     monitor.render_tid = INT_MAX;
     policy = (RenderPolicy){0};
     use_schedstat = true;
+
     for (int builder = 0; builder < 2; ++builder) {
         count = 0;
         comm = builder ? "Worker-Main-1" : "Mystery Pool";
@@ -472,6 +513,7 @@ int main(void) {
         current_nice = builder ? -10 : 0;
         const int base = builder ? 4 : 0;
         for (int i = 0; i < 4; ++i) scan_sched(5, 50, 250, false);
+
         assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
         frame_pressure = 1100;
         render_run += 96000000;
@@ -485,6 +527,7 @@ int main(void) {
         assert(CPU_EQUAL(&mask, builder ? &pools.non_prime : &pools.background));
         frame_pressure = 900;
         for (int i = 0; i < 3; ++i) scan_sched(5, 50, 250, false);
+
         assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
         bamboo_thread_sched_thermal(2);
         scan_sched(5, 50, 250, false);
@@ -495,35 +538,43 @@ int main(void) {
         scan_sched(0, 0, 0, false);
         assert(current_nice == (builder ? 10 : 0));
         if (!builder) assert(CPU_EQUAL(&mask, &pools.allowed));
+
         bamboo_thread_sched_thermal(0);
         scan_sched(0, 0, 0, false);
         assert(current_nice == base && CPU_EQUAL(&mask, &pools.allowed));
     }
+
     count = 0;
     comm = "Worker-Main-1";
     mask = pools.allowed;
     current_nice = -10;
+
     for (unsigned phase = 0; phase < 4; ++phase) {
         const unsigned scenes[] = {1, 2, 6, 2};
         bamboo_thread_sched_scene(scenes[phase]);
         frame_pressure = 900;
+
         for (int i = 0; i < 4; ++i) {
             render_run += 4000000;
             render_wait += 4000000;
             scan_sched(20, 250, 50, false);
         }
+
         assert(!monitor.pressure.contended && current_nice == 4);
         assert(CPU_EQUAL(&mask, &pools.allowed));
+
         for (int i = 0; i < 3; ++i) {
             render_run += 80000000;
             render_wait += 20000000;
             scan_sched(20, 250, 50, false);
         }
+
         bool world = scenes[phase] == 2;
         assert(monitor.pressure.contended == world);
         assert(CPU_EQUAL(&mask, world ? &pools.non_prime : &pools.allowed));
         assert(current_nice == (world ? 8 : 4));
     }
+
     bamboo_thread_sched_thermal(3);
     scan_sched(20, 250, 50, false);
     assert(current_nice == 10 && CPU_EQUAL(&mask, &pools.background));
@@ -534,6 +585,7 @@ int main(void) {
     scan_sched(20, 250, 50, false);
     assert(current_nice == 4 && CPU_EQUAL(&mask, &pools.allowed));
     monitor.pressure = (Pressure){.scene = 2};
+
     // Thermal limits restore the post-role baseline on cooling, even after
     // transient failures. A missing nice allowance must never strand a task.
     ManagedTask compiler = {.task.tid = getpid(), .candidate = true};
@@ -549,6 +601,7 @@ int main(void) {
     fail_write = false;
     control_task(-1, &compiler, &compiler.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
     assert(!compiler.moved && CPU_EQUAL(&mask, &pools.non_prime));
+
     // Cooling during contention restores non-prime cores. Reheating must still take effect.
     monitor.pressure.contended = true;
     const int thermal_cycle[] = {2, 1, 2, 0};
@@ -560,6 +613,7 @@ int main(void) {
         assert(CPU_EQUAL(&mask, warm ? &pools.background : &pools.builders));
         assert(compiler.moved == warm && current_nice == 10);
     }
+
     monitor.pressure.contended = false;
 
     monitor.nice_floor = 20;

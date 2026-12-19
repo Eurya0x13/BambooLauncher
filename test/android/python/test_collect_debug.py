@@ -23,6 +23,7 @@ class DebugCollectorTest(unittest.TestCase):
             ["runtime-env.txt", "mobilegl.log", "room.log", "../mobilegl.log", "logs/latest.log"])
         adb.pull_bytes.return_value = (b"access_token=secret", "ok")
         files, _ = collector["discover_and_pull_game_logs"](adb, "example.app")
+
         self.assertEqual(set(files), {"game-logs/runtime-env.txt", "game-logs/mobilegl.log"})
         self.assertNotIn(b"secret", b"".join(files.values()))
 
@@ -33,6 +34,7 @@ class DebugCollectorTest(unittest.TestCase):
         adb.shell.return_value = "12-16 13:40:30.000"
         popen.return_value.stdout = []
         recorder = collector["LiveLogcatRecorder"](adb)
+
         recorder.start()
         recorder.stop()
         adb.run.assert_not_called()
@@ -45,6 +47,7 @@ class DebugCollectorTest(unittest.TestCase):
         second = {0: updated, 1: updated._replace(start=43), 2: updated._replace(counters=None),
                   3: updated._replace(counters=(0, 200, 2)), 4: updated}
         report = collector["format_thread_delta"](first, second)
+
         self.assertIn("skipped=4", report)
         self.assertEqual(report.splitlines()[-1].split(),
                          ["0", "-10", "3-7", "1.00", "2.00", "3", "2.25", "Render", "thread"])
@@ -55,6 +58,7 @@ class DebugCollectorTest(unittest.TestCase):
             "1-2 r-xp 0 00:01 2 /private/path/libMobileGL.so\n"
             "3-4 r--p 0 00:01 3 /private/path/world.dat\n"))]
         result = collector["try_collect_maps"](adb, "example.app", 123)
+
         self.assertIn("RUN-AS", result)
         self.assertIn("libMobileGL.so", result)
         self.assertNotIn("private", result)

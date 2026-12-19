@@ -12,18 +12,22 @@ use std::{
 fn inventory(root: &Path) -> Result<Vec<(PathBuf, u64, bool)>> {
     let mut pending = vec![PathBuf::new()];
     let mut items = Vec::new();
+
     while let Some(dir) = pending.pop() {
         for item in fs::read_dir(root.join(&dir))? {
             let item = item?;
             let relative = dir.join(item.file_name());
             let kind = item.file_type()?;
+
             ensure!(
                 kind.is_file() || kind.is_dir(),
                 tr!("实例包含链接或特殊文件，无法安全迁移。")
             );
+
             if kind.is_dir() {
                 pending.push(relative.clone());
             }
+
             items.push((
                 relative,
                 if kind.is_dir() {
@@ -35,7 +39,9 @@ fn inventory(root: &Path) -> Result<Vec<(PathBuf, u64, bool)>> {
             ));
         }
     }
+
     items.sort_unstable();
+
     Ok(items)
 }
 
@@ -43,13 +49,16 @@ fn digest(path: &Path) -> Result<[u8; 32]> {
     let mut hash = Sha256::new();
     let mut buf = [0; 65536];
     let mut file = File::open(path)?;
+
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
         }
+
         hash.update(&buf[..n]);
     }
+
     Ok(hash.finalize().into())
 }
 
@@ -90,11 +99,13 @@ fn relocate_inner(
     let _source = game_directory::lock(source)?;
     let _active = game_directory::lock_if_present(source)?;
     let _target = game_directory::lock(&dest)?;
+
     match fs::symlink_metadata(&dest) {
         Ok(_) => anyhow::bail!(tr!("目标存储已有同名实例，未覆盖。")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
+
     let items = inventory(source)?;
     let required = items
         .iter()
@@ -110,16 +121,20 @@ fn relocate_inner(
             fs::create_dir(target)?;
             continue;
         }
+
         let input = source.join(relative);
         let mut out = File::create_new(&target)?;
         let mut file = File::open(&input)?;
+
         ensure!(
             io::copy(&mut file, &mut out)? == *bytes,
             tr!("迁移期间文件发生变化。")
         );
         out.sync_all()?;
     }
+
     ensure!(inventory(source)? == items, tr!("迁移期间文件发生变化。"));
+
     for (relative, _, dir) in items {
         if !dir {
             ensure!(
@@ -128,17 +143,21 @@ fn relocate_inner(
             );
         }
     }
+
     // Publish before retiring the original. If either filesystem disappears
     // between renames the original is still present or the new copy is complete.
     let retired = tempfile::tempdir_in(source.parent().context("Missing parent")?)?;
     fs::rename(staging.path(), &dest)?;
+
     if let Err(error) = fs::rename(source, retired.path().join("original")) {
         // Only remove the staged copy if the original still exists and is accessible.
         if source.join("instance.json").is_file() {
             let _ = fs::rename(&dest, staging.path());
         }
+
         return Err(error.into());
     }
+
     Ok(dest)
 }
 

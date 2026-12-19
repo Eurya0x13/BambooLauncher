@@ -25,6 +25,7 @@ fn cached_catalog_is_immediately_usable_and_never_overwrites_new_results() {
             .unwrap(),
         ]
     };
+
     assert!(state.preview(request.clone(), versions("cached")));
     assert!(matches!(&state, VersionCatalog::Cached(_, list) if list[0].id=="cached"));
     assert!(!state.finish(&Arc::new(()), Ok(versions("obsolete"))));
@@ -54,18 +55,22 @@ fn forge_is_ready_before_promotions_and_rejects_obsolete_updates() {
             .collect()
     };
     let (_, first) = state.publish(&token, Loader::Forge, Ok(builds())).unwrap();
+
     let LoaderVersionState::Ready(list) = &state else {
         panic!("Forge blocked on promotions")
     };
+
     assert_eq!(list.len(), 2);
     assert!(!list[1].recommended);
     state = LoaderVersionState::Loading(catalog.clone());
     let (_, second) = state.publish(&token, Loader::Forge, Ok(builds())).unwrap();
     assert!(!state.recommend(&first, "54.1.23"));
     assert!(state.recommend(&second, "54.1.22"));
+
     let LoaderVersionState::Ready(list) = state else {
         panic!()
     };
+
     assert_eq!(list[0].version, "54.1.23");
     assert!(!list[0].recommended);
     assert!(list[1].recommended);

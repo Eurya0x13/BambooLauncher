@@ -21,6 +21,7 @@ fn sample() -> Library {
             server: None,
         });
     }
+
     lib.active_account = Some(1);
     lib
 }
@@ -57,6 +58,7 @@ fn external_shortcuts_resolve_by_site_specific_account_id() -> Result<()> {
         account.name = "Alex".into();
         account.server = Some(format!("https://skin{index}.example.org/"));
     }
+
     assert_ne!(lib.accounts[0].description(), lib.accounts[1].description());
     assert!(
         parse(&["--launch-id", "instance-1", "--account", "Alex"])?
@@ -67,6 +69,7 @@ fn external_shortcuts_resolve_by_site_specific_account_id() -> Result<()> {
     let (_, selected) =
         parse(&["--launch-id", "instance-1", "--account", &id.to_string()])?.resolve(&lib)?;
     assert_eq!(selected.account, Some(id));
+
     Ok(())
 }
 
@@ -89,6 +92,7 @@ fn named_launch_can_override_account_without_changing_default() -> Result<()> {
     assert_eq!(options.exclusions, Some(Default::default()));
     assert_eq!(options.server, Some("[::1]:25566".parse()?));
     assert_eq!(lib.active_account, Some(1));
+
     Ok(())
 }
 
@@ -103,10 +107,12 @@ fn shortcut_arguments_survive_a_rename() -> Result<()> {
         true,
     );
     let (id, opts) = Request::parse(args.into_iter())?.resolve(&lib)?;
+
     assert_eq!(id, 2);
     assert!(opts.exclusions.is_some());
     assert_eq!(opts.account, Some(lib.accounts[0].uuid));
     assert_eq!(opts.server, Some("example.org".parse()?));
+
     Ok(())
 }
 
@@ -126,6 +132,7 @@ fn desktop_file_escapes_fields_and_does_not_replace_existing_files() -> Result<(
     };
     let file = write()?;
     let text = std::fs::read_to_string(&file)?;
+
     assert_eq!(text.lines().filter(|s| s.starts_with("Exec=")).count(), 1);
     assert!(text.contains(r#"Bamboo \\$v 50%% \\"app\\""#));
     assert!(text.contains(r#""one %%f""#));
@@ -133,5 +140,6 @@ fn desktop_file_escapes_fields_and_does_not_replace_existing_files() -> Result<(
     std::fs::write(&file, "preserved")?;
     assert_ne!(file, write()?);
     assert_eq!(std::fs::read_to_string(file)?, "preserved");
+
     Ok(())
 }

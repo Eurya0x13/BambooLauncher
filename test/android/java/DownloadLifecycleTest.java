@@ -6,10 +6,12 @@ public final class DownloadLifecycleTest {
     public static void main(String[] args) {
         DownloadLifecycle queue = new DownloadLifecycle();
         assert queue.update(0, 0, false) == IDLE;
+
         // Restore paused work without starting another service.
         assert queue.update(0, 2, false) == IDLE;
         assert queue.update(1, 1, false) == START;
         assert queue.update(2, 0, false) == WAIT;
+
         // Everything finishes before Android delivers the start callback.
         assert queue.update(0, 0, false) == WAIT;
         queue.startCompleted();

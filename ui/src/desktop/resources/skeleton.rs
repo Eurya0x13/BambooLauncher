@@ -14,6 +14,7 @@ fn pulse(id: &'static str, content: Div, cx: &App) -> AnyElement {
     if cx.reduce_motion() {
         return content.into_any_element();
     }
+
     content
         .with_animation(
             id,
@@ -68,6 +69,7 @@ pub(super) fn results(message: &'static str, compact: bool, cx: &App) -> Div {
                 })
         }),
     );
+
     column()
         .h_full()
         .min_h_0()

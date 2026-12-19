@@ -36,6 +36,7 @@ fn client(local: bool, fast_connect: bool) -> Result<Client> {
     .with_safe_default_protocol_versions()?
     .with_root_certificates(roots)
     .with_no_client_auth();
+
     tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     let mut builder = Client::builder()
         .tls_backend_preconfigured(tls)
@@ -47,9 +48,11 @@ fn client(local: bool, fast_connect: bool) -> Result<Client> {
         .connect_timeout(Duration::from_secs(if fast_connect { 5 } else { 12 }))
         .read_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(120));
+
     if local {
         builder = builder.no_proxy();
     }
+
     Ok(builder.build()?)
 }
 
@@ -64,12 +67,15 @@ mod tls_tests;
 /// Checked on the original URL and again before every redirect hop.
 pub(crate) trait SourcePolicy: Sync {
     fn allows(&self, url: &Url, redirected: bool) -> bool;
+
     fn probe_ranges(&self, _url: &str) -> bool {
         true
     }
+
     fn local(&self) -> bool {
         false
     }
+
     fn header(&self) -> Option<(header::HeaderName, &header::HeaderValue)> {
         None
     }
@@ -162,12 +168,14 @@ impl Endpoint<'_> {
     ) -> Result<Body> {
         let fast = matches!(kind, Request::Get { fast: true, .. });
         let mut url = Url::parse(self.url)?;
+
         for hop in 0..=3 {
             ensure!(
                 self.policy.allows(&url, hop > 0),
                 "不支持的下载地址或重定向"
             );
             super::backoff::check(&url)?;
+
             if hop > 0
                 && let Request::Get {
                     activity: Some(activity),
@@ -176,9 +184,11 @@ impl Endpoint<'_> {
             {
                 activity.suspend();
             }
+
             let host = url.host_str().context("下载地址缺少主机")?;
             let mut trace = super::trace::Http::new(self.sample.file, host, range);
             let origin = url.origin();
+
             let pool = {
                 let mut hosts = control.http_hosts.pools.lock().unwrap();
                 if let Some(pool) = hosts.get(&origin).and_then(Weak::upgrade) {
@@ -190,17 +200,21 @@ impl Endpoint<'_> {
                     pool
                 }
             };
+
             let host_slot = control.until_interrupted(pool.acquire_owned()).await??;
             let net_slot = control
                 .until_interrupted(NETWORK.acquire(control.http_hosts.job, origin))
                 .await?;
+
             if let Some(trace) = &mut trace {
                 trace.admit();
             }
+
             // A sibling request may have received a cooldown while we queued.
             super::backoff::check(&url)?;
             let local = matches!(self.policy, Policy::Source(policy) if policy.local())
                 || (cfg!(test) && url.scheme() == "http");
+
             let client = if local {
                 &*LOCAL
             } else if fast {
@@ -208,6 +222,7 @@ impl Endpoint<'_> {
             } else {
                 &*CLIENT
             };
+
             let client = client.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
             let mut request = match kind {
                 Request::Get { .. } => client.get(url.clone()),
@@ -219,25 +234,30 @@ impl Endpoint<'_> {
                             .header(header::CONTENT_TYPE, "application/json")
                             .body(body.to_vec()),
                     };
+
                     if let Policy::Source(access) = self.policy
                         && let Some((name, value)) = access.header()
                     {
                         query = query.header(name, value.clone());
                     }
+
                     query.header(header::ACCEPT, "application/json")
                 }
             }
             .header(header::ACCEPT_ENCODING, "identity");
+
             if let Some((start, end)) = range {
                 let value = match end {
                     Some(end) => format!("bytes={start}-{end}"),
                     None => format!("bytes={start}-"),
                 };
                 request = request.header(header::RANGE, value);
+
                 if let Some(tag) = validator {
                     request = request.header(header::IF_RANGE, tag.clone());
                 }
             }
+
             if let Request::Get {
                 activity: Some(activity),
                 ..
@@ -245,6 +265,7 @@ impl Endpoint<'_> {
             {
                 activity.progress();
             }
+
             let start = Instant::now();
             let response = if fast {
                 control
@@ -253,6 +274,7 @@ impl Endpoint<'_> {
             } else {
                 control.until_interrupted(request.send()).await?
             };
+
             self.sample
                 .elapsed
                 .set(self.sample.elapsed.get() + start.elapsed());
@@ -260,13 +282,16 @@ impl Endpoint<'_> {
             if let Some(trace) = &mut trace {
                 trace.headers(&response);
             }
+
             let cooldown = super::backoff::observe(&url, response.status(), response.headers());
             let api = matches!(kind, Request::Query(_));
+
             // Record API throttling too, but return the original status and
             // headers so only the provider can decide whether to retry.
             if !api {
                 cooldown?;
             }
+
             if response.status().is_redirection() {
                 ensure!(!api, "API HTTP {}", response.status());
                 url = url.join(
@@ -278,11 +303,13 @@ impl Endpoint<'_> {
                 )?;
                 continue;
             }
+
             let response = if api || response.status() == StatusCode::RANGE_NOT_SATISFIABLE {
                 response
             } else {
                 response.error_for_status()?
             };
+
             return Ok(Body {
                 response,
                 _network: net_slot,
@@ -290,6 +317,7 @@ impl Endpoint<'_> {
                 trace,
             });
         }
+
         anyhow::bail!("下载重定向次数过多")
     }
 }
@@ -322,13 +350,16 @@ impl Body {
                     if let Some(activity) = activity {
                         activity.suspend();
                     }
+
                     if tokio::time::timeout(Duration::from_millis(250), control.ready())
                         .await
                         .is_err()
                     {
                         return Err(e);
                     }
+
                     control.check_cancelled()?;
+
                     if let Some(activity) = activity {
                         activity.progress();
                     }
@@ -336,12 +367,15 @@ impl Body {
                 Err(e) => return Err(e),
             }
         };
+
         if let Some(bytes) = &bytes {
             sample.bytes.set(sample.bytes.get() + bytes.len() as u64);
         }
+
         if let Some(trace) = &mut self.trace {
             trace.received(bytes.as_ref().map(bytes::Bytes::len));
         }
+
         Ok(bytes)
     }
 }
@@ -353,6 +387,7 @@ pub(crate) fn retryable(error: &anyhow::Error) -> bool {
             |status| status.as_u16() == 429 || status.is_server_error(),
         );
     }
+
     error
         .downcast_ref::<std::io::Error>()
         .is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
@@ -377,13 +412,16 @@ async fn limited(
             chunk.len() as u64 <= limit - bytes.len() as u64,
             "元数据超过大小限制"
         );
+
         if let Some(activity) = activity
             && !chunk.is_empty()
         {
             activity.progress();
         }
+
         bytes.extend_from_slice(&chunk);
     }
+
     Ok(bytes)
 }
 
@@ -419,11 +457,13 @@ pub(crate) async fn query(
         .await?;
     let status = body.response.status();
     let headers = body.response.headers().clone();
+
     let bytes = if status.is_success() {
         limited(body, &endpoint.sample, limit, control, None).await?
     } else {
         Vec::new()
     };
+
     Ok(Reply {
         status,
         headers,
@@ -487,6 +527,7 @@ pub(crate) async fn tracked_metadata(
         policy,
         sample: Sample::default(),
     };
+
     loop {
         control.ready().await?;
         let result: Result<_> = async {
@@ -501,6 +542,7 @@ pub(crate) async fn tracked_metadata(
             limited(body, &endpoint.sample, limit, control, activity).await
         }
         .await;
+
         match result {
             Err(e) if e.is::<super::Paused>() => {
                 if let Some(activity) = activity {

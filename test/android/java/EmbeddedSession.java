@@ -6,7 +6,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class EmbeddedSession {
     private static int launches;
+
     private static native int acquireSurface();
+
     private static native boolean report(long pid, int session, int generation);
 
     public static void main(String[] args) throws Exception {
@@ -20,19 +22,24 @@ public final class EmbeddedSession {
         Path marker = Files.createTempFile(directory, ".session-", ".tmp");
         AtomicBoolean completed = new AtomicBoolean();
         Thread task = new Thread(() -> completed.set(true), "Bamboo session worker");
+
         try {
             task.start();
             task.join();
+
             if (!completed.get()) {
                 throw new IllegalStateException("Worker did not complete");
             }
+
             Files.writeString(marker, Integer.toString(generation));
+
             if (!Files.readString(marker).equals(Integer.toString(generation))) {
                 throw new IllegalStateException("Session file round trip failed");
             }
         } finally {
             Files.delete(marker);
         }
+
         if (!report(ProcessHandle.current().pid(), session, generation)) {
             throw new IllegalStateException("HotSpot runs in the wrong process");
         }

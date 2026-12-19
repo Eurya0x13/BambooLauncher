@@ -30,6 +30,7 @@ impl Transfer {
     pub fn cancel(&self) {
         self.0.cancel();
     }
+
     pub fn cancelled(&self) -> bool {
         self.0.check_cancelled().is_err()
     }
@@ -42,11 +43,14 @@ impl Package {
             WINDOWS => WINDOWS,
             _ => return None,
         };
+
         if !version.build.is_empty() || !version.pre.is_empty() {
             return None;
         }
+
         let name = format!("BambooLauncher-v{version}-{platform}");
         let (size, sha256) = super::artifact::metadata(assets, &name)?;
+
         Some(Self {
             version: version.to_string(),
             platform,
@@ -58,6 +62,7 @@ impl Package {
     pub fn version(&self) -> &str {
         &self.version
     }
+
     pub fn size(&self) -> u64 {
         self.size
     }
@@ -79,6 +84,7 @@ impl Package {
             self.version, self.platform
         );
         let control = &*transfer.0;
+
         super::artifact::fetch(&path, &url, self.size, &self.sha256, control, progress)
     }
 
@@ -93,13 +99,16 @@ impl Package {
         ensure!(file.metadata()?.len() == self.size, tr!("更新包大小不符。"));
         let mut hash = Sha256::new();
         let mut block = [0u8; 65536];
+
         loop {
             let n = file.read(&mut block)?;
             if n == 0 {
                 break;
             }
+
             hash.update(&block[..n]);
         }
+
         ensure!(
             hex::encode(hash.finalize()) == self.sha256,
             tr!("更新包校验失败，请重新下载。")
@@ -122,17 +131,22 @@ impl Package {
             }
             out.sync_all()?;
             found = true;
+
             Ok(())
         };
+
         if self.platform == LINUX {
             let gz = flate2::read::GzDecoder::new(file);
             let mut archive = tar::Archive::new(gz.take(BINARY_LIMIT + (4 << 20)));
+
             for entry in archive.entries()? {
                 let mut entry = entry?;
                 let name = entry.path()?;
+
                 if name == Path::new("LICENSE") {
                     continue;
                 }
+
                 ensure!(
                     entry.header().entry_type().is_file() && name == Path::new("bamboo-launcher"),
                     tr!("更新包包含非预期文件。")
@@ -145,9 +159,11 @@ impl Package {
             for i in 0..archive.len() {
                 let mut entry = archive.by_index(i)?;
                 let name = entry.name()?;
+
                 if name == "LICENSE" {
                     continue;
                 }
+
                 ensure!(
                     entry.is_file() && !entry.is_symlink() && name == "BambooLauncher.exe",
                     tr!("更新包包含非预期文件。")
@@ -156,7 +172,9 @@ impl Package {
                 copy_binary(&mut entry, len)?;
             }
         }
+
         ensure!(found, tr!("更新包中缺少启动器。"));
+
         Ok(())
     }
 
@@ -172,8 +190,10 @@ impl Package {
         let control = download::Control::default();
         let _lock = download::run(async { download::lock(&path, &control, None).await })?;
         let target = std::env::current_exe().context(tr!("无法定位启动器文件"))?;
+
         install::apply(self, &path, &target)?;
         let _ = fs::remove_file(&path);
+
         Ok(())
     }
 }

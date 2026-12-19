@@ -64,22 +64,26 @@ pub(super) fn feedback(
     let state = state.read(cx).clone();
     let now = Instant::now();
     let mut amount = 0.;
+
     if let Some(press) = state.get() {
         if !window.is_window_active() || press.release.is_some_and(|r| now >= r + MOTION_NORMAL) {
             state.set(None);
         } else {
             amount = press.value(now);
+
             if press.release.is_some() || amount < 1. {
                 window.request_animation_frame();
             }
         }
     }
+
     let observer = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |_, hitbox, window, _| {
             let view = window.current_view();
             let down = state.clone();
             let hit = hitbox.clone();
+
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
                 if phase.bubble()
                     && e.button == MouseButton::Left
@@ -101,6 +105,7 @@ pub(super) fn feedback(
                     cx.notify(view);
                 }
             });
+
             if cfg!(target_os = "android") {
                 let start = state.clone();
                 window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
@@ -123,12 +128,14 @@ pub(super) fn feedback(
     .top_0()
     .left_0()
     .size_full();
+
     (amount, observer)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn quick_tap_and_cancelled_touch_settle_without_another_event() {
         let now = Instant::now();
@@ -137,6 +144,7 @@ mod tests {
         assert!(tap.value(now + MOTION_FAST / 3) > 0.8);
         let touch = Press::begin(now, None, true);
         assert_eq!(touch.value(now + MOTION_FAST), 1.);
+
         for p in [tap, touch] {
             assert_eq!(p.value(now + MOTION_FAST + MOTION_NORMAL), 0.);
         }
@@ -147,6 +155,7 @@ mod tests {
         let start = Instant::now();
         let mut p = Press::begin(start, None, false);
         let up = start + MOTION_NORMAL * 3;
+
         assert_eq!(p.value(up), 1.);
         p.end(up);
         let rebound = up + MOTION_NORMAL * 3 / 4;

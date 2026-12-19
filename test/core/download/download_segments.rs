@@ -66,6 +66,7 @@ impl Fixture {
             interrupted: false.into(),
         });
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+
         socket.set_nonblocking(true).unwrap();
         let url = format!("http://{}/archive", socket.local_addr().unwrap());
         let state = records.clone();
@@ -87,10 +88,12 @@ impl Fixture {
                     Err(e) => panic!("{e}"),
                 }
             }
+
             for worker in workers {
                 worker.join().unwrap();
             }
         }));
+
         Self {
             url,
             data,
@@ -98,6 +101,7 @@ impl Fixture {
             server,
         }
     }
+
     fn fetch(&self, path: &Path) -> Result<u64> {
         let digest = hex::encode(Sha1::digest(self.data.as_slice()));
         let object = Object {
@@ -111,6 +115,7 @@ impl Fixture {
             policy: Policy::Verified,
             sample: Default::default(),
         };
+
         run(object.fetch(
             &endpoint,
             path,
@@ -135,23 +140,30 @@ impl Requests {
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
         let mut range = None;
         let mut validator = false;
+
         // Dropping sibling range futures can close an accepted socket before
         // the client finishes sending its headers. That is not a full GET.
         let mut lines = BufReader::new(&socket).lines();
+
         let Some(request) = lines.next().transpose()? else {
             return Ok(());
         };
+
         if !request.starts_with("GET ") {
             return Ok(());
         }
+
         loop {
             let Some(line) = lines.next().transpose()? else {
                 return Ok(());
             };
+
             let line = line.to_ascii_lowercase();
+
             if line.is_empty() {
                 break;
             }
+
             if let Some(s) = line.strip_prefix("range: bytes=") {
                 let (a, b) = s.split_once('-').unwrap();
                 range = Some((
@@ -163,8 +175,10 @@ impl Requests {
                     },
                 ));
             }
+
             validator |= line.starts_with("if-range: ");
         }
+
         self.ranges.lock().unwrap().push(range);
         self.conditions.lock().unwrap().push(validator);
         let current = self.active.fetch_add(1, SeqCst) + 1;
@@ -174,6 +188,7 @@ impl Requests {
             {
                 thread::sleep(Duration::from_millis(300));
             }
+
             if let Some((start, end)) = range
                 && !matches!(self.behavior, Behavior::Ignore)
                 && !(matches!(self.behavior, Behavior::Changed) && validator)
@@ -183,6 +198,7 @@ impl Requests {
                 } else {
                     start
                 };
+
                 let tag = match self.behavior {
                     Behavior::OtherTag => "ETag: \"different\"\r\n",
                     Behavior::WeakTag => "ETag: W/\"archive\"\r\n",
@@ -190,6 +206,7 @@ impl Requests {
                     _ => "ETag: \"archive\"\r\n",
                 };
                 let total = data.len() + usize::from(matches!(self.behavior, Behavior::WrongTotal));
+
                 write!(
                     socket,
                     "HTTP/1.1 206 Partial Content\r\n{tag}Content-Range: bytes \
@@ -198,6 +215,7 @@ impl Requests {
                     end - start + 1
                 )?;
                 socket.flush()?;
+
                 // One aggregate 96 MiB/s budget per origin, independent of lane count.
                 let _budget = if matches!(self.behavior, Behavior::Capped) {
                     let guard = self.bandwidth.lock().unwrap();
@@ -209,14 +227,17 @@ impl Requests {
                     thread::sleep(Duration::from_millis(20));
                     None
                 };
+
                 if matches!(self.behavior, Behavior::SlowPeer) {
                     thread::sleep(Duration::from_secs(2));
                     return Ok(());
                 }
+
                 if matches!(self.behavior, Behavior::Corrupt) {
                     socket.write_all(&[!data[start as usize]])?;
                     return socket.write_all(&data[start as usize + 1..=end as usize]);
                 }
+
                 if start == PROBE
                     && matches!(self.behavior, Behavior::Interrupt | Behavior::Stall)
                     && !self.interrupted.swap(true, SeqCst)
@@ -226,11 +247,14 @@ impl Requests {
                     } else {
                         300
                     };
+
                     thread::sleep(Duration::from_millis(delay));
                     return socket.write_all(&data[start as usize..start as usize + 64]);
                 }
+
                 return socket.write_all(&data[start as usize..=end as usize]);
             }
+
             write!(
                 socket,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -248,6 +272,7 @@ fn ordered_parallel_ranges_are_bounded_verified_and_not_repeated_on_cache_hit() 
     let fixture = Fixture::new(Behavior::Ranges);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
+
     assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
     assert_eq!(fs::read(&path)?, *fixture.data);
     assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
@@ -261,8 +286,10 @@ fn ordered_parallel_ranges_are_bounded_verified_and_not_repeated_on_cache_hit() 
         assert!(end + 1 - start <= MAX_BLOCK);
         next = end + 1;
     }
+
     assert_eq!(next, LENGTH as u64);
     assert!((2..=LANES).contains(&fixture.records.peak.load(SeqCst)));
+
     Ok(())
 }
 
@@ -271,6 +298,7 @@ fn interrupted_parallel_download_reuses_completed_noncontiguous_ranges() -> Resu
     let fixture = Fixture::new(Behavior::Interrupt);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
+
     assert!(fixture.fetch(&path).is_err());
     let digest = hex::encode(Sha1::digest(fixture.data.as_slice()));
     let verified = run(range_state::State::load(
@@ -297,6 +325,7 @@ fn interrupted_parallel_download_reuses_completed_noncontiguous_ranges() -> Resu
             "resumed range overlaps saved data: {start}-{end}, {holes:?}"
         );
     }
+
     Ok(())
 }
 
@@ -306,6 +335,7 @@ fn unsupported_or_changed_ranges_fall_back_to_one_verified_stream() -> Result<()
         let fixture = Fixture::new(behavior);
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("archive.part");
+
         fixture.fetch(&path)?;
         assert_eq!(fs::read(&path)?, *fixture.data);
         let requests = fixture.records.ranges.lock().unwrap();
@@ -318,6 +348,7 @@ fn unsupported_or_changed_ranges_fall_back_to_one_verified_stream() -> Result<()
             assert!(requests.iter().all(Option::is_some));
         }
     }
+
     Ok(())
 }
 
@@ -326,12 +357,14 @@ fn corrupt_saved_prefix_requires_a_fresh_verified_stream() -> Result<()> {
     let fixture = Fixture::new(Behavior::Ranges);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
+
     fs::write(&path, vec![0xff; PROBE as usize])?;
     assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
     assert!(fs::read(&path)?.as_slice() == fixture.data.as_slice());
     let requests = fixture.records.ranges.lock().unwrap();
     assert_eq!(requests[0], Some((PROBE, 2 * PROBE - 1)));
     assert_eq!(requests.last(), Some(&None));
+
     Ok(())
 }
 
@@ -340,11 +373,13 @@ fn expensive_first_response_keeps_the_remainder_on_one_connection() -> Result<()
     let fixture = Fixture::new(Behavior::SlowHeaders);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
+
     assert_eq!(fixture.fetch(&path)?, LENGTH as u64);
     assert_eq!(
         *fixture.records.ranges.lock().unwrap(),
         vec![Some((0, PROBE - 1)), Some((PROBE, LENGTH as u64 - 1))]
     );
+
     Ok(())
 }
 
@@ -358,17 +393,20 @@ fn independent_install_can_request_the_same_host_when_first_install_is_full() ->
     };
     let first = Control::default();
     let second = Control::default();
+
     run(async {
         let mut held = Vec::new();
         for _ in 0..8 {
             held.push(endpoint.get(Some((0, Some(0))), None, &first).await?);
         }
+
         let independent = tokio::time::timeout(
             Duration::from_secs(5),
             endpoint.get(Some((0, Some(0))), None, &second),
         )
         .await??;
         assert_eq!(interval(&independent), Some((0, 0, LENGTH as u64)));
+
         Ok(())
     })
 }
@@ -377,6 +415,7 @@ fn independent_install_can_request_the_same_host_when_first_install_is_full() ->
 fn incomplete_range_request_is_not_counted_as_a_full_get() -> Result<()> {
     let fixture = Fixture::new(Behavior::Ignore);
     let listener = TcpListener::bind("127.0.0.1:0")?;
+
     for partial in [
         "",
         "GE",
@@ -388,7 +427,9 @@ fn incomplete_range_request_is_not_counted_as_a_full_get() -> Result<()> {
         client.shutdown(std::net::Shutdown::Write)?;
         fixture.records.serve(listener.accept()?.0, &fixture.data)?;
     }
+
     assert!(fixture.records.ranges.lock().unwrap().is_empty());
+
     Ok(())
 }
 
@@ -432,7 +473,9 @@ fn archive_crash_worker() -> Result<()> {
         policy: Policy::Verified,
         sample: Default::default(),
     };
+
     run(object.fetch(&endpoint, &path, &Control::default(), &|_, _| {}, &|| {}))?;
+
     Ok(())
 }
 
@@ -458,6 +501,7 @@ fn process_exit_reuses_only_ranges_that_reached_disk() -> Result<()> {
         .spawn()?;
     let stop_at = Instant::now() + Duration::from_secs(4);
     let mut reached = false;
+
     while Instant::now() < stop_at && child.try_wait()?.is_none() {
         if run(range_state::State::load(
             &path,
@@ -471,11 +515,14 @@ fn process_exit_reuses_only_ranges_that_reached_disk() -> Result<()> {
             reached = true;
             break;
         }
+
         thread::sleep(Duration::from_millis(5));
     }
+
     if child.try_wait()?.is_none() {
         child.kill()?;
     }
+
     assert!(!child.wait()?.success());
     assert!(reached, "worker never committed a noncontiguous range");
     let saved = run(range_state::State::load(
@@ -499,6 +546,7 @@ fn process_exit_reuses_only_ranges_that_reached_disk() -> Result<()> {
                 .any(|hole| start >= hole.start && end < hole.end)
         );
     }
+
     Ok(())
 }
 
@@ -511,6 +559,7 @@ impl Fixture {
             digest: Expected::Sha1(&digest, None),
             split: true,
         };
+
         fn endpoint(fixture: &Fixture) -> Endpoint<'_> {
             Endpoint {
                 url: &fixture.url,
@@ -518,6 +567,7 @@ impl Fixture {
                 sample: Default::default(),
             }
         }
+
         let primary = endpoint(self);
         let other = peer.map(endpoint);
         let start = Instant::now();
@@ -532,9 +582,11 @@ impl Fixture {
             &|| {},
         ))?;
         let elapsed = start.elapsed();
+
         assert_eq!(verified.bytes, LENGTH as u64);
         assert_eq!(fs::read(path)?.as_slice(), self.data.as_slice());
         assert!(!range_state::sidecar(path).exists());
+
         Ok((
             elapsed,
             primary.sample.bytes.get(),
@@ -549,6 +601,7 @@ fn peer_uses_a_real_hole_then_pins_the_tag_and_keeps_the_lane_limit() -> Result<
     let peer = Fixture::new(Behavior::Ranges);
     let temp = tempfile::tempdir()?;
     let (_, first, second) = primary.with_peer(&temp.path().join("archive.part"), Some(&peer))?;
+
     assert_eq!(first + second, LENGTH as u64);
     assert!(second > PROBE);
     assert_eq!(peer.records.peak.load(SeqCst), 1);
@@ -564,7 +617,9 @@ fn peer_uses_a_real_hole_then_pins_the_tag_and_keeps_the_lane_limit() -> Result<
         assert_eq!(start, next);
         next = end + 1;
     }
+
     assert_eq!(next, LENGTH as u64);
+
     Ok(())
 }
 
@@ -594,9 +649,11 @@ fn peer_requires_matching_strong_etag_total_and_bounds() -> Result<()> {
             },
             &Control::default(),
         ))?;
+
         assert!(matches!(outcome, RangeBody::Changed));
         assert_eq!(endpoint.sample.bytes.get(), 0);
     }
+
     Ok(())
 }
 
@@ -606,6 +663,7 @@ fn peer_ignoring_if_range_returns_its_hole_to_the_primary() -> Result<()> {
     let peer = Fixture::new(Behavior::Changed);
     let temp = tempfile::tempdir()?;
     let (_, first, second) = primary.with_peer(&temp.path().join("archive.part"), Some(&peer))?;
+
     assert_eq!(first + second, LENGTH as u64);
     assert_eq!(second, PROBE);
     assert_eq!(*peer.records.conditions.lock().unwrap(), [false, true]);
@@ -618,6 +676,7 @@ fn peer_ignoring_if_range_returns_its_hole_to_the_primary() -> Result<()> {
             .iter()
             .all(Option::is_some)
     );
+
     Ok(())
 }
 
@@ -627,9 +686,11 @@ fn matching_etags_never_override_the_manifest_digest() -> Result<()> {
     let peer = Fixture::new(Behavior::Corrupt);
     let temp = tempfile::tempdir()?;
     let (_, first, second) = primary.with_peer(&temp.path().join("archive.part"), Some(&peer))?;
+
     assert!(second > 0);
     assert_eq!(first + second, 2 * LENGTH as u64);
     assert_eq!(primary.records.ranges.lock().unwrap().last(), Some(&None));
+
     Ok(())
 }
 
@@ -639,6 +700,7 @@ fn peer_stall_is_recovered_without_a_full_redownload() -> Result<()> {
     let peer = Fixture::new(Behavior::SlowPeer);
     let temp = tempfile::tempdir()?;
     let (_, first, second) = primary.with_peer(&temp.path().join("archive.part"), Some(&peer))?;
+
     assert_eq!((first, second), (LENGTH as u64, 0));
     assert_eq!(peer.records.ranges.lock().unwrap().len(), 1);
     assert!(
@@ -650,6 +712,7 @@ fn peer_stall_is_recovered_without_a_full_redownload() -> Result<()> {
             .iter()
             .all(Option::is_some)
     );
+
     Ok(())
 }
 
@@ -664,6 +727,7 @@ fn cross_origin_benchmark() -> Result<()> {
                 let temp = tempfile::tempdir()?;
                 let (elapsed, first, second) =
                     primary.with_peer(&temp.path().join("archive.part"), peer.as_ref())?;
+
                 assert_eq!(first + second, LENGTH as u64);
                 assert_eq!(second > 0, multi);
                 let requests = primary.records.ranges.lock().unwrap().len()
@@ -678,6 +742,7 @@ fn cross_origin_benchmark() -> Result<()> {
             }
         }
     }
+
     Ok(())
 }
 
@@ -687,15 +752,18 @@ fn restart_reuses_mixed_ranges_without_needing_the_peer() -> Result<()> {
     let peer = Fixture::new(Behavior::Ranges);
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("archive.part");
+
     assert!(primary.with_peer(&path, Some(&peer)).is_err());
     let saved = peer.records.ranges.lock().unwrap()[0].unwrap();
     let before = primary.records.ranges.lock().unwrap().len();
     primary.fetch(&path)?;
     assert_eq!(fs::read(path)?.as_slice(), primary.data.as_slice());
+
     for span in &primary.records.ranges.lock().unwrap()[before..] {
         let (left, right) = span.expect("unexpected restart");
         assert!(right < saved.0 || left > saved.1);
     }
+
     Ok(())
 }
 
@@ -704,6 +772,7 @@ fn peer_cooldown_is_respected_without_delaying_the_primary() -> Result<()> {
     let primary = Fixture::new(Behavior::Ranges);
     let peer = Fixture::new(Behavior::Ranges);
     let temp = tempfile::tempdir()?;
+
     crate::download::note(
         &url::Url::parse(&peer.url)?,
         StatusCode::TOO_MANY_REQUESTS,
@@ -712,5 +781,6 @@ fn peer_cooldown_is_respected_without_delaying_the_primary() -> Result<()> {
     let (_, first, second) = primary.with_peer(&temp.path().join("archive.part"), Some(&peer))?;
     assert_eq!((first, second), (LENGTH as u64, 0));
     assert!(peer.records.ranges.lock().unwrap().is_empty());
+
     Ok(())
 }

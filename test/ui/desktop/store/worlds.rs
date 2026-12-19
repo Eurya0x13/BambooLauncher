@@ -5,6 +5,7 @@ fn import_keeps_existing_world_and_finds_bundled_packs() -> Result<()> {
     let root = tempfile::tempdir()?;
     let instance = root.path();
     let existing = instance.join("game/saves/Map");
+
     fs::create_dir_all(&existing)?;
     fs::write(existing.join("level.dat"), b"existing")?;
     let staged = StagedWorld {
@@ -29,5 +30,6 @@ fn import_keeps_existing_world_and_finds_bundled_packs() -> Result<()> {
             .any(|world| world.folder == "Map (2)" && world.name == "新地图")
     );
     assert_eq!(super::super::installed_content(instance, &worlds)?, packs);
+
     Ok(())
 }

@@ -143,10 +143,13 @@ impl AppShell {
         });
         let return_focus = window.focused(cx);
         let focus = cx.focus_handle().tab_stop(false);
+
         focus_text_on_desktop(&input, &focus, window, cx);
+
         if fields.is_none() && !cfg!(target_os = "android") {
             input.update(cx, |input, cx| input.select_all(window, cx));
         }
+
         cx.subscribe_in(&input, window, |view, source, event, window, cx| {
             // An input can emit a final event after its dialog has been replaced.
             let Some(DialogBody::Prompt {
@@ -158,9 +161,11 @@ impl AppShell {
             else {
                 return;
             };
+
             if input.entity_id() != source.entity_id() {
                 return;
             }
+
             match event {
                 InputEvent::Change => {
                     if error.take().is_some() {
@@ -201,6 +206,7 @@ impl AppShell {
         if self.overlay.is_none() {
             return false;
         }
+
         self.close_overlay(window, cx);
         true
     }
@@ -209,12 +215,15 @@ impl AppShell {
         let Some(dialog) = self.overlay.as_mut() else {
             return;
         };
+
         if dialog.closing.is_some() {
             return;
         }
+
         if cx.reduce_motion() {
             return self.finish_close_overlay(window, cx);
         }
+
         let started = Instant::now();
         dialog.closing = Some(started);
         cx.notify();
@@ -235,6 +244,7 @@ impl AppShell {
             if let Some(focus) = dialog.return_focus {
                 focus.focus(window, cx);
             }
+
             cx.notify();
         }
     }
@@ -243,9 +253,11 @@ impl AppShell {
         if self.overlay.as_ref().is_some_and(|d| d.closing.is_some()) {
             return;
         }
+
         let Some(mut dialog) = self.overlay.take() else {
             return;
         };
+
         let value = match &mut dialog.body {
             DialogBody::Prompt {
                 input,
@@ -259,23 +271,28 @@ impl AppShell {
                 } else {
                     validate(self, &value)
                 };
+
                 if error.is_some() {
                     focus_text_on_desktop(input, &dialog.focus, window, cx);
                     self.overlay = Some(dialog);
                     cx.notify();
                     return;
                 }
+
                 value
             }
             DialogBody::Confirm { .. } => String::new(),
         };
+
         if let Some(focus) = dialog.return_focus {
             focus.focus(window, cx);
         }
+
         match dialog.body {
             DialogBody::Confirm { action, .. } => action(self, window, cx),
             DialogBody::Prompt { action, .. } => action(self, value, window, cx),
         }
+
         cx.notify();
     }
 
@@ -354,8 +371,10 @@ impl AppShell {
             if progress < 1. {
                 window.request_animation_frame();
             }
+
             progress
         });
+
         Some(
             FormDialog::new(dialog.title, &dialog.focus)
                 .exit_progress(exit)

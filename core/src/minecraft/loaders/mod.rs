@@ -119,6 +119,7 @@ impl LoaderCatalog {
         {
             LoaderBuild::mark_recommended(&mut builds, &version);
         }
+
         Ok(builds)
     }
 
@@ -133,6 +134,7 @@ impl LoaderCatalog {
             promos: HashMap<String, String>,
         }
         let key = format!("{}-recommended", self.game);
+
         Catalog::ForgePromos
             .fetch(
                 &self.control,
@@ -168,10 +170,12 @@ impl LoaderBuild {
 
 fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<LoaderBuild>> {
     safe_name(game)?;
+
     #[cfg(not(target_os = "android"))]
     if matches!(loader, Loader::OptiFine | Loader::LiteLoader) {
         return standalone::builds(control, loader, game);
     }
+
     if let Some(meta) = loader.meta() {
         #[derive(Deserialize)]
         struct MetaBuild {
@@ -202,6 +206,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
             .filter_map(|pair| {
                 let version = pair.loader.version;
                 safe_name(&version).ok()?;
+
                 Some(LoaderBuild {
                     stable: pair.loader.stable.unwrap_or_else(|| stable(&version)),
                     version,
@@ -209,6 +214,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
                 })
             })
             .collect();
+
         builds.sort_by_cached_key(|build| Reverse(semver::Version::parse(&build.version).ok()));
         return Ok(builds);
     }
@@ -222,6 +228,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
         {
             return Ok(Vec::new());
         }
+
         let prefix = format!("{game}-");
         return Catalog::Forge(game).fetch(
             control,
@@ -235,6 +242,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
                     )
                     .await?,
                 )?;
+
                 Ok(build_list(
                     index
                         .get(game)
@@ -246,6 +254,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
             },
         );
     }
+
     if loader == Loader::NeoForge {
         let legacy = game == "1.20.1";
         let Some(prefix) = (if legacy {
@@ -255,7 +264,9 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
         }) else {
             return Ok(Vec::new());
         };
+
         let artifact = if legacy { "forge" } else { "neoforge" };
+
         return Catalog::NeoForge(game).fetch(
             control,
             |bytes| mirror_builds(bytes, game, Some((&prefix, legacy))),
@@ -276,6 +287,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
                     .filter(|node| node.has_tag_name("version"))
                     .filter_map(|node| node.text())
                     .collect();
+
                 Ok(build_list(versions.into_iter().rev().filter_map(|value| {
                     let suffix = value.strip_prefix(&prefix)?;
                     (!suffix.is_empty()).then_some(if legacy { suffix } else { value })
@@ -283,6 +295,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
             },
         );
     }
+
     Ok(Vec::new())
 }
 
@@ -297,6 +310,7 @@ fn mirror_recommendation(bytes: &[u8], key: &str) -> Result<Option<String>> {
         version: String,
     }
     let promos: Vec<Promotion> = serde_json::from_slice(bytes)?;
+
     Ok(promos
         .into_iter()
         .find(|item| item.name == key)
@@ -313,10 +327,12 @@ fn mirror_builds(bytes: &[u8], game: &str, neo: Option<(&str, bool)>) -> Result<
     }
     let entries: Vec<Entry> = serde_json::from_slice(bytes)?;
     let mut versions = Vec::new();
+
     for entry in entries {
         if entry.mcversion != game {
             continue;
         }
+
         let mut version = entry.version;
         match neo {
             // Legacy NeoForge entries can include the Minecraft version in the coordinate.
@@ -332,10 +348,12 @@ fn mirror_builds(bytes: &[u8], game: &str, neo: Option<(&str, bool)>) -> Result<
                 }
             }
         }
+
         if version.starts_with(|c: char| c.is_ascii_digit()) && safe_name(&version).is_ok() {
             versions.push(version);
         }
     }
+
     // BMCLAPI can return builds in ingestion order, including older backfills.
     versions.sort_by_cached_key(|v| {
         Reverse((
@@ -347,6 +365,7 @@ fn mirror_builds(bytes: &[u8], game: &str, neo: Option<(&str, bool)>) -> Result<
     });
     versions.dedup();
     ensure!(!versions.is_empty(), "BMCLAPI 缺少 {game} 的加载器版本");
+
     Ok(build_list(versions.iter().map(String::as_str)))
 }
 
@@ -360,6 +379,7 @@ fn stable(version: &str) -> bool {
                     .iter()
                     .any(|marker| part.starts_with(marker))
             });
+
         !has_prerelease
             && base
                 .bytes()
@@ -383,13 +403,16 @@ fn neo_prefix(game: &str) -> Option<String> {
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
     let patch: Option<u32> = parts.next().map(str::parse).transpose().ok()?;
+
     if parts.next().is_some() {
         return None;
     }
+
     if major == 1 {
         if (minor, patch.unwrap_or(0)) < (20, 2) {
             return None;
         }
+
         Some(format!("{minor}.{}.", patch.unwrap_or(0)))
     } else {
         Some(format!("{major}.{minor}.{}.", patch.unwrap_or(0)))
@@ -412,6 +435,7 @@ pub(super) fn coordinate_path(coordinate: &str) -> Result<PathBuf> {
     let name = safe_name(parts.next().context("Maven artifact 缺失")?)?;
     let version = safe_name(parts.next().context("Maven version 缺失")?)?;
     let classifier = parts.next().map(safe_name).transpose()?;
+
     ensure!(parts.next().is_none(), "无效的 Maven 坐标 {coordinate}");
     let extension = safe_name(extension)?;
     let mut path: PathBuf = group.split('.').map(safe_name).collect::<Result<_>>()?;
@@ -419,6 +443,7 @@ pub(super) fn coordinate_path(coordinate: &str) -> Result<PathBuf> {
     path.push(version);
     let classifier = classifier.map_or_else(String::new, |value| format!("-{value}"));
     path.push(format!("{name}-{version}{classifier}.{extension}"));
+
     Ok(path)
 }
 
@@ -429,10 +454,12 @@ fn maven_url(base: &str, path: &Path) -> Result<String> {
     } else {
         &base
     };
+
     let parts: Vec<_> = path
         .iter()
         .map(|part| part.to_str().context("Maven 路径无效"))
         .collect::<Result<_>>()?;
+
     endpoint(base, &parts)
 }
 
@@ -486,6 +513,7 @@ async fn resolve_library(library: &Library, fallback: &str, control: &Control) -
         .unwrap_or(MOJANG_MAVEN);
     let url = maven_url(base, &path)?;
     let relative = Path::new("libraries").join(&path);
+
     if let Some(hash) = library
         .checksums
         .first()
@@ -499,6 +527,7 @@ async fn resolve_library(library: &Library, fallback: &str, control: &Control) -
             None,
         ));
     }
+
     match FileSpec::maven(relative.clone(), url, control).await {
         Err(_) if library.url.is_none() && fallback != MOJANG_MAVEN => {
             FileSpec::maven(relative, maven_url(fallback, &path)?, control).await
@@ -529,6 +558,7 @@ impl LaunchProfile {
             !profile.main_class.trim().is_empty(),
             "加载器配置缺少入口类"
         );
+
         Ok(profile)
     }
 }
@@ -600,10 +630,12 @@ impl ProfileIntegrity {
         };
         let record: Self = serde_json::from_reader(BufReader::new(file))
             .with_context(|| format!("读取加载器校验记录 {}", path.display()))?;
+
         ensure!(
             files::valid_hash(&record.profile.sha1),
             "加载器配置校验值无效"
         );
+
         for (path, digest) in record.outputs.iter().chain(
             record
                 .downloads
@@ -620,11 +652,13 @@ impl ProfileIntegrity {
                 path.display()
             );
         }
+
         Ok(Some(record))
     }
 
     fn write(&self, root: &Path, id: &str, control: &Control) -> Result<()> {
         let record = serde_json::to_vec(self)?;
+
         files::publish(
             &integrity_path(root, id),
             &mut record.as_slice(),
@@ -647,6 +681,7 @@ impl ProfileIntegrity {
         }) {
             return Ok(());
         }
+
         Self {
             profile: FileDigest {
                 sha1: sha1.to_owned(),
@@ -670,6 +705,7 @@ impl Plan {
         if !matches!(&self.script, Some(Script::Forge(script)) if script.needs_mappings()) {
             return Ok(None);
         }
+
         let artifact = artifact.context("缺少官方客户端映射")?;
         Ok(Some(client_mappings(game, artifact)))
     }
@@ -706,6 +742,7 @@ impl Plan {
                 },
             );
         }
+
         ProfileIntegrity {
             profile,
             outputs: generated,
@@ -717,6 +754,7 @@ impl Plan {
 
 pub(super) fn client_mappings(game: &str, artifact: &Artifact) -> FileSpec {
     let label = format!("{game}-client-mappings.txt");
+
     FileSpec::artifact(
         Path::new("versions").join(game).join(&label),
         label,
@@ -738,6 +776,7 @@ pub(super) fn prepare(
         #[cfg(not(target_os = "android"))]
         return standalone::prepare(root, game, selection.loader, build, platform, control);
     }
+
     if let Some(meta) = selection.loader.meta() {
         let url = endpoint(meta, &[game, build, "profile", "json"])?;
         let (bytes, profile) = files::game_metadata(&url, control, |bytes| {
@@ -750,9 +789,11 @@ pub(super) fn prepare(
             .filter(|library| library.supports(platform))
             .collect();
         let mut resolved = BTreeMap::new();
+
         for spec in resolve_libraries(&libraries, MOJANG_MAVEN, control)? {
             resolved.insert(spec.path.clone(), spec);
         }
+
         return Ok(Plan {
             id: profile.id,
             profile: bytes,
@@ -781,7 +822,9 @@ pub(super) fn prepare(
     let path = coordinate_path(&format!("{group}:{artifact}:{build}:installer"))?;
     let url = maven_url(base, &path)?;
     let installer = FileSpec::for_maven(Path::new("installers").join(path), url, control)?;
+
     installer.fetch(root, control, None)?;
+
     forge::prepare(
         root,
         game,

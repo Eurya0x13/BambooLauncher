@@ -46,8 +46,10 @@ class VulkanDriverPackageTest(unittest.TestCase):
             (directory / "TURNIP-NOTICE").write_text("notice")
             (directory / "libvulkan_turnip.so").touch()
             self.assertNotEqual(self.resolve(directory).returncode, 0)
+
             for name in ["panfrost", "turnip"]:
                 (directory / f"libvulkan_{name}.so").write_bytes(b"driver")
+
             self.assertNotEqual(self.resolve(directory).returncode, 0)
 
     def test_launcher_stages_distinct_loaders_and_one_shared_runtime(self):
@@ -55,15 +57,18 @@ class VulkanDriverPackageTest(unittest.TestCase):
             root = Path(temp)
             dest = root / "apk"
             shared = ("libadrenotools.so", "libmain_hook.so", "libhook_impl.so")
+
             for kind, library in [("turnip", "turnip"), ("panvk", "panfrost")]:
                 src = root / kind
                 src.mkdir()
                 loader = f"libbamboo_vulkan_{kind}.so"
                 notice = f"{kind.upper()}-NOTICE"
                 hal = f"libvulkan_{library}.so"
+
                 for name in (*shared, "ADRENOTOOLS-LICENSE", "LINKERNSBYPASS-LICENSE",
                              loader, hal, notice):
                     (src / name).write_text(name)
+
                 command = ["bash", "-euc",
                            'source "$1"; stage_vulkan_driver "$2" "$3"',
                            "test", str(CONFIG), str(src), str(dest)]
@@ -71,6 +76,7 @@ class VulkanDriverPackageTest(unittest.TestCase):
                 self.assertEqual((dest / loader).read_text(), loader)
                 self.assertEqual((dest / hal).read_text(), hal)
                 self.assertEqual((dest / "vulkan-notices" / notice).read_text(), notice)
+
             self.assertEqual(len(list(dest.glob("*.so"))), len(shared) + 4)
             (src / shared[0]).write_text("incompatible")
             self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)

@@ -12,11 +12,14 @@ fn cpu_list(list: &str) -> Option<Vec<u32>> {
     for range in list.trim().split(',') {
         let (first, last) = range.split_once('-').unwrap_or((range, range));
         let (first, last) = (first.parse::<u32>().ok()?, last.parse::<u32>().ok()?);
+
         if first > last || last >= 65536 {
             return None;
         }
+
         ids.extend(first..=last);
     }
+
     Some(ids)
 }
 
@@ -36,13 +39,16 @@ pub(super) fn topology_with_pmu(pmu: &Path) -> Option<Topology> {
     let read_mask = |path: &str| cpu_list(&fs::read_to_string(pmu.join(path)).ok()?);
     let hybrid = read_mask("cpu_core/cpus").zip(read_mask("cpu_atom/cpus"));
     let mut cpus = Vec::new();
+
     for id in allowed {
         let root = PathBuf::from(format!("/sys/devices/system/cpu/cpu{id}"));
         let siblings = fs::read_to_string(root.join("topology/thread_siblings_list")).ok()?;
         let siblings = cpu_list(&siblings)?;
+
         if !siblings.contains(&id) {
             return None;
         }
+
         let core = *siblings.first()?;
         let number = |file: &str| {
             fs::read_to_string(root.join(file))
@@ -71,10 +77,12 @@ pub(super) fn topology_with_pmu(pmu: &Path) -> Option<Topology> {
                 {
                     return None;
                 }
+
                 let shared = cpu_list(&fs::read_to_string(dir.join("shared_cpu_list")).ok()?)?;
                 if !shared.contains(&id) {
                     return None;
                 }
+
                 let size = fs::read_to_string(dir.join("size")).ok()?;
                 let bytes = size
                     .trim()
@@ -82,9 +90,11 @@ pub(super) fn topology_with_pmu(pmu: &Path) -> Option<Topology> {
                     .parse::<u64>()
                     .ok()?
                     .checked_mul(1024)?;
+
                 Some((*shared.first()?, bytes))
             })
         });
+
         cpus.push(Cpu {
             id,
             cache: cache.map(|v| v.0),
@@ -94,6 +104,7 @@ pub(super) fn topology_with_pmu(pmu: &Path) -> Option<Topology> {
             node,
         });
     }
+
     Topology::from_cpus(&cpus)
 }
 
@@ -114,10 +125,12 @@ struct Task<'a> {
 fn parse_stat(line: &str) -> Option<Task<'_>> {
     let (_, rest) = line.split_once('(')?;
     let (name, fields) = rest.rsplit_once(')')?;
+
     // After comm, columns start at state (3). nice is 19, starttime is 22.
     let mut fields = fields.split_ascii_whitespace();
     let nice = fields.nth(16)?.parse().ok()?;
     let start = fields.nth(2)?.parse().ok()?;
+
     Some(Task { name, nice, start })
 }
 
@@ -125,12 +138,14 @@ fn mask(ids: &[u32]) -> io::Result<libc::cpu_set_t> {
     if ids.is_empty() || ids.iter().any(|&id| id >= libc::CPU_SETSIZE as u32) {
         return Err(io::ErrorKind::Unsupported.into());
     }
-    // SAFETY: a zeroed cpu_set_t is the empty mask. Each ID is in bounds.
+
+    // SAFETY: A zeroed cpu_set_t is the empty mask. Each ID is in bounds.
     unsafe {
         let mut cpus = std::mem::zeroed();
         for &id in ids {
             libc::CPU_SET(id as usize, &mut cpus);
         }
+
         Ok(cpus)
     }
 }
@@ -144,18 +159,23 @@ fn set_pool(
     let expected = mask(expected)?;
     let target = mask(target)?;
     let bytes = size_of::<libc::cpu_set_t>();
-    // SAFETY: the kernel receives initialized, correctly sized CPU masks.
+
+    // SAFETY: The kernel receives initialized, correctly sized CPU masks.
     let mut current: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+
     if unsafe { libc::sched_getaffinity(tid as _, bytes, &mut current) } != 0 {
         return Err(io::Error::last_os_error());
     }
+
     // Do not broaden an existing affinity or overwrite a later user change.
     if !unsafe { libc::CPU_EQUAL(&current, &expected) } || !still_member() {
         return Ok(false);
     }
+
     if unsafe { libc::sched_setaffinity(tid as _, bytes, &target) } != 0 {
         return Err(io::Error::last_os_error());
     }
+
     Ok(true)
 }
 
@@ -166,6 +186,7 @@ impl Process {
         let base = parse_stat(&fs::read_to_string(root.join("stat"))?)
             .ok_or(io::ErrorKind::InvalidData)?
             .nice;
+
         Ok(Self {
             _proc: proc,
             tasks: root.join("task"),
@@ -182,14 +203,19 @@ impl Process {
             else {
                 continue;
             };
+
             let path = entry.path().join("stat");
+
             let Ok(line) = fs::read_to_string(&path) else {
                 continue;
             };
+
             let Some(task) = parse_stat(&line) else {
                 continue;
             };
+
             let role = policy.role(task.name);
+
             if let Some(plan) = &policy.placement {
                 scan.bindings
                     .visit(plan, tid, task.start, role, |old, new| {
@@ -204,9 +230,11 @@ impl Process {
                         )
                     });
             }
+
             let Some(role) = role else {
                 continue;
             };
+
             scan.visit(tid, task.start, role, || {
                 // Unprivileged nice increases cannot be undone. Leave any thread
                 // with its own priority alone, including inherited background nice.
@@ -217,13 +245,16 @@ impl Process {
                     Role::Io => 3,
                 };
                 let target = (self.base + delta).min(19);
+
                 if task.nice != self.base || target <= task.nice {
                     return Ok(false);
                 }
+
                 // Revalidate membership, role and creation time right before setpriority.
                 if parse_stat(&fs::read_to_string(&path)?) != Some(task) {
                     return Ok(false);
                 }
+
                 // SAFETY: PRIO_PROCESS changes only the checked Linux TID.
                 if unsafe { libc::setpriority(libc::PRIO_PROCESS, tid, target) } == 0 {
                     Ok(true)
@@ -232,6 +263,7 @@ impl Process {
                 }
             });
         }
+
         Ok(())
     }
 }

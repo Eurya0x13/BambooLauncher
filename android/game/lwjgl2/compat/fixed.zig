@@ -36,6 +36,7 @@ pub const Light = struct {
         const y: f64 = eye[1];
         const z: f64 = eye[2];
         const squared = x * x + y * y + z * z;
+
         if (squared > 0 and std.math.isFinite(squared)) {
             const inverse = 1 / @sqrt(squared);
             self.direction = .{
@@ -74,12 +75,15 @@ pub const State = struct {
         if (cap == 0x0DE1) { // GL_TEXTURE_2D
             const bit = @as(u32, 1) << @as(u5, @intCast(unit));
             const updated = if (value) self.texture_mask | bit else self.texture_mask & ~bit;
+
             if (updated != self.texture_mask) {
                 self.texture_mask = updated;
                 self.changed();
             }
+
             return true;
         }
+
         const state = switch (cap) {
             0x0BC0 => &self.alpha_test,
             0x0B60 => &self.fog.enabled,
@@ -91,10 +95,12 @@ pub const State = struct {
             0x4001 => &self.lights[1].enabled,
             else => return false,
         };
+
         if (state.* != value) {
             state.* = value;
             self.changed();
         }
+
         return true;
     }
 };

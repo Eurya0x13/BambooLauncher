@@ -33,8 +33,10 @@ DEPENDENCIES = {
 def dependency(cache, key):
     repository, directory, name, expected = DEPENDENCIES[key]
     path = cache / name
+
     if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == expected:
         return path
+
     url = f"{repository}/{directory}/{name}"
     for attempt in range(3):
         try:
@@ -46,15 +48,19 @@ def dependency(cache, key):
                                 and error.code not in (408, 429, 500, 502, 503, 504)):
                 raise RuntimeError(f"Failed to download {name} from {url}: {error}") from error
             time.sleep(2 ** attempt)
+
     if hashlib.sha256(payload).hexdigest() != expected:
         raise ValueError(f"Checksum mismatch for {name}")
+
     with tempfile.NamedTemporaryFile(dir=cache, delete=False) as output:
         pending = Path(output.name)
         output.write(payload)
+
     try:
         pending.replace(path)
     finally:
         pending.unlink(missing_ok=True)
+
     return path
 
 
@@ -66,18 +72,23 @@ def jdk(tool, *args):
 
 def pack(path, root, classes, premain=None, license_file=None):
     path.parent.mkdir(parents=True, exist_ok=True)
+
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
         staging = Path(pending.name)
+
     try:
         with ZipFile(staging, "w", ZIP_DEFLATED) as jar:
             if premain:
                 manifest = f"Manifest-Version: 1.0\nPremain-Class: {premain}\n\n"
                 jar.writestr(ZipInfo("META-INF/MANIFEST.MF"), manifest, ZIP_DEFLATED)
+
             for entry in sorted(classes):
                 jar.writestr(ZipInfo(entry.relative_to(root).as_posix()), entry.read_bytes(),
                              ZIP_DEFLATED)
+
             if license_file:
                 jar.writestr(ZipInfo(license_file.name), license_file.read_bytes(), ZIP_DEFLATED)
+
         if not path.is_file() or staging.read_bytes() != path.read_bytes():
             staging.replace(path)
     finally:
@@ -101,6 +112,7 @@ def build(cache, output, bootstrap):
     sources = [source for package in ("agent", "terrain", "input")
                for source in (platform / package).glob("*.java")]
     compile_path = [asm, tree, dependency(cache, "lwjgl"), dependency(cache, "vulkan")]
+
     with tempfile.TemporaryDirectory(prefix="bamboo-minecraft-agent-") as temporary:
         stage = Path(temporary)
         classes = stage / "classes"

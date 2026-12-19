@@ -23,6 +23,7 @@ pub(super) fn register(lua: &Lua) -> mlua::Result<()> {
         module.data("log_path", |path: String| {
             Ok(launch::log_path(PathBuf::from(path).as_path()))
         })?;
+
         module.function("start", |lua, request: Value| {
             let (control, events) = launch::start(decode(lua, request)?).map_err(native_error)?;
             lua.create_userdata(Launch { control, events })
@@ -111,9 +112,11 @@ fn view(lua: &Lua, event: Event) -> mlua::Result<Table> {
         Event::Cancelled => "cancelled",
         Event::Finished(result) => {
             data.raw_set("success", result.is_ok())?;
+
             if let Err(error) = result {
                 data.raw_set("error", format!("{error:#}"))?;
             }
+
             "finished"
         }
     };

@@ -42,6 +42,7 @@ pub(crate) fn tabs(
             let on_select = Rc::clone(&on_select);
             let is_selected = index == selected;
             let measured = Rc::clone(&measured);
+
             TEXT_LABEL.apply(
                 Tab::new(index)
                     .accessibility_label(label)
@@ -76,6 +77,7 @@ pub(crate) fn tabs(
                         } else {
                             style
                         };
+
                         style.shadow(vec![BoxShadow {
                             color: colors.focus_ring,
                             offset: point(Pixels::ZERO, Pixels::ZERO),
@@ -95,6 +97,7 @@ pub(crate) fn tabs(
                     .child(label),
             )
         }));
+
     UnderlinedTabs {
         id,
         tabs,
@@ -126,7 +129,9 @@ impl TabUnderline {
         if self.from == self.to {
             return self.to;
         }
+
         let remaining = 1. - motion_progress(self.started, now, MOTION_NORMAL);
+
         (
             self.to.0 + (self.from.0 - self.to.0) * remaining,
             self.to.1 + (self.from.1 - self.to.1) * remaining,
@@ -148,6 +153,7 @@ impl RenderOnce for UnderlinedTabs {
             color,
             ..
         } = self;
+
         div()
             .relative()
             .id(self.id)
@@ -182,13 +188,17 @@ impl RenderOnce for UnderlinedTabs {
                                 started: now,
                             },
                         };
+
                         state.set(Some(underline));
+
                         if underline.from != underline.to
                             && now.duration_since(underline.started) < MOTION_NORMAL
                         {
                             window.request_animation_frame();
                         }
+
                         let (left, width) = underline.position(now);
+
                         Some(Bounds::new(
                             point(bounds.left() + left, bounds.bottom() - STROKE_FOCUS),
                             size(width, STROKE_FOCUS),
@@ -236,6 +246,7 @@ pub(crate) fn labeled_checkbox(
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let label = label.into();
+
     checkbox(id, label.clone(), checked, false, disabled, on_change)
         .min_h(BUTTON_MEDIUM)
         .justify_start()
@@ -245,6 +256,7 @@ pub(crate) fn labeled_checkbox(
 
 pub(crate) fn choice_mark(selected: bool, cx: &App) -> Div {
     let colors = palette(cx);
+
     div()
         .size(ICON_SMALL)
         .flex_shrink_0()
@@ -370,11 +382,13 @@ pub(crate) fn progress(
 ) -> Stateful<Div> {
     let colors = palette(cx);
     let id = id.into();
+
     let fraction = if fraction.is_finite() {
         fraction.clamp(0., 1.)
     } else {
         0.
     };
+
     div()
         .id(id.clone())
         .role(Role::ProgressIndicator)
@@ -413,8 +427,10 @@ impl RenderOnce for ProgressFill {
         });
         let state = state.read(cx);
         let transition = state.get().advance(self.fraction, now, cx.reduce_motion());
+
         state.set(transition);
         let (fraction, _) = transition.sample(now, window);
+
         div().h_full().w(relative(fraction)).bg(self.color)
     }
 }
@@ -432,6 +448,7 @@ pub(crate) fn loading_indicator(
     cx: &App,
 ) -> impl IntoElement {
     let colors = palette(cx);
+
     TEXT_LABEL.apply(
         div()
             .id(id)
@@ -492,6 +509,7 @@ pub(crate) fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App)
     let Some(marker) = tone.marker() else {
         return status_text(label, tone, cx);
     };
+
     TEXT_LABEL.apply(
         div()
             .flex()
@@ -520,6 +538,7 @@ pub(crate) fn tag(
     } else {
         (colors.surface_selected, colors.on_selected)
     };
+
     TEXT_CAPTION.apply(
         div()
             .flex()

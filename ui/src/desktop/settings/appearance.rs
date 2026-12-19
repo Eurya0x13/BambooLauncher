@@ -102,12 +102,14 @@ impl Default for Preferences {
 impl Preferences {
     fn apply_motion(&self, cx: &mut App) {
         use gpui_kit::base::{ReduceMotionPreference, set_reduce_motion_preference};
+
         if let Some(reduce) = self.reduce_motion {
             let preference = if reduce {
                 ReduceMotionPreference::Reduce
             } else {
                 ReduceMotionPreference::Allow
             };
+
             set_reduce_motion_preference(preference, cx);
         }
     }
@@ -116,6 +118,7 @@ impl Preferences {
         let Some(path) = preferences_path() else {
             return Ok(Self::default());
         };
+
         let mut saved: Self = match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -126,6 +129,7 @@ impl Preferences {
                 {
                     defaults.mode = mode;
                 }
+
                 defaults
             }
             Err(error) => return Err(error.into()),
@@ -134,6 +138,7 @@ impl Preferences {
         saved.opacity = saved.opacity.min(100);
         saved.blur = saved.blur.min(24);
         saved.scale = saved.scale.clamp(80, 150);
+
         Ok(saved)
     }
 
@@ -162,6 +167,7 @@ impl RangeKind {
             Self::Blur => (0, 24, 1, state.blur),
             Self::Scale => (80, 150, 5, state.scale),
         };
+
         RangeControl {
             state: cx.new(|_| {
                 SliderState::new()
@@ -261,6 +267,7 @@ impl AppearanceSettings {
                     view.choose_wallpaper(window, cx);
                     return;
                 }
+
                 view.appearance.saved.background = *source;
                 view.refresh_wallpaper(window, cx);
                 view.save_appearance(cx);
@@ -277,6 +284,7 @@ impl AppearanceSettings {
                         (RangeKind::Opacity, SliderEvent::Change(value)) => {
                             let was_hidden = saved.opacity == 0;
                             saved.opacity = value.end().round() as u8;
+
                             if was_hidden && saved.opacity > 0 {
                                 view.refresh_wallpaper(window, cx);
                             }
@@ -286,6 +294,7 @@ impl AppearanceSettings {
                             if saved.blur == blur {
                                 return;
                             }
+
                             saved.blur = blur;
                             view.refresh_wallpaper(window, cx);
                         }
@@ -299,15 +308,18 @@ impl AppearanceSettings {
                             if saved.scale == scale {
                                 return;
                             }
+
                             saved.scale = scale;
                         }
                         (_, SliderEvent::Release(_)) => return,
                     }
+
                     view.save_appearance(cx);
                 })
                 .detach();
                 control
             });
+
         (
             Self {
                 saved,
@@ -354,7 +366,9 @@ impl AppearanceSettings {
         if self.saved.opacity == 0 {
             return None;
         }
+
         let source = self.saved.background;
+
         self.wallpapers
             .get(&source)
             .and_then(|cached| cached.rendered.as_ref().map(|(_, image)| image))
@@ -411,9 +425,11 @@ impl AppearanceSettings {
     pub(crate) fn apply_theme(&self, window: &Window, cx: &mut App) {
         let appearance = self.saved.mode.resolve(window);
         let mut colors = appearance.default_palette();
+
         if let Some(accent) = self.saved.accent {
             colors = accent_palette(appearance, colors, accent);
         }
+
         appearance.apply_palette(colors, cx);
     }
 
@@ -422,6 +438,7 @@ impl AppearanceSettings {
             self.saved.save()?;
             self.save_pending = false;
         }
+
         Ok(())
     }
 }
@@ -430,6 +447,7 @@ fn accent_palette(appearance: Appearance, mut colors: Palette, accent: u32) -> P
     let seed: Hsla = rgb(accent).into();
     let dark = matches!(appearance, Appearance::Dark);
     let tone = |lightness, saturation: f32| hsla(seed.h, seed.s.min(saturation), lightness, 1.);
+
     colors.accent = tone(if dark { 0.75 } else { 0.29 }, 0.63);
     colors.on_accent = if dark {
         tone(0.12, 0.30)
@@ -491,6 +509,7 @@ impl AppShell {
     pub(crate) fn refresh_wallpaper(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.appearance;
         let source = state.saved.background;
+
         if state
             .wallpaper_task
             .as_ref()
@@ -499,21 +518,27 @@ impl AppShell {
             // The active render picks up the latest slider value on completion.
             return;
         }
+
         state.wallpaper_task = None;
+
         if let Some((_, image)) = state.preview.take() {
             cx.drop_image(image, Some(window));
         }
+
         if source == Background::Solid || state.saved.opacity == 0 {
             return;
         }
+
         let blur = state.saved.blur;
         if state.rendered_blur(source) == Some(blur) {
             return;
         }
+
         let cached = state
             .wallpapers
             .get(&source)
             .map(|wallpaper| wallpaper.pixels.clone());
+
         if cached.is_none() {
             let preview = match source {
                 Background::Builtin => wallpaper::first_frame(None, blur),
@@ -524,6 +549,7 @@ impl AppShell {
             };
             state.preview = preview.map(|image| (source, image));
         }
+
         let needs_preview = state.preview.is_none();
         let task = cx.spawn_in(window, async move |view, cx| {
             let outcome = cx
@@ -550,11 +576,13 @@ impl AppShell {
                 if state.rendered_blur(source) == Some(requested) {
                     return;
                 }
+
                 match outcome {
                     Ok((pixels, image, pending_cache)) => {
                         if let Some((_, preview)) = state.preview.take() {
                             cx.drop_image(preview, Some(window));
                         }
+
                         if let Some(cache) = pending_cache {
                             let original = pixels.clone();
                             cx.background_executor()
@@ -563,6 +591,7 @@ impl AppShell {
                                 })
                                 .detach();
                         }
+
                         let previous = state.wallpapers.insert(
                             source,
                             CachedWallpaper {
@@ -570,11 +599,14 @@ impl AppShell {
                                 rendered: Some((blur, image)),
                             },
                         );
+
                         if let Some((_, image)) = previous.and_then(|wallpaper| wallpaper.rendered)
                         {
                             cx.drop_image(image, Some(window));
                         }
+
                         cx.notify();
+
                         if requested != blur {
                             view.refresh_wallpaper(window, cx);
                         }
@@ -583,6 +615,7 @@ impl AppShell {
                         if let Some((_, image)) = state.preview.take() {
                             cx.drop_image(image, Some(window));
                         }
+
                         view.appearance.saved.background = Background::Solid;
                         view.appearance.source.update(cx, |state, cx| {
                             state.set_selected_value(&Background::Solid, window, cx)
@@ -603,9 +636,11 @@ impl AppShell {
         let Some(path) = Background::Custom.path() else {
             return;
         };
+
         if self.appearance.pick_in_progress {
             return;
         }
+
         self.appearance.pick_in_progress = true;
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -619,6 +654,7 @@ impl AppShell {
                 else {
                     return Ok(None);
                 };
+
                 cx.background_executor()
                     .spawn(async move {
                         let pixels = wallpaper::open(&source)?;
@@ -631,6 +667,7 @@ impl AppShell {
             let _ = view.update_in(cx, |view, window, cx| {
                 let state = &mut view.appearance;
                 state.pick_in_progress = false;
+
                 match outcome {
                     Ok(Some(image)) => {
                         state.wallpaper_task = None;
@@ -645,10 +682,12 @@ impl AppShell {
                                 rendered: None,
                             },
                         );
+
                         if let Some((_, image)) = previous.and_then(|wallpaper| wallpaper.rendered)
                         {
                             cx.drop_image(image, Some(window));
                         }
+
                         view.refresh_wallpaper(window, cx);
                         view.save_appearance(cx);
                     }
@@ -667,6 +706,7 @@ impl AppShell {
                         );
                     }
                 }
+
                 cx.notify();
             });
         })

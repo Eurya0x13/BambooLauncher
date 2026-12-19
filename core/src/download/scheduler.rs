@@ -37,6 +37,7 @@ where
     let mut pending = 0;
     let mut worker = 0;
     let mut exhausted = false;
+
     futures_util::pin_mut!(batches);
     let result: Result<()> = async {
         while !exhausted || pending != 0 || !running.is_empty() {
@@ -85,15 +86,18 @@ where
                 }
             }
         }
+
         control.check_cancelled()
     }
     .await;
+
     if result.is_err() {
         // Preserve the initial error. Let active writes and publications exit
         // through their normal cancellation paths before returning it.
         control.cancel();
         while running.next().await.is_some() {}
     }
+
     result
 }
 

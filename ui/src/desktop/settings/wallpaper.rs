@@ -35,6 +35,7 @@ pub(super) fn first_frame(custom: Option<&Path>, blur: u8) -> Option<Arc<RenderI
     } else {
         preview::decode(BUILTIN_PREVIEW)?
     };
+
     Some(render(
         &small,
         (f32::from(blur) / scale as f32).round() as u8,
@@ -71,11 +72,13 @@ fn decode(mut reader: ImageReader<impl std::io::BufRead + std::io::Seek>) -> Res
     reader.limits(limits);
     let image = reader.decode()?;
     let (width, height) = (image.width(), image.height());
+
     let image = if width.max(height) > MAX_RENDER_DIMENSION {
         image.thumbnail(MAX_RENDER_DIMENSION, MAX_RENDER_DIMENSION)
     } else {
         image
     };
+
     Ok(image.into_rgba8())
 }
 
@@ -87,9 +90,11 @@ fn source_stamp(file: &File) -> io::Result<[u8; 20]> {
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
     let mut stamp = [0; 20];
+
     stamp[..8].copy_from_slice(&metadata.len().to_le_bytes());
     stamp[8..16].copy_from_slice(&time.as_secs().to_le_bytes());
     stamp[16..].copy_from_slice(&time.subsec_nanos().to_le_bytes());
+
     Ok(stamp)
 }
 
@@ -114,10 +119,12 @@ impl PreviewCache {
         if stamp != self.stamp || length > (preview::MAX_BYTES + stamp.len()) as u64 {
             return None;
         }
+
         let mut bytes = Vec::with_capacity(length as usize);
         file.take(preview::MAX_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
+
         preview::decode(&bytes)
     }
 
@@ -126,6 +133,7 @@ impl PreviewCache {
         temp.write_all(&self.stamp)?;
         temp.write_all(&preview::encode(image))?;
         temp.persist(&self.path)?;
+
         Ok(())
     }
 }
@@ -141,6 +149,7 @@ pub(super) fn open_managed(
     } else {
         None
     };
+
     Ok((read_image(file)?, cache))
 }
 
@@ -159,6 +168,7 @@ pub(super) fn save(image: &RgbaImage, path: &Path) -> Result<()> {
     if let Some(cache) = PreviewCache::for_source(path, &file) {
         let _ = cache.write(image);
     }
+
     Ok(())
 }
 
@@ -176,6 +186,7 @@ pub(super) fn render(image: &RgbaImage, blur: u8) -> Arc<RenderImage> {
         };
         let factor = factor.min(image.width().min(image.height()) / 32).max(1);
         let reduced;
+
         let source = if factor > 1 {
             reduced = image::imageops::thumbnail(
                 image,
@@ -186,12 +197,15 @@ pub(super) fn render(image: &RgbaImage, blur: u8) -> Arc<RenderImage> {
         } else {
             image
         };
+
         image::imageops::fast_blur(source, f32::from(blur) / factor as f32)
     };
+
     // GPUI uploads RenderImage frames in BGRA order.
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);
     }
+
     Arc::new(RenderImage::new(vec![Frame::new(image)]))
 }
 

@@ -35,11 +35,14 @@ final class StartupModProgress {
                 if (type != null || (!LOADER.equals(name) && !CONTROLLER.equals(name) &&
                         !CLIENT_HANDLER.equals(name)))
                     return null;
+
                 try {
                     Class.forName(SIGNALS.replace('/', '.'), false, loader);
                     if (!CONTROLLER.equals(name)) return patch(name, input, null);
+
                     try (InputStream resource = loader.getResourceAsStream(BAR + ".class")) {
                         if (resource == null) return null;
+
                         ClassNode bar = new ClassNode();
                         new ClassReader(resource).accept(bar, ClassReader.SKIP_CODE);
                         return patch(name, input, bar);
@@ -60,6 +63,7 @@ final class StartupModProgress {
             MethodNode load = method(owner, "loadMods", "(Ljava/util/List;)V");
             if (load == null) load = method(owner, "loadMods", "()V");
             if (load == null) return null;
+
             load.instructions.insert(new MethodInsnNode(INVOKESTATIC, SIGNALS, "mods", "()V",
                     false));
         } else if (CLIENT_HANDLER.equals(name)) {
@@ -67,6 +71,7 @@ final class StartupModProgress {
             if (query == null || (query.access & (ACC_STATIC | ACC_PUBLIC)) != ACC_PUBLIC ||
                     !isClientPrompt(query))
                 return null;
+
             // The synchronous query pumps its own loading screen until the user answers.
             query.instructions.insert(new MethodInsnNode(INVOKESTATIC, SIGNALS, "showGamePrompt",
                     "()V", false));
@@ -74,16 +79,20 @@ final class StartupModProgress {
             if (bar == null || !BAR.equals(bar.name) || (bar.access & ACC_PUBLIC) == 0
                     || !publicGetter(bar, "getStep") || !publicGetter(bar, "getSteps")
                     || method(owner, PUBLISH, PUBLISH_ARGS) != null) return null;
+
             // Forge spells the method "propogate" in its binary API.
             MethodNode dispatch = method(owner, "propogateStateMessage", "(L" + EVENT + ";)V");
             if (dispatch == null || (dispatch.access & ACC_STATIC) != 0 || !addCounts(dispatch))
                 return null;
+
             owner.methods.add(publisher());
         } else {
             return null;
         }
+
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         owner.accept(writer);
+
         return writer.toByteArray();
     }
 
@@ -91,16 +100,19 @@ final class StartupModProgress {
         boolean opensScreen = false, checksQuery = false;
         for (AbstractInsnNode insn : method.instructions) {
             if (!(insn instanceof MethodInsnNode)) continue;
+
             MethodInsnNode call = (MethodInsnNode) insn;
             if (call.getOpcode() == INVOKESPECIAL && call.name.equals("<init>") &&
                     call.desc.equals("(L" + QUERY + ";)V") &&
                     (call.owner.equals(CLIENT + "GuiNotification") ||
                         call.owner.equals(CLIENT + "GuiConfirmation")))
                 opensScreen = true;
+
             if (call.getOpcode() == INVOKEVIRTUAL && call.owner.equals(QUERY) &&
                     call.name.equals("isSynchronous") && call.desc.equals("()Z"))
                 checksQuery = true;
         }
+
         return opensScreen && checksQuery;
     }
 
@@ -109,8 +121,10 @@ final class StartupModProgress {
         MethodInsnNode delivery = null;
         MethodInsnNode pop = null;
         boolean stepped = false;
+
         for (AbstractInsnNode insn : dispatch.instructions) {
             if (!(insn instanceof MethodInsnNode)) continue;
+
             MethodInsnNode call = (MethodInsnNode) insn;
             if (call.owner.equals(MANAGER) && call.name.equals("push")
                     && (call.desc.equals("(Ljava/lang/String;IZ)L" + BAR + ";")
@@ -118,20 +132,25 @@ final class StartupModProgress {
                 AbstractInsnNode size = previous(call);
                 if (call.desc.startsWith("(Ljava/lang/String;IZ")) size = previous(size);
                 if (!(size instanceof MethodInsnNode)) return false;
+
                 MethodInsnNode count = (MethodInsnNode) size;
                 if (!count.owner.equals("java/util/List") || !count.name.equals("size") ||
                         !count.desc.equals("()I"))
                     return false;
+
                 AbstractInsnNode source = previous(size);
                 if (!(source instanceof FieldInsnNode)) return false;
+
                 FieldInsnNode list = (FieldInsnNode) source;
                 if (!list.owner.equals(CONTROLLER) || !list.name.equals("activeModList")
                         || list.getOpcode() != GETFIELD) return false;
+
                 AbstractInsnNode next = insn.getNext();
                 while (next != null && next.getOpcode() < 0) next = next.getNext();
                 if (storedBar != null || !(next instanceof VarInsnNode) ||
                         next.getOpcode() != ASTORE)
                     return false;
+
                 storedBar = (VarInsnNode) next;
             } else if (call.owner.equals(BAR) && call.name.equals("step") &&
                     call.desc.equals("(Ljava/lang/String;)V")) {
@@ -147,20 +166,26 @@ final class StartupModProgress {
                 if (delivery == null || pop != null || !(bar instanceof VarInsnNode) ||
                         bar.getOpcode() != ALOAD || ((VarInsnNode) bar).var != storedBar.var)
                     return false;
+
                 pop = call;
             }
         }
+
         if (pop == null) return false;
+
         dispatch.instructions.insert(storedBar, publish(storedBar.var));
         dispatch.instructions.insert(delivery, publish(storedBar.var));
         dispatch.instructions.insert(pop, publish(-1));
+
         return true;
     }
 
     private static AbstractInsnNode previous(AbstractInsnNode insn) {
         if (insn == null) return null;
+
         AbstractInsnNode before = insn.getPrevious();
         while (before != null && before.getOpcode() < 0) before = before.getPrevious();
+
         return before;
     }
 
@@ -169,6 +194,7 @@ final class StartupModProgress {
         code.add(new VarInsnNode(ALOAD, 1));
         code.add(barSlot < 0 ? new InsnNode(ACONST_NULL) : new VarInsnNode(ALOAD, barSlot));
         code.add(new MethodInsnNode(INVOKESTATIC, CONTROLLER, PUBLISH, PUBLISH_ARGS, false));
+
         return code;
     }
 
@@ -178,6 +204,7 @@ final class StartupModProgress {
         LabelNode done = new LabelNode();
         LabelNode counted = new LabelNode();
         InsnList code = method.instructions;
+
         // Compare the actual event type; its description can be localized, and later events reuse
         // this bar.
         code.add(new LdcInsnNode("net.minecraftforge.fml.common.event.FMLConstructionEvent"));
@@ -203,6 +230,7 @@ final class StartupModProgress {
         code.add(done);
         code.add(new FrameNode(F_SAME, 0, null, 0, null));
         code.add(new InsnNode(RETURN));
+
         return method;
     }
 
@@ -216,6 +244,7 @@ final class StartupModProgress {
             if (method.name.equals(name) && method.desc.equals(desc)
                     && (method.access & (ACC_ABSTRACT | ACC_NATIVE)) == 0) return method;
         }
+
         return null;
     }
 }

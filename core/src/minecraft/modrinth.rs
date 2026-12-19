@@ -230,6 +230,7 @@ impl VersionFile {
                 file_type,
                 Some("required-resource-pack" | "optional-resource-pack")
             );
+
         supported
             && (main_pack || matches!(file_type, None | Some("unknown")))
             && (1..=files::ARTIFACT_LIMIT).contains(&self.size)
@@ -307,6 +308,7 @@ async fn search_page(
     if args.kind != ProjectType::Content(ContentKind::DataPack) {
         facets.push(vec!["client_side!=unsupported".into()]);
     }
+
     if !games.is_empty() {
         facets.push(
             games
@@ -315,12 +317,15 @@ async fn search_page(
                 .collect(),
         );
     }
+
     if let Some(loader) = args.loader.and_then(loader_code) {
         facets.push(vec![format!("categories:{loader}")]);
     }
+
     if let Some(category) = args.category {
         facets.push(vec![format!("categories:{category}")]);
     }
+
     let mut url = Url::parse(&format!("{API}/search"))?;
     url.query_pairs_mut()
         .append_pair("query", &args.query)
@@ -328,6 +333,7 @@ async fn search_page(
         .append_pair("index", args.sort)
         .append_pair("limit", &limit.to_string())
         .append_pair("offset", &args.offset.to_string());
+
     api_get(&url, control).await
 }
 
@@ -339,6 +345,7 @@ pub fn pack_game_versions(
     if catalog.is_empty() {
         return Ok(HashSet::new());
     }
+
     let args = Search {
         kind: ProjectType::Pack,
         query: String::new(),
@@ -349,6 +356,7 @@ pub fn pack_game_versions(
         offset: 0,
     };
     let control = Control::default();
+
     let mut available: HashSet<_> = if initial {
         transfer::run(search_page(&control, &args, &[], 100))?
             .hits
@@ -358,18 +366,22 @@ pub fn pack_game_versions(
     } else {
         HashSet::new()
     };
+
     let remaining: Vec<_> = catalog
         .iter()
         .filter(|name| !available.contains(*name))
         .map(String::as_str)
         .collect();
+
     // Split into at most four independent searches, sharing one host budget.
     let searches = remaining
         .chunks(remaining.len().div_ceil(4).max(64))
         .map(|portion| discover_pack_games(&control, &args, portion));
+
     for found in transfer::run(futures_util::future::try_join_all(searches))? {
         available.extend(found);
     }
+
     Ok(available)
 }
 
@@ -385,12 +397,16 @@ async fn discover_pack_games(
             .copied()
             .filter(|name| !available.contains(*name))
             .collect();
+
         while !remaining.is_empty() {
             let limit = if remaining.len() == 1 { 1 } else { PAGE_SIZE };
+
             let page = search_page(control, args, &remaining, limit).await?;
+
             if page.hits.is_empty() {
                 break;
             }
+
             let before = remaining.len();
             available.extend(
                 page.hits
@@ -404,6 +420,7 @@ async fn discover_pack_games(
             );
         }
     }
+
     Ok(available)
 }
 
@@ -453,6 +470,7 @@ impl SpecialVersionKind {
             ]
         );
         let legacy = matches!(lower.as_bytes(), [b'a' | b'b', b'0'..=b'9', ..]);
+
         if crate::minecraft::is_april_version(id) {
             Some(Self::April)
         } else if lower.contains("-pre") {
@@ -495,14 +513,17 @@ impl GameVersions {
         let mut remaining: HashSet<_> = supported.iter().map(String::as_str).collect();
         let mut labels = Vec::new();
         let mut run = Vec::new();
+
         let append_run = |labels: &mut Vec<String>, run: &mut Vec<&str>| {
             if let [first, .., last] = run.as_slice() {
                 labels.push(format!("{first}–{last}"));
             } else {
                 labels.extend(run.iter().map(|version| (*version).to_owned()));
             }
+
             run.clear();
         };
+
         for version in &self.releases {
             if remaining.remove(version.as_str()) {
                 run.push(version.as_str());
@@ -510,6 +531,7 @@ impl GameVersions {
                 append_run(&mut labels, &mut run);
             }
         }
+
         append_run(&mut labels, &mut run);
         let mut special = BTreeMap::<_, Vec<String>>::new();
         for version in supported
@@ -526,6 +548,7 @@ impl GameVersions {
                 None => labels.push(version.clone()),
             }
         }
+
         SupportedGameVersions {
             releases: labels,
             special,
@@ -563,6 +586,7 @@ pub fn game_versions() -> Result<GameVersions> {
                 .map(|kind| (tag.version.clone(), kind))
         })
         .collect();
+
     Ok(GameVersions {
         releases: releases.into_iter().map(|(_, version)| version).collect(),
         names: tags.into_iter().map(|tag| tag.version).collect(),
@@ -573,9 +597,11 @@ pub fn game_versions() -> Result<GameVersions> {
 pub fn mod_icon_url(project_id: &str) -> Option<String> {
     let id = checked_id(project_id).ok()?;
     let details: DependencyProject = api(&Url::parse(&format!("{API}/project/{id}")).ok()?).ok()?;
+
     if details.id != id || details.project_type != "mod" {
         return None;
     }
+
     details.icon_url.filter(|url| files::modrinth_cdn(url))
 }
 
@@ -594,11 +620,13 @@ pub fn icon_artwork(url: &str) -> Result<image::DynamicImage> {
     let image = crate::images::decode(&fetch_icon(url)?).context("无法解码 Modrinth 图标")?;
     let (width, height) = (image.width(), image.height());
     let edge = width.min(height);
+
     let square = if width == height {
         image
     } else {
         image.crop_imm((width - edge) / 2, (height - edge) / 2, edge, edge)
     };
+
     Ok(if edge > crate::images::MAX_ICON_EDGE {
         crate::images::icon_at_size(&square, crate::images::MAX_ICON_EDGE).into()
     } else {
@@ -618,12 +646,15 @@ pub fn versions(
         _ => loader.and_then(loader_code),
     };
     let mut url = Url::parse(&format!("{API}/project/{project}/version"))?;
+
     {
         let mut query = url.query_pairs_mut();
         query.append_pair("include_changelog", "false");
+
         if let Some(game) = game {
             query.append_pair("game_versions", &serde_json::to_string(&[game])?);
         }
+
         if let Some(loader) = loader {
             query.append_pair("loaders", &serde_json::to_string(&[loader])?);
         }
@@ -639,6 +670,7 @@ pub fn versions(
             .cmp(&(b.version_type != "release"))
             .then_with(|| b.date_published.cmp(&a.date_published))
     });
+
     Ok(versions.into_iter().map(Arc::new).collect())
 }
 
@@ -662,6 +694,7 @@ impl ModRecord {
         {
             return Some(format!("https://www.curseforge.com/projects/{id}"));
         }
+
         let id = matched_modrinth_id.unwrap_or(&self.project_id);
         Some(format!("https://modrinth.com/mod/{}", checked_id(id).ok()?))
     }
@@ -723,10 +756,12 @@ impl InstallPlan<'_> {
             "「{title}」的版本 {} 与目标实例不兼容",
             version.version_number
         );
+
         if let Some(resolved) = self.resolved.get(&version.project_id) {
             ensure!(resolved == &version.id, "「{title}」需要两个不同的版本");
             return Ok(());
         }
+
         if let Some(item) = self.installed_version(&version.project_id) {
             ensure!(
                 item.record.version_id == version.id && item.enabled,
@@ -736,6 +771,7 @@ impl InstallPlan<'_> {
             );
             return Ok(());
         }
+
         ensure!(
             self.resolved.len() < MAX_MODS_PER_INSTALL,
             "此模组的依赖数量过多"
@@ -743,6 +779,7 @@ impl InstallPlan<'_> {
         let file = version.main_file().context("没有可安装的主 JAR 文件")?;
         self.resolved
             .insert(version.project_id.clone(), version.id.clone());
+
         for dependency in &version.dependencies {
             match dependency.dependency_type.as_str() {
                 "required" => self.add_required(dependency)?,
@@ -750,6 +787,7 @@ impl InstallPlan<'_> {
                 _ => {}
             }
         }
+
         self.files.push(FileSpec::new(
             PathBuf::from(&file.filename),
             file.filename.clone(),
@@ -764,11 +802,13 @@ impl InstallPlan<'_> {
             version: version.version_number.clone(),
             filename: file.filename.clone(),
         });
+
         Ok(())
     }
 
     fn add_required(&mut self, dependency: &Dependency) -> Result<()> {
         self.control.checkpoint()?;
+
         if let Some(project) = dependency.project_id.as_deref() {
             if let Some(id) = self.resolved.get(project) {
                 ensure!(
@@ -780,6 +820,7 @@ impl InstallPlan<'_> {
                 );
                 return Ok(());
             }
+
             if let Some(item) = self.installed_version(project) {
                 ensure!(
                     item.enabled
@@ -794,6 +835,7 @@ impl InstallPlan<'_> {
                 return Ok(());
             }
         }
+
         let version = if let Some(id) = dependency.version_id.as_deref() {
             let id = checked_id(id)?;
             let version: Version = api(&Url::parse(&format!("{API}/version/{id}"))?)?;
@@ -822,8 +864,10 @@ impl InstallPlan<'_> {
                 dependency.file_name.as_deref().unwrap_or("（未命名）")
             );
         };
+
         let project = checked_id(&version.project_id)?;
         let details: DependencyProject = api(&Url::parse(&format!("{API}/project/{project}"))?)?;
+
         ensure!(
             details.id == project
                 && details.project_type == "mod"
@@ -831,6 +875,7 @@ impl InstallPlan<'_> {
             "「{}」无法作为客户端模组安装",
             details.title
         );
+
         self.add(&details.title, &version)
     }
 
@@ -854,6 +899,7 @@ impl InstallPlan<'_> {
             let installed = self.request.installed.iter().find(|item| {
                 item.enabled && matches(&item.record.project_id, &item.record.version_id)
             });
+
             if let Some(name) = planned
                 .map(|item| &item.name)
                 .or_else(|| installed.map(|item| &item.record.name))
@@ -861,6 +907,7 @@ impl InstallPlan<'_> {
                 anyhow::bail!("「{title}」与「{name}」冲突");
             }
         }
+
         Ok(())
     }
 }
@@ -892,6 +939,7 @@ fn plan_install(
     plan.add(&request.title, &request.version)?;
     plan.check_conflicts()?;
     plan.records.reverse();
+
     if let Ok(root) = super::data_dir() {
         super::local_mods::LocalModFiles::attach(
             &root,
@@ -900,6 +948,7 @@ fn plan_install(
             control,
         )?;
     }
+
     Ok((plan.records, plan.files))
 }
 
@@ -918,6 +967,7 @@ pub(super) fn stage_mod_files(
             record.filename
         );
     }
+
     let directory = tempfile::Builder::new()
         .prefix(".mod-download-")
         .tempdir_in(instance)
@@ -927,6 +977,7 @@ pub(super) fn stage_mod_files(
     fetch_batch(directory.path(), control, files)?;
     control.stage(Stage::Save, None);
     control.checkpoint()?;
+
     Ok(StagedMods { directory, records })
 }
 

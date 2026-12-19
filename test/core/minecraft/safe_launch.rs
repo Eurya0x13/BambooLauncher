@@ -4,6 +4,7 @@ use super::*;
 fn safe_launch_excludes_only_selected_content_and_never_exposes_worlds() -> Result<()> {
     let root = tempfile::tempdir()?;
     let game = root.path().join("shared/game");
+
     for dir in [
         "mods",
         "shaderpacks",
@@ -14,11 +15,13 @@ fn safe_launch_excludes_only_selected_content_and_never_exposes_worlds() -> Resu
         fs::create_dir_all(game.join(dir))?;
         fs::write(game.join(dir).join("a"), b"original")?;
     }
+
     fs::write(game.join("config/iris.properties"), b"enableShaders=true")?;
     fs::write(
         game.join("options.txt"),
         "resourcePacks:[\"test\"]\nlang:en_us\n",
     )?;
+
     for flags in 1..8 {
         let skip = Exclusions {
             mods: flags & 1 != 0,
@@ -29,6 +32,7 @@ fn safe_launch_excludes_only_selected_content_and_never_exposes_worlds() -> Resu
         session.prepare(&root.path().join("shared"), &Control::default())?;
         let temp = session.root().join("game");
         assert!(!temp.join("saves").exists());
+
         for (name, omitted) in [
             ("mods", skip.mods),
             ("resourcepacks", skip.resource_packs),
@@ -36,11 +40,14 @@ fn safe_launch_excludes_only_selected_content_and_never_exposes_worlds() -> Resu
         ] {
             let path = temp.join(name).join("a");
             assert_eq!(path.exists(), !omitted);
+
             if !omitted {
                 fs::write(path, "changed")?;
             }
+
             assert_eq!(fs::read(game.join(name).join("a"))?, b"original");
         }
+
         if !skip.mods {
             assert_eq!(
                 fs::read_to_string(temp.join("config/iris.properties"))?
@@ -48,6 +55,7 @@ fn safe_launch_excludes_only_selected_content_and_never_exposes_worlds() -> Resu
                 skip.shaders
             );
         }
+
         assert_eq!(
             fs::read_to_string(temp.join("options.txt"))?.contains("resourcePacks:[]"),
             skip.resource_packs
@@ -55,11 +63,13 @@ fn safe_launch_excludes_only_selected_content_and_never_exposes_worlds() -> Resu
         drop(session);
         assert!(!temp.exists());
     }
+
     assert_eq!(
         fs::read(game.join("config/iris.properties"))?,
         b"enableShaders=true"
     );
     assert_eq!(fs::read(game.join("saves/Test/a"))?, b"original");
+
     Ok(())
 }
 
@@ -75,6 +85,7 @@ fn keeps_new_saves_and_screenshots_after_safe_launch() -> Result<()> {
         drop(session);
         assert_eq!(fs::read(file)?, b"new");
     }
+
     Ok(())
 }
 
@@ -92,6 +103,7 @@ fn refuse_links_to_player_data() -> Result<()> {
         },
     )?;
     assert!(session.prepare(root.path(), &Control::default()).is_err());
+
     Ok(())
 }
 
@@ -105,5 +117,6 @@ fn redirected_game_directory_cannot_override_isolation() -> Result<()> {
     args.push("--gameDir=other".into());
     assert!(check_directory(&mut args, root.path()).is_err());
     assert!(check_directory(&mut vec!["--gameDir".into(), "other".into()], root.path()).is_err());
+
     Ok(())
 }

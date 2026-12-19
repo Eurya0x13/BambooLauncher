@@ -37,11 +37,13 @@ impl Sweep {
             + self.copies.len()
             + self.updates.iter().map(|(_, u)| u.count()).sum::<usize>()
     }
+
     fn bytes(&self) -> u64 {
         self.worlds.bytes()
             + self.copies.values().map(|v| v.0).sum::<u64>()
             + self.updates.iter().map(|(_, u)| u.bytes()).sum::<u64>()
     }
+
     fn preview(&self) -> Vec<String> {
         let mut lines = vec![tr_format!(
             "将清理 {} 个文件，合计 {}",
@@ -58,12 +60,15 @@ impl Sweep {
                     .iter()
                     .flat_map(|(_, u)| u.names().map(|s| ("restore-points", s))),
             );
+
         for (group, name) in names.take(6) {
             lines.push(format!("{group}/{}…", &name[..12]));
         }
+
         if self.count() > 6 {
             lines.push(tr_format!("另外 {} 个文件", self.count() - 6));
         }
+
         lines
     }
 }
@@ -97,21 +102,26 @@ fn measure(path: &Path, skip: &[&str]) -> Result<u64> {
     if !snapshots::directory(path, false)? {
         return Ok(0);
     }
+
     let mut bytes = 0u64;
     let mut stack = vec![path.to_owned()];
+
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
             if dir == path && skip.iter().any(|s| entry.file_name() == *s) {
                 continue;
             }
+
             let ty = entry.file_type()?;
             if ty.is_symlink() {
                 continue;
             }
+
             let Some(m) = snapshots::metadata(&entry.path())? else {
                 continue;
             };
+
             if m.is_dir() {
                 stack.push(entry.path());
             } else {
@@ -119,6 +129,7 @@ fn measure(path: &Path, skip: &[&str]) -> Result<u64> {
             }
         }
     }
+
     Ok(bytes)
 }
 
@@ -138,15 +149,19 @@ impl DownloadCache<'_> {
         {
             return Ok(None);
         }
+
         Ok(Some(root.join("v1")))
     }
+
     fn busy(&self) -> Result<bool> {
         // The ticket is created before any part or cache access. Protect even paused jobs.
         let queue = self.private.join("download-queue");
+
         Ok(snapshots::directory(self.private, false)?
             && snapshots::directory(&queue, false)?
             && fs::read_dir(queue)?.next().is_some())
     }
+
     fn copies(&self, dir: &Path) -> Result<Copies> {
         let mut result = BTreeMap::new();
         for entry in fs::read_dir(dir)? {
@@ -154,16 +169,19 @@ impl DownloadCache<'_> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
+
             if !matches!(name.len(), 40 | 64 | 128) || !name.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 continue;
             }
+
             if let Some(m) = snapshots::metadata(&entry.path())?
                 && m.is_file()
             {
                 result.insert(name, (m.len(), m.modified()?));
             }
         }
+
         Ok(result)
     }
 
@@ -171,6 +189,7 @@ impl DownloadCache<'_> {
         if self.busy()? {
             return Ok(None);
         }
+
         Ok(Some(match self.cache()? {
             Some(dir) => self.copies(&dir)?,
             None => Copies::new(),
@@ -185,11 +204,13 @@ impl DownloadCache<'_> {
                 !self.busy()? && self.copies(&dir)? == *approved,
                 tr!("清理清单已变化，请重新扫描。")
             );
+
             for name in approved.keys() {
                 ensure!(!self.busy()?, tr!("有下载任务，已停止清理。"));
                 fs::remove_file(dir.join(name))?;
             }
         }
+
         Ok(())
     }
 }
@@ -201,6 +222,7 @@ impl Roots {
             private: &self.private,
         }
     }
+
     fn scan(self) -> Result<Report> {
         let mut plan = Sweep::default();
         let mut lines = vec![(
@@ -211,6 +233,7 @@ impl Roots {
             )?,
         )];
         let mut backups = 0;
+
         for dir in std::iter::once(&self.instance)
             .chain((self.instance != self.content).then_some(&self.content))
         {
@@ -220,12 +243,14 @@ impl Roots {
                     measure(dir, &["world-backups", "restore-points", "lan-partials"])?,
                 ));
             }
+
             backups += measure(&dir.join("restore-points"), &[])?;
             let unused = store::restore::unused(dir, None)?;
             if unused.count() > 0 {
                 plan.updates.push((dir.clone(), unused));
             }
         }
+
         backups += measure(&self.content.join("world-backups"), &[])?;
         plan.worlds = backup::unused(&self.content, None)?;
         lines.push(("存档备份与恢复点", backups));
@@ -238,15 +263,19 @@ impl Roots {
         if partials != 0 {
             lines.push(("局域网传输断点", partials));
         }
+
         let downloads = self.downloads();
         let cache_busy = downloads.busy()?;
+
         if let Some(cache) = downloads.cache()? {
             let copies = downloads.copies(&cache)?;
             lines.push(("下载复用缓存", copies.values().map(|v| v.0).sum()));
+
             if !cache_busy {
                 plan.copies = copies;
             }
         }
+
         // Reclaimable files are already included in the categories above.
         Ok(Report {
             roots: self,
@@ -262,12 +291,15 @@ impl Roots {
             tr!("清理清单已变化，请重新扫描。")
         );
         self.downloads().clean(&approved.copies)?;
+
         if approved.worlds.count() > 0 {
             backup::unused(&self.content, Some(&approved.worlds))?;
         }
+
         for (dir, objects) in &approved.updates {
             store::restore::unused(dir, Some(objects))?;
         }
+
         Ok(())
     }
 }
@@ -288,16 +320,20 @@ impl AppShell {
         if self.instance_busy(id) || self.detail.instance != Some(id) {
             return;
         }
+
         let Some(item) = self.library.instance(id) else {
             return;
         };
+
         let (Some(instance), Some(content)) = (
             item.directory.clone(),
             item.content_directory().map(ToOwned::to_owned),
         ) else {
             return;
         };
+
         let cleaning = approval.is_some();
+
         self.detail.storage = Some(Page::Working);
         self.repairing.insert(content.clone());
         cx.notify();
@@ -309,10 +345,12 @@ impl AppShell {
                 data: minecraft::data_dir()?,
                 private: minecraft::private_data_dir()?,
             };
+
             if let Some((before, plan)) = approval {
                 ensure!(roots == before, tr!("清理清单已变化，请重新扫描。"));
                 roots.clean(&plan)?;
             }
+
             roots.scan()
         });
         cx.spawn(async move |view, cx| {
@@ -324,20 +362,24 @@ impl AppShell {
                         if cleaning {
                             view.notify_success(tr!("已清理所选缓存"), cx);
                         }
+
                         Page::Ready(Box::new(report))
                     }
                     Err(error) => {
                         if cleaning {
                             view.notify_error(error.to_string(), cx);
                         }
+
                         Page::Failed(error.to_string())
                     }
                 };
+
                 if view.detail.instance == Some(id)
                     && matches!(view.detail.storage, Some(Page::Working))
                 {
                     view.detail.storage = Some(page);
                 }
+
                 cx.notify();
             });
         })
@@ -357,6 +399,7 @@ impl AppShell {
         let busy = self.instance_busy(id);
         let colors = palette(cx);
         let mut panel = column().gap(SPACE_S2);
+
         match &self.detail.storage {
             None => panel.child(muted(tr!("此实例正在安装或运行。"), cx)),
             Some(Page::Working) => panel.child(loading_indicator(
@@ -383,6 +426,7 @@ impl AppShell {
                     colors.text_muted,
                     colors.success,
                 ];
+
                 if total > 0 {
                     panel = panel.child(
                         row()
@@ -404,6 +448,7 @@ impl AppShell {
                             ),
                     );
                 }
+
                 for (index, &(label, bytes)) in report.lines.iter().enumerate() {
                     panel = panel.child(
                         row()
@@ -412,17 +457,20 @@ impl AppShell {
                             .child(div().flex_1().child(field_row(tr!(label), size(bytes), cx))),
                     );
                 }
+
                 panel = panel.child(field_row(tr!("可清理缓存"), size(report.plan.bytes()), cx));
                 panel = panel.child(TEXT_CAPTION.apply(muted(
                     tr!("按文件大小统计，共享内容无需重复计算。清理仅移除无引用备份对象和可重新下载的缓存副本。"),
                     cx,
                 )));
+
                 if report.cache_busy {
                     panel = panel.child(
                         TEXT_CAPTION
                             .apply(muted(tr!("尚有下载任务，已保留全部下载缓存和断点。"), cx)),
                     );
                 }
+
                 if report.plan.count() > 0 {
                     panel = panel.child(row().justify_end().child(
                         Button::new("storage-review", tr!("预览清理"))
@@ -433,6 +481,7 @@ impl AppShell {
                                 let Some(Page::Ready(report)) = &view.detail.storage else {
                                     return;
                                 };
+
                                 let approved = (report.roots.clone(), report.plan.clone());
                                 view.confirm(
                                     tr!("清理缓存"),
@@ -447,6 +496,7 @@ impl AppShell {
                             })),
                     ));
                 }
+
                 panel
             }
         }

@@ -1,7 +1,9 @@
 #include "AndroidWindowSwap.h"
 extern "C" {
 #include "present/presenter.h"
-int __android_log_print(int, const char*, const char*, ...) { return 0; }
+int __android_log_print(int, const char*, const char*, ...) {
+    return 0;
+}
 }
 
 #include <EGL/eglext.h>
@@ -14,7 +16,9 @@ using MobileGL::MG_Backend::AndroidWindowSwap;
 // Match MobileGL's thread-local EGL error semantics, including sticky errors on success.
 struct VirtualErrors {
     EGLint value = EGL_SUCCESS;
-    void SetError(EGLint error) { if (error != EGL_SUCCESS) value = error; }
+    void SetError(EGLint error) {
+        if (error != EGL_SUCCESS) value = error;
+    }
     EGLint ConsumeError() {
         const EGLint previous = value;
         value = EGL_SUCCESS;
@@ -31,11 +35,13 @@ int main() {
         EGL_OPENGL_ES2_BIT, EGL_NONE};
     EGLConfig config;
     EGLint count;
+
     assert(eglChooseConfig(display, config_attrs, &config, 1, &count) && count == 1);
     const EGLint size[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     const EGLSurface surface = eglCreatePbufferSurface(display, config, size);
     const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     const EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
+
     assert(surface != EGL_NO_SURFACE && context != EGL_NO_CONTEXT &&
            eglMakeCurrent(display, surface, surface, context));
 
@@ -66,6 +72,7 @@ int main() {
         assert(refused_damage().error == EGL_BAD_DISPLAY);
         assert(swap(display, EGL_NO_SURFACE).error == EGL_BAD_SURFACE);
         assert(eglGetError() == EGL_SUCCESS);
+
         // A trace observer or post-swap EGL cleanup can touch the native error slot.
         assert(eglSwapBuffers(EGL_NO_DISPLAY, EGL_NO_SURFACE) == EGL_FALSE);
         assert(eglGetError() == EGL_BAD_DISPLAY);
@@ -94,6 +101,7 @@ int main() {
             return true;
         }, nested));
         assert(nested.ConsumeError() == EGL_BAD_DISPLAY);
+
         return true;
     }, state));
     assert(state.ConsumeError() == EGL_SUCCESS);

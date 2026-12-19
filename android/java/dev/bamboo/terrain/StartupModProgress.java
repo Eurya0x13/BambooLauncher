@@ -36,9 +36,11 @@ final class StartupModProgress {
                     ProtectionDomain domain, byte[] input) {
                 if (type != null || (!LOADER.equals(name) && !EARLY_WINDOW.equals(name)))
                     return null;
+
                 try {
                     Class<?> signals = Class.forName(SIGNALS.replace('/', '.'), false, loader);
                     byte[] patched;
+
                     if (EARLY_WINDOW.equals(name)) {
                         patched = patchPrompt(input);
                     } else {
@@ -48,11 +50,13 @@ final class StartupModProgress {
                                     definition == null ? null : definition.readAllBytes());
                         }
                     }
+
                     if (patched != null && module.isNamed() &&
                             !module.canRead(signals.getModule())) {
                         agent.redefineModule(module, Set.of(signals.getModule()), Map.of(),
                                 Map.of(), Set.of(), Map.of());
                     }
+
                     return patched;
                 } catch (Exception | LinkageError ignored) {
                     return null;
@@ -66,11 +70,13 @@ final class StartupModProgress {
         ClassNode owner = new ClassNode();
         reader.accept(owner, 0);
         if (!EARLY_WINDOW.equals(owner.name)) return null;
+
         boolean found = false;
         for (MethodNode method : owner.methods) {
             if (!method.name.equals("crashElegantly") &&
                     !method.name.startsWith("lambda$crashElegantly$"))
                 continue;
+
             for (AbstractInsnNode insn : method.instructions.toArray()) {
                 if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKESTATIC &&
                         call.owner.equals("org/lwjgl/util/tinyfd/TinyFileDialogs") &&
@@ -85,9 +91,12 @@ final class StartupModProgress {
                 }
             }
         }
+
         if (!found) return null;
+
         ClassWriter writer = new ClassWriter(reader, 0);
         owner.accept(writer);
+
         return writer.toByteArray();
     }
 
@@ -95,23 +104,29 @@ final class StartupModProgress {
         ClassReader reader = new ClassReader(input);
         ClassNode owner = new ClassNode();
         reader.accept(owner, 0);
+
         if (!LOADER.equals(owner.name) || owner.methods.stream().anyMatch(m ->
                 m.name.equals(PUBLISH)))
             return null;
+
         MethodNode gather = method(owner, "gatherAndInitializeMods", EXECUTORS, true);
         if (gather == null) return null;
+
         gather.instructions.insert(signal());
 
         MethodNode construct = method(owner, "constructMods", EXECUTORS, true);
         MethodNode parallel = method(owner, "dispatchParallelTask", PARALLEL, true);
         AbstractInsnNode finish = construct == null ? null : constructionTask(construct);
+
         if (finish != null && parallel != null && usableMeter(meterBytes) &&
                 addCounts(owner, parallel)) {
             // Deferred work and subsequent lifecycle events have their own unit of work.
             construct.instructions.insert(finish, signal());
         }
+
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         owner.accept(writer);
+
         return writer.toByteArray();
     }
 
@@ -120,17 +135,21 @@ final class StartupModProgress {
         for (AbstractInsnNode insn : construct.instructions) {
             if (insn instanceof LdcInsnNode literal && "Mod Construction".equals(literal.cst))
                 named = true;
+
             if (named && insn instanceof MethodInsnNode call && call.owner.equals(LOADER) &&
                     call.name.equals("dispatchParallelTask") && call.desc.equals(PARALLEL))
                 return call;
         }
+
         return null;
     }
 
     private static boolean usableMeter(byte[] bytes) {
         if (bytes == null) return false;
+
         ClassNode meter = new ClassNode();
         new ClassReader(bytes).accept(meter, ClassReader.SKIP_CODE);
+
         return METER.equals(meter.name) && (meter.access & ACC_PUBLIC) != 0
                 && publicGetter(meter, "name", "()Ljava/lang/String;")
                 && publicGetter(meter, "current", "()I") && publicGetter(meter, "steps", "()I");
@@ -151,20 +170,25 @@ final class StartupModProgress {
                 AbstractInsnNode previous = insn.getPrevious();
                 while (previous != null && previous.getOpcode() < 0)
                     previous = previous.getPrevious();
+
                 if (create != null || !(previous instanceof MethodInsnNode size) ||
                         !size.owner.equals("net/neoforged/fml/ModList") ||
                         !size.name.equals("size") || !size.desc.equals("()I"))
                     return false;
+
                 create = call;
             }
         }
+
         if (create == null) return false;
+
         boolean increments = false;
         for (MethodNode worker : owner.methods) {
             if ((worker.access & ACC_SYNTHETIC) == 0 ||
                     !worker.name.startsWith("lambda$dispatchParallelTask$") ||
                     !worker.desc.contains("L" + METER + ";"))
                 continue;
+
             for (AbstractInsnNode insn : worker.instructions.toArray()) {
                 if (insn instanceof MethodInsnNode call && call.getOpcode() == INVOKEVIRTUAL &&
                         call.owner.equals(METER) && call.name.equals("increment") &&
@@ -175,12 +199,15 @@ final class StartupModProgress {
                 }
             }
         }
+
         if (!increments) return false;
+
         InsnList start = new InsnList();
         start.add(new InsnNode(DUP));
         start.add(publish());
         parallel.instructions.insert(create, start);
         owner.methods.add(publisher());
+
         return true;
     }
 
@@ -189,6 +216,7 @@ final class StartupModProgress {
                 METER_ARG, null, null);
         LabelNode done = new LabelNode();
         InsnList code = method.instructions;
+
         code.add(new LdcInsnNode("Mod Construction"));
         code.add(new VarInsnNode(ALOAD, 0));
         code.add(new MethodInsnNode(INVOKEVIRTUAL, METER, "name", "()Ljava/lang/String;", false));
@@ -203,6 +231,7 @@ final class StartupModProgress {
         code.add(done);
         code.add(new FrameNode(F_SAME, 0, null, 0, null));
         code.add(new InsnNode(RETURN));
+
         return method;
     }
 

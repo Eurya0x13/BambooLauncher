@@ -14,6 +14,7 @@ static unsigned bits(const cpu_set_t *mask) {
     for (unsigned i = 0; i < 16; ++i) {
         if (CPU_ISSET(i, mask)) result |= 1u << i;
     }
+
     assert(__builtin_popcount(result) == CPU_COUNT(mask));
     return result;
 }
@@ -22,6 +23,7 @@ static bool contains(const char *const *args, size_t count, const char *expected
     for (size_t i = 0; i < count; ++i) {
         if (strcmp(args[i], expected) == 0) return true;
     }
+
     return false;
 }
 
@@ -46,11 +48,13 @@ static void check_pools(void) {
         {"3+1",       {1, 1, 1, 2},             4, 0,    0,    0,    "4", "2"},
         {"unknown",   {1, 0, 2, 2},             4, 0,    0,    0,    "4", "2"},
     };
+
     for (size_t i = 0; i < LENGTH(cases); ++i) {
         BambooCpu cpus[8];
         for (unsigned j = 0; j < cases[i].count; ++j) {
             cpus[cases[i].count - j - 1] = (BambooCpu){(int)j, cases[i].frequencies[j]};
         }
+
         const BambooCpuPools pools = bamboo_cpu_partition(cpus, cases[i].count);
         const unsigned all = (1u << cases[i].count) - 1;
         assert(bits(&pools.allowed) == all);
@@ -60,9 +64,12 @@ static void check_pools(void) {
         assert(bits(&pools.non_prime) == (cases[i].prime ? all & ~cases[i].prime : 0));
         unsigned builders = cases[i].prime && cases[i].prime != cases[i].high
             ? all & ~cases[i].prime : all;
+
         if (cases[i].background && builders == all)
             builders &= ~(1u << (cases[i].count - 1));
+
         if (cases[i].high == 0xf0 && !cases[i].prime) builders = 0x3f;
+
         assert(bits(&pools.builders) == builders);
         assert(pools.split == (cases[i].background != 0));
         assert((bits(&pools.background) & bits(&pools.high)) == 0);
@@ -70,12 +77,14 @@ static void check_pools(void) {
         BambooJvmTuning storage;
         const size_t count = bamboo_jvm_append_defaults(args, 0, 0, LENGTH(args), &pools, &storage);
         char expected[48];
+
         snprintf(expected, sizeof(expected), "-XX:ParallelGCThreads=%s", cases[i].parallel);
         assert(contains(args, count, expected));
         snprintf(expected, sizeof(expected), "-Dmax.bg.threads=%s", cases[i].workers);
         assert(contains(args, count, expected));
         printf("CPU topology %s passed\n", cases[i].name);
     }
+
     BambooCpu mixed[] = {{0, 2}, {2, 1}, {4, 1}, {6, 2}, {7, 3}};
     const BambooCpuPools pools = bamboo_cpu_partition(mixed, LENGTH(mixed));
     assert(bits(&pools.background) == 0x14);
@@ -95,12 +104,14 @@ static void check_mod_roles(void) {
         {"Chunky-Monitor", BAMBOO_THREAD_OTHER}, {"DH-Render Load", BAMBOO_THREAD_OTHER},
         {"DH-Chunk UpdateX", BAMBOO_THREAD_OTHER}, {"Unrelated", BAMBOO_THREAD_OTHER},
     };
+
     for (size_t i = 0; i < LENGTH(cases); ++i) {
         const char *name = cases[i].name;
         assert(bamboo_mod_thread_role(name) == cases[i].role);
         assert(bamboo_thread_role(name, false) == cases[i].role);
         assert(bamboo_thread_role(name, true) == BAMBOO_THREAD_RENDER);
     }
+
     assert(bamboo_mod_thread_role("Worker-Main-1") == BAMBOO_THREAD_OTHER);
     assert(bamboo_mod_thread_role("Chunk Renderer") == BAMBOO_THREAD_OTHER);
 }
@@ -137,9 +148,11 @@ static void check_roles(void) {
         {"gsl-driver", BAMBOO_THREAD_EXEMPT}, {"pvr_workqueue", BAMBOO_THREAD_EXEMPT},
         {"WSI swapchain q", BAMBOO_THREAD_EXEMPT},
     };
+
     for (size_t i = 0; i < LENGTH(expected); ++i) {
         assert(bamboo_thread_role(expected[i].name, false) == expected[i].role);
     }
+
     assert(bamboo_thread_role("BambooRender", true) == BAMBOO_THREAD_RENDER);
     assert(bamboo_thread_role("GC Thread#0", true) == BAMBOO_THREAD_STW);
 }
@@ -151,6 +164,7 @@ static void check_jvm_defaults(void) {
         "-XX:G1ReservePercent=20", "-XX:CICompilerCount=4", "-Dmax.bg.threads=3",
         "-XX:-UsePerfData"};
     size_t count = bamboo_jvm_append_defaults(args, 5, 6, LENGTH(args), &pools, &storage);
+
     assert(count == 10);
     assert(contains(args, count, "-XX:+UseG1GC"));
     assert(contains(args, count, "-XX:ReservedCodeCacheSize=128m"));
@@ -163,6 +177,7 @@ static void check_jvm_defaults(void) {
 
     const char *collectors[] = {"-XX:+UseG1GC", "-XX:+UseZGC", "-XX:+UseShenandoahGC",
         "-XX:+UseSerialGC", "-XX:+UseParallelGC", "-XX:+UseEpsilonGC", "-XX:-UseG1GC"};
+
     for (size_t i = 0; i < LENGTH(collectors); ++i) {
         const char *explicit_gc[8] = {collectors[i], "-XX:ReservedCodeCacheSize=160m"};
         count = bamboo_jvm_append_defaults(explicit_gc, 2, 2, LENGTH(explicit_gc), &pools,
@@ -172,6 +187,7 @@ static void check_jvm_defaults(void) {
         assert(strcmp(explicit_gc[2], "-XX:CICompilerCount=2") == 0);
         assert(strcmp(explicit_gc[3], "-Dmax.bg.threads=4") == 0);
     }
+
     const char *bounded[] = {"-Dmax.bg.threads.extra=7", "-XX:+UseZGC", NULL, "sentinel"};
     assert(bamboo_jvm_append_defaults(bounded, 2, 2, 3, &pools, &storage) == 3);
     assert(strcmp(bounded[3], "sentinel") == 0);
@@ -200,11 +216,14 @@ static void check_jvm_defaults(void) {
     assert(!contains(explicit_pools, count, "-XX:ParallelGCThreads=6"));
 }
 
-unsigned bamboo_adpf_frame_pressure(void) { return 0; }
+unsigned bamboo_adpf_frame_pressure(void) {
+    return 0;
+}
 
 int main(void) {
     check_pools();
     check_roles();
+
     // Dynamic exclusions must not reclassify ordinary threads for the static policy.
     assert(bamboo_thread_role("Netty Local IO", false) == BAMBOO_THREAD_OTHER);
     assert(bamboo_thread_role("Unknown Mod", false) == BAMBOO_THREAD_OTHER);

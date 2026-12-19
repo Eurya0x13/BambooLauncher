@@ -72,9 +72,11 @@ impl Overrides {
         };
         let mut paths = HashSet::new();
         let mut bytes = 0u64;
+
         for index in 0..archive.len() {
             let file = archive.by_index_raw(index)?;
             let name = file.name()?;
+
             let (layer, relative) = if let Some(relative) = common
                 .as_deref()
                 .and_then(|common| name.strip_prefix(common))
@@ -88,10 +90,13 @@ impl Overrides {
             } else {
                 continue;
             };
+
             ensure!(!file.is_symlink(), "整合包配置中含有符号链接 {name}");
+
             if file.is_dir() {
                 continue;
             }
+
             let path = files::archive_path(relative)?;
             ensure!(
                 paths.insert(name.to_lowercase()),
@@ -107,6 +112,7 @@ impl Overrides {
             ensure!(bytes <= OVERRIDES_LIMIT, "整合包配置总量过大");
             layer.push((index, path));
         }
+
         Ok(overrides)
     }
 
@@ -127,6 +133,7 @@ impl Overrides {
                 .with_context(|| format!("应用整合包配置 {}", path.display()))?;
             mod_hashes.remove(&path);
         }
+
         Ok(())
     }
 }
@@ -134,6 +141,7 @@ impl Overrides {
 pub(super) fn staging_dir(root: &Path) -> Result<TempDir> {
     let instances = root.join("instances");
     fs::create_dir_all(&instances).context("建立实例目录")?;
+
     Ok(tempfile::Builder::new()
         .prefix(".pack-install-")
         .tempdir_in(instances)?)
@@ -164,5 +172,6 @@ pub(super) fn stage_game(
         java,
         control,
     )?;
+
     Ok((version, runtime, game_dir))
 }

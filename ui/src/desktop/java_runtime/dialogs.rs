@@ -40,6 +40,7 @@ pub(super) struct DownloadDialog {
 impl DownloadDialog {
     fn selected(&self, cx: &Context<AppShell>) -> Option<&Release> {
         let version = self.version.read(cx).selected_value()?.as_deref()?;
+
         self.catalog
             .iter()
             .find(|release| release.version == version)
@@ -57,6 +58,7 @@ impl AppShell {
                 "/opt/jdk-21/bin/java"
             })
         });
+
         cx.subscribe_in(&input, window, |view, _, event, window, cx| match event {
             InputEvent::Change => {
                 if let Some(dialog) = &mut view.java_settings.path_dialog {
@@ -83,6 +85,7 @@ impl AppShell {
         let Some(dialog) = &mut self.java_settings.path_dialog else {
             return;
         };
+
         let identity = dialog.focus.clone();
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -90,6 +93,7 @@ impl AppShell {
             multiple: false,
             prompt: Some(tr!("选择 Java 可执行文件").into()),
         });
+
         cx.spawn_in(window, async move |view, cx| {
             let result = selection.await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -101,6 +105,7 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.first().and_then(|path| path.to_str()) {
@@ -114,6 +119,7 @@ impl AppShell {
                     Ok(Ok(None)) => {}
                     _ => dialog.error = Some(tr!("未能打开文件选择器。").into()),
                 }
+
                 dialog.input.focus_handle(cx).focus(window, cx);
                 cx.notify();
             });
@@ -130,14 +136,17 @@ impl AppShell {
         else {
             return;
         };
+
         let input = dialog.input.read(cx).value();
         let path = PathBuf::from(input.trim());
+
         if !path.is_absolute() {
             dialog.error = Some(tr!("请输入 Java 可执行文件的绝对路径。").into());
             dialog.input.focus_handle(cx).focus(window, cx);
             cx.notify();
             return;
         }
+
         let identity = dialog.focus.clone();
         dialog.error = None;
         let request = cx
@@ -154,7 +163,9 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 dialog.saving = None;
+
                 match result {
                     Ok(()) => {
                         view.close_java_path(window, cx);
@@ -166,6 +177,7 @@ impl AppShell {
                         dialog.input.focus_handle(cx).focus(window, cx);
                     }
                 }
+
                 cx.notify();
             });
         }));
@@ -181,10 +193,12 @@ impl AppShell {
         {
             return;
         }
+
         if let Some(dialog) = self.java_settings.path_dialog.take() {
             if let Some(focus) = dialog.return_focus {
                 focus.focus(window, cx);
             }
+
             cx.notify();
         }
     }
@@ -201,6 +215,7 @@ impl AppShell {
         );
         let major = new_select(Vec::new(), None, window, cx);
         let version = new_select(Vec::new(), None, window, cx);
+
         cx.subscribe_in(&vendor, window, |view, _, event, window, cx| {
             if let SelectEvent::Confirm(Some(Some(vendor))) = event {
                 view.select_jre_vendor(*vendor, window, cx);
@@ -252,6 +267,7 @@ impl AppShell {
         else {
             return;
         };
+
         dialog.selection = Some(vendor);
         dialog.catalog_key = None;
         dialog.query = None;
@@ -285,6 +301,7 @@ impl AppShell {
         let Some(dialog) = &mut self.java_settings.download_dialog else {
             return;
         };
+
         let identity = dialog.focus.clone();
         dialog.catalog_key = Some((vendor, major));
         dialog.error = None;
@@ -308,7 +325,9 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 dialog.query = None;
+
                 match result {
                     Ok(catalog) => {
                         dialog.version.update(cx, |field, cx| {
@@ -330,6 +349,7 @@ impl AppShell {
                     }
                     Err(error) => dialog.error = Some(format!("{error:#}")),
                 }
+
                 cx.notify();
             });
         }));
@@ -341,6 +361,7 @@ impl AppShell {
             if let Some(focus) = dialog.return_focus {
                 focus.focus(window, cx);
             }
+
             cx.notify();
         }
     }
@@ -355,6 +376,7 @@ impl AppShell {
         else {
             return;
         };
+
         if self
             .java_settings
             .runtimes
@@ -363,6 +385,7 @@ impl AppShell {
         {
             return;
         }
+
         self.close_jre_picker(window, cx);
         self.install_java(release, window, cx);
     }
@@ -563,6 +586,7 @@ impl AppShell {
                             ),
                         ),
                 );
+
         Some(
             FormDialog::new(tr!("下载 JRE"), &dialog.focus)
                 .render(

@@ -37,9 +37,11 @@ static void count_shader_source(GLuint shader, GLsizei count, const GLchar *cons
     assert(count == 3);
     GLint type;
     glGetShaderiv(shader, GL_SHADER_TYPE, &type);
+
     if (type == GL_VERTEX_SHADER) {
         if (strstr(strings[1], "BAMBOO_SPECIALIZED")) {
             specialized_attempts++;
+
             if (reject_variant) {
                 reject_variant = false;
                 const GLchar *invalid = "invalid shader";
@@ -50,6 +52,7 @@ static void count_shader_source(GLuint shader, GLsizei count, const GLchar *cons
             generic_attempts++;
         }
     }
+
     glShaderSource(shader, count, strings, sizes);
 }
 
@@ -58,6 +61,7 @@ static BambooLegacyGlProc resolve(const char *name) {
     if (strcmp(name, "glUniform4fv") == 0) return (BambooLegacyGlProc)count_uniform_vectors;
     if (strcmp(name, "glUseProgram") == 0) return (BambooLegacyGlProc)count_program;
     if (strcmp(name, "glShaderSource") == 0) return (BambooLegacyGlProc)count_shader_source;
+
     return (BambooLegacyGlProc)eglGetProcAddress(name);
 }
 
@@ -65,6 +69,7 @@ static void expect_center_rgba(int r, int g, int b, int a) {
     const int expected[] = {r, g, b, a};
     GLubyte pixel[4];
     glReadPixels(8, 8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+
     for (int i = 0; i < 4; ++i) {
         if (abs((int)pixel[i] - expected[i]) > 1) {
             fprintf(stderr, "expected %d %d %d %d, saw %u %u %u %u\n", r, g, b, a, pixel[0],
@@ -85,6 +90,7 @@ static GLuint shader(GLenum kind, const GLchar *source) {
     GLint status;
     glGetShaderiv(object, GL_COMPILE_STATUS, &status);
     assert(status);
+
     return object;
 }
 
@@ -98,6 +104,7 @@ int main(void) {
     };
     EGLConfig config;
     EGLint configs;
+
     assert(eglChooseConfig(display, config_attrs, &config, 1, &configs) && configs >= 1);
     const EGLint context_attrs[] = {
         EGL_CONTEXT_MAJOR_VERSION, 4, EGL_CONTEXT_MINOR_VERSION, 3,
@@ -106,6 +113,7 @@ int main(void) {
     EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, context_attrs);
     const EGLint size_attrs[] = { EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE };
     EGLSurface surface = eglCreatePbufferSurface(display, config, size_attrs);
+
     assert(context != EGL_NO_CONTEXT && surface != EGL_NO_SURFACE);
     assert(eglMakeCurrent(display, surface, surface, context) &&
            bambooLegacyGlBind(context, resolve));
@@ -142,6 +150,7 @@ int main(void) {
     void (*material)(GLenum,
                      GLenum) = (void (*)(GLenum,
                          GLenum))bambooLegacyGlGetProcAddress("glColorMaterial");
+
     GLenum (*error)(void) = (GLenum (*)(void))bambooLegacyGlGetProcAddress("glGetError");
     assert(enable && disable && active && use && shade && draw && pointer && array && color &&
            alpha && fogi && fogf && fogfv && normal && light && ambient && texenv && material &&
@@ -208,6 +217,7 @@ int main(void) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels[unit]);
     }
+
     draw(GL_QUADS, 0, 4);
     expect_center(128, 64, 32);
     texenv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
@@ -281,6 +291,7 @@ int main(void) {
     void (*push_attrib)(GLbitfield) = (void (*)(GLbitfield))bambooLegacyGlGetProcAddress(
         "glPushAttrib");
     void (*pop_attrib)(void) = (void (*)(void))bambooLegacyGlGetProcAddress("glPopAttrib");
+
     assert(push_matrix && pop_matrix && scale && push_attrib && pop_attrib);
     push_matrix();
     scale(2, 1, 1);
@@ -323,6 +334,7 @@ int main(void) {
     GLuint fragment = shader(GL_FRAGMENT_SHADER,
         "#version 330 core\nuniform vec4 tint; out vec4 c; void main(){ c=tint; }");
     GLuint program = glCreateProgram();
+
     glAttachShader(program, vertex);
     glAttachShader(program, fragment);
     glLinkProgram(program);
@@ -335,6 +347,7 @@ int main(void) {
         "glUniform4fvARB");
     PFNGLUSEPROGRAMPROC use_arb = (PFNGLUSEPROGRAMPROC)bambooLegacyGlGetProcAddress(
         "glUseProgramObjectARB");
+
     assert(query && uniform && use_arb);
     GLuint unlinked = glCreateProgram();
     use(unlinked);
@@ -390,6 +403,7 @@ int main(void) {
         (key & 16 ? enable : disable)(GL_ALPHA_TEST);
         draw(GL_QUADS, 0, 4);
     }
+
     assert(specialized_attempts == 24 && generic_attempts == 1);
     glGetIntegerv(GL_CURRENT_PROGRAM, &reselected);
     assert(reselected == fallback_program);

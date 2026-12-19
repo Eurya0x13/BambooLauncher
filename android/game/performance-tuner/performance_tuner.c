@@ -31,6 +31,7 @@ static uint64_t monotonic_ns(void) {
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
         return 0;
     }
+
     return (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
 }
 
@@ -40,6 +41,7 @@ static void save_report(const char *json, size_t size) {
         __android_log_print(ANDROID_LOG_WARN, TAG, "APT could not open its local report");
         return;
     }
+
     const bool written = fwrite(json, 1, size, file) == size && fputc('\n', file) != EOF;
     const int closed = fclose(file);
     __android_log_print(written && closed == 0 ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, TAG,
@@ -80,6 +82,7 @@ void bamboo_performance_tuner_start(ANativeActivity *activity, bool swappy) {
     const int length = snprintf(output_path, sizeof(output_path),
                                 "%s/performance-tuner-%ld-%" PRIu64 ".jsonl",
                                 activity->internalDataPath, (long)getpid(), monotonic_ns());
+
     if (length < 0 || length >= (int)sizeof(output_path)) {
         __android_log_print(ANDROID_LOG_WARN, TAG, "APT report path is too long");
         return;
@@ -88,9 +91,11 @@ void bamboo_performance_tuner_start(ANativeActivity *activity, bool swappy) {
     JNIEnv *env = NULL;
     jint status = (*activity->vm)->GetEnv(activity->vm, (void **)&env, JNI_VERSION_1_6);
     const bool attached = status == JNI_EDETACHED;
+
     if (attached) {
         status = (*activity->vm)->AttachCurrentThread(activity->vm, &env, NULL);
     }
+
     if (status != JNI_OK) {
         __android_log_print(ANDROID_LOG_WARN, TAG, "APT could not attach to ART: %d", status);
         return;
@@ -113,13 +118,16 @@ void bamboo_performance_tuner_start(ANativeActivity *activity, bool swappy) {
     TuningFork_ErrorCode result = TuningFork_init(&settings, env, activity->clazz);
     if (result == TUNINGFORK_ERROR_OK) {
         result = TuningFork_setUploadCallback(save_report);
+
         if (result != TUNINGFORK_ERROR_OK) {
             TuningFork_destroy();
         }
     }
+
     if (attached) {
         (*activity->vm)->DetachCurrentThread(activity->vm);
     }
+
     active = result == TUNINGFORK_ERROR_OK;
     __android_log_print(active ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, TAG,
                         "BAMBOO_APT_INIT result=%d swappy_tracer=%d file=%s",
@@ -147,13 +155,16 @@ void bamboo_performance_tuner_end_swap(bool succeeded, bool swappy) {
     if (!active) {
         return;
     }
+
     const uint64_t finished_ns = succeeded ? monotonic_ns() : 0;
     if (finished_ns > swap_started_ns && swap_started_ns) {
         TuningFork_frameDeltaTimeNanos(PRESENT_SWAP_DURATION, finished_ns - swap_started_ns);
     }
+
     // Tuning Fork's Swappy tracer already records the paced interval.
     if (!swappy && finished_ns > previous_egl_swap_ns && previous_egl_swap_ns) {
         TuningFork_frameDeltaTimeNanos(EGL_FRAME_INTERVAL, finished_ns - previous_egl_swap_ns);
     }
+
     previous_egl_swap_ns = swappy ? 0 : finished_ns;
 }

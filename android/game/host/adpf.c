@@ -38,6 +38,7 @@ void bamboo_adpf_scene(unsigned scene) {
     unsigned old = atomic_load(&scene_state);
     unsigned next = (old & ~7u) | (scene & 7u);
     if ((scene & 8u) || ((scene & 7u) == 2 && (old & 7u) != 2)) next += 8;
+
     atomic_store(&scene_state, next);
 }
 
@@ -111,12 +112,15 @@ static void reset_pressure(void) {
 
 static void measure_pressure(int64_t now, int64_t end, int64_t cpu_end, int64_t budget) {
     unsigned scene = atomic_load(&scene_state);
+
     // Swap entry to previous swap return excludes presentation waits. Prefer thread
     // CPU time to also exclude runqueue delay and blocking within the draw itself.
     int64_t work = end - last_present - adpf.sleep_ns;
+
     if (adpf.cpu_start_ns > 0 && cpu_end >= adpf.cpu_start_ns) {
         work = cpu_end - adpf.cpu_start_ns - adpf.sleep_cpu_ns;
     }
+
     if (!last_present || budget != last_budget || scene != last_scene ||
         end > now || work <= 100000 || work >= 200000000) {
         reset_pressure();
@@ -124,9 +128,11 @@ static void measure_pressure(int64_t now, int64_t end, int64_t cpu_end, int64_t 
         // Bound the influence of a single long frame on the 1/8 EWMA.
         unsigned sample = (unsigned)(work * 1000 / budget);
         if (sample > 3000) sample = 3000;
+
         filtered = filtered ? (filtered * 7 + sample + 4) / 8 : sample;
         atomic_store_explicit(&pressure, filtered, memory_order_relaxed);
     }
+
     last_present = now;
     last_scene = scene;
     last_budget = budget;
@@ -137,6 +143,7 @@ static int64_t monotonic_ns(void) {
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
         return 0;
     }
+
     return (int64_t)now.tv_sec * INT64_C(1000000000) + now.tv_nsec;
 }
 
@@ -147,12 +154,15 @@ static pid_t current_tid(void) {
 static int64_t clamp_target_ns(int64_t target_ns) {
     const int64_t min_target = INT64_C(4000000);   // 250 Hz ceiling
     const int64_t max_target = INT64_C(200000000); // 5 FPS idle cap
+
     if (target_ns < min_target) {
         return min_target;
     }
+
     if (target_ns > max_target) {
         return max_target;
     }
+
     return target_ns;
 }
 
@@ -160,6 +170,7 @@ static void load_api_locked(void) {
     if (adpf.loaded) {
         return;
     }
+
     adpf.loaded = true;
     const bool legacy = bamboo_game_switch("BAMBOO_SCHED_LEGACY", "debug.bamboo.sched_legacy",
                                            false);
@@ -171,16 +182,19 @@ static void load_api_locked(void) {
     if (!lib) {
         return;
     }
+
     adpf.get_manager = (GetManagerFn)dlsym(lib, "APerformanceHint_getManager");
     adpf.create_session = (CreateSessionFn)dlsym(lib, "APerformanceHint_createSession");
     adpf.set_threads = (SetThreadsFn)dlsym(lib, "APerformanceHint_setThreads");
     adpf.update_target = (UpdateTargetFn)dlsym(lib, "APerformanceHint_updateTargetWorkDuration");
     adpf.report_actual = (ReportActualFn)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
     adpf.close_session = (CloseSessionFn)dlsym(lib, "APerformanceHint_closeSession");
+
     if (!adpf.get_manager || !adpf.create_session || !adpf.update_target ||
         !adpf.report_actual || !adpf.close_session) {
         return;
     }
+
     adpf.manager = adpf.get_manager();
     adpf.available = adpf.manager != NULL;
     if (!adpf.available || !adpf.modern) return;
@@ -205,6 +219,7 @@ static void load_api_locked(void) {
 #undef LOAD
     if (!adpf.create_work || !adpf.release_work || !adpf.start || !adpf.total ||
         !adpf.cpu || !adpf.gpu) adpf.report2 = NULL;
+
     if (adpf.create_session_config && adpf.create_config && adpf.release_config &&
         adpf.config_tids && adpf.config_target && adpf.config_graphics &&
         (!adpf.feature_supported || adpf.feature_supported(BAMBOO_APERF_HINT_GRAPHICS_PIPELINE))) {
@@ -222,9 +237,11 @@ static void close_session_locked(void) {
     reset_pressure();
     release_work_locked();
     bamboo_thread_sched_stop();
+
     if (adpf.session && adpf.close_session) {
         adpf.close_session(adpf.session);
     }
+
     adpf.session = NULL;
     adpf.session_attempted = false;
     adpf.graphics_pipeline = false;
@@ -241,10 +258,12 @@ static APerformanceHintSession *create_session_locked(const pid_t *tids, size_t 
                                                       bool *graphics) {
     *graphics = false;
     *applied_count = count;
+
     if (adpf.max_graphics_threads > 0) {
         const size_t gfx_count = count < adpf.max_graphics_threads
             ? count : adpf.max_graphics_threads;
         ASessionCreationConfig *config = adpf.create_config();
+
         if (config) {
             adpf.config_tids(config, tids, gfx_count);
             adpf.config_target(config, target_ns);
@@ -252,15 +271,18 @@ static APerformanceHintSession *create_session_locked(const pid_t *tids, size_t 
             APerformanceHintSession *session = NULL;
             const int status = adpf.create_session_config(adpf.manager, config, &session);
             adpf.release_config(config);
+
             if (status == 0 && session) {
                 *graphics = true;
                 *applied_count = gfx_count;
                 return session;
             }
+
             // EBUSY can still return a session handle with undefined behavior.
             if (session) adpf.close_session(session);
         }
     }
+
     return adpf.create_session(adpf.manager, tids, count, target_ns);
 }
 
@@ -268,46 +290,58 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
     pid_t tids[BAMBOO_ADPF_MAX_THREADS] = {tid};
     const size_t count = 1 + bamboo_thread_sched_submitters(tids + 1, BAMBOO_ADPF_MAX_THREADS - 1);
     size_t applied_count = count;
+
     if (adpf.graphics_pipeline && adpf.max_graphics_threads &&
         count > adpf.max_graphics_threads) {
         applied_count = adpf.max_graphics_threads;
     }
+
     const char *action = "setThreads";
     if (!adpf.session || !adpf.set_threads ||
         adpf.set_threads(adpf.session, tids, applied_count) != 0) {
         bool graphics = false;
         APerformanceHintSession *replacement = create_session_locked(tids, count, target_ns,
                                                                      &applied_count, &graphics);
+
         if (!replacement) {
             // Keep a working session on transient failure. Unsupported devices
             // only retry when the thread set or window changes.
             if (adpf.session) adpf.retry_threads_ns = now + INT64_C(2000000000);
+
             __android_log_print(ANDROID_LOG_INFO, TAG,
                                 "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu "
                                 "active_session=%d target_ns=%lld",
                                 (int)tid, count, adpf.session != NULL, (long long)target_ns);
+
             return;
         }
+
         if (adpf.session) adpf.close_session(adpf.session);
+
         release_work_locked();
         adpf.session = replacement;
         adpf.graphics_pipeline = graphics;
         adpf.preference = -1;
         adpf.reported = false;
         if (adpf.report2) adpf.work = adpf.create_work();
+
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         adpf.target_ns = target_ns;
         action = graphics ? "createSessionGraphics" : "createSession";
     }
+
     char members[BAMBOO_ADPF_MAX_THREADS * 12] = {0};
     size_t used = 0;
+
     for (size_t i = 0; i < applied_count && used < sizeof(members) - 1; ++i) {
         const size_t remaining = sizeof(members) - used;
         const int wrote = snprintf(members + used, remaining, "%s%d", i ? "," : "", (int)tids[i]);
         if (wrote < 0) break;
+
         used += (size_t)wrote < remaining ? (size_t)wrote : remaining - 1;
     }
+
     __android_log_print(ANDROID_LOG_INFO, TAG,
                         "BAMBOO_ADPF_SESSION render_tid=%d adpf_tids=%s action=%s "
                         "graphics=%d target_ns=%lld",
@@ -316,13 +350,16 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
 
 void bamboo_adpf_set_foreground(bool foreground, uint64_t revision) {
     pthread_mutex_lock(&adpf.lock);
+
     // Activity and render callbacks can reach this lock in either order.
     if (revision > adpf.window_revision) {
         if (foreground && !adpf.foreground && adpf.window_revision) adpf.resume = true;
+
         adpf.window_revision = revision;
         adpf.foreground = foreground;
         if (!foreground && adpf.render_tid) close_session_locked();
     }
+
     pthread_mutex_unlock(&adpf.lock);
 }
 
@@ -330,8 +367,10 @@ void bamboo_adpf_set_foreground(bool foreground, uint64_t revision) {
 // Window creation and event polling may run on a different thread.
 static void bind_presenter_locked(pid_t tid) {
     if (adpf.render_tid == tid) return;
+
     close_session_locked();
     adpf.render_tid = tid;
+
     if (!bamboo_thread_sched_start(tid)) {
         // Keep the original display priority when the A/B switch is off.
         (void)setpriority(PRIO_PROCESS, 0, -8);
@@ -341,7 +380,9 @@ static void bind_presenter_locked(pid_t tid) {
 void bamboo_adpf_presented(void) {
     pthread_mutex_lock(&adpf.lock);
     if (adpf.foreground) bind_presenter_locked(current_tid());
+
     reset_pressure();
+
     // No measured work interval. Never carry it into a later EGL sample.
     adpf.frame_start_ns = 0;
     adpf.sleep_ns = 0;
@@ -350,15 +391,20 @@ void bamboo_adpf_presented(void) {
 
 static void scene_locked(void) {
     if (!adpf.modern) return;
+
     unsigned state = atomic_load(&scene_state);
+
     // MENU also covers world generation before the client level is assigned.
     // No scene currently guarantees idle work.
     const int prefer = 0;
+
     if (prefer != adpf.preference || state != adpf.scene || adpf.resume)
         adpf.frame_start_ns = 0;
+
     if (adpf.prefer && prefer != adpf.preference) (void)adpf.prefer(adpf.session, prefer);
     if (adpf.reset && (adpf.resume || (state >> 3) != (adpf.scene >> 3)))
         (void)adpf.reset(adpf.session, true, true, adpf.resume ? "resume" : "world");
+
     adpf.resume = false;
     adpf.preference = prefer;
     adpf.scene = state;
@@ -367,15 +413,18 @@ static void scene_locked(void) {
 static void report_locked(int64_t work_ns, int64_t cpu_end_ns) {
     int64_t cpu = cpu_end_ns - adpf.cpu_start_ns - adpf.sleep_cpu_ns;
     bool split = false;
+
     if (adpf.work && adpf.cpu_start_ns > 0 && cpu > 0) {
         adpf.start(adpf.work, adpf.frame_start_ns);
         adpf.total(adpf.work, work_ns);
         adpf.cpu(adpf.work, cpu > work_ns ? work_ns : cpu);
+
         // Waiting for a queue or a fence is not a measurement of GPU time.
         adpf.gpu(adpf.work, 0);
         split = adpf.report2(adpf.session, adpf.work) == 0;
         if (!split) release_work_locked();
     }
+
     if (!split && adpf.report_actual(adpf.session, work_ns)) return;
     if (!adpf.reported) {
         adpf.reported = true;
@@ -388,25 +437,32 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
                      bool vk) {
     const int64_t now = monotonic_ns();
     if (now <= 0) return;
+
     const pid_t tid = current_tid();
     const int64_t clamped_target = clamp_target_ns(target_ns);
 
     pthread_mutex_lock(&adpf.lock);
+
     if (!focused || !adpf.foreground) {
         reset_pressure();
         adpf.frame_start_ns = 0;
         adpf.sleep_ns = 0;
         pthread_mutex_unlock(&adpf.lock);
+
         return;
     }
+
     bind_presenter_locked(tid);
+
     if (target_ns > 0) {
         measure_pressure(now, work_end_ns, cpu_end_ns, clamped_target);
     } else {
         reset_pressure();
     }
+
     load_api_locked();
     if (!adpf.available || target_ns <= 0 || (vk && !adpf.vulkan)) goto done;
+
     const unsigned revision = bamboo_thread_sched_revision();
     if (!adpf.session_attempted || revision != adpf.thread_revision ||
         (adpf.retry_threads_ns && now >= adpf.retry_threads_ns)) {
@@ -415,8 +471,11 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
         adpf.retry_threads_ns = 0;
         apply_hint_threads_locked(tid, clamped_target, now);
     }
+
     if (!adpf.session) goto done;
+
     scene_locked();
+
     if (adpf.target_ns != clamped_target) {
         if (adpf.update_target(adpf.session, clamped_target) == 0) {
             adpf.target_ns = clamped_target;
@@ -427,11 +486,13 @@ static void complete(int64_t target_ns, int64_t work_end_ns, int64_t cpu_end_ns,
         // Only measure render work up to swap entry. EGL and Swappy may block
         // inside swap. Pre-draw and game limiter waits both use GLFW event wait.
         int64_t work_ns = (work_end_ns - adpf.frame_start_ns) - adpf.sleep_ns;
+
         // Guard against clock/pause outliers (>200 ms) and tiny negative jitter.
         if (work_ns > INT64_C(100000) && work_ns < INT64_C(200000000)) {
             report_locked(work_ns, cpu_end_ns);
         }
     }
+
     adpf.frame_start_ns = now;
 done:
     adpf.cpu_start_ns = bamboo_adpf_cpu_time();
@@ -454,15 +515,19 @@ void bamboo_adpf_note_sleep(int64_t sleep_ns, int64_t cpu_start_ns) {
     if (sleep_ns <= 0) {
         return;
     }
+
     const int32_t tid = current_tid();
     pthread_mutex_lock(&adpf.lock);
+
     if (adpf.render_tid == tid) {
         adpf.sleep_ns += sleep_ns;
+
         if (cpu_start_ns > 0) {
             int64_t end = bamboo_adpf_cpu_time();
             if (end > cpu_start_ns) adpf.sleep_cpu_ns += end - cpu_start_ns;
         }
     }
+
     pthread_mutex_unlock(&adpf.lock);
 }
 

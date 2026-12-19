@@ -13,10 +13,12 @@ public final class Lwjgl343NativeTest {
     public static void main(String[] args) {
         ByteBuffer allocation = JEmalloc.je_malloc(64);
         if (allocation == null) throw new AssertionError("jemalloc returned no allocation");
+
         JEmalloc.je_free(allocation);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer color = stack.malloc(16);
             for (int i = 0; i < color.capacity(); i++) color.put(i, (byte) 127);
+
             ByteBuffer scaled = stack.malloc(4);
             if (STBImageResize.stbir_resize_uint8_linear(color, 2, 2, 0, scaled, 1, 1, 0,
                     STBImageResize.STBIR_RGBA) == null || scaled.get(0) != 127) {
@@ -35,9 +37,11 @@ public final class Lwjgl343NativeTest {
                             result) != Shaderc.shaderc_compilation_status_success) {
                         throw new AssertionError(Shaderc.shaderc_result_get_error_message(result));
                     }
+
                     ByteBuffer bytes = Shaderc.shaderc_result_get_bytes(result);
                     IntBuffer spirv = bytes.order(ByteOrder.nativeOrder()).asIntBuffer();
                     PointerBuffer handle = stack.mallocPointer(1);
+
                     check(Spvc.spvc_context_create(handle));
                     long context = handle.get(0);
                     try {

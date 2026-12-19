@@ -8,10 +8,13 @@ fn custom_desktop_entries_are_never_replaced() -> Result<()> {
     fs::create_dir(&apps)?;
     let file = apps.join("com.eurya0x13.BambooLauncher.mrpack.desktop");
     fs::write(&file, "user-defined")?;
+
     for on in [false, true] {
         assert!(register(dir.path(), Path::new("/tmp/bamboo"), on).is_err());
     }
+
     assert_eq!(fs::read_to_string(file)?, "user-defined");
+
     Ok(())
 }
 
@@ -27,6 +30,7 @@ fn association_lifecycle_keeps_existing_defaults() -> Result<()> {
     {
         return Ok(());
     }
+
     let dir = tempfile::tempdir()?;
     let apps = dir.path().join("applications");
     fs::create_dir(&apps)?;
@@ -52,5 +56,6 @@ fn association_lifecycle_keeps_existing_defaults() -> Result<()> {
     register(dir.path(), &exe, false)?;
     assert!(!file.exists());
     assert_eq!(fs::read_to_string(&defaults)?, content);
+
     Ok(())
 }

@@ -26,8 +26,10 @@ const BambooVkDriver *bamboo_vk_driver(const char *id) {
 
 bool bamboo_configure_mobilegl(const char *files) {
     if (!files || !*files) return false;
+
     char log_path[PATH_MAX];
     int length = snprintf(log_path, sizeof(log_path), "%s/mobilegl.log", files);
+
     if (length < 0 || length >= (int)sizeof(log_path) ||
         setenv("MOBILEGL_BACKEND_TYPE", "DirectGLES", 1) != 0 ||
         setenv("MOBILEGL_TRANSPORT", "monolith", 1) != 0 ||
@@ -35,6 +37,7 @@ bool bamboo_configure_mobilegl(const char *files) {
         unsetenv("MOBILEGL_ES_CONTEXT_IDENTITY") != 0) {
         return false;
     }
+
     return true;
 }
 
@@ -77,19 +80,24 @@ bool bamboo_renderer_prepare(const char *wire, const BambooRendererContext *ctx,
         const BambooGlProvider *provider = providers[i];
         size_t prefix = strlen(provider->wire);
         if (strncmp(wire, provider->wire, prefix)) continue;
+
         const char *suffix = wire + prefix;
         BambooDriverPlan plan = {0};
+
         if (provider->present == BAMBOO_KOPPER) {
             bool automatic = !strncmp(suffix, "auto-", 5);
             const BambooVkDriver *driver = bamboo_vk_driver(suffix + (automatic ? 5 : 0));
             if (!driver || (automatic && !driver->bundled)) return false;
+
             plan.first = automatic ? bamboo_vk_driver("system") : driver;
             plan.fallback = automatic ? driver : NULL;
         } else if (*suffix) {
             return false;
         }
+
         if (!provider->prepare(ctx, plan, &out->probe)) {
             if (provider == &bamboo_default_gl) return false;
+
             provider = &bamboo_default_gl;
             out->probe.driver = NULL;
             *ctx->graphics = (GraphicsInfo){0};
@@ -99,9 +107,12 @@ bool bamboo_renderer_prepare(const char *wire, const BambooRendererContext *ctx,
                    !out->probe.failure[0]) {
             strcpy(out->probe.failure, "system Vulkan probe failed");
         }
+
         out->provider = provider;
+
         return true;
     }
+
     return false;
 }
 

@@ -15,13 +15,16 @@ def frame_rows():
         for i in range(count):
             limited = effective < 260
             deadline = clock + 1 / effective if limited else float("nan")
+
             if limited:
                 clock = deadline
+
             rows.append(dict(frame=len(rows), phase=phase, offered=offered, effective=effective,
                              paced=paced, waits=int(phase == "90"),
                              focused=int(phase != "focus_30" or i >= 3),
                              vanilla_deadline=deadline,
                              vanilla_clock=clock if limited else float("nan")))
+
     return rows
 
 
@@ -42,9 +45,11 @@ class LiveHandoffTest(unittest.TestCase):
         clocks = [dict(offset=5, start_ts=0, end_ts=3000)]
         events = [dict(ts=1100, dur=500, name="eglSwapBuffers", via_swappy=1),
                   dict(ts=1120, dur=200, name="queueBuffer", via_swappy=1)]
+
         with patch("android_pacing_handoff_check.query",
                    side_effect=[[], clocks, [{"utid": 9}], events]):
             self.assertEqual(check_trace([row], "trace", "processor")["queues"], 1)
+
         for invalid in (events + [events[1]], [dict(events[0], via_swappy=0), events[1]]):
             with patch("android_pacing_handoff_check.query",
                        side_effect=[[], clocks, [{"utid": 9}], invalid]):
@@ -61,7 +66,9 @@ class LiveHandoffTest(unittest.TestCase):
     def test_duplicate_wait_and_missing_samples_fail(self):
         rows = frame_rows()
         rows[299]["waits"] = 1
+
         with self.assertRaisesRegex(ValueError, "duplicate wait"):
             check(rows)
+
         with self.assertRaisesRegex(ValueError, "830"):
             check(rows[:-1])

@@ -9,6 +9,7 @@ fn api_header_is_scoped_to_the_api_and_never_the_file_policy() -> Result<()> {
     };
     let api = client.url("mods/files")?;
     let cdn = Url::parse("https://edge.forgecdn.net/files/1/2/mod.jar")?;
+
     assert!(client.allows(&api, false));
     assert!(!client.allows(&api, true));
     assert!(!client.allows(&cdn, false));
@@ -16,6 +17,7 @@ fn api_header_is_scoped_to_the_api_and_never_the_file_policy() -> Result<()> {
     assert!(client.header().is_some());
     assert!(client.access.allows(&cdn, false));
     assert!(client.access.header().is_none());
+
     Ok(())
 }
 
@@ -39,6 +41,7 @@ fn api_queries_do_not_follow_redirects_or_repeat_posts() -> Result<()> {
             access: CurseForgeAccess::Preview(base),
         };
         let result = client.post::<serde_json::Value>("mods", &serde_json::json!({}));
+
         if code == 200 {
             assert_eq!(result?, serde_json::json!({}));
         } else {
@@ -49,11 +52,13 @@ fn api_queries_do_not_follow_redirects_or_repeat_posts() -> Result<()> {
                 assert!(error.contains(&code.to_string()), "{error}");
             }
         }
+
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 1);
         assert!(requests[0].post && !requests[0].has_api_key);
         assert_eq!(requests[0].body, b"{}");
     }
+
     Ok(())
 }
 
@@ -67,8 +72,10 @@ fn authorized_query_sends_the_header_only_inside_the_api_scope() -> Result<()> {
         access: CurseForgeAccess::Official(HeaderValue::from_static("fixture")),
     };
     let response: serde_json::Value = client.get(client.url("mods")?)?;
+
     assert_eq!(response, serde_json::json!({}));
     let requests = server.join().unwrap();
     assert!(requests[0].has_api_key && !requests[0].post);
+
     Ok(())
 }

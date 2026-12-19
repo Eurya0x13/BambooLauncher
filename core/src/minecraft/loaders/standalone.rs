@@ -59,6 +59,7 @@ pub(super) fn prepare(
     if loader == Loader::OptiFine {
         return optifine::prepare(root, game, build, control);
     }
+
     let release = lite_releases(control, game)?
         .into_iter()
         .find(|release| release.version == build)
@@ -66,9 +67,11 @@ pub(super) fn prepare(
     let url = lite_url(control, game, &release)?;
     let name = format!("com.mumfrey:liteloader:{build}");
     let path = Path::new("libraries").join(coordinate_path(&name)?);
+
     control.stage(Stage::Metadata, Some(release.file.clone()));
     let bytes = files::fetch_metadata(control, &url)?;
     let listed_md5_matches = hex::encode(Md5::digest(&bytes)).eq_ignore_ascii_case(&release.md5);
+
     let sha1 = if release.snapshot && !listed_md5_matches {
         // The old catalog can lag behind the timestamped releases in the upstream repository.
         let spec = FileSpec::for_maven(path.clone(), url.clone(), control)
@@ -78,7 +81,9 @@ pub(super) fn prepare(
         ensure!(listed_md5_matches, tr!("LiteLoader 文件校验失败"));
         None
     };
+
     let jar = ZipArchive::new(Cursor::new(&bytes))?;
+
     ensure!(
         jar.index_for_name("com/mumfrey/liteloader/launch/LiteLoaderTweaker.class")
             .is_some(),
@@ -100,6 +105,7 @@ pub(super) fn prepare(
         digest.sha1,
         Some(digest.size),
     )];
+
     for entry in release.libraries {
         let library: Library = serde_json::from_value(entry.clone())?;
         if library.supports(platform) {
@@ -107,6 +113,7 @@ pub(super) fn prepare(
             libraries.push(entry);
         }
     }
+
     make_plan(loader, game, build, LITE_TWEAKER, libraries, files)
 }
 
@@ -126,6 +133,7 @@ fn make_plan(
         "libraries": libraries,
         "arguments": { "game": ["--tweakClass", tweaker], "jvm": [] },
     }))?;
+
     Ok(Plan {
         id,
         profile,
@@ -166,6 +174,7 @@ struct LiteRelease {
 
 fn lite_game(game: &str) -> bool {
     let mut parts = game.split('.');
+
     parts.next() == Some("1")
         && parts
             .next()
@@ -179,6 +188,7 @@ fn lite_releases(control: &Control, game: &str) -> Result<Vec<LiteRelease>> {
     if !lite_game(game) {
         return Ok(Vec::new());
     }
+
     let bytes = files::fetch_metadata(control, &format!("{LITE_RELEASE}/versions.json"))?;
     parse_lite_releases(&bytes, game)
 }
@@ -186,15 +196,20 @@ fn lite_releases(control: &Control, game: &str) -> Result<Vec<LiteRelease>> {
 fn parse_lite_releases(bytes: &[u8], game: &str) -> Result<Vec<LiteRelease>> {
     let mut index: LiteIndex = serde_json::from_slice(bytes)?;
     let mut releases = Vec::new();
+
     let Some(version) = index.versions.remove(game) else {
         return Ok(releases);
     };
+
     let mut seen = HashSet::new();
+
     for (branch, snapshot) in [(version.artefacts, false), (version.snapshots, true)] {
         let Some(mut branch) = branch else { continue };
+
         // Only the latest published snapshot is served by the upstream Maven metadata.
         let latest = branch.builds.remove("latest");
         let previous = branch.builds.into_values().filter(|_| !snapshot);
+
         for mut release in latest.into_iter().chain(previous) {
             if release.tweak_class == LITE_TWEAKER
                 && safe_name(&release.version).is_ok()
@@ -210,6 +225,7 @@ fn parse_lite_releases(bytes: &[u8], game: &str) -> Result<Vec<LiteRelease>> {
             }
         }
     }
+
     Ok(releases)
 }
 
@@ -220,6 +236,7 @@ fn lite_url(control: &Control, game: &str, release: &LiteRelease) -> Result<Stri
             release.file
         ));
     }
+
     let parent = format!("{LITE_SNAPSHOT}/com/mumfrey/liteloader/{game}-SNAPSHOT");
     let bytes = files::fetch_metadata(control, &format!("{parent}/maven-metadata.xml"))?;
     let metadata = roxmltree::Document::parse(std::str::from_utf8(&bytes)?)?;
@@ -242,6 +259,7 @@ fn lite_url(control: &Control, game: &str, release: &LiteRelease) -> Result<Stri
     };
     let timestamp = field("timestamp")?;
     let build = field("buildNumber")?;
+
     Ok(format!(
         "{parent}/liteloader-{game}-{timestamp}-{build}-release.jar"
     ))

@@ -23,6 +23,7 @@ impl Share {
     pub fn completed(&self) -> bool {
         self.finished.load(Relaxed)
     }
+
     pub fn stopped(&self) -> bool {
         self.progress.stop.load(Relaxed)
     }
@@ -30,6 +31,7 @@ impl Share {
 impl Drop for Share {
     fn drop(&mut self) {
         self.progress.cancel();
+
         if let Ok(lock) = self.active.lock()
             && let Some(sock) = lock.as_ref()
         {
@@ -48,6 +50,7 @@ pub fn share(
     let mut guard = Guard::acquire(&root)?;
     let entries = inventory(&root, scope, &mut guard, &progress)?;
     let peer = receive::identity(&root, scope)?;
+
     drop(guard);
     let list = List {
         peer,
@@ -72,12 +75,14 @@ pub fn share(
         active: active.clone(),
         finished: finished.clone(),
     };
+
     thread::Builder::new()
         .name("bamboo-lan".into())
         .spawn(move || {
             let until = Instant::now() + TTL;
             let id = snapshots::hash(&manifest);
             let files = list.entries.iter().collect::<Vec<_>>();
+
             while Instant::now() < until && progress.check().is_ok() {
                 let (sock, _) = match listener.accept() {
                     Ok(pair) => pair,
@@ -87,20 +92,26 @@ pub fn share(
                     }
                     Err(_) => break,
                 };
+
                 if let Ok(mut slot) = active.lock() {
                     *slot = sock.try_clone().ok();
                 }
+
                 let result = (|| -> Result<bool> {
                     let mut conn = Connection::handshake(sock, &invite, false)?;
                     let req = conn.read()?;
+
                     if req == b"list" {
                         conn.send(&(manifest.len() as u32).to_be_bytes())?;
+
                         for chunk in manifest.chunks(CHUNK) {
                             progress.check()?;
                             conn.send(chunk)?;
                         }
+
                         return Ok(false);
                     }
+
                     ensure!(req == id.as_bytes(), "manifest");
                     let mut guard = Guard::acquire(&root)?;
                     let mut seen = BTreeSet::new();
@@ -121,9 +132,11 @@ pub fn share(
                             } else {
                                 ensure!(receipt == b"done", "receipt");
                             }
+
                             conn.send(b"ok")?;
                             return Ok(true);
                         }
+
                         ensure!(
                             !batch.is_empty() && batch.len() % 12 == 0 && batch.len() <= 12 * 256,
                             "batch"
@@ -134,15 +147,18 @@ pub fn share(
                             let idx = u32::from_be_bytes(item[..4].try_into()?) as usize;
                             let offset = u64::from_be_bytes(item[4..].try_into()?);
                             let &(name, blob) = files.get(idx).context("index")?;
+
                             ensure!(seen.insert(idx) && offset < blob.size, "offset");
                             let mut path = root.join("game");
                             directory(&path, false)?;
                             let mut parts = name.split('/').peekable();
                             while let Some(part) = parts.next() {
                                 path.push(part);
+
                                 if parts.peek().is_some() {
                                     ensure!(directory(&path, false)?, "directory");
                                 }
+
                                 if path.parent() == Some(root.join("game/saves").as_path())
                                     && !guard.sessions.contains_key(part)
                                 {
@@ -151,6 +167,7 @@ pub fn share(
                                         .insert(part.into(), backup::session_lock(&path)?);
                                 }
                             }
+
                             let mut input = snapshots::file(&path)?;
                             ensure!(input.metadata()?.len() == blob.size, "source changed");
                             use std::io::Seek;
@@ -167,16 +184,20 @@ pub fn share(
                         }
                     }
                 })();
+
                 if let Ok(mut slot) = active.lock() {
                     *slot = None;
                 }
+
                 if matches!(result, Ok(true)) {
                     finished.store(true, Relaxed);
                     break;
                 }
             }
+
             progress.cancel();
         })?;
+
     Ok(share)
 }
 
@@ -193,6 +214,7 @@ fn packet(sock: &mut TcpStream, buf: &mut [u8]) -> Result<usize> {
     let n = u16::from_be_bytes(size) as usize;
     ensure!(n > 0 && n <= buf.len(), "frame");
     sock.read_exact(&mut buf[..n])?;
+
     Ok(n)
 }
 
@@ -224,13 +246,16 @@ impl Connection {
         sock.set_write_timeout(Some(Duration::from_secs(15)))?;
         let builder = snow::Builder::new("Noise_NNpsk0_25519_ChaChaPoly_SHA256".parse()?)
             .psk(0, &invite.key)?;
+
         let mut hs = if client {
             builder.build_initiator()?
         } else {
             builder.build_responder()?
         };
+
         let mut message = vec![0; u16::MAX as usize];
         let mut plain = vec![0; u16::MAX as usize];
+
         for writing in [client, !client] {
             if writing {
                 let n = hs.write_message(b"bamboo-lan/1", &mut message)?;
@@ -241,7 +266,9 @@ impl Connection {
                 ensure!(&plain[..len] == b"bamboo-lan/1", "protocol");
             }
         }
+
         sock.set_read_timeout(Some(Duration::from_secs(20)))?;
+
         Ok(Self {
             sock,
             state: hs.into_transport_mode()?,
@@ -249,11 +276,13 @@ impl Connection {
             plain,
         })
     }
+
     pub fn open(invite: &Invite) -> Result<Self> {
         let sock = TcpStream::connect_timeout(&SocketAddr::V4(invite.addr), Duration::from_secs(6))
             .context(tr!("无法连接发送端，请检查配对码、网络和防火墙。"))?;
         Self::handshake(sock, invite, true).context(tr!("配对失败，请重新生成配对码。"))
     }
+
     pub fn list(mut self) -> Result<(List, String)> {
         self.send(b"list")?;
         let len = u32::from_be_bytes(self.read()?.try_into()?) as usize;
@@ -267,14 +296,18 @@ impl Connection {
             );
             data.extend_from_slice(chunk);
         }
+
         let list = serde_json::from_slice(&data)?;
         validate(&list)?;
+
         Ok((list, snapshots::hash(&data)))
     }
+
     pub fn send(&mut self, data: &[u8]) -> Result<()> {
         let len = self.state.write_message(data, &mut self.message)?;
         send_packet(&mut self.sock, &self.message[..len]).map_err(transfer_error)
     }
+
     pub fn read(&mut self) -> Result<&[u8]> {
         let n = packet(&mut self.sock, &mut self.message).map_err(transfer_error)?;
         let len = self

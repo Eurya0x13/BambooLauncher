@@ -14,6 +14,7 @@ fn android_defaults_only_seed_an_unconfigured_game_directory() -> Result<()> {
     fs::write(game.path().join("options.txt"), authored)?;
     seed_android_options(game.path())?;
     assert_eq!(fs::read(game.path().join("options.txt"))?, authored);
+
     Ok(())
 }
 
@@ -22,6 +23,7 @@ fn legacy_vbo_default_respects_existing_options() -> Result<()> {
     let game = tempfile::tempdir()?;
     let path = game.path().join("options.txt");
     let original = "renderDistance:4\n";
+
     fs::write(&path, original)?;
     GameOptionsFile::open(game.path())?.set_default("useVbo", "true")?;
     assert_eq!(
@@ -33,6 +35,7 @@ fn legacy_vbo_default_respects_existing_options() -> Result<()> {
     fs::write(&path, explicit)?;
     GameOptionsFile::open(game.path())?.set_default("useVbo", "true")?;
     assert_eq!(fs::read_to_string(&path)?, explicit);
+
     Ok(())
 }
 
@@ -54,5 +57,6 @@ fn language_replaces_only_its_key_and_keeps_unrelated_bytes() -> Result<()> {
         fs::read_to_string(&path)?,
         "version:3953\r\nlang:zh_cn\r\nmod:keep:colon\r\n"
     );
+
     Ok(())
 }

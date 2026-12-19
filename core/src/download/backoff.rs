@@ -73,9 +73,11 @@ impl Registry {
                 if remaining.is_zero() {
                     return false;
                 }
+
                 if let Some(expiry) = now.checked_add(remaining) {
                     self.next_expiry = Some(self.next_expiry.map_or(expiry, |old| old.min(expiry)));
                 }
+
                 true
             });
             PENDING.store(!self.origins.is_empty(), Ordering::Release);
@@ -85,18 +87,22 @@ impl Registry {
     fn record(&mut self, origin: Origin, cooldown: Cooldown) -> Cooldown {
         let now = cooldown.observed;
         self.prune(now);
+
         if let Some(previous) = self.origins.get(&origin)
             && previous.remaining(now) >= cooldown.delay
         {
             return *previous;
         }
+
         if !cooldown.delay.is_zero() {
             if let Some(expiry) = now.checked_add(cooldown.delay) {
                 self.next_expiry = Some(self.next_expiry.map_or(expiry, |old| old.min(expiry)));
             }
+
             self.origins.insert(origin, cooldown);
             PENDING.store(true, Ordering::Release);
         }
+
         cooldown
     }
 }
@@ -109,6 +115,7 @@ pub(crate) fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
         // An overflowing decimal still means "later", never "retry now".
         return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
     }
+
     let when = httpdate::parse_http_date(value).ok()?;
     Some(when.duration_since(now).unwrap_or_default())
 }
@@ -117,6 +124,7 @@ pub(super) fn check(url: &Url) -> Result<()> {
     if !PENDING.load(Ordering::Acquire) {
         return Ok(());
     }
+
     let mut pending = COOLDOWNS.lock().unwrap();
     pending.prune(Instant::now());
     let origin = url.origin();
@@ -128,6 +136,7 @@ pub(super) fn check(url: &Url) -> Result<()> {
         }
         .into());
     }
+
     Ok(())
 }
 
@@ -138,6 +147,7 @@ pub(super) fn observe(url: &Url, status: StatusCode, headers: &header::HeaderMap
     ) {
         return Ok(());
     }
+
     let Some(delay) = headers
         .get(header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
@@ -145,6 +155,7 @@ pub(super) fn observe(url: &Url, status: StatusCode, headers: &header::HeaderMap
     else {
         return Ok(());
     };
+
     let origin = url.origin();
     let cooldown = COOLDOWNS.lock().unwrap().record(
         origin.clone(),
@@ -154,6 +165,7 @@ pub(super) fn observe(url: &Url, status: StatusCode, headers: &header::HeaderMap
             status,
         },
     );
+
     Err(Deferred {
         origin,
         cooldown,
@@ -178,6 +190,7 @@ pub(crate) async fn retry<'a, T>(
     let mut index = 0;
     let mut sources = Vec::new();
     let mut wait_budget = MAX_AUTO_WAIT;
+
     loop {
         control.until_interrupted(std::future::ready(())).await?;
         let error = match fetch(index).await {
@@ -195,18 +208,23 @@ pub(crate) async fn retry<'a, T>(
                 ready_at: now,
             }));
         }
+
         let source = &mut sources[index];
         let deferred = error.downcast_ref::<Deferred>();
+
         if deferred.is_none_or(|d| d.sent) {
             source.remaining = source.remaining.saturating_sub(1);
         }
+
         if deferred.is_none() && !http::retryable(&error) {
             source.remaining = 0;
         }
+
         let mut delay = deferred.map_or(Duration::ZERO, |d| d.cooldown.remaining(now));
         if delay.is_zero() {
             delay = Duration::from_millis(250 * (source.attempts - source.remaining) as u64);
         }
+
         if delay <= wait_budget {
             source.ready_at = now + delay;
         } else {
@@ -221,19 +239,23 @@ pub(crate) async fn retry<'a, T>(
         else {
             return Err(error);
         };
+
         index = next;
         let delay = source.ready_at.saturating_duration_since(Instant::now());
         if delay > wait_budget {
             return Err(error);
         }
+
         if !delay.is_zero() {
             super::trace::retry(delay, index);
+
             // The fetch future (including range windows and HTTP permits) is gone.
             if let Some(admission) = admission.as_deref_mut() {
                 admission.wait(delay, control).await?;
             } else {
                 control.until_interrupted(tokio::time::sleep(delay)).await?;
             }
+
             wait_budget -= delay;
         }
     }

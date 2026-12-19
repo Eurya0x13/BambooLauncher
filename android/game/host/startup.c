@@ -66,9 +66,11 @@ void bamboo_startup_stop(void) {
 
 static bool update(BambooStartupStage stage, int completed, int total) {
     if (!atomic_load_explicit(&active, memory_order_acquire)) return false;
+
     pthread_mutex_lock(&lock);
     bamboo_startup_update(&startup, stage, completed, total);
     pthread_mutex_unlock(&lock);
+
     return true;
 }
 
@@ -78,11 +80,13 @@ void bamboo_startup_enter_jvm(void) {
 
 void bamboo_startup_plan(bool mods, bool resources) {
     pthread_mutex_lock(&lock);
+
     if (startup.progress.stage == BAMBOO_STARTUP_SURFACE) {
         startup.plan_known = true;
         startup.has_mods = mods;
         startup.has_resources = resources;
     }
+
     pthread_mutex_unlock(&lock);
 }
 
@@ -91,6 +95,7 @@ static void set_lifecycle(JNIEnv *env, jclass cls, jboolean required) {
     (void)cls;
     pthread_mutex_lock(&lock);
     if (required && !startup.needs_game_frame) startup.handoff = BAMBOO_STARTUP_INACTIVE;
+
     startup.needs_game_frame = required == JNI_TRUE;
     pthread_mutex_unlock(&lock);
 }
@@ -112,15 +117,18 @@ static jboolean begin_frame(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
     if (!atomic_load_explicit(&active, memory_order_acquire)) return JNI_FALSE;
+
     draw = (BambooStartupDraw){0};
     draw.begun = bamboo_startup_draw_revision(&draw.revision);
     if (draw.begun) update(BAMBOO_STARTUP_WAITING_FRAME, 0, 0);
+
     return JNI_TRUE;
 }
 
 static void frame_drawn(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
+
     if (draw.begun) {
         draw.begun = false;
         draw.drawn = true;
@@ -131,6 +139,7 @@ static jboolean progress(JNIEnv *env, jclass cls, jint stage, jint completed, ji
     (void)env;
     (void)cls;
     if (stage != BAMBOO_STARTUP_MODS && stage != BAMBOO_STARTUP_RESOURCES) return JNI_FALSE;
+
     return update(stage, completed, total) ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -160,6 +169,7 @@ static jint vulkan_pre_transform(JNIEnv *env, jclass cls, jint current, jint sup
     const jint selected = supported & identity ? identity : current;
     vulkan_rotation.compositor_rotation = selected != current &&
         bamboo_sdl_vulkan_revision(&vulkan_rotation.surface_revision);
+
     if (vulkan_rotation.compositor_rotation) {
         vulkan_rotation.size_revision = bamboo_window_size_revision();
         vulkan_rotation.geometry_revision = bamboo_display_geometry_revision();
@@ -169,8 +179,10 @@ static jint vulkan_pre_transform(JNIEnv *env, jclass cls, jint current, jint sup
                             (unsigned)current, (unsigned)selected,
                             vulkan_rotation.surface_revision);
     }
+
     // Re-assert the surface frame-rate vote once the new swapchain presents.
     bamboo_window_sync_frame_rate(true);
+
     return selected;
 }
 
@@ -192,32 +204,41 @@ static jint vulkan_present(JNIEnv *env, jclass cls, jlong device, jlong queue, j
                                 (const VkPresentInfoKHR *)(uintptr_t)info,
                                 (PFN_vkQueuePresentKHR)(uintptr_t)present_proc,
                                 (PFN_vkGetPastPresentationTimingGOOGLE)(uintptr_t)timing_proc);
+
     // A Surface may have retired while the driver was presenting. This also
     // runs with the HUD hidden and after the startup overlay has gone away.
     unsigned after;
     const bool accepted = current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) &&
         bamboo_sdl_vulkan_revision(&after) && after == revision;
+
     bamboo_pacing_vulkan_present(accepted, receipt.period_ns ? &receipt : NULL);
+
     if (accepted) {
         bamboo_window_sync_frame_rate(false);
         bamboo_adpf_vulkan_complete(bamboo_pacing_target_millihz(), work_end_ns, cpu_end_ns);
     } else {
         bamboo_adpf_reset_frame();
     }
+
     static atomic_bool presented;
     static atomic_bool device_lost;
+
     if (startup_active && current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
             && !atomic_exchange(&presented, true))
         fprintf(stderr, "Bamboo graphics frame: Vulkan\n");
+
     if (result == VK_ERROR_DEVICE_LOST && !atomic_exchange(&device_lost, true))
         fprintf(stderr, "Bamboo graphics error: VK_ERROR_DEVICE_LOST\n");
+
     if (startup_active && current) startup_submit(revision, accepted, true);
+
     // Android can repeat this advisory whenever the compositor rotates an
     // identity swapchain. Keep usable images until the window configuration changes.
     if (result == VK_SUBOPTIMAL_KHR && vulkan_rotation.compositor_rotation && accepted &&
         revision == vulkan_rotation.surface_revision &&
         bamboo_window_size_revision() == vulkan_rotation.size_revision &&
         bamboo_display_geometry_revision() == vulkan_rotation.geometry_revision) return VK_SUCCESS;
+
     return result;
 }
 
@@ -308,12 +329,15 @@ void bamboo_startup_swap(unsigned revision, bool accepted) {
 
 static void startup_submit(unsigned revision, bool accepted, bool vulkan) {
     if (!atomic_load_explicit(&active, memory_order_acquire)) return;
+
     pthread_mutex_lock(&lock);
     bool submitted = bamboo_startup_submit(&startup, &draw, revision,
         accepted && revision == bamboo_startup_surface_revision());
     if (submitted) last_submission_vulkan = vulkan;
+
     const bool ready = startup.handoff == BAMBOO_STARTUP_READY;
     pthread_mutex_unlock(&lock);
+
     if (submitted) {
         __android_log_print(ANDROID_LOG_INFO, TAG,
                             "BAMBOO_STARTUP_FRAME_QUEUED kind=%s revision=%u",
@@ -341,10 +365,12 @@ JNIEXPORT jintArray JNICALL Java_dev_bamboo_game_GameActivity_nativeStartupSnaps
     const jint values[] = {status.stage, status.completed, status.total,
         bamboo_startup_milestones(&startup, progress),
         startup.plan_known ? bamboo_startup_milestones(&startup, BAMBOO_STARTUP_READY) : 0};
+
     pthread_mutex_unlock(&lock);
     const jsize length = sizeof(values) / sizeof(values[0]);
     jintArray snapshot = (*env)->NewIntArray(env, length);
     if (snapshot) (*env)->SetIntArrayRegion(env, snapshot, 0, length, values);
+
     return snapshot;
 }
 
@@ -356,12 +382,16 @@ JNIEXPORT jboolean JNICALL Java_dev_bamboo_game_GameActivity_nativeCompleteStart
     const unsigned revision = bamboo_startup_surface_revision();
     const bool completed = bamboo_startup_complete(&startup, revision, expected);
     const bool vulkan = last_submission_vulkan;
+
     if (completed) atomic_store_explicit(&active, false, memory_order_release);
+
     pthread_mutex_unlock(&lock);
+
     if (completed) {
         bamboo_runtime_env_handoff(vulkan);
         __android_log_print(ANDROID_LOG_INFO, TAG, "BAMBOO_STARTUP_HANDOFF mode=%s revision=%u",
             expected == BAMBOO_STARTUP_READY ? "lifecycle" : "original-splash", revision);
     }
+
     return completed ? JNI_TRUE : JNI_FALSE;
 }

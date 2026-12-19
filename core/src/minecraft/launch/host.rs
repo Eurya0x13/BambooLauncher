@@ -29,6 +29,7 @@ impl HostOptions {
                     } else {
                         std::env::consts::ARCH
                     };
+
                     [
                         PathBuf::from("/usr/lib/dri"),
                         PathBuf::from("/usr/lib64/dri"),
@@ -39,6 +40,7 @@ impl HostOptions {
                     .into()
                 });
             let vulkan_drivers = linux_vulkan_drivers();
+
             Self {
                 borderless: x11::WindowManager::connect().is_ok(),
                 software_gl: driver_paths
@@ -51,6 +53,7 @@ impl HostOptions {
                 vulkan_drivers,
             }
         };
+
         #[cfg(not(target_os = "linux"))]
         Self {
             borderless: cfg!(windows),
@@ -71,16 +74,20 @@ impl HostOptions {
                     .env("MESA_LOADER_DRIVER_OVERRIDE", "zink")
                     .env("GALLIUM_DRIVER", "zink")
                     .env_remove("LIBGL_ALWAYS_SOFTWARE");
+
                 if std::env::var_os("DISPLAY").is_some()
                     && std::env::var_os("LIBGL_KOPPER_DRI2").is_none()
                 {
                     command.env("LIBGL_KOPPER_DRI2", "1");
                 }
+
                 return "Mesa Zink";
             }
+
             warnings
                 .push(tr!("当前宿主没有检测到 Mesa Zink 与 Vulkan 驱动，已回退到 OpenGL。").into());
         }
+
         if renderer == OpenGlRenderer::LlvmPipe {
             if self.software_gl {
                 command
@@ -90,8 +97,10 @@ impl HostOptions {
                     .env("GALLIUM_DRIVER", "llvmpipe");
                 return "Mesa llvmpipe";
             }
+
             warnings.push(tr!("Mesa 软件渲染器已不可用，本次使用系统 OpenGL。").into());
         }
+
         tr!("系统 OpenGL")
     }
 }
@@ -128,6 +137,7 @@ fn linux_vulkan_drivers() -> Vec<PathBuf> {
     });
 
     let mut drivers = Vec::new();
+
     let mut add = |path: PathBuf| {
         if path.extension().is_some_and(|ext| ext == "json") && path.is_file() {
             let path = if path.is_absolute() {
@@ -136,13 +146,16 @@ fn linux_vulkan_drivers() -> Vec<PathBuf> {
                 let Ok(directory) = std::env::current_dir() else {
                     return;
                 };
+
                 directory.join(path)
             };
+
             if !drivers.contains(&path) {
                 drivers.push(path);
             }
         }
     };
+
     for path in search {
         if path.is_dir() {
             for entry in fs::read_dir(path).into_iter().flatten().flatten() {
@@ -152,6 +165,7 @@ fn linux_vulkan_drivers() -> Vec<PathBuf> {
             add(path);
         }
     }
+
     drivers.sort();
     drivers
 }
@@ -183,6 +197,7 @@ pub(super) fn apply_child_priority(child: &Child, priority: Priority) -> Option<
             Priority::Normal => 0,
             Priority::AboveNormal => -5,
         };
+
         // setpriority targets only the game process launched by this app.
         if unsafe { libc::setpriority(libc::PRIO_PROCESS, child.id() as _, nice) } != 0 {
             return Some(tr_format!(
@@ -201,18 +216,22 @@ pub(super) fn apply_borderless(child: &mut Child) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(25);
     #[cfg(target_os = "linux")]
     let backend = x11::WindowManager::connect()?;
+
     loop {
         if child.try_wait()?.is_some() {
             return Ok(());
         }
+
         #[cfg(target_os = "linux")]
         if backend.fullscreen(child.id())? {
             return Ok(());
         }
+
         #[cfg(windows)]
         if windows_window::fullscreen(child.id())? {
             return Ok(());
         }
+
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         anyhow::bail!("当前宿主无法设置全屏窗口");
         #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -241,12 +260,15 @@ impl FullscreenOption {
         };
         let options = super::options::GameOptionsFile::open(game)?;
         let previous = options.value("fullscreen").map(str::to_owned);
+
         if previous.as_deref() == Some(applied) {
             return Ok(None);
         }
+
         options
             .set("fullscreen", Some(applied))
             .context(tr!("设置游戏全屏选项"))?;
+
         Ok(Some(Self {
             game: game.to_owned(),
             previous,
@@ -261,6 +283,7 @@ impl FullscreenOption {
                 .set("fullscreen", self.previous.as_deref())
                 .context(tr!("恢复游戏全屏选项"))?;
         }
+
         Ok(())
     }
 }
@@ -301,12 +324,14 @@ mod x11 {
             let properties = connection
                 .get_property(false, root, supported, AtomEnum::ATOM, 0, 4096)?
                 .reply()?;
+
             ensure!(
                 properties
                     .value32()
                     .is_some_and(|mut properties| properties.any(|value| value == fullscreen)),
                 "当前 X11 窗口管理器没有全屏窗口能力"
             );
+
             Ok(Self {
                 connection,
                 root,
@@ -322,11 +347,13 @@ mod x11 {
                 .connection
                 .get_property(false, self.root, self.clients, AtomEnum::WINDOW, 0, 4096)?
                 .reply()?;
+
             for window in reply.value32().into_iter().flatten() {
                 let pid = self
                     .connection
                     .get_property(false, window, self.pid, AtomEnum::CARDINAL, 0, 1)?
                     .reply();
+
                 if pid.ok().and_then(|pid| pid.value32()?.next()) == Some(game_pid) {
                     let event = ClientMessageEvent::new(
                         32,
@@ -345,6 +372,7 @@ mod x11 {
                     return Ok(true);
                 }
             }
+
             Ok(false)
         }
     }
@@ -354,6 +382,7 @@ mod x11 {
 pub(super) fn close_window(pid: u32) -> std::io::Result<()> {
     windows_window::request_close(pid)
 }
+
 #[cfg(windows)]
 mod windows_window {
     use anyhow::Result;
@@ -379,10 +408,12 @@ mod windows_window {
         let search = unsafe { &mut *(data as *mut Search) };
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(window, &mut pid) };
+
         if pid == search.pid && unsafe { IsWindowVisible(window) } != 0 {
             search.window = window;
             return 0;
         }
+
         1
     }
 
@@ -401,9 +432,11 @@ mod windows_window {
         if window.is_null() {
             return Err(std::io::ErrorKind::NotFound.into());
         }
+
         if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
             return Err(std::io::Error::last_os_error());
         }
+
         Ok(())
     }
 
@@ -412,14 +445,17 @@ mod windows_window {
         if window.is_null() {
             return Ok(false);
         }
+
         let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..unsafe { std::mem::zeroed() }
         };
+
         if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+
         let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32 & !WS_OVERLAPPEDWINDOW;
         unsafe { SetWindowLongW(window, GWL_STYLE, style as i32) };
         let rect = info.rcMonitor;
@@ -437,6 +473,7 @@ mod windows_window {
         {
             return Err(std::io::Error::last_os_error().into());
         }
+
         Ok(true)
     }
 }

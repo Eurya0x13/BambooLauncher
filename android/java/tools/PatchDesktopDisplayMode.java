@@ -23,9 +23,11 @@ public final class PatchDesktopDisplayMode {
         ClassWriter writer = new ClassWriter(reader, 0);
         DesktopModeVisitor patch = new DesktopModeVisitor(writer);
         reader.accept(patch, 0);
+
         if (patch.returnsPatched != 1) {
             throw new IllegalStateException("Unexpected LWJGL 2 desktop mode accessor");
         }
+
         Files.write(Path.of(args[1]), writer.toByteArray());
     }
 
@@ -41,9 +43,11 @@ public final class PatchDesktopDisplayMode {
                 String signature, String[] exceptions) {
             MethodVisitor original = super.visitMethod(access, name, descriptor, signature,
                     exceptions);
+
             if (!name.equals("getDesktopDisplayMode") || !descriptor.equals("()" + MODE)) {
                 return original;
             }
+
             return new MethodVisitor(Opcodes.ASM9, original) {
                 @Override
                 public void visitInsn(int opcode) {
@@ -53,6 +57,7 @@ public final class PatchDesktopDisplayMode {
                                 "desktopMode", "(" + MODE + ")" + MODE, false);
                         returnsPatched++;
                     }
+
                     super.visitInsn(opcode);
                 }
             };

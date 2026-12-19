@@ -19,10 +19,12 @@ impl RuntimeGraphics {
                 .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
                 .take(80)
                 .collect();
+
             if !code.is_empty() {
                 self.error = Some(format!("VK_ERROR_{code}"));
             }
         }
+
         // The official Log4j console config uses XML. A custom console config
         // may emit the same message as plain text after the log prefix.
         let message = if let Some((_, message)) = line.split_once("<log4j:Message><![CDATA[") {
@@ -32,6 +34,7 @@ impl RuntimeGraphics {
         } else {
             line
         };
+
         if let Some((backend, driver)) = message
             .strip_prefix("Using graphics backend ")
             .and_then(|value| value.split_once(", using drivers: "))
@@ -67,22 +70,27 @@ impl RuntimeGraphics {
         } else {
             result.push(tr!("尚无游戏日志可确认实际图形后端。").into());
         }
+
         if let Some(driver) = self.driver {
             result.push(tr_format!("驱动版本 - {}", driver));
         }
+
         if let Some(device) = self.device {
             result.push(tr_format!("显卡 - {}", device));
         } else {
             result.push(tr!("游戏日志未报告实际使用的显卡。").into());
         }
+
         result.extend(
             self.failures
                 .into_iter()
                 .map(|backend| tr_format!("Minecraft 初始化 {} 失败，错误栈见游戏日志。", backend)),
         );
+
         if let Some(error) = self.error {
             result.push(tr_format!("运行时图形错误 - {}", error));
         }
+
         result
     }
 }

@@ -32,6 +32,7 @@ impl TextStyle {
         scale: f32,
     ) -> Div {
         let label = label.into();
+
         // A single line's font metrics include space outside the visible glyphs.
         // CJK fallback fonts need a larger correction than Google Sans.
         let cjk = label.chars().any(|character| {
@@ -41,11 +42,13 @@ impl TextStyle {
                     | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}'
             )
         });
+
         let lift = if cjk {
             INLINE_CENTER_CJK_EM
         } else {
             INLINE_CENTER_LATIN_EM
         };
+
         self.apply_scaled(element.relative().top(-(self.size * scale * lift)), scale)
             .child(label)
     }

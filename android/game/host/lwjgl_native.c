@@ -16,11 +16,13 @@ const BambooLwjglProfile *bamboo_lwjgl_profile(const char *version) {
     if (!version) {
         return ARRAY_LENGTH(lwjgl_profiles) == 1 ? &lwjgl_profiles[0] : NULL;
     }
+
     for (size_t i = 0; i < ARRAY_LENGTH(lwjgl_profiles); ++i) {
         if (strcmp(version, lwjgl_profiles[i].version) == 0) {
             return &lwjgl_profiles[i];
         }
     }
+
     return NULL;
 }
 
@@ -35,9 +37,11 @@ static int readable_library(const char *path) {
     if (stat(path, &status) != 0) {
         return errno;
     }
+
     if (!S_ISREG(status.st_mode)) {
         return EINVAL;
     }
+
     return access(path, R_OK) == 0 ? 0 : errno;
 }
 
@@ -57,11 +61,13 @@ bool bamboo_lwjgl_stage(const BambooLwjglProfile *profile, const char *installed
         int length = snprintf(file, sizeof(file), "%s/%s", installed, library->packaged_name);
         int status = length < 0 || (size_t)length >= sizeof(file) ? ENAMETOOLONG
             : readable_library(file);
+
         if (status != 0) {
             snprintf(error, error_size, "LWJGL %s requires %s in %s (%s)",
                      profile->version, library->packaged_name, installed, strerror(status));
             break;
         }
+
         if (symlinkat(file, directory, library->java_name) != 0) {
             snprintf(error, error_size, "Mapping LWJGL %s %s to %s failed (%s)",
                      profile->version, library->packaged_name, library->java_name, strerror(errno));
@@ -73,7 +79,9 @@ bool bamboo_lwjgl_stage(const BambooLwjglProfile *profile, const char *installed
     if (!ready) {
         remove_aliases(profile, directory, staged);
     }
+
     close(directory);
+
     return ready;
 }
 

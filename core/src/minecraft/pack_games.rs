@@ -65,6 +65,7 @@ impl Scope {
             Some(Loader::OptiFine) => "optifine",
             Some(Loader::LiteLoader) => "liteloader",
         };
+
         Ok(super::data_dir()?
             .join("cache/pack-games-v1")
             .join(format!("{source}-{loader}.json")))
@@ -79,6 +80,7 @@ impl Scope {
         if checked.is_empty() {
             return cached;
         }
+
         let mut apply = |index: &mut Index| index.apply_check(checked, checked_at);
         match self.path().and_then(|path| update(&path, &mut apply)) {
             Ok(current) => current,
@@ -93,6 +95,7 @@ impl Scope {
         if games.is_empty() {
             return;
         }
+
         let observed_at = now();
         let _ = self.path().and_then(|path| {
             update(&path, |index| {
@@ -109,6 +112,7 @@ impl Scope {
                         changed = true;
                     }
                 }
+
                 changed
             })
         });
@@ -129,21 +133,26 @@ impl Index {
     pub fn pending(&self, catalog: &[String], at: u64) -> Vec<String> {
         let mut pending = Vec::new();
         let mut history = Vec::new();
+
         for (position, game) in catalog.iter().enumerate() {
             if !valid_version(game) {
                 continue;
             }
+
             let Some(entry) = self.0.get(game) else {
                 pending.push(game.clone());
                 continue;
             };
+
             let age = at.saturating_sub(entry.checked_at);
+
             if position < RECENT_VERSIONS && !entry.available && age >= DAY {
                 pending.push(game.clone());
             } else if age >= 30 * DAY {
                 history.push((entry.checked_at, game));
             }
         }
+
         history.sort_unstable();
         pending.extend(
             history
@@ -161,6 +170,7 @@ impl Index {
                 available: *available,
                 checked_at,
             };
+
             if self.0.get(game).is_some_and(|old| {
                 *old == newer
                     || old.checked_at > checked_at
@@ -168,9 +178,11 @@ impl Index {
             }) {
                 continue;
             }
+
             self.0.insert(game.clone(), newer);
             changed = true;
         }
+
         changed
     }
 }
@@ -185,6 +197,7 @@ fn read(path: &Path) -> Index {
         ensure!(file.metadata()?.len() <= CACHE_LIMIT, "整合包版本缓存过大");
         let mut index: Index = serde_json::from_reader(BufReader::new(file))?;
         index.0.retain(|game, _| valid_version(game));
+
         Ok(index)
     })();
     loaded.unwrap_or_default()
@@ -205,6 +218,7 @@ fn update(path: &Path, change: impl FnOnce(&mut Index) -> bool) -> Result<Index>
         serde_json::to_writer(&mut temporary, &index)?;
         temporary.persist(path)?;
     }
+
     Ok(index)
 }
 

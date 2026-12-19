@@ -32,13 +32,16 @@ fn server(
                 .unwrap();
             let mut headers = Vec::new();
             let mut reader = BufReader::new(&mut stream);
+
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                     break;
                 }
+
                 headers.push(line.to_ascii_lowercase());
             }
+
             assert_eq!(
                 headers
                     .iter()
@@ -48,6 +51,7 @@ fn server(
             stream.write_all(response.as_bytes()).unwrap();
         }
     });
+
     (url, thread)
 }
 
@@ -69,6 +73,7 @@ fn download_content(url: &str, path: &Path, expected: &[u8]) -> Result<u64> {
         policy: Policy::Verified,
         sample: Default::default(),
     };
+
     run(object.fetch(&endpoint, path, &control, &|_, _| {}, &|| {}))
 }
 
@@ -87,6 +92,7 @@ fn interrupted_transfer_resumes_and_complete_cache_needs_no_network() {
         ),
         (Some("bytes=4-"), REMAINING),
     ]);
+
     assert!(download(&url, &path).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"abcd");
     assert_eq!(download(&url, &path).unwrap(), 8);
@@ -111,6 +117,7 @@ fn replacing_oversized_partial_drops_its_tail_even_for_an_empty_object() {
     let cache = tempfile::tempdir().unwrap();
     let path = cache.path().join("artifact.part");
     let empty = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
     for (response, expected) in [(FULL, b"abcdefgh".as_slice()), (empty, b"".as_slice())] {
         fs::write(&path, b"invalid leftover bytes").unwrap();
         let (url, server) = server(vec![(None, response)]);

@@ -39,6 +39,7 @@ impl Form {
             .detach();
             input
         };
+
         Self {
             open,
             before: field(&value.before),
@@ -57,6 +58,7 @@ impl Form {
         let toggle = self.open.clone();
         let open = *self.open.read(cx);
         let enabled = !saved.is_empty();
+
         div()
             .child(disclosure(
                 "game-automation",
@@ -72,6 +74,7 @@ impl Form {
             ))
             .child(disclosure_body("game-automation-body", open.then(|| {
                 let draft = self.value(cx);
+
                 inset(cx)
                     .child(muted(tr!("填写程序绝对路径和参数，用双引号包住含空格的路径。留空即关闭。"), cx))
                     .child(technical_field("game-command-before", tr!("启动前命令"), &self.before, cx))

@@ -41,8 +41,10 @@ impl AppShell {
         let Some(draft) = self.detail.shortcut.as_ref() else {
             return column();
         };
+
         let saving = draft.saving;
         let bg = palette(cx).surface;
+
         column()
             .gap(SPACE_S2)
             .child(select_field_on(
@@ -93,9 +95,11 @@ impl AppShell {
         let Some(item) = self.library.instance(id) else {
             return;
         };
+
         let Some(draft) = self.detail.shortcut.as_mut().filter(|d| !d.saving) else {
             return;
         };
+
         let Some(folder) = item
             .directory
             .as_deref()
@@ -105,6 +109,7 @@ impl AppShell {
             self.notify_error(tr!("找不到快捷启动指定的实例。"), cx);
             return;
         };
+
         let title = item.name.clone();
         let value = draft.server.read(cx).value();
         let server = match value.trim() {
@@ -120,6 +125,7 @@ impl AppShell {
         let account = draft.account.read(cx).selected_value().copied().flatten();
         let args = arguments(folder, account, server, draft.safe);
         let field = draft.server.entity_id();
+
         draft.saving = true;
         cx.notify();
         cx.spawn(async move |view, cx| {
@@ -138,6 +144,7 @@ impl AppShell {
                 {
                     if result.is_ok() {
                         view.detail.shortcut = None;
+
                         if view.detail.tool == Some(tools::Tool::Shortcut) {
                             view.detail.tool = None;
                         }
@@ -145,12 +152,14 @@ impl AppShell {
                         d.saving = false;
                     }
                 }
+
                 match result {
                     Ok(path) => {
                         view.notify_success(tr_format!("已创建快捷方式 - {}", path.display()), cx)
                     }
                     Err(e) => view.notify_error(tr_format!("创建快捷方式失败 - {}", e), cx),
                 }
+
                 cx.notify();
             });
         })
@@ -168,12 +177,15 @@ pub(super) fn arguments(
     if let Some(id) = account {
         args.extend(["--account".to_owned(), id.to_string()]);
     }
+
     if let Some(host) = server {
         args.extend(["--server".to_owned(), host.to_string()]);
     }
+
     if safe {
         args.push("--safe".to_owned());
     }
+
     args
 }
 
@@ -189,24 +201,28 @@ pub(super) fn save(desktop: &Path, exe: &Path, title: &str, args: &[String]) -> 
         if name.is_empty() { "Minecraft" } else { name }
     );
     let mut temp = tempfile::NamedTempFile::new_in(desktop)?;
+
     ensure!(
         !args.iter().any(|a| a.chars().any(char::is_control)),
         "Invalid shortcut argument"
     );
     let ext = write_link(&mut temp, exe, &label, args)?;
     temp.flush()?;
+
     for i in 1..=999 {
         let path = if i == 1 {
             desktop.join(format!("{label}.{ext}"))
         } else {
             desktop.join(format!("{label} ({i}).{ext}"))
         };
+
         match temp.persist_noclobber(&path) {
             Ok(_) => return Ok(path),
             Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => temp = e.file,
             Err(e) => return Err(e.error.into()),
         }
     }
+
     anyhow::bail!(tr!("同名快捷方式过多。"))
 }
 
@@ -226,6 +242,7 @@ fn write_link(
     )?;
     file.as_file()
         .set_permissions(std::fs::Permissions::from_mode(0o755))?;
+
     Ok("desktop")
 }
 
@@ -265,11 +282,13 @@ fn write_link(
         .env("BAMBOO_APP", exe)
         .env("BAMBOO_ARGS", parameters)
         .output()?;
+
     ensure!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     std::io::copy(&mut std::fs::File::open(&link)?, file)?;
+
     Ok("lnk")
 }

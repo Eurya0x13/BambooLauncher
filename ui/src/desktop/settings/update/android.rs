@@ -38,6 +38,7 @@ impl Phase {
             Self::Retry(_, error) => status(error.clone(), StatusTone::Danger, cx),
             Self::Downloading(package, _, bytes) => {
                 let pct = (bytes.load(Ordering::Relaxed) * 100 / package.size()).min(100);
+
                 status(
                     format!(
                         "{} · {} · {pct}%",
@@ -84,11 +85,13 @@ impl AppShell {
             State::Android(Phase::Ready(package)) => (package.clone(), true),
             _ => return None,
         };
+
         let label = if ready {
             tr!("安装更新")
         } else {
             tr!("下载新版本")
         };
+
         Some(
             Button::new("download-update", label)
                 .tile()
@@ -119,6 +122,7 @@ impl AppShell {
                 cx.background_executor()
                     .timer(Duration::from_millis(250))
                     .await;
+
                 if !view
                     .update(cx, |view, cx| {
                         if matches!(
@@ -129,6 +133,7 @@ impl AppShell {
                             cx.notify();
                             return true;
                         }
+
                         false
                     })
                     .unwrap_or(false)
@@ -171,6 +176,7 @@ impl AppShell {
         if !matches!(&self.updates, State::Android(Phase::Ready(p)) if *p == package) {
             return;
         }
+
         if self.game_launch.is_active()
             || self.forwarding_room()
             || self.downloads.iter().any(|d| d.in_progress())
@@ -185,6 +191,7 @@ impl AppShell {
             );
             return;
         }
+
         self.updates = State::Android(Phase::Installing(package.clone()));
         cx.spawn(async move |view, cx| {
             let (package, result) = cx
@@ -196,9 +203,11 @@ impl AppShell {
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.updates = State::Android(Phase::Ready(package));
+
                 if let Err(message) = result {
                     view.notify_warning(message, cx);
                 }
+
                 cx.notify();
             });
         })

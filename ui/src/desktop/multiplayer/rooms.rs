@@ -50,6 +50,7 @@ impl RoomPage {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
+
         self.worker.take()
     }
 }
@@ -63,10 +64,12 @@ impl AppShell {
         if self.multiplayer.room.stop.is_some() {
             return;
         }
+
         let Some(account) = self.library.selected_account() else {
             self.notify_warning(tr!("请先选择用于联机的账户"), cx);
             return;
         };
+
         let player = account.name.clone();
         let host_account = account.uuid;
         let mut host_instance = match mode {
@@ -82,17 +85,21 @@ impl AppShell {
                     let cache = minecraft::private_data_dir()?.join("multiplayer");
                     let mut room = Room::start(&cache, mode, &player)?;
                     let mut previous = None;
+
                     loop {
                         if !matches!(stopped.try_recv(), Err(TryRecvError::Empty)) {
                             return Ok(());
                         }
+
                         let state = room.state()?;
                         if previous.as_ref() != Some(&state) {
                             if send.send(Ok(state.clone())).is_err() {
                                 return Ok(());
                             }
+
                             previous = Some(state);
                         }
+
                         if !matches!(
                             stopped.recv_timeout(Duration::from_millis(650)),
                             Err(mpsc::RecvTimeoutError::Timeout)
@@ -101,6 +108,7 @@ impl AppShell {
                         }
                     }
                 };
+
                 if let Err(error) = run() {
                     let _ = send.send(Err(format!("{error:#}")));
                 }
@@ -113,6 +121,7 @@ impl AppShell {
             }
         };
         let room = &mut self.multiplayer.room;
+
         room.stop = Some(stop);
         room.worker = Some(worker);
         room.state = None;
@@ -132,6 +141,7 @@ impl AppShell {
                                 );
                                 let room = &mut view.multiplayer.room;
                                 room.state = Some(state);
+
                                 if active_host
                                     && !room.leaving
                                     && room.stop.is_some()
@@ -139,6 +149,7 @@ impl AppShell {
                                 {
                                     view.launch_room_host(id, host_account, window, cx);
                                 }
+
                                 cx.notify();
                             })
                             .is_err()
@@ -185,6 +196,7 @@ impl AppShell {
         if self.game_launch.uses(id, None) {
             return;
         }
+
         if self
             .library
             .instance(id)
@@ -198,6 +210,7 @@ impl AppShell {
             );
             return;
         }
+
         if self
             .library
             .selected_account()
@@ -206,6 +219,7 @@ impl AppShell {
             self.notify_warning(tr!("联机账户已切换，请手动启动游戏。"), cx);
             return;
         }
+
         self.launch_from(id, Route::Multiplayer, None, window, cx);
     }
 
@@ -219,6 +233,7 @@ impl AppShell {
         .variant(ButtonVariant::Ghost)
         .on_click(|_, _, cx| cx.open_url("https://github.com/burningtnt/Terracotta"));
         let mut content = column().w_full();
+
         if !terracotta::supported() {
             return content
                 .child(
@@ -227,6 +242,7 @@ impl AppShell {
                 )
                 .child(row().child(credit));
         }
+
         if let Some(error) = &room.error {
             content = content.child(status(
                 format!("{} - {error}", tr!("陶瓦联机失败")),
@@ -234,6 +250,7 @@ impl AppShell {
                 cx,
             ));
         }
+
         if room.stop.is_none() {
             let tile = || {
                 self.detail_tile(cfg!(target_os = "android"), cx)
@@ -297,6 +314,7 @@ impl AppShell {
                             })),
                     ),
                 );
+
             return content
                 .child(
                     row()
@@ -313,6 +331,7 @@ impl AppShell {
             self.workspace_panel(cx)
                 .w_full()
                 .child(self.detail_section("01", tr!("当前房间"), cx));
+
         let status = if room.leaving {
             tr!("正在关闭房间")
         } else {
@@ -336,7 +355,9 @@ impl AppShell {
                 },
             }
         };
+
         card = card.child(TEXT_BODY.apply(div().child(status)));
+
         if !room.leaving {
             match &room.state {
                 Some(RoomState::HostOk {
@@ -422,6 +443,7 @@ impl AppShell {
                     })),
             ),
         );
+
         content.child(card).child(row().child(credit))
     }
 }

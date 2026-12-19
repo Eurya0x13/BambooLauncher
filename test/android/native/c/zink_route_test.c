@@ -11,13 +11,16 @@ bool bamboo_probe_zink(const BambooRendererContext *ctx, BambooDriverPlan plan,
     assert(ctx->legacy && plan.first);
     const BambooVkDriver *choices[] = {plan.first, plan.fallback};
     strcpy(ctx->graphics->renderer, "test probe");
+
     for (unsigned i = 0; i < 2 && choices[i]; ++i) {
         ++attempts;
+
         if (!strcmp(available, choices[i]->id)) {
             out->driver = choices[i];
             return true;
         }
     }
+
     return false;
 }
 
@@ -25,11 +28,13 @@ int main(void) {
     GraphicsInfo info = {0};
     BambooRendererContext ctx = {"files", "log", true, &info};
     BambooRendererSelection result;
+
     assert(bamboo_selected_gl() == &bamboo_default_gl);
     assert(!strcmp(bamboo_glfw_egl_library(), "libMobileGL.so"));
     const char *invalid[] = {NULL, "", "turnip", "zink-auto-system", "zink-../x", "opengl-x"};
     for (unsigned i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i)
         assert(!bamboo_renderer_prepare(invalid[i], &ctx, &result));
+
     assert(!attempts && !bamboo_vk_driver("/tmp/driver.so"));
     assert(bamboo_renderer_prepare("opengl", &ctx, &result));
     assert(!result.probe.driver && !result.probe.failure[0]);
@@ -42,6 +47,7 @@ int main(void) {
     const char *automatic[] = {NULL, "zink-auto-turnip", "zink-auto-panvk"};
     const char *libs[] = {"libvulkan.so", "libbamboo_vulkan_turnip.so",
                           "libbamboo_vulkan_panvk.so"};
+
     for (unsigned i = 0; i < 3; ++i) {
         available = names[i];
         attempts = 0;
@@ -54,6 +60,7 @@ int main(void) {
         bamboo_select_gl(result.provider);
         assert(!strcmp(bamboo_glfw_egl_library(), "libEGL_bamboo_zink.so"));
         if (!i) continue;
+
         attempts = 0;
         assert(bamboo_renderer_prepare(automatic[i], &ctx, &result));
         assert(attempts == 2 && result.probe.failure[0] &&
@@ -63,6 +70,7 @@ int main(void) {
         assert(bamboo_renderer_prepare(automatic[i], &ctx, &result));
         assert(attempts == 1 && !result.probe.failure[0] && !result.probe.driver->bundled);
     }
+
     available = "none";
     assert(bamboo_renderer_prepare("zink-auto-panvk", &ctx, &result));
     assert(result.probe.failure[0] && !result.probe.driver && !info.renderer[0]);
@@ -70,5 +78,6 @@ int main(void) {
     ctx.files = NULL;
     assert(!bamboo_renderer_prepare("zink-panvk", &ctx, &result));
     assert(!result.provider && bamboo_selected_gl()->present == BAMBOO_KOPPER);
+
     return 0;
 }

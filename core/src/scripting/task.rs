@@ -23,6 +23,7 @@ pub(super) fn bind<T: Send + 'static>(
             .fraction()
             .map(|fraction| fraction.clamp(0., 1.))
     }))?;
+
     lua.create_userdata(Task {
         transfer,
         progress,
@@ -62,6 +63,7 @@ impl<T: Send + 'static> UserData for Task<T> {
         fields.add_field_method_get("result", |lua, task| {
             let mut transfer = task.transfer.borrow_mut();
             transfer.poll();
+
             match &transfer.result {
                 Some(Ok(result)) => (task.export)(lua, result.clone()),
                 _ => Ok(Value::Nil),
@@ -70,6 +72,7 @@ impl<T: Send + 'static> UserData for Task<T> {
         fields.add_field_method_get("error", |_, task| {
             let mut transfer = task.transfer.borrow_mut();
             transfer.poll();
+
             Ok(transfer
                 .result
                 .as_ref()
@@ -81,6 +84,7 @@ impl<T: Send + 'static> UserData for Task<T> {
         methods.add_method("snapshot", |lua, task, ()| {
             super::encode(lua, &task.transfer.borrow().job.progress())
         });
+
         for (name, from, to) in [
             ("pause", State::Running, State::Paused),
             ("resume", State::Paused, State::Running),
@@ -93,9 +97,11 @@ impl<T: Send + 'static> UserData for Task<T> {
                     transfer.job.set_paused(to == State::Paused);
                     transfer.state = to;
                 }
+
                 Ok(changed)
             });
         }
+
         methods.add_method("cancel", |_, task, ()| {
             let mut transfer = task.transfer.borrow_mut();
             transfer.poll();
@@ -104,20 +110,24 @@ impl<T: Send + 'static> UserData for Task<T> {
                 transfer.job.cancel();
                 transfer.state = State::Cancelling;
             }
+
             Ok(changed)
         });
         methods.add_method("wait", |lua, task, ()| {
             let mut transfer = task.transfer.borrow_mut();
             transfer.poll();
+
             if transfer.state == State::Paused {
                 return Err(mlua::Error::runtime(
                     "Resume a paused download before waiting",
                 ));
             }
+
             if transfer.result.is_none() {
                 let result = transfer.job.wait_result();
                 transfer.finish(result);
             }
+
             match transfer.result.as_ref().expect("download finished") {
                 Ok(result) => (task.export)(lua, result.clone()),
                 Err(error) => Err(mlua::Error::runtime(error)),

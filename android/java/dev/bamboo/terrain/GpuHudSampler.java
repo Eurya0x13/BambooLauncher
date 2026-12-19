@@ -17,8 +17,10 @@ public final class GpuHudSampler {
     static boolean request(boolean shown, long now) {
         visible = shown;
         if (!shown || (sampled && now - lastSample < INTERVAL_NS)) return false;
+
         sampled = true;
         lastSample = now;
+
         return true;
     }
 

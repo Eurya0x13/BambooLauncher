@@ -6,8 +6,13 @@ public final class GamePerformanceManagerTest implements GamePerformanceManager.
     private String changes = "";
     private boolean available = true;
 
-    @Override public void readMode() { ++reads; }
-    @Override public boolean reportState(boolean loading, int scene) {
+    @Override
+    public void readMode() {
+        ++reads;
+    }
+
+    @Override
+    public boolean reportState(boolean loading, int scene) {
         states += (loading ? "+" : "-") + scene;
         changes += loading ? "+" : "-";
         return available;

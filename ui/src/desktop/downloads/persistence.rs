@@ -64,6 +64,7 @@ impl Ticket {
             .create(true)
             .truncate(false)
             .open(directory.join("task.lock"))?;
+
         match lock.try_lock() {
             Ok(()) => Ok(Some(Self {
                 id,
@@ -99,9 +100,11 @@ impl Ticket {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+
         let _ = fs::remove_dir_all(&self.cache);
         drop(self._lock);
         let _ = fs::remove_dir_all(&self.directory);
+
         Ok(())
     }
 }
@@ -146,28 +149,35 @@ impl AppShell {
             Err(error) => return Err(error.into()),
         };
         let mut failed = 0;
+
         for entry in entries {
             let restored = (|| -> Result<()> {
                 let entry = entry?;
                 let Ok(id) = Uuid::parse_str(&entry.file_name().to_string_lossy()) else {
                     return Ok(());
                 };
+
                 let Some(ticket) = Ticket::open(id)? else {
                     return Ok(());
                 };
+
                 let record = match File::open(ticket.record_path()) {
                     Ok(file) => serde_json::from_reader::<_, Record>(BufReader::new(file))?,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
                     Err(error) => return Err(error.into()),
                 };
+
                 anyhow::ensure!(record.version == 1, "未知的下载任务记录格式");
+
                 self.restore_download(ticket, record, window, cx)
             })();
+
             if let Err(error) = restored {
                 log::warn!("Restore download: {error:#}");
                 failed += 1;
             }
         }
+
         #[cfg(target_os = "android")]
         {
             self.notification_action(cx);
@@ -175,6 +185,7 @@ impl AppShell {
         }
         self.instance_list
             .refresh(&self.library.instances, window, cx);
+
         Ok(failed)
     }
 
@@ -189,6 +200,7 @@ impl AppShell {
             record.kind.release_imports();
             return ticket.finish();
         }
+
         if record.kind.creates_instance() {
             let destination = ticket.destination()?;
             if self
@@ -201,6 +213,7 @@ impl AppShell {
                 return ticket.finish();
             }
         }
+
         let id = match &record.target {
             Target::Draft(draft) => {
                 let id = self.library.allocate_id();
@@ -216,6 +229,7 @@ impl AppShell {
                     .iter()
                     .find(|instance| instance.directory.as_ref() == Some(directory))
                     .context(tr!("目标实例目录不存在"))?;
+
                 if let DownloadKind::PackUpdate { plan, .. } = &record.kind
                     && instance
                         .pack
@@ -224,6 +238,7 @@ impl AppShell {
                 {
                     return ticket.finish();
                 }
+
                 if let State::PublishingWorld(folder) = &record.state
                     && instance
                         .worlds
@@ -233,6 +248,7 @@ impl AppShell {
                     record.kind.release_imports();
                     return ticket.finish();
                 }
+
                 instance.id
             }
             Target::Independent => self.library.allocate_id(),
@@ -260,10 +276,13 @@ impl AppShell {
             ticket,
             target: record.target,
         };
+
         self.downloads.push(download);
+
         if running {
             self.watch_download(id, window, cx);
         }
+
         Ok(())
     }
 }

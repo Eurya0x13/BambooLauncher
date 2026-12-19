@@ -15,27 +15,34 @@ async fn serve(listener: TcpListener, count: usize, slow: bool, full: &Notify) -
         if slow && i == 32 {
             full.notify_one();
         }
+
         responses.spawn(async move {
             let mut reader = BufReader::new(socket);
             let mut line = String::new();
+
             loop {
                 line.clear();
+
                 if reader.read_line(&mut line).await? == 0 || line == "\r\n" {
                     break;
                 }
             }
+
             if slow {
                 tokio::time::sleep(Duration::from_millis(60)).await;
             }
+
             reader
                 .into_inner()
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
                 .await
         });
     }
+
     while let Some(done) = responses.join_next().await {
         done??;
     }
+
     Ok(())
 }
 
@@ -61,6 +68,7 @@ async fn mixed() -> Result<()> {
     let probes = async {
         full.notified().await;
         let start = Instant::now();
+
         try_join_all(jobs.iter().chain([&newcomer]).map(|job| async {
             request(&b, job).await?;
             Ok::<_, anyhow::Error>(start.elapsed().as_micros())
@@ -74,6 +82,7 @@ async fn mixed() -> Result<()> {
         probes
     )?;
     let late = times.pop().unwrap();
+
     times.sort_unstable();
     eprintln!(
         "mixed slowest_us={} late_us={} total_us={}",
@@ -81,6 +90,7 @@ async fn mixed() -> Result<()> {
         late,
         start.elapsed().as_micros()
     );
+
     Ok(())
 }
 
@@ -95,8 +105,10 @@ async fn healthy() -> Result<()> {
             .try_collect::<Vec<_>>()
     }));
     let full = Notify::new();
+
     tokio::try_join!(serve(fast, 256, false, &full), downloads)?;
     eprintln!("healthy total_us={}", start.elapsed().as_micros());
+
     Ok(())
 }
 

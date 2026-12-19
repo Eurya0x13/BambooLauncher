@@ -42,7 +42,9 @@ final class FrameRateHud {
 
         final int bit, title, label;
 
-        Metric(int bit, int title) { this(bit, title, title); }
+        Metric(int bit, int title) {
+            this(bit, title, title);
+        }
         Metric(int bit, int title, int label) {
             this.bit = bit;
             this.title = title;
@@ -60,11 +62,15 @@ final class FrameRateHud {
             enabled = preferences.getBoolean("performance", true);
             int all = 0;
             for (Metric item : Metric.values()) all |= item.bit;
+
             mask = preferences.getInt("metrics", all) & all;
             if (mask == 0) mask = all;
         }
 
-        boolean includes(Metric item) { return (mask & item.bit) != 0; }
+        boolean includes(Metric item) {
+            return (mask & item.bit) != 0;
+        }
+
         boolean needsFrames() {
             return includes(Metric.SUBMIT) || includes(Metric.PRESENT) || includes(Metric.TIME);
         }
@@ -112,23 +118,28 @@ final class FrameRateHud {
         background.setColor(0xd9151918);
         background.setStroke(dp(strings, 1), 0x557e918b);
         panel.setBackground(background);
+
         // On resume the status bar can still be visible until immersive mode
         // takes effect. Only the physical cutout should offset this fixed HUD.
         Insets safe = StartupPanel.cutoutInsets(decor.getRootWindowInsets());
         int height = dp(strings, 25);
         int available = decor.getWidth() - 2 * Math.max(safe.left, safe.right);
+
         // Reserve both layers at once, so going through a menu never moves the numbers.
         RectF bounds = new RectF();
+
         for (int i = 0; i < profile.controlCount(); i++) {
             ControlProfile.computeRect(profile.controlAt(i), safe.left, safe.top, safe.right,
                     safe.bottom, decor.getWidth(), decor.getHeight(),
                     strings.getResources().getDisplayMetrics().density, bounds);
             if (bounds.top >= safe.top + height) continue;
+
             float center = decor.getWidth() * 0.5f;
             int space = 2 * ((int)Math.max(bounds.left - center,
                     center - bounds.right) - dp(strings, 4));
             if (space > 0) available = Math.min(available, space);
         }
+
         // Keep all selected values. Tighten spacing before reducing the font on narrow screens.
         for (int pass = 0; pass < 2; pass++) {
             boolean compact = pass == 1;
@@ -143,12 +154,15 @@ final class FrameRateHud {
                     View.MeasureSpec.EXACTLY));
             if (panel.getMeasuredWidth() <= available) break;
         }
+
         int measured = panel.getMeasuredWidth();
         int usable = decor.getWidth() - 2 * Math.max(safe.left, safe.right);
+
         if (measured > available) {
             int target = Math.min(usable, Math.max(available, Math.round(measured * 0.86f)));
             panel.setScaleX((float)target / measured);
         }
+
         window = new PopupWindow(panel, measured, height, false);
         window.setAnimationStyle(0);
         window.setTouchable(false);
@@ -160,10 +174,12 @@ final class FrameRateHud {
     private void addMetric(LinearLayout panel, Metric item, String example, int color,
             boolean compact) {
         if (!options.includes(item)) return;
+
         int gap = dp(strings, compact ? 3 : 6);
         LinearLayout group = new LinearLayout(strings);
         group.setGravity(Gravity.CENTER_VERTICAL);
         group.setPadding(gap, 0, gap, 0);
+
         if (panel.getChildCount() > 0) {
             View divider = new View(strings);
             divider.setBackgroundColor(0x50ffffff);
@@ -172,6 +188,7 @@ final class FrameRateHud {
             lp.setMarginEnd(gap);
             group.addView(divider, lp);
         }
+
         TextView label = new TextView(strings);
         label.setText(item.label);
         label.setTextColor(0xffdadee0);
@@ -186,6 +203,7 @@ final class FrameRateHud {
         value.setMaxLines(1);
         value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         value.setTextSize(TypedValue.COMPLEX_UNIT_DIP, compact ? 11 : 12);
+
         // A fixed numeric column prevents re-centering the entire bar on a digit change.
         int width = (int)Math.ceil(value.getPaint().measureText(example)) + dp(strings, 1);
         value.setAutoSizeTextTypeUniformWithConfiguration(8, compact ? 11 : 12, 1,
@@ -206,6 +224,7 @@ final class FrameRateHud {
             updateReading(Metric.TIME, rates, 0, true);
             last = rates;
         }
+
         sampleResources();
     }
 
@@ -214,6 +233,7 @@ final class FrameRateHud {
         TextView memory = values[Metric.MEMORY.ordinal()];
         TextView battery = values[Metric.BATTERY.ordinal()];
         long now = SystemClock.uptimeMillis();
+
         if (cpu != null && now - previousTime >= 500) {
             long used = Process.getElapsedCpuTime();
             long percent = Math.round((used - previousCpu) * 100.0 / (now - previousTime) / cores);
@@ -222,10 +242,13 @@ final class FrameRateHud {
             previousCpu = used;
             previousTime = now;
         }
+
         boolean checkBattery = battery != null && now >= nextTemperature;
         if (sampling || (memory == null && !checkBattery)) return;
+
         sampling = true;
         if (checkBattery) nextTemperature = now + 10000;
+
         ForkJoinPool.commonPool().execute(() -> {
             long rss = memory == null ? -1 : residentBytes();
             int temperature = checkBattery ? batteryTemperature() : Integer.MIN_VALUE;
@@ -234,6 +257,7 @@ final class FrameRateHud {
                 if (!window.isShowing()) return;
                 if (memory != null) memory.setText(rss <= 0 ? unavailable :
                         strings.getString(R.string.game_rss_gib, rss / 1073741824.0));
+
                 if (checkBattery) battery.setText(temperature == Integer.MIN_VALUE ? unavailable :
                         strings.getString(R.string.game_temperature_celsius, temperature / 10.0));
             });
@@ -246,10 +270,13 @@ final class FrameRateHud {
             byte[] data = new byte[128];
             int count = statm.read(data);
             if (count <= 0) return -1;
+
             String line = new String(data, 0, count, StandardCharsets.US_ASCII);
             int start = line.indexOf(' ') + 1;
             int end = line.indexOf(' ', start);
+
             if (start == 0 || end <= start) return -1;
+
             return Long.parseLong(line.substring(start,
                     end)) * Os.sysconf(OsConstants._SC_PAGESIZE);
         } catch (IOException | NumberFormatException | SecurityException unavailable) {
@@ -261,6 +288,7 @@ final class FrameRateHud {
         try {
             Intent state = strings.registerReceiver(null,
                     new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+
             return state == null ? Integer.MIN_VALUE :
                     state.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
         } catch (SecurityException unavailable) {
@@ -272,13 +300,16 @@ final class FrameRateHud {
         View content = window.getContentView();
         View root = content != null ? content.getRootView() : null;
         if (root == null || !(root.getLayoutParams() instanceof WindowManager.LayoutParams)) return;
+
         WindowManager.LayoutParams params = (WindowManager.LayoutParams) root.getLayoutParams();
         if (params.preferredDisplayModeId == modeId &&
                 Math.abs(params.preferredRefreshRate - refreshRate) < 0.01f) {
             return;
         }
+
         params.preferredDisplayModeId = modeId;
         params.preferredRefreshRate = refreshRate;
+
         try {
             windowManager.updateViewLayout(root, params);
         } catch (IllegalArgumentException ignored) {
@@ -292,12 +323,14 @@ final class FrameRateHud {
     private void updateReading(Metric item, long rates, int shift, boolean milliseconds) {
         TextView label = values[item.ordinal()];
         if (label == null) return;
+
         int reading = (int) (rates >>> shift) & VALUE_MASK;
         if (reading == ((int) (last >>> shift) & VALUE_MASK)) return;
         if (reading == UNAVAILABLE) {
             label.setText(unavailable);
             return;
         }
+
         int magnitude = reading & ~ESTIMATED;
         String value = milliseconds
                 ? strings.getString(R.string.game_frame_time_ms, decimals.format(magnitude / 10.0))

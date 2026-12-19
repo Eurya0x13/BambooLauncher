@@ -25,9 +25,11 @@ impl Advice {
             (fps[(fps.len() - 1) / 2] + fps[mid]).div_ceil(2)
         });
         let heap = MemoryInfo::allocation(Some(memory), Default::default(), modded);
+
         // A deliberate 30-fps cap is not evidence of GPU pressure. Leave the
         // current scale alone without a measured world sample and GPU identity.
         let pressure = !gpu.is_empty() && measured.is_some_and(|rate| rate < 30);
+
         let distance = if pressure || heap < 2048 {
             4
         } else if heap >= 4096 {
@@ -35,6 +37,7 @@ impl Advice {
         } else {
             6
         };
+
         Self {
             gpu,
             measured,
@@ -49,6 +52,7 @@ impl Advice {
         let memory = MemoryInfo::read()?;
         let mut gpu = String::new();
         let mut fps = Vec::new();
+
         if let Ok(mut file) = File::open(super::log_path(instance)) {
             const WINDOW: u64 = 128 * 1024;
             let mut data = Vec::new();
@@ -60,12 +64,14 @@ impl Advice {
                 file.seek(SeekFrom::Start(len - WINDOW - 1)).ok()?;
                 let mut tail = Vec::new();
                 file.take(WINDOW + 1).read_to_end(&mut tail).ok()?;
+
                 if let Some(start) = tail.iter().position(|&c| c == b'\n') {
                     data.extend_from_slice(&tail[start + 1..]);
                 }
             } else if len > WINDOW {
                 file.take(WINDOW).read_to_end(&mut data).ok()?;
             }
+
             for line in String::from_utf8_lossy(&data).lines() {
                 if let Some(info) = line.strip_prefix("Bamboo graphics: ")
                     && (info.starts_with("GLES - ") || info.starts_with("Zink - "))
@@ -78,6 +84,7 @@ impl Advice {
                         label.chars().take(96).collect()
                     };
                 }
+
                 if let Some(value) = line.strip_prefix("Bamboo world fps: ")
                     && let Ok(rate @ 1..=500) = value.parse::<u16>()
                 {
@@ -85,6 +92,7 @@ impl Advice {
                 }
             }
         }
+
         Some(Self::derive(memory, modded, scale, gpu, fps))
     }
 }

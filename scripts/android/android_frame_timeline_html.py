@@ -40,20 +40,24 @@ def swappy_waits(processor, trace, rate):
         FROM swaps n JOIN slice o ON o.id=n.outer_id
     """)
     waits = {}
+
     for row in rows:
         key = tuple(map(int, FRAME_SWAP.fullmatch(row["name"]).groups()[:3]))
         if key in waits:
             raise ValueError("duplicate submission identity in Swappy trace")
+
         waits[key] = {
             "beforeNativeMs": int(row["before_native_ns"]) / 1_000_000,
             "previousFenceIncomplete": row["incomplete"] == "1",
             "fenceRecovered": row["recovered"] == "1",
         }
+
     return waits
 
 
 def queue_track(queue, name, origin):
     track = queue.get(name, {})
+
     return {
         "coverage": track.get("coverage_ratio"),
         "intervals": [[milliseconds(sample["start_monotonic_ns"], origin),
@@ -65,22 +69,29 @@ def queue_track(queue, name, origin):
 def load_run(directory, processor):
     (rate,) = json.loads((directory / "rates.json").read_text())
     capture = json.loads((directory / "capture.json").read_text())
+
     if capture.get("trace_data_loss"):
         raise ValueError("capture contains Perfetto data loss")
+
     presents, period, _ = presentation_window(directory)
     origin, end = presents[0], presents[-1]
+
     if rate["window_monotonic_ns"] != [origin, end]:
         raise ValueError("rate window does not match the SurfaceFlinger history")
+
     queue = rate.get("buffer_queue", {})
     if queue.get("surfaceflinger_layer") not in (None, capture["surfaceflinger_layer"]):
         raise ValueError("queue occupancy belongs to a different SurfaceFlinger layer")
+
     waits = {}
     if processor and rate["egl_swaps_in_swappy"]:
         waits = swappy_waits(processor, directory / "frames.pftrace", rate)
+
     matches = {}
     for frame in rate.get("frame_timeline", {}).get("frames", ()):
         if frame["surfaceflinger_exact_present_match"] is not True:
             continue
+
         timestamps = frame["timestamps"]
         present = timestamps["display_present"]["monotonic_ns"]
         matches[present] = {
@@ -92,9 +103,11 @@ def load_run(directory, processor):
             "target": milliseconds(frame.get("target_present_monotonic_ns"), origin),
             "wait": waits.get(frame_key(frame)),
         }
+
     gaps = [[milliseconds(current, origin), milliseconds(current, previous),
              (current - previous + period // 2) // period, matches.get(current)]
             for previous, current in zip(presents, presents[1:])]
+
     return {
         "name": directory.name,
         "backend": capture.get("observed_backend_by_swap_trace", "unknown"),
@@ -340,6 +353,7 @@ def main():
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f"Cannot render frame timeline: {error}", file=sys.stderr)
         return 1
+
     return 0
 
 

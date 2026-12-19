@@ -8,6 +8,7 @@ fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
         zip.start_file(name, SimpleFileOptions::default()).unwrap();
         zip.write_all(data).unwrap();
     }
+
     zip.finish().unwrap().into_inner()
 }
 
@@ -30,6 +31,7 @@ fn failure_evidence_is_specific_and_bounded() {
         assert_eq!(result.cause, cause);
         assert_eq!(result.source, "crash");
     }
+
     assert!(
         diagnose([(
             "log",
@@ -85,6 +87,7 @@ fn nested_providers_aliases_and_disabled_files() {
         ),
         ("lib.jar", &inner),
     ]);
+
     std::fs::write(dir.path().join("outer.jar"), wrapper).unwrap();
     std::fs::write(dir.path().join("disabled.jar.disabled"), b"no").unwrap();
     std::fs::write(
@@ -101,6 +104,7 @@ fn nested_providers_aliases_and_disabled_files() {
     .unwrap();
     assert_eq!(result.checked, 2);
     assert_eq!(result.findings.len(), 3, "{result:?}");
+
     for kind in [Problem::Conflict, Problem::Missing, Problem::Version] {
         assert!(
             result
@@ -132,9 +136,11 @@ mandatory=true
 versionRange="[1.18,1.20)"
 "#,
     )]);
+
     for file in ["a.jar", "b.jar"] {
         std::fs::write(dir.path().join(file), &data).unwrap();
     }
+
     let result = audit(dir.path(), crate::minecraft::Loader::Forge, "1.19.4", None).unwrap();
     assert_eq!(result.findings.len(), 1);
     assert_eq!(result.findings[0].problem, Problem::Duplicate);
@@ -203,6 +209,7 @@ fn quilt_all_conditions_and_loader_bundles() {
     let path = dir
         .path()
         .join("minecraft/libraries/org/quiltmc/quilt-loader/0.24.0");
+
     std::fs::create_dir_all(&path).unwrap();
     std::fs::write(path.join("quilt-loader-0.24.0.jar"), loader).unwrap();
     let loader = crate::minecraft::Loader::Quilt;
@@ -237,6 +244,7 @@ fn repair_preview_checks_actual_providers_and_new_conflicts() -> anyhow::Result<
     let write = |path: &std::path::Path, json: &str| {
         std::fs::write(path, jar(&[("fabric.mod.json", json.as_bytes())]))
     };
+
     write(
         &dir.path().join("consumer.jar"),
         r#"{"id":"consumer","version":"1","depends":{"lib":">=2"}}"#,
@@ -262,6 +270,7 @@ fn repair_preview_checks_actual_providers_and_new_conflicts() -> anyhow::Result<
         )
     };
     let file = stage.path().join("candidate.jar");
+
     for json in [
         r#"{"id":"wrong","version":"2"}"#,
         r#"{"id":"lib","version":"1"}"#,
@@ -271,6 +280,7 @@ fn repair_preview_checks_actual_providers_and_new_conflicts() -> anyhow::Result<
         write(&file, json)?;
         assert!(verify(&missing).is_err());
     }
+
     write(&file, r#"{"id":"lib","version":"2"}"#)?;
     verify(&missing)?;
     assert!(!dir.path().join("candidate.jar").exists());
@@ -281,6 +291,7 @@ fn repair_preview_checks_actual_providers_and_new_conflicts() -> anyhow::Result<
     verify(&replace)?;
     write(&file, r#"{"id":"other","version":"2","provides":["lib"]}"#)?;
     assert!(verify(&replace).is_err());
+
     Ok(())
 }
 
@@ -302,6 +313,7 @@ fn repair_of_wrong_game_targets_requester_and_preserves_its_id() -> anyhow::Resu
         .repair
         .unwrap();
     assert_eq!(target.replace.as_deref(), Some("wrong.jar"));
+
     for (id, ok) in [("unrelated", false), ("demo", true)] {
         let metadata =
             format!(r#"{{"id":"{id}","version":"2","depends":{{"minecraft":"1.21.x"}}}}"#);
@@ -323,6 +335,7 @@ fn repair_of_wrong_game_targets_requester_and_preserves_its_id() -> anyhow::Resu
             ok
         );
     }
+
     Ok(())
 }
 
@@ -362,21 +375,25 @@ fn live_modrinth_repair() -> anyhow::Result<()> {
         target,
     })?;
     let plan = job.wait_result()?;
+
     assert_eq!(plan.files()[0].record.project_id, "gvQqBUqZ");
     assert_eq!(std::fs::read_dir(&mods)?.count(), 1);
     let (stage, files, original) = plan.verify(root.path(), installed)?;
     assert!(original.is_none());
+
     for f in files {
         std::fs::rename(
             stage.path().join(&f.record.filename),
             mods.join(f.record.filename),
         )?;
     }
+
     assert!(
         audit(&mods, Fabric, "1.21.4", Some("0.17.3"))?
             .findings
             .is_empty()
     );
+
     Ok(())
 }
 
@@ -402,7 +419,9 @@ fn diagnostic_bundle_only_writes_the_selected_redacted_preview() -> anyhow::Resu
         Section::redact(Part::Crash, "not included", &[]),
     ];
     let text = sections[0].text();
+
     assert!(text.contains("Java heap space"));
+
     for secret in [
         "do-not-send",
         "First",
@@ -415,6 +434,7 @@ fn diagnostic_bundle_only_writes_the_selected_redacted_preview() -> anyhow::Resu
     ] {
         assert!(!text.contains(secret), "{text}");
     }
+
     assert!(bundle::export(tmp.path(), &sections, &[]).is_err());
     let path = bundle::export(tmp.path(), &sections, &[Part::Game])?;
     let mut archive = zip::ZipArchive::new(std::fs::File::open(path)?)?;
@@ -424,5 +444,6 @@ fn diagnostic_bundle_only_writes_the_selected_redacted_preview() -> anyhow::Resu
         .by_name("minecraft.log")?
         .read_to_string(&mut actual)?;
     assert_eq!(actual, text);
+
     Ok(())
 }

@@ -27,16 +27,19 @@ int __wrap_pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clock) 
     ++clock_selections;
     return fallback ? EINVAL : __real_pthread_condattr_setclock(attr, clock);
 }
+
 static sem_t scanned;
 
 int __real_openat(int directory, const char *path, int flags, ...);
 
 int __wrap_openat(int directory, const char *path, int flags, ...) {
     assert(!(flags & O_CREAT));
+
     if (scans == 1 && !strcmp(path, render_path)) {
         errno = EIO;
         return -1;
     }
+
     return __real_openat(directory, path, flags);
 }
 
@@ -48,13 +51,17 @@ int __wrap_getpriority(int which, id_t who) {
 int __wrap_setpriority(int which, id_t who, int value) {
     assert(which == PRIO_PROCESS);
     if (!who) return 0;
+
     assert(who == (id_t)render_tid);
     ++writes;
+
     if (fail_first_write && writes == 1) {
         errno = EAGAIN;
         return -1;
     }
+
     nice_value = value;
+
     return 0;
 }
 
@@ -69,11 +76,15 @@ int __wrap_pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *lock,
     assert(!clock_gettime(fallback ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now));
     assert(labs(deadline->tv_sec - now.tv_sec) <= 2);
     if (++scans < 3) return ETIMEDOUT;
+
     assert(sem_post(&scanned) == 0);
+
     return pthread_cond_wait(cond, lock);
 }
 
-unsigned bamboo_adpf_frame_pressure(void) { return 0; }
+unsigned bamboo_adpf_frame_pressure(void) {
+    return 0;
+}
 
 int main(int argc, char **argv) {
     fallback = argc > 1 && !strcmp(argv[1], "fallback");
@@ -81,6 +92,7 @@ int main(int argc, char **argv) {
     snprintf(render_path, sizeof(render_path), "%d/stat", (int)render_tid);
     assert(sem_init(&scanned, 0, 0) == 0);
     assert(setenv("BAMBOO_DISABLE_THREAD_SCHED", "0", 1) == 0);
+
     for (int run = 0; run < 2; ++run) {
         fail_first_write = run == 1;
         scans = 0;
@@ -94,6 +106,7 @@ int main(int argc, char **argv) {
         assert(clock_selections == 1);
         assert(nice_value == 0 && writes == 2 + fail_first_write);
     }
+
     assert(sem_destroy(&scanned) == 0);
     puts("Scheduler restart and transient task read recovery passed");
 }

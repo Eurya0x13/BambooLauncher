@@ -37,5 +37,6 @@ fn pinned_authlib_download_and_reverify() -> Result<()> {
     let jar = AUTHLIB.fetch(temp.path())?;
     assert_eq!(fs::metadata(&jar)?.len(), AUTHLIB.bytes);
     assert_eq!(AUTHLIB.fetch(temp.path())?, jar);
+
     Ok(())
 }

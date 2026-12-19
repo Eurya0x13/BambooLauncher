@@ -110,10 +110,12 @@ fn xmcl_profile(source: &WorldSource, root: &Path) -> Result<Profile> {
         ensure!(loader.is_none(), tr!("实例包含多个 Mod 加载器"));
         loader = Some(loader_selection(kind, &game, &build)?);
     }
+
     let name = instance
         .name
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| game.clone());
+
     Ok(Profile {
         game,
         loader,
@@ -129,7 +131,9 @@ fn loader_selection(loader: Loader, game: &str, version: &str) -> Result<LoaderS
     } else {
         version
     };
+
     safe_name(version)?;
+
     Ok(LoaderSelection {
         loader,
         build: version.to_owned(),
@@ -165,6 +169,7 @@ fn prism_profile(source: &WorldSource, root: &Path) -> Result<Profile> {
         ensure!(loader.is_none(), tr!("实例包含多个 Mod 加载器"));
         loader = Some(loader_selection(kind, &game, &component.version)?);
     }
+
     let directory = [root.join(".minecraft"), root.join("minecraft")]
         .into_iter()
         .find(|path| path.is_dir())
@@ -174,6 +179,7 @@ fn prism_profile(source: &WorldSource, root: &Path) -> Result<Profile> {
         .and_then(|name| name.to_str())
         .unwrap_or(&game)
         .to_owned();
+
     Ok(Profile {
         game,
         loader,
@@ -187,6 +193,7 @@ fn version_profile(source: &WorldSource, metadata: &Path, shared: &Path) -> Resu
     let profile: VersionProfile = read_json(metadata)?;
     let name = profile.id;
     let game = profile.inherits_from.as_deref().unwrap_or(&name);
+
     safe_name(game)?;
     let mut loader = None;
     for library in profile.libraries {
@@ -201,12 +208,14 @@ fn version_profile(source: &WorldSource, metadata: &Path, shared: &Path) -> Resu
         };
         let build = fields.next().context(tr!("实例缺少加载器版本"))?;
         let detected = loader_selection(kind, game, build)?;
+
         ensure!(
             loader.as_ref().is_none_or(|existing| existing == &detected),
             tr!("实例包含多个 Mod 加载器")
         );
         loader = Some(detected);
     }
+
     ensure!(
         loader.is_some() || game == name,
         tr!("无法识别此版本的 Mod 加载器")
@@ -221,6 +230,7 @@ fn version_profile(source: &WorldSource, metadata: &Path, shared: &Path) -> Resu
     } else {
         shared
     };
+
     Ok(Profile {
         game: game.to_owned(),
         loader,
@@ -238,6 +248,7 @@ pub fn discover(source: &WorldSource) -> Result<Discovery> {
         .canonicalize()
         .context(tr!("无法打开实例目录"))?;
     ensure!(root.is_dir(), tr!("请选择实例文件夹"));
+
     let prism = if root.join("mmc-pack.json").is_file() {
         Some(root.as_path())
     } else {
@@ -248,12 +259,14 @@ pub fn discover(source: &WorldSource) -> Result<Discovery> {
             ) && parent.join("mmc-pack.json").is_file()
         })
     };
+
     if let Some(prism) = prism {
         return Ok(Discovery {
             profiles: vec![prism_profile(source, prism)?],
             unsupported: Vec::new(),
         });
     }
+
     if root.join("instance.json").is_file() && !root.join("versions").is_dir() {
         return Ok(Discovery {
             profiles: vec![xmcl_profile(source, &root)?],
@@ -265,6 +278,7 @@ pub fn discover(source: &WorldSource) -> Result<Discovery> {
         .file_name()
         .and_then(|name| name.to_str())
         .map(|name| root.join(format!("{name}.json")));
+
     if let Some(metadata) = direct.filter(|path| path.is_file()) {
         let shared = root
             .parent()
@@ -282,16 +296,21 @@ pub fn discover(source: &WorldSource) -> Result<Discovery> {
     } else {
         root.join(".minecraft")
     };
+
     let entries = fs::read_dir(game.join("versions")).context(tr!("找不到 Minecraft 版本目录"))?;
     let mut found = Discovery::default();
+
     for entry in entries {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
             continue;
         }
+
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
+
         let metadata = entry.path().join(format!("{name}.json"));
+
         if metadata.is_file() {
             match version_profile(source, &metadata, &game) {
                 Ok(profile) => found.profiles.push(profile),
@@ -299,8 +318,10 @@ pub fn discover(source: &WorldSource) -> Result<Discovery> {
             }
         }
     }
+
     found.profiles.sort_by(|a, b| a.name.cmp(&b.name));
     found.unsupported.sort();
+
     if found.profiles.is_empty() {
         bail!(
             "{}{}",
@@ -311,6 +332,7 @@ pub fn discover(source: &WorldSource) -> Result<Discovery> {
                 .map_or_else(String::new, |reason| format!(" - {reason}"))
         );
     }
+
     Ok(found)
 }
 
@@ -351,10 +373,12 @@ pub(super) fn stage(profile: &Profile, root: &Path, control: &Control) -> Result
         control,
     )?;
     let instances = root.join("instances");
+
     fs::create_dir_all(&instances)?;
     let directory = tempfile::tempdir_in(&instances)?;
     let game = directory.path().join("game");
     fs::create_dir(&game)?;
+
     // Keep the SAF cache lease alive for the entire copy, including retries.
     let _source = &profile.source;
     copy_game(&profile.directory, &game, true, true, |path| {
@@ -362,6 +386,7 @@ pub(super) fn stage(profile: &Profile, root: &Path, control: &Control) -> Result
         control.checkpoint()
     })?;
     control.stage(Stage::Save, None);
+
     Ok(StagedMigration {
         directory,
         version,

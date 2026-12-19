@@ -28,15 +28,18 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(item) = self.library.instance(id) else {
             return;
         };
+
         let (Some(directory), Some(content)) = (
             item.directory.clone(),
             item.content_directory().map(ToOwned::to_owned),
         ) else {
             return;
         };
+
         let message = action.as_ref().map(|a| {
             if a.delete {
                 tr!("已删除恢复点")
@@ -45,6 +48,7 @@ impl AppShell {
             }
         });
         let reload = action.as_ref().is_some_and(|a| !a.delete);
+
         self.detail.recovery = Some(Page::Working);
         self.repairing.insert(content.clone());
         cx.notify();
@@ -59,6 +63,7 @@ impl AppShell {
             } else {
                 None
             };
+
             anyhow::Ok((config, restore::list(&directory, &dest)))
         });
         cx.spawn_in(window, async move |view, cx| {
@@ -89,19 +94,24 @@ impl AppShell {
                                 Err(e) => view.notify_error(format!("{e:#}"), cx),
                             }
                         }
+
                         if reload {
                             store::reload_instance_contents(&mut view.library, id);
                             view.sync_shared_content(id, window, cx);
+
                             if let Some(item) = view.library.instance_mut(id) {
                                 item.mod_updates.invalidate();
                             }
+
                             if view.detail.instance == Some(id) {
                                 view.detail.health = None;
                             }
                         }
+
                         if let Some(label) = message {
                             view.notify_success(label, cx);
                         }
+
                         match points {
                             Ok(list) => Page::Loaded(list, None),
                             Err(e) => Page::Failed(format!("{e:#}")),
@@ -112,11 +122,13 @@ impl AppShell {
                         Page::Failed(format!("{e:#}"))
                     }
                 };
+
                 if view.detail.instance == Some(id)
                     && matches!(view.detail.recovery, Some(Page::Working))
                 {
                     view.detail.recovery = Some(state);
                 }
+
                 cx.notify();
             });
         })
@@ -164,6 +176,7 @@ impl AppShell {
             }
             Some(Page::Loaded(points, expanded)) => (points, expanded),
         };
+
         panel.children(points.iter().enumerate().map(|(index, point)| {
             let label = match point.operation {
                 Operation::Loader => tr!("更换加载器"),
@@ -203,16 +216,19 @@ impl AppShell {
                     let dir = point.directory.clone();
                     let key = point.id.clone();
                     let title = title.clone();
+
                     let action = if delete {
                         tr!("删除恢复点")
                     } else {
                         tr!("回滚")
                     };
+
                     let variant = if delete {
                         ButtonVariant::Danger
                     } else {
                         ButtonVariant::Warning
                     };
+
                     Button::new(
                         (
                             if delete {
@@ -238,12 +254,15 @@ impl AppShell {
                             key: key.clone(),
                             delete,
                         };
+
                         let question = if delete {
                             tr!("删除后将无法使用此恢复点。")
                         } else {
                             tr!("撤销这次变更并移除恢复点。若目标文件已被修改，将停止回滚。")
                         };
+
                         let mut lines = vec![title.clone()];
+
                         if view
                             .library
                             .instance(id)
@@ -254,6 +273,7 @@ impl AppShell {
                                     .into(),
                             );
                         }
+
                         view.confirm(
                             action,
                             question.into(),
@@ -266,6 +286,7 @@ impl AppShell {
                         );
                     }))
                 }));
+
             column()
                 .border_t(STROKE_DIVIDER)
                 .border_color(palette(cx).border)

@@ -28,6 +28,7 @@ fn category_preview_keeps_full_count_and_only_two_matching_names() {
             },
         });
     }
+
     instance.worlds.push(WorldSave {
         id: 5,
         record: WorldRecord {

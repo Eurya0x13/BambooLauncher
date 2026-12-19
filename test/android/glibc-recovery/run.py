@@ -85,6 +85,7 @@ try:
         ).splitlines()
     ):
         raise RuntimeError("Installation did not complete")
+
     installed = True
     if device.installed_sha() != sha:
         raise RuntimeError("Installed test APK differs from the input APK")
@@ -93,7 +94,9 @@ try:
     raw = out / "instrumentation.txt"
     done = Event()
     foreground = Thread(target=foreground_if_frozen, args=(done,))
+
     foreground.start()
+
     try:
         row["observer"] = device.instrument(
             [
@@ -122,6 +125,7 @@ try:
     finally:
         done.set()
         foreground.join()
+
     raw_text = raw.read_text()
     matches = re.findall(
         rf"^INSTRUMENTATION_STATUS: art_begin=ART_BEGIN "
@@ -129,10 +133,12 @@ try:
         raw_text,
         re.MULTILINE,
     )
+
     if len(matches) != 1:
         raise RuntimeError(
             "Expected one ART start reported by the launcher instrumentation"
         )
+
     row["pid"] = int(matches[0])
     logs = device.run(
         "logcat",
@@ -151,10 +157,13 @@ try:
     )
     marker = (f"INSTRUMENTATION_RESULT: launcher_ui=pid={row['pid']} tid={row['pid']} "
               f"activity={target}.LauncherActivity native_mapped=true")
+
     if raw_text.splitlines().count(marker) != 1:
         raise RuntimeError("Missing return to the actual launcher UI thread")
+
     if launcher.installed_sha() != row["target_apk_sha256"]:
         raise RuntimeError("Launcher APK changed during the run")
+
     row["launcher_ui_resumed"] = True
     row["status"] = "PASS"
 except Exception as error:

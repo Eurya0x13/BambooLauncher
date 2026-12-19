@@ -13,6 +13,7 @@ import org.objectweb.asm.tree.MethodNode;
 public final class TextWidgetPatchTest {
     public static void main(String[] args) throws Exception {
         for (String client : args) checkClient(client);
+
         ClassNode editor = new ClassNode();
         try (InputStream fixture = Editor.class.getResourceAsStream(
                 "TextWidgetPatchTest$Editor.class")) {
@@ -32,6 +33,7 @@ public final class TextWidgetPatchTest {
 
         byte[] patched = TextWidgetPatch.transform(original);
         if (patched == null) throw new AssertionError("Editor went unpatched");
+
         verifyClicks(patched);
 
         ClassNode transformed = new ClassNode();
@@ -44,6 +46,7 @@ public final class TextWidgetPatchTest {
                         && call.name.equals("textInputClicked")) hooks++;
             }
         }
+
         if (hooks != 1) throw new AssertionError("Expected one click notification, got " + hooks);
     }
 
@@ -54,6 +57,7 @@ public final class TextWidgetPatchTest {
                 try (InputStream input = jar.getInputStream(jar.getEntry(path))) {
                     byte[] patched = TextWidgetPatch.transform(input.readAllBytes());
                     if (patched == null) throw new AssertionError("No click hook in " + name);
+
                     ClassNode widget = new ClassNode();
                     new ClassReader(patched).accept(widget, 0);
                     int hooks = 0;
@@ -67,6 +71,7 @@ public final class TextWidgetPatchTest {
                             }
                         }
                     }
+
                     if (hooks != 1) throw new AssertionError(name + " hooks=" + hooks);
                 }
             }
@@ -80,12 +85,16 @@ public final class TextWidgetPatchTest {
 
     private static void verifyClicks(byte[] code) throws ReflectiveOperationException {
         Class<?> editor = new ClassLoader(TextWidgetPatchTest.class.getClassLoader()) {
-            Class<?> defineEditor() { return defineClass(null, code, 0, code.length); }
+            Class<?> defineEditor() {
+                return defineClass(null, code, 0, code.length);
+            }
         }.defineEditor();
         Object widget = editor.getConstructor().newInstance();
         java.lang.reflect.Method click = editor.getMethod("onClick", Click.class, boolean.class);
+
         click.invoke(widget, new Click(), true);
         if (editor.getField("caret").getInt(widget) != 7) throw new AssertionError("Click changed");
+
         click.invoke(widget, new Click(), false);
         if (editor.getField("caret").getInt(widget) != 0) throw new AssertionError("Click changed");
     }
@@ -101,10 +110,13 @@ public final class TextWidgetPatchTest {
                 insert(Character.toString(character));
                 return true;
             }
+
             return false;
         }
 
-        private void insert(String value) { text += value; }
+        private void insert(String value) {
+            text += value;
+        }
 
         public void onClick(Click click, boolean extend) {
             if (extend) {
@@ -116,6 +128,8 @@ public final class TextWidgetPatchTest {
     }
 
     public static final class Click {
-        public double x() { return 7; }
+        public double x() {
+            return 7;
+        }
     }
 }

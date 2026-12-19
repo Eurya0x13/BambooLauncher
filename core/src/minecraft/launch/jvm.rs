@@ -5,6 +5,7 @@ use anyhow::{Context as _, Result, ensure};
 pub(super) fn invocation_arguments(java: &[String]) -> Result<Vec<Cow<'_, str>>> {
     let mut options = Vec::with_capacity(java.len());
     let mut arguments = java.iter().map(String::as_str);
+
     while let Some(argument) = arguments.next() {
         let option = match argument {
             "-cp" | "-classpath" | "--class-path" => {
@@ -29,9 +30,11 @@ pub(super) fn invocation_arguments(java: &[String]) -> Result<Vec<Cow<'_, str>>>
                 {
                     options.push(Cow::Borrowed(argument));
                 }
+
                 continue;
             }
         };
+
         // The Invocation API requires JPMS options and their values in a single string.
         let value = arguments
             .next()
@@ -42,5 +45,6 @@ pub(super) fn invocation_arguments(java: &[String]) -> Result<Vec<Cow<'_, str>>>
         );
         options.push(Cow::Owned(format!("{option}={value}")));
     }
+
     Ok(options)
 }

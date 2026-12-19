@@ -120,13 +120,16 @@ static bool observe_native_frame(void *display, void *surface, void *window,
     if (!frame_open) {
         return false;
     }
+
     if (phase == MOBILEGL_PRESENT_BEGIN) {
         return bamboo_frame_scope_begin("BAMBOO_FHOST_MGL_PRESENT");
     }
+
     if (phase == MOBILEGL_PRESENT_END) {
         bamboo_frame_scope_end(true);
         return false;
     }
+
     if (window) {
         if (window != presenter.window) {
             return false;
@@ -140,11 +143,13 @@ static bool observe_native_frame(void *display, void *surface, void *window,
         return false;
 #endif
     }
+
     if (phase == 3) {
         // Only the successful native presentation-time call supplies a target.
         observation.target = value;
         return false;
     }
+
     if (phase == 0) {
         observation.trace = bamboo_frame_begin(display, surface, presenter.generation);
 #if !BAMBOO_ANDROID_SWAPPY && !BAMBOO_ANDROID_DEADLINE_PACING
@@ -154,6 +159,7 @@ static bool observe_native_frame(void *display, void *surface, void *window,
             bamboo_frame_target(observation.trace, observation.target, 0);
             observation.target = 0;
         }
+
         return observation.trace.sequence != 0;
     }
 
@@ -162,16 +168,19 @@ static bool observe_native_frame(void *display, void *surface, void *window,
     observation.error = ok ? EGL_SUCCESS : (EGLint)value;
     bamboo_frame_end(observation.trace, ok, observation.error);
     observation.trace = (BambooFrameTrace){0};
+
     return false;
 }
 
 void bamboo_present_start_frame_observers(const char *renderer_library) {
     observed_renderer = dlopen(renderer_library, RTLD_NOW | RTLD_LOCAL);
+
     if (observed_renderer) {
         const BambooRendererHooks *hooks = &bamboo_selected_gl()->hooks;
         if (hooks->observer) set_renderer_observer = dlsym(observed_renderer, hooks->observer);
         if (hooks->sample) bamboo_frame_set_work_sampler(dlsym(observed_renderer, hooks->sample));
     }
+
     if (set_renderer_observer) {
         set_renderer_observer(observe_native_frame);
     } else {
@@ -191,6 +200,7 @@ void bamboo_present_stop_frame_observers(void) {
         set_renderer_observer(NULL);
         set_renderer_observer = NULL;
     }
+
     if (observed_renderer) {
         dlclose(observed_renderer);
         observed_renderer = NULL;
@@ -235,18 +245,22 @@ static bool observe_swap(EGLDisplay display, EGLSurface surface, struct ANativeW
                          bool full_frame, EGLBoolean *result) {
     (void)full_frame;
     (void)result;
+
     if (frame_open && window == presenter.window)
         bamboo_frame_rates_before_swap(display, surface, false);
+
     return false;
 }
 
 bool bamboo_present_start_native_hook(const char *renderer_library, bool observe_only) {
     hooked_renderer = dlopen(renderer_library, RTLD_NOW | RTLD_LOCAL);
+
     if (hooked_renderer) {
         const BambooRendererHooks *hooks = &bamboo_selected_gl()->hooks;
         if (hooks->swap) set_native_hook = dlsym(hooked_renderer, hooks->swap);
         if (hooks->interval) set_interval_observer = dlsym(hooked_renderer, hooks->interval);
     }
+
     // A virtual EGL interval cannot prove the native binding was updated.
     if (bamboo_selected_gl()->hooks.interval && !set_interval_observer) set_native_hook = NULL;
     if (set_interval_observer) set_interval_observer(observe_interval);
@@ -271,6 +285,7 @@ void bamboo_present_stop_native_hook(void) {
     if (set_native_hook) set_native_hook(NULL);
     if (set_interval_observer) set_interval_observer(NULL);
     if (hooked_renderer) dlclose(hooked_renderer);
+
     set_native_hook = NULL;
     set_interval_observer = NULL;
     hooked_renderer = NULL;
@@ -281,6 +296,7 @@ static void report_route(const char *backend, const char *reason) {
         !presenter.policy_changed) {
         return;
     }
+
     __android_log_print(ANDROID_LOG_INFO, TAG,
                         "BAMBOO_PRESENT_STATE generation=%u backend=%s reason=%s interval=%d "
                         "target_ns=%" PRIu64 " vblanks=%u physical_millihz=%d effective_millihz=%d",
@@ -298,7 +314,9 @@ static bool supports_zero(EGLDisplay display, EGLSurface surface, bool require_i
     EGLint id, count, minimum, maximum;
     EGLConfig config;
     if (!eglQuerySurface(display, surface, EGL_CONFIG_ID, &id)) return false;
+
     const EGLint attrs[] = {EGL_CONFIG_ID, id, EGL_NONE};
+
     return eglChooseConfig(display, attrs, &config, 1, &count) && count == 1 &&
        eglGetConfigAttrib(display, config, EGL_MIN_SWAP_INTERVAL, &minimum) && minimum == 0 &&
         (!require_interval_one ||
@@ -316,18 +334,23 @@ typedef enum {
 static TimestampRestore restore_presentation_time(EGLDisplay display, EGLSurface surface,
                                                    PFNEGLPRESENTATIONTIMEANDROIDPROC set_target) {
     if (!set_target) return TIMESTAMP_RESTORE_FAILED;
+
     // AOSP's NATIVE_WINDOW_TIMESTAMP_AUTO restores automatic timestamps on this window.
     if (set_target(display, surface, INT64_MIN)) return TIMESTAMP_RESTORE_AUTO;
+
     (void)eglGetError();
     struct timespec clock;
     if (clock_gettime(CLOCK_MONOTONIC, &clock) != 0) return TIMESTAMP_RESTORE_FAILED;
+
     const int64_t now = (int64_t)clock.tv_sec * INT64_C(1000000000) + clock.tv_nsec;
+
     return now > 0 && set_target(display, surface, now) ? TIMESTAMP_RESTORE_IMMEDIATE
        : TIMESTAMP_RESTORE_FAILED;
 }
 
 static bool restore_pending_timestamp(void) {
     if (!presenter.timestamp_needs_reset) return true;
+
     presenter.timestamp_needs_reset = false;
     // A rejected new target can disable further targeting on this binding.
     // Resolve the setter independently so the preceding timestamp can still be cleared.
@@ -341,11 +364,13 @@ static bool restore_pending_timestamp(void) {
 #endif
     const TimestampRestore restore = restore_presentation_time(presenter.native_display,
         presenter.native_surface, set_target);
+
     if (restore == TIMESTAMP_RESTORE_FAILED) {
         __android_log_print(ANDROID_LOG_WARN, TAG,
                             "Unable to restore EGL presentation timestamp generation=%u egl=0x%x",
                             presenter.generation, eglGetError());
     }
+
     return restore == TIMESTAMP_RESTORE_AUTO;
 }
 #endif
@@ -361,8 +386,10 @@ static void release_swappy(void) {
 static bool restore_interval(void) {
     if (!presenter.interval_overridden) return true;
     if (!eglSwapInterval(presenter.native_display, presenter.restore_interval)) return false;
+
     presenter.interval_overridden = false;
     presenter.zero_confirmed = false;
+
     return true;
 }
 
@@ -371,22 +398,27 @@ static const char *swappy_fallback_reason(bool full_frame) {
     if (presenter.blocked) return presenter.blocked;
     if (!full_frame) return "partial_damage";
     if (!presenter.target.period_ns) return "display_timing_unavailable";
+
     return NULL;
 }
 
 static bool restore_system_interval(EGLBoolean *result) {
     release_swappy();
     if (restore_interval()) return true;
+
     frame.handled = true;
     frame.error = eglGetError();
     *result = EGL_FALSE;
+
     return false;
 }
 
 static bool use_system_egl(const char *reason, EGLBoolean *result) {
     if (!restore_system_interval(result)) return true;
+
     restore_pending_timestamp();
     report_route("system-egl", reason);
+
     // Leave all damage rectangles and the ordinary swap with MobileGL.
     return false;
 }
@@ -400,24 +432,29 @@ static bool swap_swappy(EGLDisplay display, EGLSurface surface, ANativeWindow *w
         if (!presenter.zero_supported) (void)eglGetError();
         presenter.interval_checked = true;
     }
+
     if (!presenter.zero_supported) return use_system_egl("egl_interval_zero_unsupported", result);
 
     const uint64_t target = presenter.target.period_ns;
     if (!presenter.swappy_target) {
         // The previous deadline-paced frame may have left a timestamp on this surface.
         restore_pending_timestamp();
+
         if (!bamboo_swappy_bind(window, target)) {
             presenter.blocked = "swappy_bind_failed";
             return use_system_egl(presenter.blocked, result);
         }
+
         presenter.swappy_target = target;
     } else if (target != presenter.swappy_target) {
         if (!bamboo_swappy_set_target(target)) {
             presenter.blocked = "swappy_target_failed";
             return use_system_egl(presenter.blocked, result);
         }
+
         presenter.swappy_target = target;
     }
+
     // MobileGL reports every replay of the game's interval, including rebinds.
     // Older renderer builds still require a real interval-zero write per swap.
     if (!set_interval_observer || !presenter.zero_confirmed ||
@@ -427,9 +464,11 @@ static bool swap_swappy(EGLDisplay display, EGLSurface surface, ANativeWindow *w
             presenter.blocked = "egl_interval_zero_failed";
             return use_system_egl(presenter.blocked, result);
         }
+
         presenter.zero_confirmed = true;
         presenter.zero_revision = native_interval.revision;
     }
+
     presenter.interval_overridden = true;
     presenter.timestamp_needs_reset = true;
     report_route("swappy", "exclusive_interval_zero");
@@ -446,6 +485,7 @@ static bool swap_swappy(EGLDisplay display, EGLSurface surface, ANativeWindow *w
     if (!frame.ok) {
         presenter.blocked = "swappy_swap_failed";
         release_swappy();
+
         // The failed call may already have reached the driver. Take no second
         // swap on this frame, even when Swappy left no system EGL error.
         frame.skip_on_failure = frame.error == EGL_SUCCESS;
@@ -454,6 +494,7 @@ static bool swap_swappy(EGLDisplay display, EGLSurface surface, ANativeWindow *w
                             "egl=0x%x next=system-egl",
                             presenter.generation, frame.error);
     }
+
     return true;
 }
 #endif
@@ -465,6 +506,7 @@ static bool has_extension(const char *extensions, const char *wanted) {
         if ((at == extensions || at[-1] == ' ') && (at[length] == '\0' || at[length] == ' '))
             return true;
     }
+
     return false;
 }
 
@@ -480,6 +522,7 @@ static bool presentation_available(EGLDisplay display) {
                 "eglPresentationTimeANDROID");
         }
     }
+
     return presenter.set_target != NULL;
 }
 
@@ -488,6 +531,7 @@ static bool use_composition_slot(EGLDisplay display, EGLSurface surface) {
     const size_t count = bamboo_display_slots(slots);
     if (!count || !presentation_available(display)) return false;
     if (!bamboo_pacing_select_slot(presenter.binding, slots, count)) return false;
+
     int64_t target;
     if (!bamboo_pacing_confirm_slot(presenter.binding, &target)) return false;
     if (!target) return restore_pending_timestamp();
@@ -496,7 +540,9 @@ static bool use_composition_slot(EGLDisplay display, EGLSurface surface) {
         presenter.set_target = NULL;
         return false;
     }
+
     presenter.timestamp_needs_reset = true;
+
     if (ATrace_isEnabled()) {
         ATrace_beginSection("BFP composition target");
         ATrace_endSection();
@@ -517,6 +563,7 @@ void bamboo_present_stage_draw(int64_t started_ns, BambooDrawPlan plan, int64_t 
 
 static bool draw_swap_supported(EGLDisplay display, EGLSurface surface) {
     if (presenter.draw_checked) return presenter.draw_supported;
+
     presenter.draw_checked = true;
     presenter.draw_supported = false;
     presenter.draw_auto_rejected = false;
@@ -530,6 +577,7 @@ static bool draw_swap_supported(EGLDisplay display, EGLSurface surface) {
         minimum <= 1 && eglGetConfigAttrib(display, config, EGL_MAX_SWAP_INTERVAL, &maximum) &&
         maximum >= 1 && (set_interval_observer || eglSwapInterval(display, 1));
     if (!presenter.draw_supported) (void)eglGetError();
+
     return presenter.draw_supported;
 }
 
@@ -538,23 +586,28 @@ static void prepare_draw_swap(EGLDisplay display, EGLSurface surface, bool sampl
     const int64_t swap_ns = bamboo_monotonic_ns();
     int64_t target_ns = 0;
     const BambooDisplaySlot slot = frame.draw_plan.slot;
+
     // A target between refreshes avoids sensitivity to small differences
     // in the app and SurfaceFlinger clocks.
     if (sample_draw && slot.present_ns > 0 && slot.revision == bamboo_display_revision() &&
         presenter.set_target) {
         const int64_t requested = slot.present_ns - frame.draw_panel_ns / 2;
+
         // Once the preceding composition deadline has passed, let BLAST retain
         // pending buffers on this layer instead of replacing them in one commit.
         const int64_t previous_deadline = slot.deadline_ns - frame.draw_panel_ns;
         bool automatic = false;
+
         if (!presenter.draw_auto_rejected && swap_ns >= previous_deadline + BAMBOO_DRAW_GUARD_NS) {
             automatic = restore_pending_timestamp();
             presenter.draw_auto_rejected = !automatic;
         }
+
         if (automatic || presenter.set_target(display, surface, requested)) {
             target_ns = slot.present_ns;
             presenter.timestamp_needs_reset = !automatic;
             reason = "draw_deadline";
+
             if (ATrace_isEnabled()) {
                 ATrace_beginSection(automatic ? "BFP pre-draw auto" : "BFP pre-draw target");
                 ATrace_endSection();
@@ -567,8 +620,10 @@ static void prepare_draw_swap(EGLDisplay display, EGLSurface surface, bool sampl
             reason = "draw_timestamp_rejected";
         }
     }
+
     if (!target_ns) restore_pending_timestamp();
     if (sample_draw) bamboo_frame_rates_stage_draw(frame.draw_started_ns, swap_ns, target_ns);
+
     report_route("system-egl", reason);
 }
 #endif
@@ -588,6 +643,7 @@ static bool filament_supports_zero(EGLDisplay display, EGLSurface surface) {
         presenter.zero_supported = supports_zero(display, surface, presenter.filament_requested);
         presenter.interval_checked = true;
     }
+
     return presenter.zero_supported;
 }
 
@@ -602,15 +658,18 @@ static bool restore_filament(EGLDisplay display, EGLSurface surface) {
     if (!presenter.filament_overridden) return true;
     if (!eglSwapInterval(display, presenter.restore_interval) || !presentation_available(display))
         return false;
+
     const TimestampRestore restore = restore_presentation_time(display, surface,
                                                                presenter.set_target);
     if (restore == TIMESTAMP_RESTORE_FAILED) return false;
     if (restore == TIMESTAMP_RESTORE_IMMEDIATE) {
         mark_minecraft_filament("BFP Minecraft filament restore immediate");
     }
+
     presenter.timestamp_needs_reset = false;
     presenter.filament_overridden = false;
     mark_minecraft_filament("BFP Minecraft filament restore");
+
     return true;
 }
 
@@ -632,18 +691,23 @@ static bool fail_filament_swap(const char *reason, EGLint error, EGLBoolean *res
 static bool decline_filament_swap(EGLDisplay display, EGLSurface surface, const char *reason,
                                   EGLint error, bool blocked, EGLBoolean *result) {
     if (!presenter.filament_requested) return fail_filament_swap(reason, error, result);
+
     bamboo_filament_cancel_frame();
     presenter.filament_ready = false;
     presenter.filament_blocked |= blocked;
     __android_log_print(ANDROID_LOG_WARN, TAG,
                         "BFP Minecraft filament hand-back reason=%s egl=0x%x", reason, error);
+
     if (!restore_filament(display, surface)) {
         const EGLint restore_error = eglGetError();
+
         return fail_filament_swap("restore_failed",
                                   restore_error == EGL_SUCCESS ? EGL_BAD_SURFACE : restore_error,
                                   result);
     }
+
     mark_minecraft_filament("BFP Minecraft filament native fallback");
+
     return false;
 }
 
@@ -653,16 +717,20 @@ static bool filament_swap(BambooFilamentFrame *pacing, EGLDisplay display, EGLSu
         return decline_filament_swap(display, surface, "zero_unsupported", eglGetError(), true,
                                      result);
     }
+
     if (!presentation_available(display)) {
         return decline_filament_swap(display, surface, "timestamp_unsupported", EGL_BAD_MATCH, true,
                                      result);
     }
+
     // MobileGL can reapply its requested interval when its native context is rebound.
     if (!eglSwapInterval(display, 0)) {
         return decline_filament_swap(display, surface, "zero_rejected", eglGetError(), true,
                                      result);
     }
+
     if (presenter.filament_requested) presenter.filament_overridden = true;
+
     pacing->native_zero = true;
     mark_filament(pacing, "BFP filament native zero");
 
@@ -676,6 +744,7 @@ static bool filament_swap(BambooFilamentFrame *pacing, EGLDisplay display, EGLSu
         return decline_filament_swap(display, surface, "timeline_invalidated", EGL_BAD_MATCH, false,
                                      result);
     }
+
     if (!presenter.set_target(display, surface, pacing->requested_ns)) {
         const EGLint error = eglGetError();
 #if BAMBOO_ANDROID_FRAME_TIMELINE
@@ -688,16 +757,20 @@ static bool filament_swap(BambooFilamentFrame *pacing, EGLDisplay display, EGLSu
 #endif
     // The verified full-frame path owns exactly one EGL attempt, even on failure.
     if (pacing->tracing) ATrace_beginSection("BFP filament native swap");
+
     *result = eglSwapBuffers(display, surface);
     if (pacing->tracing) ATrace_endSection();
+
     pacing->native_ok = *result == EGL_TRUE;
     const EGLint error = pacing->native_ok ? EGL_SUCCESS : eglGetError();
 #if BAMBOO_ANDROID_FRAME_TIMELINE
     bamboo_frame_end(trace, pacing->native_ok, error);
 #endif
     if (!pacing->native_ok) return fail_filament_swap("native_swap", error, result);
+
     mark_filament(pacing, pacing->fallback ? "BFP filament fallback" : "BFP filament target");
     report_route("system-egl", "filament");
+
     return true;
 }
 #endif
@@ -708,6 +781,7 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
     if (!frame_open || window != presenter.window) {
         return false;
     }
+
     if (frame.dispatched) {
 #if BAMBOO_ANDROID_SWAPPY
         *result = frame.handled && frame.ok ? EGL_TRUE : EGL_FALSE;
@@ -716,6 +790,7 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
 #endif
         return true;
     }
+
     frame.dispatched = true;
 #if BAMBOO_ANDROID_FILAMENT_PACING
     BambooFilamentFrame *const filament = bamboo_filament_active_frame();
@@ -733,10 +808,12 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
         }
         if (presenter.filament_requested) {
             presenter.filament_ready = false;
+
             if (filament) {
                 bamboo_filament_cancel_frame();
                 mark_minecraft_filament("BFP Minecraft filament native fallback");
             }
+
             if (presenter.filament_overridden) {
                 return fail_filament_swap("restore_context_mismatch", EGL_BAD_SURFACE, result);
             }
@@ -747,8 +824,10 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
         presenter.zero_confirmed = false;
 #endif
         report_route("system-egl", "context_mismatch");
+
         return false;
     }
+
     if (display != presenter.native_display || surface != presenter.native_surface ||
         context != presenter.native_context) {
 #if BAMBOO_ANDROID_DRAW_PACING
@@ -776,6 +855,7 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
         presenter.native_surface = surface;
         presenter.native_context = context;
     }
+
     const bool interval_unconfirmed = presenter.mode != BAMBOO_PRESENT_EGL &&
         set_interval_observer && (!native_interval.accepted ||
             native_interval.interval != presenter.interval || native_interval.display != display ||
@@ -815,6 +895,7 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
                                          ? "binding_or_interval_changed" : "partial_damage",
                                          EGL_BAD_MATCH, false, result);
         }
+
         return filament_swap(filament, display, surface, result);
     }
     if (presenter.filament_requested) {
@@ -823,6 +904,7 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
             return fail_filament_swap("restore_failed",
                                       error == EGL_SUCCESS ? EGL_BAD_SURFACE : error, result);
         }
+
         if (full_frame && !presenter.filament_blocked) {
             frame.filament_compatible = filament_supports_zero(display, surface) &&
                 presentation_available(display);
@@ -855,12 +937,14 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
                 presenter.target.vblanks ? "composition_deadline" : "fractional_deadline");
             return false;
         }
+
         if (!presenter.reported_backend || presenter.policy_changed)
             fallback = "deadline_unavailable";
     }
 #endif
     restore_pending_timestamp();
     if (fallback) report_route("system-egl", fallback);
+
     return false;
 }
 #endif
@@ -891,6 +975,7 @@ void bamboo_present_detach(void) {
     if (!presenter.window) {
         return;
     }
+
     bamboo_frame_detach();
     bamboo_frame_rates_detach();
 #if BAMBOO_ANDROID_PERFORMANCE_TUNER
@@ -1007,6 +1092,7 @@ BambooSwapResult bamboo_present_end_frame(bool outer_ok, int outer_error) {
         if (frame.skip_on_failure && outer_error != EGL_CONTEXT_LOST) {
             return (BambooSwapResult){.status = BAMBOO_SWAP_SKIPPED, .paced = frame.paced};
         }
+
         if (!frame.ok) {
             return (BambooSwapResult){
                 .status = BAMBOO_SWAP_ERROR, .paced = frame.paced,

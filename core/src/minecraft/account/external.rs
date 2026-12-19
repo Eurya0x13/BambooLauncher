@@ -35,6 +35,7 @@ impl Account {
         let mut h = Sha256::new();
         h.update(self.server.as_bytes());
         h.update(self.profile.id.as_bytes());
+
         uuid::Builder::from_custom_bytes(h.finalize()[..16].try_into().unwrap()).into_uuid()
     }
 }
@@ -99,9 +100,11 @@ pub(super) fn root(input: &str) -> Result<String> {
             && url.fragment().is_none(),
         "{bad}"
     );
+
     if !url.path().ends_with('/') {
         url.path_segments_mut().unwrap().push("");
     }
+
     Ok(url.to_string())
 }
 
@@ -118,6 +121,7 @@ fn metadata(server: &str) -> Result<Vec<u8>> {
         .map_err(|_| anyhow::anyhow!(tr!("验证服务元数据无效。")))?;
     let data: Value =
         serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!(tr!("验证服务元数据无效。")))?;
+
     ensure!(
         data.is_object()
             && (data["meta"].is_object()
@@ -125,6 +129,7 @@ fn metadata(server: &str) -> Result<Vec<u8>> {
                 || data["signaturePublickey"].is_string()),
         tr!("请填写 Yggdrasil API 根地址。")
     );
+
     Ok(bytes)
 }
 
@@ -132,6 +137,7 @@ type Reply = Result<ureq::http::Response<ureq::Body>>;
 
 fn post(server: &str, method: &str, body: &Value) -> Reply {
     let url = format!("{}authserver/{method}", root(server)?);
+
     microsoft::send(
         microsoft::agent()
             .post(url)
@@ -160,6 +166,7 @@ fn parse(server: String, client: &str, reply: Response) -> Result<Login> {
             token: reply.access_token,
         }));
     }
+
     let profiles = reply.available_profiles;
     ensure!(
         !profiles.is_empty(),
@@ -170,6 +177,7 @@ fn parse(server: String, client: &str, reply: Response) -> Result<Login> {
         profiles.len() <= 256 && profiles.iter().all(|p| valid(p) && ids.insert(p.id)),
         tr!("验证服务返回的角色无效。")
     );
+
     Ok(Login::Choose(Choices {
         profiles,
         server,
@@ -192,10 +200,13 @@ pub fn login(server: &str, user: &str, password: &str) -> Result<Login> {
         &json!({"agent":{"name":"Minecraft","version":1},
         "username":user.trim(),"password":password,"clientToken":client,"requestUser":true}),
     )?;
+
     if response.status().as_u16() == 403 {
         bail!(tr!("外置登录失败，请检查账户和密码。"));
     }
+
     let response = microsoft::require(response, tr!("外置验证服务"))?;
+
     parse(server, &client, microsoft::json_body(response)?)
 }
 
@@ -213,10 +224,12 @@ fn refresh(
         data["selectedProfile"] =
             json!({"id":account.profile.id.simple().to_string(),"name":account.profile.name});
     }
+
     let response = send(&account.server, "refresh", &data)?;
     if response.status().as_u16() == 403 {
         return Err(ReauthorizationRequired.into());
     }
+
     let response = microsoft::require(response, tr!("外置验证服务"))?;
     let Login::Complete(next) = parse(
         account.server.clone(),
@@ -226,10 +239,12 @@ fn refresh(
     else {
         return Err(ReauthorizationRequired.into());
     };
+
     ensure!(
         next.profile.id == account.profile.id,
         tr!("验证服务切换了角色，请重新登录。")
     );
+
     Ok(next)
 }
 
@@ -257,6 +272,7 @@ pub(crate) fn session(key: Uuid) -> Result<Account> {
         .find(|a| a.key() == key)
         .context(tr!("该账户已被修改或移除"))?;
     let next = validate(&old, post)?;
+
     if old != next {
         store::update_accounts(|saved| replace(saved, &old, &next))?;
     } else {
@@ -265,6 +281,7 @@ pub(crate) fn session(key: Uuid) -> Result<Account> {
             tr!("该账户已被修改或移除")
         );
     }
+
     Ok(next)
 }
 
@@ -288,6 +305,7 @@ pub fn restore(key: Uuid) -> Result<String> {
 
 pub(crate) fn agent(account: &Account) -> Result<super::agent::Agent> {
     let encoded = STANDARD.encode(metadata(&account.server)?);
+
     Ok(super::agent::Agent {
         jar: super::agent::authlib()?,
         argument: Some(account.server.clone()),

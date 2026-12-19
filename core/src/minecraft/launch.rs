@@ -169,6 +169,7 @@ impl LaunchControl {
 
     pub fn loader_processor(&self) -> Option<String> {
         let progress = self.0.control.snapshot();
+
         (progress.stage == Stage::Processors)
             .then_some(progress.file)
             .flatten()
@@ -176,6 +177,7 @@ impl LaunchControl {
 
     pub fn java_progress(&self) -> Option<Progress> {
         let progress = self.0.control.snapshot();
+
         matches!(
             progress.stage,
             Stage::JavaCheck | Stage::JavaFiles | Stage::JavaSetup
@@ -188,6 +190,7 @@ impl LaunchControl {
         if *starting {
             return false;
         }
+
         self.0.control.cancel();
         true
     }
@@ -228,6 +231,7 @@ pub fn start_with_commands(
         commands.validate()?;
         commands
     };
+
     let (send, receive) = mpsc::channel();
     let control = LaunchControl(Arc::new(StartupControl {
         #[cfg(not(target_os = "android"))]
@@ -236,6 +240,7 @@ pub fn start_with_commands(
         ..StartupControl::default()
     }));
     let job = control.clone();
+
     std::thread::Builder::new()
         .name("minecraft-game".into())
         .spawn(move || {
@@ -246,6 +251,7 @@ pub fn start_with_commands(
                 .as_deref()
                 .map_or(Purpose::Launch, Purpose::Isolated);
             let result = run(&request, &job, &report, purpose);
+
             drop(isolated);
             report(if job.0.control.check_cancelled().is_err() {
                 Event::Cancelled
@@ -254,6 +260,7 @@ pub fn start_with_commands(
             });
         })
         .context("建立后台启动任务")?;
+
     Ok((control, receive))
 }
 
@@ -387,13 +394,16 @@ fn run(
         fs::create_dir_all(&game).context("打开实例的游戏目录")?;
         game
     };
+
     let log_path = log_path(&request.instance);
+
     let mut log = if !matches!(purpose, Purpose::Repair) {
         fs::create_dir_all(log_path.parent().unwrap())?;
         File::create(&log_path).context("创建启动日志")?
     } else {
         tempfile::tempfile_in(&request.instance)?
     };
+
     writeln!(
         log,
         "BambooLauncher {} - Minecraft {}",
@@ -436,9 +446,11 @@ fn run(
                     None,
                 ))?;
                 loaders::ProfileIntegrity::remember_vanilla(&cache, game_id, &entry.sha1, control)?;
+
                 read_base()?
             }
         };
+
         report(Event::PhaseStarted(Phase::Java));
         let required = java_requirement(&official).unwrap_or(8);
         #[cfg(target_os = "android")]
@@ -453,10 +465,12 @@ fn run(
         #[cfg(not(target_os = "android"))]
         let runtime = java::resolve_runtime(&runtimes, &request.game.java, required, control)
             .context(tr!("选择游戏 Java"))?;
+
         #[cfg(not(target_os = "android"))]
         if required == 8 && matches!(request.loader, Loader::LiteLoader | Loader::OptiFine) {
             ensure!(runtime.major == 8, tr!("此独立加载器需要使用 Java 8"));
         }
+
         #[cfg(not(target_os = "android"))]
         let runtime_lock = java::hold_runtime(&runtimes, &runtime.executable)?;
         #[cfg(not(target_os = "android"))]
@@ -467,6 +481,7 @@ fn run(
         report(Event::PhaseStarted(Phase::Files));
         let platform = Platform::current()?;
         let os = os_version();
+
         let layer = if launch_id == game_id && request.loader == Loader::Vanilla {
             None
         } else {
@@ -475,6 +490,7 @@ fn run(
                 Ok(layer) => Some(layer),
                 Err(error) => {
                     control.checkpoint()?;
+
                     let Some(build) = request
                         .loader_build
                         .as_deref()
@@ -482,6 +498,7 @@ fn run(
                     else {
                         return Err(error).context(tr!("实例缺少已安装的加载器版本，无法自动修复"));
                     };
+
                     checker.checked = checked_before;
                     checker.verified_outputs.clear();
                     report(Event::LoaderRepairStarted(format!(
@@ -505,11 +522,13 @@ fn run(
                         "修复选到的加载器版本与实例不匹配：{}，预期 {launch_id}",
                         plan.id
                     );
+
                     for file in &plan.files {
                         if file.cached(&cache.join(&file.path), control)?.is_none() {
                             checker.repair(file)?;
                         }
                     }
+
                     let mut generated = Default::default();
                     if let Some(script) = &plan.script {
                         let client = version_file(&cache, game_id, "jar");
@@ -517,11 +536,13 @@ fn run(
                         let mappings =
                             plan.mappings(game_id, official.downloads.client_mappings.as_ref())?;
                         let mapping_path = mappings.as_ref().map(|file| cache.join(&file.path));
+
                         if let Some(file) = mappings
                             && file.cached(&cache.join(&file.path), control)?.is_none()
                         {
                             checker.repair(&file)?;
                         }
+
                         generated = script
                             .run(
                                 &cache,
@@ -536,13 +557,16 @@ fn run(
                             )
                             .with_context(|| format!("重新生成 {} 的安装产物", plan.id))?;
                     }
+
                     plan.write_profile(&cache, generated, control)?;
                     let layer = checker.loader_layer(game_id, &plan.id, &platform, &os)?;
                     report(Event::LoaderRepairFinished);
+
                     Some(layer)
                 }
             }
         };
+
         let layer = layer
             .map(|(layer, downloads)| {
                 checker.loader_downloads(downloads)?;
@@ -587,17 +611,21 @@ fn run(
                 Ok((logging, path))
             })
             .transpose()?;
+
         checker.finish_files(Phase::Files);
         report(Event::PhaseStarted(Phase::Assets));
         let assets = game_assets(&cache, &game, &official, &mut checker)?;
         checker.finish_files(Phase::Assets);
+
         // Maintenance must never request a session, write options, or start a game.
         if matches!(purpose, Purpose::Repair) {
             return Ok(());
         }
+
         let mut variables = HashMap::new();
         control.check_cancelled()?;
         use super::account::{external, skin, store};
+
         let account_agent = match request.login {
             Login::External => {
                 let user = external::session(request.uuid)?;
@@ -610,6 +638,7 @@ fn run(
                     .then(|| store::minecraft_session(request.uuid))
                     .transpose()?;
                 account_arguments(&mut variables, &request.player, request.uuid, session);
+
                 if matches!(login, Login::Offline) {
                     skin::offline_agent(request.uuid, native_root, &cache.join("assets"))?
                 } else {
@@ -617,6 +646,7 @@ fn run(
                 }
             }
         };
+
         control.check_cancelled()?;
         variables.insert("version_name", launch_id.to_owned());
         variables.insert(
@@ -663,6 +693,7 @@ fn run(
             None => Vec::new(),
         };
         let mut jvm = Vec::new();
+
         for current in std::iter::once(&base).chain(layer.iter()) {
             push_arguments(
                 &mut jvm,
@@ -681,12 +712,14 @@ fn run(
                 features,
             )?;
         }
+
         if matches!(purpose, Purpose::Isolated(_)) {
             safe::check_directory(&mut args, &game)?;
             report(Event::Warning(
                 tr!("本次安全启动使用独立目录，不载入原存档。").into(),
             ));
         }
+
         if let Some(server) = &request.server
             && !args.iter().any(|arg| arg == "--quickPlayMultiplayer")
         {
@@ -697,12 +730,14 @@ fn run(
                 server.port().to_string(),
             ]);
         }
+
         if !jvm.iter().any(|arg| {
             matches!(arg.as_str(), "-cp" | "-classpath" | "--class-path")
                 || arg.starts_with("--class-path=")
         }) {
             jvm.extend(["-cp".into(), variables["classpath"].clone()]);
         }
+
         if !jvm
             .iter()
             .any(|arg| arg.starts_with("-Djava.library.path="))
@@ -712,14 +747,17 @@ fn run(
                 variables["natives_directory"]
             ));
         }
+
         if cfg!(target_os = "macos") && !jvm.iter().any(|arg| arg == "-XstartOnFirstThread") {
             jvm.push("-XstartOnFirstThread".into());
         }
+
         if let Some((logging, path)) = log_config
             && !logging.argument.is_empty()
         {
             jvm.push(logging.argument.replace("${path}", &path_text(&path)?));
         }
+
         let extra = jvm_arguments(&request.game.jvm_args)?;
         #[cfg(target_os = "android")]
         let unified_gc = !runtime.join("lib/rt.jar").is_file();
@@ -727,6 +765,7 @@ fn run(
         let unified_gc = runtime.major >= 9
             && (runtime.vm_name.starts_with("OpenJDK ")
                 || runtime.vm_name.starts_with("Java HotSpot("));
+
         heap::configure(
             request,
             &game,
@@ -752,6 +791,7 @@ fn run(
             let input_only =
                 game_agent::android_input_only_entry(request.loader, layer.is_some(), main);
             let loader = game_agent::loader(request.loader, layer.is_some(), main, legacy);
+
             (
                 (loader.is_some() || input_only).then(|| version_file(&cache, game_id, "jar")),
                 input_only,
@@ -760,6 +800,7 @@ fn run(
         };
         #[cfg(target_os = "android")]
         let mut client_mappings = None;
+
         #[cfg(target_os = "android")]
         if client.is_some()
             && !matches!(lwjgl, lwjgl::Lwjgl::Legacy)
@@ -773,8 +814,10 @@ fn run(
                 if spec.cached(&path, control)?.is_none() {
                     checker.repair(&spec)?;
                 }
+
                 Ok(())
             };
+
             match prepare() {
                 Ok(()) => client_mappings = Some(path),
                 Err(error) => {
@@ -786,6 +829,7 @@ fn run(
                 }
             }
         }
+
         report(Event::PhaseStarted(Phase::Graphics));
         #[cfg(target_os = "android")]
         let run = {
@@ -798,12 +842,15 @@ fn run(
                 &mut args,
                 lwjgl == lwjgl::Lwjgl::V343 && vanilla_client,
             );
+
             if !details.is_empty() {
                 for detail in &details {
                     writeln!(log, "Vulkan - {detail}")?;
                 }
+
                 report(Event::GraphicsDiagnostics(details));
             }
+
             report(Event::PhaseFinished(
                 Phase::Graphics,
                 format!("Android - LWJGL {}", lwjgl.version()),
@@ -811,8 +858,10 @@ fn run(
             let game = &game;
             let log_path = &log_path;
             let cache = cache.as_path();
+
             move |_: &mut File| {
                 drop(lock);
+
                 android::Game {
                     options: &request.game,
                     runtime: &runtime,
@@ -839,12 +888,14 @@ fn run(
                 .run(report)
             }
         };
+
         #[cfg(not(target_os = "android"))]
         let (run, mut warnings) = {
             if let Some(agent) = account_agent {
                 jvm.push(agent.option(None)?);
                 jvm.extend(agent.properties);
             }
+
             let host = HostOptions::read();
             let mut warnings = Vec::new();
             let mut command = java::java_command(&runtime.executable);
@@ -858,11 +909,13 @@ fn run(
                 control,
                 &mut warnings,
             )?;
+
             #[cfg(target_os = "linux")]
             {
                 for detail in &diagnostics {
                     writeln!(log, "Vulkan - {detail}")?;
                 }
+
                 let mut details = diagnostics;
                 details.extend(warnings.iter().cloned());
                 report(Event::GraphicsDiagnostics(details));
@@ -883,18 +936,22 @@ fn run(
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)
                 .stderr(log.try_clone()?);
+
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             for lock in std::iter::once(&instance_lock).chain(content_lock.as_ref()) {
                 game_directory::inherit(&mut command, lock);
             }
+
             report(Event::PhaseFinished(Phase::Graphics, renderer.to_owned()));
             host::configure_priority(&mut command, request.game.priority);
+
             let mode = if request.window_mode == WindowMode::Borderless && !host.borderless {
                 warnings.push(tr!("当前窗口系统无法设为全屏窗口，已跟随游戏。").into());
                 WindowMode::FollowGame
             } else {
                 request.window_mode
             };
+
             let heap = jvm
                 .iter()
                 .rev()
@@ -923,6 +980,7 @@ fn run(
                 let _runtime_lock = runtime_lock;
                 let _directory_locks = (instance_lock, content_lock);
                 let _natives = natives;
+
                 spawn_and_wait(
                     job,
                     command,
@@ -935,10 +993,13 @@ fn run(
                     report,
                 )
             };
+
             (run, warnings)
         };
+
         #[cfg(target_os = "android")]
         let mut warnings = Vec::new();
+
         #[cfg(target_os = "android")]
         if matches!(lwjgl, lwjgl::Lwjgl::Legacy)
             && game_id != "1.7.10"
@@ -947,9 +1008,12 @@ fn run(
         {
             writeln!(log, "Android legacy VBO default - {error:#}")?;
         }
+
         control.checkpoint()?;
+
         if let Some(locale) = request.language {
             report(Event::PhaseStarted(Phase::Language));
+
             match installed_language(
                 locale,
                 &assets.index,
@@ -986,11 +1050,14 @@ fn run(
                 tr!("游戏语言跟随已关闭").to_owned(),
             ));
         }
+
         for warning in warnings {
             let _ = writeln!(log, "{warning}");
             report(Event::Warning(warning));
         }
+
         report(Event::PhaseStarted(Phase::Start));
+
         #[cfg(not(target_os = "android"))]
         if !job.0.commands.before.trim().is_empty() {
             report(Event::BeforeCommand);
@@ -998,19 +1065,24 @@ fn run(
             automation::execute(&job.0.commands.before, request, &game, control)
                 .context(tr!("启动前命令失败"))?;
         }
+
         job.begin_launch()?;
         #[cfg(target_os = "android")]
         let _directory_locks = (&instance_lock, &content_lock);
+
         run(&mut log)
     })();
+
     if matches!(purpose, Purpose::Repair) {
         return result;
     }
+
     if let Err(error) = &result {
         if let Ok(mut log) = OpenOptions::new().append(true).open(&log_path) {
             let _ = writeln!(log, "启动退出 - {error:#}");
         }
     }
+
     result.with_context(|| format!("启动日志 {}", log_path.display()))
 }
 
@@ -1035,10 +1107,12 @@ fn spawn_and_wait(
         spawned = true;
         let _attached = process.attach(child.id());
         report(Event::ProcessSpawned);
+
         if let Some(warning) = host::apply_child_priority(&child, request.game.priority) {
             let _ = writeln!(log, "{warning}");
             report(Event::Warning(warning));
         }
+
         #[cfg(any(target_os = "linux", windows))]
         let monitor =
             policy.and_then(
@@ -1053,6 +1127,7 @@ fn spawn_and_wait(
                     }
                 },
             );
+
         if mode == WindowMode::Borderless
             && let Err(error) = host::apply_borderless(&mut child)
         {
@@ -1060,6 +1135,7 @@ fn spawn_and_wait(
             let _ = writeln!(log, "{warning}");
             report(Event::Warning(warning));
         }
+
         let mut graphics = graphics_runtime::RuntimeGraphics::default();
         let started = wait_for_game_start(
             &mut child,
@@ -1068,25 +1144,32 @@ fn spawn_and_wait(
             report,
             &mut graphics,
         );
+
         if graphics.has_evidence() {
             let details = graphics.details();
             for detail in &details {
                 let _ = writeln!(log, "Minecraft - {detail}");
             }
+
             report(Event::GraphicsRuntime(details));
         }
+
         started?;
+
         #[cfg(any(target_os = "linux", windows))]
         if let Some(monitor) = &monitor {
             monitor.game_ready();
         }
+
         report(Event::Started);
         let exit = process
             .wait(&mut child, report)
             .context("获取 Minecraft 退出状态")?;
         ensure!(exit.success(), "Minecraft 异常退出（{exit}）");
+
         Ok(())
     })();
+
     if let Some(fullscreen) = fullscreen
         && let Err(error) = fullscreen.restore()
     {
@@ -1094,6 +1177,7 @@ fn spawn_and_wait(
         let _ = writeln!(log, "{warning}");
         report(Event::Warning(warning));
     }
+
     if spawned && job.has_exit_command() {
         report(Event::AfterCommand);
         let _ = writeln!(log, "{}", tr!("正在执行退出后命令"));
@@ -1105,6 +1189,7 @@ fn spawn_and_wait(
             report(Event::Warning(warning));
         }
     }
+
     result
 }
 
@@ -1127,19 +1212,23 @@ fn wait_for_game_start(
                 status = status
             ));
         }
+
         if output.read_until(b'\n', &mut line)? == 0 {
             std::thread::sleep(Duration::from_millis(100));
             continue;
         }
+
         if line.ends_with(b"\n") {
             let message = String::from_utf8_lossy(&line);
             if line.len() <= 1024 {
                 graphics.read_line(message.trim());
             }
+
             // Modern and legacy clients log texture atlas creation after renderer initialization.
             if message.contains("Created: ") && message.contains("atlas") {
                 return Ok(());
             }
+
             line.clear();
         }
     }
@@ -1170,7 +1259,9 @@ pub fn has_local_game_version(root: &Path, id: &str) -> bool {
     let Ok(id) = safe_name(id) else {
         return false;
     };
+
     let cache = root.join("minecraft");
+
     ["json", "jar"].into_iter().all(|extension| {
         version_file(&cache, id, extension)
             .metadata()
@@ -1207,6 +1298,7 @@ fn read_base(
     if let Some(record) = loaders::ProfileIntegrity::read(cache, game_id)? {
         checker.verify_recorded_file(base_json, &record.profile)?;
     }
+
     let official: Profile = read_json(base_json)?;
     let base: Layer = read_json(base_json)?;
     ensure!(
@@ -1219,6 +1311,7 @@ fn read_base(
                 .is_some_and(|value| !value.trim().is_empty() && !value.starts_with('-')),
         "原版启动资料与 Minecraft {game_id} 不符，或缺少入口类"
     );
+
     Ok((official, base))
 }
 
@@ -1249,6 +1342,7 @@ impl ArtifactChecker<'_> {
         if let Some(record) = &record {
             self.verify_recorded_file(&path, &record.profile)?;
         }
+
         let layer: Layer = read_json(&path)?;
         ensure!(
             layer.id == id
@@ -1260,6 +1354,7 @@ impl ArtifactChecker<'_> {
             "加载器启动资料与 Minecraft {game} 不匹配，或缺少入口类"
         );
         self.checked += 1;
+
         let downloads = if let Some(record) = record {
             for (relative, digest) in record.outputs {
                 let path = self.cache.join(relative);
@@ -1268,6 +1363,7 @@ impl ArtifactChecker<'_> {
                 self.checked += 1;
                 self.verified_outputs.insert(path, digest);
             }
+
             record.downloads
         } else {
             // Installations made before the integrity record existed still list known generated
@@ -1276,6 +1372,7 @@ impl ArtifactChecker<'_> {
                 let Some((regular, native)) = library.launch_files(platform, os)? else {
                     continue;
                 };
+
                 for artifact in regular
                     .into_iter()
                     .chain(native)
@@ -1293,6 +1390,7 @@ impl ArtifactChecker<'_> {
                     self.checked += 1;
                     self.verified_outputs.insert(path, digest);
                 }
+
                 if !library.has_downloads()
                     && library.url.as_deref().is_none_or(str::is_empty)
                     && library.checksums.is_empty()
@@ -1308,8 +1406,10 @@ impl ArtifactChecker<'_> {
                     );
                 }
             }
+
             BTreeMap::new()
         };
+
         Ok((layer, downloads))
     }
 
@@ -1330,10 +1430,12 @@ impl ArtifactChecker<'_> {
             })
             .collect();
         self.check_batch(Stage::Loader, &specs)?;
+
         for (path, download) in downloads {
             self.verified_outputs
                 .insert(self.cache.join(path), download.digest);
         }
+
         Ok(())
     }
 
@@ -1341,6 +1443,7 @@ impl ArtifactChecker<'_> {
         if specs.is_empty() {
             return Ok(());
         }
+
         if self.inspect_only {
             let mut buffer = [0; files::BUFFER_SIZE];
             for spec in specs {
@@ -1356,8 +1459,10 @@ impl ArtifactChecker<'_> {
                 );
                 self.checked += 1;
             }
+
             return Ok(());
         }
+
         download::repair_batch(
             self.cache,
             self.control,
@@ -1373,6 +1478,7 @@ impl ArtifactChecker<'_> {
             },
         )?;
         self.checked += specs.len();
+
         Ok(())
     }
 
@@ -1384,12 +1490,15 @@ impl ArtifactChecker<'_> {
             "游戏文件缺失或大小异常：{}",
             path.display()
         );
+
         if self.integrity {
             files::verify(path, &digest.sha1, Some(digest.size), self.control)
                 .with_context(|| format!("游戏文件校验失败：{}", path.display()))?;
         }
+
         Ok(())
     }
+
     fn repair(&self, spec: &files::FileSpec) -> Result<()> {
         ensure!(
             !self.inspect_only,
@@ -1412,19 +1521,23 @@ impl ArtifactChecker<'_> {
         })
         .with_context(|| format!("修复游戏文件 {}", spec.path.display()))?;
         (self.report)(Event::RepairFinished);
+
         Ok(())
     }
 
     fn check(&mut self, path: &Path, artifact: Option<&Artifact>) -> Result<()> {
         self.control.checkpoint()?;
+
         if self.has_verified(path, artifact) {
             return Ok(());
         }
+
         let label = self.label(path);
         self.report_file(&label);
         let metadata = fs::metadata(path)
             .ok()
             .filter(|metadata| metadata.is_file());
+
         if let Some(artifact) = artifact.filter(|artifact| {
             metadata
                 .as_ref()
@@ -1450,7 +1563,9 @@ impl ArtifactChecker<'_> {
                 path.display()
             );
         }
+
         self.checked += 1;
+
         Ok(())
     }
 
@@ -1476,15 +1591,19 @@ impl ArtifactChecker<'_> {
         batch: &mut BTreeMap<PathBuf, files::FileSpec>,
     ) -> Result<()> {
         self.control.checkpoint()?;
+
         if self.has_verified(path, artifact) {
             return Ok(());
         }
+
         let Some(artifact) =
             artifact.filter(|file| !file.url.is_empty() && files::valid_hash(&file.sha1))
         else {
             return self.check(path, artifact);
         };
+
         let relative = path.strip_prefix(self.cache)?;
+
         if let Some(queued) = batch.get(relative) {
             ensure!(
                 queued.size == Some(artifact.size)
@@ -1498,6 +1617,7 @@ impl ArtifactChecker<'_> {
                 files::FileSpec::artifact(relative.to_owned(), self.label(path), artifact.clone()),
             );
         }
+
         Ok(())
     }
 
@@ -1508,6 +1628,7 @@ impl ArtifactChecker<'_> {
             .checksums
             .first()
             .filter(|hash| files::valid_hash(hash));
+
         if self
             .verified_outputs
             .get(path)
@@ -1515,6 +1636,7 @@ impl ArtifactChecker<'_> {
         {
             return Ok(());
         }
+
         if !self.legacy_file_valid(path, hash.map(String::as_str)) {
             self.control.checkpoint()?;
             ensure!(
@@ -1532,7 +1654,9 @@ impl ArtifactChecker<'_> {
                 self.control,
             )?)?;
         }
+
         self.checked += 1;
+
         Ok(())
     }
 
@@ -1597,6 +1721,7 @@ fn launch_libraries<'a>(
 ) -> Result<Vec<LaunchLibrary<'a>>> {
     let mut keys = HashSet::new();
     let mut libraries = Vec::new();
+
     for library in loader
         .into_iter()
         .flat_map(|layer| &layer.libraries)
@@ -1605,9 +1730,11 @@ fn launch_libraries<'a>(
         let Some((regular, native)) = library.launch_files(platform, os_version)? else {
             continue;
         };
+
         let mut coordinate = library.name.split(':');
         let group = coordinate.next();
         let artifact = coordinate.next();
+
         coordinate.next();
         let key = (group, artifact, coordinate.next());
         if keys.insert(key) {
@@ -1618,6 +1745,7 @@ fn launch_libraries<'a>(
             });
         }
     }
+
     Ok(libraries)
 }
 
@@ -1642,6 +1770,7 @@ fn android_dependencies<'a>(
         _ => None,
     };
     let lwjgl = lwjgl::Lwjgl::select(&mut libraries, legacy_client)?;
+
     Ok((libraries, lwjgl))
 }
 
@@ -1660,12 +1789,14 @@ pub(super) fn check_android_profile(
         &Platform::current()?,
         &os_version(),
     )?;
+
     libraries
         .iter()
         .filter_map(|entry| lwjgl::compatibility_jar(&entry.library.name))
         .map(|artifact| {
             let path = library_path(artifact.path.as_deref().context("依赖库缺少文件路径")?)?;
             let name = path.file_name().context("依赖库缺少文件名")?;
+
             Ok(files::FileSpec::artifact(
                 Path::new("libraries").join(&path),
                 name.to_string_lossy().into_owned(),
@@ -1701,6 +1832,7 @@ fn classpath(
     let mut pending = BTreeMap::new();
     #[cfg(not(target_os = "android"))]
     let mut native_jars = Vec::new();
+
     for LaunchLibrary {
         library,
         regular,
@@ -1720,6 +1852,7 @@ fn classpath(
             checker.check_legacy(&path, library)?;
             classpath.push(path);
         }
+
         #[cfg(not(target_os = "android"))]
         if let Some(native) = native {
             let path = cache.join("libraries").join(library_path(
@@ -1728,34 +1861,41 @@ fn classpath(
             checker.queue_artifact(&path, Some(native), &mut pending)?;
             native_jars.push((path, library.extraction_excludes()));
         }
+
         #[cfg(target_os = "android")]
         let _ = (native, natives);
     }
+
     let jar = loader
         .and_then(|layer| layer.jar.as_deref())
         .or(base.jar.as_deref())
         .unwrap_or(&base.id);
     let jar = safe_name(jar)?;
     let client = version_file(cache, jar, "jar");
+
     checker.queue_artifact(
         &client,
         (jar == base.id).then_some(&profile.downloads.client),
         &mut pending,
     )?;
     checker.check_batch(Stage::Libraries, &pending.into_values().collect::<Vec<_>>())?;
+
     #[cfg(not(target_os = "android"))]
     for (path, excludes) in native_jars {
         if checker.inspect_only {
             continue;
         }
+
         extract_natives(&path, natives, excludes, checker.control)
             .with_context(|| format!("解压本机依赖 {}", path.display()))?;
     }
+
     classpath.push(client);
     let value = std::env::join_paths(classpath)
         .context("组合游戏依赖的 classpath")?
         .into_string()
         .map_err(|_| anyhow::anyhow!("classpath 路径包含无效字符"))?;
+
     Ok(Classpath {
         value,
         #[cfg(target_os = "android")]
@@ -1776,18 +1916,21 @@ fn extract_natives(
     for index in 0..archive.len() {
         let mut file = archive.by_index(index)?;
         let name = file.name()?;
+
         if file.is_dir()
             || name.starts_with("META-INF/")
             || excludes.iter().any(|prefix| name.starts_with(prefix))
         {
             continue;
         }
+
         ensure!(!file.is_symlink(), "本机依赖包含链接 {name}");
         let path = natives.join(files::archive_path(&name)?);
         let size = file.size();
         ensure!(size <= files::ARTIFACT_LIMIT, "本机依赖文件过大");
         files::publish(&path, &mut file, None, Some(size), control)?;
     }
+
     Ok(())
 }
 
@@ -1806,6 +1949,7 @@ fn game_assets(
     let index_id = safe_name(&profile.asset_index.id)?;
     let assets = cache.join("assets");
     let index_file = assets.join("indexes").join(format!("{index_id}.json"));
+
     checker.check(&index_file, Some(&profile.asset_index.artifact))?;
     let index: AssetIndex = match read_json(&index_file) {
         Err(error) if !checker.integrity => {
@@ -1821,12 +1965,14 @@ fn game_assets(
         }
         result => result?,
     };
+
     // Legacy clients read these files by names instead of object hashes.
     let virtual_root = index
         .virtual_assets
         .then(|| assets.join("virtual").join(index_id));
     let resources = index.map_to_resources.then(|| game.join("resources"));
     let objects = asset_files(&index)?;
+
     checker.total = Some(
         checker.checked
             + objects.len()
@@ -1837,6 +1983,7 @@ fn game_assets(
         .check_batch(Stage::Assets, &objects)
         .context("检查游戏资源")?;
     checker.last_update = None;
+
     for (root, managed) in virtual_root
         .iter()
         .map(|root| (root, true))
@@ -1847,6 +1994,7 @@ fn game_assets(
             let hash = object.hash.to_ascii_lowercase();
             let path = root.join(files::archive_path(name)?);
             checker.report_file(name);
+
             if !path.is_file()
                 || (managed
                     && checker.integrity
@@ -1867,9 +2015,11 @@ fn game_assets(
                     checker.control,
                 )?;
             }
+
             checker.checked += 1;
         }
     }
+
     Ok(GameAssets {
         id: index_id.to_owned(),
         directory: virtual_root.or(resources).unwrap_or(assets),
@@ -1899,7 +2049,9 @@ fn installed_language(
             return Some(code);
         }
     }
+
     let archive = zip::ZipArchive::new(File::open(client).ok()?).ok()?;
+
     codes.into_iter().find(|code| {
         ["assets/minecraft/lang", "lang"].iter().any(|directory| {
             ["json", "lang"].iter().any(|extension| {
@@ -1932,10 +2084,12 @@ fn push_arguments(
             }
             Argument::Conditional { .. } => continue,
         };
+
         for value in values {
             target.push(expand(value, variables)?);
         }
     }
+
     Ok(())
 }
 
@@ -1951,6 +2105,7 @@ fn expand(mut template: &str, variables: &HashMap<&str, String>) -> Result<Strin
         );
         template = rest;
     }
+
     output.push_str(template);
     Ok(output)
 }

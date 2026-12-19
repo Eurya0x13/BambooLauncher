@@ -55,6 +55,7 @@ impl Rows {
         if self.height_hint == height && self.order.iter().copied().eq(order.clone()) {
             return false;
         }
+
         let top = self.scroll.logical_scroll_top();
         let anchor = self.order.get(top.item_ix).map(|&(_, id)| id);
         self.order.clear();
@@ -87,6 +88,7 @@ impl Rows {
             + STROKE_CONTROL * 2.
             + STROKE_DIVIDER * 3.
             + if compact { Pixels::ZERO } else { SPACE_S3 };
+
         let changed = self.sync(visible, focus, height);
         let scroll = self.scroll.clone();
         let previous_width = scroll.viewport_bounds().size.width;
@@ -95,16 +97,21 @@ impl Rows {
             let Some(shell) = owner.upgrade() else {
                 return div().into_any_element();
             };
+
             let view = shell.read(cx);
             let order = &view.instance_list.rows.order;
+
             let Some(&(slot, id)) = order.get(index) else {
                 return div().into_any_element();
             };
+
             let Some(instance) = view.library.instances.get(slot).filter(|i| i.id == id) else {
                 return div().into_any_element();
             };
+
             view.instance_row(index, instance, columns, owner.clone(), cx)
         });
+
         div()
             .id("instance-list")
             .role(Role::List)
@@ -152,6 +159,7 @@ impl AppShell {
         let colors = palette(cx);
         let compact = self.appearance.compact_instances();
         let icon_size = if compact { BUTTON_SMALL } else { INSTANCE_ICON };
+
         let list_inset = SPACE_S3 + STROKE_CONTROL;
         let id = instance.id;
         let checked = list.selected.contains(&id);
@@ -211,6 +219,7 @@ impl AppShell {
                     .text_color(colors.text_muted)
                     .children((!list.multi_select).then(|| icon(IconName::ChevronRight))),
             );
+
         let label = if list.multi_select {
             tr_format!("选择实例 {}", instance.name)
         } else {
@@ -221,12 +230,14 @@ impl AppShell {
                 instance.loader.label()
             )
         };
+
         let button = Button::with_content(("open-instance", id), label, content)
             .tile()
             .full_width()
             .variant(ButtonVariant::Ghost)
             .surface_opacity(self.appearance.workspace_surface_opacity())
             .track_focus(&list.row_focus[&id]);
+
         let button = if list.multi_select {
             button
                 .selected_row(checked)
@@ -235,6 +246,7 @@ impl AppShell {
         } else {
             button
         };
+
         div()
             .id(("instance-row", id))
             .role(Role::ListItem)
@@ -244,6 +256,7 @@ impl AppShell {
                 instance,
                 button.on_click({
                     let owner = owner.clone();
+
                     move |_, window, cx| {
                         let _ = owner.update(cx, |view, cx| {
                             view.activate_instance(id, window, cx);
@@ -263,6 +276,7 @@ fn instance_labels(
     cx: &App,
 ) -> Div {
     let colors = palette(cx);
+
     div()
         .flex()
         .flex_wrap()
@@ -279,6 +293,7 @@ fn instance_labels(
         }))
         .children(organizer.markers(instance.id).map(|(label, glyph)| {
             let group = glyph == IconName::Folder;
+
             tag(
                 label.to_owned(),
                 Some(control_glyph(glyph, SPACE_S3).with_size(SPACE_S3)),

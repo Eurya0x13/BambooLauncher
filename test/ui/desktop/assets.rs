@@ -27,11 +27,13 @@ fn local_icon_is_center_cropped_and_invalid_files_are_rejected() {
         )),
         &gif,
     ];
+
     for bytes in formats {
         let icon = decode_thumbnail(bytes, 192, 192).expect("decode a supported image");
         let icon = image::load_from_memory(&icon.bytes).unwrap();
         assert_eq!((icon.width(), icon.height()), (192, 192));
     }
+
     let first = decode_thumbnail(&gif, 32, 32).unwrap();
     let first = image::load_from_memory(&first.bytes).unwrap().into_rgba8();
     assert_eq!(first.get_pixel(0, 0).0, [255, 0, 0, 255]);

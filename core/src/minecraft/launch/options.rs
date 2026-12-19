@@ -12,11 +12,13 @@ pub fn seed_android_options(game: &Path) -> Result<()> {
     if path.try_exists()? {
         return Ok(());
     }
+
     let mut staged = tempfile::NamedTempFile::new_in(game)?;
     staged.write_all(
         b"renderDistance:4\nsimulationDistance:5\ngraphicsMode:0\nfancyGraphics:false\n",
     )?;
     staged.as_file().sync_all()?;
+
     match staged.persist_noclobber(&path) {
         Ok(_) => Ok(()),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
@@ -54,6 +56,7 @@ impl GameOptionsFile {
         if self.value(key).is_some() {
             return Ok(());
         }
+
         self.set(key, Some(value))
     }
 
@@ -63,17 +66,20 @@ impl GameOptionsFile {
             .lines()
             .filter_map(|line| option_value(line, key))
             .collect::<Vec<_>>();
+
         if matches.as_slice() == value.as_slice() {
             return Ok(());
         }
 
         let mut result = String::new();
         let mut remaining = value;
+
         for line in self.contents.split_inclusive('\n') {
             let text = line
                 .strip_suffix("\r\n")
                 .or_else(|| line.strip_suffix('\n'))
                 .unwrap_or(line);
+
             if option_value(text, key).is_some() {
                 if let Some(value) = remaining.take() {
                     result.push_str(&format!("{key}:{value}"));
@@ -83,17 +89,21 @@ impl GameOptionsFile {
                 result.push_str(line);
             }
         }
+
         if let Some(value) = remaining {
             let newline = if self.contents.contains("\r\n") {
                 "\r\n"
             } else {
                 "\n"
             };
+
             if !result.is_empty() && !result.ends_with('\n') {
                 result.push_str(newline);
             }
+
             result.push_str(&format!("{key}:{value}{newline}"));
         }
+
         let mut staged =
             tempfile::NamedTempFile::new_in(self.path.parent().context("Missing game directory")?)?;
         staged.write_all(result.as_bytes())?;
@@ -101,6 +111,7 @@ impl GameOptionsFile {
         staged
             .persist(&self.path)
             .with_context(|| format!("Save {}", self.path.display()))?;
+
         Ok(())
     }
 }

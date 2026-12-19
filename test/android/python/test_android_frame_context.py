@@ -14,6 +14,7 @@ class FrameContextTest(unittest.TestCase):
         _, linked, unmatched, outside = game_work([sampled, scope, {**scope, "tid": "13"},
                                                    {**scope, "dur": "8"}, {**scope, "start": "23"}],
                                                   [frame], (10, 20))
+
         self.assertEqual([w["slice_id"] for w in linked[12, 8]], [4])
         self.assertEqual(unmatched, 2)
         self.assertEqual(outside, 1)
@@ -30,10 +31,12 @@ class FrameContextTest(unittest.TestCase):
         key = (1, 2, 3)
         marks = {(*key, "reads_done"): [(60, 12, 50)]}
         release = stamp_event({"status": "observed", "monotonic_ns": 50}, marks, key, "reads_done")
+
         self.assertEqual((release["monotonic_ns"], release["first_visible_ns"]), (50, 60))
         frame = {"egl_frame_id": 8, "swap_begin_monotonic_ns": 30}
         args = Counter({7: 1, 8: 1}), {7: [(33, 15, 0x30F6, 28)]}, {8: [(12, 7, 29)]}
         wait = swappy_wait(frame, 12, {(1, 2)}, *args)
+
         self.assertEqual((wait["wait_return_ns"], wait["visible_in_trace_ns"]), (28, 33))
         self.assertEqual(swappy_wait(frame, 12, {(1, 2), (2, 3)}, *args)["status"],
                          "ambiguous_egl_binding")

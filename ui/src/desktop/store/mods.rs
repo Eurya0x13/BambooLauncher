@@ -56,12 +56,14 @@ pub(in crate::desktop) fn deduplicate(
         );
         locks.push((game_lock, legacy_lock, mods_lock));
     }
+
     crate::minecraft::dedup::share_mod_data(&directories)
 }
 
 fn mod_paths(directory: &Path, record: &ModRecord) -> Result<(PathBuf, PathBuf)> {
     ensure!(valid_mod_filename(&record.filename), tr!("模组文件名无效"));
     let mods = directory.join("game").join("mods");
+
     Ok((
         mods.join(&record.filename),
         mods.join(format!("{}.disabled", record.filename)),
@@ -73,6 +75,7 @@ pub(in crate::desktop) fn installed(directory: &Path) -> Result<Vec<InstalledMod
         let _lock = lock(directory)?;
         return installed_with_lock_held(directory);
     }
+
     installed_from_records(directory, records_with_local(directory)?)
 }
 
@@ -84,29 +87,37 @@ pub(super) fn installed_with_lock_held(directory: &Path) -> Result<Vec<Installed
 fn records_with_local(directory: &Path) -> Result<Vec<ModRecord>> {
     let mut records = read_manifest(directory)?;
     let mods = directory.join("game").join("mods");
+
     if !super::real_directory(&directory.join("game"))? || !super::real_directory(&mods)? {
         return Ok(records);
     }
+
     let mut names = records
         .iter()
         .map(|record| record.filename.clone())
         .collect::<HashSet<_>>();
     let mut local = Vec::new();
+
     for entry in fs::read_dir(&mods)? {
         let entry = entry?;
         if !entry.file_type()?.is_file() {
             continue;
         }
+
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
+
         let filename = name.strip_suffix(".disabled").unwrap_or(&name);
+
         if valid_mod_filename(filename) && names.insert(filename.to_owned()) {
             local.push(ModRecord::local(filename));
         }
     }
+
     local.sort_unstable_by(|a, b| a.filename.cmp(&b.filename));
     records.extend(local);
+
     Ok(records)
 }
 
@@ -115,10 +126,12 @@ fn installed_from_records(directory: &Path, records: Vec<ModRecord>) -> Result<V
     for record in records {
         let (enabled, disabled) = mod_paths(directory, &record)?;
         let enabled = enabled.is_file();
+
         if enabled || disabled.is_file() {
             items.push(InstalledMod { record, enabled });
         }
     }
+
     Ok(items)
 }
 
@@ -168,9 +181,11 @@ pub(in crate::desktop) fn install_mods(
                 .with_context(|| tr_format!("安装 {}", record.filename))?;
             published.push(path);
         }
+
         records.splice(0..0, staged.records.iter().cloned());
         write_manifest(directory, &records)
     })();
+
     if let Err(error) = result {
         let mut cleanup = None;
         for path in published {
@@ -180,11 +195,14 @@ pub(in crate::desktop) fn install_mods(
                 });
             }
         }
+
         if let Some(cleanup) = cleanup {
             return Err(error.context(cleanup));
         }
+
         return Err(error);
     }
+
     Ok(staged.records)
 }
 
@@ -201,13 +219,16 @@ pub(in crate::desktop) fn set_mod_enabled(
     } else {
         (active, disabled)
     };
+
     if to.is_file() && !from.try_exists()? {
         return Ok(());
     }
+
     ensure!(
         !to.try_exists()?,
         tr_format!("目标文件 {} 已存在", to.display())
     );
+
     fs::rename(from, to).with_context(|| tr_format!("更改 {} 的启用状态", record.name))
 }
 
@@ -218,6 +239,7 @@ pub(in crate::desktop) fn remove_mod(directory: &Path, record: &ModRecord) -> Re
     let (active, disabled) = mod_paths(directory, record)?;
     let active_exists = active.try_exists()?;
     let disabled_exists = disabled.try_exists()?;
+
     ensure!(
         !active_exists || !disabled_exists,
         tr!("模组存在两个文件，请先处理冲突")
@@ -233,14 +255,17 @@ pub(in crate::desktop) fn remove_mod(directory: &Path, record: &ModRecord) -> Re
     records.retain(|item| item.filename != record.filename);
     let pending = tempfile::tempdir_in(directory)?;
     let backup = pending.path().join(&record.filename);
+
     let original = if active_exists {
         Some(active)
     } else {
         disabled_exists.then_some(disabled)
     };
+
     if let Some(original) = original.as_ref() {
         fs::rename(original, &backup).with_context(|| tr_format!("移除 {}", record.name))?;
     }
+
     if let Err(error) = write_manifest(directory, &records) {
         if let Some(original) = original {
             if fs::rename(&backup, original).is_err() {
@@ -252,8 +277,10 @@ pub(in crate::desktop) fn remove_mod(directory: &Path, record: &ModRecord) -> Re
                 ));
             }
         }
+
         return Err(error);
     }
+
     Ok(())
 }
 

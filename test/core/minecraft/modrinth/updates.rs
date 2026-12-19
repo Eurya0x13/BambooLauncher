@@ -19,6 +19,7 @@ fn only_offers_a_newer_supported_file_in_the_installed_channel() -> Result<()> {
     let check = |old: &Version, candidate: &Version, game: &str, loader| {
         newer(old, candidate, &old_hash, game, loader)
     };
+
     assert!(check(&current, &candidate, "1.20.1", Loader::Fabric));
     assert!(!check(&current, &candidate, "1.21.1", Loader::Fabric));
     assert!(!check(&current, &candidate, "1.20.1", Loader::Forge));
@@ -35,6 +36,7 @@ fn only_offers_a_newer_supported_file_in_the_installed_channel() -> Result<()> {
     assert!(check(&current, &candidate, "1.20.1", Loader::Fabric));
     candidate.date_published = "2025-01-01T11:59:59Z".into();
     assert!(!check(&current, &candidate, "1.20.1", Loader::Fabric));
+
     Ok(())
 }
 
@@ -52,11 +54,13 @@ fn lookup_retries_only_one_confirmed_rate_limit_and_preserves_the_json() -> Resu
             transfer::Policy::Loopback,
             Some(body),
         ));
+
         if last == OK {
             assert_eq!(result?, Some(json!({})));
         } else {
             assert!(result.unwrap_err().to_string().contains("429"));
         }
+
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 2);
         assert!(requests[1].at.duration_since(requests[0].at) >= Duration::from_secs(1));
@@ -66,6 +70,7 @@ fn lookup_retries_only_one_confirmed_rate_limit_and_preserves_the_json() -> Resu
                 .all(|r| r.post && !r.has_api_key && r.body == body)
         );
     }
+
     Ok(())
 }
 
@@ -90,15 +95,19 @@ fn lookup_honors_long_deadlines_and_does_not_replay_other_errors() -> Result<()>
             .await
             .map_err(anyhow::Error::from)
         })?;
+
         if code == 404 {
             assert_eq!(result?, None);
         } else {
             assert!(format!("{:#}", result.unwrap_err()).contains(&code.to_string()));
         }
+
         if code == 429 {
             assert_eq!(client.cooldown.unwrap().1, Duration::from_secs(180));
         }
+
         assert_eq!(server.join().unwrap().len(), 1);
     }
+
     Ok(())
 }

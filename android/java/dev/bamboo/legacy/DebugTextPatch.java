@@ -47,14 +47,17 @@ final class DebugTextPatch implements Opcodes {
                 overlays.add(candidate);
             }
         }
+
         // Earlier clients (including 1.7.10) draw their debug HUD inline.
         if (overlays.isEmpty()) return Collections.emptyMap();
+
         require(overlays.size() == 1, "debug overlay");
         ClassNode overlay = overlays.get(0);
         List<MethodInsnNode> lines = lineDraws(overlay);
         require(lines.size() == 2 && sameCall(lines.get(0), lines.get(1)), "left and right text");
         MethodInsnNode draw = lines.get(0);
         require(!overlay.name.equals(draw.owner) && classes.has(draw.owner), "font class");
+
         return ClientPatches.patchClasses(client, loader, Arrays.asList(draw.owner, overlay.name),
                 (name, bytes) -> name.equals(draw.owner) ? patchFont(bytes, classes)
                 : patchOverlay(name, bytes, draw));
@@ -70,6 +73,7 @@ final class DebugTextPatch implements Opcodes {
                         call -> call.getOpcode() == INVOKEVIRTUAL && call.desc.equals(DRAW)));
             }
         }
+
         return draws;
     }
 
@@ -78,6 +82,7 @@ final class DebugTextPatch implements Opcodes {
         ClassNode font = read(reader);
         patchGlyph(font, classes, "(IZ)F");
         patchGlyph(font, classes, "(CZ)F");
+
         return write(reader, font);
     }
 
@@ -85,12 +90,16 @@ final class DebugTextPatch implements Opcodes {
         List<MethodInsnNode> glyph = null;
         for (MethodNode method : font.methods) {
             if (!method.desc.equals(signature)) continue;
+
             List<MethodInsnNode> calls = calls(method, call -> call.getOpcode() == INVOKESTATIC);
             if (!isTriangleStrip(calls, classes)) continue;
+
             require(glyph == null, "unique glyph " + signature);
             glyph = calls;
         }
+
         require(glyph != null, "triangle strip glyph " + signature);
+
         for (int i = 0; i < GLYPH_ORDER.length; i++) {
             MethodInsnNode call = glyph.get(i);
             call.owner = TEXT;
@@ -101,12 +110,14 @@ final class DebugTextPatch implements Opcodes {
     private static boolean isTriangleStrip(
             List<MethodInsnNode> calls, LegacyClientClasses classes) {
         if (calls.size() != GLYPH_ORDER.length) return false;
+
         AbstractInsnNode mode = previousOpcode(calls.get(0));
         if (mode == null || mode.getOpcode() != ICONST_5) return false;
         for (int i = 0; i < GLYPH_ORDER.length; i++) {
             int operation = GLYPH_ORDER[i];
             if (!isGlCall(calls.get(i), classes, operation)) return false;
         }
+
         return true;
     }
 
@@ -115,26 +126,33 @@ final class DebugTextPatch implements Opcodes {
         if (call.itf || !call.desc.equals(SIGNATURES[operation])) return false;
         if (call.owner.equals(GL11)) return call.name.equals(GL_CALLS[operation]);
         if (!classes.has(call.owner)) return false;
+
         // Newer legacy clients pass these calls through GlStateManager.
         for (MethodNode wrapper : classes.get(call.owner).methods) {
             if ((wrapper.access & ACC_STATIC) == 0 || !sameMethod(wrapper, call)) continue;
+
             Type[] arguments = Type.getArgumentTypes(call.desc);
             if (wrapper.instructions.size() != arguments.length + 2 ||
                     !wrapper.tryCatchBlocks.isEmpty())
                 return false;
+
             for (int i = 0; i < arguments.length; i++) {
                 AbstractInsnNode load = wrapper.instructions.get(i);
                 if (!(load instanceof VarInsnNode) || ((VarInsnNode) load).var != i
                         || load.getOpcode() != arguments[i].getOpcode(ILOAD)) return false;
             }
+
             AbstractInsnNode target = wrapper.instructions.get(arguments.length);
             if (!(target instanceof MethodInsnNode) || target.getOpcode() != INVOKESTATIC)
                 return false;
+
             MethodInsnNode gl = (MethodInsnNode) target;
+
             return gl.owner.equals(GL11) && gl.name.equals(GL_CALLS[operation]) &&
                     gl.desc.equals(call.desc) &&
                     wrapper.instructions.getLast().getOpcode() == RETURN;
         }
+
         return false;
     }
 
@@ -146,9 +164,11 @@ final class DebugTextPatch implements Opcodes {
         } catch (NoSuchAlgorithmException error) {
             throw new IllegalStateException(error);
         }
+
         ClassReader reader = new ClassReader(hardware != null ? hardware : bytes);
         ClassNode overlay = read(reader);
         List<MethodInsnNode> lines = lineDraws(overlay);
+
         require(lines.size() == 2 && lines.stream().allMatch(line -> sameCall(line, draw)),
                 "draw calls");
         String descriptor = "(L" + draw.owner + ";" + draw.desc.substring(1);
@@ -158,7 +178,9 @@ final class DebugTextPatch implements Opcodes {
             line.name = BATCHED_LINE;
             line.desc = descriptor;
         }
+
         addDrawLine(overlay, draw, descriptor);
+
         return write(reader, overlay);
     }
 
@@ -185,6 +207,7 @@ final class DebugTextPatch implements Opcodes {
         Label start = new Label();
         Label end = new Label();
         Label failed = new Label();
+
         method.visitCode();
         method.visitTryCatchBlock(start, end, failed, null);
         method.visitVarInsn(ALOAD, 1);
@@ -210,6 +233,7 @@ final class DebugTextPatch implements Opcodes {
     private static AbstractInsnNode previousOpcode(AbstractInsnNode node) {
         AbstractInsnNode previous = node.getPrevious();
         while (previous != null && previous.getOpcode() < 0) previous = previous.getPrevious();
+
         require(previous != null, "preceding operand");
         return previous;
     }
@@ -219,6 +243,7 @@ final class DebugTextPatch implements Opcodes {
             if (insn instanceof LdcInsnNode && literal.equals(((LdcInsnNode) insn).cst))
                 return true;
         }
+
         return false;
     }
 
@@ -239,6 +264,7 @@ final class DebugTextPatch implements Opcodes {
                 matches.add((MethodInsnNode) insn);
             }
         }
+
         return matches;
     }
 }

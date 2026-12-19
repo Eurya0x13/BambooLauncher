@@ -13,6 +13,7 @@ fn existing_vanilla_records_load_without_loader_fields() -> Result<()> {
     assert!(record.launch_version.is_none());
     assert_eq!(record.game_location, GameLocation::Isolated);
     assert!(record.options.is_none());
+
     Ok(())
 }
 
@@ -21,6 +22,7 @@ fn home_preference_follows_the_directory_across_session_ids() -> Result<()> {
     let root = tempfile::tempdir()?;
     let preference = root.path().join(HOME_INSTANCE_FILE);
     let mut library = Library::default();
+
     for name in ["Other", "Pinned"] {
         let mut instance = Instance::new(
             library.allocate_id(),
@@ -32,6 +34,7 @@ fn home_preference_follows_the_directory_across_session_ids() -> Result<()> {
         instance.directory = Some(root.path().join(name));
         library.instances.push(instance);
     }
+
     let pinned = &library.instances[1];
     write(&preference, &pinned.directory.as_deref().unwrap())?;
     assert_eq!(home_instance(&library, &preference), Some(pinned.id));
@@ -41,6 +44,7 @@ fn home_preference_follows_the_directory_across_session_ids() -> Result<()> {
         home_instance(&library, &preference),
         Some(library.instances[0].id)
     );
+
     Ok(())
 }
 
@@ -49,6 +53,7 @@ fn instance_removal_respects_the_game_directory_locks() -> Result<()> {
     let root = tempfile::tempdir()?;
     let directory = root.path().join("instance");
     let save = directory.join("game/saves/world/level.dat");
+
     fs::create_dir_all(save.parent().unwrap())?;
     fs::write(&save, b"keep this save")?;
     let mut library = Library::default();
@@ -71,6 +76,7 @@ fn instance_removal_respects_the_game_directory_locks() -> Result<()> {
 
     remove(&instance)?;
     assert!(!directory.exists());
+
     Ok(())
 }
 
@@ -80,6 +86,7 @@ fn loader_change_reuses_the_instance_and_preserves_existing_config() -> Result<(
     let directory = root.path().join("instance");
     let save = directory.join("game/saves/example/level.dat");
     let mod_file = directory.join("game/mods/example.jar.disabled");
+
     fs::create_dir_all(save.parent().unwrap())?;
     fs::create_dir_all(mod_file.parent().unwrap())?;
     fs::write(&save, b"world data")?;
@@ -109,6 +116,7 @@ fn loader_change_reuses_the_instance_and_preserves_existing_config() -> Result<(
     };
 
     let active = lock(&directory.join(minecraft::settings::GAME_USE_LOCK))?;
+
     assert!(save_loader_change(&instance, Some(&loader), &version).is_err());
     assert_eq!(
         serde_json::from_reader::<_, serde_json::Value>(File::open(&file)?)?,
@@ -152,6 +160,7 @@ fn loader_change_reuses_the_instance_and_preserves_existing_config() -> Result<(
     assert_eq!(fs::read(&save)?, b"world data");
     assert!(!directory.join("game/mods/example.jar").exists());
     assert_eq!(fs::read(&mod_file)?, b"mod data");
+
     Ok(())
 }
 
@@ -162,10 +171,12 @@ fn metadata_lock_ends_at_scope_exit_even_with_an_inherited_descriptor() -> anyho
     let path = dir.path().join("organization.lock");
     let guard = super::lock(&path)?;
     let duplicate = guard.0.try_clone()?;
+
     assert!(super::lock(&path).is_err());
     drop(guard);
     let _next = super::lock(&path)?;
     drop(duplicate);
     assert!(super::lock(&path).is_err());
+
     Ok(())
 }

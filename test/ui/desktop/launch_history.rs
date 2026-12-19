@@ -6,6 +6,7 @@ fn each_attempt_keeps_its_own_checks_and_changed_log() -> anyhow::Result<()> {
     let instance = fixture.path().join("instance");
     let content = fixture.path().join("content");
     let latest = content.join("game/logs/latest.log");
+
     fs::create_dir_all(latest.parent().unwrap())?;
     fs::write(&latest, "earlier game output")?;
 
@@ -38,6 +39,7 @@ fn each_attempt_keeps_its_own_checks_and_changed_log() -> anyhow::Result<()> {
         fs::read_to_string(entries[1].game.as_ref().unwrap())?,
         "first attempt wrote game output"
     );
+
     Ok(())
 }
 
@@ -46,10 +48,12 @@ fn log_preview_reads_only_the_tail_of_large_files() -> anyhow::Result<()> {
     let fixture = tempfile::tempdir()?;
     let path = fixture.path().join(GAME_LOG);
     let log = format!("{}\nlast full line\n", "x".repeat(PREVIEW_BYTES as usize));
+
     fs::write(&path, &log)?;
 
     assert_eq!(read_tail(&path)?, "last full line\n");
     assert_eq!(fs::read_to_string(path)?, log);
+
     Ok(())
 }
 
@@ -77,6 +81,7 @@ fn crash_archive_is_scoped_to_one_launch_and_removal_preserves_originals() -> an
     let fixture = tempfile::tempdir()?;
     let root = fixture.path();
     let crashes = root.join("game/crash-reports");
+
     fs::create_dir_all(&crashes)?;
     let old = crashes.join("crash-old-client.txt");
     fs::write(&old, "old")?;
@@ -109,6 +114,7 @@ fn crash_archive_is_scoped_to_one_launch_and_removal_preserves_originals() -> an
     fs::write(second.directory.join("keep"), "custom")?;
     assert!(delete_record(root, second.id).is_err());
     assert!(second.directory.join(REPORT).exists());
+
     Ok(())
 }
 
@@ -119,6 +125,7 @@ fn redirected_history_cannot_delete_another_instances_record() -> anyhow::Result
     let root = fixture.path();
     let other = root.join("other");
     let capture = Capture::new(&other, &other);
+
     fs::create_dir_all(&capture.directory)?;
     store::write(
         &capture.directory.join(REPORT),
@@ -127,6 +134,7 @@ fn redirected_history_cannot_delete_another_instances_record() -> anyhow::Result
     std::os::unix::fs::symlink(other.join("logs"), root.join("logs"))?;
     assert!(delete_record(root, capture.id).is_err());
     assert!(capture.directory.join(REPORT).is_file());
+
     Ok(())
 }
 
@@ -137,6 +145,7 @@ fn archived_console_is_formatted_only_for_display() -> io::Result<()> {
     let log = "JVM ready\n<log4j:Event logger='net.optifine.Log' level='INFO' \
         thread='main'>\n<log4j:Message><![CDATA[[OptiFine] (Reflector) Class \
         not present: Example]]></log4j:Message>\n</log4j:Event>\n";
+
     fs::write(&path, log)?;
     assert_eq!(
         read_tail(&path)?,
@@ -144,5 +153,6 @@ fn archived_console_is_formatted_only_for_display() -> io::Result<()> {
             Class not present: Example\n"
     );
     assert_eq!(fs::read_to_string(path)?, log);
+
     Ok(())
 }

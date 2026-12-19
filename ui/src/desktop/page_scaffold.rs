@@ -36,11 +36,13 @@ impl WorkspaceLayout {
     ) -> Self {
         let short = android && safe_height < COMPACT_HEADER_HEIGHT;
         let compact = short || (android && width - left - right < COMPACT_HEADER_WIDTH);
+
         let sidebar = if compact {
             NARROW_SIDEBAR_WIDTH + left
         } else {
             SHELL_SIDEBAR_WIDTH
         };
+
         Self {
             compact,
             short,
@@ -168,9 +170,11 @@ impl PageEntry {
             if reduced {
                 entry.started = None;
             }
+
             if entry.motion == motion {
                 return entry;
             }
+
             // Early changes can share the current movement. Once the slide is
             // nearly settled, give the new selection its own cue from here.
             if matches!(
@@ -193,10 +197,12 @@ impl PageEntry {
                     entry.interrupted = Some(Slide::start(from, offset, now));
                     entry.started = Some(now);
                 }
+
                 entry.motion = motion;
                 return entry;
             }
         }
+
         Self {
             motion,
             started: (!reduced).then_some(now),
@@ -216,13 +222,16 @@ impl PageEntry {
         let Some(start) = self.started else {
             return 0.;
         };
+
         let duration = match self.motion {
             PageMotion::MainPage => MOTION_PAGE_FADE,
             PageMotion::Forward | PageMotion::Back => MOTION_PAGE_SLIDE,
             _ => return 1. - motion_progress(start, now, MOTION_NORMAL),
         };
+
         // Smoothstep keeps velocity at zero on both ends of a route transition.
         let t = (now.duration_since(start).as_secs_f32() / duration.as_secs_f32()).min(1.);
+
         1. - t * t * (3. - 2. * t)
     }
 }
@@ -397,10 +406,12 @@ impl PageScaffold {
         bottom_inset: Pixels,
     ) -> Self {
         self.short = layout.short;
+
         if layout.short {
             self.header_top = self.header_top.min(SPACE_S2);
             self.header_bottom = self.header_bottom.min(SPACE_S2);
         }
+
         self.motion = motion;
         self.has_backdrop = has_backdrop;
         self.bottom_inset = bottom_inset;
@@ -434,13 +445,16 @@ impl RenderOnce for PageScaffold {
         } else {
             colors.border
         };
+
         let section_gap = if self.short { SPACE_S2 } else { SPACE_S4 };
+
         let title = div()
             .id("page-title")
             .role(Role::Heading)
             .aria_level(1)
             .when(self.short || self.large_title, |heading| heading.truncate())
             .child(self.title);
+
         let heading = if let Some(number) = self.section_number {
             div()
                 .flex()
@@ -456,6 +470,7 @@ impl RenderOnce for PageScaffold {
                     .line_height(ui_length(gpui_kit::px(44.)))
             }))
         };
+
         let title_group = div()
             .flex()
             .flex_1()
@@ -493,6 +508,7 @@ impl RenderOnce for PageScaffold {
                 .child(content)
         });
         let bottom_inset = self.bottom_inset;
+
         // Reserve the inset outside the scroll viewport. A footer already
         // owns this space, otherwise both the body and inspector need it.
         let reserve = bottom_inset > Pixels::ZERO && self.footer.is_none();
@@ -522,13 +538,16 @@ impl RenderOnce for PageScaffold {
                 })
             });
             let remaining = scroll.max_offset().y + scroll.offset().y;
+
             scrollable("page-scroll", &scroll, frame_body).when(
                 reserve && remaining > Pixels::ZERO,
                 |body| {
                     let alpha = if self.has_backdrop { 0.45 } else { 1. };
+
                     let end = colors
                         .canvas
                         .opacity(alpha * (remaining / SPACE_S3).min(1.));
+
                     body.child(
                         div()
                             .absolute()
@@ -546,6 +565,7 @@ impl RenderOnce for PageScaffold {
             )
         }
         .flex_1();
+
         let body = if let Some(header) = body_header {
             div()
                 .flex()
@@ -576,9 +596,12 @@ impl RenderOnce for PageScaffold {
             let now = Instant::now();
             let entry = PageEntry::update(state.get(), motion, now, cx.reduce_motion());
             let remaining = entry.remaining(now);
+
             state.set(Some(entry));
+
             if remaining > 0. {
                 window.request_animation_frame();
+
                 if let Some(slide) = entry.interrupted {
                     Some((slide.sample(now).unwrap_or_default(), 0.))
                 } else {
@@ -603,6 +626,7 @@ impl RenderOnce for PageScaffold {
             }
             _ => body.into_any_element(),
         };
+
         // Clip translated content only while moving. Keep settled pages free
         // of extra layout containers and leave focus outlines unobstructed.
         let viewport = |child: AnyElement, moving: bool| {

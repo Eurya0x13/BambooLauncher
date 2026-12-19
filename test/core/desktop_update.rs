@@ -9,11 +9,13 @@ fn release(platform: &str, data: &[u8]) -> Package {
         version: "1.0.1".into(),
     }
 }
+
 fn tarball(binary: &[u8]) -> Result<Vec<u8>> {
     let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::fast(),
     ));
+
     for (name, data) in [("bamboo-launcher", binary), ("LICENSE", &b"copyright"[..])] {
         let mut header = tar::Header::new_gnu();
         header.set_mode(0o644);
@@ -21,6 +23,7 @@ fn tarball(binary: &[u8]) -> Result<Vec<u8>> {
         header.set_cksum();
         tar.append_data(&mut header, name, data)?;
     }
+
     Ok(tar.into_inner()?.finish()?)
 }
 
@@ -38,8 +41,10 @@ fn only_one_exact_uploaded_asset_with_sha256_is_installable() -> Result<()> {
             LINUX,
         )
     };
+
     assert_eq!(check(json!([valid])).unwrap().size(), 200);
     assert!(check(json!([valid, valid])).is_none());
+
     for (field, value) in [
         ("size", json!(0)),
         ("size", json!(super::super::artifact::LIMIT + 1)),
@@ -53,6 +58,7 @@ fn only_one_exact_uploaded_asset_with_sha256_is_installable() -> Result<()> {
         assert!(check(json!([valid])).is_none(), "{field}");
         valid[field] = old;
     }
+
     Ok(())
 }
 
@@ -63,11 +69,13 @@ fn altered_archives_never_replace_the_launcher() -> Result<()> {
     let part = tmp.path().join("new.tar.gz");
     let mut bytes = tarball(b"payload")?;
     let package = release(LINUX, &bytes);
+
     fs::write(&target, b"original")?;
     bytes[0] ^= 1;
     fs::write(&part, bytes)?;
     assert!(install::replace(&package, &part, &target, |_| panic!("not verified")).is_err());
     assert_eq!(fs::read(target)?, b"original");
+
     Ok(())
 }
 
@@ -77,6 +85,7 @@ fn rollback_keeps_instance_files_and_releases_the_staging_directory() -> Result<
     let target = tmp.path().join("launcher");
     let part = tmp.path().join("new.tar.gz");
     let data = tmp.path().join("instance.json");
+
     fs::write(&target, b"old")?;
     fs::write(&data, b"settings")?;
     let bytes = tarball(b"replacement")?;
@@ -94,6 +103,7 @@ fn rollback_keeps_instance_files_and_releases_the_staging_directory() -> Result<
     assert_eq!(fs::read(target)?, b"replacement");
     assert_eq!(fs::read(data)?, b"settings");
     assert_eq!(fs::read_dir(tmp.path())?.count(), 3);
+
     Ok(())
 }
 
@@ -103,7 +113,9 @@ fn child_must_signal_the_requested_version_or_rollback() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let target = tmp.path().join("launcher");
     let part = tmp.path().join("new.tar.gz");
+
     fs::write(&target, b"original")?;
+
     for (script, pass) in [
         ("#!/bin/sh\nexit 1\n", false),
         ("#!/bin/sh\necho BAMBOO_WINDOW_READY 0.1.0\n", false),
@@ -123,6 +135,7 @@ fn child_must_signal_the_requested_version_or_rollback() -> Result<()> {
             if pass { script.as_bytes() } else { b"original" }
         );
     }
+
     Ok(())
 }
 
@@ -141,11 +154,13 @@ fn windows_zip_extracts_only_the_expected_root_executable() -> Result<()> {
             pkg.extract(&file, &candidate).is_ok(),
             name == "BambooLauncher.exe"
         );
+
         if candidate.exists() {
             assert_eq!(fs::read(&candidate)?, b"payload");
             fs::remove_file(candidate)?;
         }
     }
+
     Ok(())
 }
 
@@ -155,6 +170,7 @@ fn a_verified_download_is_reused_and_cancel_does_not_discard_it() -> Result<()> 
     let bytes = tarball(b"payload")?;
     let package = release(LINUX, &bytes);
     let path = tmp.path().join("archive.part");
+
     fs::write(&path, &bytes)?;
     let count = std::cell::Cell::new(0);
     let fetch = |transfer: &Transfer| {
@@ -173,5 +189,6 @@ fn a_verified_download_is_reused_and_cancel_does_not_discard_it() -> Result<()> 
     cancelled.cancel();
     assert!(fetch(&cancelled).is_err());
     assert_eq!(fs::read(path)?, bytes);
+
     Ok(())
 }

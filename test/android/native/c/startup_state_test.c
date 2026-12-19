@@ -75,5 +75,6 @@ int main(void) {
     assert(bamboo_startup_read(&state, 3).stage == BAMBOO_STARTUP_SPLASH);
     assert(bamboo_startup_complete(&state, 3, BAMBOO_STARTUP_SPLASH));
     assert(bamboo_startup_read(&state, 3).stage == BAMBOO_STARTUP_INACTIVE);
+
     return 0;
 }

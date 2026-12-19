@@ -17,6 +17,7 @@ public final class LauncherAgent {
         TextWidgetPatch.install(instrumentation, clientPath);
         ClassLoader loader = ClassLoader.getSystemClassLoader();
         String gameLoader = System.getProperty("bamboo.android.gameLoader", "vanilla");
+
         if (Boolean.getBoolean("bamboo.android.vulkanGame") && "vanilla".equals(gameLoader) &&
                 clientPath != null) {
             try {
@@ -26,6 +27,7 @@ public final class LauncherAgent {
                 System.err.println("Bamboo Vulkan window lifecycle: " + error);
             }
         }
+
         try {
             if (StartupSignals.available()) {
                 if ("neoforge".equals(gameLoader)) StartupModProgress.install(instrumentation);
@@ -34,6 +36,7 @@ public final class LauncherAgent {
         } catch (Exception | LinkageError error) {
             System.err.println("Bamboo startup: original loading screen available (" + error + ")");
         }
+
         if (clientPath != null && ("fabric".equals(gameLoader) || "quilt".equals(gameLoader)
                 || "neoforge".equals(gameLoader))) {
             try {
@@ -42,6 +45,7 @@ public final class LauncherAgent {
                 System.err.println("Bamboo F3: using original GPU sampling (" + error + ")");
             }
         }
+
         if ("neoforge".equals(gameLoader)) {
             try {
                 NeoForgePerformance.install(instrumentation);
@@ -50,6 +54,7 @@ public final class LauncherAgent {
                         ")");
             }
         }
+
         try {
             FrameLimitPatch.install(instrumentation, loader, gameLoader, clientPath);
         } catch (Exception | LinkageError error) {
@@ -58,6 +63,7 @@ public final class LauncherAgent {
 
         try {
             if (!"vanilla".equals(gameLoader) || clientPath == null) return;
+
             Path client = Path.of(clientPath);
             if (ClientPatches.matchesClientSha1(client,
                     System.getProperty("bamboo.android.clientSha1"))) {
@@ -73,10 +79,13 @@ public final class LauncherAgent {
         if (mode.equals("vanilla")) return loader == system;
         if (mode.equals("neoforge") || mode.equals("forge"))
             return module != null && "minecraft".equals(module.getName());
+
         if (loader == null) return false;
+
         String knot = mode.equals("quilt") ? "org.quiltmc.loader.impl.launch.knot."
                 : "net.fabricmc.loader.impl.launch.knot.";
         String name = loader.getClass().getName();
+
         return name.equals(knot + "KnotClassLoader") ||
                 name.equals(knot + "KnotCompatibilityClassLoader");
     }

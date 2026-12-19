@@ -8,6 +8,7 @@ fn input(root: &Path, name: &str, entry: &str) -> Result<PathBuf> {
     zip.start_file(entry, SimpleFileOptions::default())?;
     zip.write_all(b"test")?;
     zip.finish()?;
+
     Ok(path)
 }
 
@@ -15,6 +16,7 @@ fn read(paths: Vec<PathBuf>) -> Result<Vec<Item>> {
     let Selection::Items(items) = incoming::inspect(paths)? else {
         panic!()
     };
+
     Ok(items)
 }
 
@@ -35,6 +37,7 @@ fn review_keeps_disabled_mods_and_duplicate_worlds() -> Result<()> {
     assert_eq!(review.skipped, ["mods/Existing.jar"]);
     assert_eq!(review.files[0].name, "Mod.jar");
     assert!(plan(p, read(vec![input(p, "a.zip", "World/level.dat")?])?)?.world_copy);
+
     Ok(())
 }
 
@@ -47,6 +50,7 @@ fn install_rechecks_conflicts_and_publishes_packs_to_their_own_folders() -> Resu
         input(p, "b.zip", "shaders/file.fsh")?,
     ];
     let planned = plan(p, read(paths.clone())?)?;
+
     fs::create_dir_all(p.join("game/shaderpacks"))?;
     let existing = p.join("game/shaderpacks/b.zip");
     fs::write(&existing, b"new")?;
@@ -63,6 +67,7 @@ fn install_rechecks_conflicts_and_publishes_packs_to_their_own_folders() -> Resu
     assert_eq!(fs::read(existing)?, fs::read(&paths[1])?);
     assert_eq!(super::super::content::installed_content(p, &[])?.len(), 2);
     assert_eq!(plan(p, read(paths)?)?.skipped.len(), 2);
+
     Ok(())
 }
 
@@ -76,5 +81,6 @@ fn linked_destination_does_not_receive_files() -> Result<()> {
     std::os::unix::fs::symlink(external.path(), p.join("game/resourcepacks"))?;
     assert!(install(p, read(vec![input(p, "pack.zip", "pack.mcmeta")?])?).is_err());
     assert!(external.path().read_dir()?.next().is_none());
+
     Ok(())
 }

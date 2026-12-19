@@ -18,8 +18,10 @@ fn keeps_the_last_valid_manifest_when_refresh_fails() {
         Ok((CATALOG.to_vec(), parse_version_catalog(CATALOG)?))
     })
     .unwrap();
+
     assert_eq!(from_network.len(), 1);
     assert_eq!(from_network[0].id, "1.21.4");
+
     for response in [
         Err(anyhow!("offline")),
         parse_version_catalog(br#"{"versions":[]}"#).map(|versions| (vec![], versions)),

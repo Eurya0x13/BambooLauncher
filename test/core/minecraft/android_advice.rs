@@ -1,16 +1,19 @@
 use super::*;
+
 #[test]
 fn advice_requires_evidence_and_preserves_unrelated_options() -> Result<()> {
     let info = MemoryInfo {
         total_mib: 8192,
         available_mib: 3072,
     };
+
     for rates in [vec![10; 4], vec![30; 5], vec![60, 60, 60, 10, 12]] {
         assert_eq!(
             Advice::derive(info, false, 100, "GPU".into(), rates).scale,
             100
         );
     }
+
     let even = Advice::derive(info, false, 100, "GPU".into(), vec![20, 21, 22, 32, 50, 60]);
     assert_eq!(even.measured, Some(27));
     let sample = Advice::derive(info, true, 100, "GPU".into(), vec![24, 23, 20, 23, 120]);
@@ -31,6 +34,7 @@ fn advice_requires_evidence_and_preserves_unrelated_options() -> Result<()> {
         std::fs::read_to_string(file)?,
         "renderDistance:4\r\nlang:zh_cn\r\n"
     );
+
     Ok(())
 }
 
@@ -64,5 +68,6 @@ fn reads_only_complete_world_samples_and_requires_renderer_identity() -> Result<
     assert_eq!((enough.measured, enough.scale), (Some(24), 80));
     assert_eq!(std::fs::read_to_string(log)?, data);
     assert!(!instance.path().join("game/options.txt").exists());
+
     Ok(())
 }

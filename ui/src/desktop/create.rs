@@ -61,6 +61,7 @@ impl VersionCatalog {
         if !matches!(self, Self::Loading(active) if Arc::ptr_eq(active, &request)) {
             return false;
         }
+
         *self = Self::Cached(request, versions.into());
         true
     }
@@ -69,9 +70,11 @@ impl VersionCatalog {
         let (Self::Loading(active) | Self::Cached(active, _)) = self else {
             return false;
         };
+
         if !Arc::ptr_eq(active, request) {
             return false;
         }
+
         *self = match result {
             Ok(versions) => Self::Ready(versions.into()),
             Err(error) => match self {
@@ -127,9 +130,11 @@ impl LoaderVersionState {
         let Self::Loading(current) = self else {
             return None;
         };
+
         if !requested.ptr_eq(&Arc::downgrade(current)) {
             return None;
         }
+
         let builds: Arc<[LoaderBuild]> = match result {
             Ok(builds) => builds.into(),
             Err(error) => {
@@ -148,9 +153,11 @@ impl LoaderVersionState {
         let Self::Ready(builds) = self else {
             return false;
         };
+
         if !requested.ptr_eq(&Arc::downgrade(builds)) {
             return false;
         }
+
         LoaderBuild::mark_recommended(Arc::make_mut(builds), version);
         true
     }
@@ -195,6 +202,7 @@ impl Wizard {
                 wizard.game_scroll.scroll_to_item(0, ScrollStrategy::Top);
             }
         });
+
         Self {
             step: Step::Game,
             query,
@@ -254,6 +262,7 @@ impl Wizard {
             }
             self.picker = None;
         }
+
         self.game = Some(game.clone());
     }
 
@@ -268,6 +277,7 @@ impl Wizard {
         if let Some(change) = &self.loader_change {
             return Some((&change.game, change.kind));
         }
+
         self.game
             .as_ref()
             .map(|game| (game.id.as_str(), version_kind(game)))
@@ -279,6 +289,7 @@ impl Wizard {
 
     fn selected_build(&self) -> Option<&LoaderBuild> {
         let id = self.build.as_deref()?;
+
         self.builds(self.loader)
             .iter()
             .find(|build| build.version == id)
@@ -307,11 +318,13 @@ impl Wizard {
         );
         instance.version_kind = Some(version_kind(game));
         instance.java_requirement = self.java_requirement;
+
         if let Some(form) = &self.form {
             instance.name = form.name.read(cx).value().trim().to_owned();
             instance.options = form.game.values(cx);
             instance.icon = form.icon.selected.clone();
         }
+
         Some(instance)
     }
 
@@ -324,19 +337,24 @@ impl Wizard {
         let Some(mut instance) = self.settings_model(cx) else {
             return;
         };
+
         let mut suggested = format!("Minecraft {}", instance.version);
+
         if instance.loader != Loader::Vanilla {
             suggested.push(' ');
             suggested.push_str(instance.loader.label());
         }
+
         if self.form.is_none() || instance.name == self.suggested_name {
             instance.name.clone_from(&suggested);
         }
+
         self.suggested_name = suggested;
         let mut next = InstanceForm::new(&instance, settings, window, cx);
         if let Some(previous) = self.form.take() {
             next.icon = previous.icon;
         }
+
         self.form = Some(next);
     }
 
@@ -345,6 +363,7 @@ impl Wizard {
         if !self.step.compatibility_allows(self.java_checked) {
             return false;
         }
+
         self.game.is_some()
             && match self.step {
                 Step::Game => true,
@@ -368,9 +387,11 @@ impl AppShell {
         ) {
             return;
         }
+
         let request = Arc::new(());
         self.game_versions = VersionCatalog::Loading(request.clone());
         let source = self.game_settings.saved.download_source;
+
         // Refresh in parallel. A late disk read must never overwrite a network result.
         let cached_request = request.clone();
         cx.spawn(async move |view, cx| {
@@ -399,16 +420,20 @@ impl AppShell {
         let Some(wizard) = &mut self.wizard else {
             return;
         };
+
         let Some(version) = wizard.game.clone() else {
             return;
         };
+
         #[cfg(target_os = "android")]
         if wizard.java_checked {
             return;
         }
+
         if wizard.java_request.is_some() || wizard.java_requirement.is_some() {
             return;
         }
+
         let requested = Arc::new(version);
         wizard.java_request = Some(requested.clone());
         #[cfg(target_os = "android")]
@@ -418,12 +443,14 @@ impl AppShell {
         let version = requested.clone();
         let source = self.game_settings.saved.download_source;
         let request = catalog_request(move || minecraft::required_java_for(&version, source));
+
         cx.spawn_in(window, async move |view, cx| {
             let result = request.await;
             let _ = view.update_in(cx, |view, window, cx| {
                 let Some(wizard) = &mut view.wizard else {
                     return;
                 };
+
                 // Re-selecting the same version after navigating away can start a new check.
                 if !wizard
                     .java_request
@@ -432,6 +459,7 @@ impl AppShell {
                 {
                     return;
                 }
+
                 wizard.java_request = None;
                 #[cfg(target_os = "android")]
                 {
@@ -440,10 +468,12 @@ impl AppShell {
                 }
                 let requirement = result.ok().flatten();
                 wizard.java_requirement = requirement;
+
                 if let Some(form) = &mut wizard.form {
                     form.game
                         .set_java_requirement(requirement, &view.game_settings, window, cx);
                 }
+
                 cx.notify();
             });
         })
@@ -455,13 +485,16 @@ impl AppShell {
         let Some(wizard) = &mut self.wizard else {
             return;
         };
+
         let Some((game, _)) = wizard.loader_game() else {
             return;
         };
+
         let catalog = Arc::new(LoaderCatalog::new(
             game.to_owned(),
             self.game_settings.saved.download_source,
         ));
+
         for loader in Loader::installable().filter(|&loader| loader != Loader::Vanilla) {
             if matches!(
                 wizard.loader_versions.get(&loader),
@@ -469,6 +502,7 @@ impl AppShell {
             ) {
                 continue;
             }
+
             wizard
                 .loader_versions
                 .insert(loader, LoaderVersionState::Loading(catalog.clone()));
@@ -521,6 +555,7 @@ impl AppShell {
             Route::Home => Some(self.home_create_focus.clone()),
             _ => window.focused(cx),
         };
+
         if self
             .wizard
             .as_ref()
@@ -528,12 +563,14 @@ impl AppShell {
         {
             self.wizard = None;
         }
+
         self.wizard
             .get_or_insert_with(|| Wizard::new(window, cx))
             .source_focus = source_focus;
         self.create_origin = origin;
         self.navigate(Route::Create, window, cx);
         self.load_game_versions(cx);
+
         if let Some(wizard) = &self.wizard {
             wizard.focus_step(window, cx);
         }
@@ -542,6 +579,7 @@ impl AppShell {
     fn cancel_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.wizard.take().and_then(|wizard| wizard.source_focus);
         self.navigate_back(self.create_origin, window, cx);
+
         if let Some(focus) = focus {
             focus.focus(window, cx);
         }
@@ -556,9 +594,11 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         if instance.directory.is_none() || self.instance_busy(id) {
             return;
         }
+
         let mut wizard = Wizard::new(window, cx);
         wizard.step = Step::Loader;
         wizard.loader = instance.loader;
@@ -611,9 +651,11 @@ impl AppShell {
             tr!("更换 Mod 加载器"),
             DESKTOP_MAIN_PADDING,
         );
+
         let Some(instance) = self.library.instance(change.instance) else {
             return page.body(empty(tr!("此实例已删除。"), cx));
         };
+
         let available = self.can_apply_loader_change(wizard, change, instance);
         let current = loader_label(instance.loader, instance.build.as_deref());
         let catalog_status = match &self.game_versions {
@@ -648,6 +690,7 @@ impl AppShell {
             }
             _ => None,
         };
+
         page.body(
             column()
                 .child(
@@ -689,15 +732,19 @@ impl AppShell {
         let Some(wizard) = self.wizard.as_ref() else {
             return;
         };
+
         let Some(change) = &wizard.loader_change else {
             return;
         };
+
         let Some(instance) = self.library.instance(change.instance) else {
             return;
         };
+
         if !self.can_apply_loader_change(wizard, change, instance) {
             return;
         }
+
         let id = instance.id;
         let version = self
             .loader_change_version(change)
@@ -712,6 +759,7 @@ impl AppShell {
             });
         let current = loader_label(instance.loader, instance.build.as_deref());
         let target = loader_label(wizard.loader, wizard.build.as_deref());
+
         self.confirm(
             tr!("更换 Mod 加载器"),
             tr!("存档和设置会保留。请确认已安装的模组与目标加载器兼容。").to_owned(),
@@ -742,23 +790,28 @@ impl AppShell {
         if wizard.step != from || wizard.loader_change.is_some() {
             return;
         }
+
         let advance = match (from, action) {
             (_, StepAction::Back) => false,
             (Step::Game | Step::Loader, StepAction::Select)
             | (Step::Settings, StepAction::Create) => true,
             _ => return,
         };
+
         if advance && !wizard.can_advance(&self.game_settings, cx) {
             return;
         }
+
         if advance && from == Step::Loader {
             self.game_settings.prepare();
             self.ensure_java_choices(window, cx);
             self.ensure_graphics_choices(window, cx);
         }
+
         let Some(wizard) = &mut self.wizard else {
             return;
         };
+
         self.icon_picker = None;
         wizard.step = match (wizard.step, advance) {
             (Step::Game, true) | (Step::Settings, false) => Step::Loader,
@@ -773,6 +826,7 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 instance.id = self.library.allocate_id();
                 self.wizard = None;
                 self.install_instance(instance, version, window, cx);
@@ -781,13 +835,16 @@ impl AppShell {
             (Step::Game, false) => return self.cancel_create(window, cx),
         };
         wizard.step_focus.focus(window, cx);
+
         if wizard.step == Step::Loader {
             let needs_loader_versions = wizard.loader_versions.is_empty();
             self.load_required_java(window, cx);
+
             if needs_loader_versions {
                 self.load_loader_versions(cx);
             }
         }
+
         self.page_motion = Some(PageMotion::slide_from(if advance {
             SPACE_S3
         } else {
@@ -807,11 +864,14 @@ impl AppShell {
         {
             return self.loader_change_page(wizard, change, cx);
         }
+
         let mut base = PageScaffold::new("create-page", tr!("新建实例"), DESKTOP_MAIN_PADDING)
             .header_padding(SPACE_S4, SPACE_S2);
+
         let Some(wizard) = &self.wizard else {
             return base;
         };
+
         let colors = palette(cx);
         let selected_fill = colors
             .surface_selected
@@ -825,11 +885,13 @@ impl AppShell {
                     .map(|(index, (step, label))| {
                         let current = wizard.step == step;
                         let passed = (wizard.step as usize) > index;
+
                         let color = if current || passed {
                             colors.accent
                         } else {
                             colors.text_muted
                         };
+
                         TEXT_LABEL.apply(
                             row()
                                 .flex_1()
@@ -910,21 +972,25 @@ impl AppShell {
                     view.change_wizard_step(Step::Settings, StepAction::Create, window, cx)
                 }))
         });
+
         if back.is_some() || create.is_some() {
             base = base.actions(row().children(back).children(create));
         }
+
         let steps = if compact_header && step != Step::Settings {
             base = base.title_companion(Some(steps.flex_1().min_w_0()));
             None
         } else {
             Some(steps.into_any_element())
         };
+
         match step {
             Step::Game => self.game_step(base, wizard, steps, cx),
             Step::Loader => {
                 // Android checks the selected game and loads compatible builds in parallel.
                 #[cfg(target_os = "android")]
                 let base = self.version_check_status(base, wizard, cx);
+
                 base.optional_toolbar(steps)
                     .body(self.loader_step(wizard, cx))
             }
@@ -933,6 +999,7 @@ impl AppShell {
                 let base = self.version_check_status(base, wizard, cx);
                 let compact = cfg!(target_os = "android")
                     && window.viewport_size().width < gpui_kit::px(1024.);
+
                 base.optional_toolbar(steps)
                     .body(self.settings_step(wizard, compact, cx))
             }
@@ -1022,9 +1089,11 @@ impl AppShell {
             })
             .map(|(index, _)| index)
             .collect();
+
         if !query.is_empty() {
             versions.sort_by_key(|&index| !directory[index].id.eq_ignore_ascii_case(&query));
         }
+
         let filters = std::iter::once((None, tr!("全部"))).chain(
             VersionKind::ALL
                 .into_iter()
@@ -1072,6 +1141,7 @@ impl AppShell {
                     .child(TEXT_CAPTION.apply(muted(tr_format!("{} 个版本", versions.len()), cx))),
             );
         let base = base.toolbar(toolbar).fixed_body();
+
         if versions.is_empty() {
             return base.body(
                 column()
@@ -1087,6 +1157,7 @@ impl AppShell {
                                         if let Some(wizard) = &mut view.wizard {
                                             wizard.kind = None;
                                         }
+
                                         cx.notify();
                                     }))
                             }))
@@ -1143,6 +1214,7 @@ impl AppShell {
                         ))))
                         .child(TEXT_LABEL.apply(muted(date.to_owned(), cx)))
                         .child(choice_mark(active, cx));
+
                     div()
                         .h(BUTTON_LIST_ROW)
                         .border_b(STROKE_DIVIDER)
@@ -1180,6 +1252,7 @@ impl AppShell {
         })
         .flex_1()
         .min_h_0();
+
         base.body(
             TEXT_LABEL.apply(
                 row()
@@ -1204,6 +1277,7 @@ impl AppShell {
         let colors = palette(cx);
         let opacity = self.appearance.workspace_surface_opacity();
         let columns = if cfg!(target_os = "android") { 4 } else { 5 };
+
         let failed: Vec<_> = Loader::installable()
             .filter(|loader| {
                 matches!(
@@ -1213,6 +1287,7 @@ impl AppShell {
             })
             .map(Loader::label)
             .collect();
+
         column()
             .child(
                 row()
@@ -1273,6 +1348,7 @@ impl AppShell {
                                         ),
                                     ),
                             );
+
                         // Stagger content along diagonals, leaving the clickable grid fixed.
                         let lane = index % columns as usize + index / columns as usize;
                         let delay = (lane as f32 * 0.08).min(0.4);
@@ -1281,6 +1357,7 @@ impl AppShell {
                             Animation::new(MOTION_PAGE),
                             move |content, t| {
                                 let progress = ((t - delay) / (1. - delay)).clamp(0., 1.);
+
                                 content
                                     .relative()
                                     .top(SPACE_S3 * settle_offset(progress))
@@ -1307,6 +1384,7 @@ impl AppShell {
                                     if !wizard.loader_chosen || wizard.loader != loader {
                                         wizard.choose_loader(loader);
                                     }
+
                                     if wizard.loader_change.is_some() {
                                         wizard.loader_focus.focus(window, cx);
                                         cx.notify();
@@ -1321,6 +1399,7 @@ impl AppShell {
                                 }
                             },
                         ));
+
                         div().min_w_0().child(if selected {
                             button.track_focus(&wizard.loader_focus)
                         } else {
@@ -1354,6 +1433,7 @@ impl AppShell {
         if wizard.loader == Loader::Vanilla || !wizard.loader_available(wizard.loader) {
             return None;
         }
+
         let build = wizard.selected_build();
         let current = wizard
             .build
@@ -1366,6 +1446,7 @@ impl AppShell {
             .children(build.map(|build| loader_build_tag(build, cx)))
             .child(TEXT_LABEL.centered_label(div(), tr!("选择版本"), 1.0))
             .child(inline_icon(IconName::ChevronRight));
+
         Some(
             column()
                 .gap(SPACE_S1)
@@ -1397,9 +1478,11 @@ impl AppShell {
         let page = column()
             .gap(SPACE_S2)
             .child(step_title(tr!("命名并确认配置"), wizard));
+
         let Some((form, instance)) = wizard.form.as_ref().zip(wizard.settings_model(cx)) else {
             return page;
         };
+
         let summary = column()
             .gap(SPACE_S2)
             .children(self.loader_build_entry(wizard, cx))
@@ -1410,12 +1493,14 @@ impl AppShell {
                     .child(runtime_summary(&instance, Some(&self.game_settings), cx)),
             );
         let surface = self.appearance.workspace_surface(cx);
+
         if compact {
             return page
                 .child(form.name_field(None, surface, cx))
                 .child(summary)
                 .child(form.game.instance_panel(&self.game_settings, surface, cx));
         }
+
         page.child(
             row()
                 .items_start()
@@ -1434,6 +1519,7 @@ impl AppShell {
         let Some(wizard) = &mut self.wizard else {
             return;
         };
+
         let query = input("搜索加载器版本号", window, cx, |view, _| {
             if let Some(picker) = view
                 .wizard
@@ -1444,6 +1530,7 @@ impl AppShell {
             }
         });
         let focus = cx.focus_handle().tab_stop(false);
+
         focus_text_on_desktop(&query, &focus, window, cx);
         wizard.picker = Some(LoaderPicker {
             query,
@@ -1469,6 +1556,7 @@ impl AppShell {
         if !self.has_loader_dialog() {
             return false;
         }
+
         self.close_loader_picker(window, cx);
         true
     }
@@ -1478,10 +1566,12 @@ impl AppShell {
             self.navigate_back(self.create_origin, window, cx);
             return;
         };
+
         if wizard.loader_change.is_some() {
             self.cancel_create(window, cx);
             return;
         }
+
         let step = wizard.step;
         self.change_wizard_step(step, StepAction::Back, window, cx);
     }
@@ -1502,6 +1592,7 @@ impl AppShell {
         if self.route != Route::Create {
             return None;
         }
+
         let wizard = self.wizard.as_ref()?;
         let picker = wizard.picker.as_ref()?;
         let (game, _) = wizard.loader_game()?;
@@ -1512,9 +1603,11 @@ impl AppShell {
             .filter(|build| filter.is_empty() || build.version.to_lowercase().contains(&filter))
             .cloned()
             .collect();
+
         if !filter.is_empty() {
             matches.sort_by_key(|build| !build.version.eq_ignore_ascii_case(&filter));
         }
+
         let colors = palette(cx);
         let chosen = wizard.build.clone();
         let loader = wizard.loader;
@@ -1571,6 +1664,7 @@ impl AppShell {
                                     .child(version.clone()),
                             )
                             .child(loader_build_tag(build, cx));
+
                         div()
                             .h(BUTTON_LIST_ROW)
                             .border_b(STROKE_DIVIDER)
@@ -1587,6 +1681,7 @@ impl AppShell {
                                             if let Some(wizard) = &mut view.wizard {
                                                 wizard.build = Some(version.clone());
                                             }
+
                                             view.close_loader_picker(window, cx);
                                         });
                                     }),
@@ -1600,6 +1695,7 @@ impl AppShell {
         let view = view.children(
             has_matches.then(|| list_scrollbar(rows, &picker.scroll).h(BUTTON_LIST_ROW * 5.)),
         );
+
         Some(
             form_dialog(
                 tr!("选择加载器版本"),
@@ -1642,6 +1738,7 @@ fn loader_build_tag(build: &LoaderBuild, cx: &gpui_kit::App) -> impl IntoElement
     } else {
         (VersionKind::Snapshot, tr!("预发行"))
     };
+
     version_tag(kind, label, cx)
 }
 

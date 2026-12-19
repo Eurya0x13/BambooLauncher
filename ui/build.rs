@@ -51,6 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let desktop = &spec["desktop"];
     let android = &spec["android"];
     let is_android = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
+
     let android_scale = |key: &str| {
         if is_android {
             android[key]
@@ -61,6 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(1.0)
         }
     };
+
     let workspace_scale = android_scale("compact_workspace_scale")?;
     let sidebar_scale = android_scale("compact_sidebar_scale")?;
     let mut generated = String::new();
@@ -68,6 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_float()
         .filter(|value| (0.0..=1.0).contains(value))
         .ok_or("invalid theme.wallpaper_control_opacity")?;
+
     writeln!(
         generated,
         "pub(crate) const WALLPAPER_CONTROL_OPACITY: f32 = {wallpaper_control_opacity}f32;"
@@ -86,12 +89,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         generated,
         "#[allow(dead_code)] #[derive(Clone, Copy)] pub(crate) struct Palette {{"
     )?;
+
     for color in COLORS {
         writeln!(generated, "pub(crate) {color}: Hsla,")?;
     }
+
     writeln!(generated, "}}\nimpl Palette {{")?;
+
     for mode in ["dark", "light"] {
         writeln!(generated, "pub(super) fn {mode}() -> Self {{ Self {{")?;
+
         for color in COLORS {
             let (constructor, digits) = match *color {
                 "scrim" | "shadow" => ("rgba", 8),
@@ -103,18 +110,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .filter(|hex| hex.len() == digits)
                 .ok_or_else(|| format!("invalid {constructor} token theme.{mode}.{color}"))?;
             let hex = u32::from_str_radix(value, 16)?;
+
             writeln!(generated, "{color}: {constructor}({hex:#x}).into(),")?;
         }
+
         writeln!(generated, "}} }}")?;
     }
+
     writeln!(
         generated,
         "#[cfg(any(test, not(target_os = \"android\")))]\npub(super) fn \
             set_role(&mut self, role: &str, value: Hsla) -> bool {{ match role {{"
     )?;
+
     for color in COLORS {
         writeln!(generated, "{color:?} => self.{color} = value,")?;
     }
+
     writeln!(generated, "_ => return false, }} true }}")?;
     writeln!(generated, "}}")?;
 
@@ -202,25 +214,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let length = value as f64 * scale;
             let name = name.to_ascii_uppercase();
+
             writeln!(
                 generated,
                 "pub(crate) const {prefix}_{name}: Pixels = px({length}f32);"
             )?;
         }
     }
+
     let android_field_stroke = android["field_stroke_dp"]
         .as_float()
         .filter(|value| value.is_finite() && *value > 0.0)
         .ok_or("invalid Android field stroke width")?;
+
     let field_stroke = if is_android {
         format!("px({android_field_stroke}f32)")
     } else {
         "STROKE_CONTROL".into()
     };
+
     writeln!(
         generated,
         "pub(crate) const STROKE_FIELD: Pixels = {field_stroke};"
     )?;
+
     if is_android {
         for (name, key) in [
             ("THUMB_WIDTH", "thumb_width_dp"),
@@ -236,6 +253,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
     }
+
     let news_limit = spec["layout"]["home"]["news_limit"]
         .as_integer()
         .and_then(|limit| usize::try_from(limit).ok())
@@ -254,6 +272,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         generated,
         "pub(crate) const RESOURCE_FILTER_MIN_COLUMN_WIDTH: Pixels = px({width}f32);"
     )?;
+
     for layer in ["modal", "popover"] {
         let elevation = spec["elevation"][layer]
             .as_array()
@@ -293,15 +312,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let minimum = desktop["minimum_client_area"]
         .as_array()
         .ok_or("invalid desktop client size")?;
+
     let [width, height] = minimum.as_slice() else {
         return Err("desktop client size needs two values".into());
     };
+
     let width = width.as_integer().ok_or("invalid desktop client width")?;
     let height = height.as_integer().ok_or("invalid desktop client height")?;
     let desktop_padding = |key: &str| {
         let token = desktop[key]
             .as_str()
             .ok_or_else(|| format!("invalid spacing reference desktop.{key}"))?;
+
         spec["space"][token]
             .as_integer()
             .ok_or_else(|| format!("invalid length token space.{token}"))
@@ -314,6 +336,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let main_padding = desktop_padding("main_padding")?;
     let inspector_padding = desktop_padding("inspector_padding")?;
     let top_padding = desktop_padding("page_padding_top")?;
+
     for (name, desktop_value, android_key) in [
         (
             "SIDEBAR_WIDTH",
@@ -333,11 +356,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             desktop_value
         };
+
         writeln!(
             generated,
             "pub(crate) const SHELL_{name}: Pixels = px({value}f32);"
         )?;
     }
+
     let compact_padding = android["padding"]["compact"]
         .as_str()
         .and_then(|token| spec["space"][token].as_integer())
@@ -348,17 +373,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let topbar_icon_target_width = android["topbar_icon_target_width_dp"]
         .as_integer()
         .ok_or("invalid Android topbar icon target width")?;
+
     let topbar_padding = if is_android {
         compact_padding
     } else {
         main_padding
     };
+
     let compact_header_width = android["compact_header_below_width_dp"]
         .as_integer()
         .ok_or("invalid Android compact header width")?;
     let compact_header_height = android["compact_header_below_height_dp"]
         .as_integer()
         .ok_or("invalid Android compact header height")?;
+
     for (name, key) in [
         ("NARROW_SIDEBAR_WIDTH", "narrow_sidebar_content_width_dp"),
         ("OVERVIEW_SPLIT_WIDTH", "overview_split_workspace_dp"),
@@ -373,6 +401,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "pub(crate) const {name}: Pixels = px({value}f32);"
         )?;
     }
+
     let sidebar_padding = top_padding as f64 * sidebar_scale;
     let compact_height = android["compact_resources_height_dp"]
         .as_integer()
@@ -383,6 +412,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let compact_fraction = android["compact_resources_inspector_max_fraction"]
         .as_float()
         .ok_or("invalid compact resource inspector fraction")?;
+
     writeln!(
         generated,
         "pub(crate) const SHELL_TOPBAR_PADDING: Pixels = px({topbar_padding}f32);\n\
@@ -400,6 +430,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         + desktop_length("inspector_width")?
         + desktop_length("inspector_main_min_width")?
         + 2 * main_padding;
+
     if width < required_width {
         return Err(format!(
             "desktop.minimum_client_area width {width} is below the \
@@ -419,6 +450,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("PAGE_TOP", top_padding),
     ] {
         let padding = if is_android { compact_padding } else { padding };
+
         writeln!(
             generated,
             "pub(crate) const DESKTOP_{name}_PADDING: Pixels = px({padding}f32);"
@@ -452,6 +484,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             * workspace_scale;
         let weight = token["weight"].as_integer().ok_or("invalid font weight")?;
         let constant = role.to_ascii_uppercase();
+
         writeln!(
             generated,
             "pub(crate) const TEXT_{constant}: TextStyle = TextStyle {{ size: \
@@ -469,5 +502,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         destination.join("wallpaper-preview.rgba"),
         wallpaper_preview::encode(&wallpaper.into_rgba8()),
     )?;
+
     Ok(())
 }

@@ -23,48 +23,58 @@ impl RoomInvite {
         if input.len() > MAX_INVITE_LEN {
             return Err(INVALID);
         }
+
         let (code, query) = if let Some(invite) = input.strip_prefix(PREFIX) {
             let (code, query) = invite.split_once('?').ok_or(INVALID)?;
             (code, Some(query))
         } else {
             (input, None)
         };
+
         let room = code
             .to_ascii_uppercase()
             .replace('O', "0")
             .replace('I', "1");
         let digits = room.strip_prefix("U/").ok_or(INVALID)?;
         let alphabet = b"0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
         if digits.len() != 19 || !digits.split('-').all(|group| group.len() == 4) {
             return Err(INVALID);
         }
+
         let mut checksum = 0u16;
         for c in digits.bytes().rev().filter(|&c| c != b'-') {
             let digit = alphabet.iter().position(|&v| v == c).ok_or(INVALID)?;
             checksum = (checksum * 34 + digit as u16) % 7;
         }
+
         if checksum != 0 {
             return Err(INVALID);
         }
+
         let mut nodes = Vec::new();
         if let Some(query) = query {
             let url = Url::parse(input).map_err(|_| INVALID)?;
             if query.is_empty() || url.fragment().is_some() {
                 return Err(INVALID);
             }
+
             for (index, (key, value)) in url.query_pairs().enumerate() {
                 if key != "node" || index >= MAX_NODES {
                     return Err(INVALID);
                 }
+
                 let node = public_node(&value).ok_or(INVALID)?;
                 if !nodes.contains(&node) {
                     nodes.push(node);
                 }
             }
+
             if nodes.is_empty() {
                 return Err(INVALID);
             }
         }
+
         Ok(Self { room, nodes })
     }
 
@@ -72,20 +82,24 @@ impl RoomInvite {
         if nodes.is_empty() {
             return None;
         }
+
         let mut url = Url::parse(&format!("{PREFIX}{room}")).ok()?;
         for node in nodes.iter().take(MAX_NODES) {
             let previous = url.clone();
             url.query_pairs_mut().append_pair("node", node);
+
             if url.as_str().len() > MAX_INVITE_LEN {
                 return previous.query().map(|_| previous.to_string());
             }
         }
+
         Some(url.into())
     }
 }
 
 fn public_v4(a: Ipv4Addr) -> bool {
     let [first, second, ..] = a.octets();
+
     !(a.is_private()
         || a.is_loopback()
         || a.is_link_local()
@@ -101,8 +115,10 @@ fn public_node(raw: &str) -> Option<String> {
     if raw.len() > 512 || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return None;
     }
+
     let url = Url::parse(raw).ok()?;
     let ws = matches!(url.scheme(), "ws" | "wss");
+
     if !(ws || matches!(url.scheme(), "tcp" | "udp" | "quic" | "wg"))
         || !url.username().is_empty()
         || url.password().is_some()
@@ -113,6 +129,7 @@ fn public_node(raw: &str) -> Option<String> {
     {
         return None;
     }
+
     // Custom transport schemes use an opaque URL host. Normalize it under
     // DNS/IP host rules as well (including abbreviated/hex IPv4 literals).
     let hostname = Url::parse(&format!("http://{}/", url.host_str()?)).ok()?;
@@ -140,6 +157,7 @@ fn public_node(raw: &str) -> Option<String> {
                 && !host.rsplit('.').next()?.bytes().all(|c| c.is_ascii_digit())
         }
     };
+
     public.then(|| url.to_string())
 }
 
@@ -156,6 +174,7 @@ pub(crate) fn connected_nodes(peers: &serde_json::Value) -> Vec<String> {
         {
             continue;
         }
+
         for conn in pair
             .pointer("/peer/conns")
             .and_then(|v| v.as_array())
@@ -165,10 +184,12 @@ pub(crate) fn connected_nodes(peers: &serde_json::Value) -> Vec<String> {
             if conn["is_client"] != true || conn["is_closed"] != false {
                 continue;
             }
+
             let tunnel = &conn["tunnel"];
             let Some(remote) = tunnel.pointer("/remote_addr/url").and_then(|v| v.as_str()) else {
                 continue;
             };
+
             let endpoint = if remote.starts_with("https://") || remote.starts_with("http://") {
                 let Some((prefix, endpoint)) = tunnel["tunnel_type"]
                     .as_str()
@@ -176,13 +197,16 @@ pub(crate) fn connected_nodes(peers: &serde_json::Value) -> Vec<String> {
                 else {
                     continue;
                 };
+
                 if !matches!(prefix, "BodyUrls" | "RedirectToQuery" | "RedirectToUrl") {
                     continue;
                 }
+
                 endpoint
             } else {
                 remote
             };
+
             if let Some(node) = public_node(endpoint)
                 && !nodes.contains(&node)
             {
@@ -190,6 +214,7 @@ pub(crate) fn connected_nodes(peers: &serde_json::Value) -> Vec<String> {
             }
         }
     }
+
     nodes.sort_unstable();
     nodes.truncate(MAX_NODES);
     nodes
@@ -228,8 +253,10 @@ impl PublicNodes {
                     10
                 }
             };
+
             self.next_check = Some(now + Duration::from_secs(seconds));
         }
+
         &self.nodes
     }
 }

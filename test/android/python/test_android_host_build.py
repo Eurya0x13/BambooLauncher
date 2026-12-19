@@ -27,6 +27,7 @@ class HostBuildTest(unittest.TestCase):
             (root / "libSDL3.a").touch()
             (root / "window.c").write_text('#include "lwjgl-natives.inc"\n')
             (root / "input.c").touch()
+
             # Use a real compiler for header dependency discovery. Stub
             # Android linking and Zig, which require the cross toolchain.
             compiler = root / "compiler"
@@ -58,6 +59,7 @@ esac
                        text=True, capture_output=True)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertTrue((native / "libbamboo_game.so").is_file())
+
                     return sorted(line.split("] ", 1)[1] for line in result.stdout.splitlines()
                                   if line.startswith("["))
 

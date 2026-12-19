@@ -17,6 +17,7 @@ pub(super) fn test_roots(mut roots: rustls::RootCertStore) -> Result<rustls::Roo
     if let Some(cert) = ROOT.get() {
         roots.add(cert.clone())?;
     }
+
     Ok(roots)
 }
 
@@ -26,6 +27,7 @@ fn headers(reader: &mut impl BufRead) -> Result<String> {
         let begin = request.len();
         ensure!(reader.read_line(&mut request)? != 0, "unexpected EOF");
         ensure!(request.len() < 8192);
+
         if &request[begin..] == "\r\n" {
             return Ok(request);
         }
@@ -53,6 +55,7 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
                             assert_eq!(reply.success()?, br#"{"version":"ok"}"#);
                             continue;
                         }
+
                         let start = Instant::now();
                         let body = metadata(
                             "https://catalog.test/index",
@@ -63,6 +66,7 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
                         )
                         .await?;
                         let value: serde_json::Value = serde_json::from_slice(&body)?;
+
                         assert_eq!(value["version"], "ok");
                         eprintln!(
                             "proxy fast={fast} warm={warm} us={}",
@@ -71,9 +75,11 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
                     }
                 }
             }
+
             Ok(())
         });
     }
+
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = format!("http://{}", listener.local_addr()?);
     let cert = rcgen::generate_simple_self_signed(vec!["catalog.test".to_string()])?;
@@ -91,6 +97,7 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
     );
     let server = thread::spawn(move || -> Result<()> {
         listener.set_nonblocking(true)?;
+
         for tunnel in 0..rounds * 2 {
             let deadline = Instant::now() + Duration::from_secs(6);
             let (socket, _) = loop {
@@ -114,6 +121,7 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
             socket.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
             let tls = rustls::ServerConnection::new(config.clone())?;
             let mut reader = BufReader::new(rustls::StreamOwned::new(tls, socket));
+
             for connection in ["keep-alive", "close"] {
                 let req = headers(&mut reader)?;
                 if rounds == 1 && tunnel == 0 && connection == "close" {
@@ -124,6 +132,7 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
                 } else {
                     assert!(req.starts_with("GET /index HTTP/1.1\r\n"));
                 }
+
                 let body = r#"{"version":"ok"}"#;
                 write!(
                     reader.get_mut(),
@@ -134,9 +143,11 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
                 reader.get_mut().flush()?;
             }
         }
+
         Ok(())
     });
     let mut command = Command::new(std::env::current_exe()?);
+
     for key in [
         "NO_PROXY",
         "no_proxy",
@@ -147,6 +158,7 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
     ] {
         command.env_remove(key);
     }
+
     let child = command
         .env("HTTPS_PROXY", &addr)
         .env("https_proxy", &addr)
@@ -155,6 +167,7 @@ fn proxy(rounds: usize, name: &str) -> Result<()> {
         .output()?;
     eprint!("{}", String::from_utf8_lossy(&child.stderr));
     ensure!(child.status.success(), "proxy child failed");
+
     server.join().unwrap()
 }
 
@@ -190,5 +203,6 @@ fn query_limits_chunked_and_declared_bodies() -> Result<()> {
         assert!(result.is_err_and(|e| e.to_string().contains("大小限制")));
         assert_eq!(server.join().unwrap().len(), 1);
     }
+
     Ok(())
 }

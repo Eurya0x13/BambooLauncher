@@ -41,6 +41,7 @@ impl Archive {
             .with_context(|| tr_format!("APK 缺少 Java {major} 运行时归档。", major = major))?;
         let root = store.join(format!("java-{major}"));
         let home = root.join(revision);
+
         Ok(Self { name, root, home })
     }
 
@@ -70,10 +71,12 @@ fn runtime_catalog() -> Result<String> {
 pub fn android_runtimes() -> Result<Vec<BundledRuntime>> {
     let catalog = runtime_catalog()?;
     let store = private_data_dir()?.join("runtimes");
+
     ANDROID_JAVA_VERSIONS
         .into_iter()
         .map(|major| {
             let archive = Archive::new(major, &catalog, &store)?;
+
             Ok(BundledRuntime {
                 major,
                 version: complete_runtime(&archive.home, major),
@@ -88,8 +91,10 @@ pub(in crate::minecraft) fn android_runtime_health(major: u8) -> Result<String> 
         &runtime_catalog()?,
         &private_data_dir()?.join("runtimes"),
     )?;
+
     super::runtime_health(major, complete_runtime(&archive.home, major), || {
         let path = CString::new(format!("runtimes/{}", archive.name))?;
+
         Ok(crate::android::app()?
             .asset_manager()
             .open(&path)
@@ -104,9 +109,11 @@ pub fn clear_android_runtime(major: u8) -> Result<()> {
         &private_data_dir()?.join("runtimes"),
     )?;
     let _lock = archive.lock()?;
+
     if archive.home.try_exists()? {
         fs::remove_dir_all(archive.home)?;
     }
+
     Ok(())
 }
 
@@ -138,6 +145,7 @@ pub(in crate::minecraft) fn processor_java_command(
         .parent()
         .context("Android APK native library directory")?;
     let mut command = super::java_command(&executable);
+
     command
         .env("LD_LIBRARY_PATH", libraries)
         .arg(runtime)
@@ -145,6 +153,7 @@ pub(in crate::minecraft) fn processor_java_command(
         .arg(stage)
         .arg(classpath)
         .arg(main.replace('.', "/"));
+
     Ok(command)
 }
 
@@ -165,6 +174,7 @@ fn prepare_bundled_runtime(
     if report_java_download {
         control.stage(Stage::JavaCheck, None);
     }
+
     let major = match choice {
         JavaChoice::Auto => android_auto_java(required).with_context(|| {
             tr_format!(
@@ -199,7 +209,9 @@ fn prepare_bundled_runtime(
         &private_data_dir()?.join("runtimes"),
     )?;
     let _lock = archive.lock()?;
+
     control.checkpoint()?;
+
     if complete_runtime(&archive.home, major).is_some() {
         return Ok(archive.home);
     }
@@ -210,6 +222,7 @@ fn prepare_bundled_runtime(
     let staging = tempfile::Builder::new()
         .prefix(".extract-")
         .tempdir_in(&archive.root)?;
+
     let unpack = || -> Result<()> {
         let size = asset.length() as u64;
         if report_java_download {
@@ -219,6 +232,7 @@ fn prepare_bundled_runtime(
         } else {
             control.stage(Stage::Processors, Some(archive.name.clone()));
         }
+
         let source = ExtractReader {
             source: asset,
             control,
@@ -226,6 +240,7 @@ fn prepare_bundled_runtime(
             report_bytes: report_java_download,
         };
         let mut contents = tar::Archive::new(xz2::read::XzDecoder::new(source));
+
         for entry in contents.entries()? {
             control.checkpoint()?;
             ensure!(
@@ -233,24 +248,32 @@ fn prepare_bundled_runtime(
                 "Invalid path in runtime archive"
             );
         }
+
         io::copy(&mut contents.into_inner(), &mut io::sink())?;
+
         if report_java_download {
             control.end(0, Some(size));
             control.stage(Stage::JavaSetup, Some(archive.name.clone()));
         }
+
         ensure!(
             complete_runtime(staging.path(), major).is_some(),
             "Incomplete Android Java {major} image"
         );
         control.checkpoint()?;
+
         if archive.home.try_exists()? {
             fs::remove_dir_all(&archive.home)?;
         }
+
         fs::rename(staging.path(), &archive.home)?;
+
         Ok(())
     };
+
     unpack()
         .with_context(|| tr_format!("无法解包 Android Java {major} 运行时。", major = major))?;
+
     Ok(archive.home)
 }
 
@@ -269,6 +292,7 @@ impl<R: io::Read> io::Read for ExtractReader<'_, R> {
             self.bytes += read as u64;
             self.control.received(0, self.bytes);
         }
+
         Ok(read)
     }
 }
@@ -279,11 +303,13 @@ fn complete_runtime(home: &Path, major: u8) -> Option<String> {
         .lines()
         .find_map(|line| line.strip_prefix("JAVA_VERSION="))?
         .trim_matches('"');
+
     let (lib, classes) = if major == 8 {
         (java8_library_dir(home), "lib/rt.jar")
     } else {
         (home.join("lib"), "lib/modules")
     };
+
     (super::major_version(version) == Some(major)
         && home.join(classes).is_file()
         && lib.join("server/libjvm.so").is_file()

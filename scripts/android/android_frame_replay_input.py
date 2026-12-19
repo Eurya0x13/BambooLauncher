@@ -32,18 +32,22 @@ def complete_frames(report):
     native_frames = report["frame_timeline"]["frames"]
     attempts = {a["id"]: a for a in timeline["attempts"]}
     swaps = {f["host_attempt_id"]: f for f in native_frames}
+
     require(len(attempts) == len(timeline["attempts"]) and len(swaps) == len(native_frames),
             "ambiguous trace swap IDs")
     require(len({(s["surface_generation"], s["surface_binding"]) for s in swaps.values()}) == 1,
             "expected a stable surface binding")
     left, right = report["window_monotonic_ns"]
     frames = []
+
     for game in timeline["game_frames"]:
         boundaries = {e["phase"]: e["monotonic_ns"] for e in game["events"]
                       if e["phase"] in ("tick_begin", "tick_end")}
+
         if (not left <= boundaries.get("tick_begin", left - 1)
                 <= boundaries.get("tick_end", right + 1) <= right):
             continue
+
         game_id = game["id"]
         require(len(game["host_attempt_ids"]) == 1, f"frame {game_id} needs one GLFW swap")
         host_id, = game["host_attempt_ids"]
@@ -75,7 +79,9 @@ def complete_frames(report):
         require(times == sorted(times), f"frame {game_id} has out-of-order phase markers")
         frames.append(Frame(game_id, swap["submission_sequence"], times[0], times[-1],
                             host_begin, events["limiter_return_us"]["monotonic_ns"]))
+
     require(len(frames) > 1, "need two complete consecutive frames")
+
     return frames
 
 
@@ -84,6 +90,7 @@ def extract(report, count):
     if count is not None:
         require(0 < count < len(frames), f"choose between 1 and {len(frames) - 1} replay frames")
         frames = frames[:count + 1]
+
     waits = sorted((s["start_monotonic_ns"], s["end_monotonic_ns"])
                    for s in report["host_frame_timeline"]["scopes"] if s["event"] == "wait")
     wait_ends = [end for _, end in waits]
@@ -99,6 +106,7 @@ def extract(report, count):
         require(next_wait == len(waits) or waits[next_wait][0] >= end,
                 f"GLFW wait overlaps replay interval for frame {current.id}")
         work.append((end - start + 500) // 1_000)
+
     return frames, work
 
 
@@ -113,14 +121,17 @@ def main():
     source = args.rates / "rates.json" if args.rates.is_dir() else args.rates
     output = args.output
     metadata_path = output.with_suffix(".json")
+
     try:
         require(len({p.resolve() for p in (source, output, metadata_path)}) == 3,
                 "input, output and metadata paths must be distinct")
         raw = source.read_bytes()
         report = json.loads(raw)
+
         if isinstance(report, list):
             require(len(report) == 1, "provide a single rates capture")
             report = report[0]
+
         frames, work = extract(report, args.frames)
         data = "".join(f"{duration}\n" for duration in work).encode("ascii")
         ordered = sorted(work)
@@ -155,6 +166,7 @@ def main():
                 "p99_nearest_rank": ordered[(99 * len(work) + 99) // 100 - 1], "max": ordered[-1],
             },
         }
+
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(data)
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")

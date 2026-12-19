@@ -10,6 +10,7 @@ pub(super) fn stage_height(height: f32) -> f32 {
     if height < 400. {
         return (height - 230.).clamp(88., 128.);
     }
+
     (height - if height < 620. { 314. } else { 282. }).clamp(128., 284.)
 }
 
@@ -33,6 +34,7 @@ fn next_crossing(progress: f32, swap_at: Option<f32>, yaw: f32) -> Option<f32> {
     if progress < at {
         return Some(at);
     }
+
     let next = at + PI / yaw;
     (next <= 1. && progress < next).then_some(next)
 }
@@ -64,8 +66,10 @@ fn skin_arc(from: f32, target: f32) -> (f32, f32) {
     } else {
         remaining
     };
+
     // Switch at the next narrow silhouette, or earlier for a short retarget.
     let side = (FRAC_PI_2 - from).rem_euclid(PI);
+
     (yaw, (side / yaw).min(1. / 3.))
 }
 
@@ -106,10 +110,12 @@ impl Player {
                 this.finish_motion();
                 this.look((0., 0.), cx);
             }
+
             this.dirty = true;
             cx.notify();
         })
         .detach();
+
         Self {
             atlas: Arc::default(),
             model: Model::Classic,
@@ -140,6 +146,7 @@ impl Player {
             self.wake = None;
             self.atlas = atlas;
         }
+
         self.model = preview.map(|p| p.skin.model).unwrap_or(Model::Classic);
         self.cape = cape;
         self.dirty = true;
@@ -151,9 +158,11 @@ impl Player {
             self.view = self.target;
             self.dirty = true;
         }
+
         if self.blink.take().is_some() {
             self.dirty = true;
         }
+
         self.wake = None;
     }
 
@@ -163,6 +172,7 @@ impl Player {
         } else {
             (shortest(target.0 - self.view.0), 0.)
         };
+
         // On rapid selection carry forward the visible skin, never an unseen intermediate.
         let previous = if skin && !self.atlas.is_empty() {
             Some(
@@ -174,6 +184,7 @@ impl Player {
         } else {
             None
         };
+
         // Keep the existing jump and its landing on rapid skin changes.
         // Only replace the pending texture, without restarting the body motion.
         if skin
@@ -188,12 +199,14 @@ impl Player {
             cx.notify();
             return;
         }
+
         self.target = target;
         self.drag = None;
         self.gaze = (0., 0.);
         self.blink = None;
         self.wake = None;
         self.turn = None;
+
         if cx.reduce_motion()
             || (!skin && yaw.abs() < 0.001 && (target.1 - self.view.1).abs() < 0.001)
         {
@@ -209,6 +222,7 @@ impl Player {
                 delta: (yaw, target.1 - self.view.1),
             });
         }
+
         self.dirty = true;
         cx.notify();
     }
@@ -219,6 +233,7 @@ impl Player {
         } else {
             self.target
         };
+
         self.turn_to(target, true, 0.82, cx);
     }
 
@@ -239,6 +254,7 @@ impl Player {
         if position == last {
             return;
         }
+
         let scale = 16. / f32::from(window.rem_size());
         self.view.0 += f32::from(position.x - last.x) * 0.023 * scale;
         self.view.1 =
@@ -263,17 +279,21 @@ impl Player {
         if self.atlas.is_empty() {
             return;
         }
+
         let animate = window.is_window_active() && !cx.reduce_motion();
         if !animate {
             self.finish_motion();
         }
+
         if !self.dirty && self.turn.is_none() && self.blink.is_none() {
             return;
         }
+
         self.dirty = false;
         let now = Instant::now();
         let mut swing = 0.;
         let mut flourish = model::Flourish::default();
+
         if let Some(turn) = &mut self.turn {
             let t = turn.elapsed(now);
             let p = smooth(t);
@@ -282,15 +302,19 @@ impl Player {
                 turn.from.1 + turn.delta.1 * p,
             );
             swing = (PI * t).sin().powi(2) * (turn.delta.0.abs() / PI).min(1.);
+
             if turn.skin {
                 flourish = model::Flourish::spin(t, (turn.delta.0.abs() / TAU).min(1.));
             }
+
             if turn.swap_at.is_some_and(|at| p >= at) {
                 turn.previous = None;
             }
+
             if t >= 1. {
                 self.view = self.target;
                 swing = 0.;
+
                 if turn.swap_at.is_none() {
                     // Start from rest, preserving the manual view and the last rendered skin.
                     let (yaw, at) = skin_arc(self.view.0, self.view.0);
@@ -303,15 +327,19 @@ impl Player {
                 }
             }
         }
+
         let mut blink = 0.;
         if let Some(start) = self.blink {
             let elapsed = now.duration_since(start).as_secs_f32();
             blink = blink_at(elapsed);
+
             if elapsed >= 0.18 {
                 self.blink = None;
             }
         }
+
         let head_swing = if self.target == BACK { 0. } else { swing };
+
         let pose = Pose {
             yaw: self.view.0,
             pitch: self.view.1,
@@ -335,9 +363,11 @@ impl Player {
             pose,
         );
         let frame = Arc::new(RenderImage::new(vec![image::Frame::new(image)]));
+
         if let Some(old) = self.frame.replace(frame) {
             cx.drop_image(old, Some(window));
         }
+
         if self.turn.is_some() || self.blink.is_some() {
             window.request_animation_frame();
         } else if animate && self.eyes && self.wake.is_none() && self.view.0.cos() > 0. {
@@ -348,6 +378,7 @@ impl Player {
                     .await;
                 let _ = player.update(cx, |p, cx| {
                     p.wake = None;
+
                     if p.drag.is_none() && p.view.0.cos() > 0. {
                         p.blink = Some(Instant::now());
                         cx.notify();
@@ -363,6 +394,7 @@ impl Render for Player {
             self.gaze = (0., 0.);
             self.dirty = true;
         }
+
         self.update_frame(window, cx);
         let player = cx.weak_entity();
         let height = f32::from(window.viewport_size().height) * 16. / f32::from(window.rem_size());
@@ -390,10 +422,12 @@ impl Render for Player {
                             if !phase.bubble() {
                                 return;
                             }
+
                             if e.phase == TouchPhase::Started {
                                 if window.default_prevented() || !hitbox.is_hovered(window) {
                                     return;
                                 }
+
                                 window.prevent_default();
                                 cx.stop_propagation();
                                 let _ = touch.update(cx, |this, cx| {
@@ -404,9 +438,11 @@ impl Render for Player {
                                     if this.drag.is_none() {
                                         return;
                                     }
+
                                     if e.phase != TouchPhase::Cancelled {
                                         this.rotate_to(e.position, window, cx);
                                     }
+
                                     if matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled)
                                     {
                                         this.drag = None;
@@ -427,6 +463,7 @@ impl Render for Player {
                             {
                                 return;
                             }
+
                             let _ = player.update(cx, |this, cx| {
                                 if this.turn.is_some()
                                     || this.drag.is_some()
@@ -435,10 +472,12 @@ impl Render for Player {
                                 {
                                     return;
                                 }
+
                                 let center = bounds.center();
                                 let unit = f32::from(bounds.size.height).max(1.);
                                 let x = f32::from(e.position.x - center.x) / unit;
                                 let y = f32::from(e.position.y - center.y) / unit + 0.29;
+
                                 this.look((x.atan() * 0.31, -y.atan() * 0.20), cx);
                             });
                         });
@@ -467,6 +506,7 @@ impl Render for Player {
                     this.rotate_to(e.position, window, cx);
                 }
             }));
+
         column().w_full().gap(SPACE_S1).child(stage).child(
             row()
                 .justify_between()
@@ -487,11 +527,13 @@ impl Render for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn skin_turn_completes_a_revolution_and_retargets_without_reversing() {
         assert_eq!(skin_arc(0., 0.), (TAU, 0.25));
         assert_eq!(skin_arc(-1.1, -1.1).0, TAU);
         assert_eq!(skin_arc(PI, 0.).0, PI);
+
         for from in [0.2, 1.5, 3.2, 5.9] {
             let (yaw, swap) = skin_arc(from, 0.);
             assert!((from + yaw - TAU).abs() < 0.00001);
@@ -504,10 +546,12 @@ mod tests {
         assert_eq!(next_crossing(0.1, Some(0.25), TAU), Some(0.25));
         assert_eq!(next_crossing(0.25, Some(0.25), TAU), Some(0.75));
         assert_eq!(next_crossing(0.60, Some(0.75), TAU), Some(0.75));
+
         for p in [0.75, 0.99, 1.] {
             assert_eq!(next_crossing(p, Some(0.25), TAU), None);
             assert_eq!(next_crossing(p, None, TAU), None);
         }
+
         assert_eq!(next_crossing(0.7, Some(1. / 3.), PI), None);
     }
 

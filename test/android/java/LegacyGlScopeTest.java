@@ -53,7 +53,9 @@ public final class LegacyGlScopeTest {
 
     private record Method(String owner, String name, String descriptor) {}
     private record References(Set<Method> calls, Set<String> addresses) {
-        References() { this(new HashSet<>(), new HashSet<>()); }
+        References() {
+            this(new HashSet<>(), new HashSet<>());
+        }
     }
     private record Bytecode(Map<Method, References> methods, Map<String, String> parents) {
         References lookup(Method method) {
@@ -62,6 +64,7 @@ public final class LegacyGlScopeTest {
                         method.descriptor));
                 if (references != null) return references;
             }
+
             throw new AssertionError("Missing LWJGL method " + method);
         }
     }
@@ -79,22 +82,27 @@ public final class LegacyGlScopeTest {
                 var entry = entries.nextElement();
                 if (!entry.getName().startsWith(prefix) || !entry.getName().endsWith(".class"))
                     continue;
+
                 try (var input = jar.getInputStream(entry)) {
                     ClassReader code = new ClassReader(input);
                     parents.put(code.getClassName(), code.getSuperName());
                     code.accept(new ClassVisitor(Opcodes.ASM9) {
-                        @Override public MethodVisitor visitMethod(int access, String name,
+                        @Override
+                        public MethodVisitor visitMethod(int access, String name,
                                 String desc, String signature, String[] exceptions) {
                             References references = new References();
                             methods.put(new Method(code.getClassName(), name, desc), references);
+
                             return new MethodVisitor(Opcodes.ASM9) {
-                                @Override public void visitMethodInsn(int opcode, String owner,
+                                @Override
+                                public void visitMethodInsn(int opcode, String owner,
                                         String name, String desc, boolean isInterface) {
                                     if (glCall(owner, name))
                                         references.calls.add(new Method(owner, name, desc));
                                 }
 
-                                @Override public void visitFieldInsn(int opcode, String owner,
+                                @Override
+                                public void visitFieldInsn(int opcode, String owner,
                                         String name, String desc) {
                                     if (opcode == Opcodes.GETFIELD &&
                                             owner.equals(PACKAGE + "ContextCapabilities") &&
@@ -114,15 +122,20 @@ public final class LegacyGlScopeTest {
         Set<String> addresses = new HashSet<>();
         Set<Method> visited = new HashSet<>();
         var pending = new ArrayDeque<Method>();
+
         pending.add(start);
+
         while (!pending.isEmpty()) {
             Method method = pending.removeFirst();
             if (!visited.add(method)) continue;
+
             References references = lwjgl.lookup(method);
             addresses.addAll(references.addresses);
             pending.addAll(references.calls);
         }
+
         if (addresses.isEmpty()) throw new AssertionError("No native GL address for " + start);
+
         return addresses;
     }
 
@@ -138,9 +151,11 @@ public final class LegacyGlScopeTest {
                     "Pass client.jar, lwjgl2.jar, MobileGL GetProcAddress.cpp, " +
                     "zig-gl-entries.txt [official client SHA-1]");
         }
+
         boolean exactScope = args.length == 4;
         Path client = Path.of(args[0]);
         Path lwjglJar = Path.of(args[1]);
+
         verifyHash(client, "SHA-1",
                 exactScope ? "0f275bc1547d01fa5f56ba34bdc87d981ee12daf" : args[4]);
         verifyHash(lwjglJar, "SHA-256",
@@ -154,8 +169,10 @@ public final class LegacyGlScopeTest {
         var lwjgl = readMethods(lwjglJar, PACKAGE);
         Set<String> used = new TreeSet<>();
         Set<Method> calls = new HashSet<>();
+
         for (References references : readMethods(client, "").methods.values())
             calls.addAll(references.calls);
+
         for (Method call : calls) used.addAll(nativeAddresses(call, lwjgl));
 
         Set<String> unassigned = new TreeSet<>(used);
@@ -163,28 +180,35 @@ public final class LegacyGlScopeTest {
         unassigned.removeAll(WRAPPER);
         unassigned.removeAll(OUTSIDE_FIRST_SCENES);
         unassigned.removeAll(OCCLUSION_QUERIES);
+
         for (var alias : ALIASES.entrySet()) {
             if ((exactScope && !used.contains(alias.getKey())) ||
                     !backend.contains(alias.getValue())) {
                 throw new AssertionError("Invalid backend alias " + alias);
             }
+
             unassigned.remove(alias.getKey());
         }
+
         if (!unassigned.isEmpty())
             throw new AssertionError("Unassigned native GL entries " + unassigned);
+
         if (exactScope) {
             for (String name : WRAPPER) {
                 if (!used.contains(name) && !DISPLAY_LIST_ENTRIES.contains(name)) {
                     throw new AssertionError("Unused wrapper entry " + name);
                 }
             }
+
             for (String name : OUTSIDE_FIRST_SCENES)
                 if (!used.contains(name)) throw new AssertionError("Unused deferred entry " + name);
         }
+
         var active = new TreeSet<>(used);
         active.removeAll(OUTSIDE_FIRST_SCENES);
         active.removeAll(OCCLUSION_QUERIES);
         if (exactScope) active.addAll(DISPLAY_LIST_ENTRIES);
+
         var packaged = Files.readAllLines(Path.of(args[3]));
         if (!exactScope) {
             active.removeAll(packaged);
@@ -194,6 +218,7 @@ public final class LegacyGlScopeTest {
             throw new AssertionError(
                     "The validation JAR's entry table differs from the pinned vanilla scope");
         }
+
         long zig = used.stream().filter(WRAPPER::contains).count();
         long deferred = used.stream().filter(name -> OUTSIDE_FIRST_SCENES.contains(name)
                 || OCCLUSION_QUERIES.contains(name)).count();

@@ -8,6 +8,7 @@ int main()
     oboe::AudioStreamBuilder builder;
     oboe::AudioStream stream;
     oboe::ManagedStream device{&stream};
+
     using oboe::Result;
     using oboe::SharingMode;
     assert(bamboo::audio::openPlayback(builder, device) == Result::OK);
@@ -42,6 +43,7 @@ int main()
         auto deadline = std::chrono::steady_clock::now() + 5s;
         while (monitor.frames() != size && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(10ms);
+
         assert(monitor.frames() == size);
         monitor.stop();
         auto stopped = stream.tuneCalls.load();

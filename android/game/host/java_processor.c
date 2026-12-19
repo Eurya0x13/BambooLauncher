@@ -19,6 +19,7 @@ int main(int argc, char **argv) {
         fputs("Java runtime lock path is too long\n", stderr);
         return 1;
     }
+
     int lock = open(lock_path, O_RDONLY | O_CLOEXEC);
     if (lock < 0 || flock(lock, LOCK_SH | LOCK_NB) != 0 || access(argv[JAVA_HOME], F_OK) != 0) {
         fputs("Java runtime is unavailable or being updated\n", stderr);
@@ -31,5 +32,6 @@ int main(int argc, char **argv) {
                                  (const char *const *)&argv[FIRST_ARG], argc - FIRST_ARG,
                                  NULL, NULL, true, -1);
     close(lock);
+
     return result;
 }

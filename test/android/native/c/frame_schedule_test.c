@@ -30,6 +30,7 @@ static void test_gate_and_submission() {
         slot(5, MS(22), MS(30)),
         slot(3, MS(24), MS(30)),
     };
+
     assert(bamboo_frame_schedule_choose(&state, surface, display, 0, 120000, MS(23), MS(1), &prior,
                                         slots, 3) == BAMBOO_PLAN_VSYNC);
     assert(bamboo_frame_schedule_choose(&state, surface, display, 1, BAMBOO_FRAME_RATE_UNKNOWN,
@@ -58,6 +59,7 @@ static void test_exact_binding_and_deadline() {
     BambooFrameSchedule state = {0};
     const BambooDisplaySlot slot30 = slot(5, MS(22), MS(30));
     const BambooCompositionForecast prior = FORECAST(MS(21), MS(30));
+
     assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 120000, MS(40), MS(1), &prior,
                                         &slot30, 1) == BAMBOO_PLAN_NO_FORECAST);
     assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 120000, MS(23), MS(1), &prior,
@@ -86,6 +88,7 @@ static void test_fixed_division_and_mode_reset() {
     const BambooDisplaySlot slots[] = {slot(5, MS(22), MS(30)), slot(6, MS(22), MS(30)+tick),
                                        slot(7, MS(22), MS(30)+2*tick)};
     const BambooCompositionForecast prior = FORECAST(MS(21), MS(30));
+
     assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 60000, MS(23), MS(1), &prior,
                                         slots, 3) == BAMBOO_PLAN_SELECTED);
     assert(state.vblanks == 2 && state.slot.token == 5);
@@ -104,6 +107,7 @@ static void test_low_rate_keeps_a_usable_forecast(void) {
     BambooFrameSchedule state = {0};
     const int64_t next_cutoff = MS(30) + 4 * tick;
     const BambooDisplaySlot candidate = slot(8, MS(53), next_cutoff);
+
     assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 30000, MS(54), MS(1),
                                         &FORECAST(MS(21), MS(30)), &candidate,
                                         1) == BAMBOO_PLAN_SELECTED);
@@ -138,6 +142,7 @@ static void test_unsupported_cadence_leaves_the_game_in_control(void) {
     const BambooDisplaySlot candidate = slot(5, MS(22), MS(30));
     const BambooDisplayTiming limited = {.revision = display.revision, .physical_millihz = 120000,
         .effective_millihz = 60000};
+
     assert(bamboo_frame_schedule_choose(&state, surface, limited, 1, 90000, MS(23), MS(1),
                                         &FORECAST(MS(21), MS(30)), &candidate,
                                         1) == BAMBOO_PLAN_CADENCE_UNSUPPORTED);
@@ -151,16 +156,19 @@ static void test_fractional_cadence(int refresh_millihz, unsigned cap, unsigned 
     const int64_t panel = INT64_C(1000000000000) / refresh_millihz;
     const int64_t period = INT64_C(1000000000000) / cap;
     const int64_t anchor = MS(100);
+
     for (unsigned i = 0; i <= frames * 100; ++i) {
         const int64_t ideal = anchor + i * period;
         const int64_t now = ideal - 3 * panel / 2;
         const int64_t near = (ideal - anchor) / panel;
         BambooDisplaySlot slots[3];
+
         for (size_t j = 0; j < 3; ++j) {
             const int64_t index = near + 1 - (int64_t)j;
             const int64_t present = anchor + index * panel;
             slots[j] = (BambooDisplaySlot){now, present - panel / 2, present, index, mode.revision};
         }
+
         const int64_t last = state.last_present_ns;
         assert(bamboo_frame_schedule_choose(&state, surface, mode, 1, cap, now, MS(1), NULL, slots,
                                             3) == BAMBOO_PLAN_SELECTED);
@@ -169,13 +177,16 @@ static void test_fractional_cadence(int refresh_millihz, unsigned cap, unsigned 
                                             NULL) == BAMBOO_PLAN_VERIFIED);
         bamboo_frame_schedule_finish(&state, true);
         assert(llabs(state.last_present_ns - ideal) <= panel / 2 + 1);
+
         if (i % frames == 0)
             assert(state.last_present_ns == anchor + (i / frames) * refreshes * panel);
+
         if (i) {
             const int64_t gap = state.last_present_ns - last;
             assert(gap == (refreshes / frames) * panel || gap == (refreshes / frames + 1) * panel);
         }
     }
+
     bamboo_frame_schedule_finish(&state, false);
     assert(state.last_present_ns == 0 && state.cadence_error_ns == 0);
 }
@@ -206,7 +217,9 @@ static void test_single_refresh_collision(void) {
         const int64_t panel = INT64_C(1000000000000) / rates[i];
         const int64_t now = MS(50), cutoff = now + panel / 4;
         BambooDisplaySlot slots[] = {slot(6, now, cutoff + panel), slot(5, now, cutoff)};
+
         for (unsigned j = 0; j < 2; ++j) slots[j].present_ns = slots[j].deadline_ns + panel;
+
         BambooFrameSchedule state = {0};
         assert(bamboo_frame_schedule_choose(&state, surface, mode, 1, 0, now, 0, NULL, slots, 2)
             == BAMBOO_PLAN_SELECTED);
@@ -242,6 +255,7 @@ static void test_high_refresh(void) {
         {144000, 144000, 1}, {144000, 72000, 2},
         {165000, 165000, 1}, {165000, 55000, 3},
     };
+
     for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
         const BambooDisplayTiming mode = {.revision = i + 10, .physical_millihz = modes[i].millihz,
             .effective_millihz = modes[i].millihz};
@@ -262,6 +276,7 @@ static void test_fast_frame_on_capped_cadence_keeps_slot(void) {
     BambooFrameSchedule state = {0};
     const int64_t d0 = MS(30);
     const BambooDisplaySlot first = slot(5, MS(22), d0);
+
     assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 60000, MS(23), MS(1), NULL,
                                         &first, 1) == BAMBOO_PLAN_SELECTED);
     assert(bamboo_frame_schedule_verify(&state, surface, display.revision, MS(24),
@@ -274,6 +289,7 @@ static void test_fast_frame_on_capped_cadence_keeps_slot(void) {
     const int64_t d2 = d0 + 2 * tick;
     const int64_t now = d2 - MS(10);
     const BambooDisplaySlot next_slots[] = {slot(6, now, d0 + tick), slot(7, now, d2)};
+
     assert(bamboo_frame_schedule_choose(&state, surface, display, 1, 60000, now, MS(1), NULL,
                                         next_slots, 2) == BAMBOO_PLAN_SELECTED);
     assert(state.slot.token == 7);

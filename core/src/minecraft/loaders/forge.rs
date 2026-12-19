@@ -88,6 +88,7 @@ pub(super) fn prepare(
             .context("解析 install_profile.json")?;
     let mut inputs = HashSet::new();
     let mut embedded_files = BTreeMap::new();
+
     let (profile, expected_id) = if let Some(legacy) = config.install {
         ensure!(
             legacy.minecraft == game,
@@ -111,8 +112,10 @@ pub(super) fn prepare(
             None,
             control,
         )?;
+
         embedded_files.insert(library.clone(), digest);
         inputs.insert(library);
+
         (serde_json::to_vec(&version)?, legacy.target)
     } else {
         ensure!(
@@ -121,6 +124,7 @@ pub(super) fn prepare(
         );
         let entry = config.json.as_deref().unwrap_or("version.json");
         let entry = slash_path(&library_path(entry.trim_start_matches('/'))?)?;
+
         (
             read_entry(&mut archive, &entry)?,
             config.version.context("安装包缺少目标版本")?,
@@ -128,6 +132,7 @@ pub(super) fn prepare(
     };
 
     let launch = LaunchProfile::parse(&profile, game)?;
+
     ensure!(
         launch.id == expected_id,
         "加载器配置的版本 ID 与安装包不匹配"
@@ -135,6 +140,7 @@ pub(super) fn prepare(
     let mut downloads = BTreeMap::<PathBuf, FileSpec>::new();
     let mut generated = BTreeMap::new();
     let mut legacy = BTreeMap::new();
+
     for (library, required) in config
         .libraries
         .iter()
@@ -142,20 +148,25 @@ pub(super) fn prepare(
         .chain(launch.libraries.iter().map(|library| (library, true)))
     {
         control.checkpoint()?;
+
         if !library.supports(platform) {
             continue;
         }
+
         if !library.has_downloads() {
             let path = Path::new("libraries").join(coordinate_path(&library.name)?);
             if inputs.insert(path.clone()) {
                 legacy.insert(path, library);
             }
+
             continue;
         }
+
         for artifact in library.artifacts(platform)? {
             let relative =
                 library_path(artifact.path.as_deref().context("加载器依赖缺少文件路径")?)?;
             let path = Path::new("libraries").join(&relative);
+
             if inputs.contains(&path) {
                 // A pending legacy coordinate has no size and cannot satisfy
                 // the exact-size duplicate check below.
@@ -164,6 +175,7 @@ pub(super) fn prepare(
                     "依赖 {} 的校验值冲突",
                     library.name
                 );
+
                 if let Some(previous) = downloads.get(&path) {
                     ensure!(
                         previous.sha1.eq_ignore_ascii_case(&artifact.sha1)
@@ -172,8 +184,10 @@ pub(super) fn prepare(
                         library.name
                     );
                 }
+
                 continue;
             }
+
             let embedded = format!("maven/{}", slash_path(&relative)?);
             if let Ok(mut file) = archive.by_name(&embedded) {
                 let target = root.join(&path);
@@ -193,6 +207,7 @@ pub(super) fn prepare(
                         control,
                     )?
                 };
+
                 embedded_files.insert(path.clone(), digest);
                 inputs.insert(path);
             } else if !artifact.url.is_empty() {
@@ -204,10 +219,12 @@ pub(super) fn prepare(
             }
         }
     }
+
     let pending: Vec<_> = legacy.into_values().collect();
     for spec in resolve_libraries(&pending, repository, control)? {
         downloads.insert(spec.path.clone(), spec);
     }
+
     generated.retain(|path, _| !inputs.contains(path));
     let processors = config
         .processors
@@ -226,6 +243,7 @@ pub(super) fn prepare(
         inputs,
         generated,
     });
+
     Ok(Plan {
         id: launch.id,
         profile,
@@ -244,6 +262,7 @@ fn read_entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     entry.take(MAX_JSON + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_JSON, "安装包中的 {name} 过大");
+
     Ok(bytes)
 }
 
@@ -299,6 +318,7 @@ impl Script {
         let stage = install.path();
         let mut archive = ZipArchive::new(File::open(&self.installer)?)?;
         let base_jar = stage.join("minecraft.jar");
+
         download::require(control, vanilla.strip_prefix(root)?)?;
         fs::copy(vanilla, &base_jar)?;
         let libraries = stage.join("libraries");
@@ -314,12 +334,14 @@ impl Script {
             ("LIBRARY_DIR".to_owned(), path_arg(&libraries)?),
         ]);
         let mut outputs = BTreeMap::new();
+
         for (key, value) in &self.data {
             let value = value.client.as_str();
             let value = if let Some(entry) = value.strip_prefix('/') {
                 let path = library_path(entry)?;
                 let name = slash_path(&path)?;
                 let destination = stage.join(path);
+
                 files::publish(
                     &destination,
                     &mut archive
@@ -329,10 +351,12 @@ impl Script {
                     None,
                     control,
                 )?;
+
                 path_arg(&destination)?
             } else {
                 self.resolve(value, &variables, root, stage, control)?
             };
+
             variables.insert(key.clone(), value);
         }
 
@@ -351,6 +375,7 @@ impl Script {
                 .iter()
                 .map(|arg| self.resolve(arg, &variables, root, stage, control))
                 .collect::<Result<_>>()?;
+
             for (parameter, output) in processor.outputs.iter() {
                 let path =
                     PathBuf::from(self.resolve(parameter, &variables, root, stage, control)?);
@@ -359,6 +384,7 @@ impl Script {
                 ensure!(files::valid_hash(&hash), "处理器输出的 SHA-1 无效");
                 outputs.insert(path, hash);
             }
+
             let Some(executable) = executable else {
                 let dest = args
                     .windows(2)
@@ -372,6 +398,7 @@ impl Script {
                 fs::copy(mappings, dest)?;
                 continue;
             };
+
             processor.run(
                 java.as_deref().context("找不到 Java")?,
                 &executable,
@@ -379,6 +406,7 @@ impl Script {
                 &args,
                 control,
             )?;
+
             for pair in args.windows(2).filter(|pair| {
                 matches!(
                     pair[0].as_str(),
@@ -401,6 +429,7 @@ impl Script {
             ensure!(path.starts_with(stage), "修补产物路径不在临时安装目录");
             ZipArchive::new(File::open(path).context("处理器未生成修补后的客户端")?)
                 .context("修补后的客户端归档无效")?;
+
             if let Some(sha1) = variables.get("PATCHED_SHA") {
                 outputs.insert(path.to_path_buf(), sha1.clone());
             }
@@ -410,9 +439,11 @@ impl Script {
             let from = stage.join(path);
             files::verify(&from, hash, Some(*size), control)?;
         }
+
         for (path, hash) in &outputs {
             files::verify(path, hash, None, control)?;
         }
+
         let mut generated = BTreeMap::new();
         import_generated(
             &libraries,
@@ -422,6 +453,7 @@ impl Script {
             control,
             &mut generated,
         )?;
+
         Ok(generated)
     }
 
@@ -439,8 +471,10 @@ impl Script {
         {
             return Ok(literal.to_owned());
         }
+
         let mut value = String::new();
         let mut rest = original;
+
         while let Some((before, parameter)) = rest.split_once('{') {
             value.push_str(before);
             let (key, after) = parameter.split_once('}').context("未闭合的处理器变量")?;
@@ -451,7 +485,9 @@ impl Script {
             );
             rest = after;
         }
+
         value.push_str(rest);
+
         if let Some(coordinate) = value
             .strip_prefix('[')
             .and_then(|arg| arg.strip_suffix(']'))
@@ -459,12 +495,15 @@ impl Script {
             let path = Path::new("libraries").join(coordinate_path(coordinate)?);
             let to = stage.join(&path);
             fs::create_dir_all(to.parent().context("无效处理器路径")?)?;
+
             if self.inputs.contains(&path) && !to.exists() {
                 download::require(control, &path)?;
                 fs::copy(cache.join(&path), &to)?;
             }
+
             return path_arg(&to);
         }
+
         Ok(value)
     }
 }
@@ -482,6 +521,7 @@ impl Processor {
             download::require(control, &relative)?;
             let path = root.join(relative);
             ensure!(path.is_file(), "处理器缺少依赖 {coordinate}");
+
             Ok(path)
         };
         let jar = library(&self.jar)?;
@@ -492,6 +532,7 @@ impl Processor {
             .find_map(|line| line.strip_prefix("Main-Class: "))
             .map(str::trim)
             .context("处理器 JAR 缺少 Main-Class")?;
+
         ensure!(
             !entry.starts_with('-') && !entry.is_empty(),
             "处理器入口类无效"
@@ -506,12 +547,14 @@ impl Processor {
         let major = u16::from_be_bytes([header[6], header[7]]);
         let minimum_java = u8::try_from(major.saturating_sub(44).max(8))?;
         let mut classpath = vec![jar];
+
         classpath.extend(
             self.classpath
                 .iter()
                 .map(|name| library(name))
                 .collect::<Result<Vec<_>>>()?,
         );
+
         Ok(Executable {
             classpath: std::env::join_paths(classpath)?,
             main_class: entry.to_owned(),
@@ -554,6 +597,7 @@ impl Processor {
             status,
             log.trim()
         );
+
         Ok(())
     }
 }
@@ -575,13 +619,16 @@ fn import_generated(
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let kind = entry.file_type()?;
+
         if kind.is_dir() {
             import_generated(&entry.path(), stage, root, inputs, control, generated)?;
         } else if kind.is_file() {
             let path = entry.path();
             let relative = path.strip_prefix(stage)?;
+
             if !inputs.contains(relative) {
                 library_path(&slash_path(relative)?)?;
+
                 // Keep the previous write order if an output shadows a base library.
                 download::require(control, relative)?;
                 let digest = files::publish_if_damaged(
@@ -595,5 +642,6 @@ fn import_generated(
             }
         }
     }
+
     Ok(())
 }

@@ -22,11 +22,15 @@ public final class StartupModProgressTest {
     private static boolean released, waited;
 
     public static class Signals {
-        public static void showGamePrompt() { released = true; }
+        public static void showGamePrompt() {
+            released = true;
+        }
     }
 
     public static class Query {
-        public boolean isSynchronous() { return true; }
+        public boolean isSynchronous() {
+            return true;
+        }
     }
 
     public static class Confirmation {
@@ -49,6 +53,7 @@ public final class StartupModProgressTest {
             if (!released)
                 throw new AssertionError(
                         "NeoForge waited for a native dialog under the startup cover");
+
             markWaiting();
             return answer;
         }
@@ -59,12 +64,17 @@ public final class StartupModProgressTest {
             return NativeDialogs.tinyfd_messageBox("Game", "Window unavailable", "yesno", "error",
                     answer);
         }
+
         public void resize() {}
     }
 
-    public static void markWaiting() { waited = true; }
+    public static void markWaiting() {
+        waited = true;
+    }
 
-    private static String name(Class<?> type) { return type.getName().replace('.', '/'); }
+    private static String name(Class<?> type) {
+        return type.getName().replace('.', '/');
+    }
 
     private static byte[] fixture(Class<?> type) throws Exception {
         try (InputStream input = type.getResourceAsStream("/" + name(type) + ".class")) {
@@ -75,7 +85,8 @@ public final class StartupModProgressTest {
     private static byte[] rename(byte[] input, Map<String, String> names) {
         ClassWriter writer = new ClassWriter(0);
         new ClassReader(input).accept(new ClassRemapper(writer, new Remapper(Opcodes.ASM9) {
-            @Override public String map(String original) { return names.getOrDefault(original,
+            @Override
+            public String map(String original) { return names.getOrDefault(original,
                     original); }
         }), 0);
         return writer.toByteArray();
@@ -87,6 +98,7 @@ public final class StartupModProgressTest {
         Method patch = adapter.getDeclaredMethod("patch", String.class, byte[].class,
                 ClassNode.class);
         patch.setAccessible(true);
+
         return (byte[]) patch.invoke(null, HANDLER, input, null);
     }
 
@@ -95,12 +107,16 @@ public final class StartupModProgressTest {
         byte[] input = rename(fixture(type), names);
         byte[] patched = forge ? legacy(input) : StartupModProgress.patchPrompt(input);
         if (patched == null) throw new AssertionError("missed " + type.getSimpleName());
+
         Map<String, String> testNames = new HashMap<>();
         names.forEach((fixture, original) -> testNames.put(original, fixture));
         testNames.put(SIGNALS, name(Signals.class));
         byte[] runtime = rename(patched, testNames);
+
         return new ClassLoader(type.getClassLoader()) {
-            Class<?> loadFixture() { return defineClass(null, runtime, 0, runtime.length); }
+            Class<?> loadFixture() {
+                return defineClass(null, runtime, 0, runtime.length);
+            }
         }.loadFixture();
     }
 
@@ -121,19 +137,24 @@ public final class StartupModProgressTest {
     private static void verifyRealPrompts(Path forge, Path earlyDisplay) throws Exception {
         byte[] legacy = legacy(read(forge, HANDLER));
         byte[] modern = StartupModProgress.patchPrompt(read(earlyDisplay, WINDOW));
+
         if (legacy == null || modern == null)
             throw new AssertionError("unrecognized loader prompt");
+
         ClassNode handler = new ClassNode(), window = new ClassNode();
         new ClassReader(legacy).accept(handler, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         new ClassReader(modern).accept(window, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+
         if (handler.methods.stream().noneMatch(m -> m.name.equals("queryUser") &&
                 handoff(m.instructions.getFirst())))
             throw new AssertionError("Forge handoff must precede the confirmation");
+
         int dialogs = 0;
         for (MethodNode method : window.methods) {
             if (!method.name.equals("crashElegantly") &&
                     !method.name.startsWith("lambda$crashElegantly$"))
                 continue;
+
             for (AbstractInsnNode instruction : method.instructions) {
                 if (instruction instanceof MethodInsnNode call && call.owner.equals(TINYFD) &&
                         call.name.equals("tinyfd_messageBox")) {
@@ -143,6 +164,7 @@ public final class StartupModProgressTest {
                 }
             }
         }
+
         if (dialogs == 0) throw new AssertionError("no native dialogs examined");
     }
 
@@ -159,15 +181,19 @@ public final class StartupModProgressTest {
         Object early = window.getConstructor().newInstance();
         released = waited = false;
         window.getMethod("resize").invoke(early);
+
         if (released)
             throw new AssertionError("ordinary early-window operations changed the startup state");
+
         for (boolean answer : new boolean[]{false, true}) {
             released = waited = false;
             boolean result = (boolean) window.getMethod("crashElegantly", boolean.class)
                     .invoke(early, answer);
+
             if (!waited || result != answer)
                 throw new AssertionError("native dialog response changed");
         }
+
         if (args.length == 2) {
             verifyRealPrompts(Path.of(args[0]), Path.of(args[1]));
         } else if (args.length != 0) {

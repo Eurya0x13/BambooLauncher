@@ -49,9 +49,11 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
                 } catch (NoSuchMethodException modern) {
                     id = input.getClass().getMethod("id").invoke(input);
                 }
+
                 if (!player.equals(id)) return null;
                 if (method.equals("getPackedTextures")) return markers.get(service);
             }
+
             ClassLoader loader = service.getClassLoader();
             String base = "com.mojang.authlib.minecraft.MinecraftProfileTexture";
             Class<?> texture = loader.loadClass(base);
@@ -59,15 +61,20 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
                 .newInstance(url, Collections.singletonMap("model", model));
             Object cape = capeUrl == null ? null : texture.getConstructor(String.class, Map.class)
                 .newInstance(capeUrl, Collections.emptyMap());
+
             if (method.equals("getTextures")) {
                 Object key = loader.loadClass(base + "$Type").getField("SKIN").get(null);
                 if (cape == null) return Collections.singletonMap(key, skin);
+
                 Map<Object, Object> textures = new HashMap<>();
                 textures.put(key, skin);
                 textures.put(loader.loadClass(base + "$Type").getField("CAPE").get(null), cape);
+
                 return textures;
             }
+
             Class<?> state = loader.loadClass("com.mojang.authlib.SignatureState");
+
             return loader.loadClass(base + "s").getConstructor(texture, texture, texture, state)
                 .newInstance(skin, cape, null, state.getField("UNSIGNED").get(null));
         } catch (ReflectiveOperationException | IllegalStateException e) {
@@ -82,6 +89,7 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
         if (!"com/mojang/authlib/yggdrasil/YggdrasilMinecraftSessionService".equals(name)
                 && !"com/mojang/authlib/services/MinecraftServicesSessionService".equals(name))
             return null;
+
         // Some mod loaders isolate authlib. Never emit a call they cannot resolve.
         try {
             if (loader == null || loader.loadClass(LocalSkin.class.getName()) != LocalSkin.class)
@@ -89,6 +97,7 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
         } catch (ClassNotFoundException unavailable) {
             return null;
         }
+
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         reader.accept(new ClassVisitor(ASM9, writer) {
@@ -98,11 +107,13 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
                 MethodVisitor next = super.visitMethod(access, method, desc, signature, exceptions);
                 String profile = "Lcom/mojang/authlib/GameProfile;";
                 String property = "Lcom/mojang/authlib/properties/Property;";
+
                 if (!(method.equals("getTextures") && desc.equals("(" + profile + "Z)Ljava/util/Map;"))
                         && !(method.equals("getPackedTextures") && desc.equals("(" + profile + ")" + property))
                         && !(method.equals("unpackTextures") && desc.equals("(" + property
                             + ")Lcom/mojang/authlib/minecraft/MinecraftProfileTextures;")))
                     return next;
+
                 return new MethodVisitor(ASM9, next) {
                     @Override
                     public void visitCode() {
@@ -124,6 +135,7 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
                 };
             }
         }, 0);
+
         return writer.toByteArray();
     }
 }

@@ -30,8 +30,10 @@ public final class UpdateInstaller extends BroadcastReceiver {
     private static UpdatePolicy.Package describe(PackageInfo info) {
         if (info == null || info.applicationInfo == null || info.signingInfo == null
                 || info.applicationInfo.minSdkVersion > Build.VERSION.SDK_INT) return null;
+
         Signature[] signers = info.signingInfo.getApkContentsSigners();
         if (signers == null || signers.length != 1) return null;
+
         return new UpdatePolicy.Package(info.packageName,
                 info.versionName, info.getLongVersionCode(),
                 (info.applicationInfo.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0,
@@ -46,14 +48,18 @@ public final class UpdateInstaller extends BroadcastReceiver {
             String name = activity.getPackageName();
             File file = pending(activity);
             long size = file.length();
+
             if (!file.isFile() || !file.equals(file.getCanonicalFile())
                     || size <= 0 || size > UpdatePolicy.LIMIT) return REJECTED;
+
             int flags = PackageManager.GET_SIGNING_CERTIFICATES;
             if (!UpdatePolicy.accepts(describe(pm.getPackageInfo(name, flags)),
                     describe(pm.getPackageArchiveInfo(file.getPath(), flags)), version))
                 return REJECTED;
+
             if (!pm.canRequestPackageInstalls()) {
                 if (!activity.canInstallNow()) return FAILED;
+
                 activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.fromParts("package", name, null)));
                 return SETTINGS;
@@ -64,9 +70,11 @@ public final class UpdateInstaller extends BroadcastReceiver {
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setAppPackageName(name);
             params.setSize(size);
+
             if (Build.VERSION.SDK_INT >= 31) {
                 params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
             }
+
             int id = installer.createSession(params);
             boolean submitted = false;
             try (PackageInstaller.Session session = installer.openSession(id)) {
@@ -76,13 +84,16 @@ public final class UpdateInstaller extends BroadcastReceiver {
                     session.fsync(out);
                 }
                 if (!activity.canInstallNow()) return FAILED;
+
                 // PackageInstaller fills in the status and confirmation intent.
                 Intent result = new Intent(activity, UpdateInstaller.class).putExtra("session", id);
                 int options = PendingIntent.FLAG_UPDATE_CURRENT;
                 if (Build.VERSION.SDK_INT >= 31) options |= PendingIntent.FLAG_MUTABLE;
+
                 PendingIntent callback = PendingIntent.getBroadcast(activity, id, result, options);
                 session.commit(callback.getIntentSender());
                 submitted = true;
+
                 return SUBMITTED;
             } finally {
                 if (!submitted) installer.abandonSession(id);
@@ -93,11 +104,14 @@ public final class UpdateInstaller extends BroadcastReceiver {
         }
     }
 
-    @Override public void onReceive(Context context, Intent result) {
+    @Override
+    public void onReceive(Context context, Intent result) {
         int id = result.getIntExtra("session", -1);
         if (id < 0 || result.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return;
+
         int status = result.getIntExtra(PackageInstaller.EXTRA_STATUS,
                 PackageInstaller.STATUS_FAILURE);
+
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = result.getParcelableExtra(Intent.EXTRA_INTENT);
             try {
@@ -108,6 +122,7 @@ public final class UpdateInstaller extends BroadcastReceiver {
             } catch (RuntimeException error) {
                 Log.w(TAG, "Could not show install confirmation", error);
             }
+
             try {
                 context.getPackageManager().getPackageInstaller().abandonSession(id);
             } catch (RuntimeException ignored) { /* Session already closed. */ }
@@ -117,6 +132,7 @@ public final class UpdateInstaller extends BroadcastReceiver {
         } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
             return;
         }
+
         Toast.makeText(context, R.string.update_install_failed, Toast.LENGTH_LONG).show();
     }
 }

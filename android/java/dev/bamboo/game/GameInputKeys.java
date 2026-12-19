@@ -12,6 +12,7 @@ final class GameInputKeys {
         // Some internal touch sensors alternate between MOUSE and TOUCHPAD
         // on capture. Requesting capture for them causes a focus loop.
         if (!external && hasTouchArea) return false;
+
         return (sources & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE || (
                 sources & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE ||
                 (external &&
@@ -19,10 +20,13 @@ final class GameInputKeys {
     }
 
     static final int ENTER = 257, TAB = 258, BACKSPACE = 259, DELETE = 261, DOWN = 264, UP = 265;
+
     static int glfw(int key, boolean control) {
         if (control && key >= KEYCODE_A && key <= KEYCODE_Z) return 'A' + key - KEYCODE_A;
         switch (key) {
-            case KEYCODE_ENTER: case KEYCODE_NUMPAD_ENTER: return ENTER;
+            case KEYCODE_ENTER:
+            case KEYCODE_NUMPAD_ENTER:
+                return ENTER;
             case KEYCODE_TAB: return TAB;
             case KEYCODE_DEL: return BACKSPACE;
             case KEYCODE_FORWARD_DEL: return DELETE;
@@ -35,6 +39,7 @@ final class GameInputKeys {
             default: return 0;
         }
     }
+
     static float axis(float value, float flat) {
         if (!Float.isFinite(value) || flat >= 1 || Math.abs(value) <= flat) return 0;
         return Math.copySign(Math.min(1, (Math.abs(value) - flat) / (1 - flat)), value);
@@ -86,8 +91,12 @@ final class GameInputKeys {
             case KEYCODE_BUTTON_SELECT: return 294;
             case KEYCODE_BUTTON_THUMBL: return 341;
             case KEYCODE_BUTTON_THUMBR: return 'F';
-            case KEYCODE_BUTTON_R1: case KEYCODE_BUTTON_R2: return -1;
-            case KEYCODE_BUTTON_L1: case KEYCODE_BUTTON_L2: return -2;
+            case KEYCODE_BUTTON_R1:
+            case KEYCODE_BUTTON_R2:
+                return -1;
+            case KEYCODE_BUTTON_L1:
+            case KEYCODE_BUTTON_L2:
+                return -2;
             case KEYCODE_DPAD_UP: return 'W';
             case KEYCODE_DPAD_LEFT: return 'A';
             case KEYCODE_DPAD_DOWN: return 'S';
@@ -100,6 +109,7 @@ final class GameInputKeys {
         return Character.isValidCodePoint(c) && !Character.isISOControl(c)
                 && (c < Character.MIN_SURROGATE || c > Character.MAX_SURROGATE);
     }
+
     /** Physical key codes are positive. Stick and mouse slots belong to separate streams. */
     static final class Held {
         static final int MOUSE_LEFT = -10;
@@ -140,9 +150,12 @@ final class GameInputKeys {
                 } else if (character != 0) {
                     sink.key(press.code, true, mods, character);
                 }
+
                 return;
             }
+
             if (!down || code == 0) return;
+
             boolean first = !owned(code);
             presses.add(new Press(device, physical, code));
             if (first) sink.key(code, true, mods, character);

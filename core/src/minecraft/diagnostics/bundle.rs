@@ -61,12 +61,14 @@ impl Section {
             .map(|n| n.to_lowercase())
             .collect::<Vec<_>>();
         let mut text = String::new();
+
         for line in input.lines() {
             let line = line
                 .chars()
                 .filter(|c| !c.is_control() || *c == '\t')
                 .collect::<String>();
             let lower = line.to_lowercase();
+
             if DROP.is_match(&line) || names.iter().any(|name| lower.contains(name)) {
                 if !text.ends_with("[redacted]\n") {
                     text.push_str("[redacted]\n");
@@ -76,11 +78,14 @@ impl Section {
                 text.push('\n');
             }
         }
+
         Self { part, text }
     }
+
     pub fn part(&self) -> Part {
         self.part
     }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -90,6 +95,7 @@ pub fn export(folder: &Path, sections: &[Section], selected: &[Part]) -> Result<
     ensure!(!selected.is_empty(), "No sections selected");
     let mut temp = tempfile::NamedTempFile::new_in(folder)?;
     let mut zip = ZipWriter::new(temp.as_file_mut());
+
     for &part in selected {
         let section = sections
             .iter()
@@ -98,6 +104,7 @@ pub fn export(folder: &Path, sections: &[Section], selected: &[Part]) -> Result<
         zip.start_file(part.filename(), SimpleFileOptions::default())?;
         zip.write_all(section.text.as_bytes())?;
     }
+
     zip.finish()?.sync_all()?;
     let path = folder.join(format!(
         "Bamboo-diagnostics-{}.zip",
@@ -106,5 +113,6 @@ pub fn export(folder: &Path, sections: &[Section], selected: &[Part]) -> Result<
             .as_nanos()
     ));
     temp.persist_noclobber(&path)?;
+
     Ok(path)
 }

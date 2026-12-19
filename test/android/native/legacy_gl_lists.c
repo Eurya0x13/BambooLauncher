@@ -21,16 +21,20 @@ enum { PAGE_BYTES = 128 * 1024, SNAPSHOT_BYTES = PAGE_BYTES / 4, PAGE_LIMIT = 64
 
 static void count_data(GLenum target, GLsizeiptr size, const void *data, GLenum usage) {
     uploads++;
+
     if (target == GL_ARRAY_BUFFER && usage == GL_STATIC_DRAW) {
         list_vbos++;
         if (reject_page && size == PAGE_BYTES && !data) return;
     }
+
     if (target == GL_ARRAY_BUFFER && data) supplied_bytes += size;
+
     glBufferData(target, size, data, usage);
 }
 
 static void count_sub_data(GLenum target, GLintptr offset, GLsizeiptr size, const void *data) {
     uploads++;
+
     if (target == GL_ARRAY_BUFFER) {
         GLint bound;
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &bound);
@@ -38,6 +42,7 @@ static void count_sub_data(GLenum target, GLintptr offset, GLsizeiptr size, cons
         upload_offset = offset;
         supplied_bytes += size;
     }
+
     glBufferSubData(target, offset, size, data);
 }
 
@@ -63,12 +68,14 @@ static BambooLegacyGlProc resolve(const char *name) {
     if (strcmp(name, "glCopyBufferSubData") == 0) return (BambooLegacyGlProc)count_copy;
     if (strcmp(name, "glDrawArrays") == 0) return (BambooLegacyGlProc)count_draw_arrays;
     if (strcmp(name, "glDrawElements") == 0) return (BambooLegacyGlProc)count_draw_elements;
+
     return (BambooLegacyGlProc)eglGetProcAddress(name);
 }
 
 static void expect_pixel(int x, int y, int red, int green, int blue) {
     GLubyte pixel[4];
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+
     if (pixel[0] != red || pixel[1] != green || pixel[2] != blue || pixel[3] != 255) {
         fprintf(stderr, "pixel %d,%d was %u %u %u %u\n", x, y, pixel[0], pixel[1], pixel[2],
                 pixel[3]);
@@ -378,6 +385,7 @@ int main(void) {
             interleaved[j].color[i] = interleaved[j].color[3] = 255;
             memcpy(interleaved[j].position, corners + 2 * j, sizeof(interleaved[j].position));
         }
+
         glNewList(run + i, GL_COMPILE);
         glDrawArrays(GL_QUADS, 0, 4);
         glEndList();
@@ -490,6 +498,7 @@ int main(void) {
         glEndList();
         if (i == 0) first_page = uploaded_vbo;
         if (i == 4) second_page = uploaded_vbo;
+
         assert(uploaded_vbo == (i < 4 ? first_page : second_page));
         assert(upload_offset == (GLintptr)(i % 4) * SNAPSHOT_BYTES);
     }

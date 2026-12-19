@@ -17,6 +17,7 @@ use zip::ZipArchive;
 fn sha(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
+
 const MAX_IMAGE: u64 = 32 << 20;
 
 fn safe_member(path: &str) -> bool {
@@ -27,6 +28,7 @@ fn eligible(path: &str) -> bool {
     if !path.ends_with(".so") || !safe_member(path) {
         return false;
     }
+
     // Snappy uses Linux/aarch64, LZ4 uses linux/aarch64. Keep the ZIP key unchanged.
     let mut linux = false;
     for part in path.split('/') {
@@ -36,8 +38,10 @@ fn eligible(path: &str) -> bool {
         {
             return true;
         }
+
         linux = part.eq_ignore_ascii_case("linux");
     }
+
     false
 }
 
@@ -77,10 +81,12 @@ impl Plan {
                 b"mcmod.info" => loader == Loader::Forge,
                 _ => false,
             });
+
             if !valid {
                 return Ok(());
             }
         }
+
         self.archive(jar, 0, budget)
     }
 
@@ -98,42 +104,54 @@ impl Plan {
             .filter(|n| eligible(n) || (n.ends_with(".jar") && safe_member(n)))
             .map(str::to_owned)
             .collect();
+
         for name in names {
             let nested = name.ends_with(".jar");
             let Ok(entry) = jar.by_name(&name) else {
                 continue;
             };
+
             let size = entry.size();
+
             let bytes = if nested {
                 if budget.archives == 0 || !(22..=64 << 20).contains(&size) {
                     continue;
                 }
+
                 budget.archives -= 1;
                 &mut budget.nested
             } else {
                 if !(64..=MAX_IMAGE).contains(&size) {
                     continue;
                 }
+
                 &mut budget.images
             };
+
             if size > *bytes {
                 continue;
             }
+
             *bytes -= size;
             let mut data = Vec::new();
             if entry.take(size + 1).read_to_end(&mut data).is_err() || data.len() as u64 != size {
                 continue;
             }
+
             if nested {
                 if let Ok(child) = ZipArchive::new(Cursor::new(data)) {
                     self.archive(child, depth + 1, budget)?;
                 }
+
                 continue;
             }
+
             let Ok(image) = elf::parse(&data) else {
                 continue;
             };
+
             self.approved.insert(sha(&data), size);
+
             // SQLite JDBC may be relocated by a mod. Its OSInfo selects Linux-Android
             // even when the JAR only contains the Linux driver. Keep the original
             // loader in charge if an Android resource or competing provider exists.
@@ -153,10 +171,12 @@ impl Plan {
                     .and_modify(|entry| *entry = None)
                     .or_insert(fallback);
             }
+
             for (lib, versions) in image.needs {
                 self.needs.entry(lib).or_default().extend(versions);
             }
         }
+
         Ok(())
     }
 }
@@ -172,6 +192,7 @@ impl Sources<'_> {
     fn paths(&self) -> Result<BTreeMap<std::path::PathBuf, Option<Loader>>> {
         let mut paths = BTreeMap::new();
         let mods = self.game.join("mods");
+
         if matches!(
             self.loader,
             Loader::Fabric | Loader::Forge | Loader::NeoForge | Loader::Quilt
@@ -180,6 +201,7 @@ impl Sources<'_> {
             for entry in fs::read_dir(mods)? {
                 let entry = entry?;
                 let path = entry.path();
+
                 if path.extension().is_some_and(|ext| ext == "jar")
                     && !entry.file_name().to_string_lossy().starts_with('.')
                     && entry.file_type()?.is_file()
@@ -188,6 +210,7 @@ impl Sources<'_> {
                 }
             }
         }
+
         // Do not approve unrelated versions from the shared libraries cache.
         if let Ok(root) = self.libraries.canonicalize() {
             for path in self.classpath.iter().map(Path::new) {
@@ -201,6 +224,7 @@ impl Sources<'_> {
                 }
             }
         }
+
         Ok(paths)
     }
 }
@@ -217,6 +241,7 @@ fn cache_image(
     fs::create_dir_all(&dir)?;
     ensure!(root.symlink_metadata()?.is_dir() && dir.symlink_metadata()?.is_dir());
     let file = dir.join(soname);
+
     // Only the named object may be visible to ld.so, never stale siblings or symlinks.
     for entry in fs::read_dir(&dir)? {
         let entry = entry?;
@@ -225,6 +250,7 @@ fn cache_image(
             "unexpected guest cache entry"
         );
     }
+
     if let Ok(meta) = file.symlink_metadata()
         && meta.is_file()
         && meta.permissions().readonly()
@@ -237,6 +263,7 @@ fn cache_image(
             return Ok(img);
         }
     }
+
     let data = fetch()?;
     ensure!(
         data.len() as u64 <= MAX_IMAGE && sha(&data) == hash,
@@ -252,6 +279,7 @@ fn cache_image(
     temp.as_file()
         .set_permissions(fs::Permissions::from_mode(0o400))?;
     temp.persist(file)?;
+
     Ok(image)
 }
 
@@ -271,15 +299,18 @@ fn resolve(
             ensure!(image.soname.as_deref() == Some(soname.as_str()));
             paths.insert(hash);
             available.insert(soname.clone(), image.exports);
+
             for (child, required) in image.needs {
                 needs.entry(child).or_default().extend(required);
             }
         }
+
         ensure!(
             versions.is_subset(&available[&soname]),
             "incompatible GNU dependency {soname}: {versions:?}"
         );
     }
+
     Ok(paths)
 }
 
@@ -299,6 +330,7 @@ pub(super) fn prepare(
     if jar.by_name("bamboo-glibc/private-images").is_err() {
         return Ok(());
     }
+
     let mut versions = String::new();
     jar.by_name("bamboo-glibc/versions.tsv")?
         .read_to_string(&mut versions)?;
@@ -306,6 +338,7 @@ pub(super) fn prepare(
         .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t');
+
             Some((
                 fields.next()?.to_owned(),
                 fields.map(str::to_owned).collect(),
@@ -319,18 +352,22 @@ pub(super) fn prepare(
             let _ = writeln!(file, "Bamboo GNU JNI: {msg}");
         }
     };
+
     for (path, loader) in sources.paths()? {
         if let Err(err) = plan.scan(&path, loader, &mut budget) {
             warn(format!("skipping {:?}: {err}", path.file_name()));
         }
     }
+
     if plan.approved.is_empty() {
         return Ok(());
     }
+
     let mut manifest = String::new();
     for (hash, size) in plan.approved {
         manifest.push_str(&format!("{hash}\t{size}\n"));
     }
+
     let mut selected = BTreeSet::new();
     for (name, requirements) in plan.needs {
         match resolve(
@@ -342,18 +379,24 @@ pub(super) fn prepare(
             Err(err) => warn(format!("{err:#}")),
         }
     }
+
     for hash in selected {
         manifest.push_str(&format!("{hash}\tdependency\n"));
     }
+
     let mut file = tempfile::NamedTempFile::new_in(session)?;
     file.write_all(manifest.as_bytes())?;
     file.persist(session.join("guest-images.tsv"))?;
+
     for (package, data) in plan.sqlite {
         let Some(data) = data else { continue };
+
         let prefix = format!("-D{package}.lib.");
+
         if jvm.iter().any(|arg| arg.starts_with(&prefix)) {
             continue;
         }
+
         // The driver's own extraction is bypassed. Supply one launch-local file,
         // without placing a JNI library in the persistent dependency cache.
         let dir = session.join(&package);
@@ -361,5 +404,6 @@ pub(super) fn prepare(
         fs::write(dir.join("libsqlitejdbc.so"), data)?;
         jvm.push(format!("{prefix}path={}", dir.display()).into());
     }
+
     Ok(())
 }

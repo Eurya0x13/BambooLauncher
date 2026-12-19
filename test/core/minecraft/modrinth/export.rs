@@ -21,6 +21,7 @@ fn fixture(root: &Path) -> Result<ExportSource> {
         fs::create_dir_all(file.parent().unwrap())?;
         fs::write(file, data)?;
     }
+
     Ok(ExportSource {
         name: "竹林 / 生存".into(),
         game: "1.20.1".into(),
@@ -38,6 +39,7 @@ fn inspect(path: &Path) -> Result<(Index, HashSet<String>)> {
         .file_names()
         .map(|name| name.map(|name| name.into_owned()))
         .collect::<std::result::Result<_, _>>()?;
+
     Ok((index, names))
 }
 
@@ -50,6 +52,7 @@ fn export_round_trips_modrinth_references_and_explicit_overrides() -> Result<()>
     let hashes = hash_file(&mut File::open(&payload)?, size)?;
     let plan = ExportPlan::scan_with(source, |requested| {
         assert!(requested.contains(&hashes.sha1.as_str()));
+
         Ok(serde_json::from_value(serde_json::json!({
             &hashes.sha1: { "files": [{
                 "filename": "off.jar",
@@ -60,6 +63,7 @@ fn export_round_trips_modrinth_references_and_explicit_overrides() -> Result<()>
             }] }
         }))?)
     })?;
+
     assert_eq!(plan.files().len(), 4);
     let defaults = plan.write(temporary.path(), ExportOptions::default())?;
     let (index, names) = inspect(&defaults)?;
@@ -111,6 +115,7 @@ fn export_round_trips_modrinth_references_and_explicit_overrides() -> Result<()>
     assert!(defaults.is_file());
     assert!(worlds.ends_with("竹林 _ 生存 (2).mrpack"));
     assert!(full.ends_with("竹林 _ 生存 (3).mrpack"));
+
     Ok(())
 }
 
@@ -119,6 +124,7 @@ fn offline_export_previews_local_files_and_rejects_changed_content() -> Result<(
     let temporary = tempdir()?;
     let source = fixture(temporary.path())?;
     let game = source.content.join("game");
+
     #[cfg(unix)]
     std::os::unix::fs::symlink(game.join("usercache.json"), game.join("config/external"))?;
     let plan = ExportPlan::scan_with(source, |_| anyhow::bail!("offline"))?;
@@ -149,5 +155,6 @@ fn offline_export_previews_local_files_and_rejects_changed_content() -> Result<(
     assert!(error.to_string().contains("mods/local.jar"), "{error:#}");
     assert_eq!(fs::read_dir(&output)?.count(), 0);
     assert!(plan.write(&output, ExportOptions::default())?.is_file());
+
     Ok(())
 }

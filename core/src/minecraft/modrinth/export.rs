@@ -105,6 +105,7 @@ impl ExportSource {
             .then(|| game_directory::lock(&self.content))
             .transpose()?;
         let _active_game = game_directory::lock_if_present(&self.content)?;
+
         #[cfg(not(target_os = "android"))]
         game_directory::check_game_processes(&self.content)?;
         let root = self.content.join("game");
@@ -112,6 +113,7 @@ impl ExportSource {
             fs::symlink_metadata(&self.content)?.is_dir() && fs::symlink_metadata(&root)?.is_dir(),
             tr!("找不到实例游戏目录")
         );
+
         action(&root)
     }
 
@@ -129,7 +131,9 @@ impl ExportSource {
             }
         };
         let build = self.build.as_deref().context(tr!("实例缺少加载器版本"))?;
+
         dependencies.insert(loader.to_owned(), safe_name(build)?.to_owned());
+
         Ok(dependencies)
     }
 }
@@ -137,6 +141,7 @@ impl ExportSource {
 impl ExportPlan {
     pub fn scan(source: ExportSource) -> Result<Self> {
         let control = Control::default();
+
         Self::scan_with(source, |hashes| {
             post(
                 &control,
@@ -156,6 +161,7 @@ impl ExportPlan {
         let (mut entries, mut candidates, skipped_links) = source.with_game(|root| {
             let mut entries = Vec::new();
             let mut skipped_links = 0;
+
             for (roots, group) in [
                 (LOCAL_CONTENT, ExportFileKind::Local),
                 (SAVES, ExportFileKind::Save),
@@ -176,9 +182,11 @@ impl ExportPlan {
                     )?;
                 }
             }
+
             entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
             let mut paths = HashSet::new();
             let mut to_hash = Vec::new();
+
             for (index, entry) in entries.iter().enumerate() {
                 ensure!(
                     paths.insert(entry.path.to_lowercase()),
@@ -186,24 +194,29 @@ impl ExportPlan {
                     tr!("文件路径存在大小写冲突"),
                     entry.path
                 );
+
                 if downloadable(entry) {
                     to_hash.push(index);
                 }
             }
+
             let workers = thread::available_parallelism()
                 .map(|count| count.get())
                 .unwrap_or(1)
                 .clamp(1, 8)
                 .min(to_hash.len().max(1));
+
             let candidates = if workers <= 1 || to_hash.len() <= 1 {
                 let mut candidates = Vec::with_capacity(to_hash.len());
                 for index in to_hash {
                     let entry = &entries[index];
                     let mut file = source_file(root, entry)?;
                     let hashes = hash_file(&mut file, entry.size)?;
+
                     entry.unchanged(&file.metadata()?)?;
                     candidates.push((index, hashes));
                 }
+
                 candidates
             } else {
                 let next = AtomicUsize::new(0);
@@ -219,15 +232,19 @@ impl ExportPlan {
                                 let Some(&index) = to_hash_ref.get(slot) else {
                                     break;
                                 };
+
                                 let entry = &entries_ref[index];
                                 let mut file = source_file(root, entry)?;
                                 let hashes = hash_file(&mut file, entry.size)?;
+
                                 entry.unchanged(&file.metadata()?)?;
                                 local.push((index, hashes));
                             }
+
                             Ok(local)
                         }));
                     }
+
                     handles
                         .into_iter()
                         .map(|handle| {
@@ -238,12 +255,15 @@ impl ExportPlan {
                         .collect()
                 });
                 let mut candidates = Vec::with_capacity(to_hash.len());
+
                 for chunk in chunks {
                     candidates.extend(chunk?);
                 }
+
                 candidates.sort_unstable_by_key(|(index, _)| *index);
                 candidates
             };
+
             Ok((entries, candidates, skipped_links))
         })?;
 
@@ -255,6 +275,7 @@ impl ExportPlan {
         queried.dedup();
         let mut lookup_failed = false;
         let mut versions = HashMap::new();
+
         for batch in queried.chunks(64) {
             match lookup(batch) {
                 Ok(found) => versions.extend(found),
@@ -264,6 +285,7 @@ impl ExportPlan {
                 }
             }
         }
+
         for (index, hashes) in candidates {
             let entry = &mut entries[index];
             let Some(file) = versions.get(&hashes.sha1).and_then(|version| {
@@ -280,11 +302,13 @@ impl ExportPlan {
             }) else {
                 continue;
             };
+
             entry.reference = Some(Reference {
                 url: file.url.clone(),
                 hashes,
             });
         }
+
         Ok(Self {
             source,
             dependencies,
@@ -317,6 +341,7 @@ impl ExportPlan {
             .collect();
         let base = base.trim_matches(|c: char| c == '.' || c.is_whitespace());
         let filename = format!("{base}.mrpack");
+
         if !base.is_empty() && files::valid_path_component(&filename) {
             filename
         } else {
@@ -333,13 +358,16 @@ impl ExportPlan {
         let stem = name
             .strip_suffix(".mrpack")
             .expect("filename has extension");
+
         for sequence in 1.. {
             let filename = if sequence == 1 {
                 name.clone()
             } else {
                 format!("{stem} ({sequence}).mrpack")
             };
+
             let path = directory.join(filename);
+
             match temporary.persist_noclobber(&path) {
                 Ok(_) => return Ok(path),
                 Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -348,6 +376,7 @@ impl ExportPlan {
                 Err(error) => return Err(error.error.into()),
             }
         }
+
         unreachable!()
     }
 
@@ -362,6 +391,7 @@ impl ExportPlan {
         };
         let mut zip = ZipWriter::new(output);
         let mut bundled_bytes = 0;
+
         for entry in self.files.iter().filter(|entry| entry.included(options)) {
             let mut file = source_file(root, entry)?;
             if let Some(reference) = &entry.reference {
@@ -374,6 +404,7 @@ impl ExportPlan {
                 });
                 continue;
             }
+
             ensure!(
                 entry.size <= files::ARTIFACT_LIMIT,
                 "{} - {}",
@@ -382,11 +413,13 @@ impl ExportPlan {
             );
             bundled_bytes += entry.size;
             ensure!(bundled_bytes <= OVERRIDES_LIMIT, tr!("整合包配置总量过大"));
+
             let compression = if downloadable(entry) {
                 CompressionMethod::Stored
             } else {
                 CompressionMethod::Deflated
             };
+
             zip.start_file(
                 format!("overrides/{}", entry.path),
                 SimpleFileOptions::default().compression_method(compression),
@@ -400,11 +433,13 @@ impl ExportPlan {
             );
             entry.unchanged(&file.metadata()?)?;
         }
+
         let manifest = serde_json::to_vec(&index)?;
         ensure!(manifest.len() as u64 <= INDEX_LIMIT, tr!("整合包清单过大"));
         zip.start_file(INDEX_NAME, SimpleFileOptions::default())?;
         zip.write_all(&manifest)?;
         zip.finish()?;
+
         Ok(())
     }
 }
@@ -413,6 +448,7 @@ fn export_version_id() -> Result<String> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
     let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+
     Ok(format!(
         "{}-{}-{sequence}",
         now.as_nanos(),
@@ -434,6 +470,7 @@ fn scan_entry(
     skipped_links: &mut usize,
 ) -> Result<()> {
     files::archive_path(path)?;
+
     if metadata.is_dir() {
         for child in fs::read_dir(root.join(path))? {
             let child = child?;
@@ -442,9 +479,11 @@ fn scan_entry(
                 .into_string()
                 .ok()
                 .context(tr!("文件名含有无效字符"))?;
+
             if group == ExportFileKind::Save && name == "session.lock" {
                 continue;
             }
+
             let child_path = format!("{path}/{name}");
             scan_entry(
                 root,
@@ -467,6 +506,7 @@ fn scan_entry(
     } else {
         *skipped_links += 1;
     }
+
     Ok(())
 }
 
@@ -474,16 +514,20 @@ fn downloadable(entry: &ExportFile) -> bool {
     if entry.group == ExportFileKind::Save || !(1..=files::ARTIFACT_LIMIT).contains(&entry.size) {
         return false;
     }
+
     let Some((folder, name)) = entry.path.split_once('/') else {
         return false;
     };
+
     if name.contains('/') {
         return false;
     }
+
     let name = name
         .strip_suffix(".disabled")
         .unwrap_or(name)
         .to_ascii_lowercase();
+
     match folder {
         "mods" => name.ends_with(".jar"),
         "resourcepacks" | "texturepacks" | "shaderpacks" | "datapacks" => name.ends_with(".zip"),
@@ -494,6 +538,7 @@ fn downloadable(entry: &ExportFile) -> bool {
 fn source_file(root: &Path, entry: &ExportFile) -> Result<File> {
     let mut path = root.to_owned();
     let mut parts = entry.path.split('/').peekable();
+
     while let Some(part) = parts.next() {
         path.push(part);
         let metadata = fs::symlink_metadata(&path).with_context(|| entry.path.clone())?;
@@ -503,6 +548,7 @@ fn source_file(root: &Path, entry: &ExportFile) -> Result<File> {
             entry.unchanged(&file.metadata()?)?;
             return Ok(file);
         }
+
         ensure!(
             metadata.is_dir(),
             "{} - {}",
@@ -510,6 +556,7 @@ fn source_file(root: &Path, entry: &ExportFile) -> Result<File> {
             entry.path
         );
     }
+
     unreachable!("validated nonempty path")
 }
 
@@ -519,16 +566,20 @@ fn hash_file(file: &mut File, size: u64) -> Result<FileHashes> {
     let mut remaining = file.take(size + 1);
     let mut buffer = vec![0; 64 * 1024];
     let mut bytes = 0;
+
     loop {
         let read = remaining.read(&mut buffer)?;
         if read == 0 {
             break;
         }
+
         bytes += read as u64;
         sha1.update(&buffer[..read]);
         sha512.update(&buffer[..read]);
     }
+
     ensure!(bytes == size, tr!("文件已变更，请重新核对导出清单"));
+
     Ok(FileHashes {
         sha1: hex::encode(sha1.finalize()),
         sha512: hex::encode(sha512.finalize()),

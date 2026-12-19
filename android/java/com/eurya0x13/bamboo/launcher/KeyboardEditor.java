@@ -57,6 +57,7 @@ final class KeyboardEditor {
                 .flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0 ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && appInsets != null &&
                     !appInsets.isVisible(WindowInsets.Type.statusBars()));
+
         // NativeActivity owns its window's rendering surface. A separate window lets
         // Android draw the editor and keep IME focus independent of that surface.
         dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
@@ -72,20 +73,25 @@ final class KeyboardEditor {
                 Gravity.BOTTOM));
 
         field = new EditText(activity) {
-            @Override public boolean onKeyPreIme(int key, KeyEvent event) {
+            @Override
+            public boolean onKeyPreIme(int key, KeyEvent event) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && key == KeyEvent.KEYCODE_BACK &&
                         event.getAction() == KeyEvent.ACTION_UP) {
                     close(true);
                     return true;
                 }
+
                 return super.onKeyPreIme(key, event);
             }
 
-            @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+            @Override
+            public InputConnection onCreateInputConnection(EditorInfo info) {
                 InputConnection connection = super.onCreateInputConnection(info);
                 if (connection == null) return null;
+
                 return new InputConnectionWrapper(connection, false) {
-                    @Override public boolean finishComposingText() {
+                    @Override
+                    public boolean finishComposingText() {
                         boolean result = super.finishComposingText();
                         scheduleSync();
                         return result;
@@ -116,11 +122,16 @@ final class KeyboardEditor {
         field.setSelection(Math.max(0, Math.min(start, text.length())),
                 Math.max(0, Math.min(end, text.length())));
         field.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence text, int start, int count,
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count,
                     int after) {}
-            @Override public void onTextChanged(CharSequence text, int start, int before,
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before,
                     int count) {}
-            @Override public void afterTextChanged(Editable text) {
+
+            @Override
+            public void afterTextChanged(Editable text) {
                 scheduleSync();
             }
         });
@@ -139,12 +150,14 @@ final class KeyboardEditor {
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams params = window.getAttributes();
             params.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             window.setAttributes(params);
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false);
             window.setStatusBarColor(Color.TRANSPARENT);
@@ -152,17 +165,20 @@ final class KeyboardEditor {
             window.setNavigationBarContrastEnforced(false);
             overlay.setOnApplyWindowInsetsListener((view, insets) -> {
                 positionBar(insets);
+
                 if (insets.isVisible(WindowInsets.Type.ime())) {
                     imeWasVisible = true;
                 } else if (imeWasVisible) {
                     // Also handles keyboards that dismiss themselves without a Back key event.
                     overlay.post(() -> close(true));
                 }
+
                 return insets;
             });
             overlay.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
                     WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
-                @Override public WindowInsets onProgress(
+                @Override
+                public WindowInsets onProgress(
                         WindowInsets insets, List<WindowInsetsAnimation> running) {
                     positionBar(insets);
                     return insets;
@@ -182,18 +198,22 @@ final class KeyboardEditor {
         field.setTextColor(text);
         field.setHintTextColor(muted);
         field.setHighlightColor((accent & 0x00ffffff) | 0x50000000);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             field.setTextCursorDrawable(new ColorDrawable(accent) {
                 private final Paint paint = new Paint();
 
-                @Override public int getIntrinsicWidth() {
+                @Override
+                public int getIntrinsicWidth() {
                     return dp(2);
                 }
 
-                @Override public void draw(Canvas canvas) {
+                @Override
+                public void draw(Canvas canvas) {
                     Rect bounds = getBounds();
                     float height = Math.min(bounds.height(), field.getTextSize() * 1.2f);
                     float top = bounds.exactCenterY() - height / 2;
+
                     paint.setColor(getColor());
                     canvas.drawRect(bounds.left, top, bounds.right, top + height, paint);
                 }
@@ -205,10 +225,12 @@ final class KeyboardEditor {
         dialog.show();
         dialog.getWindow().setLayout(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hideStatusBar
                 && dialog.getWindow().getInsetsController() != null) {
             dialog.getWindow().getInsetsController().hide(WindowInsets.Type.statusBars());
         }
+
         field.requestFocus();
         field.post(() -> {
             if (!finished) inputMethod().showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
@@ -217,19 +239,24 @@ final class KeyboardEditor {
 
     void close(boolean accept) {
         if (finished) return;
+
         finished = true;
+
         if (accept) {
             sendUpdate(true);
         }
+
         inputMethod().hideSoftInputFromWindow(field.getWindowToken(), 0);
         dialog.dismiss();
     }
 
     private void scheduleSync() {
         if (finished || syncPosted) return;
+
         syncPosted = true;
         field.post(() -> {
             syncPosted = false;
+
             // Candidate text stays in the native editor until the IME commits it.
             if (!finished && BaseInputConnection.getComposingSpanStart(field.getText()) < 0) {
                 sendUpdate(false);
@@ -249,11 +276,13 @@ final class KeyboardEditor {
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) bar.getLayoutParams();
         int left = Math.max(safe.left, ime.left);
         int right = Math.max(safe.right, ime.right);
+
         if (params.leftMargin != left || params.rightMargin != right) {
             params.leftMargin = left;
             params.rightMargin = right;
             bar.setLayoutParams(params);
         }
+
         bar.setTranslationY(-Math.max(safe.bottom, ime.bottom));
     }
 

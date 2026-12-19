@@ -63,9 +63,11 @@ impl Progress {
     pub fn cancel(&self) {
         self.stop.store(true, Relaxed);
     }
+
     pub fn bytes(&self) -> u64 {
         self.bytes.load(Relaxed)
     }
+
     fn check(&self) -> Result<()> {
         ensure!(!self.stop.load(Relaxed), tr!("传输已取消"));
         Ok(())
@@ -91,6 +93,7 @@ impl Guard {
             .truncate(false)
             .open(path)?;
         mods.try_lock().context(tr!("另一个进程正在修改相关数据"))?;
+
         Ok(Self {
             store,
             _mods: mods,
@@ -107,18 +110,22 @@ fn accepted(key: &str, scope: Scope) -> bool {
     {
         return false;
     }
+
     let mut parts = key.split('/');
     let (Some(dir), Some(name)) = (parts.next(), parts.next()) else {
         return false;
     };
+
     if dir == "saves" {
         return scope != Scope::Content
             && parts.next().is_some()
             && !key.ends_with("/session.lock");
     }
+
     if scope == Scope::Worlds || parts.next().is_some() {
         return false;
     }
+
     let lower = name.to_ascii_lowercase();
     match dir {
         "mods" => lower.ends_with(".jar") || lower.ends_with(".jar.disabled"),
@@ -141,6 +148,7 @@ fn validate(list: &List) -> Result<()> {
     let mut seen = BTreeMap::new();
     let mut worlds = BTreeSet::new();
     let mut sum = 0u64;
+
     for (name, blob) in &list.entries {
         ensure!(
             accepted(name, list.scope) && snapshots::valid_hash(&blob.hash),
@@ -151,10 +159,12 @@ fn validate(list: &List) -> Result<()> {
             seen.insert(logical(name), name).is_none(),
             tr!("传输清单包含重名文件")
         );
+
         if let Some(path) = name.strip_prefix("saves/") {
             worlds.insert(path.split('/').next().unwrap());
         }
     }
+
     let mut names = BTreeSet::new();
     for name in worlds {
         ensure!(
@@ -165,6 +175,7 @@ fn validate(list: &List) -> Result<()> {
             tr!("传输清单无效")
         );
     }
+
     Ok(())
 }
 
@@ -173,37 +184,45 @@ fn validate(list: &List) -> Result<()> {
 fn inventory(root: &Path, scope: Scope, guard: &mut Guard, progress: &Progress) -> Result<Index> {
     let mut index = Index::new();
     let game = root.join("game");
+
     if !directory(&game, false)? {
         return Ok(index);
     }
+
     let mut stack = vec![];
     if scope != Scope::Worlds {
         stack.extend(["mods", "resourcepacks", "shaderpacks"].map(String::from));
     }
+
     if scope != Scope::Content && directory(&game.join("saves"), false)? {
         for item in fs::read_dir(game.join("saves"))? {
             let item = item?;
             if !item.file_type()?.is_dir() || !world::has_level_file(&item.path()) {
                 continue;
             }
+
             let key = item
                 .file_name()
                 .into_string()
                 .map_err(|_| anyhow::anyhow!(tr!("存档文件夹名无效")))?;
+
             if key.starts_with('.') {
                 continue;
             }
+
             let lock = backup::session_lock(&item.path())?;
             guard.sessions.insert(key.clone(), lock);
             stack.push(format!("saves/{key}"));
         }
     }
+
     while let Some(folder) = stack.pop() {
         progress.check()?;
         let parent = game.join(&folder);
         if !directory(&parent, false)? {
             continue;
         }
+
         for item in fs::read_dir(parent)? {
             progress.check()?;
             let item = item?;
@@ -213,13 +232,16 @@ fn inventory(root: &Path, scope: Scope, guard: &mut Guard, progress: &Progress) 
                 .map_err(|_| anyhow::anyhow!(tr!("传输清单无效")))?;
             let key = format!("{folder}/{name}");
             let kind = item.file_type()?;
+
             if folder.starts_with("saves/") {
                 if (name == "session.lock" && folder.matches('/').count() == 1)
                     || name == ".DS_Store"
                 {
                     continue;
                 }
+
                 ensure!(accepted(&key, scope), tr!("传输清单无效"));
+
                 if kind.is_dir() {
                     stack.push(key);
                     continue;
@@ -227,11 +249,13 @@ fn inventory(root: &Path, scope: Scope, guard: &mut Guard, progress: &Progress) 
             } else if !accepted(&key, scope) {
                 continue;
             }
+
             ensure!(kind.is_file(), tr!("备份不支持重定向路径"));
             ensure!(index.len() < LIMIT, tr!("传输清单过大"));
             index.insert(key, Blob::inspect(&item.path())?);
         }
     }
+
     Ok(index)
 }
 

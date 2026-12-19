@@ -10,6 +10,7 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let Some(key) = instance
             .directory
             .as_deref()
@@ -20,7 +21,9 @@ impl AppShell {
             self.notify_error(tr!("实例还未安装完成"), cx);
             return;
         };
+
         let title = instance.name.clone();
+
         self.confirm(
             tr!("添加桌面快捷方式"),
             tr_format!("是否为「{}」创建桌面快捷方式？", title),
@@ -51,12 +54,15 @@ impl AppShell {
         else {
             return;
         };
+
         let internal = minecraft::private_data_dir().is_ok_and(|root| dir.starts_with(root));
+
         let label = if internal {
             tr!("移至外部存储")
         } else {
             tr!("移至内部存储")
         };
+
         self.confirm(
             tr!("迁移游戏目录"),
             tr!("迁移此隔离实例的全部数据，校验通过后移除原目录。两种应用存储均会随卸载清除。")
@@ -74,6 +80,7 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(source) = self
             .library
             .instance(id)
@@ -82,6 +89,7 @@ impl AppShell {
         else {
             return;
         };
+
         let Ok(root) = (if internal {
             minecraft::data_dir()
         } else {
@@ -90,6 +98,7 @@ impl AppShell {
             self.notify_error(tr!("未检测到可用存储。"), cx);
             return;
         };
+
         self.repairing.insert(source.clone());
         self.notify_message(tr!("迁移中，请勿退出启动器。"), cx);
         let from = source.clone();
@@ -100,23 +109,28 @@ impl AppShell {
             let moved = work.await;
             let _ = view.update(cx, |v, cx| {
                 v.repairing.remove(&source);
+
                 match moved {
                     Ok(path) => {
                         let home = v.library.home == Some(id);
                         if let Some(instance) = v.library.instance_mut(id) {
                             instance.directory = Some(path);
+
                             if home && let Err(e) = store::save_home_instance(instance) {
                                 v.notify_error(e.to_string(), cx);
                                 return;
                             }
                         }
+
                         if v.detail.instance == Some(id) {
                             v.detail.health = None;
                         }
+
                         v.notify_success(tr!("迁移完成"), cx);
                     }
                     Err(e) => v.notify_error(e.to_string(), cx),
                 }
+
                 cx.notify();
             });
         })
@@ -148,6 +162,7 @@ impl AppShell {
             tr_format!("建议比例 {}% - 视距 {} 区块", a.scale, a.distance),
         ];
         let (scale, distance, heap) = (a.scale, a.distance, a.heap);
+
         Button::new("device-advice", tr!("设备性能建议"))
             .tile()
             .variant(ButtonVariant::Outline)
@@ -165,15 +180,18 @@ impl AppShell {
                         if v.instance_busy(id) {
                             return;
                         }
+
                         let Some(instance) = v.library.instance_mut(id) else {
                             return;
                         };
+
                         let mut options = instance.options.clone();
                         options.render_percent = (scale != 100).then_some(scale);
                         options.memory = Some(MemorySetting {
                             mode: MemoryMode::Manual,
                             limit_mib: heap,
                         });
+
                         if let Err(e) = store::apply_mobile_options(instance, &options, distance) {
                             v.notify_error(format!("{e:#}"), cx);
                         } else {
@@ -200,6 +218,7 @@ impl AppShell {
                 .and_then(|path| path.file_name())
                 == Some(std::ffi::OsStr::new(&folder))
         });
+
         if let Some(instance) = found.next()
             && found.next().is_none()
         {

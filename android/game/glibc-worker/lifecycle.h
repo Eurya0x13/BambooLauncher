@@ -8,17 +8,22 @@
 static inline bool bamboo_start_guest(JNIEnv *env) {
     jclass type = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorker");
     if (!type) return false;
+
     jmethodID start = (*env)->GetStaticMethodID(env, type, "startGame", "()V");
     if (start) (*env)->CallStaticVoidMethod(env, type, start);
+
     (*env)->DeleteLocalRef(env, type);
+
     return start && !(*env)->ExceptionCheck(env);
 }
 
 static inline void bamboo_finish_guest(JNIEnv *env) {
     jclass type = (*env)->FindClass(env, "dev/bamboo/game/GlibcWorker");
     if (!type) return;
+
     jmethodID finish = (*env)->GetStaticMethodID(env, type, "finishGame", "()V");
     if (finish) (*env)->CallStaticVoidMethod(env, type, finish);
+
     (*env)->DeleteLocalRef(env, type);
 }
 

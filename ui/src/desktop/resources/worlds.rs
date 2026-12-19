@@ -12,6 +12,7 @@ impl AppShell {
         let target = self.resources.target(&self.library, cx);
         let disabled = target
             .is_none_or(|instance| instance.directory.is_none() || self.instance_busy(instance.id));
+
         row()
             .gap(SPACE_S2)
             .child(
@@ -38,17 +39,20 @@ impl AppShell {
         let Some(id) = self.resources.target_id(cx) else {
             return;
         };
+
         let prompt = if folder {
             tr!("选择世界存档文件夹")
         } else {
             tr!("选择世界存档 ZIP")
         };
+
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: !folder,
             directories: folder,
             multiple: false,
             prompt: Some(prompt.into()),
         });
+
         cx.spawn_in(window, async move |view, cx| {
             let source = match selection.await {
                 Ok(Ok(Some(mut paths))) => paths
@@ -70,6 +74,7 @@ impl AppShell {
                 {
                     return;
                 }
+
                 match source {
                     Ok(Some(source)) => view.confirm_world_import(id, source, window, cx),
                     Ok(None) => {}
@@ -94,9 +99,11 @@ impl AppShell {
         else {
             return;
         };
+
         let Some(instance) = target.content_directory().map(std::path::Path::to_owned) else {
             return;
         };
+
         let filename = source.path().file_name().map_or_else(
             || tr!("所选存档").into(),
             |name| name.to_string_lossy().into_owned(),
@@ -108,6 +115,7 @@ impl AppShell {
         );
         let origin = self.resource_return_route(id);
         let request = WorldRequest { instance, source };
+
         self.confirm(
             tr!("导入世界存档"),
             description,

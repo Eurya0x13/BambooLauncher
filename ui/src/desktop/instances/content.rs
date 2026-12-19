@@ -32,6 +32,7 @@ impl ContentPage {
         let world = select(Vec::new(), None, window, cx, |view, _, _| {
             reset_scroll(&view.detail.scroll)
         });
+
         Self {
             browse_focus: cx.focus_handle(),
             query,
@@ -122,6 +123,7 @@ impl AppShell {
     ) {
         self.detail.content.backups = None;
         self.detail.content.kind = kind;
+
         if world.is_some() {
             self.detail
                 .content
@@ -132,6 +134,7 @@ impl AppShell {
                 .world
                 .update(cx, |state, cx| state.set_selected_value(&world, window, cx));
         }
+
         reset_scroll(&self.detail.scroll);
         cx.notify();
     }
@@ -146,9 +149,11 @@ impl AppShell {
         let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.detail.content;
         let id = instance.id;
+
         if let Some(backups) = &state.backups {
             return self.world_backups(page, instance, backups, cx);
         }
+
         let kind = state.kind;
         let search = state.query.read(cx).value().trim().to_lowercase();
         let world = state.world.read(cx).selected_value().copied().flatten();
@@ -187,6 +192,7 @@ impl AppShell {
                                 .state(ButtonState::disabled_if(busy))
                                 .on_click(cx.listener({
                                     let name = item.record.folder.clone();
+
                                     move |view, _, window, cx| {
                                         view.run_backup(
                                             id,
@@ -287,10 +293,12 @@ impl AppShell {
                                     view.remove_content(id, item_id, window, cx)
                                 })),
                         );
+
                     super::management::Target::Asset(item_id).wrap(id, &item.record.name, line, cx)
                 })
                 .collect()
         };
+
         let labels = ResourceKind::CONTENT.map(|category| category.label());
         let categories = crate::design_system::tabs(
             "installed-content-kinds",
@@ -410,6 +418,7 @@ impl AppShell {
                     )
                     .children(rows),
             );
+
         page.body_header(Some(toolbar)).body(results)
     }
 
@@ -427,6 +436,7 @@ impl AppShell {
         else {
             return;
         };
+
         let name = save.record.name.clone();
         self.prompt(
             tr!("重命名存档"),
@@ -450,19 +460,23 @@ impl AppShell {
                 if view.instance_busy(id) {
                     return;
                 }
+
                 let Some(instance) = view.library.instance_mut(id) else {
                     return;
                 };
+
                 let (Some(directory), Some(item)) = (
                     instance.content_directory().map(std::path::Path::to_owned),
                     instance.worlds.iter_mut().find(|item| item.id == world),
                 ) else {
                     return;
                 };
+
                 if let Err(error) = store::rename_world(&directory, &item.record.folder, &name) {
                     view.notify_error(format!("{error:#}"), cx);
                     return;
                 }
+
                 item.record.name = name;
                 view.library.sync_shared_content(id);
                 view.sync_content_worlds(id, window, cx);
@@ -481,9 +495,11 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let Some(item) = instance.assets.iter().find(|item| item.id == item_id) else {
             return;
         };
+
         let target = item
             .record
             .world
@@ -498,6 +514,7 @@ impl AppShell {
                 || tr_format!("实例「{}」", instance.name),
                 |world| tr_format!("存档「{}」", world.record.name),
             );
+
         self.confirm(
             tr!("移除内容"),
             tr_format!("从{target}移除「{}」？", item.record.name, target = target),
@@ -510,15 +527,18 @@ impl AppShell {
                 if view.instance_busy(id) {
                     return;
                 }
+
                 let Some(instance) = view.library.instance_mut(id) else {
                     return;
                 };
+
                 let (Some(directory), Some(item)) = (
                     instance.content_directory(),
                     instance.assets.iter().find(|item| item.id == item_id),
                 ) else {
                     return;
                 };
+
                 match store::remove_content(directory, &item.record) {
                     Ok(pending) => {
                         if let Some(pending) = pending {
@@ -528,6 +548,7 @@ impl AppShell {
                                 })
                                 .detach();
                         }
+
                         instance.assets.retain(|item| item.id != item_id);
                         view.library.sync_shared_content(id);
                         view.notify_success(tr!("已移除内容"), cx);

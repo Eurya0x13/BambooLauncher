@@ -75,6 +75,7 @@ impl Job {
                         tr!("接收已完成，发送端未确认。下次同步可能需要另存副本。").into(),
                     ));
                 }
+
                 Phase::Done(tr_format!(
                     "已接收 {} 个文件，实际传输 {}，另存 {} 个世界。",
                     result.files,
@@ -99,6 +100,7 @@ impl AppShell {
             },
             activity: Progress::default(),
         });
+
         if send {
             let read = cx
                 .background_executor()
@@ -125,6 +127,7 @@ impl AppShell {
         } else {
             self.detail.lan_scroll.scroll_to_bottom();
         }
+
         cx.notify();
     }
 
@@ -132,15 +135,19 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let Some(root) = instance.content_directory().map(PathBuf::from) else {
             return;
         };
+
         let Some(panel) = self.detail.lan.as_mut() else {
             return;
         };
+
         let profile = Profile {
             version: instance.version.clone(),
             loader: instance.loader,
@@ -149,6 +156,7 @@ impl AppShell {
         let token = panel.id;
         let activity = panel.activity.clone();
         let applying = matches!(job, Job::Receive(_));
+
         panel.phase = match &job {
             Job::Host(..) => Phase::Busy(tr!("正在整理传输文件"), 0),
             Job::Review(_) => Phase::Busy(tr!("正在核对两端文件"), 0),
@@ -163,6 +171,7 @@ impl AppShell {
             let outcome = task.await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.repairing.remove(&root);
+
                 if applying && outcome.is_ok() {
                     if store::reload_instance_contents(&mut view.library, id) != 0 {
                         view.notify_warning(
@@ -170,24 +179,30 @@ impl AppShell {
                             cx,
                         );
                     }
+
                     view.sync_shared_content(id, window, cx);
+
                     if view.detail.instance == Some(id) {
                         view.detail.storage = None;
                         view.detail.health = None;
                     }
                 }
+
                 if let Some(panel) = view.detail.lan.as_mut().filter(|p| p.id == token) {
                     panel.phase = outcome.unwrap_or_else(|e| Phase::Error(format!("{e:#}")));
+
                     if matches!(panel.phase, Phase::Sharing(..) | Phase::Review(..)) {
                         view.detail.lan_scroll.scroll_to_bottom();
                     }
                 } else if applying && let Ok(Phase::Done(message)) = outcome {
                     view.notify_success(message, cx);
                 }
+
                 cx.notify();
             });
         })
         .detach();
+
         // The transfer thread publishes byte counters, never direct GPUI calls.
         cx.spawn(async move |view, cx| {
             let mut bytes = 0;
@@ -199,10 +214,12 @@ impl AppShell {
                     let Some(p) = view.detail.lan.as_mut().filter(|p| p.id == token) else {
                         return false;
                     };
+
                     if view.route != Route::Detail(id) {
                         view.detail.lan = None;
                         return false;
                     }
+
                     match &p.phase {
                         Phase::Sharing(s, _) if s.stopped() => {
                             p.phase = if s.completed() {
@@ -216,13 +233,16 @@ impl AppShell {
                         Phase::Sharing(..) | Phase::Busy(..) => {}
                         _ => return false,
                     }
+
                     let now = p.activity.bytes();
                     if now != bytes {
                         bytes = now;
                         cx.notify();
                     }
+
                     true
                 });
+
                 if !matches!(keep, Ok(true)) {
                     break;
                 }
@@ -236,6 +256,7 @@ impl AppShell {
         let Some(panel) = &mut self.detail.lan else {
             return;
         };
+
         let id = panel.id;
         let pick = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -243,12 +264,14 @@ impl AppShell {
             multiple: false,
             prompt: Some(tr!("选择配对二维码").into()),
         });
+
         cx.spawn_in(window, async move |view, cx| {
             let result = match pick.await {
                 Ok(Ok(Some(mut paths))) => {
                     let Some(path) = paths.pop() else {
                         return;
                     };
+
                     cx.background_executor()
                         .spawn(async move {
                             #[cfg(target_os = "android")]
@@ -258,6 +281,7 @@ impl AppShell {
                             let path = source.path();
                             #[cfg(not(target_os = "android"))]
                             let path = path.as_path();
+
                             lan::invitation_from_image(path)
                         })
                         .await
@@ -265,6 +289,7 @@ impl AppShell {
                 Ok(Ok(None)) => return,
                 _ => Err(anyhow::anyhow!(tr!("未能打开文件选择器。"))),
             };
+
             let _ = view.update_in(cx, |view, window, cx| {
                 if let Some(panel) = view
                     .detail
@@ -278,6 +303,7 @@ impl AppShell {
                             .update(cx, |state, cx| state.set_value(code, window, cx)),
                         Err(e) => view.notify_error(e.to_string(), cx),
                     }
+
                     cx.notify();
                 }
             });
@@ -289,6 +315,7 @@ impl AppShell {
         let id = instance.id;
         let busy = self.instance_busy(id);
         let mut body = column().gap(SPACE_S2);
+
         let Some(panel) = self.detail.lan.as_ref() else {
             return body
                 .child(
@@ -318,6 +345,7 @@ impl AppShell {
                     cx,
                 )));
         };
+
         let header = row().justify_end().child(
             Button::new(
                 "lan-close",
@@ -334,7 +362,9 @@ impl AppShell {
                 cx.notify();
             })),
         );
+
         body = body.child(header);
+
         if instance.shared_directory.is_some() {
             body = body.child(status(
                 tr!("该实例使用共享目录，文件变动会影响其他共享实例。"),
@@ -342,6 +372,7 @@ impl AppShell {
                 cx,
             ));
         }
+
         match &panel.phase {
             Phase::Setup {
                 content,
@@ -390,6 +421,7 @@ impl AppShell {
                             }
                         }),
                     ));
+
                 if addresses.len() > 1 {
                     settings = settings.child(
                         Button::new("lan-addr", tr!("切换网卡"))
@@ -410,6 +442,7 @@ impl AppShell {
                             })),
                     );
                 }
+
                 body.child(settings)
                     .child(field_row(tr!("发送地址"), ip.to_string(), cx))
                     .child(TEXT_CAPTION.apply(muted(
@@ -430,6 +463,7 @@ impl AppShell {
             }
             Phase::Sharing(s, image) => {
                 let code = s.invitation.clone();
+
                 body.child(
                     row()
                         .gap(SPACE_S3)
@@ -504,6 +538,7 @@ impl AppShell {
                 ),
             Phase::Busy(text, total) => {
                 body = body.child(loading_indicator("lan-wait", *text, cx));
+
                 if *total > 0 {
                     body = body
                         .child(field_row(
@@ -518,6 +553,7 @@ impl AppShell {
                             cx,
                         ));
                 }
+
                 body
             }
             Phase::Error(e) => body.child(status(e.clone(), StatusTone::Danger, cx)),
@@ -551,6 +587,7 @@ impl AppShell {
             )));
         let count = r.files.len() + r.skipped.len() + r.copies.len() + r.updates.len();
         let pages = count.div_ceil(PAGE).max(1);
+
         for (action, name) in r
             .updates
             .iter()
@@ -563,6 +600,7 @@ impl AppShell {
         {
             body = body.child(TEXT_CAPTION.apply(div().child(format!("{action} - {name}"))));
         }
+
         if pages > 1 {
             body = body.child(
                 row()
@@ -602,6 +640,7 @@ impl AppShell {
                     ),
             );
         }
+
         body.child(TEXT_CAPTION.apply(muted(
             tr!("模组可以运行代码。仅接收来自可信设备的文件。"),
             cx,
@@ -622,6 +661,7 @@ impl AppShell {
                 if v.instance_busy(id) {
                     return;
                 }
+
                 if let Some(p) = &mut v.detail.lan
                     && matches!(p.phase, Phase::Review(..))
                     && let Phase::Review(r, _) = std::mem::replace(&mut p.phase, Phase::Code)

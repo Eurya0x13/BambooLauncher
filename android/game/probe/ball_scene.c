@@ -112,16 +112,19 @@ static GLuint compile_shader(const BambooBallScene *scene, GLenum type, const ch
                              const char *source) {
     const GLuint shader = scene->glCreateShader(type);
     if (!shader) return 0;
+
     const char *sources[] = {"#version 150\n", extra, source};
     scene->glShaderSource(shader, 3, sources, NULL);
     scene->glCompileShader(shader);
     GLint compiled = GL_FALSE;
     scene->glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
     if (compiled) return shader;
+
     char log[512] = {0};
     scene->glGetShaderInfoLog(shader, sizeof(log), NULL, log);
     __android_log_print(ANDROID_LOG_ERROR, TAG, "Ball scene shader compilation failed: %s", log);
     scene->glDeleteShader(shader);
+
     return 0;
 }
 
@@ -229,7 +232,9 @@ static bool setup_program(BambooBallScene *scene) {
     const GLuint fragment = compile_shader(scene, GL_FRAGMENT_SHADER,
                                            scene->heavy ? stage_lighting : "", fragment_source);
     const GLuint program = scene->glCreateProgram();
+
     if (!vertex || !fragment || !program) return false;
+
     scene->glAttachShader(program, vertex);
     scene->glAttachShader(program, fragment);
     scene->glBindAttribLocation(program, 0, "position");
@@ -241,6 +246,7 @@ static bool setup_program(BambooBallScene *scene) {
     scene->glDeleteShader(fragment);
     GLint linked = GL_FALSE;
     scene->glGetProgramiv(program, GL_LINK_STATUS, &linked);
+
     if (!linked) {
         char log[512] = {0};
         scene->glGetProgramInfoLog(program, sizeof(log), NULL, log);
@@ -254,11 +260,13 @@ static bool setup_program(BambooBallScene *scene) {
     scene->material = scene->glGetUniformLocation(program, "material");
     const GLint sampler = scene->glGetUniformLocation(program, "ball_texture");
     scene->glUniform1i(sampler, 0);
+
     if (scene->heavy) {
         const GLint stage_sampler = scene->glGetUniformLocation(program, "stage_texture");
         if (stage_sampler < 0) return false;
         scene->glUniform1i(stage_sampler, 1);
     }
+
     return scene->view_projection >= 0 && scene->pose >= 0 && scene->material >= 0 && sampler >= 0;
 }
 
@@ -267,16 +275,19 @@ static void build_sphere(Vertex *vertices, GLushort *indices) {
         const float v = (float)row / SPHERE_ROWS;
         const float phi = (float)M_PI * v;
         const float ring = sinf(phi), height = cosf(phi);
+
         for (unsigned column = 0; column <= SPHERE_COLUMNS; ++column) {
             const float u = (float)column / SPHERE_COLUMNS;
             const float theta = 2.f * (float)M_PI * u;
             const Vec3 normal = {ring * cosf(theta), height, ring * sinf(theta)};
+
             *vertices++ = (Vertex){
                 .position = {ball_radius * normal.x, ball_radius * normal.y,
                     ball_radius * normal.z},.normal = normal,.uv = {u, v},
             };
         }
     }
+
     for (unsigned row = 0; row < SPHERE_ROWS; ++row) {
         for (unsigned column = 0; column < SPHERE_COLUMNS; ++column) {
             const unsigned top = row * (SPHERE_COLUMNS + 1) + column;
@@ -295,6 +306,7 @@ static void quad(Vertex **cursor, Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal, V
     const Vec3 positions[] = {a, b, c, d};
     static const float uv[][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     static const unsigned order[] = {0, 1, 2, 0, 2, 3};
+
     for (unsigned i = 0; i < 6; ++i) {
         const unsigned point = order[i];
         *(*cursor)++ = (Vertex){positions[point], normal, {uv[point][0], uv[point][1]}, color};
@@ -311,6 +323,7 @@ static void box(Vertex **cursor, Vec3 lo, Vec3 hi, Vec3 tint) {
     const Vec3 left_front = {lo.x, lo.y, hi.z}, right_front = {hi.x, lo.y, hi.z};
     const Vec3 top_left_front = {lo.x, hi.y, hi.z}, top_right_front = hi;
     const Vec3 bottom_left_back = lo, bottom_right_back = {hi.x, lo.y, lo.z};
+
     top_face(cursor, lo.x, hi.x, hi.y, lo.z, hi.z, tint);
     quad(cursor, left_front, right_front, bottom_right_back, bottom_left_back, (Vec3){0, -1, 0},
          tint);
@@ -328,6 +341,7 @@ static GLsizei build_track(Vertex *vertices) {
     const Vec3 steel = {.16f, .24f, .32f}, amber = {.84f, .46f, .20f};
     const Vec3 tick = {.42f, .62f, .63f}, dash = {.30f, .49f, .52f};
     const Vec3 tiles[] = {{.20f, .31f, .40f}, {.23f, .34f, .43f}};
+
     top_face(&next, -45.f, 45.f, -.60f, -50.f, 40.f, (Vec3){.045f, .069f, .10f});
     box(&next, (Vec3){-6.72f, -.58f, -2.f}, (Vec3){6.72f, -.24f, 2.f}, charcoal);
     box(&next, (Vec3){-6.60f, -.24f, -1.84f}, (Vec3){6.60f, -.035f, 1.84f}, steel);
@@ -341,12 +355,14 @@ static GLsizei build_track(Vertex *vertices) {
         top_face(&next, x - .023f, x + .023f, .006f, -1.54f, -1.14f, tick);
         top_face(&next, x - .24f, x + .24f, .006f, -.023f, .023f, dash);
     }
+
     for (int end = -1; end <= 1; end += 2) {
         const float x = 6.40f * (float)end;
         box(&next, (Vec3){x - .095f, 0.f, -1.67f}, (Vec3){x + .095f, .21f, 1.67f}, amber);
         box(&next, (Vec3){x - .16f, .02f, -1.87f}, (Vec3){x + .16f, .44f, -1.60f}, rails);
         box(&next, (Vec3){x - .16f, .02f, 1.60f}, (Vec3){x + .16f, .44f, 1.87f}, rails);
     }
+
     return (GLsizei)(next - vertices);
 }
 
@@ -355,15 +371,18 @@ static void build_stage(Vertex *vertices, GLushort *indices, unsigned stage_star
     const float corrugation = 7.f * pi;
     const Vec3 colors[] = {{.086f, .19f, .23f}, {.11f, .22f, .25f}, {.16f, .25f, .27f}};
     unsigned first = stage_start;
+
     for (unsigned row = 0; row < STAGE_ROWS; ++row) {
         for (unsigned column = 0; column < STAGE_COLUMNS; ++column) {
             const float x = ((float)column - (STAGE_COLUMNS - 1) / 2.f) * 1.045f;
             const float y = -.53f + (float)row * 1.46f;
             const float z = -4.27f + .007f * x * x;
             const Vec3 color = colors[(row + column) % 3];
+
             for (unsigned j = 0; j <= PANEL_ROWS; ++j) {
                 const float v = (float)j / PANEL_ROWS;
                 const float rise = sinf(pi * v), slope = pi * cosf(pi * v) / panel_height;
+
                 for (unsigned i = 0; i <= PANEL_COLUMNS; ++i) {
                     const float u = (float)i / PANEL_COLUMNS;
                     const float arch = .17f * sinf(pi * u) + .047f * cosf(corrugation * u);
@@ -371,6 +390,7 @@ static void build_stage(Vertex *vertices, GLushort *indices, unsigned stage_star
                         corrugation * u)) / panel_width;
                     const float nx = -rise * tangent, ny = -slope * arch;
                     const float normal_scale = 1.f / sqrtf(nx * nx + ny * ny + 1.f);
+
                     *vertices++ = (Vertex){
                         .position = {x + (u - .5f) * panel_width, y + v * panel_height,
                             z + rise * arch},.normal = {nx * normal_scale, ny * normal_scale,
@@ -379,6 +399,7 @@ static void build_stage(Vertex *vertices, GLushort *indices, unsigned stage_star
                     };
                 }
             }
+
             for (unsigned j = 0; j < PANEL_ROWS; ++j) {
                 for (unsigned i = 0; i < PANEL_COLUMNS; ++i) {
                     const unsigned bottom = first + j * (PANEL_COLUMNS + 1) + i;
@@ -391,6 +412,7 @@ static void build_stage(Vertex *vertices, GLushort *indices, unsigned stage_star
                     *indices++ = (GLushort)top;
                 }
             }
+
             first += PANEL_VERTICES;
         }
     }
@@ -402,11 +424,13 @@ static bool setup_geometry(BambooBallScene *scene) {
     Vertex *vertices = malloc((SPHERE_VERTICES + TRACK_VERTICES + SHADOW_VERTICES +
                                stage_vertices) * sizeof(*vertices));
     GLushort *indices = malloc(index_count * sizeof(*indices));
+
     if (!vertices || !indices) {
         free(vertices);
         free(indices);
         return false;
     }
+
     build_sphere(vertices, indices);
     scene->track_count = build_track(vertices + SPHERE_VERTICES);
     Vertex *shadow = vertices + SPHERE_VERTICES + scene->track_count;
@@ -433,11 +457,13 @@ static bool setup_geometry(BambooBallScene *scene) {
         {3, offsetof(Vertex, position)}, {3, offsetof(Vertex, normal)},
         {2, offsetof(Vertex, uv)}, {3, offsetof(Vertex, color)},
     };
+
     for (GLuint i = 0; i < sizeof(attributes) / sizeof(attributes[0]); ++i) {
         scene->glVertexAttribPointer(i, attributes[i].size, GL_FLOAT, GL_FALSE, sizeof(Vertex),
                                      (const void *)attributes[i].offset);
         scene->glEnableVertexAttribArray(i);
     }
+
     return vao && vbo && index_buffer;
 }
 
@@ -454,15 +480,18 @@ static bool upload_texture(const BambooBallScene *scene, GLenum unit, GLsizei wi
     scene->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                         pixels);
     scene->glActiveTexture(GL_TEXTURE0);
+
     return texture != 0;
 }
 
 static bool setup_ball_texture(const BambooBallScene *scene) {
     GLubyte *pixels = malloc(TEXTURE_WIDTH * TEXTURE_HEIGHT * 4);
     if (!pixels) return false;
+
     static const GLubyte colors[][3] = {
         {28, 172, 160}, {27, 108, 150}, {230, 226, 197}, {237, 134, 76}, {17, 50, 68},
     };
+
     for (unsigned y = 0; y < TEXTURE_HEIGHT; ++y) {
         const unsigned band = y * 7 / TEXTURE_HEIGHT;
         for (unsigned x = 0; x < TEXTURE_WIDTH; ++x) {
@@ -470,20 +499,25 @@ static bool setup_ball_texture(const BambooBallScene *scene) {
                                     (band % 2) * (TEXTURE_WIDTH / 2)) % (TEXTURE_WIDTH * 12);
             const unsigned panel = along / TEXTURE_WIDTH;
             unsigned color = (panel + band) % 2;
+
             if ((panel + 2 * band) % 5 == 0) color = 2;
             if (band == 3 && panel % 3 == 0) color = 3;
             if (along % TEXTURE_WIDTH < 16 || (y * 7) % TEXTURE_HEIGHT < 12) color = 4;
+
             const size_t pixel = 4 * (y * TEXTURE_WIDTH + x);
             for (unsigned channel = 0; channel < 3; ++channel) {
                 const unsigned grain = (x * 17 + y * 29) % 4;
                 pixels[pixel + channel] = (GLubyte)(colors[color][channel] + grain);
             }
+
             pixels[pixel + 3] = 255;
         }
     }
+
     const bool ok = upload_texture(scene, GL_TEXTURE0, TEXTURE_WIDTH, TEXTURE_HEIGHT,
                                    GL_CLAMP_TO_EDGE, pixels);
     free(pixels);
+
     return ok;
 }
 
@@ -497,15 +531,18 @@ static bool setup_stage_texture(const BambooBallScene *scene) {
             const float waves = sinf(9.f * u + .54f * cosf(7.f * v)) * cosf(7.f * v);
             const float grain = cosf(43.f * u + 29.f * v) * sinf(31.f * v - 19.f * u);
             const size_t pixel = 4 * (y * STAGE_TEXTURE_WIDTH + x);
+
             pixels[pixel] = (GLubyte)(127.f + 75.f * waves + 24.f * grain);
             pixels[pixel + 1] = (GLubyte)(127.f + 62.f * cosf(13.f * u - 9.f * v) + 21.f * grain);
             pixels[pixel + 2] = (GLubyte)(128.f + 66.f * sinf(11.f * u + 7.f * v) + 27.f * grain);
             pixels[pixel + 3] = (GLubyte)(141.f + 59.f * waves + 40.f * grain);
         }
     }
+
     const bool ok = upload_texture(scene, GL_TEXTURE1, STAGE_TEXTURE_WIDTH, STAGE_TEXTURE_HEIGHT,
                                    GL_REPEAT, pixels);
     free(pixels);
+
     return ok;
 }
 
@@ -529,6 +566,7 @@ void bamboo_ball_scene_resize(BambooBallScene *scene, int width, int height) {
         0.f, 0.f, 2.f * far * near / (near - far), 0.f,
     };
     float combined[16] = {0};
+
     for (unsigned column = 0; column < 4; ++column) {
         for (unsigned row = 0; row < 4; ++row) {
             for (unsigned i = 0; i < 4; ++i) {
@@ -536,6 +574,7 @@ void bamboo_ball_scene_resize(BambooBallScene *scene, int width, int height) {
             }
         }
     }
+
     scene->glViewport(0, 0, width, height);
     scene->glUniformMatrix4fv(scene->view_projection, 1, GL_FALSE, combined);
 }
@@ -543,20 +582,25 @@ void bamboo_ball_scene_resize(BambooBallScene *scene, int width, int height) {
 BambooBallScene *bamboo_ball_scene_create(int width, int height, bool heavy) {
     BambooBallScene *scene = calloc(1, sizeof(*scene));
     if (!scene) return NULL;
+
     scene->heavy = heavy;
+
     if (!load_gl(scene) || !setup_program(scene) || !setup_geometry(scene) ||
         !setup_ball_texture(scene) || (heavy && !setup_stage_texture(scene))) {
         free(scene);
         return NULL;
     }
+
     bamboo_ball_scene_resize(scene, width, height);
     scene->glClearColor(.031f, .05f, .075f, 1.f);
     scene->glEnable(GL_DEPTH_TEST);
     scene->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     const GLenum error = scene->glGetError();
     if (error == GL_NO_ERROR) return scene;
+
     __android_log_print(ANDROID_LOG_ERROR, TAG, "Ball scene GL setup failed: 0x%x", error);
     free(scene);
+
     return NULL;
 }
 
@@ -564,6 +608,7 @@ void bamboo_ball_scene_prepare(BambooBallScene *scene, double elapsed_seconds, f
     const double track_half = 5.47, speed = 4.6;
     double distance = fmod(elapsed_seconds * speed, 4. * track_half);
     if (distance > 2. * track_half) distance = 4. * track_half - distance;
+
     const float angle = -(float)distance / ball_radius;
     scene->ball_x = (float)(distance - track_half);
     scene->ball_y = ball_radius + jump_height;
@@ -589,11 +634,13 @@ BambooBallSceneGeometry bamboo_ball_scene_draw(const BambooBallScene *scene) {
     BambooBallSceneGeometry submitted = {0};
     scene->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     scene->glUniform4f(scene->pose, 0.f, 0.f, 1.f, 0.f);
+
     if (scene->heavy) {
         scene->glUniform1i(scene->material, 3);
         draw_elements(scene, &submitted, STAGE_INDICES,
                       (const void *)(SPHERE_INDICES * sizeof(GLushort)));
     }
+
     scene->glUniform1i(scene->material, 0);
     draw_arrays(scene, &submitted, SPHERE_VERTICES, scene->track_count);
 
@@ -608,6 +655,7 @@ BambooBallSceneGeometry bamboo_ball_scene_draw(const BambooBallScene *scene) {
     scene->glUniform4f(scene->pose, scene->ball_x, scene->ball_y, scene->roll_cos, scene->roll_sin);
     scene->glUniform1i(scene->material, 1);
     draw_elements(scene, &submitted, SPHERE_INDICES, NULL);
+
     return submitted;
 }
 
@@ -617,6 +665,7 @@ unsigned bamboo_ball_scene_error(const BambooBallScene *scene) {
 
 BambooBallSceneGeometry bamboo_ball_scene_geometry(const BambooBallScene *scene) {
     if (!scene) return (BambooBallSceneGeometry){0};
+
     return (BambooBallSceneGeometry){
         .triangles = (SPHERE_INDICES + (unsigned)scene->track_count + SHADOW_VERTICES +
                       (scene->heavy ? STAGE_INDICES : 0)) / 3,

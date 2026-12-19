@@ -10,6 +10,7 @@ fn tags_are_independent_of_shared_game_directory_and_stale_saves_fail() -> anyho
         pinned: true,
         group: "模组测试".into(),
     };
+
     new.write(a.path(), &original)?;
     assert_eq!(Tags::read(a.path())?, new);
     assert_eq!(Tags::read(b.path())?, original);
@@ -24,8 +25,10 @@ fn tags_are_independent_of_shared_game_directory_and_stale_saves_fail() -> anyho
     );
     original.write(a.path(), &new)?;
     assert_eq!(Tags::read(a.path())?, original);
+
     Ok(())
 }
+
 #[test]
 fn recent_uses_play_time_while_groups_preserve_the_pinned_order() {
     let mut a = Entry::default();

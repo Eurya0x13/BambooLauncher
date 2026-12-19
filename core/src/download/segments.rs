@@ -55,15 +55,18 @@ fn validator(headers: &header::HeaderMap) -> Option<&header::HeaderValue> {
         if headers.get_all(header::ETAG).iter().count() != 1 {
             return None;
         }
+
         return tag
             .to_str()
             .ok()
             .filter(|tag| strong_etag(tag))
             .map(|_| tag);
     }
+
     let modified = headers.get(header::LAST_MODIFIED)?;
     let date = httpdate::parse_http_date(headers.get(header::DATE)?.to_str().ok()?).ok()?;
     let modified_at = httpdate::parse_http_date(modified.to_str().ok()?).ok()?;
+
     // A conservative margin for client caches that cannot establish a common clock.
     (date.duration_since(modified_at).ok()? >= Duration::from_secs(60)).then_some(modified)
 }
@@ -83,6 +86,7 @@ fn validator_changed(expected: &header::HeaderValue, headers: &header::HeaderMap
     } else {
         header::LAST_MODIFIED
     };
+
     headers.get(name).is_some_and(|actual| actual != expected)
 }
 
@@ -116,12 +120,15 @@ async fn range(
         .get(Some((range.start, Some(range.end - 1))), tag, control)
         .await?;
     let headers = start.elapsed();
+
     if body.response.status() == StatusCode::OK {
         return Ok((RangeBody::Full(body), headers, Duration::ZERO, 0));
     }
+
     let Some((first, last, length)) = interval(&body) else {
         return Ok((RangeBody::Changed, headers, Duration::ZERO, 0));
     };
+
     if body.response.status() != StatusCode::PARTIAL_CONTENT
         || first != range.start
         || last != (range.end.min(length) - 1)
@@ -136,6 +143,7 @@ async fn range(
     {
         return Ok((RangeBody::Changed, headers, Duration::ZERO, 0));
     }
+
     let probe = matches!(condition, Condition::Probe);
     let received_tag = probe
         .then(|| validator(body.response.headers()).cloned())
@@ -143,15 +151,19 @@ async fn range(
     let size = (last - first + 1) as usize;
     let start = Instant::now();
     let mut data = Vec::with_capacity(size);
+
     while let Some(chunk) = body.chunk(&endpoint.sample, control).await? {
         if chunk.len() > size - data.len() {
             return Ok((RangeBody::Changed, headers, Duration::ZERO, 0));
         }
+
         data.extend_from_slice(&chunk);
     }
+
     if data.len() != size {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "分块下载不完整").into());
     }
+
     // A probe needs the origin's validator. A resumed range already carries it.
     if probe {
         return Ok((
@@ -161,6 +173,7 @@ async fn range(
             length,
         ));
     }
+
     Ok((RangeBody::Data(data), headers, start.elapsed(), length))
 }
 
@@ -172,6 +185,7 @@ fn next_range(holes: &mut VecDeque<Range<u64>>, size: u64) -> Option<Range<u64>>
     if end == first.end {
         holes.pop_front();
     }
+
     Some(start..end)
 }
 
@@ -219,6 +233,7 @@ impl Checkpoint {
         {
             self.finish().await?;
         }
+
         if self.pending.is_none()
             && completed < state.total
             && (unsaved >= CHECKPOINT_BYTES || self.started.elapsed() >= CHECKPOINT_INTERVAL)
@@ -226,6 +241,7 @@ impl Checkpoint {
             writing.flush().await?;
             self.start(state, path, completed, trace_id);
         }
+
         Ok(())
     }
 
@@ -233,6 +249,7 @@ impl Checkpoint {
         if let Some(task) = self.pending.take() {
             task.await??;
         }
+
         Ok(())
     }
 }
@@ -249,6 +266,7 @@ impl Object<'_> {
     ) -> Result<Outcome> {
         let endpoint = sources.primary;
         let _window = control.until_interrupted(WINDOWS.acquire()).await??;
+
         if let Some(state) =
             range_state::State::load(path, self.digest, endpoint.url, self.size, self.limit).await?
         {
@@ -256,6 +274,7 @@ impl Object<'_> {
                 .download_holes(sources, path, state, true, control, progress, verifying)
                 .await;
         }
+
         // Loading an invalid journal may truncate the previous sparse file. The
         // caller supplies a prefix only when there was no journal.
         let length = self.size.unwrap_or(self.limit);
@@ -273,9 +292,11 @@ impl Object<'_> {
             RangeBody::Probe(data, tag) => (data, tag),
             RangeBody::Data(_) => unreachable!("range probe has no validator"),
         };
+
         if total > self.limit {
             return Ok(Outcome::Single(None));
         }
+
         let next = offset + data.len() as u64;
         let mut file = open_output(path, offset).await?;
         {
@@ -289,6 +310,7 @@ impl Object<'_> {
         let estimated = body_time.as_secs_f64() * remaining as f64 / data.len() as f64;
         let rounds = remaining.div_ceil(INITIAL_BLOCK * LANES as u64);
         let gain = estimated * (1.0 - 1.0 / LANES as f64);
+
         if let Some(tag) = tag
             && remaining >= INITIAL_BLOCK
             && headers < Duration::from_millis(250)
@@ -296,6 +318,7 @@ impl Object<'_> {
         {
             let state = range_state::State::new(self.digest, endpoint.url, total, &tag, next)?;
             drop(file);
+
             self.download_holes(sources, path, state, false, control, progress, verifying)
                 .await
         } else {
@@ -316,6 +339,7 @@ impl Object<'_> {
         let endpoint = sources.primary;
         let total = state.total;
         let tag = state.validator();
+
         // The journal remains pinned to the primary. Dates and weak tags
         // cannot authorize mixing. Only the manifest digest permits publication.
         let mut peer = sources
@@ -335,9 +359,11 @@ impl Object<'_> {
             pending: None,
         };
         let mut needs_initial_checkpoint = !confirm_validator;
+
         if needs_initial_checkpoint {
             checkpoint.start(&state, path, completed, endpoint.sample.file);
         }
+
         trace::phase(
             "range.reuse",
             endpoint.sample.file,
@@ -358,6 +384,7 @@ impl Object<'_> {
                 None => (endpoint, Condition::Primary(tag)),
             };
             let read = range(source, span.clone(), Some(total), condition, control).await;
+
             (span, alternate.is_some(), read)
         };
         let transfer: Result<Option<Outcome>> = async {
@@ -374,17 +401,21 @@ impl Object<'_> {
                                 .front()
                                 .is_some_and(|span| span.end - span.start >= MIN_BLOCK)
                     });
+
                     let size = if alternate.is_some() {
                         peer_block
                     } else {
                         block_size
                     };
+
                     let Some(span) = next_range(&mut holes, size) else {
                         break;
                     };
+
                     if alternate.is_some() {
                         peer_span = Some(span.clone());
                     }
+
                     in_flight.push(fetch(span, alternate, peer_confirmed));
                 }
 
@@ -404,24 +435,30 @@ impl Object<'_> {
                 } else {
                     in_flight.next().await
                 };
+
                 let Some((span, from_peer, result)) = next else {
                     break Ok(None);
                 };
+
                 if from_peer {
                     peer_span = None;
+
                     if !matches!(result, Ok((RangeBody::Data(_), ..))) {
                         if let Err(error) = result
                             && error.is::<super::Paused>()
                         {
                             return Err(error);
                         }
+
                         control.check_cancelled()?;
                         peer = None;
                         holes.push_front(span);
                         continue;
                     }
+
                     peer_confirmed = true;
                 }
+
                 let (body, _, elapsed, _) = result?;
                 let data = match body {
                     RangeBody::Data(data) => data,
@@ -429,12 +466,14 @@ impl Object<'_> {
                     RangeBody::Changed => break Ok(Some(Outcome::Single(None))),
                     RangeBody::Probe(..) => unreachable!("parallel range carries a validator"),
                 };
+
                 // Overlap creation of the journal with the first requests. It
                 // must exist durably before we can write any sparse regions.
                 if needs_initial_checkpoint {
                     checkpoint.finish().await?;
                     needs_initial_checkpoint = false;
                 }
+
                 {
                     let waited = trace::now();
                     let _disk = DISK.acquire().await?;
@@ -459,6 +498,7 @@ impl Object<'_> {
                 } else {
                     block_size = (block_size + target) / 2;
                 }
+
                 checkpoint
                     .after_range(&state, path, &mut writing, completed, endpoint.sample.file)
                     .await?;
@@ -466,9 +506,11 @@ impl Object<'_> {
         }
         .await;
         drop(in_flight);
+
         // Join the writer before a retry or fallback can manipulate this journal.
         checkpoint.finish().await?;
         writing.flush().await?;
+
         match transfer {
             Err(error) => {
                 if completed != checkpoint.bytes {
@@ -481,6 +523,7 @@ impl Object<'_> {
                         Some(completed),
                     );
                 }
+
                 return Err(error);
             }
             Ok(Some(fallback)) => {
@@ -496,17 +539,21 @@ impl Object<'_> {
         let verified = trace::now();
         let (length, hash) = self.prefix(path, control).await?;
         let matches = length == total && self.digest.matches(hash);
+
         trace::phase("range.verify", endpoint.sample.file, verified, Some(length));
+
         if !matches {
             drop(writing);
             range_state::reset(path).await?;
             return Ok(Outcome::Single(None));
         }
+
         control.check_cancelled()?;
         let sync = trace::now();
         writing.sync_all().await?;
         trace::phase("range.sync", endpoint.sample.file, sync, Some(length));
         range_state::clear(path).await?;
+
         Ok(Outcome::Complete(total))
     }
 }

@@ -32,10 +32,12 @@ impl ContentKind {
             let uses_shaderpacks = loaders
                 .iter()
                 .any(|name| matches!(name.as_str(), "iris" | "optifine"));
+
             if !uses_resources || uses_shaderpacks {
                 return PackDirectory::ShaderPacks;
             }
         }
+
         match self {
             Self::DataPack => PackDirectory::DataPacks,
             _ => PackDirectory::ResourcePacks,
@@ -163,6 +165,7 @@ pub(in crate::minecraft) fn stage_content(
             version: version.version_number.clone(),
         }),
     };
+
     stage_content_file(
         &request.directory,
         record,
@@ -193,9 +196,11 @@ pub(in crate::minecraft) fn stage_content_file(
     }) {
         let _ = fs::copy(cached, &path);
     }
+
     spec.fetch(directory.path(), control, Some(0))?;
     let mut archive =
         ZipArchive::new(File::open(&path)?).context(tr!("下载的内容不是有效的 ZIP 存档"))?;
+
     if record.kind == ContentKind::DataPack {
         ensure!(
             archive
@@ -204,8 +209,10 @@ pub(in crate::minecraft) fn stage_content_file(
             tr!("数据包的 ZIP 根目录缺少 pack.mcmeta")
         );
     }
+
     control.checkpoint()?;
     control.stage(Stage::Save, None);
+
     Ok(StagedContent { directory, record })
 }
 

@@ -94,9 +94,11 @@ public final class ControlProfile {
         for (BindingChoice choice : BINDING_CHOICES) {
             if (choice.code == code) return choice.display(zh);
         }
+
         if (code >= 'A' && code <= 'Z') return String.valueOf((char) code);
         if (code >= '0' && code <= '9') return String.valueOf((char) code);
         if (code >= KEY_F1 && code <= KEY_F1 + 11) return "F" + (code - KEY_F1 + 1);
+
         return zh ? "无绑定" : "Unbound";
     }
 
@@ -122,6 +124,7 @@ public final class ControlProfile {
             c.cameraHandoff = cameraHandoff;
             c.edgeGuardDp = edgeGuardDp;
             c.menuAssistEnabled = menuAssistEnabled;
+
             return c;
         }
 
@@ -129,6 +132,7 @@ public final class ControlProfile {
             sensitivityX = clampFloat(sensitivityX, 0.2f, 3.0f, 1.0f);
             sensitivityY = clampFloat(sensitivityY, 0.2f, 3.0f, 1.0f);
             if (!"distance".equals(accelMode) && !"speed".equals(accelMode)) accelMode = "fixed";
+
             slopDp = clampFloat(slopDp, 0.0f, 8.0f, 2.0f);
             edgeGuardDp = clampFloat(edgeGuardDp, 0.0f, 24.0f, 8.0f);
         }
@@ -136,6 +140,7 @@ public final class ControlProfile {
         public static LookSettings fromJson(JSONObject obj) {
             LookSettings s = new LookSettings();
             if (obj == null) return s;
+
             s.sensitivityX = (float) obj.optDouble("sensitivity_x", 1.0);
             s.sensitivityY = (float) obj.optDouble("sensitivity_y", 1.0);
             s.accelMode = obj.optString("accel_mode", "fixed");
@@ -146,6 +151,7 @@ public final class ControlProfile {
             s.edgeGuardDp = (float) obj.optDouble("edge_guard_dp", 8.0);
             s.menuAssistEnabled = obj.optBoolean("menu_assist_enabled", true);
             s.clamp();
+
             return s;
         }
 
@@ -160,6 +166,7 @@ public final class ControlProfile {
             obj.put("camera_handoff", cameraHandoff);
             obj.put("edge_guard_dp", round2(edgeGuardDp));
             obj.put("menu_assist_enabled", menuAssistEnabled);
+
             return obj;
         }
     }
@@ -224,6 +231,7 @@ public final class ControlProfile {
             w.sprintLock = sprintLock;
             w.deadzone = deadzone;
             w.sprintBinding = sprintBinding;
+
             return w;
         }
 
@@ -247,6 +255,7 @@ public final class ControlProfile {
         public static Widget fromJson(JSONObject obj) {
             Widget w = new Widget();
             if (obj == null) return w;
+
             w.id = obj.optString("id", "");
             w.kind = obj.optString("kind", "button");
             w.visibility = obj.optString("visibility", "in_game");
@@ -269,6 +278,7 @@ public final class ControlProfile {
             w.deadzone = (float) obj.optDouble("deadzone", 0.18);
             w.sprintBinding = obj.optInt("sprint_binding", KEY_LEFT_CONTROL);
             w.clamp();
+
             return w;
         }
 
@@ -295,6 +305,7 @@ public final class ControlProfile {
             obj.put("sprint_lock", sprintLock);
             obj.put("deadzone", round2(deadzone));
             obj.put("sprint_binding", sprintBinding);
+
             return obj;
         }
     }
@@ -311,6 +322,7 @@ public final class ControlProfile {
         button.x = saved == null ? 12f : (float) saved.optDouble("x", 12);
         button.y = saved == null ? 8f : (float) saved.optDouble("y", 8);
         button.clamp();
+
         return button;
     }
 
@@ -319,12 +331,15 @@ public final class ControlProfile {
         button.id = "bamboo:input";
         button.x = saved == null ? 60f : (float) saved.optDouble("x", 60);
         button.opacity = saved == null ? 0.85f : (float) saved.optDouble("opacity", 0.85);
+
         if (saved != null) {
             button.shape = saved.optString("shape", "circle");
             button.width = button.height = clampFloat((float) saved.optDouble("size", 40), 32, 80,
                     40);
         }
+
         button.clamp();
+
         return button;
     }
 
@@ -339,8 +354,15 @@ public final class ControlProfile {
         Widget input = inputButton(null);
 
         static final int HOST_BUTTONS = 2;
-        boolean isHostButton(Widget widget) { return widget == settings || widget == input; }
-        int controlCount() { return widgets.size() + HOST_BUTTONS; }
+
+        boolean isHostButton(Widget widget) {
+            return widget == settings || widget == input;
+        }
+
+        int controlCount() {
+            return widgets.size() + HOST_BUTTONS;
+        }
+
         Widget controlAt(int index) {
             if (index == widgets.size()) return input;
             if (index == widgets.size() + 1) return settings;
@@ -356,6 +378,7 @@ public final class ControlProfile {
             p.settings = settings.copy();
             p.input = input.copy();
             for (Widget w : widgets) p.widgets.add(w.copy());
+
             return p;
         }
 
@@ -372,6 +395,7 @@ public final class ControlProfile {
         public static Profile fromJson(JSONObject obj) {
             Profile p = new Profile();
             if (obj == null) return p;
+
             p.id = obj.optString("id", "two-finger");
             p.name = obj.optString("name", "Profile");
             p.preset = obj.optString("preset", "two_finger");
@@ -385,7 +409,9 @@ public final class ControlProfile {
                     if (item != null) p.widgets.add(Widget.fromJson(item));
                 }
             }
+
             p.sanitize();
+
             return p;
         }
 
@@ -402,7 +428,9 @@ public final class ControlProfile {
                     .put("x", round1(settings.x)).put("y", round1(settings.y)));
             JSONArray array = new JSONArray();
             for (Widget w : widgets) array.put(w.toJson());
+
             obj.put("widgets", array);
+
             return obj;
         }
     }
@@ -416,6 +444,7 @@ public final class ControlProfile {
             for (Profile p : profiles) {
                 if (p.id.equals(activeProfileId)) return p;
             }
+
             return profiles.get(0);
         }
 
@@ -428,12 +457,15 @@ public final class ControlProfile {
                 activeProfileId = def.activeProfileId;
                 return;
             }
+
             for (int i = 0; i < profiles.size(); i++) {
                 Profile p = profiles.get(i);
                 if (p.id == null || p.id.trim().isEmpty()) p.id = "profile-" + (i + 1);
                 if (p.name == null || p.name.trim().isEmpty()) p.name = "Profile " + (i + 1);
+
                 p.sanitize();
             }
+
             boolean found = false;
             for (Profile p : profiles) {
                 if (p.id.equals(activeProfileId)) {
@@ -441,12 +473,14 @@ public final class ControlProfile {
                     break;
                 }
             }
+
             if (!found) activeProfileId = profiles.get(0).id;
         }
 
         public static Store fromJson(JSONObject obj, boolean zh) {
             Store s = new Store();
             if (obj == null) return defaultStore(zh);
+
             s.version = obj.optInt("version", SCHEMA_VERSION);
             s.activeProfileId = obj.optString("active_profile_id", "two-finger");
             JSONArray array = obj.optJSONArray("profiles");
@@ -456,7 +490,9 @@ public final class ControlProfile {
                     if (item != null) s.profiles.add(Profile.fromJson(item));
                 }
             }
+
             s.sanitize(zh);
+
             return s;
         }
 
@@ -466,7 +502,9 @@ public final class ControlProfile {
             obj.put("active_profile_id", activeProfileId);
             JSONArray array = new JSONArray();
             for (Profile p : profiles) array.put(p.toJson());
+
             obj.put("profiles", array);
+
             return obj;
         }
     }
@@ -480,6 +518,7 @@ public final class ControlProfile {
         } catch (JSONException e) {
             Log.w(TAG, "Unable to parse control profile JSON, using default", e);
         }
+
         return defaultStore(zh).active();
     }
 
@@ -497,19 +536,24 @@ public final class ControlProfile {
         try (FileInputStream in = new FileInputStream(file)) {
             byte[] bytes = new byte[(int) Math.min(file.length(), 512 * 1024)];
             int read = 0;
+
             while (read < bytes.length) {
                 int n = in.read(bytes, read, bytes.length - read);
                 if (n <= 0) break;
                 read += n;
             }
+
             String text = new String(bytes, 0, read, StandardCharsets.UTF_8);
+
             return new JSONObject(text);
         }
     }
 
     public static boolean saveStoreFile(File file, Store store, boolean zh) {
         if (file == null || store == null) return false;
+
         store.sanitize(zh);
+
         try {
             return writeStore(file, store.toJson());
         } catch (JSONException e) {
@@ -526,6 +570,7 @@ public final class ControlProfile {
             boolean exists = file.isFile();
             JSONObject raw = exists ? readStore(file) : defaultStore(zh).toJson();
             JSONArray profiles = raw.getJSONArray("profiles");
+
             for (int i = 0; i < profiles.length(); i++) {
                 JSONObject entry = profiles.getJSONObject(i);
                 if (!live.id.equals(entry.optString("id"))) continue;
@@ -535,19 +580,25 @@ public final class ControlProfile {
                 } else {
                     JSONObject look = entry.has("look") ? entry.getJSONObject("look")
                             : new JSONObject();
+
                     if (xAxis) {
                         look.put("sensitivity_x", round2(live.look.sensitivityX));
                     } else {
                         look.put("sensitivity_y", round2(live.look.sensitivityY));
                     }
+
                     entry.put("look", look);
                 }
+
                 return writeStore(file, raw);
             }
+
             // A migrated layout may exist only in the launch request.
             if (profiles.length() >= MAX_PROFILES) return false;
+
             profiles.put(live.toJson());
             raw.put("active_profile_id", live.id);
+
             return writeStore(file, raw);
         } catch (IOException | JSONException e) {
             Log.w(TAG, "Unable to update touch sensitivity", e);
@@ -558,6 +609,7 @@ public final class ControlProfile {
     private static boolean writeStore(File file, JSONObject raw) {
         File parent = file.getAbsoluteFile().getParentFile();
         if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) return false;
+
         File tmp = null;
         try {
             tmp = File.createTempFile("touch-controls-", ".tmp", parent);
@@ -584,6 +636,7 @@ public final class ControlProfile {
         float px = w.x * density;
         float py = w.y * density;
         float left;
+
         if (w.anchor.endsWith("_right")) {
             left = viewWidth - safeRight - pw - px;
         } else if (w.anchor.endsWith("_center") || "center".equals(w.anchor)) {
@@ -591,6 +644,7 @@ public final class ControlProfile {
         } else {
             left = safeLeft + px;
         }
+
         float top;
         if (w.anchor.startsWith("bottom_")) {
             top = viewHeight - safeBottom - ph - py;
@@ -599,6 +653,7 @@ public final class ControlProfile {
         } else {
             top = safeTop + py;
         }
+
         left = clampFloat(left, safeLeft, viewWidth - safeRight - pw, safeLeft);
         top = clampFloat(top, safeTop, viewHeight - safeBottom - ph, safeTop);
         out.set(left, top, left + pw, top + ph);
@@ -613,6 +668,7 @@ public final class ControlProfile {
         float safeCenterY = safeTop + (viewHeight - safeTop - safeBottom) * 0.5f;
         boolean right = rect.centerX() >= safeCenterX;
         boolean bottom = rect.centerY() >= safeCenterY;
+
         w.anchor = (bottom ? "bottom_" : "top_") + (right ? "right" : "left");
         w.width = rect.width() / density;
         w.height = rect.height() / density;
@@ -628,10 +684,12 @@ public final class ControlProfile {
         Profile two = preset("two_finger", zh);
         Profile four = preset("four_finger", zh);
         Profile dpad = preset("classic_dpad", zh);
+
         store.profiles.add(two);
         store.profiles.add(four);
         store.profiles.add(dpad);
         store.activeProfileId = two.id;
+
         return store;
     }
 
@@ -702,6 +760,7 @@ public final class ControlProfile {
             p.widgets.add(makeButton("perspective", "F5", "top_right", 124, 12, 44, 36, "rounded",
                     KEY_F5, "down", false));
         }
+
         addMenuAssist(p, zh);
         return p;
     }
@@ -726,6 +785,7 @@ public final class ControlProfile {
         w.sprintLock = sprintLock;
         w.deadzone = 0.18f;
         w.sprintBinding = KEY_LEFT_CONTROL;
+
         return w;
     }
 
@@ -749,6 +809,7 @@ public final class ControlProfile {
         w.binding = binding;
         w.trigger = trigger;
         w.dragLook = dragLook;
+
         return w;
     }
 

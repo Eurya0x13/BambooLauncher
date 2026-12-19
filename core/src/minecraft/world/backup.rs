@@ -73,6 +73,7 @@ fn exchange_world(original: &Path, staged: &Path) -> io::Result<bool> {
         fs::{CWD, RenameFlags, renameat_with},
         io::Errno,
     };
+
     match renameat_with(CWD, original, CWD, staged, RenameFlags::EXCHANGE) {
         Ok(()) => Ok(true),
         Err(Errno::NOSYS | Errno::OPNOTSUPP | Errno::INVAL) => Ok(false),
@@ -97,11 +98,13 @@ fn policy(root: &Path) -> Result<usize> {
     if metadata(&path)?.is_none() {
         return Ok(0);
     }
+
     let count = serde_json::from_reader(snapshots::file(&path)?)?;
     ensure!(
         matches!(count, 0 | 3 | 5 | 10 | 20),
         tr!("自动备份数量无效")
     );
+
     Ok(count)
 }
 
@@ -110,6 +113,7 @@ pub(in crate::minecraft) fn session_lock(world: &Path) -> Result<Option<File>> {
     let Some(m) = metadata(&path)? else {
         return Ok(None);
     };
+
     ensure!(m.is_file(), tr!("存档锁无效"));
     let lock = File::options().read(true).write(true).open(&path)?;
     match lock.try_lock() {
@@ -117,6 +121,7 @@ pub(in crate::minecraft) fn session_lock(world: &Path) -> Result<Option<File>> {
         Err(fs::TryLockError::WouldBlock) => bail!(tr!("存档正在使用，请退出世界")),
         Err(fs::TryLockError::Error(error)) => return Err(error.into()),
     }
+
     // Java FileChannel.lock uses POSIX record locks, independent of flock on Linux.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     {
@@ -124,14 +129,17 @@ pub(in crate::minecraft) fn session_lock(world: &Path) -> Result<Option<File>> {
         let mut range: libc::flock = unsafe { std::mem::zeroed() };
         range.l_type = libc::F_WRLCK as _;
         range.l_whence = libc::SEEK_SET as _;
+
         if unsafe { libc::fcntl(lock.as_raw_fd(), libc::F_SETLK, &range) } == -1 {
             let error = io::Error::last_os_error();
             if matches!(error.raw_os_error(), Some(libc::EAGAIN | libc::EACCES)) {
                 bail!(tr!("存档正在使用，请退出世界"));
             }
+
             return Err(error.into());
         }
     }
+
     Ok(Some(lock))
 }
 
@@ -145,8 +153,10 @@ fn stamps(world: &Path) -> Result<BTreeMap<String, (u64, SystemTime)>> {
             .to_str()
             .context(tr!("存档文件夹名无效"))?
             .replace('\\', "/");
+
         set.insert(name, (meta.len(), meta.modified()?));
     }
+
     Ok(set)
 }
 
@@ -156,6 +166,7 @@ impl Store {
         let lock = game_directory::lock(content)?;
         let game = game_directory::lock_if_present(content)?;
         let path = content.join("content.lock");
+
         metadata(&path)?;
         let writer = File::options()
             .write(true)
@@ -177,12 +188,14 @@ impl Store {
             if path.extension().is_none_or(|s| s != "json") {
                 continue;
             }
+
             let id = path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or_default();
             let mut input = snapshots::file(&path)?;
             let mut bytes = Vec::new();
+
             use std::io::Read as _;
             input.read_to_end(&mut bytes)?;
             ensure!(snapshots::hash(&bytes) == id, tr!("备份清单校验失败"));
@@ -192,6 +205,7 @@ impl Store {
                 record.files.contains_key(LEVEL_FILE),
                 tr!("备份缺少 level.dat")
             );
+
             for (key, blob) in &record.files {
                 files::archive_path(key)?;
                 ensure!(
@@ -199,9 +213,12 @@ impl Store {
                     tr!("备份清单校验失败")
                 );
             }
+
             records.push((id.to_owned(), record));
         }
+
         records.sort_by_key(|(_, r)| std::cmp::Reverse(r.created));
+
         Ok(Self {
             automatic: policy(&root)?,
             objects: Objects::open(&root)?,
@@ -217,6 +234,7 @@ impl Store {
         let world = self.saves.join(folder);
         ensure!(directory(&world, false)?, tr!("目标存档不存在"));
         let session = session_lock(&world)?;
+
         self.save_locked(folder, kind, &session)
     }
 
@@ -240,14 +258,17 @@ impl Store {
         let world = self.saves.join(folder);
         let before = stamps(&world)?;
         let mut files = BTreeMap::new();
+
         for key in before.keys() {
             files.insert(key.clone(), self.objects.store(&world.join(key))?);
         }
+
         ensure!(
             before == stamps(&world)?
                 && (session.is_some() || metadata(&world.join("session.lock"))?.is_none()),
             tr!("备份期间文件发生变化，请重试")
         );
+
         if kind == Kind::Automatic
             && self
                 .records
@@ -257,6 +278,7 @@ impl Store {
         {
             return Ok(false);
         }
+
         let record = Record {
             folder: folder.to_owned(),
             created: now()?,
@@ -266,10 +288,12 @@ impl Store {
         let bytes = serde_json::to_vec(&record)?;
         let id = snapshots::hash(&bytes);
         let mut output = NamedTempFile::new_in(self.root.join("records"))?;
+
         output.write_all(&bytes)?;
         output.as_file().sync_all()?;
         output.persist_noclobber(self.root.join("records").join(format!("{id}.json")))?;
         self.records.insert(0, (id, record));
+
         Ok(true)
     }
 
@@ -297,21 +321,27 @@ impl Store {
         if self.automatic == 0 {
             return Ok(());
         }
+
         let mut counts = HashMap::new();
         let mut expired = Vec::new();
+
         for (id, r) in &self.records {
             if r.kind != Kind::Automatic {
                 continue;
             }
+
             let n = counts.entry(&r.folder).or_insert(0);
             *n += 1;
+
             if *n > self.automatic {
                 expired.push(id.clone())
             }
         }
+
         for id in expired {
             self.remove(&id)?;
         }
+
         self.collect()
     }
 
@@ -327,6 +357,7 @@ impl Store {
         let record = self.record(id)?;
         let folder = record.folder.clone();
         let parent = self.saves.parent().unwrap();
+
         directory(parent, true)?;
         crate::minecraft::storage::check_staging_space(parent, record.files.values())?;
         directory(&self.saves, true)?;
@@ -335,6 +366,7 @@ impl Store {
             .tempdir_in(parent)?;
         let new = stage.path().join("new");
         fs::create_dir(&new)?;
+
         for (key, blob) in &record.files {
             let path = new.join(files::archive_path(key)?);
             fs::create_dir_all(path.parent().unwrap())?;
@@ -342,18 +374,23 @@ impl Store {
             self.objects.copy(blob, &mut output)?;
             output.sync_all()?;
         }
+
         is_java_level(&new.join(LEVEL_FILE))?;
         let original = self.saves.join(&folder);
         let present = directory(&original, false)?;
+
         if replace && present {
             let session = session_lock(&original)?;
             self.save_locked(&folder, Kind::BeforeOverwrite, &session)?;
+
             #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
             if exchange_world(&original, &new)? {
                 return Ok(folder);
             }
+
             let old = stage.path().join("previous");
             fs::rename(&original, &old)?;
+
             if let Err(error) = fs::rename(&new, &original) {
                 if fs::rename(&old, &original).is_err() {
                     let kept = stage.keep();
@@ -362,17 +399,23 @@ impl Store {
                         kept.join("previous").display()
                     ));
                 }
+
                 return Err(error.into());
             }
+
             return Ok(folder);
         }
+
         let mut name = folder.clone();
         let mut n = 2;
+
         while metadata(&self.saves.join(&name))?.is_some() {
             name = format!("{folder} ({n})");
             n += 1;
         }
+
         fs::rename(new, self.saves.join(&name))?;
+
         Ok(name)
     }
 
@@ -392,6 +435,7 @@ impl Store {
                     .fold(0u64, |sum, b| sum.saturating_add(b.size)),
             })
             .collect();
+
         Catalog {
             backups,
             automatic: self.automatic,
@@ -402,6 +446,7 @@ impl Store {
 pub fn perform(content: &Path, action: Action) -> Result<(Catalog, Option<String>)> {
     let mut store = Store::open(content)?;
     let mut restored = None;
+
     match action {
         Action::List => (),
         Action::SetAutomatic(count) => {
@@ -422,6 +467,7 @@ pub fn perform(content: &Path, action: Action) -> Result<(Catalog, Option<String
         }
         Action::Restore { id, replace } => restored = Some(store.restore(&id, replace)?),
     }
+
     Ok((store.catalog(), restored))
 }
 
@@ -431,10 +477,12 @@ pub fn automatic(content: &Path) -> Result<usize> {
     if !directory(&root, false)? || policy(&root)? == 0 {
         return Ok(0);
     }
+
     let mut store = Store::open(content)?;
     if store.automatic == 0 || !directory(&store.saves, false)? {
         return Ok(0);
     }
+
     let mut saved = 0;
     for entry in fs::read_dir(&store.saves)? {
         let item = entry?;
@@ -446,7 +494,9 @@ pub fn automatic(content: &Path) -> Result<usize> {
             saved += usize::from(store.save(&name, Kind::Automatic)?);
         }
     }
+
     store.retain()?;
+
     Ok(saved)
 }
 
@@ -455,6 +505,7 @@ pub fn export(content: &Path, id: &str, destination: &Path) -> Result<PathBuf> {
     let record = store.record(id)?;
     let mut output = NamedTempFile::new_in(destination)?;
     let mut archive = ZipWriter::new(output.as_file_mut());
+
     for (name, blob) in &record.files {
         archive.start_file(
             name,
@@ -462,6 +513,7 @@ pub fn export(content: &Path, id: &str, destination: &Path) -> Result<PathBuf> {
         )?;
         store.objects.copy(blob, &mut archive)?;
     }
+
     archive.finish()?.sync_all()?;
     let path = destination.join(format!(
         "{}-{}.zip",
@@ -469,6 +521,7 @@ pub fn export(content: &Path, id: &str, destination: &Path) -> Result<PathBuf> {
         record.created / 1_000_000
     ));
     output.persist_noclobber(&path)?;
+
     Ok(path)
 }
 
@@ -481,6 +534,7 @@ pub fn unused(content: &Path, approval: Option<&snapshots::Unused>) -> Result<sn
     if !directory(&content.join("world-backups"), false)? {
         return Ok(snapshots::Unused::default());
     }
+
     let store = Store::open(content)?;
     let referenced = store
         .records

@@ -14,18 +14,22 @@ public final class AndroidHardware {
         if (known(identifier.getName()) || !known(soc)) {
             return identifier;
         }
+
         String manufacturer = System.getProperty("bamboo.android.socManufacturer", "").trim();
         String name = soc;
+
         if (known(manufacturer) &&
                 !soc.regionMatches(true, 0, manufacturer, 0, manufacturer.length())) {
             name = manufacturer + " " + soc;
         }
+
         // Some OSHI builds return a null vendor for ARM implementer IDs, but
         // ProcessorIdentifier's constructor requires a non-null vendor.
         String vendor = identifier.getVendor();
         if (vendor == null) {
             vendor = known(manufacturer) ? manufacturer : "";
         }
+
         return new ProcessorIdentifier(vendor, name, identifier.getFamily(),
                 identifier.getModel(), identifier.getStepping(), identifier.getProcessorID(),
                 identifier.isCpu64bit(), identifier.getVendorFreq());
@@ -36,6 +40,7 @@ public final class AndroidHardware {
         if (!cards.isEmpty() || !known(renderer)) {
             return cards;
         }
+
         return Collections.singletonList(new AndroidGraphicsCard(renderer,
                 System.getProperty("bamboo.android.glVendor", "unknown"),
                 System.getProperty("bamboo.android.glVersion", "unknown")));

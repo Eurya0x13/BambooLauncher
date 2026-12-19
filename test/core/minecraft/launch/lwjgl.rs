@@ -59,6 +59,7 @@ fn older_glfw_bindings_share_the_packaged_333_java_and_native_suite() -> Result<
             android_dependencies(&profile.id, &profile.libraries, None, &platform, "15")?;
         assert_eq!(bindings.version(), "3.3.3");
         assert_eq!(libraries.len(), 6);
+
         for (entry, name) in libraries.iter().zip(modules) {
             let pinned = compatibility_jar(&entry.library.name).unwrap();
             assert!(std::ptr::eq(entry.regular.unwrap(), pinned));
@@ -68,6 +69,7 @@ fn older_glfw_bindings_share_the_packaged_333_java_and_native_suite() -> Result<
             );
             assert!(entry.native.is_none());
         }
+
         assert_eq!(
             libraries[5].regular.unwrap().path.as_deref(),
             Some("com/example/other/1.0/other-1.0.jar")
@@ -78,6 +80,7 @@ fn older_glfw_bindings_share_the_packaged_333_java_and_native_suite() -> Result<
             android_dependencies(&profile.id, &profile.libraries, None, &platform, "15").is_err()
         );
     }
+
     Ok(())
 }
 
@@ -106,6 +109,7 @@ fn glfw_profile_preserves_mojang_freetype_and_the_unsafe_core_binding() -> Resul
             "lwjgl-freetype",
             "3.4.1-mojang-2.15.0.3",
         ));
+
         if unsafe_core {
             modules[0]["name"] = json!("org.lwjgl:lwjgl:3.4.1:unsafe");
             modules[0]["downloads"]["artifact"]["path"] =
@@ -115,6 +119,7 @@ fn glfw_profile_preserves_mojang_freetype_and_the_unsafe_core_binding() -> Resul
                     .map(|name| library("org.lwjgl", name, "3.4.1")),
             );
         }
+
         let mut game = layer(version, modules);
         let (libraries, bindings) =
             android_dependencies(&game.id, &game.libraries, None, &platform, "15")?;
@@ -128,6 +133,7 @@ fn glfw_profile_preserves_mojang_freetype_and_the_unsafe_core_binding() -> Resul
                     .is_some_and(|path| path.ends_with("lwjgl-freetype-3.4.1-mojang-2.15.0.3.jar"))
             })
         }));
+
         if unsafe_core {
             assert!(libraries.iter().any(|entry| {
                 entry.regular.is_some_and(|artifact| {
@@ -138,9 +144,11 @@ fn glfw_profile_preserves_mojang_freetype_and_the_unsafe_core_binding() -> Resul
                 })
             }));
         }
+
         game.libraries[7].name = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0".into();
         assert!(android_dependencies(&game.id, &game.libraries, None, &platform, "15").is_err());
     }
+
     Ok(())
 }
 
@@ -169,8 +177,10 @@ fn mojang_sdl_jars_keep_their_java_artifacts_and_share_the_343_native_abi() -> R
     let platform = Platform::android_arm64();
     let (libraries, profile) =
         android_dependencies(&game.id, &game.libraries, None, &platform, "15")?;
+
     assert_eq!(profile.version(), "3.4.3");
     assert_eq!(libraries.len(), game.libraries.len());
+
     for entry in libraries {
         assert!(entry.native.is_none());
         assert!(
@@ -183,10 +193,12 @@ fn mojang_sdl_jars_keep_their_java_artifacts_and_share_the_343_native_abi() -> R
                 .contains("3.4.3-mojang")
         );
     }
+
     for revision in ["3.4.3", "3.4.3-mojang-unknown"] {
         game.libraries[1].name = format!("org.lwjgl:lwjgl-sdl:{revision}");
         assert!(android_dependencies(&game.id, &game.libraries, None, &platform, "15").is_err());
     }
+
     Ok(())
 }
 
@@ -215,6 +227,7 @@ fn sdl_profile_accepts_the_mojang_freetype_binding() -> Result<()> {
     let platform = Platform::android_arm64();
     let (libraries, lwjgl) =
         android_dependencies(&game.id, &game.libraries, None, &platform, "15")?;
+
     assert_eq!(lwjgl.version(), "3.4.3");
     assert_eq!(libraries.len(), game.libraries.len());
     assert!(
@@ -230,12 +243,14 @@ fn sdl_profile_accepts_the_mojang_freetype_binding() -> Result<()> {
         .err()
         .expect("the Android SDL entry point requires the Java binding");
     assert!(error.to_string().contains("SDL3"));
+
     Ok(())
 }
 
 fn legacy_layer(version: &str, lwjgl: &str) -> Layer {
     let mut osx_lwjgl = library("org.lwjgl.lwjgl", "lwjgl", "2.9.2-nightly-20140822");
     osx_lwjgl["rules"] = json!([{"action":"allow", "os":{"name":"osx"}}]);
+
     layer(
         version,
         vec![
@@ -295,6 +310,7 @@ fn old_clients_use_the_packaged_binding_and_keep_their_original_utility_jar() ->
             ]
         );
     }
+
     Ok(())
 }
 
@@ -303,6 +319,7 @@ fn rejects_unsupported_legacy_launches_and_mixed_bindings() {
     let platform = Platform::android_arm64();
     let old = legacy_layer("1.8", LEGACY_291);
     let loader = layer("forge", Vec::new());
+
     assert!(
         android_dependencies(
             &old.id,
@@ -347,6 +364,7 @@ fn launchwrapper_reuses_the_supported_legacy_binding() -> Result<()> {
     let platform = Platform::android_arm64();
     let mut game = legacy_layer("1.12.2", LEGACY_294);
     let mut forge = layer("1.12.2-forge1.12.2-14.23.5.2847", Vec::new());
+
     forge.inherits_from = Some(game.id.clone());
     forge.main_class = Some("net.minecraft.launchwrapper.Launch".into());
     let (libraries, bindings) = android_dependencies(
@@ -384,6 +402,7 @@ fn launchwrapper_reuses_the_supported_legacy_binding() -> Result<()> {
         )
         .is_err()
     );
+
     Ok(())
 }
 
@@ -393,6 +412,7 @@ fn existing_lwjgl2_and_lwjgl3_launches_keep_their_bindings() -> Result<()> {
     let game = legacy_layer("1.12.2", LEGACY_294);
     let (libraries, bindings) =
         android_dependencies(&game.id, &game.libraries, None, &platform, "13")?;
+
     assert_eq!(bindings, Lwjgl::Legacy);
     assert!(
         libraries
@@ -430,6 +450,7 @@ fn existing_lwjgl2_and_lwjgl3_launches_keep_their_bindings() -> Result<()> {
         game.libraries[1].name = format!("org.lwjgl:{module}:{LEGACY_291}");
         assert!(android_dependencies(&game.id, &game.libraries, None, &platform, "13").is_err());
     }
+
     Ok(())
 }
 
@@ -438,6 +459,7 @@ fn legacy_294_range_matches_supported_releases() {
     for version in ["1.8.2", "1.8.9", "1.9", "1.10.2", "1.11", "1.12", "1.12.2"] {
         assert!(legacy_294_vbo_release(version), "{version}");
     }
+
     for version in [
         "1.7.10",
         "1.8",

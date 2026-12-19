@@ -37,6 +37,7 @@ impl Catalog {
     fn read(paths: &[PathBuf], control: &Control) -> Result<Self> {
         let system = run_probe(None, control).map_err(|error| format!("{error:#}"));
         let mut candidates = Vec::with_capacity(paths.len());
+
         for path in paths {
             control.check_cancelled()?;
             let devices = run_probe(Some(path), control).map_err(|error| format!("{error:#}"));
@@ -45,7 +46,9 @@ impl Catalog {
                 devices,
             });
         }
+
         control.check_cancelled()?;
+
         Ok(Self { system, candidates })
     }
 
@@ -61,6 +64,7 @@ impl Catalog {
             ),
             Err(error) => format!("{name} - {error}"),
         };
+
         std::iter::once(display(tr!("系统默认"), &self.system))
             .chain(self.candidates.iter().map(|candidate| {
                 display(&candidate.path.display().to_string(), &candidate.devices)
@@ -83,6 +87,7 @@ impl Catalog {
                 })
             })
         };
+
         if let VulkanDriver::Manifest(path) = driver {
             if let Some(candidate) = self
                 .candidates
@@ -95,6 +100,7 @@ impl Catalog {
                     devices: candidate.devices.as_ref().ok()?,
                 });
             }
+
             warnings.push(
                 if usable(&self.system) {
                     tr!("所选 Vulkan 驱动未通过检查，改用系统默认 Vulkan 驱动。")
@@ -104,7 +110,9 @@ impl Catalog {
                 .into(),
             );
         }
+
         usable(&self.system).then_some(())?;
+
         Some(Pick {
             manifest: None,
             devices: self.system.as_ref().ok()?,
@@ -122,6 +130,7 @@ struct Pick<'a> {
 /// performs its own scan so that it sees changes made since settings were opened.
 pub fn menu_drivers(paths: &[PathBuf]) -> Vec<(PathBuf, String)> {
     let control = Control::default();
+
     paths
         .iter()
         .filter_map(|path| {
@@ -145,20 +154,24 @@ fn manifest_environment(command: &mut Command, path: &Path) {
 fn run_probe(path: Option<&Path>, control: &Control) -> Result<Vec<Device>> {
     control.check_cancelled()?;
     let mut output = tempfile::tempfile()?;
+
     // A rebuild can unlink the running binary. Linux can still execute its inode
     // through procfs, while current_exe() may return a stale "(deleted)" path.
     #[cfg(target_os = "linux")]
     let mut command = Command::new("/proc/self/exe");
     #[cfg(not(target_os = "linux"))]
     let mut command = Command::new(std::env::current_exe()?);
+
     command
         .arg(PROBE_ARGUMENT)
         .stdin(Stdio::null())
         .stdout(output.try_clone()?)
         .stderr(Stdio::null());
+
     if let Some(path) = path {
         manifest_environment(&mut command, path);
     }
+
     let mut child = command.spawn().context(tr!("无法启动 Vulkan 探测进程"))?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let status = loop {
@@ -176,6 +189,7 @@ fn run_probe(path: Option<&Path>, control: &Control) -> Result<Vec<Device>> {
             }
         }
     };
+
     ensure!(
         status.success(),
         "{}",
@@ -191,11 +205,13 @@ fn run_probe(path: Option<&Path>, control: &Control) -> Result<Vec<Device>> {
         .context(tr!("Vulkan 探测进程未返回结果"))?;
     let devices: Devices = serde_json::from_slice(payload)?;
     let devices = devices.map_err(anyhow::Error::msg)?;
+
     ensure!(
         !devices.is_empty(),
         "{}",
         tr!("未检测到可用于图形渲染的 Vulkan 设备")
     );
+
     Ok(devices)
 }
 
@@ -236,6 +252,7 @@ pub(super) fn configure(
     let catalog = needs_vulkan_probe(host, request, java_arch)
         .then(|| Catalog::read(&host.vulkan_drivers, control))
         .transpose()?;
+
     Ok(configure_from_catalog(
         host,
         command,
@@ -267,12 +284,15 @@ fn configure_from_catalog(
     let opengl = game.requested_opengl();
     let compatible = java_matches_host(java_arch);
     let zink = opengl == OpenGlRenderer::Zink && host.zink && compatible;
+
     let pick = if native && backend_option && compatible {
         catalog.and_then(|catalog| catalog.pick(&game.vulkan, requirements, warnings))
     } else {
         None
     };
+
     let use_native = pick.is_some();
+
     if native && !backend_option {
         warnings
             .push(tr!("原生 Vulkan 检查从 Minecraft 26.2 正式版起生效，本次使用 OpenGL。").into());
@@ -294,18 +314,23 @@ fn configure_from_catalog(
         if !zink {
             return None;
         }
+
         let mut gl_warnings = Vec::new();
         let choice = catalog?.pick(&game.vulkan, None, &mut gl_warnings);
+
         if !native || !backend_option {
             warnings.extend(gl_warnings);
         }
+
         choice
     });
     let requirements = requirements.filter(|_| use_native);
+
     if let Some(pick) = pick {
         if let Some(path) = pick.manifest {
             manifest_environment(command, path);
         }
+
         diagnostics.push(tr_format!(
             "启动选用的 Vulkan ICD - {} - {}",
             pick.manifest
@@ -319,9 +344,11 @@ fn configure_from_catalog(
                 .join(" / ")
         ));
     }
+
     if backend_option {
         set_backend(args, if use_native { "vulkan" } else { "opengl" });
     }
+
     let renderer = if opengl == OpenGlRenderer::Zink && (!zink || pick.is_none()) {
         warnings.push(
             tr!("当前宿主没有检测到 Mesa Zink 与可用 Vulkan 驱动，已回退到系统 OpenGL。").into(),
@@ -330,8 +357,10 @@ fn configure_from_catalog(
     } else {
         opengl
     };
+
     // Minecraft retries OpenGL inside the same JVM after vkCreateDevice fails.
     let label = host.apply_opengl(command, renderer, warnings);
+
     if use_native {
         diagnostics.push(tr_format!("备用 OpenGL 渲染器 - {}", label));
         gpu::configure(
@@ -343,12 +372,14 @@ fn configure_from_catalog(
         );
         return (tr!("原生 Vulkan 优先"), diagnostics);
     }
+
     let backend = match renderer {
         OpenGlRenderer::LlvmPipe if host.software_gl => gpu::Backend::Software,
         OpenGlRenderer::Zink if host.zink => gpu::Backend::Zink,
         _ => gpu::Backend::OpenGl,
     };
     gpu::configure(command, &game.gpu, backend, &mut diagnostics, warnings);
+
     (label, diagnostics)
 }
 

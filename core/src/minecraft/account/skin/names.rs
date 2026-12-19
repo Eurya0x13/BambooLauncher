@@ -27,6 +27,7 @@ fn taken(dir: &Path, except: &Path, reserved: &[&str]) -> Result<HashSet<String>
         for file in fs::read_dir(dir)? {
             let file = file?;
             let path = file.path();
+
             if path != except
                 && path.extension().is_some_and(|ext| ext == "json")
                 && file.file_type()?.is_file()
@@ -39,6 +40,7 @@ fn taken(dir: &Path, except: &Path, reserved: &[&str]) -> Result<HashSet<String>
             }
         }
     }
+
     Ok(names)
 }
 
@@ -47,11 +49,13 @@ pub(super) fn rename(path: &Path, value: &str, reserved: &[&str]) -> Result<Stri
     if let Some(message) = error(value) {
         bail!("{message}");
     }
+
     let names = taken(path.parent().unwrap(), path, reserved)?;
     ensure!(
         !names.contains(&value.to_lowercase()),
         tr!("库中已有同名条目。")
     );
+
     Ok(value.to_owned())
 }
 
@@ -64,6 +68,7 @@ pub(super) fn imported(path: &Path, source: &Path, reserved: &[&str]) -> Result<
         .filter(|c| !c.is_control())
         .take(LIMIT)
         .collect::<String>();
+
     for number in 1.. {
         let name = if stem.trim().is_empty() {
             format!("{number:02}")
@@ -74,16 +79,19 @@ pub(super) fn imported(path: &Path, source: &Path, reserved: &[&str]) -> Result<
             let prefix: String = stem.chars().take(LIMIT - suffix.len()).collect();
             format!("{}{suffix}", prefix.trim_end())
         };
+
         if !names.contains(&name.to_lowercase()) {
             return Ok(name);
         }
     }
+
     unreachable!()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn handles_empty_reserved_and_long_unicode_names() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -96,11 +104,13 @@ mod tests {
         let long = "竹".repeat(80);
         let source = format!("{long}.png");
         let name = imported(&path, Path::new(&source), &[&"竹".repeat(64)])?;
+
         assert_eq!(name.chars().count(), 64);
         assert!(name.ends_with(" (2)"));
         assert!(error("  ").is_some());
         assert!(error("a\nb").is_some());
         assert!(error(&long).is_some());
+
         Ok(())
     }
 }

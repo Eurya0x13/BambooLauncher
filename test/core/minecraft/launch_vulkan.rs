@@ -7,6 +7,7 @@ use ash::vk;
 
 fn device(vulkan_version: u32, native_features: bool) -> Device {
     let strings = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
+
     Device {
         name: "Test GPU".into(),
         vendor_id: 0,
@@ -52,6 +53,7 @@ fn verified_client_requirements_change_with_the_minecraft_version() {
     };
     let diagnostic =
         |device: &Device, version: &str| device.diagnostic(native_requirements(version));
+
     device
         .features
         .retain(|feature| feature != "fillModeNonSolid");
@@ -163,6 +165,7 @@ fn plan(request: Request, catalog: Catalog) -> (Command, Vec<String>, Vec<String
         catalog,
         &mut warnings,
     );
+
     (command, args, warnings, diagnostics)
 }
 
@@ -190,6 +193,7 @@ fn automatic_api_follows_the_client_and_keeps_explicit_preferences() {
         );
         assert_eq!(args.last().unwrap(), expected, "{version} {api:?}");
     }
+
     assert_eq!(
         serde_json::to_string(&GraphicsApi::Auto).unwrap(),
         r#""auto""#
@@ -275,9 +279,11 @@ fn legacy_game_versions_keep_valid_arguments_and_legacy_settings_keep_zink() {
     for version in ["1.12.2", "26.1.2", "26.2-snapshot-2", "26.2-rc-1", "26.2-"] {
         assert!(!accepts_graphics_backend(version), "{version}");
     }
+
     for version in ["26.2", "26.2.1", "26.3", "26.4-pre-1"] {
         assert!(accepts_graphics_backend(version), "{version}");
     }
+
     let (command, args, warnings, details) = plan(
         request(
             GraphicsApi::Vulkan,

@@ -39,9 +39,11 @@ impl Selector {
     pub(super) fn new(lua: &Lua, options: &Table) -> Result<Self> {
         let items: Vec<Item> = lua.from_value(options.raw_get("items")?)?;
         let mut keys = HashSet::with_capacity(items.len());
+
         if items.iter().any(|item| !keys.insert(item.value.as_str())) {
             return Err(Error::runtime("select item values must be unique"));
         }
+
         let select = Self {
             label: options.raw_get::<String>("label")?.into(),
             placeholder: options
@@ -55,6 +57,7 @@ impl Selector {
             mounted: None,
         };
         select.selection()?;
+
         Ok(select)
     }
 
@@ -62,6 +65,7 @@ impl Selector {
         let Some(key) = self.value.get().optional_text()? else {
             return Ok(None);
         };
+
         self.items
             .iter()
             .position(|item| item.value == key)
@@ -80,6 +84,7 @@ impl Selector {
             cx.new(|cx| SelectFieldState::new(choices, selected, window, cx).searchable(false));
         let value = self.value.clone();
         let on_change = self.on_change.clone();
+
         cx.subscribe_in(&entity, window, move |view, _, event, window, cx| {
             let SelectEvent::Confirm(next) = event;
             if value
@@ -89,6 +94,7 @@ impl Selector {
             {
                 return;
             }
+
             value.set(next.clone().map_or(Scalar::Nil, Scalar::Text));
             let result = on_change
                 .as_ref()
@@ -97,6 +103,7 @@ impl Selector {
         })
         .detach();
         self.mounted = Some(entity);
+
         Ok(())
     }
 
@@ -113,17 +120,20 @@ impl Selector {
         let entity = self.mounted.as_ref().expect("select is mounted");
         let value_changed =
             entity.read(cx).selected_value() != next.map(|index| &self.items[index].value);
+
         if value_changed {
             entity.update(cx, |state, cx| {
                 state.set_selected_index(next.map(IndexPath::new), window, cx)
             });
         }
+
         Ok(value_changed | self.disabled.refresh()?)
     }
 
     pub(super) fn render(&self, id: usize, style: &Style, cx: &Context<LuaView>) -> AnyElement {
         let colors = palette(cx);
         let entity = self.mounted.as_ref().expect("select is mounted");
+
         style
             .apply(
                 TEXT_BODY.apply(
@@ -164,6 +174,7 @@ impl Slider {
         let max = options.raw_get::<Option<f32>>("max")?.unwrap_or(100.);
         let step = options.raw_get::<Option<f32>>("step")?.unwrap_or(1.);
         let range = max - min;
+
         if !range.is_finite()
             || range <= 0.
             || !step.is_finite()
@@ -174,6 +185,7 @@ impl Slider {
                 "slider requires finite min < max and a positive, finite step",
             ));
         }
+
         let slider = Self {
             label: options.raw_get::<String>("label")?.into(),
             value: State::from_value(lua, options.raw_get("value")?, Scalar::Number(min.into()))?,
@@ -184,6 +196,7 @@ impl Slider {
             mounted: None,
         };
         slider.position()?;
+
         Ok(slider)
     }
 
@@ -206,6 +219,7 @@ impl Slider {
         });
         let value = self.value.clone();
         let on_change = self.on_change.clone();
+
         cx.subscribe_in(&entity, window, move |view, _, event, window, cx| {
             if let SliderEvent::Change(next) = event {
                 let next = f64::from(next.end());
@@ -218,21 +232,26 @@ impl Slider {
         })
         .detach();
         self.mounted = Some((entity, cx.focus_handle().tab_stop(true)));
+
         Ok(())
     }
 
     pub(super) fn refresh(&self, window: &mut Window, cx: &mut Context<LuaView>) -> Result<bool> {
         let next = self.position()?;
         let (entity, _) = self.mounted.as_ref().expect("slider is mounted");
+
         if entity.read(cx).value().end() == next {
             return Ok(false);
         }
+
         entity.update(cx, |state, cx| state.set_value(next, window, cx));
+
         Ok(true)
     }
 
     pub(super) fn render(&self, style: &Style) -> AnyElement {
         let (entity, focus) = self.mounted.as_ref().expect("slider is mounted");
+
         style
             .apply(div().w_full().px(crate::design_system::tokens::SPACE_S2))
             .child(square_slider(entity, focus, self.label.clone()))

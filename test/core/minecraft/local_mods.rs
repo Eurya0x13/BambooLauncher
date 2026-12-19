@@ -6,10 +6,12 @@ fn modrinth_reuses_a_disabled_mod_by_content_with_an_independent_copy() -> Resul
     let root = tempfile::tempdir()?;
     let source = root.path().join("instances/instance-source");
     let target = root.path().join("instances/instance-target");
+
     for directory in [&source, &target] {
         fs::create_dir_all(directory.join("game/mods"))?;
         fs::write(directory.join("instance.json"), b"{}")?;
     }
+
     let original = source.join("game/mods/renamed.jar.disabled");
     let contents = b"verified";
     fs::write(&original, contents)?;
@@ -38,6 +40,7 @@ fn modrinth_reuses_a_disabled_mod_by_content_with_an_independent_copy() -> Resul
     assert_eq!(fs::read(&installed)?, contents);
     fs::write(installed, b"new mod version")?;
     assert_eq!(fs::read(&original)?, contents);
+
     Ok(())
 }
 
@@ -47,10 +50,12 @@ fn local_candidates_ignore_symlinked_mod_files_and_instance_folders() -> Result<
     let root = tempfile::tempdir()?;
     let outside = tempfile::tempdir()?;
     let directory = root.path().join("instances/instance-real");
+
     for path in [&directory, outside.path()] {
         fs::create_dir_all(path.join("game/mods"))?;
         fs::write(path.join("instance.json"), b"{}")?;
     }
+
     let file = outside.path().join("game/mods/other.jar");
     fs::write(&file, b"other")?;
     std::os::unix::fs::symlink(&file, directory.join("game/mods/symlink.jar"))?;
@@ -58,5 +63,6 @@ fn local_candidates_ignore_symlinked_mod_files_and_instance_folders() -> Result<
     let mut sources = LocalModFiles::default();
     sources.scan(root.path(), None, &HashSet::from([5]), &Control::default())?;
     assert!(sources.candidates(Some(5)).is_empty());
+
     Ok(())
 }

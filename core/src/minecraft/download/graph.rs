@@ -40,10 +40,13 @@ impl Inputs {
         let Some(input) = self.pending.get_mut(path) else {
             return false;
         };
+
         input.producers -= 1;
+
         if input.producers != 0 {
             return false;
         }
+
         self.pending.remove(path).is_some_and(|input| input.waiting)
     }
 }
@@ -63,9 +66,11 @@ pub(in crate::minecraft) fn require(control: &Control, relative: &Path) -> Resul
             .as_mut()
             .and_then(|inventory| inventory.inputs.as_mut())
             .and_then(|inputs| inputs.pending.get_mut(relative));
+
         let Some(input) = input else {
             return control.check_cancelled();
         };
+
         input.waiting = true;
         drop(state);
         transfer::run(async {

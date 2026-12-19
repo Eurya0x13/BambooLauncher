@@ -29,9 +29,11 @@ impl LaunchControl {
     pub fn process_id(&self) -> Option<u32> {
         self.0.process.state.lock().unwrap().pid
     }
+
     pub fn stop_sent(&self) -> Option<Stop> {
         self.0.process.state.lock().unwrap().sent
     }
+
     pub fn stop_game(&self, mode: Stop) -> bool {
         self.0.process.request(mode)
     }
@@ -47,6 +49,7 @@ impl Controller {
         {
             return false;
         }
+
         state.pending = Some(mode);
         self.wake.notify_one();
         true
@@ -67,19 +70,23 @@ impl Controller {
     ) -> io::Result<Option<ExitStatus>> {
         let status = child.try_wait()?;
         let mut state = self.state.lock().unwrap();
+
         if status.is_some() {
             state.pid = None;
             state.pending = None;
             return Ok(status);
         }
+
         if let Some(mode) = state.pending.take() {
             if state.pid != Some(child.id()) {
                 return Ok(None);
             }
+
             let result = match mode {
                 Stop::Request => request_exit(child),
                 Stop::Force => child.kill(),
             };
+
             match result {
                 Ok(()) => state.sent = Some(mode),
                 Err(error) => {
@@ -88,6 +95,7 @@ impl Controller {
                 }
             }
         }
+
         Ok(None)
     }
 
@@ -100,6 +108,7 @@ impl Controller {
             if let Some(status) = self.poll(child, report)? {
                 return Ok(status);
             }
+
             let guard = self.state.lock().unwrap();
             let _wait = self
                 .wake
@@ -127,10 +136,12 @@ fn request_exit(child: &Child) -> io::Result<()> {
         Err(io::Error::last_os_error())
     }
 }
+
 #[cfg(windows)]
 fn request_exit(child: &Child) -> io::Result<()> {
     super::host::close_window(child.id())
 }
+
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn request_exit(_: &Child) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())

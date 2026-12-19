@@ -24,8 +24,11 @@ final class GameTextInput extends SurfaceView {
     private static final int CHAT_BOTTOM = Integer.MAX_VALUE;
 
     private static native long begin(boolean openChat);
+
     private static native long takeRequest();
+
     private static native void edit(long session, int[] codePoints, int key, int mods, int count);
+
     private static native void setKeyboardOffset(int pixels);
 
     private final InputMethodManager keyboard;
@@ -39,11 +42,14 @@ final class GameTextInput extends SurfaceView {
     private String commandDraft;
     private Runnable onSessionEnded;
 
-    void setOnSessionEnded(Runnable listener) { onSessionEnded = listener; }
+    void setOnSessionEnded(Runnable listener) {
+        onSessionEnded = listener;
+    }
 
     GameTextInput(Context context, boolean zh) {
         super(context);
         keyboard = context.getSystemService(InputMethodManager.class);
+
         // The IME focuses the full game surface. Only Minecraft draws focus feedback.
         setDefaultFocusHighlightEnabled(false);
         setFocusableInTouchMode(true);
@@ -52,6 +58,7 @@ final class GameTextInput extends SurfaceView {
             if (connection != null) connection.finishComposingText();
             edit(session, null, key, 0, 1);
         });
+
         if (Build.VERSION.SDK_INT < 30) {
             Rect visible = new Rect();
             getViewTreeObserver().addOnGlobalLayoutListener(() -> {
@@ -59,6 +66,7 @@ final class GameTextInput extends SurfaceView {
                 int[] root = new int[2];
                 getRootView().getLocationOnScreen(root);
                 int hidden = root[1] + getRootView().getHeight() - visible.bottom;
+
                 // API 29 reports the navigation bar in the visible frame as well.
                 int navigation = getRootWindowInsets() == null ? 0
                         : getRootWindowInsets().getStableInsetBottom();
@@ -83,11 +91,14 @@ final class GameTextInput extends SurfaceView {
 
     private void openAt(int anchor, boolean openChat) {
         bottom = anchor;
+
         if (session != 0) {
             applyOffset();
             return;
         }
+
         if (awaitingChatUntil != 0) return;
+
         long ticket = begin(openChat);
         if (ticket < 0) {
             awaitingChatUntil = SystemClock.uptimeMillis() + 1500;
@@ -96,10 +107,12 @@ final class GameTextInput extends SurfaceView {
             sawKeyboard = false;
             requestFocus();
             keyboard.restartInput(this);
+
             if (!keyboard.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)) {
                 endSession();
                 return;
             }
+
             applyOffset();
         }
     }
@@ -108,6 +121,7 @@ final class GameTextInput extends SurfaceView {
         long request = takeRequest();
         int kind = (int)(request >>> 32);
         int position = (int)request;
+
         if (kind == STOP || (captured && session != 0)) cancel();
         if (awaitingChatUntil != 0) {
             if (SystemClock.uptimeMillis() > awaitingChatUntil) {
@@ -118,13 +132,16 @@ final class GameTextInput extends SurfaceView {
                 String draft = commandDraft;
                 commandDraft = null;
                 openAt(kind == START && position >= 0 ? position : CHAT_BOTTOM, false);
+
                 if (draft != null && session > 0) {
                     int[] points = draft.codePoints().toArray();
                     edit(session, points, 0, 0, 0);
                 }
+
                 return;
             }
         }
+
         if (!captured && kind == START) {
             openAt(position, false);
         } else if (session != 0 && kind == AREA) {
@@ -133,11 +150,13 @@ final class GameTextInput extends SurfaceView {
         }
     }
 
-    @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 30) {
             keyboardBounds(insets.getInsets(WindowInsets.Type.ime()).bottom,
                     insets.isVisible(WindowInsets.Type.ime()));
         }
+
         return super.onApplyWindowInsets(insets);
     }
 
@@ -145,6 +164,7 @@ final class GameTextInput extends SurfaceView {
         imeVisible = visible;
         imeHeight = visible ? height : 0;
         if (session == 0) return;
+
         // A visible floating IME can have zero bottom inset.
         if (visible) {
             sawKeyboard = true;
@@ -152,17 +172,20 @@ final class GameTextInput extends SurfaceView {
             endSession();
             return;
         }
+
         applyOffset();
     }
 
     private void applyOffset() {
         boolean show = session != 0 && imeVisible;
         if (show && controls.getVisibility() != VISIBLE) controls.requestApplyInsets();
+
         controls.setVisibility(show ? VISIBLE : GONE);
         float density = getResources().getDisplayMetrics().density;
         int next = session == 0 ? 0
                 : editorOffset(getHeight(), imeHeight, imeVisible, bottom, density);
         if (next == offset) return;
+
         offset = next;
         setTranslationY(-next);
         setKeyboardOffset(next);
@@ -172,10 +195,13 @@ final class GameTextInput extends SurfaceView {
         // Floating keyboards may report zero or only the navigation inset.
         if (!visible || imeHeight < Math.round(100 * Math.max(1f, density)) ||
                 imeHeight >= height) return 0;
+
         int padding = Math.round(18 * density);
         if (bottom < 0) return 0;
+
         int target = Math.min(height, bottom);
         target += Math.min(Math.max(0, padding), height - target);
+
         return Math.max(0, target - (height - imeHeight));
     }
 
@@ -198,17 +224,25 @@ final class GameTextInput extends SurfaceView {
     boolean cancel() {
         boolean active = session != 0 || awaitingChatUntil != 0;
         endSession();
+
         if (active && getWindowToken() != null)
             keyboard.hideSoftInputFromWindow(getWindowToken(), 0);
+
         imeVisible = false;
         imeHeight = 0;
+
         return active;
     }
 
-    @Override public boolean onCheckIsTextEditor() { return session != 0; }
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return session != 0;
+    }
 
-    @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo info) {
         if (session == 0) return null;
+
         // Avoid TYPE_TEXT_FLAG_NO_SUGGESTIONS: many Chinese/OEM IMEs disable pinyin candidates
         // or force English mode when it is set. Keep NO_EXTRACT_UI/NO_FULLSCREEN for landscape
         // games.
@@ -220,14 +254,17 @@ final class GameTextInput extends SurfaceView {
         final long ticket = session;
         connection = new GameEditConnection(this, (characters, key, mods, count) ->
                 edit(ticket, characters, key, mods, count));
+
         return connection;
     }
 
-    @Override public boolean onKeyDown(int code, KeyEvent event) {
+    @Override
+    public boolean onKeyDown(int code, KeyEvent event) {
         return connection != null && connection.sendKeyEvent(event) || super.onKeyDown(code, event);
     }
 
-    @Override public boolean onKeyUp(int code, KeyEvent event) {
+    @Override
+    public boolean onKeyUp(int code, KeyEvent event) {
         return connection != null && connection.sendKeyEvent(event) || super.onKeyUp(code, event);
     }
 }

@@ -57,7 +57,9 @@ impl Runtime {
             "x86" => matches!(arch, "x86" | "i386" | "i486" | "i586" | "i686"),
             host => host == arch,
         };
+
         ensure!(compatible, "Java 架构 {arch} 与启动器架构不匹配");
+
         Ok(Self {
             executable: path,
             major,
@@ -126,6 +128,7 @@ impl RuntimeEntry {
         {
             return format!("{} {version}", distribution.label());
         }
+
         self.runtime.as_ref().map_or_else(
             || tr!("无法检测版本").into(),
             |runtime| {
@@ -141,6 +144,7 @@ impl RuntimeEntry {
         else {
             return false;
         };
+
         installation == &release.installation()
             || (installation == &format!("java-{}", release.major)
                 && release.distribution == Distribution::Zulu
@@ -156,15 +160,18 @@ fn managed_version(name: &str) -> Option<(u8, Option<(Distribution, &str)>)> {
         .parse::<u8>()
         .ok()
         .filter(|&major| major > 0)?;
+
     let Some(distribution) = segments.next() else {
         return Some((major, None));
     };
+
     let distribution = Distribution::ALL
         .into_iter()
         .find(|vendor| vendor.key() == distribution)?;
     let version = segments
         .next()
         .filter(|version| version_key(version) && files::valid_path_component(version))?;
+
     Some((major, Some((distribution, version))))
 }
 
@@ -180,6 +187,7 @@ pub fn discover() -> Result<Vec<RuntimeEntry>> {
 fn discover_at(root: &Path, control: &Control) -> Result<Vec<RuntimeEntry>> {
     let registry = Registry::load(root)?;
     let mut runtimes = Vec::new();
+
     for (executable, origin) in candidates(root, &registry)? {
         control.check_cancelled()?;
         let runtime = probe_candidate(&executable, &origin, control);
@@ -190,7 +198,9 @@ fn discover_at(root: &Path, control: &Control) -> Result<Vec<RuntimeEntry>> {
             runtime,
         });
     }
+
     runtimes.sort_by_key(|entry| entry.major().unwrap_or(u8::MAX));
+
     Ok(runtimes)
 }
 
@@ -208,10 +218,13 @@ fn owned_executable(directory: &Path) -> Option<PathBuf> {
     if !directory.symlink_metadata().ok()?.is_dir() {
         return None;
     }
+
     let Some(executable) = runtime_executable(directory) else {
         return Some(java_in(directory));
     };
+
     let path = executable.canonicalize().ok()?;
+
     path.starts_with(directory.canonicalize().ok()?)
         .then_some(path)
 }
@@ -224,6 +237,7 @@ fn candidates(root: &Path, registry: &Registry) -> Result<Vec<(PathBuf, RuntimeO
                 let Ok(name) = entry.file_name().into_string() else {
                     continue;
                 };
+
                 if managed_version(&name).is_some()
                     && let Some(executable) = owned_executable(&entry.path())
                 {
@@ -253,6 +267,7 @@ fn candidates(root: &Path, registry: &Registry) -> Result<Vec<(PathBuf, RuntimeO
     paths.extend(system_paths().map(|path| (path, RuntimeOrigin::System)));
     let mut seen = HashSet::new();
     paths.retain(|(path, _)| seen.insert(path.clone()));
+
     Ok(paths)
 }
 
@@ -264,6 +279,7 @@ fn probe_candidate(
     if !executable.is_file() {
         return None;
     }
+
     Runtime::probe(executable.to_owned(), control)
         .ok()
         .filter(|runtime| origin.major().is_none_or(|major| runtime.major == major))
@@ -294,6 +310,7 @@ pub fn add_custom(path: &Path) -> Result<()> {
         tr!("此路径已在运行时列表中")
     );
     Runtime::probe(executable.clone(), &Control::default()).context(tr!("验证自定义 Java"))?;
+
     Registry::update(&root, |registry| {
         ensure!(
             !registry.custom.contains(&executable),
@@ -310,12 +327,14 @@ pub fn set_runtime_enabled(entry: &RuntimeEntry, enabled: bool) -> Result<()> {
 
 fn set_enabled_at(root: &Path, entry: &RuntimeEntry, enabled: bool) -> Result<()> {
     let key = entry.origin.registry_key(&entry.executable);
+
     Registry::update(root, |registry| {
         if enabled {
             registry.disabled.remove(key);
         } else {
             registry.disabled.insert(key.to_owned());
         }
+
         Ok(())
     })
 }
@@ -351,6 +370,7 @@ fn remove_at(root: &Path, entry: &RuntimeEntry) -> Result<()> {
         .tempdir_in(root)?;
     let removed = work.path().join("runtime");
     fs::rename(&directory, &removed).context("移出启动器管理的 Java 运行时")?;
+
     if let Err(error) = Registry::update(root, clear_registration) {
         if let Err(restore) = fs::rename(&removed, &directory) {
             let original = work.keep().join("runtime");
@@ -359,8 +379,10 @@ fn remove_at(root: &Path, entry: &RuntimeEntry) -> Result<()> {
                 original.display()
             );
         }
+
         return Err(error);
     }
+
     work.close().context("清理已移出的 Java 运行时")
 }
 
@@ -372,17 +394,20 @@ fn find_runtime(
     let registry = Registry::load(root)?;
     for (executable, origin) in candidates(root, &registry)? {
         control.checkpoint()?;
+
         if registry.disabled.contains(origin.registry_key(&executable))
             || origin.major().is_some_and(|major| !matches(major))
         {
             continue;
         }
+
         if let Some(runtime) = probe_candidate(&executable, &origin, control)
             && matches(runtime.major)
         {
             return Ok(Some(runtime));
         }
     }
+
     control.check_cancelled()?;
     Ok(None)
 }
@@ -396,6 +421,7 @@ pub(in crate::minecraft) fn processor_java(
     if preferred.major >= minimum {
         return Ok(preferred.executable.clone());
     }
+
     find_runtime(root, |major| major >= minimum, control)?
         .map(|runtime| runtime.executable)
         .with_context(|| {
@@ -414,6 +440,7 @@ pub(in crate::minecraft) fn resolve_runtime(
 ) -> Result<Runtime> {
     select_runtime(root, choice, required, control, true)
 }
+
 pub(in crate::minecraft) fn select_runtime(
     root: &Path,
     choice: &JavaChoice,
@@ -443,6 +470,7 @@ pub(in crate::minecraft) fn select_runtime(
                 !registry.disabled.contains(origin.registry_key(&path)),
                 tr!("所选 Java 运行时已禁用。可重新启用，或改用自动选择。")
             );
+
             Runtime::probe(path, control).context("验证所选 Java 运行时")?
         }
     };
@@ -461,9 +489,11 @@ fn ensure_runtime(
     allow_install: bool,
 ) -> Result<Runtime> {
     control.stage(Stage::JavaCheck, Some(format!("Java {major}")));
+
     if let Some(runtime) = find_runtime(root, |version| version == major, control)? {
         return Ok(runtime);
     }
+
     ensure!(allow_install, tr_format!("未找到可用的 Java {}", major));
     let release = releases(Distribution::Zulu, major)?
         .into_iter()
@@ -480,11 +510,13 @@ fn ensure_runtime(
             .contains(Path::new(&release.installation())),
         "Java {major} 的运行时已禁用，请在设置中启用或安装其他发行版"
     );
+
     install_release(root, &release, control)
 }
 
 fn installation_lock_file(root: &Path, installation: &str) -> Result<File> {
     fs::create_dir_all(root).context("创建 Java 运行时目录")?;
+
     File::options()
         .read(true)
         .write(true)
@@ -505,10 +537,13 @@ pub(in crate::minecraft) fn hold_runtime(root: &Path, executable: &Path) -> Resu
     else {
         return Ok(None);
     };
+
     let lock = installation_lock_file(&root, installation)?;
+
     lock.try_lock_shared()
         .context("Java 运行时正在安装或移除")?;
     ensure!(executable.is_file(), "所选 Java 运行时已移除");
+
     Ok(Some(lock))
 }
 
@@ -516,6 +551,7 @@ fn lock_installation(root: &Path, installation: &str, control: &Control) -> Resu
     let lock = installation_lock_file(root, installation)?;
     loop {
         control.checkpoint()?;
+
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
             Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(120)),
@@ -533,6 +569,7 @@ pub(in crate::minecraft) fn install_release(
     let installation = release.installation();
     let destination = root.join(&installation);
     let _lock = lock_installation(root, &installation, control)?;
+
     if let Some(executable) = owned_executable(&destination)
         && let Some(runtime) =
             probe_candidate(&executable, &RuntimeOrigin::Managed(installation), control)
@@ -561,6 +598,7 @@ pub(in crate::minecraft) fn install_release(
     let executable = runtime_executable(&home).context("JRE 归档中缺少 Java 可执行文件")?;
     let mut runtime = Runtime::probe(executable, control)
         .with_context(|| format!("验证下载的 Java {}", release.major))?;
+
     ensure!(
         runtime.major == release.major,
         "下载的 Java 版本与所选版本不一致"
@@ -577,6 +615,7 @@ pub(in crate::minecraft) fn install_release(
         Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(error).context("检查 Java 安装目录"),
     };
+
     if let Err(error) = fs::rename(&home, &destination) {
         if replaced && let Err(restore) = fs::rename(&backup, &destination) {
             let original = work.keep().join("previous");
@@ -585,8 +624,10 @@ pub(in crate::minecraft) fn install_release(
                 original.display()
             );
         }
+
         return Err(error).context("发布 Java 运行时");
     }
+
     Ok(runtime)
 }
 
@@ -604,6 +645,7 @@ impl Release {
         let previous = control.snapshot();
         let announced = std::cell::Cell::new(None);
         let in_plan = super::super::download::runtime_size(control, self.size);
+
         let worker = if in_plan {
             super::super::RUNTIME_WORKER
         } else {
@@ -613,6 +655,7 @@ impl Release {
             );
             0
         };
+
         control.begin_in(worker, &self.filename, in_plan.then_some(Stage::JavaCheck));
         let digest = match &self.checksum {
             Checksum::Sha256(s) => transfer::Expected::Sha256(s),
@@ -626,6 +669,7 @@ impl Release {
         };
         let trace = transfer::trace::begin(Stage::JavaFiles, self.size);
         let path = partial.as_deref().unwrap_or(path);
+
         let progress = |bytes, size: Option<u64>| {
             if announced.replace(size) != size {
                 if in_plan {
@@ -637,8 +681,10 @@ impl Release {
                     );
                 }
             }
+
             control.received(worker, bytes);
         };
+
         let package = transfer::run(async {
             tokio::fs::create_dir_all(path.parent().context("下载目录无效")?).await?;
             let endpoint = transfer::Endpoint {
@@ -649,6 +695,7 @@ impl Release {
                     ..Default::default()
                 },
             };
+
             loop {
                 control.ready().await?;
                 let attempt = async {
@@ -666,20 +713,25 @@ impl Release {
                         })
                         .await?;
                     let size = verified.bytes;
+
                     verified.sync(path, control, trace).await?;
+
                     Ok::<_, anyhow::Error>(size)
                 }
                 .await;
+
                 match attempt {
                     Err(e) if e.is::<transfer::Paused>() => continue,
                     result => return result,
                 }
             }
         });
+
         // Completion of the runtime stage also includes extraction and validation.
         control.end(worker, package.as_ref().ok().copied());
         transfer::trace::end(trace, package.as_ref().ok().copied());
         package.context("下载并校验 JRE")?;
+
         Ok(File::open(path)?)
     }
 }

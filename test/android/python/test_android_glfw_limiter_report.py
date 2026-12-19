@@ -11,9 +11,11 @@ def capture():
              "host_frame_timeline": {"game_frames": [], "attempts": [], "scopes": []}}
     host = rates["host_frame_timeline"]
     ret = 5_000_000
+
     for i, (entry_us, return_us) in enumerate([(100, 100), (2000, 2000), (-4000, 100)]):
         if i:
             ret += round(1e9 / 60) + return_us * 1000
+
         begin = ret - (5_000_000 if i == 2 else 2_000_000)
         queue = begin + 500_000
         events = [{"phase": phase, "value": value, "monotonic_ns": at} for phase, value, at in (
@@ -21,14 +23,17 @@ def capture():
             ("pacing_receipt", 0, queue + 10), ("fps_limit", 60, queue + 20),
             ("limiter_entry_us", entry_us, ret), ("limiter_return_us", return_us, ret + 10),
             ("tick_end", None, ret + 20))]
+
         host["game_frames"].append({"id": i, "host_attempt_ids": [i], "events": events})
         host["attempts"].append({"id": i, "game_frame_id": i, "result": "ok",
                                  "native_attempts": [{"submission_sequence": i}]})
         rates["frame_timeline"]["frames"].append({"submission_sequence": i, "host_attempt_id": i,
             "queue_buffer_complete_monotonic_ns": queue, "swap_succeeded": True,
             "queue_buffer_completions": 1})
+
     host["scopes"] = [{"event": "wait", "start_monotonic_ns": ret - a, "end_monotonic_ns": ret - b}
                       for a, b in [(3_000_000, 2_000_000), (1_000_000, 100)]]
+
     return rates
 
 
@@ -67,10 +72,13 @@ class TestLimiterReport(unittest.TestCase):
     def test_rejects_pacing_receipt_and_duplicate_enqueue(self):
         rates = capture()
         rates["frame_timeline"]["frames"][1]["queue_buffer_completions"] = 2
+
         with self.assertRaisesRegex(ValueError, "one native enqueue"):
             analyze(rates, 60)
+
         rates = capture()
         rates["host_frame_timeline"]["game_frames"][1]["events"][2]["value"] = 1
+
         with self.assertRaisesRegex(ValueError, "owner"):
             analyze(rates, 60)
 

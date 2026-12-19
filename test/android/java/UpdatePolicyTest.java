@@ -22,7 +22,9 @@ public final class UpdatePolicyTest {
         byte[] source = bytes.getBytes("UTF-8");
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         boolean valid = UpdatePolicy.copy(new ByteArrayInputStream(source), out, size, hash);
+
         if (valid) assert Arrays.equals(source, out.toByteArray());
+
         return valid;
     }
 

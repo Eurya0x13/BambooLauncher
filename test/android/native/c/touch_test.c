@@ -19,7 +19,9 @@ static void test_move_burst(void) {
     TouchEvent down = sample(TOUCH_DOWN, 4, 100, 200, 1000);
     TouchGesture gesture = {0};
     TouchUpdate pending = {0};
+
     assert(!bamboo_touch_update(&gesture, &down, true, 2).moved);
+
     for (int i = 1; i <= moves; i++) {
         TouchEvent move = sample(TOUCH_MOVE, 4, 100 + i * .25, 200 - i * .125, 1000 + i);
         TouchUpdate held = bamboo_touch_before_event(&gesture, &move, true);
@@ -27,6 +29,7 @@ static void test_move_burst(void) {
         TouchUpdate update = bamboo_touch_update(&gesture, &move, true, 2);
         assert(bamboo_touch_coalesce_move(&pending, update));
     }
+
     assert(gesture.active && pending.moved && pending.relative);
     assert(pending.x == 128 && pending.y == -64);
     TouchEvent edges[] = {sample(TOUCH_UP, 4, 228, 136, 1520),
@@ -46,6 +49,7 @@ static void test_queued_long_press(void) {
         TouchEvent up = sample(TOUCH_UP, 8, 501, 251, 1000 + duration);
         TouchUpdate held = bamboo_touch_before_event(&gesture, &up, false);
         TouchUpdate released = bamboo_touch_update(&gesture, &up, false, 4);
+
         assert(held.button == (duration < 350 ? TOUCH_BUTTON_NONE : TOUCH_BUTTON_PRESS));
         assert(released.button == (duration < 350 ? TOUCH_BUTTON_CLICK : TOUCH_BUTTON_RELEASE));
         assert(!gesture.active && !gesture.button_down);

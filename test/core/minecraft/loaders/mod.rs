@@ -10,6 +10,7 @@ fn maven_coordinates_and_neoforge_version_families() -> Result<()> {
     assert_eq!(neo_prefix("1.21.1").as_deref(), Some("21.1."));
     assert_eq!(neo_prefix("26.3").as_deref(), Some("26.3.0."));
     assert!(neo_prefix("26.4-snapshot-3").is_none());
+
     Ok(())
 }
 
@@ -33,6 +34,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
     let id = "fixture-forge";
     let installer = cache.join("installer.jar");
     let client = cache.join("client.jar");
+
     fs::write(&client, "client fixture")?;
     let java = root.path().join("java-fixture");
     let runtime = crate::minecraft::java::Runtime {
@@ -45,6 +47,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
     };
     let mut processor = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
+
     processor.start_file("META-INF/MANIFEST.MF", options)?;
     processor.write_all(b"Main-Class: test.Processor\n")?;
     processor.start_file("test/Processor.class", options)?;
@@ -56,6 +59,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
     let generated_path = Path::new("libraries/fixture/generated/1/generated-1.jar");
     let coordinates = "[fixture:generated:1]";
     let mut install_zip = ZipWriter::new(File::create(&installer)?);
+
     install_zip.start_file("install_profile.json", options)?;
     install_zip.write_all(&serde_json::to_vec(&json!({
         "minecraft": game, "version": id,
@@ -90,6 +94,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
         &control,
     )?;
     let target = cache.join(generated_path);
+
     fs::create_dir_all(target.parent().unwrap())?;
     fs::write(&target, b"damaged!")?;
     let script = plan.script.as_ref().context("fixture processor missing")?;
@@ -118,6 +123,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
         record.outputs[&Path::new("libraries").join(processor_path)].sha1,
         sha(&processor)
     );
+
     Ok(())
 }
 
@@ -165,6 +171,7 @@ fn bmcl_catalogs_preserve_installer_coordinates_and_reject_missing_games() -> Re
     assert_eq!(modern.len(), 2);
     assert!(!modern[0].stable);
     assert!(modern[1].stable);
+
     Ok(())
 }
 
@@ -191,6 +198,7 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
         .find(|item| item.id == game)
         .context("missing version")?;
     let profile = fetch(&version.url)?;
+
     assert_eq!(hex::encode(Sha1::digest(&profile)), version.sha1);
     let forge = Catalog::Forge(game).fetch(
         &control,
@@ -208,11 +216,13 @@ fn bmcl_metadata_without_official_fallback() -> Result<()> {
         |bytes| mirror_builds(bytes, game, Some((&prefix, false))),
         async |_| anyhow::bail!("unexpected NeoForge fallback"),
     )?;
+
     eprintln!(
         "{game}: SHA-1 OK, Forge {} ({recommended:?}), NeoForge {}",
         forge.len(),
         neo.len()
     );
+
     Ok(())
 }
 
@@ -226,6 +236,7 @@ fn slow_checksum_does_not_block_later_libraries_or_reorder_results() -> Result<(
             } else if index == 3 {
                 ready.notify_one();
             }
+
             Ok(index)
         })
         .await?;
@@ -238,6 +249,7 @@ fn slow_checksum_does_not_block_later_libraries_or_reorder_results() -> Result<(
             .await
             .is_err()
         );
+
         Ok(())
     })
 }

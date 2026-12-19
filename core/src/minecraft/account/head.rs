@@ -35,21 +35,26 @@ fn face(
     let det = u.0 * v.1 - u.1 * v.0;
     let center = out.width() as f32 * 0.5;
     let overlay = uv.0 >= 32;
+
     for (x, y, pixel) in out.enumerate_pixels_mut() {
         let dx = x as f32 + 0.5 - center - origin.0;
         let dy = y as f32 + 0.5 - center - origin.1;
         let a = (dx * v.1 - dy * v.0) / det;
         let b = (dy * u.0 - dx * u.1) / det;
+
         if !(0.0..1.0).contains(&a) || !(0.0..1.0).contains(&b) {
             continue;
         }
+
         let mut color = *src.get_pixel(uv.0 + (a * 8.) as u32, uv.1 + (b * 8.) as u32);
         if !overlay {
             color[3] = 255;
         }
+
         for c in &mut color.0[..3] {
             *c = (*c as f32 * light).round().min(255.) as u8;
         }
+
         pixel.blend(&color);
     }
 }
@@ -59,13 +64,16 @@ fn render(src: &RgbaImage) -> Result<Vec<u8>> {
     let mut out = RgbaImage::new(EDGE * 2, EDGE * 2);
     let (sy, cy) = 30f32.to_radians().sin_cos();
     let (sp, cp) = 19f32.to_radians().sin_cos();
+
     // The unused hat area on old fully opaque skins is often solid black.
     let legacy =
         src.height() == 32 && (0..32).all(|y| (32..64).all(|x| src.get_pixel(x, y)[3] >= 128));
+
     for (offset, width) in [(0, 8.), (32, 9.)] {
         if legacy && offset != 0 {
             break;
         }
+
         let side = width * EDGE as f32 * 0.15;
         let u = (cy * side, sp * sy * side);
         let v = (-sy * side, sp * cy * side);
@@ -73,6 +81,7 @@ fn render(src: &RgbaImage) -> Result<Vec<u8>> {
         let front = ((v.0 - u.0) / 2., (v.1 - u.1 - down.1) / 2.);
         let top = (front.0 - v.0, front.1 - v.1);
         let right = (front.0 + u.0, front.1 + u.1);
+
         face(&mut out, src, (offset + 8, 0), top, u, v, 1.06);
         face(&mut out, src, (offset + 8, 8), front, u, down, 1.);
         face(
@@ -85,9 +94,11 @@ fn render(src: &RgbaImage) -> Result<Vec<u8>> {
             0.77,
         );
     }
+
     let head = image::imageops::resize(&out, EDGE, EDGE, image::imageops::FilterType::Triangle);
     let mut png = std::io::Cursor::new(Vec::new());
     head.write_to(&mut png, ImageFormat::Png)?;
+
     Ok(png.into_inner())
 }
 
@@ -107,11 +118,13 @@ pub fn default_skin(id: Uuid) -> Result<Skin> {
         .chunks_exact(4)
         .fold(0, |hash, part| hash ^ part[3])
         & 1;
+
     let model = if parity == 0 {
         Model::Classic
     } else {
         Model::Slim
     };
+
     Skin::builtin(model)
 }
 
@@ -119,17 +132,20 @@ fn texture_url(server: &str, profile_id: Uuid, profile: &Value) -> Option<Option
     if profile.get("id")?.as_str()?.parse::<Uuid>().ok()? != profile_id {
         return None;
     }
+
     let encoded = profile["properties"]
         .as_array()?
         .iter()
         .find(|p| p["name"] == "textures")?["value"]
         .as_str()?;
     let textures: Value = serde_json::from_slice(&STANDARD.decode(encoded).ok()?).ok()?;
+
     if let Some(id) = textures.get("profileId")
         && id.as_str()?.parse::<Uuid>().ok()? != profile_id
     {
         return None;
     }
+
     let textures = textures["textures"].as_object()?;
     match textures.get("SKIN") {
         None => Some(None),
@@ -142,6 +158,7 @@ fn checked_texture_url(server: &str, raw: &str) -> Option<Url> {
     if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
         return None;
     }
+
     // Never follow an untrusted texture link off-site. Mojang may still list
     // its CDN as HTTP in the public profile. Only fetch it over HTTPS.
     if url.host_str() == Some("textures.minecraft.net")
@@ -155,6 +172,7 @@ fn checked_texture_url(server: &str, raw: &str) -> Option<Url> {
         {
             return None;
         }
+
         url.set_scheme("https").ok()?;
     } else if url.scheme() != "https"
         || server == MOJANG
@@ -162,6 +180,7 @@ fn checked_texture_url(server: &str, raw: &str) -> Option<Url> {
     {
         return None;
     }
+
     Some(url)
 }
 
@@ -182,10 +201,13 @@ fn read(path: &Path) -> Option<([u8; 32], Vec<u8>)> {
     let record: Portrait = serde_json::from_reader(file.take(96 * 1024)).ok()?;
     let png = STANDARD.decode(record.png).ok()?;
     let reader = image::ImageReader::with_format(std::io::Cursor::new(&png), ImageFormat::Png);
+
     if reader.into_dimensions().ok()? != (EDGE, EDGE) {
         return None;
     }
+
     image::load_from_memory_with_format(&png, ImageFormat::Png).ok()?;
+
     Some((record.source, png))
 }
 
@@ -201,6 +223,7 @@ fn write(path: &Path, source: [u8; 32], png: &[u8]) -> Result<()> {
         },
     )?;
     file.persist(path)?;
+
     Ok(())
 }
 
@@ -222,9 +245,12 @@ fn resolve(
     {
         return Some(png);
     }
+
     let png = render()?;
+
     // A full or read-only cache must not prevent the avatar from displaying.
     let _ = write(path, source, &png);
+
     Some(png)
 }
 
@@ -243,22 +269,27 @@ pub fn saved(key: Uuid) -> Option<Vec<u8>> {
     let root = crate::minecraft::private_data_dir().ok()?;
     let path = path(&root, key);
     let saved = store::load_accounts().ok()?;
+
     if let Some(profile) = saved.profiles.iter().find(|p| p.uuid == key) {
         return local(&path, key, profile.skin.as_ref());
     }
+
     let (server, id) = if saved.microsoft.iter().any(|a| a.uuid == key) {
         (MOJANG.to_owned(), key)
     } else {
         let a = saved.external.iter().find(|a| a.key() == key)?;
         (external::root(&a.server).ok()?, a.profile.id)
     };
+
     // Profile lookups use only the public player UUID, never a session token.
     let client = microsoft::agent();
+
     let prefix = if server == MOJANG {
         ""
     } else {
         "sessionserver/"
     };
+
     let response = client
         .get(format!(
             "{server}{prefix}session/minecraft/profile/{}",
@@ -266,13 +297,16 @@ pub fn saved(key: Uuid) -> Option<Vec<u8>> {
         ))
         .call()
         .ok()?;
+
     if response.status() != 200 {
         return None;
     }
+
     let profile: Value = microsoft::json_body(response).ok()?;
     let Some(url) = texture_url(&server, id, &profile)? else {
         return local(&path, key, None);
     };
+
     remote(&root, &path, url, download_texture)
 }
 
@@ -313,6 +347,7 @@ pub(super) fn official_texture<T>(raw: &str, decode: impl Fn(&[u8]) -> Option<T>
     let Ok(root) = crate::minecraft::private_data_dir() else {
         return decode(&download_texture(url)?);
     };
+
     cached_texture(&root, url, download_texture, decode)
 }
 
@@ -326,6 +361,7 @@ fn cached_texture<T>(
     use std::io::Write as _;
     let dir = root.join("cache/textures");
     let file = dir.join(format!("{}.png", hex::encode(Sha256::digest(url.as_str()))));
+
     if let Ok(source) = fs::File::open(&file) {
         let mut bytes = Vec::new();
         if source
@@ -338,16 +374,20 @@ fn cached_texture<T>(
             return Some(value);
         }
     }
+
     let bytes = fetch(url)?;
     let value = decode(&bytes)?;
+
     // Read-only caches should never prevent a preview.
     let _ = (|| -> Result<()> {
         fs::create_dir_all(&dir)?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(&bytes)?;
         tmp.persist(file)?;
+
         Ok(())
     })();
+
     Some(value)
 }
 
@@ -356,6 +396,7 @@ fn download_texture(url: Url) -> Option<Vec<u8>> {
     if response.status() != 200 {
         return None;
     }
+
     response
         .body_mut()
         .with_config()

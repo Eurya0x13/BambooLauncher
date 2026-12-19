@@ -20,8 +20,11 @@ public final class FrameLimiter {
     private FrameLimiter() {}
 
     private static native void requestPacing(long window, int fps, boolean handoff);
+
     private static native boolean prepareFilament(int fps);
+
     private static native boolean prepareDraw(int fps);
+
     private static native boolean limit0(int fps, boolean pollEvents, boolean owned);
 
     private static boolean drawAvailable, filamentAvailable;
@@ -34,6 +37,7 @@ public final class FrameLimiter {
 
     public static boolean limitDisplayFps(int fps, boolean pollEvents) {
         if (!nativeAvailable) return false;
+
         boolean owned = paced;
         paced = false;
         return limit0(fps, pollEvents, owned);
@@ -57,6 +61,7 @@ public final class FrameLimiter {
 
     public static void beforeSwap(long window) throws Throwable {
         if (!limitedSinceFlip) cap = 0;
+
         limitedSinceFlip = false;
         Object current = tracker;
         tracker = null;
@@ -72,13 +77,16 @@ public final class FrameLimiter {
     static void updateTiming(long state) {
         long mode = state & ~1L;
         if (displayMode != mode) cap = 0;
+
         displayMode = mode;
         paced = (state & 1L) != 0;
     }
 
     static double compensation(double framePeriod, int physicalMillihz) {
         if (physicalMillihz <= 0) return 0;
+
         double refreshPeriod = 1000.0 / physicalMillihz;
+
         // Keep a full panel period between deadlines, even when repaying debt.
         return Math.max(0, Math.min(framePeriod * 0.5, framePeriod - refreshPeriod));
     }
@@ -89,13 +97,17 @@ public final class FrameLimiter {
             // the clock and updates lastDrawTime, even after a failed submit.
             paced = false;
             cap = 0;
+
             return Double.NEGATIVE_INFINITY;
         }
+
         if (fps <= 0 || fps >= UNLIMITED || !Double.isFinite(vanilla)) {
             cap = 0;
             return vanilla;
         }
+
         limitedSinceFlip = true;
+
         if (fps != cap) {
             cap = fps;
             period = 1.0 / fps;
@@ -104,6 +116,7 @@ public final class FrameLimiter {
             double advance = compensation(period, (int)displayMode >>> 1);
             planned = Math.max(vanilla - advance, Math.min(vanilla, planned + period));
         }
+
         return planned;
     }
 
@@ -111,6 +124,7 @@ public final class FrameLimiter {
         if (cap != 0 && (!Double.isFinite(now) || now - planned >= period)) {
             cap = 0;
         }
+
         return now;
     }
 }

@@ -10,6 +10,7 @@ fn stop_requests_are_bound_to_a_live_child_and_cannot_be_reused() -> io::Result<
     let mut child = Command::new("sleep").arg("5").spawn()?;
     let worker = &control.0.process;
     let _attached = worker.attach(child.id());
+
     assert_eq!(control.process_id(), Some(child.id()));
     assert!(!other.stop_game(Stop::Force));
     assert!(control.stop_game(Stop::Request));
@@ -19,6 +20,7 @@ fn stop_requests_are_bound_to_a_live_child_and_cannot_be_reused() -> io::Result<
     assert_eq!(control.stop_sent(), Some(Stop::Request));
     assert_eq!(control.process_id(), None);
     assert!(!control.stop_game(Stop::Force));
+
     Ok(())
 }
 
@@ -28,6 +30,7 @@ fn force_supersedes_a_queued_polite_request() -> io::Result<()> {
     let mut child = Command::new("sleep").arg("5").spawn()?;
     let worker = &control.0.process;
     let _attached = worker.attach(child.id());
+
     assert!(control.stop_game(Stop::Request));
     assert!(control.stop_game(Stop::Force));
     assert!(!control.stop_game(Stop::Request));
@@ -36,5 +39,6 @@ fn force_supersedes_a_queued_polite_request() -> io::Result<()> {
         Some(libc::SIGKILL)
     );
     assert_eq!(control.stop_sent(), Some(Stop::Force));
+
     Ok(())
 }

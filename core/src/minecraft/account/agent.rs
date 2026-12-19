@@ -28,10 +28,12 @@ impl Agent {
             None => "-javaagent:".to_owned(),
         };
         let mut option = format!("{prefix}{jar}");
+
         if let Some(arg) = &self.argument {
             option.push('=');
             option.push_str(arg);
         }
+
         Ok(option)
     }
 }
@@ -76,6 +78,7 @@ impl Release {
         let path = dir.join(self.path.rsplit('/').next().unwrap());
         let url = format!("https://github.com{}", self.path);
         let control = download::Control::default();
+
         download::run(async {
             let _guard = download::lock(&path, &control, None).await?;
             ensure!(!path.is_symlink(), tr!("账户组件路径无效。"));
@@ -93,9 +96,11 @@ impl Release {
             let file = object
                 .fetch_verified(&server, None, &path, &control, &|_, _| {}, &|| {})
                 .await?;
+
             file.sync(&path, &control, None).await
         })
         .map_err(|_| anyhow::anyhow!(tr!("账户组件下载或校验失败，请检查网络后重试。")))?;
+
         Ok(path)
     }
 }

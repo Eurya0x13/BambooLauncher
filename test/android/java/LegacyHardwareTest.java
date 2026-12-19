@@ -16,6 +16,7 @@ public final class LegacyHardwareTest {
             checkPatch(client, "bjd", "c", "()Ljava/util/List;", 0, 2, 0, 0, 3);
             checkPatch(client, "bib", "az", "()V", 0, 0, 1, 1, 0);
         }
+
         if (args.length > 1) {
             try (JarFile client = new JarFile(args[1])) {
                 checkPatch(client, "bqs", "j", "()Ljava/lang/String;", 1, 0, 0, 0, 0);
@@ -59,6 +60,7 @@ public final class LegacyHardwareTest {
             public MethodVisitor visitMethod(int access, String name, String desc, String signature,
                     String[] exceptions) {
                 boolean target = name.equals(method) && desc.equals(descriptor);
+
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitMethodInsn(int op, String owner, String name, String desc,
@@ -67,13 +69,26 @@ public final class LegacyHardwareTest {
                                 desc.equals("(I)Ljava/lang/String;")) {
                             calls[4]++;
                         }
+
                         if (!owner.equals("org/lwjgl/opengl/BambooHardware")) return;
+
                         assert target && op == Opcodes.INVOKESTATIC;
+
                         switch (name) {
-                            case "cpuName": calls[0]++; break;
-                            case "addUsageLines": calls[1]++; break;
-                            case "beginGpuFrame": assert desc.equals("(Z)V"); calls[2]++; break;
-                            case "endGpuFrame": assert desc.equals("()V"); calls[3]++; break;
+                            case "cpuName":
+                                calls[0]++;
+                                break;
+                            case "addUsageLines":
+                                calls[1]++;
+                                break;
+                            case "beginGpuFrame":
+                                assert desc.equals("(Z)V");
+                                calls[2]++;
+                                break;
+                            case "endGpuFrame":
+                                assert desc.equals("()V");
+                                calls[3]++;
+                                break;
                             default: throw new AssertionError(name);
                         }
                     }

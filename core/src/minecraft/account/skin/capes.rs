@@ -53,6 +53,7 @@ fn decode(alias: String, bytes: &[u8]) -> Result<LocalCape> {
     let texture = CapeTexture::decode(bytes).context(invalid)?;
     let hash = Sha256::digest(texture.rgba().as_raw());
     let id = Uuid::from_slice(&hash[..16])?;
+
     Ok(LocalCape { id, alias, texture })
 }
 
@@ -72,12 +73,15 @@ fn save(path: &Path, dir: &Path) -> Result<LocalCape> {
         .take(MAX + 1)
         .read_to_end(&mut bytes)?;
     let mut cape = decode(String::new(), &bytes)?;
+
     // A renamed source file is still the same cape across every offline profile.
     if let Ok(existing) = read(dir, cape.id) {
         return Ok(existing);
     }
+
     cape.alias = names::imported(&dir.join(format!("{}.json", cape.id)), path, &labels())?;
     write(dir, &cape)?;
+
     Ok(cape)
 }
 
@@ -101,6 +105,7 @@ fn write(dir: &Path, cape: &LocalCape) -> Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer(&mut temp, &file)?;
     temp.persist(dir.join(format!("{}.json", cape.id)))?;
+
     Ok(())
 }
 
@@ -108,10 +113,12 @@ fn read(dir: &Path, id: Uuid) -> Result<LocalCape> {
     if let Some(index) = BUILTINS.iter().position(|c| c.id == id) {
         return Ok(builtin(index));
     }
+
     let file: File =
         serde_json::from_reader(fs::File::open(dir.join(format!("{id}.json")))?.take(2 * MAX))?;
     let cape = decode(file.alias, &STANDARD.decode(file.png)?)?;
     ensure!(cape.id == id, tr!("暂时无法预览披风"));
+
     Ok(cape)
 }
 
@@ -125,6 +132,7 @@ fn entries_in(dir: &Path) -> Result<Vec<LocalCape>> {
         for file in fs::read_dir(dir)? {
             let file = file?;
             let path = file.path();
+
             if file.file_type()?.is_file()
                 && path.extension().is_some_and(|ext| ext == "json")
                 && let Some(id) = path.file_stem().and_then(|s| s.to_str()?.parse().ok())
@@ -135,6 +143,7 @@ fn entries_in(dir: &Path) -> Result<Vec<LocalCape>> {
             }
         }
     }
+
     items.sort_by(|a, b| a.alias.cmp(&b.alias));
     Ok((0..ART.len()).map(builtin).chain(items).collect())
 }
@@ -148,6 +157,7 @@ pub fn equip(uuid: Uuid, id: Option<Uuid>) -> Result<()> {
         if let Some(id) = id {
             read(&directory()?, id)?;
         }
+
         users.set_cape(uuid, id)
     })?;
     Ok(())
@@ -170,11 +180,13 @@ pub fn remove(id: Uuid) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn builtins_load_without_files_and_reimport_by_pixels() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path().join("library");
         let entries = entries_in(&dir)?;
+
         assert_eq!(entries.len(), ART.len());
         let mut seen = std::collections::HashSet::new();
         for cape in entries {
@@ -185,13 +197,16 @@ mod tests {
             assert_eq!(read(&dir, cape.id)?.alias, cape.alias);
             assert!(rename_in(&dir, cape.id, "x").is_err());
             assert!(remove(cape.id).is_err());
+
             for y in 1..=16 {
                 for x in 0..22 {
                     assert_eq!(cape.texture.rgba().get_pixel(x, y)[3], 255);
                 }
             }
         }
+
         assert!(!dir.exists());
+
         Ok(())
     }
 
@@ -200,6 +215,7 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let dir = temp.path().join("library");
         let path = temp.path().join("cape.png");
+
         fs::write(&path, b"invalid")?;
         assert!(save(&path, &dir).is_err());
         fs::write(&path, Skin::builtin(Model::Slim)?.pixels()?)?;
@@ -217,6 +233,7 @@ mod tests {
         rename_in(&dir, cape.id, "  Bamboo  ")?;
         assert_eq!(save(&path, &dir)?.alias, "Bamboo");
         assert_eq!(read(&dir, cape.id)?.texture.rgba(), cape.texture.rgba());
+
         Ok(())
     }
 }

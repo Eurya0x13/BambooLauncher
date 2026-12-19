@@ -121,6 +121,7 @@ void bamboo_frame_set_work_sampler(void (*sample)(bool)) {
     if (sample_renderer_work) {
         sample_renderer_work(false);
     }
+
     sample_renderer_work = sample;
 }
 
@@ -159,20 +160,25 @@ JNIEXPORT void JNICALL Java_dev_bamboo_probe_FrameLifecycle_record(
         "tick_begin", "tick_end", "render_begin", "render_end", "draw_ready", "fps_limit",
         "pacing_cap", "pacing_receipt", "limiter_entry_us", "limiter_return_us",
     };
+
     if (event < 0 || (unsigned)event >= sizeof(phases) / sizeof(phases[0])) {
         return;
     }
+
     const bool tracing = ATrace_isEnabled();
     if (event == 0) {
         game_frame_id = tracing ? ++next_game_frame_id : 0;
         draw_ready = false;
         current_fps = 0;
+
         if (!tracing) {
             completed_fps_frame = 0;
         }
+
         if (sample_renderer_work) {
             const bool sampled = game_frame_id && game_frame_id % WORK_SAMPLE_STRIDE == 0;
             sample_renderer_work(sampled);
+
             if (sampled) {
                 char marker[MARKER_SIZE];
                 snprintf(marker, sizeof(marker), "BAMBOO_FWORK c=%" PRIu64, game_frame_id);
@@ -180,23 +186,28 @@ JNIEXPORT void JNICALL Java_dev_bamboo_probe_FrameLifecycle_record(
             }
         }
     }
+
     if (event == 4 && game_frame_id) {
         draw_ready = true;
     } else if (event == 5 && game_frame_id && value > 0 && value <= 260) {
         current_fps = (unsigned)value;
     }
+
     if (tracing && game_frame_id) {
         char marker[MARKER_SIZE];
         snprintf(marker, sizeof(marker), "BAMBOO_FGAME c=%" PRIu64 " k=%s v=%d",
                  game_frame_id, phases[event], (int)value);
         mark(marker);
     }
+
     if (event == 1) {
         completed_fps_frame = game_frame_id;
         completed_fps = current_fps;
+
         if (sample_renderer_work) {
             sample_renderer_work(false);
         }
+
         game_frame_id = 0;
     }
 }
@@ -205,6 +216,7 @@ bool bamboo_frame_scope_begin(const char *name) {
     if (!ATrace_isEnabled()) {
         return false;
     }
+
     ATrace_beginSection(name);
     return true;
 }
@@ -219,10 +231,12 @@ bool bamboo_host_swap_begin(unsigned generation, int interval) {
     if (!ATrace_isEnabled()) {
         return false;
     }
+
     char marker[MARKER_SIZE];
     snprintf(marker, sizeof(marker), "BAMBOO_FHOST_SWAP g=%u i=%d c=%" PRIu64,
              generation, interval, game_frame_id);
     ATrace_beginSection(marker);
+
     return true;
 }
 
@@ -230,10 +244,12 @@ void bamboo_host_pick_frame(unsigned generation, int accepted_swap_interval) {
     if (!ATrace_isEnabled()) {
         return;
     }
+
     const BambooFrameSurface surface = {generation, timeline.binding};
     const BambooDisplayTiming mode = bamboo_display_timing();
     const unsigned fps = draw_ready && completed_fps_frame &&
         game_frame_id - 1 == completed_fps_frame ? completed_fps : 0;
+
     draw_ready = false;
     BambooDisplaySlot slots[BAMBOO_DISPLAY_SLOTS];
     const size_t count = fps && accepted_swap_interval == 1 ? bamboo_display_slots(slots) : 0;
@@ -245,10 +261,12 @@ void bamboo_host_pick_frame(unsigned generation, int accepted_swap_interval) {
         &frame_schedule, surface, mode, accepted_swap_interval, target, now, VALIDATION_LEAD_NS,
         &forecast, slots, count);
     char marker[MARKER_SIZE];
+
     snprintf(marker, sizeof(marker), "BAMBOO_FDECIDE g=%u b=%u r=%u q=%s f=%u i=%d n=%u",
              generation, timeline.binding, mode.revision, bamboo_frame_plan_name(result),
              fps, accepted_swap_interval, frame_schedule.vblanks);
     mark(marker);
+
     if (result == BAMBOO_PLAN_SELECTED) {
         snprintf(marker, sizeof(marker),
                  "BAMBOO_FCHOICE v=%" PRId64 " p=%" PRId64 " d=%" PRId64 " t=%" PRId64,
@@ -260,9 +278,11 @@ void bamboo_host_pick_frame(unsigned generation, int accepted_swap_interval) {
 
 void bamboo_host_swap_end(bool active, unsigned generation, const char *result) {
     bamboo_frame_schedule_finish(&frame_schedule, false);
+
     if (!active) {
         return;
     }
+
     char marker[MARKER_SIZE];
     snprintf(marker, sizeof(marker), "BAMBOO_FHOST_RET g=%u result=%s", generation, result);
     mark(marker);
@@ -280,12 +300,14 @@ static void drop_pending(PendingFrame *pending, const char *reason) {
     if (!pending->sequence) {
         return;
     }
+
     const unsigned observed_pending = pending->waiting & pending->observed_pending;
     for (unsigned i = 0; i < FIELD_COUNT; i++) {
         if (observed_pending & (1u << i)) {
             timestamp(pending->sequence, i, EGL_TIMESTAMP_PENDING_ANDROID);
         }
     }
+
     char marker[MARKER_SIZE];
     snprintf(marker, sizeof(marker), "BAMBOO_FDROP g=%u b=%u s=%" PRIu64 " why=%s",
              timeline.generation, timeline.binding, pending->sequence, reason);
@@ -301,6 +323,7 @@ void bamboo_frame_detach(void) {
     } else {
         memset(timeline.pending, 0, sizeof(timeline.pending));
     }
+
     // The native handles may already have been replaced inside the renderer.
     timeline.display = EGL_NO_DISPLAY;
     timeline.surface = EGL_NO_SURFACE;
@@ -322,31 +345,38 @@ static bool has_extension(const char *extensions, const char *wanted) {
     if (!extensions) {
         return false;
     }
+
     const size_t size = strlen(wanted);
     for (const char *name = strstr(extensions, wanted); name; name = strstr(name + size, wanted)) {
         if ((name == extensions || name[-1] == ' ') && (name[size] == '\0' || name[size] == ' ')) {
             return true;
         }
     }
+
     return false;
 }
 
 static const char *probe_timestamps(void) {
     timeline.supported = 0;
+
     if (timeline.display == EGL_NO_DISPLAY || timeline.surface == EGL_NO_SURFACE) {
         return "surface";
     }
+
     const char *extensions = eglQueryString(timeline.display, EGL_EXTENSIONS);
     if (!extensions) {
         (void)eglGetError();
     }
+
     if (has_extension(extensions, "EGL_ANDROID_presentation_time")) {
         timeline.presentation_time =
             (PFNEGLPRESENTATIONTIMEANDROIDPROC)eglGetProcAddress("eglPresentationTimeANDROID");
     }
+
     if (!has_extension(extensions, "EGL_ANDROID_get_frame_timestamps")) {
         return "extension";
     }
+
     timeline.next_id = (PFNEGLGETNEXTFRAMEIDANDROIDPROC)eglGetProcAddress(
         "eglGetNextFrameIdANDROID");
     timeline.timestamps =
@@ -354,9 +384,11 @@ static const char *probe_timestamps(void) {
     const PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC supported =
         (PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC)eglGetProcAddress(
             "eglGetFrameTimestampSupportedANDROID");
+
     if (!timeline.next_id || !timeline.timestamps || !supported) {
         return "entries";
     }
+
     for (unsigned i = 0; i < FIELD_COUNT; i++) {
         if (supported(timeline.display, timeline.surface, fields[i].token)) {
             timeline.supported |= 1u << i;
@@ -364,39 +396,49 @@ static const char *probe_timestamps(void) {
             (void)eglGetError();
         }
     }
+
     if (!timeline.supported) {
         return "fields";
     }
+
     if (!eglSurfaceAttrib(timeline.display, timeline.surface, EGL_TIMESTAMPS_ANDROID, EGL_TRUE)) {
         (void)eglGetError();
         timeline.supported = 0;
         return "surface";
     }
+
     timeline.timestamps_enabled = true;
     timeline.compositor_timing =
         (PFNEGLGETCOMPOSITORTIMINGANDROIDPROC)eglGetProcAddress("eglGetCompositorTimingANDROID");
+
     return "ready";
 }
 
 static void record_compositor_timing(uint64_t sequence) {
     timeline.forecast = (BambooCompositionForecast){0};
+
     if (!timeline.compositor_timing) {
         return;
     }
+
     const EGLint fields[] = {EGL_COMPOSITE_DEADLINE_ANDROID, EGL_COMPOSITE_INTERVAL_ANDROID,
                              EGL_COMPOSITE_TO_PRESENT_LATENCY_ANDROID};
     EGLnsecsANDROID values[3];
     const unsigned revision = bamboo_display_revision();
+
     if (!timeline.compositor_timing(timeline.display, timeline.surface, 3, fields, values)) {
         (void)eglGetError();
+
         // A later binding can have different support.
         timeline.compositor_timing = NULL;
         return;
     }
+
     if (revision != bamboo_display_revision() || values[0] <= 0 || values[1] <= 0 ||
         values[2] <= 0) {
         return;
     }
+
     timeline.forecast = (BambooCompositionForecast){
         .observed_ns = bamboo_monotonic_ns(), .revision = revision, .deadline_ns = values[0],
         .period_ns = values[1], .latency_ns = values[2],
@@ -406,6 +448,7 @@ static void record_compositor_timing(uint64_t sequence) {
         "BAMBOO_FPLAN g=%u b=%u s=%" PRIu64 " r=%u d=%" PRId64 " i=%" PRId64 " l=%" PRId64,
         timeline.generation, timeline.binding, sequence, revision,
         (int64_t)values[0], (int64_t)values[1], (int64_t)values[2]);
+
     if (length > 0 && (size_t)length < sizeof(marker)) {
         mark(marker);
     }
@@ -415,11 +458,13 @@ static void poll_one(PendingFrame *pending) {
     EGLint tokens[FIELD_COUNT];
     EGLnsecsANDROID values[FIELD_COUNT];
     unsigned count = 0;
+
     for (unsigned i = 0; i < FIELD_COUNT; i++) {
         if (pending->waiting & (1u << i)) {
             tokens[count++] = fields[i].token;
         }
     }
+
     if (!timeline.timestamps(timeline.display, timeline.surface, pending->frame_id, count, tokens,
                              values)) {
         const EGLint error = eglGetError();
@@ -428,10 +473,13 @@ static void poll_one(PendingFrame *pending) {
                  timeline.generation, timeline.binding, pending->sequence, error);
         mark(marker);
         drop_pending(pending, "query_error");
+
         return;
     }
+
     unsigned waiting = pending->waiting;
     unsigned result = 0;
+
     for (unsigned i = 0; i < FIELD_COUNT; i++) {
         const unsigned bit = 1u << i;
         if (waiting & bit) {
@@ -455,9 +503,11 @@ static void poll_one(PendingFrame *pending) {
                 timestamp(pending->sequence, i, values[result]);
                 pending->waiting &= ~bit;
             }
+
             result++;
         }
     }
+
     if (!pending->waiting) {
         *pending = (PendingFrame){0};
     }
@@ -468,11 +518,14 @@ static void poll_pending(void) {
          polls = 0; scanned < MAX_PENDING && polls < MAX_POLLS_PER_ATTEMPT; scanned++) {
         PendingFrame *pending = &timeline.pending[timeline.poll_pos];
         timeline.poll_pos = (timeline.poll_pos + 1) % MAX_PENDING;
+
         if (!pending->sequence || timeline.sequence - pending->sequence < MIN_POLL_AGE) {
             continue;
         }
+
         poll_one(pending);
         polls++;
+
         if (pending->sequence && timeline.sequence - pending->sequence >= MAX_POLL_AGE) {
             drop_pending(pending, "expired");
         }
@@ -485,6 +538,7 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
     if (timeline.current.sequence) {
         return (BambooFrameTrace){0};
     }
+
     if (!ATrace_isEnabled()) {
         if (timeline.tracing) {
             // The recorder owns this attribute on its validation Surface.
@@ -495,8 +549,10 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
                 !eglSurfaceAttrib(display, surface, EGL_TIMESTAMPS_ANDROID, EGL_FALSE)) {
                 (void)eglGetError();
             }
+
             bamboo_frame_detach();
         }
+
         return (BambooFrameTrace){0};
     }
 
@@ -514,13 +570,16 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
                  timeline.generation, timeline.binding, timeline.supported, why);
         mark(marker);
     }
+
     const uint64_t sequence = ++timeline.sequence;
     if (timeline.supported) {
         poll_pending();
     }
+
     timeline.current.sequence = sequence;
     timeline.desired_mono_ns = 0;
     timeline.deadline_mono_ns = 0;
+
     if (timeline.supported) {
         if (timeline.next_id(display, surface, &timeline.current.frame_id)) {
             timeline.current.waiting = timeline.supported;
@@ -537,8 +596,10 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
         snprintf(marker, sizeof(marker), "BAMBOO_FSWAP g=%u b=%u s=%" PRIu64 " f=-",
                  generation, timeline.binding, sequence);
     }
+
     ATrace_beginSection(marker);
     record_compositor_timing(sequence);
+
     if (frame_schedule.pending == BAMBOO_PLAN_SELECTED) {
         const BambooFrameSurface surface = {generation, timeline.binding};
         const BambooFramePlanResult result = bamboo_frame_schedule_verify(&frame_schedule, surface,
@@ -550,6 +611,7 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
                  frame_schedule.slot.token);
         mark(marker);
     }
+
     timeline.started_mono_ns = bamboo_monotonic_ns();
     const BambooFrameTrace trace = {.sequence = sequence};
 #if BAMBOO_ANDROID_BALL_GAME
@@ -560,6 +622,7 @@ BambooFrameTrace bamboo_frame_begin(void *display, void *surface, unsigned gener
     if (request && timeline.presentation_time) {
         request->applied = timeline.presentation_time(display, surface,
                                                       request->requested_ns) == EGL_TRUE;
+
         if (request->applied) {
             timeline.current.target_present_ns = request->target_ns;
             bamboo_frame_target(trace, request->requested_ns, request->deadline_ns);
@@ -577,10 +640,12 @@ void bamboo_frame_apply_verified_target(BambooFrameTrace trace) {
         frame_schedule.pending != BAMBOO_PLAN_VERIFIED) {
         return;
     }
+
     if (!timeline.presentation_time) {
         mark("BAMBOO_PACING no_extension");
         return;
     }
+
     const int64_t desired = frame_schedule.slot.present_ns;
     if (timeline.presentation_time(timeline.display, timeline.surface, desired)) {
         // The two timing sources predict the cutoff. Only the target was sent to EGL.
@@ -604,6 +669,7 @@ void bamboo_frame_end(BambooFrameTrace trace, bool success, int egl_error) {
     if (!trace.sequence || trace.sequence != timeline.current.sequence) {
         return;
     }
+
     const int64_t returned_ns = bamboo_monotonic_ns();
     const bool applied_or_shadow = !atomic_load(&apply_presentation_target) ||
         timeline.desired_mono_ns > 0;
@@ -617,6 +683,7 @@ void bamboo_frame_end(BambooFrameTrace trace, bool success, int egl_error) {
              timeline.generation, timeline.binding, trace.sequence, success ? 1u : 0u, egl_error,
              returned_ns);
     mark(marker);
+
     if (timeline.desired_mono_ns) {
         snprintf(marker, sizeof(marker),
                  "BAMBOO_FTARGET g=%u b=%u s=%" PRIu64 " t=%" PRId64 " d=%" PRId64,
@@ -624,12 +691,14 @@ void bamboo_frame_end(BambooFrameTrace trace, bool success, int egl_error) {
                  timeline.deadline_mono_ns);
         mark(marker);
     }
+
     if (success && timeline.current.waiting) {
         PendingFrame *slot = &timeline.pending[timeline.write_pos];
         drop_pending(slot, "queue_full");
         *slot = timeline.current;
         timeline.write_pos = (timeline.write_pos + 1) % MAX_PENDING;
     }
+
     timeline.current = (PendingFrame){0};
 }
 

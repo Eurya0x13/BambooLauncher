@@ -16,6 +16,7 @@ final class FrameLimitPatch implements Opcodes {
     static void install(Instrumentation instrumentation, ClassLoader system, String mode,
             String path) {
         if (Boolean.getBoolean("bamboo.probe.pacingHandoff")) return;
+
         String client = null;
         if ("vanilla".equals(mode) && path != null &&
                 !Boolean.getBoolean("bamboo.probe.applyPresentationTarget")) {
@@ -25,6 +26,7 @@ final class FrameLimitPatch implements Opcodes {
                 // The optional pre-draw handoff is independent of the frame-tail hook.
             }
         }
+
         String owner = client;
         Module helper = FrameLimiter.class.getModule();
         instrumentation.addTransformer(new ClassFileTransformer() {
@@ -35,6 +37,7 @@ final class FrameLimitPatch implements Opcodes {
                         name.equals(owner)) ||
                         !LauncherAgent.isGameLoader(mode, loader, module, system))
                     return null;
+
                 try {
                     byte[] result = name.equals(owner) ? transformClient(bytes,
                             Boolean.getBoolean("bamboo.pacing.filament") ? "beforeFilamentDraw"
@@ -43,8 +46,10 @@ final class FrameLimitPatch implements Opcodes {
                     if (module != null && module.isNamed() && !module.canRead(helper))
                         instrumentation.redefineModule(module, Set.of(helper), Map.of(), Map.of(),
                                 Set.of(), Map.of());
+
                     System.err.println("Bamboo frame pacing: installed " + name + " (" + mode +
                             ")");
+
                     return result;
                 } catch (RuntimeException | LinkageError error) {
                     System.err.println("Bamboo frame pacing: keeping original " + name + " (" +
@@ -64,17 +69,21 @@ final class FrameLimitPatch implements Opcodes {
         boolean found = false;
         for (MethodNode method : node.methods) {
             if (!method.desc.equals("(Z)V") || (method.access & ACC_STATIC) != 0) continue;
+
             var ops = java.util.Arrays.stream(method.instructions.toArray()).filter(i ->
                     i.getOpcode() >= 0).toList();
             MethodInsnNode clear = null;
             int clears = 0;
+
             for (int i = 0; i < ops.size(); ++i) {
                 if (!(ops.get(i) instanceof MethodInsnNode call) || call.getOpcode() != INVOKESTATIC
                         || !call.owner.equals(FrameLimitHook.RENDER)) continue;
+
                 if (call.name.equals("clear") && call.desc.equals("(I)V")) {
                     clear = call;
                     ++clears;
                 }
+
                 if (!call.name.equals("limitDisplayFPS") || !call.desc.equals("(I)V") ||
                         i < 9 || !(ops.get(i-9) instanceof MethodInsnNode swap) ||
                         swap.getOpcode() != INVOKEVIRTUAL || !swap.desc.startsWith("(L") ||
@@ -94,15 +103,20 @@ final class FrameLimitPatch implements Opcodes {
                         !(ops.get(i-1) instanceof VarInsnNode arg) || arg.getOpcode() != ILOAD ||
                         arg.var != store.var)
                     continue;
+
                 if (found) return null;
+
                 found = true;
                 insert(method, swap, field, read, "request");
                 if (drawHook != null && clears == 1) insert(method, clear, field, read, drawHook);
             }
         }
+
         if (!found) return null;
+
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
+
         return writer.toByteArray();
     }
 

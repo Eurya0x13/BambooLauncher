@@ -35,13 +35,16 @@ pub(super) fn identity(root: &Path, scope: Scope) -> Result<[u8; 16]> {
     if scope == Scope::Content {
         return Ok([0; 16]);
     }
+
     let path = root.join("lan-id.json");
     if metadata(&path)?.is_some() {
         return Ok(serde_json::from_reader(snapshots::file(&path)?)?);
     }
+
     let mut id = [0; 16];
     getrandom::fill(&mut id).map_err(|_| anyhow::anyhow!(tr!("无法创建配对码")))?;
     snapshots::atomic_json(&path, &id)?;
+
     Ok(id)
 }
 
@@ -56,6 +59,7 @@ fn histories(root: &Path, peer: &[u8; 16]) -> Result<BTreeMap<String, String>> {
     if metadata(&file)?.is_none() {
         return Ok(BTreeMap::new());
     }
+
     Ok(serde_json::from_reader(snapshots::file(&file)?)?)
 }
 
@@ -66,11 +70,13 @@ pub(super) fn acknowledge(root: &Path, list: &List, receipt: &[u8]) -> Result<()
     ensure!(receipt.len() == 16 + sent.len().div_ceil(8), "receipt");
     let peer = receipt[..16].try_into()?;
     let mut history = histories(root, &peer)?;
+
     for (i, (name, entries)) in sent.into_iter().enumerate() {
         if receipt[16 + i / 8] & (1 << (i % 8)) != 0 {
             history.insert(name.into(), fingerprint(&entries)?);
         }
     }
+
     snapshots::atomic_json(&history_file(root, &peer)?, &history)
 }
 
@@ -85,8 +91,10 @@ pub(super) fn worlds(index: &Index) -> BTreeMap<&str, Index> {
                 .insert(relative.to_owned(), blob.clone());
         }
     }
+
     grouped
 }
+
 fn fingerprint(files: &Index) -> Result<String> {
     Ok(snapshots::hash(&serde_json::to_vec(files)?))
 }
@@ -98,6 +106,7 @@ fn new_copy(name: &str, reserved: &mut BTreeSet<String>) -> String {
             return candidate;
         }
     }
+
     unreachable!()
 }
 
@@ -115,6 +124,7 @@ pub fn inspect(
     );
     let mut guard = Guard::acquire(&root)?;
     let local = inventory(&root, list.scope, &mut guard, progress)?;
+
     let (receipt, next) = if list.scope == Scope::Content {
         (b"done".to_vec(), BTreeMap::new())
     } else {
@@ -122,6 +132,7 @@ pub fn inspect(
         ensure!(local_id != list.peer, tr!("请选择其他设备的实例"));
         (local_id.to_vec(), histories(&root, &list.peer)?)
     };
+
     let mut review = Review {
         root,
         invite,
@@ -140,7 +151,9 @@ pub fn inspect(
         resumed: 0,
         worlds: BTreeMap::new(),
     };
+
     review.plan()?;
+
     Ok(review)
 }
 
@@ -155,34 +168,41 @@ impl Review {
         let current = worlds(&self.local);
         let saves = self.root.join("game/saves");
         let mut reserved = BTreeSet::new();
+
         if !incoming.is_empty() && directory(&saves, false)? {
             for item in fs::read_dir(&saves)? {
                 reserved.insert(item?.file_name().to_string_lossy().to_lowercase());
             }
         }
+
         let on_disk = reserved.clone();
         reserved.extend(incoming.keys().map(|key| key.to_lowercase()));
         let mut duplicates = BTreeMap::new();
         for (name, files) in &current {
             duplicates.insert(fingerprint(files)?, *name);
         }
+
         self.receipt
             .resize(self.receipt.len() + incoming.len().div_ceil(8), 0);
+
         for (i, (name, entries)) in incoming.into_iter().enumerate() {
             let hash = fingerprint(&entries)?;
             let old = current.get(name).map(fingerprint).transpose()?;
             let base = self.next.get(name);
             let exists = on_disk.contains(&name.to_lowercase());
+
             if old.as_ref() == Some(&hash) {
                 self.receipt[16 + i / 8] |= 1 << (i % 8);
                 self.unchanged += entries.len();
                 self.next.insert(name.into(), hash);
                 continue;
             }
+
             if exists && (base == Some(&hash) || duplicates.contains_key(&hash)) {
                 self.skipped.push(format!("saves/{name}"));
                 continue;
             }
+
             let dest = if !exists {
                 name.to_owned()
             } else if old.is_some() && old.as_ref() == base {
@@ -193,12 +213,15 @@ impl Review {
                 self.copies.push(dest.clone());
                 dest
             };
+
             if name == dest {
                 self.receipt[16 + i / 8] |= 1 << (i % 8);
             }
+
             self.next.insert(dest.clone(), hash);
             self.worlds.insert(name.to_string(), dest);
         }
+
         let mut available = self
             .local
             .values()
@@ -206,6 +229,7 @@ impl Review {
             .collect::<BTreeSet<_>>();
         let dir = self.root.join("lan-partials");
         directory(&dir, false)?;
+
         for (path, blob) in &self.list.entries {
             if let Some(world) = path.strip_prefix("saves/") {
                 if !self.worlds.contains_key(world.split('/').next().unwrap()) {
@@ -217,20 +241,26 @@ impl Review {
                 } else {
                     self.skipped.push(path.clone());
                 }
+
                 continue;
             }
+
             self.files.push(path.clone());
+
             if available.insert(&blob.hash) {
                 let saved = resume(&dir, blob)?;
                 self.resumed += saved;
                 self.network += blob.size - saved;
             }
         }
+
         Ok(())
     }
+
     pub fn matches(&self, root: &Path, profile: &Profile) -> bool {
         self.root == root && &self.list.profile == profile
     }
+
     pub fn receive(self, progress: &Progress) -> Result<Outcome> {
         progress.check()?;
         let mut guard = Guard::acquire(&self.root)?;
@@ -250,45 +280,56 @@ impl Review {
         let mut missing = vec![];
         let mut partials = vec![];
         let requested = self.files.iter().collect::<BTreeSet<_>>();
+
         for (i, (name, blob)) in self.list.entries.iter().enumerate() {
             if !requested.contains(name) || sources.contains_key(blob.hash.as_str()) {
                 continue;
             }
+
             let path = cache.join(&blob.hash);
             let saved = resume(&cache, blob)?;
+
             if saved < blob.size {
                 missing.push((i, blob, saved));
             } else if blob.size == 0 && metadata(&path)?.is_none() {
                 File::create_new(&path)?;
             }
+
             sources.insert(&blob.hash, path.clone());
             partials.push(path);
         }
+
         let mut conn = Connection::open(&self.invite)?;
         conn.send(self.id.as_bytes())?;
         ensure!(conn.read()? == b"ok", tr!("发送端清单已变更，请重新配对。"));
+
         for batch in missing.chunks(256) {
             let mut packet = Vec::with_capacity(batch.len() * 12);
             for &(i, _, saved) in batch {
                 packet.extend_from_slice(&(i as u32).to_be_bytes());
                 packet.extend_from_slice(&saved.to_be_bytes());
             }
+
             conn.send(&packet)?;
+
             for &(_, blob, offset) in batch {
                 progress.check()?;
                 let path = &sources[blob.hash.as_str()];
                 fetch(&mut conn, path, blob, offset, progress)?;
             }
         }
+
         progress.check()?;
         conn.send(b"staging")?;
         self.publish(&mut guard, &sources, progress)?;
         drop(guard);
+
         // Publication is local and already complete even if the peer disconnected.
         let confirmed = conn.send(&self.receipt).is_ok() && matches!(conn.read(), Ok(b"ok"));
         for path in partials {
             let _ = fs::remove_file(path);
         }
+
         Ok(Outcome {
             files: self.files.len(),
             received: progress.bytes(),
@@ -323,16 +364,19 @@ impl Review {
                     && Blob::inspect(&file)? == *blob,
                 tr!("传输文件校验失败，请重新接收。")
             );
+
             if !key.starts_with("saves/") {
                 operations.push((file, game.join(key), false));
             }
         }
+
         for (name, dest) in &self.worlds {
             let world = new.join("saves").join(name);
             world::is_java_level(&world.join("level.dat"))?;
             let replace = self.updates.contains(name);
             operations.push((world, game.join("saves").join(dest), replace));
         }
+
         for (_, dest, replace) in &operations {
             directory(dest.parent().unwrap(), true)?;
             ensure!(
@@ -340,6 +384,7 @@ impl Review {
                 tr!("本地文件在核对后发生了变化，请重新核对。")
             );
         }
+
         if !self.updates.is_empty() {
             let original = worlds(&self.local);
             for name in &self.updates {
@@ -350,6 +395,7 @@ impl Review {
                 )?;
             }
         }
+
         progress.check()?;
         let mut undo = vec![];
         let result = (|| -> Result<()> {
@@ -359,14 +405,18 @@ impl Review {
                     fs::rename(dest, &prev)?;
                     undo.push((prev, dest.clone()));
                 }
+
                 fs::rename(src, dest)?;
                 undo.push((dest.clone(), src.clone()));
             }
+
             if self.list.scope != Scope::Content {
                 snapshots::atomic_json(&history_file(&self.root, &self.list.peer)?, &self.next)?;
             }
+
             Ok(())
         })();
+
         if let Err(e) = result {
             for (from, to) in undo.into_iter().rev() {
                 if fs::rename(from, to).is_err() {
@@ -376,8 +426,10 @@ impl Review {
                     ));
                 }
             }
+
             return Err(e);
         }
+
         Ok(())
     }
 }
@@ -387,10 +439,13 @@ fn resume(cache: &Path, blob: &Blob) -> Result<u64> {
     let Some(meta) = metadata(&path)? else {
         return Ok(0);
     };
+
     ensure!(meta.is_file(), tr!("传输清单无效"));
+
     if meta.len() > blob.size || (meta.len() == blob.size && Blob::inspect(&path)? != *blob) {
         return Ok(0);
     }
+
     Ok(meta.len())
 }
 
@@ -425,11 +480,14 @@ fn fetch(
         progress.bytes.fetch_add(chunk.len() as u64, Relaxed);
         remaining -= chunk.len() as u64;
     }
+
     writer.flush()?;
     drop(writer);
+
     if Blob::inspect(path)? != *blob {
         fs::remove_file(path)?;
         bail!(tr!("传输文件校验失败，请重新接收。"));
     }
+
     Ok(())
 }

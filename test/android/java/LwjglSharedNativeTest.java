@@ -10,8 +10,10 @@ public final class LwjglSharedNativeTest {
         String console = TinyFileDialogs.tinyfd_forceConsole;
         int original = TinyFileDialogs.tinyfd_getGlobalInt(console);
         int next = original == 0 ? 1 : 0;
+
         try {
             TinyFileDialogs.tinyfd_setGlobalInt(console, next);
+
             if (TinyFileDialogs.tinyfd_getGlobalInt(console) != next) {
                 throw new AssertionError("TinyFD state did not round trip");
             }
@@ -29,9 +31,11 @@ public final class LwjglSharedNativeTest {
                 try {
                     check(FreeType.FT_Set_Pixel_Sizes(face, 0, 20));
                     check(FreeType.FT_Load_Char(face, 'A', FreeType.FT_LOAD_RENDER));
+
                     if (face.glyph().bitmap().width() == 0 || face.glyph().bitmap().rows() == 0) {
                         throw new AssertionError("FreeType rendered an empty glyph");
                     }
+
                     System.out.println("LWJGL " + Version.getVersion() +
                             " shared TinyFD and FreeType PASS");
                 } finally {

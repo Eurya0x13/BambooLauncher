@@ -26,10 +26,12 @@ impl OfflineProfile {
         if let Some(error) = offline_name_error(name) {
             bail!("{error}");
         }
+
         // Match Java's nameUUIDFromBytes for Minecraft offline profiles.
         let mut hash = Md5::new();
         hash.update(b"OfflinePlayer:");
         hash.update(name.as_bytes());
+
         Ok(Self {
             name: name.to_owned(),
             skin: None,

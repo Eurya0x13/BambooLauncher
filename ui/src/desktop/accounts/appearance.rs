@@ -22,6 +22,7 @@ struct Head;
 impl Asset for Head {
     type Source = Source;
     type Output = Option<Arc<Image>>;
+
     fn load(source: Source, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         async move {
             use crate::minecraft::account::head;
@@ -52,6 +53,7 @@ pub(in crate::desktop) fn head(
         None if account.kind == AccountKind::Offline => None,
         _ => window.use_asset::<Head>(&Source::Cached(id), cx).flatten(),
     };
+
     div()
         .size(size)
         .flex_shrink_0()
@@ -101,11 +103,13 @@ fn builtin_preview(model: Model) -> anyhow::Result<Preview> {
         Model::Classic => &CLASSIC,
         Model::Slim => &SLIM,
     };
+
     if let Some(preview) = slot.get() {
         return Ok(preview.clone());
     }
 
     let preview = Preview::new(Skin::builtin(model)?)?;
+
     Ok(slot.get_or_init(|| preview).clone())
 }
 
@@ -118,6 +122,7 @@ fn gallery() -> anyhow::Result<Vec<Tile>> {
             local: false,
         });
     }
+
     let builtin_count = tiles.len();
     let entries = skin::library::previews()?;
     let mut names = backup_names(
@@ -126,6 +131,7 @@ fn gallery() -> anyhow::Result<Vec<Tile>> {
             .filter_map(|(e, _)| e.name.parse().ok())
             .collect(),
     );
+
     for (mut entry, atlas) in entries {
         // An imported copy of a bundled skin must not create a second slot.
         if tiles[..builtin_count]
@@ -134,6 +140,7 @@ fn gallery() -> anyhow::Result<Vec<Tile>> {
         {
             continue;
         }
+
         // Older copies used "account · YYYY-MM-DD HH:MM:SS". Only shorten their display label.
         if let Some((_, stamp)) = entry.name.rsplit_once(" · ")
             && stamp.len() == 19
@@ -141,12 +148,14 @@ fn gallery() -> anyhow::Result<Vec<Tile>> {
         {
             entry.name = names.next().unwrap();
         }
+
         tiles.push(Tile {
             name: entry.name,
             preview: Preview::decoded(entry.skin, atlas),
             local: true,
         });
     }
+
     Ok(tiles)
 }
 
@@ -159,6 +168,7 @@ enum Data {
     Offline(Option<Model>),
     Online(Arc<Wardrobe>),
 }
+
 fn load_cape(source: &Wardrobe, id: Uuid) -> Option<CapePreview> {
     cape_preview(source.cape_texture(id)?)
 }
@@ -218,6 +228,7 @@ impl Form {
         if self.editing_library {
             return false;
         }
+
         if skin {
             !self.gallery_pending() && (!self.busy || self.refreshing)
         } else {
@@ -231,6 +242,7 @@ impl Form {
 
     fn equipped_skin(&self) -> Option<usize> {
         let current = self.current.as_ref()?;
+
         self.tiles
             .iter()
             .position(|t| t.preview.skin == current.skin)
@@ -240,9 +252,11 @@ impl Form {
         self.pending = pending;
         self.player.update(cx, |player, cx| player.try_skin(cx));
         self.sync_player(cx);
+
         if !self.stale {
             self.error = None;
         }
+
         cx.notify();
     }
 
@@ -259,6 +273,7 @@ impl Form {
         let Some(Data::Online(wardrobe)) = &self.data else {
             return;
         };
+
         let mut ids: Vec<_> = wardrobe
             .capes
             .iter()
@@ -269,11 +284,13 @@ impl Form {
         let key = self.key.clone();
         let wardrobe = wardrobe.clone();
         let executor = cx.background_executor().clone();
+
         cx.spawn(async move |view, cx| {
             use futures_util::{StreamExt, stream};
             let mut requests = stream::iter(ids)
                 .map(|id| {
                     let source = wardrobe.clone();
+
                     // Another request can have completed between prefetch and this snapshot.
                     let task = match first.take() {
                         Some((prefetched, task)) if prefetched == id => task,
@@ -285,19 +302,25 @@ impl Form {
                     async move { (id, task.await) }
                 })
                 .buffer_unordered(3);
+
             while let Some((id, preview)) = requests.next().await {
                 if view
                     .update(cx, |view, cx| {
                         let form = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key))?;
+
                         // A later sync may have replaced or removed this cape on the same page.
                         if !matches!(&form.data, Some(Data::Online(current)) if Arc::ptr_eq(current, &wardrobe)) {
                             return None;
                         }
+
                         form.cape_previews.insert(id, preview);
+
                         if form.selected_cape() == Some(id) {
                             form.sync_player(cx);
                         }
+
                         cx.notify();
+
                         Some(())
                     })
                     .ok()
@@ -355,6 +378,7 @@ impl AppShell {
         else {
             return;
         };
+
         let form = Form {
             key: Arc::new(()),
             uuid: account.uuid,
@@ -395,6 +419,7 @@ impl AppShell {
     pub(in crate::desktop) fn leave_skins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let uuid = self.accounts.appearance.as_ref().map(|form| form.uuid);
         self.navigate_back(Route::Accounts, window, cx);
+
         if let Some(uuid) = uuid {
             self.focus_account(uuid, window, cx);
         }
@@ -408,9 +433,11 @@ impl AppShell {
         let Some(form) = self.skin_form().filter(|f| !f.write_locked()) else {
             return;
         };
+
         if form.selected_cape() != Some(id) {
             return;
         }
+
         let wardrobe = match &form.data {
             Some(Data::Online(w)) => Some(w.clone()),
             Some(Data::Offline(_)) if form.local_capes.iter().any(|c| c.0 == id) => None,
@@ -420,6 +447,7 @@ impl AppShell {
         let key = form.key.clone();
         let previous = form.cape;
         let next = (previous != Some(id)).then_some(id);
+
         form.busy = true;
         form.saving_cape = Some(id);
         form.error = None;
@@ -439,13 +467,16 @@ impl AppShell {
                 let Some(form) = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key)) else {
                     return;
                 };
+
                 form.busy = false;
                 form.saving_cape = None;
+
                 if let Err(error) = result {
                     form.cape = previous;
                     form.sync_player(cx);
                     form.error = Some(format!("{error:#}"));
                 }
+
                 cx.notify();
             });
         })
@@ -455,10 +486,12 @@ impl AppShell {
     // Commit local results independently of authentication and remote textures.
     fn prime_appearance(&mut self, cx: &mut Context<Self>) {
         let Some(form) = self.skin_form() else { return };
+
         let key = form.key.clone();
         let uuid = form.uuid;
         let online = form.online;
         let executor = cx.background_executor().clone();
+
         if !online {
             self.load_appearance(None, cx);
         }
@@ -478,16 +511,20 @@ impl AppShell {
             if !online {
                 return None;
             }
+
             let wardrobe = skin::cached_wardrobe(uuid)?;
             let skin = if wardrobe.active_model().is_some() {
                 wardrobe.cached_skin()
             } else {
                 crate::minecraft::account::head::default_skin(uuid).ok()
             };
+
             let current = skin.and_then(|s| Preview::new(s).ok());
+
             Some((Arc::new(wardrobe), current))
         });
         let gallery_key = key.clone();
+
         cx.spawn(async move |view, cx| {
             let tiles = gallery_job.await;
             let _ = view.update(cx, |view, cx| {
@@ -497,11 +534,14 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 f.loading_gallery = false;
+
                 match tiles {
                     Ok(tiles) => f.tiles = tiles,
                     Err(error) => f.error = Some(error.to_string()),
                 }
+
                 cx.notify();
             });
         })
@@ -516,8 +556,10 @@ impl AppShell {
                 let Some(f) = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key)) else {
                     return;
                 };
+
                 if let Some(result) = local {
                     f.loading_local_capes = false;
+
                     match result {
                         Ok(items) => {
                             for (id, alias, preview) in items {
@@ -528,10 +570,12 @@ impl AppShell {
                         Err(e) => f.error = Some(e.to_string()),
                     }
                 }
+
                 if !online {
                     if f.selected_cape().is_some() {
                         f.sync_player(cx);
                     }
+
                     cx.notify();
                     return;
                 }
@@ -540,13 +584,16 @@ impl AppShell {
                     f.cape = wardrobe.capes.iter().find(|c| c.active()).map(|c| c.id);
                     f.data = Some(Data::Online(wardrobe));
                     f.current = current;
+
                     if f.pending.is_some() && f.pending == f.equipped_skin() {
                         f.pending = None;
                     }
+
                     f.stale = true;
                     f.sync_player(cx);
                     f.load_capes(true, None, cx);
                 }
+
                 view.load_appearance(None, cx);
             });
         })
@@ -559,15 +606,19 @@ impl AppShell {
         }) else {
             return;
         };
+
         form.busy = true;
+
         if action.is_some() || form.data.is_some() {
             form.error = None;
         }
+
         let key = form.key.clone();
         let uuid = form.uuid;
         let online = form.online;
         let changing = action.is_some();
         let executor = cx.background_executor().clone();
+
         form.refreshing = !changing;
         let cached = match &form.data {
             Some(Data::Online(previous)) => Some((
@@ -580,6 +631,7 @@ impl AppShell {
             _ => None,
         };
         let changes_skin = matches!(action, Some(Change::Upload(_) | Change::Reset));
+
         // Keep the exact texture shown to the player. A later profile refresh may
         // already point to the replacement, even if that refresh fails locally.
         let previous = form
@@ -611,6 +663,7 @@ impl AppShell {
                     .preserve()
                     .map_err(|e| e.context(tr!("无法备份当前正版皮肤，未修改账户。")))?;
             }
+
             if let Some(change) = action {
                 if online {
                     skin::change(uuid, change)?;
@@ -623,6 +676,7 @@ impl AppShell {
                     store::update_accounts(|users| users.set_skin(uuid, skin))?;
                 }
             }
+
             // A failed read after a successful write must not replay the upload.
             let read = if online {
                 skin::wardrobe(uuid).map(|wardrobe| {
@@ -638,15 +692,19 @@ impl AppShell {
                             let source = wardrobe.clone();
                             (id, executor.spawn(async move { load_cape(&source, id) }))
                         });
+
                     let skin = if wardrobe.active_model().is_some() {
                         wardrobe.active_skin()
                     } else {
                         crate::minecraft::account::head::default_skin(uuid).ok()
                     };
+
                     let current = skin.and_then(|s| Preview::new(s).ok());
+
                     if current.is_some() {
                         wardrobe.remember();
                     }
+
                     (Data::Online(wardrobe), current, cape, first)
                 })
             } else {
@@ -656,11 +714,14 @@ impl AppShell {
                     let current = skin
                         .or_else(|| crate::minecraft::account::head::default_skin(uuid).ok())
                         .and_then(|s| Preview::new(s).ok());
+
                     (Data::Offline(model), current, profile.cape, None)
                 })
             };
+
             Ok::<_, anyhow::Error>((read, previous))
         });
+
         cx.spawn(async move |view, cx| {
             let result = job.await;
             let _ = view.update(cx, |view, cx| {
@@ -669,12 +730,15 @@ impl AppShell {
                     invalidate(uuid, cx);
                     cx.notify();
                 }
+
                 let Some(form) = view.skin_form().filter(|form| Arc::ptr_eq(&form.key, &key))
                 else {
                     return;
                 };
+
                 form.busy = false;
                 form.refreshing = false;
+
                 match result {
                     Err(e) => {
                         form.stale = !changing || form.stale;
@@ -691,6 +755,7 @@ impl AppShell {
                                 local: true,
                             });
                         }
+
                         if changing {
                             // Keep the previous skin in the clicked slot after a successful swap.
                             if let (Some(old), Some(new)) =
@@ -699,6 +764,7 @@ impl AppShell {
                                 form.tiles.swap(old, new);
                             }
                         }
+
                         match read {
                             Ok((data, current, cape, first)) => {
                                 if let (Some(Data::Online(old)), Data::Online(new)) =
@@ -709,7 +775,9 @@ impl AppShell {
                                         Some(*id) != cape && new.capes.iter().any(|c| c.id == *id)
                                     });
                                 }
+
                                 form.stale = current.is_none();
+
                                 if let Some(preview) = current {
                                     if form.current.as_ref().is_none_or(|p| p.skin != preview.skin)
                                     {
@@ -724,6 +792,7 @@ impl AppShell {
                                 } else {
                                     form.error = Some(tr!("暂时无法预览皮肤").into());
                                 }
+
                                 form.data = Some(data);
                                 form.cape = cape;
                                 form.load_capes(false, first, cx);
@@ -733,7 +802,9 @@ impl AppShell {
                                 form.error = Some(format!("{e:#}"));
                             }
                         }
+
                         form.sync_player(cx);
+
                         if changing {
                             if form.stale {
                                 view.notify_warning(tr!("正在同步已提交的外观，请稍后重试。"), cx);
@@ -743,6 +814,7 @@ impl AppShell {
                         }
                     }
                 }
+
                 cx.notify();
             });
         })
@@ -754,10 +826,13 @@ impl AppShell {
         let Some(form) = self.skin_form().filter(|f| f.can_import(model.is_some())) else {
             return;
         };
+
         form.editing_library = true;
+
         if !form.stale {
             form.error = None;
         }
+
         let key = form.key.clone();
 
         let selection = cx.prompt_for_paths(PathPromptOptions {
@@ -779,6 +854,7 @@ impl AppShell {
                 else {
                     return Ok(None);
                 };
+
                 cx.background_executor()
                     .spawn(async move {
                         // SAF copies the document to a private import directory. Release
@@ -790,6 +866,7 @@ impl AppShell {
                         let path = source.path();
                         #[cfg(not(target_os = "android"))]
                         let path = path.as_path();
+
                         let Some(model) = model else {
                             let cape = skin::capes::import(path)?;
                             return Ok(Some(Imported::Cape(
@@ -798,7 +875,9 @@ impl AppShell {
                                 cape_preview(cape.texture),
                             )));
                         };
+
                         let entry = skin::library::Entry::import(path, model)?;
+
                         Ok::<_, anyhow::Error>(Some(Imported::Skin(Tile {
                             name: entry.name,
                             preview: Preview::new(entry.skin)?,
@@ -813,7 +892,9 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 form.editing_library = false;
+
                 match result {
                     Ok(Some(Imported::Cape(id, alias, preview))) => {
                         let position =
@@ -824,6 +905,7 @@ impl AppShell {
                                 form.local_capes.push((id, alias));
                                 form.local_capes.len() - 1
                             };
+
                         form.cape_scroll.scroll_to_item(
                             position / form.columns.get(),
                             gpui_kit::ScrollStrategy::Center,
@@ -842,13 +924,16 @@ impl AppShell {
                             if form.tiles[index].local {
                                 form.tiles[index].name = tile.name;
                             }
+
                             index
                         } else {
                             form.tiles.push(tile);
                             form.tiles.len() - 1
                         };
+
                         let equipped = form.equipped_skin();
                         let pending = (equipped != Some(index)).then_some(index);
+
                         if pending.is_some() {
                             let position = index - usize::from(equipped.is_some_and(|i| i < index));
                             form.skin_scroll.scroll_to_item(
@@ -856,11 +941,13 @@ impl AppShell {
                                 gpui_kit::ScrollStrategy::Center,
                             );
                         }
+
                         form.preview_skin(pending, cx);
                     }
                     Ok(None) => {}
                     Err(e) => form.error = Some(format!("{e:#}")),
                 }
+
                 cx.notify();
             });
         })
@@ -873,9 +960,11 @@ impl AppShell {
         let Some((_, name)) = form.local_capes.iter().find(|c| c.0 == id) else {
             return;
         };
+
         if form.cape == Some(id) {
             return;
         }
+
         let name = name.clone();
         let key = form.key.clone();
         self.confirm(
@@ -896,6 +985,7 @@ impl AppShell {
                 }) else {
                     return;
                 };
+
                 form.busy = true;
                 let task = cx
                     .background_executor()
@@ -906,19 +996,24 @@ impl AppShell {
                         let Some(f) = view.skin_form().filter(|f| Arc::ptr_eq(&key, &f.key)) else {
                             return;
                         };
+
                         f.busy = false;
+
                         match result {
                             Ok(()) => {
                                 f.local_capes.retain(|c| c.0 != id);
                                 f.cape_previews.remove(&id);
+
                                 if f.trying_cape == Some(id) {
                                     f.trying_cape = None;
                                     f.sync_player(cx);
                                 }
+
                                 f.error = None;
                             }
                             Err(e) => f.error = Some(e.to_string()),
                         }
+
                         cx.notify();
                     });
                 })
@@ -933,14 +1028,17 @@ impl AppShell {
         if form.equipped_skin() == Some(index) {
             return;
         }
+
         let Some(tile) = form.tiles.get(index).filter(|tile| tile.local) else {
             return;
         };
+
         let entry = skin::library::Entry {
             name: tile.name.clone(),
             skin: tile.preview.skin.clone(),
         };
         let key = form.key.clone();
+
         self.confirm(
             tr!("移出皮肤库"),
             tr_format!(
@@ -959,6 +1057,7 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 if form.editing_library
                     || form.busy
                     || !form
@@ -968,6 +1067,7 @@ impl AppShell {
                 {
                     return;
                 }
+
                 form.editing_library = true;
                 let job = cx
                     .background_executor()
@@ -979,21 +1079,26 @@ impl AppShell {
                         else {
                             return;
                         };
+
                         form.editing_library = false;
+
                         match result {
                             Ok(()) => {
                                 form.tiles.remove(index);
                                 let removed_preview = form.pending == Some(index);
                                 form.pending = selection_after_removal(form.pending, index);
+
                                 if removed_preview {
                                     form.sync_player(cx);
                                 }
+
                                 if !form.stale {
                                     form.error = None;
                                 }
                             }
                             Err(err) => form.error = Some(err.to_string()),
                         }
+
                         cx.notify();
                     });
                 })
@@ -1013,6 +1118,7 @@ impl AppShell {
         let Some(form) = self.accounts.appearance.as_ref() else {
             return page;
         };
+
         let uuid = form.uuid;
         let back = Button::back("skins-back", tr!("返回账户")).on_click(cx.listener(
             move |view, _, window, cx| {
@@ -1020,14 +1126,17 @@ impl AppShell {
                 view.focus_account(uuid, window, cx);
             },
         ));
+
         if let Some(back) = page.place_back(back, layout.compact) {
             page = page.actions(back);
         }
+
         let mut body = column().gap(SPACE_S4).children(
             form.error
                 .clone()
                 .map(|e| status(e, StatusTone::Danger, cx)),
         );
+
         if form.stale && !form.refreshing {
             body = body.child(
                 Button::new("reload-skin", tr!("重试"))
@@ -1035,6 +1144,7 @@ impl AppShell {
                     .on_click(cx.listener(|view, _, _, cx| view.load_appearance(None, cx))),
             );
         }
+
         let current = match &form.data {
             Some(Data::Offline(model)) => *model,
             Some(Data::Online(wardrobe)) => wardrobe.active_model(),
@@ -1043,6 +1153,7 @@ impl AppShell {
         let write_locked = form.write_locked() || form.loading_gallery;
         let pending = form.pending.and_then(|idx| form.tiles.get(idx));
         let preview = pending.map(|tile| &tile.preview).or(form.current.as_ref());
+
         let label = if let Some(tile) = pending {
             tile.name.as_str()
         } else if form.refreshing {
@@ -1054,17 +1165,21 @@ impl AppShell {
         } else {
             tr!("默认皮肤")
         };
+
         let width = f32::from(layout.width) / self.appearance.ui_scale();
         let height = f32::from(safe_height) / self.appearance.ui_scale();
         let short = height < 620.;
         let stacked = width < if short { 560. } else { 720. };
+
         let left_width = (width * if height < 440. { 0.38 } else { 0.4 })
             .clamp(if short { 210. } else { 290. }, 420.);
+
         if short {
             page = page
                 .header_padding(SPACE_S2, SPACE_S2)
                 .body_bottom(SPACE_S1);
         }
+
         let colors = palette(cx);
         let mut left = self
             .workspace_panel(cx)
@@ -1105,6 +1220,7 @@ impl AppShell {
                             .flex()
                             .items_center()
                             .justify_center();
+
                         d.child(if form.refreshing {
                             placeholder.child(loading_spinner(ICON_MEDIUM, cx))
                         } else {
@@ -1125,6 +1241,7 @@ impl AppShell {
                     .whitespace_normal(),
                 ),
             );
+
         if pending.is_some() {
             left = left.child(
                 Button::new(
@@ -1159,9 +1276,11 @@ impl AppShell {
                     ),
             );
         }
+
         let available = width
             - 2. * f32::from(DESKTOP_MAIN_PADDING)
             - if stacked { 0. } else { left_width + 16. };
+
         let right = self.libraries(form, available, height, stacked, cx);
         body = body.child(
             div()
@@ -1172,6 +1291,7 @@ impl AppShell {
                 .child(left)
                 .child(right),
         );
+
         page.body(body)
     }
 }
@@ -1179,6 +1299,7 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::{backup_names, selection_after_removal};
+
     #[test]
     fn removing_a_sibling_keeps_the_same_preview() {
         assert_eq!(selection_after_removal(Some(3), 1), Some(2));
@@ -1186,6 +1307,7 @@ mod tests {
         assert_eq!(selection_after_removal(Some(3), 3), None);
         assert_eq!(selection_after_removal(None, 1), None);
     }
+
     #[test]
     fn short_backup_names_skip_existing_numbers() {
         let mut names = backup_names([2, 4].into_iter().collect());

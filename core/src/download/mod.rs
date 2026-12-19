@@ -88,6 +88,7 @@ pub async fn catalog_request<T: Send + 'static>(
 ) -> Result<T> {
     static SLOTS: Semaphore = Semaphore::const_new(8);
     let permit = SLOTS.acquire().await?;
+
     runtime()?
         .spawn_blocking(move || {
             let _permit = permit;
@@ -125,6 +126,7 @@ impl Expected<'_> {
             Self::Sha256(_) => Hash::Sha256(Sha256::new()),
         }
     }
+
     fn matches(self, hash: Hash) -> bool {
         match (self, hash) {
             (Self::Sha1(sha1, sha512), Hash::Sha1(first, second)) => {
@@ -145,6 +147,7 @@ impl Hash {
         match self {
             Self::Sha1(first, second) => {
                 first.update(bytes);
+
                 if let Some(second) = second {
                     second.update(bytes);
                 }
@@ -171,6 +174,7 @@ async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let permit = budget.acquire().await?;
+
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         f()
@@ -180,18 +184,21 @@ async fn blocking<T: Send + 'static>(
 
 async fn open_output(path: &Path, offset: u64) -> Result<File> {
     let path = path.to_owned();
+
     disk(move || {
         let mut file = fs::File::options()
             .create(true)
             .write(true)
             .truncate(false)
             .open(path)?;
+
         if offset > 0 {
             file.seek(io::SeekFrom::Start(offset))?;
         } else if file.metadata()?.len() > 0 {
             // Truncating even an empty tempfile can trigger writeback on close on ext4.
             file.set_len(0)?;
         }
+
         Ok(File::from_std(file))
     })
     .await
@@ -213,6 +220,7 @@ impl Flight {
             *entry = Arc::downgrade(&published);
             published
         });
+
         Self { key, published }
     }
 }
@@ -252,6 +260,7 @@ impl Verified {
             handle.sync_all().await?;
             trace::phase("file.sync", file, start, Some(self.bytes));
         }
+
         control.check_cancelled()
     }
 }
@@ -278,6 +287,7 @@ impl Object<'_> {
         let path = path.to_owned();
         let limit = self.size.unwrap_or(self.limit);
         let cancel = control.cancelled.clone();
+
         disk(move || {
             let mut file = match fs::File::open(&path) {
                 Ok(file) => file,
@@ -285,11 +295,14 @@ impl Object<'_> {
                 Err(e) => return Err(e.into()),
             };
             let length = file.metadata()?.len();
+
             if length == 0 || length > limit {
                 return Ok((0, hash));
             }
+
             let mut size = 0;
             let mut buffer = vec![0; BUFFER];
+
             loop {
                 ensure!(
                     !cancel.load(std::sync::atomic::Ordering::Relaxed),
@@ -299,6 +312,7 @@ impl Object<'_> {
                 if n == 0 {
                     return Ok((size, hash));
                 }
+
                 size += n as u64;
                 ensure!(size <= limit, "缓存文件大小发生变化");
                 hash.update(&buffer[..n]);
@@ -366,21 +380,25 @@ impl Object<'_> {
         let large = self.size.is_some_and(|size| size >= segments::THRESHOLD);
         let split = large && self.split && endpoint.probe_ranges();
         let sparse = large && tokio::fs::try_exists(range_state::sidecar(path)).await?;
+
         if sparse && !split {
             range_state::reset(path).await?;
         }
+
         let prefix_start = trace::now();
         let (mut offset, mut hash) = if sparse {
             (0, self.digest.start())
         } else {
             self.prefix(path, control).await?
         };
+
         trace::phase(
             "file.prefix",
             endpoint.sample.file,
             prefix_start,
             Some(offset),
         );
+
         if offset > 0 && self.size.is_none_or(|n| n == offset) {
             if self.digest.matches(hash.clone()) {
                 progress(offset, Some(offset));
@@ -390,11 +408,13 @@ impl Object<'_> {
                     durable: false,
                 });
             }
+
             if self.size == Some(offset) || offset >= self.limit {
                 offset = 0;
                 hash = self.digest.start();
             }
         }
+
         let mut full_response = None;
         if split && offset < self.size.unwrap_or(self.limit) {
             match self
@@ -419,8 +439,10 @@ impl Object<'_> {
                 }
             }
         }
+
         let tracing = trace::enabled();
         let clock = || tracing.then(std::time::Instant::now);
+
         loop {
             progress(offset, self.size);
             let mut body = match full_response.take() {
@@ -433,6 +455,7 @@ impl Object<'_> {
             };
             let status = body.response.status();
             let resumed = offset > 0 && status == StatusCode::PARTIAL_CONTENT;
+
             let total = if resumed {
                 let interval = interval(&body);
                 if let Some((start, end, total)) = interval
@@ -464,12 +487,16 @@ impl Object<'_> {
                 );
                 offset = 0;
                 hash = self.digest.start();
+
                 self.size.or(length)
             };
+
             let mut file = open_output(path, offset).await?;
             let mut output = tokio::io::BufWriter::with_capacity(BUFFER, &mut file);
             let mut bytes = offset;
+
             progress(bytes, total);
+
             loop {
                 let chunk = match body.chunk(&endpoint.sample, control).await {
                     Ok(Some(chunk)) => chunk,
@@ -494,15 +521,19 @@ impl Object<'_> {
                 io.verification += trace::elapsed(verifying);
                 progress(bytes, total);
             }
+
             drop(output);
             drop(body);
+
             if total.is_some_and(|n| bytes != n) {
                 return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "下载文件不完整").into());
             }
+
             verifying();
             let verified = clock();
             let matches = self.digest.matches(hash);
             io.verification += trace::elapsed(verified);
+
             if matches {
                 control.check_cancelled()?;
                 return Ok(Verified {
@@ -511,6 +542,7 @@ impl Object<'_> {
                     durable: false,
                 });
             }
+
             file.set_len(0).await?;
             ensure!(resumed, "文件长度或哈希校验失败");
             offset = 0;
@@ -525,10 +557,12 @@ fn identity(body: &http::Body) -> bool {
         .get(header::CONTENT_ENCODING)
         .is_none_or(|v| v.as_bytes().eq_ignore_ascii_case(b"identity"))
 }
+
 fn interval(body: &http::Body) -> Option<(u64, u64, u64)> {
     if !identity(body) {
         return None;
     }
+
     let (range, total) = body
         .response
         .headers()
@@ -543,6 +577,7 @@ fn interval(body: &http::Body) -> Option<(u64, u64, u64)> {
         end.parse::<u64>().ok()?,
         total.parse::<u64>().ok()?,
     );
+
     (start <= end
         && end < total
         && body
@@ -562,18 +597,21 @@ pub(super) async fn lock(
         .truncate(false)
         .write(true)
         .open(path.with_extension("lock"))?;
+
     loop {
         match lock.try_lock() {
             Ok(()) => {
                 if let Some(candidate) = candidate {
                     candidate.enter(control).await?;
                 }
+
                 return Ok(lock);
             }
             Err(fs::TryLockError::WouldBlock) => {
                 if let Some(candidate) = candidate {
                     candidate.park();
                 }
+
                 control
                     .until_interrupted(tokio::time::sleep(Duration::from_millis(80)))
                     .await?

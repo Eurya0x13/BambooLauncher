@@ -12,9 +12,11 @@ fn change(name: &str, enabled: bool, same_name: bool) -> ModReplacement {
     let mut after = before.clone();
     after.version = "2".into();
     after.version_id = format!("{name}2");
+
     if !same_name {
         after.filename = format!("{name}-new.jar");
     }
+
     ModReplacement {
         before,
         after,
@@ -31,6 +33,7 @@ fn interrupted_batch_restores_original_names_and_disabled_suffix() -> Result<()>
     let changes = vec![change("Alpha", true, true), change("Beta", false, false)];
     let pending = pending_update(directory);
     let originals = pending.join(ORIGINALS);
+
     fs::create_dir_all(directory.join("game/mods"))?;
     fs::create_dir_all(&originals)?;
     write_manifest(
@@ -41,9 +44,11 @@ fn interrupted_batch_restores_original_names_and_disabled_suffix() -> Result<()>
             .collect::<Vec<_>>(),
     )?;
     super::super::super::write(&pending.join(JOURNAL), &changes)?;
+
     for change in &changes {
         fs::write(originals.join(&change.before.filename), b"old version")?;
     }
+
     let updated = active_path(directory, &changes[0].after, true)?;
     fs::write(updated, b"new version")?;
     let original_beta = active_path(directory, &changes[1].before, false)?;
@@ -59,6 +64,7 @@ fn interrupted_batch_restores_original_names_and_disabled_suffix() -> Result<()>
     );
     assert_eq!(fs::read(original_beta)?, b"old version");
     assert!(!pending.exists());
+
     Ok(())
 }
 
@@ -69,6 +75,7 @@ fn recovery_cleans_the_backups_when_the_new_manifest_was_committed() -> Result<(
     let changes = vec![change("Alpha", false, false)];
     let change = &changes[0];
     let pending = pending_update(directory);
+
     fs::create_dir_all(directory.join("game/mods"))?;
     fs::create_dir_all(pending.join(ORIGINALS))?;
     fs::write(
@@ -85,6 +92,7 @@ fn recovery_cleans_the_backups_when_the_new_manifest_was_committed() -> Result<(
     assert!(!installed[0].enabled);
     assert_eq!(fs::read(target)?, b"new version");
     assert!(!pending.exists());
+
     Ok(())
 }
 
@@ -94,6 +102,7 @@ fn repair_commits_replacement_and_dependency_together_or_rolls_back() -> Result<
         let scratch = tempfile::tempdir()?;
         let root = scratch.path();
         let mods = root.join("game/mods");
+
         fs::create_dir_all(&mods)?;
         let replacement = change("first", true, false);
         let before = vec![replacement.before.clone()];
@@ -112,10 +121,12 @@ fn repair_commits_replacement_and_dependency_together_or_rolls_back() -> Result<
                 sha1: item.sha1,
             });
         }
+
         if collision {
             // Same bytes, but this file was not published by the transaction.
             fs::write(mods.join("third.jar"), b"new version")?;
         }
+
         let journal = Journal::Repair {
             replacements: vec![replacement],
             additions,
@@ -123,6 +134,7 @@ fn repair_commits_replacement_and_dependency_together_or_rolls_back() -> Result<
         let result = publish(root, &staged, &journal, before.clone(), &records);
         assert!(!pending_update(root).exists());
         assert_eq!(fs::read(mods.join("third.jar"))?, b"new version");
+
         if collision {
             assert!(result.is_err());
             assert_eq!(fs::read(mods.join("first.jar"))?, b"old version");
@@ -137,6 +149,7 @@ fn repair_commits_replacement_and_dependency_together_or_rolls_back() -> Result<
             assert_eq!(read_manifest(root)?, records);
         }
     }
+
     Ok(())
 }
 
@@ -145,6 +158,7 @@ fn interrupted_repair_preserves_changed_local_file() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let root = scratch.path();
     let pending = pending_update(root);
+
     fs::create_dir_all(pending.join(ORIGINALS))?;
     fs::create_dir_all(root.join("game/mods"))?;
     let item = change("added", true, true);
@@ -161,5 +175,6 @@ fn interrupted_repair_preserves_changed_local_file() -> Result<()> {
     assert!(recover_update(root).is_err());
     assert_eq!(fs::read(&path)?, b"local edit");
     assert!(pending.join(JOURNAL).is_file());
+
     Ok(())
 }

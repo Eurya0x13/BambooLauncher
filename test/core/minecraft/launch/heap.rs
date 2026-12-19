@@ -6,9 +6,11 @@ fn estimate_counts_only_enabled_mod_files() {
     let dir = game.path().join("mods");
     assert_eq!(active_mods(game.path()).map(|m| m.len()), Some(0));
     fs::create_dir_all(dir.join("directory.jar")).unwrap();
+
     for name in ["a.jar", "b.litemod", "c.jar.disabled", "notes"] {
         fs::write(dir.join(name), []).unwrap();
     }
+
     assert_eq!(active_mods(game.path()).map(|m| m.len()), Some(2));
     assert_eq!(estimate(17, Some(0), false), 2048);
     assert!(estimate(17, Some(200), true) > estimate(17, Some(0), true));
@@ -91,6 +93,7 @@ fn feedback_survives_restarts_without_replaying_or_mixing_instances() {
     for _ in 0..5 {
         assert_eq!(run("pack", &low, 8192), 6144);
     }
+
     assert_eq!(run("pack", &session(3, 1024, 10), 8192), 6144);
     assert_eq!(run("pack", &session(4, 1024, 10), 8192), 5888);
     assert_eq!(run("pack", "short", 8192), 5888);
@@ -104,6 +107,7 @@ fn feedback_survives_restarts_without_replaying_or_mixing_instances() {
 fn device_pressure_does_not_train_a_smaller_heap() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("logs")).unwrap();
+
     for i in 0..6 {
         let target = learn(
             dir.path(),
@@ -139,17 +143,21 @@ fn hysteresis_bounds_and_noise() {
         );
         state.target
     };
+
     for _ in 0..10 {
         assert_eq!(observe(1300, 0.01, false), 4096);
         assert_eq!(observe(1300, 0.09, true), 4096);
         assert_eq!(observe(1300, 0.01, true), 4096);
         assert_eq!(observe(2300, 0.01, true), 4096);
     }
+
     assert_eq!(observe(3200, 0.01, true), 4864);
     assert_eq!(observe(6000, 0.1, true), 8192);
+
     for _ in 0..90 {
         observe(500, 0.0, true);
     }
+
     assert_eq!(state.target, 2048);
 }
 
@@ -168,6 +176,7 @@ fn modded_cold_start_has_headroom_and_can_shrink() {
     let floor = estimate(17, Some(0), true);
     let run = |log: &str| learn(dir.path(), "fabric".into(), log, cold, floor, 8192, 8192);
     let target = run("");
+
     assert_eq!(target, 4096);
     assert_eq!(run(&session(1, 800, 1)), 4096);
     assert_eq!(run(&session(2, 800, 1)), 4096);

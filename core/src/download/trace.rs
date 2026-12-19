@@ -34,6 +34,7 @@ fn emit(kind: &str, file: Option<u64>, data: Value) {
             "kind": kind, "file": file, "pid": std::process::id(),
             "t_us": START.elapsed().as_micros() as u64, "data": data,
         });
+
         if let Ok(mut line) = serde_json::to_vec(&record) {
             line.push(b'\n');
             let _ = output.lock().unwrap().write_all(&line);
@@ -59,6 +60,7 @@ pub(crate) fn begin(stage: impl serde::Serialize, size: Option<u64>) -> Option<u
     if !enabled() {
         return None;
     }
+
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     emit(
         "file.start",

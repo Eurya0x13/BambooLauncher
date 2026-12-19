@@ -35,6 +35,7 @@ impl Entry {
         if text.len() < label.len() {
             text.push('…');
         }
+
         Self {
             label: text,
             action,
@@ -55,6 +56,7 @@ impl AppShell {
             .clone()
             .find(|i| Some(i.id) == self.library.home)
             .or_else(|| installed.next());
+
         if let Some(i) = current {
             let mut item = Entry::new(
                 format!("{} - {}", tr!("启动游戏"), i.name),
@@ -63,6 +65,7 @@ impl AppShell {
             item.enabled = !self.launch_blocked(i.id);
             menu.push(item);
         }
+
         if self.game_launch.is_active() {
             for i in &self.library.instances {
                 if let Some((state, StatusTone::Active)) = self.game_launch.status(i.id) {
@@ -73,6 +76,7 @@ impl AppShell {
                 }
             }
         }
+
         for job in &self.downloads {
             let (title, status) = job.sidebar_summary();
             let percent = job
@@ -83,14 +87,17 @@ impl AppShell {
                 Action::Download(job.id),
             ));
         }
+
         menu
     }
 
     fn tray_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_launcher(window, cx);
+
         if self.overlay.is_some() || self.icon_picker.is_some() || self.installing_launcher() {
             return;
         }
+
         // Do not act on a stale menu after a selection change or task completion.
         if !self
             .tray_menu()
@@ -99,6 +106,7 @@ impl AppShell {
         {
             return;
         }
+
         match action {
             Action::Show => {}
             Action::Start(id) => self.launch_from(id, Route::Home, None, window, cx),
@@ -112,6 +120,7 @@ impl AppShell {
         let (menus, updates) = async_channel::bounded(1);
         let mut previous = self.tray_menu();
         let first = previous.clone();
+
         if let Err(error) = std::thread::Builder::new()
             .name("bamboo-tray".into())
             .spawn(move || platform::run(first, updates, send))
@@ -119,6 +128,7 @@ impl AppShell {
             log::warn!("Native tray unavailable: {error}");
             return;
         }
+
         // Coalesce UI notifications. An idle window has no recurring timer.
         let (wake, dirty) = async_channel::bounded(1);
         cx.observe_self(move |_, _| {
@@ -127,6 +137,7 @@ impl AppShell {
         .detach();
         cx.on_app_quit({
             let menus = menus.clone();
+
             move |_, _| {
                 menus.close();
                 #[cfg(windows)]
@@ -144,8 +155,10 @@ impl AppShell {
                 let Ok(next) = view.read_with(cx, |view, _| view.tray_menu()) else {
                     break;
                 };
+
                 if next != previous {
                     previous = next.clone();
+
                     if menus.force_send(next).is_err() {
                         break;
                     }

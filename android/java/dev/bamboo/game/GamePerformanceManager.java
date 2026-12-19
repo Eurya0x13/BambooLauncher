@@ -8,6 +8,7 @@ final class GamePerformanceManager {
 
     interface Platform {
         void readMode();
+
         boolean reportState(boolean loading, int scene);
     }
 
@@ -25,6 +26,7 @@ final class GamePerformanceManager {
 
     void resume(int current) {
         if (foreground) return;
+
         foreground = true;
         snapshot = current;
         platform.readMode();
@@ -52,6 +54,7 @@ final class GamePerformanceManager {
     long sampleDelayMs(long now) {
         if (!foreground) return -1;
         if (now < nextSampleMs) return nextSampleMs - now;
+
         nextSampleMs = now + THERMAL_INTERVAL_MS;
         return 0;
     }
@@ -59,6 +62,7 @@ final class GamePerformanceManager {
     private void publish() {
         boolean loading = foreground && (!startupComplete || (snapshot & RELOADING) != 0);
         int scene = foreground && startupComplete ? snapshot & ~RELOADING : UNKNOWN;
+
         if ((reportedLoading != loading || reportedScene != scene) &&
                 platform.reportState(loading, scene)) {
             reportedLoading = loading;

@@ -21,9 +21,11 @@ static int start_worker(JNIEnv *env, const char *native_dir, const char *library
     void *sdk = dlopen("libglibc_bridge.so", RTLD_NOW | RTLD_NOLOAD);
     jint (*start)(JNIEnv *, void *, const void *) = dlsym(RTLD_DEFAULT, "BambooJDK_StartGuestV1");
     arm_exit = dlsym(RTLD_DEFAULT, "BambooJDK_ArmGuestExitV1");
+
     if (!sdk || !start || !arm_exit || !dlsym(RTLD_DEFAULT, "BambooJDK_StopGuestV1")) {
         return ENOSYS;
     }
+
     const struct gw_host_bridge_config bridge = {
         .abi_version = GW_HOST_BRIDGE_CONFIG_V2,
         .struct_size = sizeof(bridge),
@@ -42,8 +44,11 @@ static int start_worker(JNIEnv *env, const char *native_dir, const char *library
         .bridge = &bridge,
     };
     jint status = start(env, sdk, &config);
+
     if (!status && full_host_state() != GW_HOST_READY) status = EPROTO;
+
     fprintf(stderr, "BAMBOO_GLIBC_START status=%d state=%d\n", status, full_host_state());
+
     return status;
 }
 
@@ -54,17 +59,21 @@ JNIEXPORT jint JNICALL Java_dev_bamboo_game_GlibcWorker_initialize(
     const char *paths[sizeof(strings) / sizeof(strings[0])] = {0};
     size_t count = 0;
     int status = ENOMEM;
+
     for (; count < sizeof(strings) / sizeof(strings[0]); ++count) {
         paths[count] = (*env)->GetStringUTFChars(env, strings[count], NULL);
         if (!paths[count]) break;
     }
+
     if (count == sizeof(strings) / sizeof(strings[0])) {
         status = start_worker(env, paths[0], paths[1], paths[2]);
     }
+
     while (count > 0) {
         --count;
         (*env)->ReleaseStringUTFChars(env, strings[count], paths[count]);
     }
+
     return status;
 }
 

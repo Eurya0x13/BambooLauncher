@@ -21,6 +21,7 @@ public final class Jna340DispatchTest {
 
         Method nativeVersion = Native.class.getDeclaredMethod("getNativeVersion");
         nativeVersion.setAccessible(true);
+
         if (!"3.4.0".equals(nativeVersion.invoke(null)) || Native.POINTER_SIZE != 8
                 || Native.SIZE_T_SIZE != 8) {
             throw new AssertionError("Expected the LP64 JNA 3.4.0 ABI");
@@ -29,9 +30,11 @@ public final class Jna340DispatchTest {
         NativeLibrary libc = NativeLibrary.getInstance("c");
         int pid = libc.getFunction("getpid").invokeInt(new Object[0]);
         Native.register(Jna340DispatchTest.class, libc);
+
         if (pid <= 0 || getpid() != pid) {
             throw new AssertionError("Native call and direct mapping disagree");
         }
+
         Native.unregister(Jna340DispatchTest.class);
 
         Memory values = new Memory(3L * Integer.BYTES);
@@ -42,9 +45,11 @@ public final class Jna340DispatchTest {
         Function sort = libc.getFunction("qsort");
         sort.invokeVoid(new Object[] { values, new NativeLong(3), new NativeLong(Integer.BYTES),
                 compare });
+
         if (values.getInt(0) != -2 || values.getInt(4) != 5 || values.getInt(8) != 9) {
             throw new AssertionError("Native callback failed");
         }
+
         System.out.println("JNA 3.4.0 LP64 native call, direct mapping and callback passed");
     }
 }

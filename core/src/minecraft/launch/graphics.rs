@@ -34,6 +34,7 @@ pub(super) fn prefers_vulkan(
     requirements: Option<NativeRequirements>,
 ) -> bool {
     use crate::minecraft::settings::GraphicsApi;
+
     match api {
         GraphicsApi::Auto => requirements == Some(NativeRequirements::Release26_4),
         GraphicsApi::Vulkan => true,
@@ -84,10 +85,12 @@ impl Device {
         let mut missing = Vec::new();
         if self.version < vk::API_VERSION_1_2 {
             missing.push("Vulkan 1.2");
+
             // Devices below 1.2 were not queried for the 1.2 feature chain.
             // Do not report unqueried features as absent.
             return missing;
         }
+
         let missing_extensions = |names: &'static [&'static str]| {
             names
                 .iter()
@@ -102,6 +105,7 @@ impl Device {
         };
         missing.extend(missing_extensions(COMMON_EXTENSIONS));
         missing.extend(missing_features(COMMON_FEATURES));
+
         if requirements != NativeRequirements::Release26_4 {
             // The client asks for these extension names when creating its device.
             missing.extend(missing_extensions(&[
@@ -110,21 +114,26 @@ impl Device {
             ]));
             missing.extend(missing_features(&["dynamicRendering"]));
         }
+
         if matches!(
             requirements,
             NativeRequirements::Release26_2 | NativeRequirements::Snapshot26_3_4
         ) {
             missing.extend(missing_features(&["fillModeNonSolid"]));
         }
+
         if requirements != NativeRequirements::Release26_2 {
             missing.extend(missing_features(&["drawIndirectFirstInstance"]));
+
             if has_name(&self.extensions, "VK_KHR_portability_subset") {
                 missing.extend(missing_features(&["triangleFans"]));
             }
         }
+
         if !self.graphics_compute_queue {
             missing.push(tr!("同一队列族的图形和计算支持"));
         }
+
         missing
     }
 
@@ -137,12 +146,14 @@ impl Device {
             vk::api_version_minor(version),
             vk::api_version_patch(version),
         );
+
         if let Some(requirements) = requirements {
             let missing = self.missing_native_requirements(requirements);
             if !missing.is_empty() {
                 return tr_format!("{} - 缺少 {}", label, missing.join(", "));
             }
         }
+
         label
     }
 }
@@ -157,6 +168,7 @@ pub(super) fn enumerate() -> Result<Vec<Device>> {
     #[cfg(target_os = "android")]
     const LOADER: &str = "libvulkan.so";
     let entry = unsafe { Entry::load() }.context(LOADER)?;
+
     enumerate_with(&entry)
 }
 
@@ -171,22 +183,27 @@ pub(super) fn enumerate_with(entry: &Entry) -> Result<Vec<Device>> {
     let loader_version = unsafe { entry.try_enumerate_instance_version() }
         .context("vkEnumerateInstanceVersion")?
         .unwrap_or(vk::API_VERSION_1_0);
+
     // VkApplicationInfo allows a 1.1 loader and a newer physical device.
     // Android's WSI loader may report 1.1 even when Turnip implements 1.3.
     let use_device_api = cfg!(target_os = "android") && loader_version >= vk::API_VERSION_1_1;
+
     let target = if use_device_api {
         vk::API_VERSION_1_2
     } else {
         loader_version.min(vk::API_VERSION_1_2)
     };
+
     let application = vk::ApplicationInfo::default().api_version(target);
     let create = vk::InstanceCreateInfo::default().application_info(&application);
     let instance = unsafe { entry.create_instance(&create, None) }.context("vkCreateInstance")?;
+
     // All calls below use physical devices owned by this live instance.
     let result = (|| {
         let physical = unsafe { instance.enumerate_physical_devices() }
             .context("vkEnumeratePhysicalDevices")?;
         let mut devices = Vec::new();
+
         for device in physical {
             let queues = unsafe { instance.get_physical_device_queue_family_properties(device) };
             if !queues.iter().any(|queue| {
@@ -194,12 +211,14 @@ pub(super) fn enumerate_with(entry: &Entry) -> Result<Vec<Device>> {
             }) {
                 continue;
             }
+
             let properties = unsafe { instance.get_physical_device_properties(device) };
             let api = if use_device_api {
                 properties.api_version
             } else {
                 loader_version.min(properties.api_version)
             };
+
             let extensions: Vec<String> =
                 unsafe { instance.enumerate_device_extension_properties(device) }
                     .context("vkEnumerateDeviceExtensionProperties")?
@@ -209,15 +228,18 @@ pub(super) fn enumerate_with(entry: &Entry) -> Result<Vec<Device>> {
                     .map(str::to_owned)
                     .collect();
             let mut driver = vk::PhysicalDeviceDriverProperties::default();
+
             if api >= vk::API_VERSION_1_2 {
                 let mut extended = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
                 unsafe { instance.get_physical_device_properties2(device, &mut extended) };
             }
+
             let features = if api >= vk::API_VERSION_1_2 {
                 read_features(&instance, device, &extensions)
             } else {
                 Vec::new()
             };
+
             devices.push(Device {
                 name: properties
                     .device_name_as_c_str()?
@@ -249,13 +271,16 @@ pub(super) fn enumerate_with(entry: &Entry) -> Result<Vec<Device>> {
                 }),
             });
         }
+
         ensure!(
             !devices.is_empty(),
             "{}",
             tr!("未检测到可用于图形渲染的 Vulkan 设备")
         );
+
         Ok(devices)
     })();
+
     unsafe { instance.destroy_instance(None) };
     result
 }
@@ -275,21 +300,27 @@ fn read_features(
     let mut features = vk::PhysicalDeviceFeatures2::default()
         .push_next(&mut core11)
         .push_next(&mut core12);
+
     if has_extension(ash::khr::dynamic_rendering::NAME) {
         features = features.push_next(&mut dynamic);
     }
+
     if has_extension(ash::khr::synchronization2::NAME) {
         features = features.push_next(&mut sync2);
     }
+
     if has_extension(ash::ext::vertex_attribute_divisor::NAME) {
         features = features.push_next(&mut divisor);
     }
+
     if has_extension(ash::khr::portability_subset::NAME) {
         features = features.push_next(&mut portability);
     }
+
     // The device belongs to this instance, and all structures remain live for the query.
     unsafe { instance.get_physical_device_features2(device, &mut features) };
     let core = features.features;
+
     [
         ("multiDrawIndirect", core.multi_draw_indirect),
         (
@@ -321,6 +352,7 @@ pub(super) fn set_backend(args: &mut Vec<String>, backend: &'static str) {
         if std::mem::take(&mut remove_value) && !arg.starts_with('-') {
             return false;
         }
+
         remove_value = arg == "--graphicsBackend";
         !remove_value && !arg.starts_with("--graphicsBackend=")
     });
@@ -343,22 +375,28 @@ pub(super) fn native_requirements(version: &str) -> Option<NativeRequirements> {
     let update = parts.next()?.parse::<u32>().ok()?;
     let patch = parts.next().map_or(Some(0), |patch| patch.parse().ok())?;
     let release = (year, update, patch);
+
     if parts.next().is_some() || release < FIRST_NATIVE_RELEASE {
         return None;
     }
+
     let preview = if let Some(suffix) = suffix {
         if release == FIRST_NATIVE_RELEASE {
             return None;
         }
+
         let (kind, ordinal) = suffix.split_once('-')?;
         let ordinal = ordinal.parse::<u32>().ok()?;
+
         if !matches!(kind, "snapshot" | "pre" | "rc") || ordinal == 0 {
             return None;
         }
+
         Some((kind, ordinal))
     } else {
         None
     };
+
     // From the vanilla clients' required feature sets. Use the latest checked
     // set as a preflight for games newer than 26.4.
     match (year, update) {

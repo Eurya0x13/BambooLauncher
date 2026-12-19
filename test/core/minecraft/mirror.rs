@@ -63,6 +63,7 @@ fn leaves_other_providers_and_untrusted_urls_outside_the_mirror() {
     ] {
         assert!(mirror_url(url).is_none(), "{url}");
     }
+
     for url in [
         "http://mirror.example.org/file",
         "https://someone@mirror.example.org/file",
@@ -72,6 +73,7 @@ fn leaves_other_providers_and_untrusted_urls_outside_the_mirror() {
     ] {
         assert!(!secure_node(&Url::parse(url).unwrap()), "{url}");
     }
+
     assert!(secure_node(
         &Url::parse("https://node.example.org:443/file").unwrap()
     ));
@@ -102,6 +104,7 @@ fn invalid_mirror_payload_falls_back_and_keeps_both_failures() -> Result<()> {
     let report = format!("{error:#}");
     assert!(report.contains("invalid checksum"));
     assert!(report.contains("official timed out"));
+
     Ok(())
 }
 
@@ -113,9 +116,11 @@ fn automatic_selection_uses_recent_transfers_and_resamples_the_slower_source() {
     assert_eq!(route.preferred(now), Source::Official);
     route.record(Source::Official, now, Some(0.8));
     route.record(Source::Bmclapi, now, Some(0.2));
+
     for _ in 2..RESAMPLE_EVERY - 1 {
         assert_eq!(route.preferred(now), Source::Bmclapi);
     }
+
     assert_eq!(route.preferred(now), Source::Official);
     assert_eq!(route.preferred(now), Source::Bmclapi);
     assert_eq!(route.preferred(now + SAMPLE_LIFETIME), Source::Official);
@@ -147,6 +152,7 @@ fn download_source_is_persisted_and_defaults_for_existing_settings() -> Result<(
         GlobalSettings::default().download_source,
         GameDownloadSource::Auto
     );
+
     for (download_source, _) in GameDownloadSource::OPTIONS {
         let selected = GlobalSettings {
             download_source,
@@ -155,6 +161,7 @@ fn download_source_is_persisted_and_defaults_for_existing_settings() -> Result<(
         let round_trip: GlobalSettings = serde_json::from_slice(&serde_json::to_vec(&selected)?)?;
         assert_eq!(round_trip, selected);
     }
+
     Ok(())
 }
 
@@ -167,6 +174,7 @@ fn loader_catalogs_use_current_mirror_indexes_and_official_mode_bypasses_them() 
     ] {
         assert_eq!(catalog.target().0.as_str(), format!("{BMCLAPI}{path}"));
     }
+
     let result = Catalog::NeoForge("26.3").fetch(
         &Control::with_source(GameDownloadSource::Official),
         |_| panic!("unexpected mirror request"),

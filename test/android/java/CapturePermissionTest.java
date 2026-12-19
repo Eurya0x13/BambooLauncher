@@ -28,6 +28,7 @@ public final class CapturePermissionTest {
         Thread thread = new Thread(call);
         thread.setDaemon(true);
         thread.start();
+
         return call;
     }
 
@@ -41,6 +42,7 @@ public final class CapturePermissionTest {
         check(ui.isEmpty());
         FutureTask<Boolean> first = open();
         nextUiTask().run();
+
         // A second open on the UI thread joins the request without blocking it.
         check(!permission.acquire(false));
         check(ui.isEmpty() && !first.isDone());

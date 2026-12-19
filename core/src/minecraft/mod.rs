@@ -84,11 +84,13 @@ pub fn data_dir() -> Result<PathBuf> {
             return Ok(path);
         }
     }
+
     let directory = if preview {
         "BambooLauncherPreview"
     } else {
         "BambooLauncher"
     };
+
     dirs::data_local_dir()
         .map(|path| path.join(directory))
         .context(tr!("找不到启动器数据目录"))
@@ -121,6 +123,7 @@ fn version_catalog(control: &Control) -> Result<Vec<Version>> {
     let cache = private_data_dir()
         .ok()
         .map(|dir| dir.join("minecraft-version-catalog.json"));
+
     with_version_cache(cache.as_deref(), control, || {
         files::game_metadata(VERSION_MANIFEST, control, |bytes| {
             let versions = parse_version_catalog(&bytes)?;
@@ -145,7 +148,9 @@ fn parse_version_catalog(bytes: &[u8]) -> Result<Vec<Version>> {
                 && seen.insert(entry.id.clone())
         })
         .collect();
+
     ensure!(!versions.is_empty(), tr!("Mojang 官方版本目录为空"));
+
     Ok(versions)
 }
 
@@ -165,16 +170,20 @@ fn with_version_cache(
                     staged.write_all(&bytes)?;
                     staged.as_file().sync_all()?;
                     staged.persist(path)?;
+
                     Ok(())
                 })();
             }
+
             Ok(versions)
         }
         Err(network) => {
             control.check_cancelled()?;
+
             if let Some(versions) = cache.and_then(read_version_cache) {
                 return Ok(versions);
             }
+
             Err(network)
         }
     }
@@ -204,6 +213,7 @@ pub fn required_java_for(version: &Version, source: GameDownloadSource) -> Resul
     let profile = read_profile(version, &root, &Control::with_source(source))?;
     #[cfg(target_os = "android")]
     launch::check_android_profile(&profile, None)?;
+
     Ok(java_requirement(&profile))
 }
 
@@ -240,6 +250,7 @@ pub enum Stage {
 impl From<Stage> for transfer::Priority {
     fn from(stage: Stage) -> Self {
         use transfer::Priority;
+
         match stage {
             Stage::Metadata | Stage::PackArchive => Priority::Metadata,
             Stage::JavaCheck
@@ -341,15 +352,19 @@ impl ProgressState {
             && let Some(left) = self.pending.get_mut(&stage)
         {
             *left -= files;
+
             if *left == 0 {
                 self.pending.remove(&stage);
+
                 if self.pending.is_empty() {
                     self.completed.stage = stage;
                     self.completed.file = None;
                 }
+
                 return true;
             }
         }
+
         false
     }
 }
@@ -366,6 +381,7 @@ struct Control {
 
 impl std::ops::Deref for Control {
     type Target = transfer::Control;
+
     fn deref(&self) -> &Self::Target {
         &self.transport
     }
@@ -423,9 +439,11 @@ impl Control {
     fn end(&self, worker: usize, verified: Option<u64>) {
         let mut progress = self.progress.lock().unwrap();
         let stage = progress.active.remove(&worker).and_then(|file| file.stage);
+
         if let Some(bytes) = verified {
             progress.completed.files += 1;
             progress.completed.bytes += bytes;
+
             if worker != RUNTIME_WORKER && progress.complete_phase(stage, 1) {
                 drop(progress);
                 self.wake();
@@ -442,6 +460,7 @@ impl Control {
         let state = self.progress.lock().unwrap();
         let mut snapshot = state.completed.clone();
         let active = state.active.values();
+
         if let Some((&stage, _)) = state.pending.first_key_value() {
             snapshot.stage = stage;
             snapshot.file = active
@@ -452,6 +471,7 @@ impl Control {
         } else if let Some(file) = active.clone().next() {
             snapshot.file = Some(file.label.clone());
         }
+
         snapshot.bytes += active.map(|file| file.bytes).sum::<u64>();
         snapshot
     }
@@ -585,6 +605,7 @@ impl Job {
             let staged = modrinth::stage_mod_updates(request, control)?;
             control.checkpoint()?;
             commit(&destination, &staged)?;
+
             Ok(InstallResult::ModUpdates(staged))
         })
     }
@@ -688,12 +709,14 @@ impl<T: Send + 'static> Job<T> {
             control.runtime_cache = Some(root.join("minecraft"));
             control.objects = Some(transfer::ObjectCache::new(root.join("download-objects/v1")));
         }
+
         control.download_cache = options.cache;
         control.set_paused(options.paused);
         let control = Arc::new(control);
         let worker = control.clone();
         let (sender, result) = mpsc::channel();
         let name = name.to_owned();
+
         transfer::spawn(async move {
             // Paused jobs consume no blocking thread. Bound synchronous install
             // plans independently of the filesystem and HTTP permits they use.
@@ -701,11 +724,13 @@ impl<T: Send + 'static> Job<T> {
             let outcome = async {
                 let permit = loop {
                     worker.ready().await?;
+
                     match worker.until_interrupted(PLANS.acquire()).await {
                         Err(e) if e.is::<transfer::Paused>() => continue,
                         result => break result??,
                     }
                 };
+
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
                     worker.checkpoint()?;
@@ -713,6 +738,7 @@ impl<T: Send + 'static> Job<T> {
                     if let Some(cache) = &worker.objects {
                         cache.finish();
                     }
+
                     result
                 })
                 .await
@@ -722,6 +748,7 @@ impl<T: Send + 'static> Job<T> {
             let _ = sender.send(outcome);
         })
         .context(tr!("启动下载任务"))?;
+
         Ok(Self { control, result })
     }
 
@@ -767,6 +794,7 @@ fn read_profile(version: &Version, root: &Path, control: &Control) -> Result<Pro
         version.sha1.clone(),
         None,
     );
+
     control.stage(Stage::Metadata, Some(profile_file.label.clone()));
     profile_file.fetch(root, control, None)?;
     let profile: Profile =
@@ -774,6 +802,7 @@ fn read_profile(version: &Version, root: &Path, control: &Control) -> Result<Pro
             .context("解析 Minecraft 版本资料")?;
     ensure!(profile.id == version_id, "官方版本资料的版本号不匹配");
     loaders::ProfileIntegrity::remember_vanilla(root, version_id, &version.sha1, control)?;
+
     Ok(profile)
 }
 
@@ -803,11 +832,13 @@ fn install(
         format!("{version_id}.jar"),
         profile.downloads.client.clone(),
     );
+
     let vanilla = if loader.is_none() {
         installation_libraries(&mut profile, &platform, None)?
     } else {
         Vec::new()
     };
+
     let mut groups = vec![
         download::Group {
             root,
@@ -820,6 +851,7 @@ fn install(
             files: &vanilla,
         },
     ];
+
     if let Some((root, files)) = pack_files {
         groups.push(download::Group {
             root,
@@ -827,6 +859,7 @@ fn install(
             files,
         });
     }
+
     let has_processors = loader.is_some_and(|s| {
         matches!(
             s.loader,
@@ -852,6 +885,7 @@ fn install(
                             control,
                         )
                         .context(tr!("准备游戏所需 Java"))?;
+
                         if required_java.unwrap_or(8) == 8
                             && loader.is_some_and(|s| {
                                 matches!(s.loader, Loader::LiteLoader | Loader::OptiFine)
@@ -859,6 +893,7 @@ fn install(
                         {
                             ensure!(runtime.major == 8, tr!("此独立加载器需要使用 Java 8"));
                         }
+
                         download::runtime_ready(control);
                         Ok::<_, anyhow::Error>(runtime)
                     })
@@ -871,6 +906,7 @@ fn install(
                         drop(dependencies);
                         return Ok::<_, anyhow::Error>(None);
                     };
+
                     let plan = loaders::prepare(root, version_id, selection, &platform, control)
                         .with_context(|| {
                             format!(
@@ -882,17 +918,21 @@ fn install(
                     let mappings =
                         plan.mappings(version_id, profile.downloads.client_mappings.as_ref())?;
                     let mut loader_files = plan.files.clone();
+
                     if let Some(file) = &mappings {
                         loader_files.retain(|other| other.path != file.path);
                         loader_files.push(file.clone());
                     }
+
                     let mut libraries =
                         installation_libraries(&mut profile, &platform, Some((&plan, selection)))?;
+
                     // Layers with a shared destination have a real ordering constraint.
                     let overrides: HashSet<_> =
                         loader_files.iter().map(|file| &file.path).collect();
                     libraries.retain(|file| !overrides.contains(&file.path));
                     dependencies.discovered(&libraries, &loader_files)?;
+
                     Ok(Some((plan, mappings)))
                 });
                 #[cfg(not(target_os = "android"))]
@@ -900,15 +940,18 @@ fn install(
                 let prepared = prepared?;
                 #[cfg(not(target_os = "android"))]
                 let runtime = runtime?;
+
                 let Some((plan, mappings)) = prepared else {
                     return Ok(None);
                 };
+
                 let generated = if let Some(script) = &plan.script {
                     #[cfg(not(target_os = "android"))]
                     let _runtime_lock =
                         java::hold_runtime(&root.with_file_name("runtimes"), &runtime.executable)?;
                     let mappings = mappings.as_ref().map(|file| root.join(&file.path));
                     control.stage(Stage::Processors, None);
+
                     script
                         .run(
                             root,
@@ -925,22 +968,27 @@ fn install(
                 } else {
                     BTreeMap::new()
                 };
+
                 if has_processors {
                     control.phase_finished(Stage::Processors);
                 }
+
                 Ok(Some((plan, generated)))
             })
         },
     )?;
+
     // All producers, including the pack files and assets, must succeed before
     // a loader profile or integrity record can advertise a completed install.
     control.checkpoint()?;
+
     let launch_version = if let Some((mut plan, generated)) = prepared {
         plan.write_profile(root, generated, control)?;
         plan.id
     } else {
         version_id.to_owned()
     };
+
     Ok(InstalledVersion {
         required_java,
         launch_version,
@@ -966,6 +1014,7 @@ fn installation_libraries(
     )?;
     #[cfg(target_os = "android")]
     let files = files.into_iter().chain(compatibility).collect();
+
     Ok(files)
 }
 
@@ -984,6 +1033,7 @@ fn libraries(
                 name.to_string_lossy().into_owned(),
                 artifact.clone(),
             );
+
             if let Some(previous) = files.get(&spec.path) {
                 ensure!(
                     previous.sha1 == spec.sha1 && previous.size == spec.size,
@@ -995,6 +1045,7 @@ fn libraries(
             }
         }
     }
+
     let mut files: Vec<_> = files.into_values().collect();
     if let Some(logging) = logging.and_then(|logging| logging.client) {
         let name = safe_name(&logging.file.id)?;
@@ -1004,22 +1055,26 @@ fn libraries(
             logging.file.artifact,
         ));
     }
+
     Ok(files)
 }
 
 fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
     let mut known = std::collections::HashMap::with_capacity(index.objects.len());
     let mut files = Vec::with_capacity(index.objects.len());
+
     for (label, asset) in &index.objects {
         let hash = asset.hash.to_ascii_lowercase();
         ensure!(
             hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
             "游戏资源 {label} 的哈希无效"
         );
+
         if let Some(size) = known.insert(hash.clone(), asset.size) {
             ensure!(size == asset.size, "游戏资源 {label} 的大小不一致");
             continue;
         }
+
         let prefix = &hash[..2];
         files.push(FileSpec::new(
             Path::new("assets").join("objects").join(prefix).join(&hash),
@@ -1029,5 +1084,6 @@ fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
             Some(asset.size),
         ));
     }
+
     Ok(files)
 }

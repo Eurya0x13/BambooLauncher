@@ -3,14 +3,17 @@ use super::*;
 #[test]
 fn only_absolute_user_programs_are_accepted() {
     assert!(argv("  ").unwrap().is_none());
+
     for raw in ["relative --arg", "cmd\nother", "\"broken", "bad\0arg"] {
         assert!(argv(raw).is_err());
     }
+
     #[cfg(unix)]
     let tool = "/my tools/app";
     #[cfg(windows)]
     let tool = r"C:\my tools\app.exe";
     let line = format!(r#""{tool}" "a b" "$HOME" ";" "*""#);
+
     assert_eq!(
         argv(&line).unwrap().unwrap(),
         [tool, "a b", "$HOME", ";", "*"]

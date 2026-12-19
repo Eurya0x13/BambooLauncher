@@ -64,6 +64,7 @@ pub fn inspect(paths: Vec<PathBuf>) -> Result<Selection> {
     );
     let single = paths.len() == 1;
     let mut items = Vec::with_capacity(paths.len());
+
     for path in paths {
         let meta = fs::symlink_metadata(&path)?;
         let name = path
@@ -72,6 +73,7 @@ pub fn inspect(paths: Vec<PathBuf>) -> Result<Selection> {
             .filter(|s| files::valid_path_component(s))
             .context(tr!("文件名无效"))?
             .to_owned();
+
         let kind = if meta.is_dir() && world::has_level_file(&path) {
             Kind::World(world_name(&path))
         } else {
@@ -83,6 +85,7 @@ pub fn inspect(paths: Vec<PathBuf>) -> Result<Selection> {
                     .map(Box::new)
                     .map(Selection::Pack);
             }
+
             let is_mod = valid_mod_filename(&name);
             ensure!(
                 is_mod || valid_zip_name(&name),
@@ -90,6 +93,7 @@ pub fn inspect(paths: Vec<PathBuf>) -> Result<Selection> {
             );
             let mut archive = ZipArchive::new(File::open(&path)?)
                 .with_context(|| tr_format!("无法打开归档 - {}", name))?;
+
             if !is_mod
                 && (archive.index_for_name("modrinth.index.json").is_some()
                     || archive.index_for_name("manifest.json").is_some())
@@ -100,9 +104,11 @@ pub fn inspect(paths: Vec<PathBuf>) -> Result<Selection> {
                     .map(Box::new)
                     .map(Selection::Pack);
             }
+
             classify(&path, &mut archive, is_mod)
                 .with_context(|| tr_format!("无法识别此文件 - {}", name))?
         };
+
         ensure!(
             single || !matches!(kind, Kind::World(_)),
             tr!("请单独导入整合包或存档。")
@@ -121,18 +127,22 @@ pub fn inspect(paths: Vec<PathBuf>) -> Result<Selection> {
             modified: meta.modified().ok(),
         });
     }
+
     Ok(Selection::Items(items))
 }
 
 fn classify(path: &Path, archive: &mut ZipArchive<File>, jar: bool) -> Result<Kind> {
     let (mut pack, mut data, mut assets, mut shaders) = (false, false, false, false);
     let mut level = None;
+
     for i in 0..archive.len() {
         let entry = archive.by_index_raw(i)?;
         let name = entry.name()?;
+
         if name.starts_with("__MACOSX/") {
             continue;
         }
+
         if jar {
             let code = matches!(
                 name.as_ref(),
@@ -143,16 +153,21 @@ fn classify(path: &Path, archive: &mut ZipArchive<File>, jar: bool) -> Result<Ki
                     | "META-INF/mods.toml"
                     | "META-INF/neoforge.mods.toml"
             ) || name.ends_with(".class");
+
             if code {
                 return Ok(Kind::Mod);
             }
+
             continue;
         }
+
         let relative = files::archive_path(name.trim_end_matches('/'))?;
         ensure!(!entry.is_symlink(), tr!("归档包含符号链接。"));
+
         if entry.is_dir() {
             continue;
         }
+
         if relative.file_name().is_some_and(|s| s == "level.dat") {
             ensure!(level.is_none(), tr!("归档包含多个存档，请分别导入。"));
             let root = relative.parent().unwrap_or(Path::new(""));
@@ -162,14 +177,17 @@ fn classify(path: &Path, archive: &mut ZipArchive<File>, jar: bool) -> Result<Ki
                 world_name(root)
             });
         }
+
         pack |= name == "pack.mcmeta";
         data |= name.starts_with("data/");
         assets |= name.starts_with("assets/");
         shaders |= name.starts_with("shaders/");
     }
+
     if let Some(level) = level {
         return Ok(Kind::World(level));
     }
+
     let pack = if shaders {
         PackDirectory::ShaderPacks
     } else if pack && data && !assets {
@@ -179,6 +197,7 @@ fn classify(path: &Path, archive: &mut ZipArchive<File>, jar: bool) -> Result<Ki
     } else {
         bail!("{}", tr!("未找到模组、整合包、光影、资源包或存档标记。"));
     };
+
     Ok(Kind::Content(pack))
 }
 

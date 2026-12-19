@@ -64,6 +64,7 @@ fn android_text_input_uses_the_legacy_agent_without_renderer_hooks() {
         game_agent::loader(Loader::Forge, true, old_forge, false),
         None
     );
+
     for (loader, main) in [
         (
             Loader::Fabric,
@@ -77,6 +78,7 @@ fn android_text_input_uses_the_legacy_agent_without_renderer_hooks() {
         assert!(game_agent::loader(loader, true, main, false).is_some());
         assert!(!android_input_only_entry(loader, true, main));
     }
+
     assert_eq!(
         AndroidAgent::select(true, false, false),
         AndroidAgent::TextInputOnly
@@ -103,6 +105,7 @@ fn local_game_version_requires_both_the_profile_and_client() -> Result<()> {
     let version = "1.12.2";
     let profile = version_file(&cache, version, "json");
     let client = version_file(&cache, version, "jar");
+
     fs::create_dir_all(profile.parent().unwrap())?;
     fs::write(profile, "{}")?;
     assert!(!has_local_game_version(root, version));
@@ -111,6 +114,7 @@ fn local_game_version_requires_both_the_profile_and_client() -> Result<()> {
     fs::write(&client, b"client")?;
     assert!(has_local_game_version(root, version));
     assert!(!has_local_game_version(root, ""));
+
     Ok(())
 }
 
@@ -156,6 +160,7 @@ fn cancellation_and_process_handoff_are_mutually_exclusive() -> Result<()> {
     starting.begin_launch()?;
     assert!(!starting.cancel());
     starting.0.control.check_cancelled()?;
+
     Ok(())
 }
 
@@ -167,6 +172,7 @@ fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result
     let directory = tempfile::tempdir()?;
     let cache = directory.path();
     let profile_path = version_file(cache, "fixture-loader", "json");
+
     fs::create_dir_all(profile_path.parent().unwrap())?;
     let profile =
         br#"{"id":"fixture-loader","inheritsFrom":"fixture-game","mainClass":"test.Loader"}"#;
@@ -194,6 +200,7 @@ fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result
         last_update: None,
         verified_outputs: HashMap::new(),
     };
+
     fs::write(cache.join(path), b"damaged!")?;
     let load = |checker: &mut ArtifactChecker<'_>| {
         checker.loader_layer("fixture-game", "fixture-loader", &platform, "")
@@ -205,6 +212,7 @@ fn detects_same_size_damage_in_a_loader_output_outside_the_classpath() -> Result
     fs::write(cache.join(path), output)?;
     load(&mut checker)?;
     assert!(checker.verified_outputs.contains_key(&cache.join(path)));
+
     Ok(())
 }
 
@@ -221,6 +229,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     let cache = root.join("minecraft");
     let instance = root.join("instance");
     let runtimes = root.join("runtimes");
+
     fs::create_dir(&runtimes)?;
     let java = root.join("java-fixture");
     fs::write(
@@ -252,6 +261,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     }))?;
     let object = cache.join("assets/objects").join(&hash[..2]).join(&hash);
     let virtual_asset = cache.join("assets/virtual/fixture").join(name);
+
     fs::create_dir_all(object.parent().unwrap())?;
     fs::create_dir_all(virtual_asset.parent().unwrap())?;
     fs::write(&object, asset)?;
@@ -259,6 +269,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     let client = b"healthy!";
     let index_path = cache.join("assets/indexes/fixture.json");
     let client_path = version_file(&cache, version, "jar");
+
     fs::create_dir_all(index_path.parent().unwrap())?;
     fs::create_dir_all(client_path.parent().unwrap())?;
     fs::write(index_path, &index)?;
@@ -277,6 +288,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     let options = instance.join("game/options.txt");
     fs::create_dir_all(options.parent().unwrap())?;
     use crate::minecraft::settings::JavaScheduling::{GameFirst, System};
+
     for (bytes, valid, language, crash, java_scheduling) in [
         (b"damaged!", false, None, false, System),
         (client, true, Some(Locale::Chinese), false, GameFirst),
@@ -285,6 +297,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
     ] {
         let server = valid.then(|| "[::1]:25566".parse()).transpose()?;
         let profile = version_file(&cache, version, "json");
+
         if crash {
             let mut value: serde_json::Value = serde_json::from_reader(File::open(&profile)?)?;
             value["arguments"] = json!({"game": [{
@@ -293,10 +306,13 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             }]});
             fs::write(profile, serde_json::to_vec(&value)?)?;
         }
+
         fs::write(&client_path, bytes)?;
+
         if crash {
             fs::write(options.with_file_name("crash"), [])?;
         }
+
         fs::write(&options, "lang:en_us\nvolume:0.5\n")?;
         let mut req = Request {
             root: root.to_owned(),
@@ -320,6 +336,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             login: Default::default(),
             server,
         };
+
         if !valid {
             let mut completed = Vec::new();
             let result = health::inspect_with_progress(&req, |check| {
@@ -345,11 +362,13 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             assert_eq!(fs::read_to_string(&options)?, "lang:en_us\nvolume:0.5\n");
             fs::write(&virtual_asset, vec![0; asset.len()])?;
         }
+
         if valid && !crash && language.is_none() {
             let safe = safe::Session::new(&instance, safe::Exclusions::default())?;
             let game = safe.root().join("game");
             let original = fs::read(&options)?;
             let started = std::cell::Cell::new(false);
+
             run(
                 &req,
                 &LaunchControl::default(),
@@ -367,10 +386,12 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             drop(safe);
             assert!(!game.exists());
         }
+
         let hooks = instance.join("hooks");
         if hooks.exists() {
             fs::remove_file(&hooks)?;
         }
+
         let commands = LaunchCommands {
             before:
                 r#"/bin/sh -c 'echo "before $BAMBOO_GAME_VERSION" > "$BAMBOO_INSTANCE_DIR/hooks"'"#
@@ -385,6 +406,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
         let mut spawned = false;
         let mut checked_assets = false;
         let mut skipped_language = false;
+
         loop {
             match events.recv_timeout(Duration::from_secs(10))? {
                 Event::PhaseStarted(phase) => phases.push(phase),
@@ -407,6 +429,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
                 }
                 Event::Finished(result) => {
                     assert_eq!(result.is_ok(), valid && !crash, "{result:?}");
+
                     if let Err(error) = result {
                         let message = format!("{error:#}");
                         assert!(
@@ -418,18 +441,22 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
                             "unexpected error for valid={valid}, crash={crash}: {message}"
                         );
                     }
+
                     break;
                 }
                 _ => {}
             }
         }
+
         assert_eq!(warned, valid);
+
         if valid {
             assert_eq!(command_events, ["before", "spawn", "after"]);
             assert_eq!(fs::read_to_string(&hooks)?, "before test-launch\nafter\n");
         } else {
             assert!(command_events.is_empty() && !hooks.exists());
         }
+
         assert_eq!(spawned, valid);
         assert_eq!(started, valid && !crash);
         assert_eq!(checked_assets, valid);
@@ -449,20 +476,25 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
                     scheduling.contains("max.bg.threads=Some(")
                 );
             }
+
             if crash {
                 assert!(received.contains("--quickPlayMultiplayer\n[::1]:25566\n"));
                 assert!(!received.contains("--server\n"));
             } else {
                 assert!(received.contains("--server\n::1\n--port\n25566\n"));
             }
+
             expected.extend([Phase::Assets, Phase::Graphics]);
+
             if language.is_some() {
                 expected.push(Phase::Language);
             }
+
             expected.push(Phase::Start);
             assert_eq!(fs::read(&virtual_asset)?, asset);
             assert_eq!(fs::read(&object)?, asset);
         }
+
         assert_eq!(phases, expected);
         let settings = fs::read_to_string(&options)?;
         assert!(settings.contains("volume:0.5"));
@@ -476,6 +508,7 @@ fn checks_automatically_handoff_to_the_process_only_when_required_files_pass() -
             valid
         );
     }
+
     Ok(())
 }
 
@@ -484,6 +517,7 @@ fn uses_language_codes_available_in_the_installed_game() -> Result<()> {
     let assets = tempfile::tempdir()?;
     let client = assets.path().join("client.jar");
     let mut archive = zip::ZipWriter::new(File::create(&client)?);
+
     archive.start_file(
         "assets/minecraft/lang/en_us.json",
         zip::write::SimpleFileOptions::default(),
@@ -518,6 +552,7 @@ fn uses_language_codes_available_in_the_installed_game() -> Result<()> {
         installed_language(Locale::Chinese, &index, assets.path(), &client),
         Some("zh_CN")
     );
+
     Ok(())
 }
 

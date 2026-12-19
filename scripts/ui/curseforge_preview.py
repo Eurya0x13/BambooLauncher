@@ -41,6 +41,7 @@ def dependency(project, file, required=True):
 
 def release(project, file, name, filename, game, contents, loader=None):
     loaders = {1: "Forge", 4: "Fabric", 5: "Quilt", 6: "NeoForge"}
+
     return {
         "id": file,
         "modId": project,
@@ -104,6 +105,7 @@ class Catalog:
             "manifest.json": manifest("1.20.4", [], []),
             "overrides/config/bamboo-preview.toml": 'source = "curseforge-preview"\n',
         })
+
         self.add(9000101, 9000201, "竹林预览整合包", "Fabric 与示例模组", 4471,
                  "bamboo-preview-fabric.zip", "1.20.1", fabric_pack, 4)
         self.add(9000102, 9000202, "原版预览整合包", "原版与示例配置", 4471,
@@ -117,6 +119,7 @@ class Catalog:
         ) | {"isServerPack": True, "fileDate": "2026-01-02T00:00:00Z"}
         self.game_indexes[9000204] = self.game_indexes[9000201]
         self.blobs[9000204] = server_pack
+
         self.add(9000105, 9000205, "竹林工具预览", "含一个必需依赖的 Fabric 模组", 6,
                  "bamboo-tools-1.0.0.jar", "1.20.1", fabric_mod("bamboo_tools", "Bamboo Tools"), 4)
         self.files[9000205]["dependencies"] = [
@@ -165,10 +168,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.reject_key():
             return
+
         parsed = urlsplit(self.path)
         path = parsed.path.strip("/").split("/")
         params = {key: values[0] for key, values in parse_qs(parsed.query).items()}
         catalog = self.server.catalog
+
         try:
             match path:
                 case ["v1", "categories"] if params.get("gameId") == "432":
@@ -200,10 +205,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.reject_key():
             return
+
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 32768:
                 raise ValueError
+
             payload = json.loads(self.rfile.read(size))
             match self.path:
                 case "/v1/mods/files":
@@ -226,6 +233,7 @@ class Handler(BaseHTTPRequestHandler):
         game, loader = params.get("gameVersion"), params.get("modLoaderType")
         if loader is not None and game is None:
             raise ValueError
+
         return (game is None or game == index["gameVersion"]) and (
             loader is None or int(loader) == index["modLoader"]
         )
@@ -234,6 +242,7 @@ class Handler(BaseHTTPRequestHandler):
         query = params.get("searchFilter", "").casefold()
         category = params.get("categoryId")
         class_id = int(params.get("classId", "0"))
+
         return [
             project for project in self.server.catalog.projects.values()
             if project["classId"] == class_id
@@ -252,6 +261,7 @@ class Handler(BaseHTTPRequestHandler):
         start, size = int(params.get("index", 0)), int(params.get("pageSize", 20))
         if not (0 < size <= 50 and 0 <= start <= 10000 - size):
             raise ValueError
+
         selected = entries[start:start + size]
         self.data(selected, pagination={
             "index": start,
@@ -282,6 +292,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     root = Path(__file__).resolve().parents[2]
     filename = "bamboo-launcher.exe" if os.name == "nt" else "bamboo-launcher"
+
     parser.add_argument("--binary", type=Path, default=root / "target" / "release" / filename)
     parser.add_argument("--serve", action="store_true", help="only start the local API")
     args = parser.parse_args()
@@ -290,11 +301,14 @@ def main():
 
     with server() as local:
         print(local.origin, flush=True)
+
         if args.serve:
             local.serve_forever()
             return 0
+
         thread = Thread(target=local.serve_forever, daemon=True)
         thread.start()
+
         try:
             with tempfile.TemporaryDirectory(prefix="bamboo-curseforge-") as data:
                 env = os.environ.copy()

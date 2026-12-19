@@ -74,6 +74,7 @@ pub fn check() -> Result<Option<Update>> {
         .take(1_048_577)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 1_048_576, "版本信息太大");
+
     select(&bytes, current_version(), platform_package())
 }
 
@@ -98,13 +99,16 @@ fn select(bytes: &[u8], current: &str, platform: Option<&str>) -> Result<Option<
         prerelease,
         assets,
     } = serde_json::from_slice(bytes)?;
+
     if draft || prerelease {
         return Ok(None);
     }
+
     let version = Version::parse(tag_name.strip_prefix('v').context("发布标签格式无效")?)?;
     if !version.pre.is_empty() || version <= Version::parse(current)? {
         return Ok(None);
     }
+
     #[cfg(any(test, target_os = "android"))]
     let android = (platform == Some(android::ARM64) && version.build.is_empty())
         .then(|| android::AndroidPackage::select(&assets, &version))
@@ -113,11 +117,13 @@ fn select(bytes: &[u8], current: &str, platform: Option<&str>) -> Result<Option<
         .filter(|p| !p.ends_with(".apk"))
         .and_then(|platform| {
             let file = format!("BambooLauncher-{tag_name}-{platform}");
+
             assets
                 .iter()
                 .any(|asset| asset.name == file && asset.state == "uploaded")
                 .then(|| format!("{RELEASES}/download/{tag_name}/{file}"))
         });
+
     Ok(Some(Update {
         #[cfg(any(windows, target_os = "linux"))]
         desktop: platform.and_then(|p| desktop::Package::select(&assets, &version, p)),
@@ -152,6 +158,7 @@ mod tests {
                 .is_none()
         );
         assert!(select(bytes, "0.9.0", None)?.unwrap().download.is_none());
+
         Ok(())
     }
 }

@@ -67,17 +67,24 @@ public final class LauncherActivity extends GpuiInputActivity {
     private static native void nativeDisplayCutout(int left, int top, int right, int bottom,
             int leftStart, int leftEnd, int rightStart, int rightEnd,
             int waterfallLeft, int waterfallRight);
+
     private static native void nativeGameResult(long id, int result);
+
     private static native void nativeLauncherSurfaceCreated(long surface);
+
     private static native void nativeBack();
 
-    @Override protected void onCreate(Bundle state) {
+    @Override
+    protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (state == null) handleAction(getIntent());
+
         configureSystemBars();
+
         if (state != null) {
             gameId = state.getLong("bambooGameId");
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             OnBackInvokedCallback callback = this::handleBack;
             backCallback = callback;
@@ -96,6 +103,7 @@ public final class LauncherActivity extends GpuiInputActivity {
                 int safeBottom = cutout == null ? 0 : cutout.getSafeInsetBottom();
                 int leftStart = 0, leftEnd = 0, rightStart = 0, rightEnd = 0;
                 int waterfallLeft = 0, waterfallRight = 0;
+
                 if (cutout != null) {
                     Rect left = cutout.getBoundingRectLeft();
                     Rect right = cutout.getBoundingRectRight();
@@ -103,12 +111,14 @@ public final class LauncherActivity extends GpuiInputActivity {
                     leftEnd = left.bottom;
                     rightStart = right.top;
                     rightEnd = right.bottom;
+
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         Insets waterfall = cutout.getWaterfallInsets();
                         waterfallLeft = waterfall.left;
                         waterfallRight = waterfall.right;
                     }
                 }
+
                 int navLeft = 0, navRight = 0, navBottom = 0;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
@@ -122,15 +132,18 @@ public final class LauncherActivity extends GpuiInputActivity {
                     int sysRight = insets.getSystemWindowInsetRight();
                     @SuppressWarnings("deprecation")
                     int sysBottom = insets.getSystemWindowInsetBottom();
+
                     navLeft = sysLeft;
                     navRight = sysRight;
                     navBottom = sysBottom;
                 }
+
                 nativeDisplayCutout(
                         Math.max(safeLeft, navLeft), safeTop,
                         Math.max(safeRight, navRight), Math.max(safeBottom, navBottom),
                         leftStart, leftEnd, rightStart, rightEnd,
                         Math.max(waterfallLeft, navLeft), Math.max(waterfallRight, navRight));
+
                 return view.onApplyWindowInsets(insets);
             });
             decor.requestApplyInsets();
@@ -142,38 +155,46 @@ public final class LauncherActivity extends GpuiInputActivity {
                 : connectivity.getNetworkCapabilities(active);
         boolean validated = capabilities != null
                 && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+
         Log.i("BambooLauncher", "Android default network validated=" + validated);
     }
 
-    @Override public void onWindowFocusChanged(boolean focused) {
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+
         if (focused) {
             configureSystemBars();
         }
     }
 
     @SuppressWarnings("deprecation")
-    @Override public void onBackPressed() {
+    @Override
+    public void onBackPressed() {
         if (editor != null) {
             closeEditor(false);
             return;
         }
+
         if (canHandleBack) {
             nativeBack();
             return;
         }
+
         // NativeActivity + GPUI runs one Application per process; keep the task alive in background
         // rather than finishing the Activity and re-entering android_main in the same process.
         moveTaskToBack(true);
     }
 
-    @Override protected void onDestroy() {
+    @Override
+    protected void onDestroy() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && backCallbackRegistered && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
                     (OnBackInvokedCallback) backCallback);
             backCallbackRegistered = false;
         }
+
         super.onDestroy();
     }
 
@@ -186,24 +207,28 @@ public final class LauncherActivity extends GpuiInputActivity {
             closeEditor(false);
             return;
         }
+
         if (canHandleBack) {
             nativeBack();
             return;
         }
+
         // NativeActivity + GPUI runs one Application per process; always keep the task alive in
         // background rather than letting system Back finish() the Activity when launched from
         // another app or OEM task transitions.
         moveTaskToBack(true);
     }
 
-    @Override protected void onResume() {
+    @Override
+    protected void onResume() {
         super.onResume();
         resumed = true;
         DownloadService.onVisible(this);
         showLauncherCover();
     }
 
-    @Override protected void onNewIntent(Intent intent) {
+    @Override
+    protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleAction(intent);
     }
@@ -212,6 +237,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     private void handleAction(Intent intent) {
         DownloadService.handleResume(this, intent);
+
         if ("bamboo.launch.pinned".equals(intent.getAction())) {
             intent.setAction(null);
             long token = intent.getLongExtra("pin", 0);
@@ -240,13 +266,16 @@ public final class LauncherActivity extends GpuiInputActivity {
         android.content.pm.ShortcutManager manager =
                 getSystemService(android.content.pm.ShortcutManager.class);
         if (manager == null || !manager.isRequestPinShortcutSupported()) return false;
+
         android.content.SharedPreferences prefs = getSharedPreferences("shortcuts", MODE_PRIVATE);
         long key = prefs.getLong("folder:" + folder, 0);
+
         if (key == 0) {
             key = java.util.UUID.randomUUID().getLeastSignificantBits();
             prefs.edit().putLong("folder:" + folder, key).putString(Long.toString(key), folder)
                     .apply();
         }
+
         Intent intent = new Intent(this, LauncherActivity.class).setAction("bamboo.launch.pinned")
                 .putExtra("pin", key)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -254,6 +283,7 @@ public final class LauncherActivity extends GpuiInputActivity {
                 "game-" + key).setIntent(intent).setShortLabel(title)
                 .setIcon(android.graphics.drawable.Icon.createWithResource(this,
                     R.drawable.bamboo_launcher)).build();
+
         return manager.requestPinShortcut(shortcut, null);
     }
 
@@ -261,16 +291,19 @@ public final class LauncherActivity extends GpuiInputActivity {
         runOnUiThread(() -> DownloadService.update(this, active, paused, resumed));
     }
 
-    @Override public void surfaceCreated(SurfaceHolder holder) {
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
         launcherSurface = ++nextLauncherSurface;
         waitingForLauncherFrame = true;
+
         // Set the generation before NativeActivity passes this surface to GPUI.
         nativeLauncherSurfaceCreated(launcherSurface);
         showLauncherCover();
         super.surfaceCreated(holder);
     }
 
-    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
         launcherSurface = 0;
         waitingForLauncherFrame = true;
         showLauncherCover();
@@ -280,9 +313,11 @@ public final class LauncherActivity extends GpuiInputActivity {
     public void bambooLauncherFramePresented(long surface) {
         runOnUiThread(() -> {
             if (surface != launcherSurface || isDestroyed()) return;
+
             // Remove on the next display frame so the submitted buffer can be latched.
             getWindow().getDecorView().postOnAnimation(() -> {
                 if (surface != launcherSurface || isDestroyed()) return;
+
                 waitingForLauncherFrame = false;
                 hasShownLauncherFrame = true;
                 hideLauncherCover();
@@ -297,10 +332,12 @@ public final class LauncherActivity extends GpuiInputActivity {
         File source = new File(path);
         String folder = Environment.DIRECTORY_DOWNLOADS + "/BambooLauncher/";
         ContentValues values = new ContentValues();
+
         values.put(MediaStore.Downloads.DISPLAY_NAME, source.getName());
         boolean zip = source.getName().endsWith(".zip");
         String extension = zip ? ".zip" : ".mrpack";
         if (!source.getName().endsWith(extension)) return null;
+
         values.put(MediaStore.Downloads.MIME_TYPE,
                 zip ? "application/zip" : "application/x-modrinth-modpack+zip");
         values.put(MediaStore.Downloads.RELATIVE_PATH, folder);
@@ -309,9 +346,11 @@ public final class LauncherActivity extends GpuiInputActivity {
         try {
             target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
             if (target == null) throw new IOException("Cannot create download entry");
+
             try (FileInputStream input = new FileInputStream(source);
                  OutputStream output = resolver.openOutputStream(target, "w")) {
                 if (output == null) throw new IOException("Cannot open download entry");
+
                 byte[] buffer = new byte[64 * 1024];
                 for (int read; (read = input.read(buffer)) != -1; ) {
                     output.write(buffer, 0, read);
@@ -322,19 +361,24 @@ public final class LauncherActivity extends GpuiInputActivity {
                     new String[]{MediaStore.Downloads.DISPLAY_NAME}, null, null, null)) {
                 if (entry == null || !entry.moveToFirst())
                     throw new IOException("Cannot identify download entry");
+
                 filename = entry.getString(0);
+
                 if (filename == null || !filename.endsWith(extension)) {
                     throw new IOException("Download entry lost its extension");
                 }
             }
             values.clear();
             values.put(MediaStore.Downloads.IS_PENDING, 0);
+
             if (resolver.update(target, values, null, null) != 1) {
                 throw new IOException("Cannot publish download entry");
             }
+
             return folder + filename;
         } catch (IOException | RuntimeException error) {
             Log.w("BambooLauncher", "Publishing archive failed", error);
+
             if (target != null) {
                 try {
                     resolver.delete(target, null, null);
@@ -342,25 +386,30 @@ public final class LauncherActivity extends GpuiInputActivity {
                     Log.w("BambooLauncher", "Removing incomplete archive failed", cleanup);
                 }
             }
+
             return null;
         }
     }
 
     private void showLauncherCover() {
         if (!resumed || !waitingForLauncherFrame || launcherCover != null || isFinishing()) return;
+
         // A cold launch shows the mark only once the native surface has been created.
         if (!hasShownLauncherFrame && launcherSurface == 0) return;
+
         View decor = getWindow().getDecorView();
         if (!decor.isAttachedToWindow() || decor.getWindowToken() == null) return;
 
         // NativeActivity owns the decor surface. Draw its cover in an attached window.
         View cover = new View(this);
         cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
         if (hasShownLauncherFrame && startupColors != null) {
             cover.setBackgroundColor(startupColors[0]);
         } else {
             cover.setBackgroundResource(R.drawable.launcher_starting_content);
         }
+
         WindowManager.LayoutParams window = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
@@ -373,9 +422,11 @@ public final class LauncherActivity extends GpuiInputActivity {
         window.setTitle("Bamboo Launcher Cover");
         window.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setFitInsetsTypes(0);
         }
+
         try {
             getWindowManager().addView(cover, window);
             launcherCover = cover;
@@ -394,9 +445,11 @@ public final class LauncherActivity extends GpuiInputActivity {
     @SuppressWarnings("deprecation")
     private void configureSystemBars() {
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             getWindow().setNavigationBarContrastEnforced(false);
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController controller = getWindow().getInsetsController();
@@ -417,6 +470,7 @@ public final class LauncherActivity extends GpuiInputActivity {
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     | View.SYSTEM_UI_FLAG_FULLSCREEN;
             if (lightNavigationBar) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+
             decor.setSystemUiVisibility(flags);
         }
     }
@@ -425,6 +479,7 @@ public final class LauncherActivity extends GpuiInputActivity {
         boolean light = (Color.red(backgroundColor) * 299
                 + Color.green(backgroundColor) * 587
                 + Color.blue(backgroundColor) * 114) > 128000;
+
         if (lightNavigationBar != light) {
             lightNavigationBar = light;
             configureSystemBars();
@@ -438,6 +493,7 @@ public final class LauncherActivity extends GpuiInputActivity {
             reduceMotion = reduced;
             startupPadding = padding;
             startupTrackHeight = trackHeight;
+
             if (colors != null && colors.length > 0) {
                 updateNavigationBarLight(colors[0]);
             }
@@ -458,7 +514,9 @@ public final class LauncherActivity extends GpuiInputActivity {
                 nativeGameResult(id, RESULT_FIRST_USER + 1);
                 return;
             }
+
             gameId = id;
+
             try {
                 Intent intent = new Intent(this, GameActivity.class);
                 intent.putExtra(GameActivity.LAUNCH_REQUEST, request);
@@ -469,14 +527,17 @@ public final class LauncherActivity extends GpuiInputActivity {
                 intent.putExtra(GameActivity.RENDER_PERCENT, percent);
                 intent.putExtra(GameActivity.PROFILE_BOUND, bound);
                 intent.putExtra(GameActivity.REDUCE_MOTION, reduceMotion);
+
                 if (controlsFile != null && !controlsFile.isEmpty()) {
                     intent.putExtra(GameActivity.TOUCH_CONTROLS_FILE, controlsFile);
                 }
+
                 if (startupColors != null) {
                     intent.putExtra(GameActivity.STARTUP_COLORS, startupColors);
                     intent.putExtra(GameActivity.STARTUP_PADDING, startupPadding);
                     intent.putExtra(GameActivity.STARTUP_TRACK_HEIGHT, startupTrackHeight);
                 }
+
                 startActivityForResult(intent, GAME_REQUEST);
             } catch (RuntimeException error) {
                 Log.e("BambooLauncher", "Unable to open the game activity", error);
@@ -501,13 +562,16 @@ public final class LauncherActivity extends GpuiInputActivity {
         });
     }
 
-    @Override protected void onSaveInstanceState(Bundle state) {
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putLong("bambooGameId", gameId);
     }
 
-    @Override protected void onActivityResult(int request, int result, Intent data) {
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+
         if (request == GAME_REQUEST && gameId != 0) {
             long id = gameId;
             gameId = 0;
@@ -521,30 +585,37 @@ public final class LauncherActivity extends GpuiInputActivity {
         if (config.orientation != Configuration.ORIENTATION_LANDSCAPE) {
             return false;
         }
+
         if (config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO &&
                 Settings.Secure.getInt(getContentResolver(), "show_ime_with_hard_keyboard",
                     0) == 0) {
             return false;
         }
+
         runOnUiThread(() -> {
             if (session < lastKeyboardSession || isFinishing() || isDestroyed()) return;
+
             lastKeyboardSession = session;
             closeEditor(false);
             super.gpuiHideKeyboard(session);
+
             if (editorFont == null) {
                 editorFont = Typeface.createFromAsset(getAssets(), "GoogleSans-Regular.ttf");
             }
+
             editor = new KeyboardEditor(this, text, hint, start, end, multiline, editorFont,
                     (value, selectionStart, selectionEnd, closed) -> {
                         if (closed) {
                             editor = null;
                         }
+
                         nativeIme(session, closed ? EDITOR_CLOSED : EDITOR_CHANGED,
                                 value, selectionStart, selectionEnd);
                     });
             applyEditorColors();
             editor.show();
         });
+
         return true;
     }
 
@@ -555,25 +626,30 @@ public final class LauncherActivity extends GpuiInputActivity {
         });
     }
 
-    @Override public void gpuiShowKeyboard(int keyboardType, long session) {
+    @Override
+    public void gpuiShowKeyboard(int keyboardType, long session) {
         runOnUiThread(() -> {
             if (session < lastKeyboardSession) return;
+
             lastKeyboardSession = session;
             closeEditor(false);
             super.gpuiShowKeyboard(keyboardType, session);
         });
     }
 
-    @Override public void gpuiHideKeyboard(long session) {
+    @Override
+    public void gpuiHideKeyboard(long session) {
         runOnUiThread(() -> {
             if (session < lastKeyboardSession) return;
+
             lastKeyboardSession = session;
             closeEditor(false);
             super.gpuiHideKeyboard(session);
         });
     }
 
-    @Override protected void onPause() {
+    @Override
+    protected void onPause() {
         resumed = false;
         hideLauncherCover();
         closeEditor(true);
@@ -582,6 +658,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     private void closeEditor(boolean accept) {
         if (editor == null) return;
+
         KeyboardEditor closing = editor;
         editor = null;
         closing.close(accept);

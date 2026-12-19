@@ -14,10 +14,12 @@ fn argv(line: &str) -> Result<Option<Vec<String>>> {
     if line.is_empty() {
         return Ok(None);
     }
+
     ensure!(
         line.len() <= 8192 && !line.contains(['\n', '\r', '\0']),
         tr!("请填写一行有效的命令。")
     );
+
     // Accept native Windows paths without requiring double escaping.
     #[cfg(windows)]
     let line = &line.replace('\\', "\\\\");
@@ -26,6 +28,7 @@ fn argv(line: &str) -> Result<Option<Vec<String>>> {
         .first()
         .map(Path::new)
         .context(tr!("请填写可执行文件的绝对路径。"))?;
+
     ensure!(path.is_absolute(), tr!("请填写可执行文件的绝对路径。"));
     #[cfg(windows)]
     ensure!(
@@ -33,6 +36,7 @@ fn argv(line: &str) -> Result<Option<Vec<String>>> {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
         tr!("请选择 .exe 可执行文件。")
     );
+
     Ok(Some(args))
 }
 
@@ -52,6 +56,7 @@ pub(super) fn execute(line: &str, request: &Request, game: &Path, control: &Cont
     let Some(args) = argv(line)? else {
         return Ok(());
     };
+
     let mut program = Command::new(&args[0]);
     program
         .args(&args[1..])
@@ -85,17 +90,21 @@ fn run(program: &mut Command, control: &Control, timeout: Duration) -> Result<()
             if let Some(status) = child.try_wait()? {
                 return Ok(status);
             }
+
             control.check_cancelled()?;
             ensure!(start.elapsed() < timeout, tr!("命令执行超时。"));
             std::thread::sleep(Duration::from_millis(30));
         }
     })();
+
     if status.is_err() {
         let _ = child.kill();
         let _ = child.wait();
     }
+
     let status = status?;
     ensure!(status.success(), tr_format!("程序退出异常 - {}", status));
+
     Ok(())
 }
 

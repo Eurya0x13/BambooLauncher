@@ -22,8 +22,10 @@ pub(super) fn argb(size: usize) -> Vec<u8> {
         imageops::FilterType::Lanczos3,
     );
     let mut data = Vec::with_capacity(size * size * 4);
+
     for &Rgb([r, g, b]) in tile.pixels() {
         data.extend([255, r, g, b]);
     }
+
     data
 }

@@ -24,6 +24,7 @@ fn equal_pci_models_with_different_slots_remain_distinct() -> Result<()> {
     {
         add(root.path(), i as u32 + 128, slot, "amdgpu")?;
     }
+
     let devices = discover(root.path(), "1002  AMD\n\t1234  Test GPU\n", || panic!());
     assert_eq!(devices.len(), 2);
     assert_eq!(devices[0].label, "AMD Test GPU - 0000:01:00.0");
@@ -41,6 +42,7 @@ fn equal_pci_models_with_different_slots_remain_distinct() -> Result<()> {
     assert_eq!(env(&cmd, "DRI_PRIME"), Some("pci-0000_05_00_0"));
     assert_eq!(env(&cmd, "VK_DRIVER_FILES"), Some("selected.json"));
     assert!(details[0].contains("0000:05:00.0"));
+
     Ok(())
 }
 
@@ -79,6 +81,7 @@ fn multiple_nvidia_screens_are_never_guessed_from_pci_order() -> Result<()> {
     );
     assert_eq!(env(&cmd, "__GLX_VENDOR_LIBRARY_NAME"), Some("mesa"));
     assert_eq!(env(&cmd, "__VK_LAYER_NV_optimus"), Some("NVIDIA_only"));
+
     for (key, backend) in [
         ("provider/NVIDIA-G0", Backend::Vulkan),
         ("missing", Backend::OpenGl),
@@ -90,6 +93,7 @@ fn multiple_nvidia_screens_are_never_guessed_from_pci_order() -> Result<()> {
         assert_eq!(warnings.len(), 1);
         assert_eq!(cmd.get_envs().count(), 0);
     }
+
     Ok(())
 }
 

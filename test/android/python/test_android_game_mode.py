@@ -8,7 +8,9 @@ class GameModePolicyTest(unittest.TestCase):
         manifest = Path(__file__).resolve().parents[3] / "android/AndroidManifest.xml"
         app = ElementTree.parse(manifest).find("application")
         android = "{http://schemas.android.com/apk/res/android}"
+
         self.assertEqual(app.get(android + "appCategory"), "game")
+
         # Both the legacy metadata and Android 13+ XML can supersede OEM policy.
         metadata = {entry.get(android + "name") for entry in app.findall("meta-data")}
         self.assertNotIn("android.game_mode_config", metadata)

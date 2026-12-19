@@ -34,7 +34,9 @@ public final class FrameLifecycle {
     private FrameLifecycle() {}
 
     private static native int nativeVersion();
+
     private static native void enablePresentationTarget(boolean enabled);
+
     public static native void record(int event, int value);
 
     public static void recordLimit(int fps) {
@@ -48,9 +50,11 @@ public final class FrameLifecycle {
             Map<String, byte[]> replacements = new HashMap<>();
             boolean handoff = Boolean.getBoolean("bamboo.probe.pacingHandoff");
             boolean limiterTiming = Boolean.getBoolean("bamboo.probe.limiterTiming");
+
             if (limiterTiming && (!handoff || !Boolean.getBoolean("bamboo.probe.gameOwnsLimiter")))
                 throw new IllegalArgumentException(
                         "limiter timing requires the game-owned pacing probe");
+
             Map<String, String> hashes = new HashMap<>(CLASS_HASHES);
             if (handoff) {
                 hashes.put(RENDER_SYSTEM,
@@ -58,17 +62,21 @@ public final class FrameLifecycle {
                 hashes.put("fem",
                         "98ce4efc0db57bc3ff35dedb4c970bc7afacdd4f32371a74e5a5569dc6119888");
             }
+
             for (var entry : hashes.entrySet()) {
                 String owner = entry.getKey();
                 try (InputStream resource = gameLoader.getResourceAsStream(owner + ".class")) {
                     if (resource == null) {
                         throw new IllegalArgumentException("missing game class " + owner);
                     }
+
                     byte[] bytes = resource.readAllBytes();
                     byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);
+
                     if (!HexFormat.of().formatHex(hash).equals(entry.getValue())) {
                         throw new IllegalArgumentException("unrecognized game class " + owner);
                     }
+
                     if (!owner.equals("fem")) {
                         originals.put(owner, bytes);
                         replacements.put(owner,
@@ -77,14 +85,19 @@ public final class FrameLifecycle {
                     }
                 }
             }
+
             System.load(System.getProperty("org.lwjgl.glfw.libname"));
+
             if (nativeVersion() != 1) {
                 throw new IllegalStateException("incompatible native frame probe");
             }
+
             boolean apply = Boolean.getBoolean("bamboo.probe.applyPresentationTarget");
             if (handoff && apply)
                 throw new IllegalArgumentException("select only one presentation controller");
+
             if (handoff) FramePacing.checkNative();
+
             enablePresentationTarget(apply);
             System.err.println("Bamboo frame context: applyPresentationTarget=" + apply);
             instrumentation.addTransformer(new ClassFileTransformer() {
@@ -95,16 +108,20 @@ public final class FrameLifecycle {
                     if (original == null || loader != gameLoader || type != null) {
                         return null;
                     }
+
                     if (!MessageDigest.isEqual(original, bytes)) {
                         System.err.println("Bamboo frame context: unexpected class at load time " +
                                 name);
                         return null;
                     }
+
                     return replacements.get(name);
                 }
             });
+
             if (handoff)
                 System.err.println("Bamboo frame context: same-frame pacing handoff armed");
+
             System.err.println("Bamboo frame context: vanilla 1.21.4 probe armed");
         } catch (Exception | LinkageError error) {
             System.err.println("Bamboo frame context: probe unavailable (" + error + ")");
@@ -116,17 +133,21 @@ public final class FrameLifecycle {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         int[] found = new int[3];
+
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
                 MethodVisitor target = super.visitMethod(access, name, descriptor, signature,
                         exceptions);
+
                 if (!(client ? name.equals("c") && descriptor.equals("(Z)V")
                              : name.equals("a") && descriptor.equals("(Lfla;Z)V"))) {
                     return target;
                 }
+
                 found[0]++;
+
                 return new MethodVisitor(Opcodes.ASM9, target) {
                     private void marker(int event) {
                         mv.visitLdcInsn(event);
@@ -147,6 +168,7 @@ public final class FrameLifecycle {
                                 && targetOwner.equals("fey") && type.equals("(Lfdg;)V")) {
                             found[1]++;
                             marker(DRAW_READY);
+
                             if (handoff) {
                                 mv.visitVarInsn(Opcodes.ALOAD, 0);
                                 mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -163,13 +185,17 @@ public final class FrameLifecycle {
                                         false);
                             }
                         }
+
                         super.visitMethodInsn(opcode, targetOwner, method, type, isInterface);
+
                         if (client && opcode == Opcodes.INVOKEVIRTUAL && method.equals("a")
                                 && targetOwner.equals("fem") && type.equals("()I")) {
                             found[2]++;
+
                             if (handoff)
                                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "effectiveLimit",
                                         "(I)I", false);
+
                             mv.visitInsn(Opcodes.DUP);
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, PROBE, "recordLimit", "(I)V",
                                     false);
@@ -182,17 +208,21 @@ public final class FrameLifecycle {
                             if (client && handoff)
                                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "finish", "()V",
                                         false);
+
                             marker(client ? TICK_END : RENDER_END);
                         }
+
                         super.visitInsn(opcode);
                     }
                 };
             }
         }, 0);
+
         if (!owner.equals(reader.getClassName()) || found[0] != 1
                 || (client && (found[1] != 1 || found[2] != 1))) {
             throw new IllegalArgumentException("unrecognized frame boundaries in " + owner);
         }
+
         return writer.toByteArray();
     }
 
@@ -200,6 +230,7 @@ public final class FrameLifecycle {
         ClassReader reader = new ClassReader(bytes);
         ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         int[] found = new int[5];
+
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
@@ -208,7 +239,9 @@ public final class FrameLifecycle {
                         exceptions);
                 boolean flip = name.equals("flipFrame") && descriptor.equals("(JLfdg;)V");
                 boolean limit = name.equals("limitDisplayFPS") && descriptor.equals("(I)V");
+
                 if (!flip && !limit) return target;
+
                 return new MethodVisitor(Opcodes.ASM9, target) {
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String method,
@@ -217,24 +250,29 @@ public final class FrameLifecycle {
                                 owner.equals("org/lwjgl/glfw/GLFW");
                         boolean swap = flip && glfw && method.equals("glfwSwapBuffers") &&
                                 type.equals("(J)V");
+
                         if (swap) {
                             found[0]++;
                             mv.visitInsn(Opcodes.DUP2);
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "beforeSwap", "(J)V",
                                     false);
                         }
+
                         if (limit && glfw && method.equals("glfwWaitEventsTimeout") &&
                                 type.equals("(D)V")) {
                             found[2]++;
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "waited", "()V",
                                     false);
                         }
+
                         super.visitMethodInsn(opcode, owner, method, type, itf);
+
                         if (limit && glfw && method.equals("glfwGetTime") && type.equals("()D")) {
                             if (found[4]++ == 0 && limiterTiming)
                                 mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "initialClock",
                                         "(D)D", false);
                         }
+
                         if (swap) {
                             mv.visitVarInsn(Opcodes.LLOAD, 0);
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "afterSwap", "(J)V",
@@ -251,6 +289,7 @@ public final class FrameLifecycle {
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "updatedClock", "(D)D",
                                     false);
                         }
+
                         super.visitFieldInsn(opcode, owner, field, type);
                     }
 
@@ -261,13 +300,16 @@ public final class FrameLifecycle {
                             mv.visitMethodInsn(Opcodes.INVOKESTATIC, PACING, "deadline", "(D)D",
                                     false);
                         }
+
                         super.visitVarInsn(opcode, variable);
                     }
                 };
             }
         }, 0);
+
         if (found[0] != 1 || found[1] != 1 || found[2] != 1 || found[3] != 1 || found[4] != 2)
             throw new IllegalArgumentException("unrecognized RenderSystem pacing boundaries");
+
         return writer.toByteArray();
     }
 }

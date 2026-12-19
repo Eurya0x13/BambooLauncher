@@ -69,6 +69,7 @@ pub(super) fn valid_path_component(name: &str) -> bool {
                     "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
                 )
             });
+
     !name.is_empty()
         && !name.ends_with(['.', ' '])
         && !name
@@ -83,6 +84,7 @@ pub(super) fn archive_path(raw: &str) -> Result<PathBuf> {
         ensure!(valid_path_component(part), "归档包含无效的路径 {raw:?}");
         path.push(part);
     }
+
     Ok(path)
 }
 
@@ -243,6 +245,7 @@ impl transfer::SourcePolicy for Repository {
             }
         }
     }
+
     fn probe_ranges(&self, url: &str) -> bool {
         // The direct Mojang binary CDN has an expensive first response.
         !(matches!(self, Self::Official) && url.starts_with("https://piston-data.mojang.com/"))
@@ -253,6 +256,7 @@ impl transfer::SourcePolicy for CurseForgeAccess {
     fn allows(&self, url: &Url, _: bool) -> bool {
         self.allows_download(url)
     }
+
     fn local(&self) -> bool {
         matches!(self, Self::Preview(_))
     }
@@ -298,9 +302,12 @@ fn range_peer<'a>(
     {
         return None;
     }
+
     let primary = Url::parse(&endpoints[0].0).ok()?.origin();
+
     endpoints[1..].iter().find_map(|(url, policy, _, _)| {
         let origin = Url::parse(url).ok()?.origin();
+
         (primary != origin
             && !matches!(policy, transfer::Policy::Source(access) if !access.probe_ranges(url)))
         .then_some((url.as_str(), *policy))
@@ -369,6 +376,7 @@ impl FileSpec {
                     .all(|url| Url::parse(url).is_ok_and(|url| pack_host(&url, false))),
             "{label} 缺少有效的整合包下载地址"
         );
+
         Ok(Self {
             path,
             label,
@@ -395,6 +403,7 @@ impl FileSpec {
             valid_hash(&sha1) && (1..=ARTIFACT_LIMIT).contains(&size),
             "{label} 的文件校验信息无效"
         );
+
         Ok(Self {
             path,
             label,
@@ -435,6 +444,7 @@ impl FileSpec {
         })
         .await
         .with_context(|| format!("获取 {label} 的 SHA-1"))?;
+
         Ok(Self::new(path, label, url, sha1, None))
     }
 
@@ -516,20 +526,24 @@ impl FileSpec {
         let path = root.join(&self.path);
         let priority = stage.unwrap_or_else(|| control.progress.lock().unwrap().completed.stage);
         let file_trace = transfer::trace::begin(priority, self.size);
+
         if let Transfer::Worker(worker) = transfer {
             control.begin_in(worker, &self.label, stage);
         }
+
         let mut temporary = None;
         let mut check_target = check_target;
         let result = loop {
             if let Err(error) = control.ready().await {
                 break Err(error);
             }
+
             if let Some(candidate) = candidate
                 && let Err(error) = candidate.enter(control).await
             {
                 break Err(error);
             }
+
             if check_target {
                 check_target = false;
                 let spec = self.clone();
@@ -538,12 +552,14 @@ impl FileSpec {
                     transport: control.disk_control(),
                     ..Control::default()
                 };
+
                 match transfer::check_cache(move || spec.cached(&target, &local)).await {
                     Ok(Some(size)) => break Ok(size),
                     Ok(None) => {}
                     Err(e) => break Err(e),
                 }
             }
+
             match self
                 .fetch_or_reuse(
                     &path,
@@ -560,20 +576,25 @@ impl FileSpec {
                     if let Some(candidate) = candidate {
                         candidate.park();
                     }
+
                     continue;
                 }
                 other => break other,
             }
         };
+
         if let Transfer::Worker(worker) = transfer {
             control.end(worker, result.as_ref().ok().copied());
         }
+
         transfer::trace::end(file_trace, result.as_ref().ok().copied());
+
         if let Some(temporary) = &temporary
             && transfer::archive(&self.path, self.size, true)
         {
             transfer::discard_temporary_ranges(temporary).await;
         }
+
         result
             .map(|_| ())
             .with_context(|| format!("处理 {}", self.label))
@@ -598,23 +619,29 @@ impl FileSpec {
         );
         let flight = transfer::Flight::new(key.clone());
         let lock_wait = transfer::trace::now();
+
         let mut published = if let Ok(verified) = flight.published.try_lock() {
             verified
         } else {
             if let Some(candidate) = candidate {
                 candidate.park();
             }
+
             let verified = control.until_interrupted(flight.published.lock()).await?;
             if let Some(candidate) = candidate {
                 candidate.enter(control).await?;
             }
+
             verified
         };
+
         transfer::trace::phase("file.object_lock", file_trace, lock_wait, None);
+
         // A cooling download can keep the content lock. Another copy waits for
         // that lock before taking a slot, so it cannot block the owner's retry.
         tokio::fs::create_dir_all(parent).await?;
         let digest = transfer::Expected::Sha1(&self.sha1, self.sha512());
+
         // Shared runtime files are already verified in their final location.
         let consume = control.download_cache.is_none()
             || control
@@ -628,6 +655,7 @@ impl FileSpec {
             .and_then(|cache| cache.path(digest));
         let prior = published.as_ref().map(File::try_clone).transpose()?;
         let sources = self.local_mod_files.as_ref();
+
         if prior.is_some()
             || object_path.is_some()
             || sources.is_some_and(|s| !s.candidates(self.size).is_empty())
@@ -642,10 +670,12 @@ impl FileSpec {
             let reused = transfer::disk(move || {
                 if let Some(mut file) = prior {
                     file.rewind()?;
+
                     if let Ok(n) = spec.store_reader(&mut file, &target, &local, Transfer::Silent) {
                         return Ok(Some(n));
                     }
                 }
+
                 if let Some(cached) = cached
                     && fs::symlink_metadata(&cached)
                         .is_ok_and(|m| m.is_file() && spec.size.is_none_or(|n| n == m.len()))
@@ -654,9 +684,11 @@ impl FileSpec {
                 {
                     return Ok(Some(n));
                 }
+
                 if let Some(sources) = &spec.local_mod_files {
                     for source in sources.candidates(spec.size) {
                         local.check_cancelled()?;
+
                         if let Ok(Some(n)) =
                             spec.copy_local(source, &target, &local, Transfer::Silent)
                         {
@@ -664,15 +696,19 @@ impl FileSpec {
                         }
                     }
                 }
+
                 Ok(None)
             })
             .await?;
+
             if let Some(n) = reused {
                 *published = Some(File::open(path)?);
                 return Ok(n);
             }
         }
+
         control.check_cancelled()?;
+
         // Ticket caches survive a restart. Downloads without a ticket stage beside their
         // destination.
         let partial = if let Some(cache) = &control.download_cache {
@@ -682,14 +718,18 @@ impl FileSpec {
             if temporary.is_none() {
                 *temporary = Some(NamedTempFile::new_in(parent)?.into_temp_path());
             }
+
             temporary.as_ref().unwrap().to_path_buf()
         };
+
         let lock_wait = transfer::trace::now();
+
         let _lock = if control.download_cache.is_some() {
             Some(transfer::lock(&partial, control, candidate).await?)
         } else {
             None
         };
+
         transfer::trace::phase("file.ticket_lock", file_trace, lock_wait, None);
         let queued = transfer::trace::now();
         let mut admission =
@@ -701,6 +741,7 @@ impl FileSpec {
         } else {
             None
         };
+
         let object = transfer::Object {
             size: self.size,
             limit: ARTIFACT_LIMIT,
@@ -713,6 +754,7 @@ impl FileSpec {
                 f(TransferEvent::Verifying);
             }
         };
+
         // Retries must not keep borrowing a source that already failed.
         let mut peer = peer;
         let verified = transfer::retry(
@@ -747,39 +789,48 @@ impl FileSpec {
                         &verifying,
                     )
                     .await;
+
                 if let Some(route) = route
                     && !result.as_ref().is_err_and(|e| e.is::<transfer::Paused>())
                     && control.check_cancelled().is_ok()
                 {
                     route.record(&endpoint.sample, result.is_ok());
                 }
+
                 result
             },
         )
         .await?;
+
         // A durable file keeps its work permit through publication. Its HTTP
         // permits are already free, while the work permit bounds dirty writes.
         let _publication = control.download_cache.is_some().then_some(admission);
         let size = verified.bytes;
+
         if control.download_cache.is_some() {
             verified.sync(&partial, control, file_trace).await?;
         } else {
             drop(verified);
         }
+
         control.check_cancelled()?;
         let file = File::open(&partial)?;
         let publishing = transfer::trace::now();
         publish_download(&partial, path, size, consume, control).await?;
+
         if let (Some(cache), Some(entry)) = (&control.objects, object_path) {
             cache.retain(&partial, &entry, size).await;
         }
+
         transfer::trace::phase("file.publish", file_trace, publishing, Some(size));
         *published = Some(file);
+
         Ok(size)
     }
 
     fn endpoints(&self, control: &Control) -> Vec<DownloadEndpoint<'_>> {
         use transfer::Policy;
+
         match &self.source {
             DownloadSource::Official(url) => mirror::choices(url, self.size, control),
             DownloadSource::VerifiedUrl(url) => vec![(url.clone(), Policy::Verified, 3, None)],
@@ -809,12 +860,14 @@ impl FileSpec {
             Err(error) => return Err(error.into()),
         };
         let size = file.metadata()?.len();
+
         if !self
             .size
             .map_or(size <= ARTIFACT_LIMIT, |wanted| size == wanted)
         {
             return Ok(None);
         }
+
         let mut verify = |buffer: &mut [u8; BUFFER_SIZE]| {
             copy_and_hash(
                 &mut file,
@@ -830,6 +883,7 @@ impl FileSpec {
             Some(buffer) => verify(buffer)?,
             None => verify(&mut [0; BUFFER_SIZE])?,
         };
+
         Ok(self.matches(&copied).then_some(copied.size))
     }
 
@@ -842,9 +896,11 @@ impl FileSpec {
     ) -> Result<Option<u64>> {
         let mut source = File::open(source)?;
         let metadata = source.metadata()?;
+
         if !metadata.is_file() || self.size != Some(metadata.len()) {
             return Ok(None);
         }
+
         // Only the verified temporary copy is published, even if the source changes mid-copy.
         self.store_reader(&mut source, path, control, transfer)
             .map(Some)
@@ -868,15 +924,18 @@ impl FileSpec {
             self.sha512().is_some(),
             &mut [0; BUFFER_SIZE],
         )?;
+
         if let Transfer::Observed(report) = transfer {
             report(TransferEvent::Verifying);
         }
+
         ensure!(self.matches(&copied), "文件长度或哈希校验失败");
         control.check_cancelled()?;
         staged.flush()?;
         staged
             .persist(path)
             .with_context(|| format!("写入 {}", path.display()))?;
+
         Ok(copied.size)
     }
 
@@ -987,6 +1046,7 @@ fn publish_file(
         false,
         &mut [0; BUFFER_SIZE],
     )?;
+
     ensure!(
         sha1.is_none_or(|hash| file.sha1.eq_ignore_ascii_case(hash))
             && size.is_none_or(|size| size == file.size),
@@ -994,11 +1054,13 @@ fn publish_file(
         path.display()
     );
     control.check_cancelled()?;
+
     if !reuse_target || verify(path, &file.sha1, Some(file.size), control).is_err() {
         control.check_cancelled()?;
         temporary.flush()?;
         temporary.persist(path)?;
     }
+
     Ok(FileDigest {
         sha1: file.sha1,
         size: file.size,
@@ -1023,22 +1085,27 @@ fn copy_and_hash(
     let mut hash = Sha1::new();
     let mut sha512 = check_sha512.then(Sha512::new);
     let mut size = 0;
+
     loop {
         control.check_cancelled()?;
         let length = reader.read(buffer).context("读取文件数据")?;
         if length == 0 {
             break;
         }
+
         size += length as u64;
         ensure!(size <= limit, "文件超过官方目录中的大小限制");
         let bytes = &buffer[..length];
         writer.write_all(bytes)?;
         hash.update(bytes);
+
         if let Some(sha512) = &mut sha512 {
             sha512.update(bytes);
         }
+
         transfer.received(size, control);
     }
+
     Ok(CopiedFile {
         size,
         sha1: hex::encode(hash.finalize()),
@@ -1060,6 +1127,7 @@ async fn publish_download(
             Err(e) => return Err(e.into()),
         }
     }
+
     let source = part.to_owned();
     let target = path.to_owned();
     let staged = transfer::disk(move || {
@@ -1071,11 +1139,14 @@ async fn publish_download(
         Ok(staged)
     })
     .await?;
+
     control.check_cancelled()?;
     staged.persist(path)?;
+
     if consume {
         tokio::fs::remove_file(part).await?;
     }
+
     Ok(())
 }
 

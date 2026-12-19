@@ -26,24 +26,29 @@ impl LocalModFiles {
             .into_iter()
             .filter(|file| file.size.is_some())
             .collect();
+
         if files.is_empty() {
             return Ok(());
         }
+
         let sizes = files.iter().filter_map(|file| file.size).collect();
         let mut sources = Self::default();
         sources.scan(root, target, &sizes, control)?;
+
         #[cfg(target_os = "android")]
         if let Ok(private) = super::private_data_dir()
             && private != root
         {
             sources.scan(&private, target, &sizes, control)?;
         }
+
         if !sources.by_size.is_empty() {
             let sources = Arc::new(sources);
             for file in files {
                 file.local_mod_files = Some(sources.clone());
             }
         }
+
         Ok(())
     }
 
@@ -69,6 +74,7 @@ impl LocalModFiles {
                 }
             }
         }
+
         self.scan_mods(&root.join("shared-game"), target, sizes, control)
     }
 
@@ -82,21 +88,27 @@ impl LocalModFiles {
         if target == Some(directory) || !metadata(directory).is_some_and(|meta| meta.is_dir()) {
             return Ok(());
         }
+
         let game = directory.join("game");
         let mods = game.join("mods");
+
         if !metadata(&game).is_some_and(|meta| meta.is_dir())
             || !metadata(&mods).is_some_and(|meta| meta.is_dir())
         {
             return Ok(());
         }
+
         let Ok(entries) = fs::read_dir(mods) else {
             return Ok(());
         };
+
         for entry in entries.flatten() {
             control.checkpoint()?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
+
             let name = name.strip_suffix(".disabled").unwrap_or(name);
+
             if valid_mod_filename(name)
                 && let Some(meta) = metadata(&entry.path())
                 && meta.is_file()
@@ -108,6 +120,7 @@ impl LocalModFiles {
                     .push(entry.path());
             }
         }
+
         Ok(())
     }
 
@@ -122,14 +135,17 @@ fn metadata(path: &Path) -> Option<Metadata> {
     if meta.file_type().is_symlink() {
         return None;
     }
+
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return None;
         }
     }
+
     Some(meta)
 }
 

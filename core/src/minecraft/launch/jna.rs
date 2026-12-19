@@ -6,6 +6,7 @@ pub(super) fn dispatch_library<'a>(
         let version = coordinate.strip_prefix("net.java.dev.jna:jna:")?;
         (!version.contains(':')).then_some(version)
     })?;
+
     // VERSION_NATIVE in the published Java jars defines the required ABI.
     // JNA 3.4.0 requires an exact match. Newer JNA accepts the same native
     // major with an equal or newer native minor.

@@ -78,6 +78,7 @@ pub(super) fn preference_path() -> Option<PathBuf> {
     if std::env::var_os("BAMBOO_CURSEFORGE_PREVIEW").is_some() {
         return Some(crate::minecraft::data_dir().ok()?.join("appearance"));
     }
+
     Some(
         dirs::config_dir()?
             .join("BambooLauncher")
@@ -95,9 +96,11 @@ impl AppShell {
         let previous = self.settings_tab;
         self.settings_tab = tab;
         self.open_settings_tab(window, cx);
+
         if previous != tab && self.route == Route::Settings {
             self.page_motion = Some(PageMotion::between_tabs(previous as usize, tab as usize));
         }
+
         cx.notify();
     }
 
@@ -114,9 +117,11 @@ impl AppShell {
     pub(super) fn settings_page(&self, width: Pixels, cx: &Context<Self>) -> PageScaffold {
         let mut tabs_vec = vec![(SettingsTab::Game, tr!("游戏管理"))];
         tabs_vec.push((SettingsTab::Directories, tr!("游戏目录")));
+
         if controls::show_controls_tab() {
             tabs_vec.push((SettingsTab::Controls, tr!("操作与布局")));
         }
+
         tabs_vec.push((SettingsTab::Java, tr!("Java 运行时")));
         tabs_vec.push((SettingsTab::Appearance, tr!("外观")));
         tabs_vec.push((SettingsTab::About, tr!("关于")));
@@ -143,22 +148,27 @@ impl AppShell {
                 }),
                 cx,
             ));
+
         if self.settings_tab == SettingsTab::Game {
             return self.game_settings_page(page.track_scroll(&self.settings_scroll), cx);
         }
+
         if self.settings_tab == SettingsTab::Directories {
             return self.directories_page(page.track_scroll(&self.settings_scroll), cx);
         }
+
         if self.settings_tab == SettingsTab::Controls && controls::show_controls_tab() {
             return page
                 .actions(self.controls_actions(cx))
                 .track_scroll(&self.settings_scroll)
                 .body(self.controls_page(width, cx));
         }
+
         if self.settings_tab == SettingsTab::Java {
             if let Some(activity) = self.java_settings.activity() {
                 page.add_activity(PageActivity::new("java-work", activity));
             }
+
             return page
                 .actions(self.java_actions(cx))
                 .track_scroll(&self.java_settings.scroll)
@@ -173,11 +183,13 @@ impl AppShell {
                     tr!("正在检查启动器更新"),
                 ));
             }
+
             let page = page.body(self.update_panel(cx));
             #[cfg(any(windows, target_os = "linux"))]
             let page = page.body(self.file_association_panel(cx));
             return page;
         }
+
         page.body(self.appearance_page(width, cx))
     }
 }

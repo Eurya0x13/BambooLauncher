@@ -30,6 +30,7 @@ pub fn register_core_modules(lua: &Lua, root: PathBuf) -> mlua::Result<()> {
     installation::register(lua, root.clone())?;
     installation::packs(lua, root)?;
     installation::migration(lua)?;
+
     launch::register(lua)
 }
 
@@ -73,9 +74,11 @@ impl LuaRuntime {
         let package: Table = globals.raw_get("package")?;
         let searchers: Table = package.raw_get("searchers")?;
         let preload: Function = searchers.raw_get(1)?;
+
         package.raw_set("searchers", runtime.lua.create_sequence_from([preload])?)?;
         globals.raw_set("package", Value::Nil)?;
         register(&runtime.lua)?;
+
         Ok(runtime)
     }
 
@@ -88,9 +91,11 @@ impl LuaRuntime {
             | extra;
         let lua = Lua::new_with(libraries, LuaOptions::default())?;
         let globals = lua.globals();
+
         for loader in ["load", "loadfile", "dofile"] {
             globals.raw_set(loader, Value::Nil)?;
         }
+
         Ok(Self { lua })
     }
 

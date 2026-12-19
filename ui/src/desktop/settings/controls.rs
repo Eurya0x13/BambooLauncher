@@ -107,14 +107,18 @@ impl ControlSettings {
         let store = load_store(controls_file_path().as_deref(), current_language());
         let active = store.active();
         let profile = new_select(profile_choices(&store), active.id.clone(), window, cx);
+
         cx.subscribe_in(&profile, window, |view, _, event, window, cx| {
             let SelectEvent::Confirm(Some(id)) = event else {
                 return;
             };
+
             let store = &mut view.controls.store;
+
             if *id == store.active_profile_id || !store.profiles.iter().any(|item| item.id == *id) {
                 return;
             }
+
             store.active_profile_id.clone_from(id);
             view.controls.sync_sliders(window, cx);
             view.save_touch_controls(cx);
@@ -144,9 +148,11 @@ impl ControlSettings {
                     view.save_touch_controls(cx);
                     return;
                 }
+
                 if let SliderEvent::Change(range) = event {
                     let v = range.end();
                     let active = view.controls.store.active_mut();
+
                     match kind {
                         ControlRange::SensX => active.look.sensitivity_x = v / 100.0,
                         ControlRange::SensY => active.look.sensitivity_y = v / 100.0,
@@ -158,6 +164,7 @@ impl ControlSettings {
                             }
                         }
                     }
+
                     cx.notify();
                 }
             })
@@ -191,6 +198,7 @@ impl ControlSettings {
             .joystick()
             .map(|j| (j.deadzone * 100.0).round())
             .unwrap_or(18.0);
+
         self.sens_x.state.update(cx, |s, cx| {
             s.set_value((look.sensitivity_x * 100.0).round(), window, cx)
         });
@@ -218,6 +226,7 @@ impl AppShell {
 
     fn save_touch_controls(&mut self, cx: &mut Context<Self>) {
         self.controls.store.sanitize(current_language());
+
         if let Some(path) = controls_file_path()
             && let Err(error) = save_store(&path, &self.controls.store)
         {
@@ -226,6 +235,7 @@ impl AppShell {
                 cx,
             );
         }
+
         cx.notify();
     }
 
@@ -242,6 +252,7 @@ impl AppShell {
                 Ok(())
             }
         });
+
         if let Err(error) = result {
             self.notify_error(tr_format!("无法分享方案 - {error:#}", error = error), cx);
         }
@@ -251,6 +262,7 @@ impl AppShell {
         if !self.controls.store.can_delete_active() {
             return;
         }
+
         let active = self.controls.store.active();
         let id = active.id.clone();
         self.confirm(
@@ -271,10 +283,12 @@ impl AppShell {
                         .ok_or_else(|| anyhow::anyhow!("touch controls path unavailable"))?;
                     save_store(&path, &updated)
                 });
+
                 if let Err(error) = result {
                     view.notify_error(tr_format!("无法删除方案 - {error:#}", error = error), cx);
                     return;
                 }
+
                 view.controls.store = updated;
                 view.controls.sync_profiles(window, cx);
                 view.notify_success(tr!("已删除方案"), cx);
@@ -289,12 +303,15 @@ impl AppShell {
                 let path = controls_file_path()
                     .ok_or_else(|| anyhow::anyhow!("touch controls path unavailable"))?;
                 let language = current_language();
+
                 if !path.try_exists()? {
                     // Seed the native editor once, including any existing Lua layout.
                     save_store(&path, &load_store(Some(&path), language))?;
                 }
+
                 bamboo_core::android::open_layout_editor(&path, language)
             })();
+
             if let Err(error) = result {
                 self.notify_error(
                     tr_format!("无法打开布局编辑器 - {error:#}", error = error),
@@ -429,6 +446,7 @@ impl AppShell {
                                 .text_color(colors.accent)
                                 .children(selected.then(|| icon(IconName::Check))),
                         );
+
                     div()
                         .when(index > 0, |d| {
                             d.border_t(STROKE_DIVIDER)
@@ -654,6 +672,7 @@ impl AppShell {
             let floating = joy.floating;
             let sprint_lock = joy.sprint_lock;
             let deadzone_pct = joy.deadzone * 100.0;
+
             panel = panel
                 .child(setting_row(
                     tr!("摇杆定位方式"),
@@ -670,6 +689,7 @@ impl AppShell {
                                     {
                                         j.floating = true;
                                     }
+
                                     view.save_touch_controls(cx);
                                 })),
                         )
@@ -683,6 +703,7 @@ impl AppShell {
                                     {
                                         j.floating = false;
                                     }
+
                                     view.save_touch_controls(cx);
                                 })),
                         ),
@@ -700,6 +721,7 @@ impl AppShell {
                             if let Some(j) = view.controls.store.active_mut().joystick_mut() {
                                 j.sprint_lock = *checked;
                             }
+
                             view.save_touch_controls(cx);
                         }),
                     ),
@@ -732,6 +754,7 @@ impl AppShell {
                                 w.drag_look = *checked;
                             }
                         }
+
                         view.save_touch_controls(cx);
                     }),
                 ),
@@ -789,6 +812,7 @@ fn preset_schematic(kind: PresetKind, selected: bool, cx: &App) -> impl IntoElem
     } else {
         colors.border
     };
+
     let unit = |value: f32| px(value * 0.48);
     let dot = |size: f32, circle: bool| {
         div()

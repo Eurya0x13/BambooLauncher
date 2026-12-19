@@ -62,10 +62,12 @@ impl WorldSource {
             .and_then(|name| name.to_str())
             .and_then(|name| name.strip_prefix("gpui-import-"))
             .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+
         ensure!(
             owned && directory.parent() == Some(&cache),
             "存档导入缓存路径无效"
         );
+
         Ok(Self {
             path,
             _import: Some(std::sync::Arc::new(WorldImportCache {
@@ -152,16 +154,20 @@ fn folder_entries(source: &Path, control: &Control) -> Result<Vec<Entry>> {
     );
     let mut entries = Vec::new();
     let mut directories = vec![PathBuf::new()];
+
     while let Some(directory) = directories.pop() {
         control.checkpoint()?;
+
         for entry in fs::read_dir(source.join(&directory))? {
             control.checkpoint()?;
             let entry = entry?;
             let name = entry.file_name();
             let path = directory.join(&name);
+
             if excluded(&path) {
                 continue;
             }
+
             ensure!(
                 name.to_str().is_some_and(files::valid_path_component),
                 "存档文件名不受支持 - {}",
@@ -184,37 +190,45 @@ fn folder_entries(source: &Path, control: &Control) -> Result<Vec<Entry>> {
             }
         }
     }
+
     Ok(entries)
 }
 
 fn zip_entries(archive: &mut ZipArchive<File>, control: &Control) -> Result<(PathBuf, Vec<Entry>)> {
     let mut entries = Vec::new();
     let mut roots = Vec::new();
+
     for index in 0..archive.len() {
         control.checkpoint()?;
         let entry = archive.by_index_raw(index)?;
         let name = entry.name()?;
+
         if name.starts_with("__MACOSX/") {
             continue;
         }
+
         let path = files::archive_path(name.trim_end_matches('/'))?;
         if entry.is_dir() {
             continue;
         }
+
         ensure!(
             entry.is_file() && !entry.is_symlink(),
             "ZIP 包含非普通文件 - {}",
             path.display()
         );
+
         if path.file_name().is_some_and(|name| name == LEVEL_FILE) {
             roots.push(path.parent().expect("path has a filename").to_path_buf());
         }
+
         entries.push(Entry {
             path,
             size: entry.size(),
             zip_index: index,
         });
     }
+
     let root = match roots.as_slice() {
         [root] => root,
         [] => bail!("ZIP 中没有包含 level.dat 的 Java 版存档"),
@@ -222,13 +236,16 @@ fn zip_entries(archive: &mut ZipArchive<File>, control: &Control) -> Result<(Pat
     };
     let mut seen = HashSet::new();
     let mut world_entries = Vec::new();
+
     for mut entry in entries {
         let Ok(path) = entry.path.strip_prefix(root) else {
             continue;
         };
+
         if excluded(path) {
             continue;
         }
+
         ensure!(
             seen.insert(path.to_string_lossy().to_lowercase()),
             "ZIP 包含重复的存档文件 - {}",
@@ -237,6 +254,7 @@ fn zip_entries(archive: &mut ZipArchive<File>, control: &Control) -> Result<(Pat
         entry.path = path.to_path_buf();
         world_entries.push(entry);
     }
+
     Ok((root.clone(), world_entries))
 }
 
@@ -254,13 +272,16 @@ fn copy_entry(
         if size == 0 {
             break;
         }
+
         bytes += size as u64;
         ensure!(bytes <= expected, "存档文件在导入时发生了变化");
         target.write_all(&buffer[..size])?;
         control.received(0, bytes);
     }
+
     ensure!(bytes == expected, "存档文件长度不符");
     control.end(0, Some(bytes));
+
     Ok(())
 }
 
@@ -281,6 +302,7 @@ pub(super) fn stage_world(request: WorldRequest, control: &Control) -> Result<St
         .path()
         .canonicalize()
         .context("打开所选世界存档")?;
+
     let (source, name, entries) = if selected.is_dir() {
         ensure!(
             !request.instance.canonicalize()?.starts_with(&selected),
@@ -297,8 +319,10 @@ pub(super) fn stage_world(request: WorldRequest, control: &Control) -> Result<St
             .file_name()
             .or_else(|| selected.file_stem())
             .map(OsStr::to_os_string);
+
         (Source::Zip(Box::new(archive)), name, entries)
     };
+
     stage_entries(source, name, entries, request.instance, control)
 }
 
@@ -325,10 +349,12 @@ fn stage_entries(
             total.checked_add(entry.size)
         })
         .context("存档文件总大小无效")?;
+
     control.totals(entries.len() + downloaded.files, total);
     control.stage(Stage::WorldFiles, None);
     let mut buffer = vec![0; COPY_BUFFER_SIZE];
     let root = staged.world();
+
     for entry in entries {
         control.checkpoint()?;
         let label = entry.path.to_string_lossy();
@@ -355,9 +381,11 @@ fn stage_entries(
         }
         .with_context(|| format!("复制存档文件 {label}"))?;
     }
+
     is_java_level(&root.join(LEVEL_FILE))?;
     control.checkpoint()?;
     control.stage(Stage::Save, None);
+
     Ok(staged)
 }
 

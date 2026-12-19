@@ -12,7 +12,11 @@ case "$mode" in
 esac
 mkdir -p -- "$out"
 activity="$app/dev.bamboo.game.GameActivity"
-phone() { timeout 12 adb -s "$serial" "$@"; }
+
+phone() {
+    timeout 12 adb -s "$serial" "$@"
+}
+
 phone shell am force-stop "$app"
 start="$(phone shell 'date +%m-%d\ %H:%M:%S.000')"
 phone shell am start -W -n "$activity"
@@ -26,6 +30,7 @@ wait_for_log() {
         if rg -q 'BambooVulkanProbe.*ERROR' "$out/vulkan-probe.log"; then break; fi
         sleep 0.5
     done
+
     tail -35 "$out/vulkan-probe.log" >&2
     return 1
 }

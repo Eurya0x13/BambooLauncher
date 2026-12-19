@@ -31,10 +31,12 @@ impl Plan {
         let mut opengl = Route::OpenGl;
         if zink {
             candidates.mesa = candidates.mesa.filter(|hal| available(*hal));
+
             if candidates.system || candidates.mesa.is_some() {
                 opengl = Route::Zink(candidates);
             }
         }
+
         Self { native, opengl }
     }
 
@@ -154,19 +156,23 @@ fn choose(
     probe: impl FnOnce(Hal) -> Vec<Device>,
 ) -> (Route, Option<String>) {
     let supports = |device: &&Device| device.verifies_native_requirements(requirements);
+
     // System is the legacy serialized default ("system"), i.e. automatic on Android.
     // An explicit selection must never silently select a different Vulkan HAL.
     let candidates = drivers(system, preference);
+
     if candidates.system
         && let Some(device) = system.iter().find(supports)
     {
         return (Route::System, Some(driver_name(device)));
     }
+
     if let Some(hal) = candidates.mesa
         && let Some(device) = probe(hal).iter().filter(|d| hal.matches(d)).find(supports)
     {
         return (Route::Mesa(hal), Some(driver_name(device)));
     }
+
     (Route::OpenGl, None)
 }
 
@@ -186,6 +192,7 @@ fn packaged(hal: Hal) -> bool {
     let Ok(app) = crate::android::app() else {
         return false;
     };
+
     let notice = match hal {
         Hal::Turnip => c"licenses/vulkan/TURNIP-NOTICE",
         Hal::PanVk => c"licenses/vulkan/PANVK-NOTICE",
@@ -202,10 +209,12 @@ fn bundled(hal: Hal) -> anyhow::Result<Vec<Device>> {
         Hal::Turnip => (&TURNIP, "libbamboo_vulkan_turnip.so"),
         Hal::PanVk => (&PANVK, "libbamboo_vulkan_panvk.so"),
     };
+
     if slot.get().is_none() {
         let entry = unsafe { ash::Entry::load_from(library) }?;
         let _ = slot.set(entry);
     }
+
     super::graphics::enumerate_with(slot.get().unwrap())
 }
 
@@ -219,13 +228,16 @@ fn inspect(
         Ok(devices) => {
             for device in &devices {
                 details.push(device.diagnostic(requirements));
+
                 let driver = if device.driver_info.is_empty() {
                     format!("0x{:08x}", device.driver_version)
                 } else {
                     device.driver_info.clone()
                 };
+
                 details.push(tr_format!("Vulkan 驱动信息 - {}", driver));
             }
+
             devices
         }
         Err(error) => {
@@ -248,6 +260,7 @@ pub(super) fn configure(
     use crate::minecraft::settings::{GraphicsApi, OpenGlRenderer};
     let requirements = native_requirements(version);
     let zink = game.requested_opengl() == OpenGlRenderer::Zink;
+
     if requirements.is_none() && !zink && game.api != GraphicsApi::Vulkan {
         return (
             Plan {
@@ -257,6 +270,7 @@ pub(super) fn configure(
             vec![format!("Minecraft {version} - OpenGL / MobileGL")],
         );
     }
+
     let api = match game.api {
         GraphicsApi::Auto => tr!("自动"),
         GraphicsApi::OpenGl | GraphicsApi::LegacyZink if zink => "OpenGL / Zink",
@@ -275,17 +289,20 @@ pub(super) fn configure(
         requirements.filter(|_| requested),
         &mut details,
     );
+
     let (native, name) = if let Some(requirements) = requirements.filter(|_| supported && requested)
     {
         choose(&system, requirements, &game.vulkan, |hal| {
             if !packaged(hal) {
                 return Vec::new();
             }
+
             inspect(bundled(hal), Some(requirements), &mut details)
         })
     } else {
         (Route::OpenGl, None)
     };
+
     if requested && name.is_none() {
         details.push(
             if !supported || requirements.is_none() {
@@ -296,27 +313,34 @@ pub(super) fn configure(
             .into(),
         );
     }
+
     if let Some(name) = name {
         details.push(tr_format!("选用 Vulkan 驱动 - {}", name));
     }
+
     let plan = Plan::new(native, zink, drivers(&system, &game.vulkan), packaged);
     let opengl = plan.opengl;
+
     if zink && opengl == Route::OpenGl {
         details.push(tr!("所选 Vulkan 驱动不可用，Zink 将回退到 MobileGL。").into());
     }
+
     let gl = if opengl == Route::OpenGl {
         "MobileGL"
     } else {
         opengl.wire()
     };
+
     details.push(if native == Route::OpenGl {
         format!("OpenGL - {gl}")
     } else {
         tr_format!("备用 OpenGL 渲染器 - {}", gl)
     });
+
     if requirements.is_some() && (supported || requested) {
         apply(args, plan.primary());
     }
+
     (plan, details)
 }
 
@@ -325,6 +349,7 @@ pub(super) fn configure(
 #[cfg(target_os = "android")]
 pub fn mesa_driver_label() -> Option<&'static str> {
     let system = super::graphics::enumerate().ok()?;
+
     Hal::for_system(&system)
         .filter(|hal| packaged(*hal))
         .map(Hal::label)
@@ -337,11 +362,13 @@ pub(super) fn runtime_details(route: Route, bytes: &[u8]) -> Vec<String> {
     let mut runtime = super::graphics_runtime::RuntimeGraphics::default();
     let mut frame = None;
     let mut failure = None;
+
     for line in String::from_utf8_lossy(bytes)
         .lines()
         .filter(|line| line.len() <= 512)
     {
         runtime.read_line(line.trim());
+
         if let Some(info) = line.strip_prefix("Bamboo graphics: ") {
             if details.len() < 6 {
                 if info.starts_with("GLES - ") || info.starts_with("Zink - ") {
@@ -358,25 +385,31 @@ pub(super) fn runtime_details(route: Route, bytes: &[u8]) -> Vec<String> {
             details.push(line.to_string());
         }
     }
+
     if runtime.has_evidence() {
         details.extend(runtime.details());
     }
+
     if let Some(name) = frame {
         let actual = if name == "Vulkan" {
             format!("{name} / {}", route.wire())
         } else {
             name
         };
+
         details.push(tr_format!("已提交游戏画面 - {}", actual));
     }
+
     if let Some(error) = failure {
         details.push(tr_format!("运行时图形错误 - {}", error));
+
         if error == "VK_ERROR_DEVICE_LOST"
             || matches!(route, Route::Zink(_)) && !details.iter().any(|s| s.contains("MobileGL"))
         {
             details.push(tr!("可尝试 OpenGL 优先并选择 MobileGL。").into());
         }
     }
+
     details
 }
 

@@ -41,6 +41,7 @@ impl Request {
                     .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
                     .ok_or_else(invalid)
             };
+
             match flag.as_str() {
                 "--launch" if target.is_none() => target = Some(Target::Name(value()?)),
                 "--launch-id" if target.is_none() => target = Some(Target::Folder(value()?)),
@@ -50,6 +51,7 @@ impl Request {
                 _ => return Err(invalid()),
             }
         }
+
         Ok(Self {
             target: target.ok_or_else(invalid)?,
             account,
@@ -76,6 +78,7 @@ impl Request {
             instances.next().is_none(),
             tr!("找到多个同名实例，请改用 --launch-id。")
         );
+
         let account = if let Some(name) = self.account {
             let uuid = Uuid::parse_str(&name).ok();
             let mut matching = library.accounts.iter().filter(|a| {
@@ -84,14 +87,17 @@ impl Request {
             let first = matching
                 .next()
                 .ok_or_else(|| anyhow::anyhow!(tr!("找不到快捷启动指定的账户。")))?;
+
             ensure!(
                 matching.next().is_none(),
                 tr!("找到多个同名账户，请改用 UUID。")
             );
+
             Some(first.uuid)
         } else {
             None
         };
+
         Ok((
             instance.id,
             Overrides {
@@ -114,9 +120,11 @@ impl AppShell {
             window.on_next_frame(|_, _| bamboo_core::update::desktop::announce_ready());
             return;
         }
+
         if args.peek().is_none() {
             return;
         }
+
         if args.peek().is_some_and(|s| s == "--open") {
             args.next();
             let paths = args.map(std::path::PathBuf::from).collect();
@@ -127,6 +135,7 @@ impl AppShell {
             .detach();
             return;
         }
+
         let parsed = args
             .map(|a| a.into_string().map_err(|_| invalid()))
             .collect::<Result<Vec<_>>>()

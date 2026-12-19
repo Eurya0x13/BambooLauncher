@@ -43,6 +43,7 @@ impl Registry {
         staged
             .persist(root.join("registry.json"))
             .context("保存 Java 运行时配置")?;
+
         Ok(())
     }
 }

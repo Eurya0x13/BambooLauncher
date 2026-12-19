@@ -30,6 +30,7 @@ fn pci_name(vendor: &str, device: &str, ids: &str) -> Option<String> {
                 .strip_prefix(' ')
         })?
         .trim();
+
     Some(format!("{manufacturer} {name}"))
 }
 
@@ -40,6 +41,7 @@ fn provider_names() -> Option<Vec<String>> {
     let root = conn.setup().roots.get(screen)?.root;
     let info = conn.randr_get_providers(root).ok()?.reply().ok()?;
     let mut names = Vec::new();
+
     for id in info.providers {
         let Some(provider) = conn
             .randr_get_provider_info(id, info.timestamp)
@@ -48,6 +50,7 @@ fn provider_names() -> Option<Vec<String>> {
         else {
             continue;
         };
+
         if let Ok(name) = String::from_utf8(provider.name)
             && name.starts_with("NVIDIA-")
             && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
@@ -55,6 +58,7 @@ fn provider_names() -> Option<Vec<String>> {
             names.push(name);
         }
     }
+
     Some(names)
 }
 
@@ -64,6 +68,7 @@ fn adapter(path: &Path, ids: &str) -> Option<Adapter> {
     let slot = value("PCI_SLOT_NAME=")?;
     let id = value("PCI_ID=")?.to_lowercase();
     let (vendor, device) = id.split_once(':')?;
+
     if !valid_slot(slot)
         || vendor.len() != 4
         || device.len() != 4
@@ -74,6 +79,7 @@ fn adapter(path: &Path, ids: &str) -> Option<Adapter> {
     {
         return None;
     }
+
     let driver = value("DRIVER=")?;
     let kind = match driver {
         "nvidia" => Kind::Nvidia,
@@ -83,6 +89,7 @@ fn adapter(path: &Path, ids: &str) -> Option<Adapter> {
         _ => return None,
     };
     let label = pci_name(vendor, device, ids).unwrap_or_else(|| format!("{driver} {id}"));
+
     Some(Adapter {
         key: format!("{slot}/{id}/{driver}"),
         label: format!("{label} - {slot}"),
@@ -104,16 +111,19 @@ fn discover(root: &Path, ids: &str, providers: impl FnOnce() -> Vec<String>) -> 
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
+
         if !name
             .strip_prefix("renderD")
             .is_some_and(|s| s.parse::<u32>().is_ok())
         {
             continue;
         }
+
         if let Some(device) = adapter(&entry.path().join("device"), ids) {
             devices.insert(device.key.clone(), device);
         }
     }
+
     let nvidia = devices.values().filter(|d| d.kind == Kind::Nvidia).count();
     if nvidia > 1 {
         // A provider name identifies an X screen, not necessarily a PCI slot.
@@ -127,6 +137,7 @@ fn discover(root: &Path, ids: &str, providers: impl FnOnce() -> Vec<String>) -> 
                 kind: Kind::Nvidia,
             },
         );
+
         for name in providers() {
             let key = format!("provider/{name}");
             devices.insert(
@@ -139,6 +150,7 @@ fn discover(root: &Path, ids: &str, providers: impl FnOnce() -> Vec<String>) -> 
             );
         }
     }
+
     devices.into_values().collect()
 }
 
@@ -147,6 +159,7 @@ pub fn adapters() -> Vec<Adapter> {
         .iter()
         .find_map(|path| fs::read_to_string(path).ok())
         .unwrap_or_default();
+
     discover(Path::new("/sys/class/drm"), &ids, || {
         provider_names().unwrap_or_default()
     })
@@ -170,6 +183,7 @@ pub(super) fn configure(
     if key.is_empty() {
         return;
     }
+
     apply(command, key, renderer, &adapters(), details, warnings);
 }
 
@@ -185,25 +199,31 @@ fn apply(
         warnings.push(tr!("首选显卡当前不可用，本次沿用系统选择。").into());
         return;
     };
+
     details.push(tr_format!("请求显卡 - {}", adapter.label));
     let zink = renderer == Backend::Zink;
     let native = renderer == Backend::Vulkan;
+
     if renderer == Backend::Software {
         warnings.push(tr!("当前使用软件渲染，已跳过显卡偏好。").into());
         return;
     }
+
     if matches!(adapter.kind, Kind::Provider(_)) && (zink || native) {
         warnings.push(tr!("X11 显卡提供程序仅适用于直接 OpenGL 渲染，本次跳过该偏好。").into());
         return;
     }
+
     command
         .env_remove("__NV_PRIME_RENDER_OFFLOAD_PROVIDER")
         .env_remove("__VK_LAYER_NV_optimus");
+
     match &adapter.kind {
         Kind::Mesa(pci) => {
             command
                 .env("DRI_PRIME", pci)
                 .env_remove("__NV_PRIME_RENDER_OFFLOAD");
+
             if !native {
                 command.env("__GLX_VENDOR_LIBRARY_NAME", "mesa");
             }
@@ -212,16 +232,19 @@ fn apply(
             command
                 .env_remove("DRI_PRIME")
                 .env("__NV_PRIME_RENDER_OFFLOAD", "1");
+
             if zink || native {
                 command.env("__VK_LAYER_NV_optimus", "NVIDIA_only");
             } else {
                 command.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
+
                 if let Kind::Provider(name) = &adapter.kind {
                     command.env("__NV_PRIME_RENDER_OFFLOAD_PROVIDER", name);
                 }
             }
         }
     }
+
     details.push(tr!("已向驱动提交显卡偏好，实际设备以游戏日志为准。").into());
 }
 

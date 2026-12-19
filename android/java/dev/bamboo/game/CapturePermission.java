@@ -24,6 +24,7 @@ final class CapturePermission {
         synchronized (this) {
             if (closed) return false;
             if (granted.getAsBoolean()) return true;
+
             // Voice mods retry the default device immediately after an open fails.
             if (denied) return false;
             if (pending == null) {
@@ -34,6 +35,7 @@ final class CapturePermission {
                 result = pending;
             }
         }
+
         if (!mayWait) return result.getNow(false);
         try {
             return result.get();

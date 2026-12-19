@@ -64,6 +64,7 @@ impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {
         {
             return label.into();
         }
+
         self.label.clone()
     }
 
@@ -85,6 +86,7 @@ pub(crate) fn new_select<T: Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> Entity<SelectFieldState<T>> {
     let index = choices.iter().position(|item| item.value == value);
+
     cx.new(|cx| {
         SelectFieldState::new(choices, index.map(|row| IndexPath::new(row)), window, cx)
             .searchable(false)
@@ -142,6 +144,7 @@ pub(crate) fn search_field_on(
                 .child(control_glyph(IconName::Search, ICON_SMALL).with_size(ICON_SMALL)),
         )
         .cleanable(true);
+
     div()
         .flex()
         .flex_col()
@@ -181,6 +184,7 @@ pub(crate) fn technical_field(
             .font_family(Theme::global(cx).mono_font_family.clone()),
         cx,
     );
+
     field(
         id,
         label,
@@ -251,6 +255,7 @@ fn menu_control<T: Clone + PartialEq + 'static>(
 
 fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
     let colors = palette(cx);
+
     control
         .rounded(RADIUS_NONE)
         .bg(transparent_black())

@@ -61,9 +61,11 @@ impl Skin {
 
     pub(super) fn new(bytes: &[u8], model: Model) -> Result<Self> {
         let image = decode(bytes, model)?;
+
         // Re-encode the pixels to avoid publishing embedded metadata or trailing bytes.
         let mut output = std::io::Cursor::new(Vec::new());
         image.to_rgba8().write_to(&mut output, ImageFormat::Png)?;
+
         Ok(Self {
             png: STANDARD.encode(output.into_inner()),
             model,
@@ -95,6 +97,7 @@ fn decode(bytes: &[u8], model: Model) -> Result<image::DynamicImage> {
     let invalid = tr!("请选择 64×64 或 64×32 的 PNG 皮肤。");
     let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Png);
     let size = reader.into_dimensions().context(invalid)?;
+
     ensure!(matches!(size, (64, 64) | (64, 32)), "{invalid}");
     ensure!(
         size.1 == 64 || model == Model::Classic,
@@ -102,6 +105,7 @@ fn decode(bytes: &[u8], model: Model) -> Result<image::DynamicImage> {
     );
     let image = image::load_from_memory_with_format(bytes, ImageFormat::Png).context(invalid)?;
     ensure!(image.dimensions() == size, "{invalid}");
+
     Ok(image)
 }
 
@@ -115,6 +119,7 @@ pub fn offline_profile(uuid: Uuid) -> Result<super::OfflineProfile> {
 
 pub(crate) fn offline_agent(uuid: Uuid, dir: &Path, assets: &Path) -> Result<Option<agent::Agent>> {
     let profile = offline_profile(uuid)?;
+
     // A missing library file must not prevent an offline launch.
     let cape = profile.cape.and_then(|id| capes::pixels(id).ok());
     let skin = match profile.skin {
@@ -122,6 +127,7 @@ pub(crate) fn offline_agent(uuid: Uuid, dir: &Path, assets: &Path) -> Result<Opt
         None if cape.is_some() => super::head::default_skin(uuid)?,
         None => return Ok(None),
     };
+
     local_agent(uuid, dir, assets, &skin, cape.as_deref()).map(Some)
 }
 
@@ -130,6 +136,7 @@ fn seed_texture(assets: &Path, png: &[u8]) -> Result<url::Url> {
     use std::io::Write;
 
     let hash = hex::encode(sha2::Sha256::digest(png));
+
     // Older clients key skins by the URL basename. Newer clients use
     // Guava sha1().hashUnencodedChars(basename), i.e. UTF-16LE.
     let key = hex::encode(Sha1::digest(
@@ -137,6 +144,7 @@ fn seed_texture(assets: &Path, png: &[u8]) -> Result<url::Url> {
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>(),
     ));
+
     for name in [&hash, &key] {
         let bucket = assets.join("skins").join(&name[..2]);
         fs::create_dir_all(&bucket)?;
@@ -144,11 +152,14 @@ fn seed_texture(assets: &Path, png: &[u8]) -> Result<url::Url> {
         if fs::read(&path).is_ok_and(|bytes| bytes == png) {
             continue;
         }
+
         let mut pending = tempfile::NamedTempFile::new_in(&bucket)?;
         pending.write_all(png)?;
         pending.persist(path)?;
     }
+
     let path = assets.join("skins").join(&hash[..2]).join(hash);
+
     url::Url::from_file_path(path.canonicalize()?)
         .ok()
         .context(tr!("账户组件路径无效。"))
@@ -167,11 +178,14 @@ fn local_agent(
         format!("-Dbamboo.skin.uuid={uuid}"),
         format!("-Dbamboo.skin.model={}", skin.model.value()),
     ];
+
     if let Some(cape) = cape {
         properties.push(format!("-Dbamboo.cape.url={}", seed_texture(assets, cape)?));
     }
+
     let jar = dir.join("bamboo-skin.jar");
     fs::write(&jar, include_bytes!("../../../assets/bamboo-skin.jar"))?;
+
     Ok(agent::Agent {
         jar,
         argument: None,
@@ -249,6 +263,7 @@ fn checked(
         store::forget_microsoft_session(uuid);
         bail!(tr!("微软登录已过期，请重试或重新登录。"));
     }
+
     microsoft::require(response, tr!("Minecraft 玩家资料"))
 }
 
@@ -285,12 +300,14 @@ impl Wardrobe {
                 .map(String::from)
                 .unwrap_or_default();
         }
+
         let path = wardrobe_path(directory, self.id);
         let parent = path.parent().unwrap();
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         serde_json::to_writer(&mut file, &data)?;
         file.persist(path)?;
+
         Ok(())
     }
 
@@ -321,7 +338,9 @@ pub fn wardrobe(uuid: Uuid) -> Result<Wardrobe> {
         uuid,
         microsoft::send(response, tr!("Minecraft 玩家资料")),
     )?)?;
+
     ensure!(profile.id == uuid, tr!("玩家资料与当前账户不匹配。"));
+
     Ok(profile)
 }
 
@@ -334,6 +353,7 @@ impl Wardrobe {
                 tr!("此账户没有该披风。")
             );
         }
+
         send_change(self.id, choice.map_or(Change::Hide, Change::Wear))?;
         let mut updated = self.clone();
         for cape in &mut updated.capes {
@@ -344,7 +364,9 @@ impl Wardrobe {
             }
             .into();
         }
+
         updated.remember();
+
         Ok(())
     }
 }
@@ -353,6 +375,7 @@ pub fn change(uuid: Uuid, action: Change) -> Result<()> {
     if let Change::Wear(id) = action {
         return wardrobe(uuid)?.change_cape(Some(id));
     }
+
     send_change(uuid, action)
 }
 
@@ -360,7 +383,9 @@ fn send_change(uuid: Uuid, action: Change) -> Result<()> {
     let session = store::minecraft_session(uuid)?;
     let request = change_request(&session.token, action)?;
     let response = microsoft::agent().run(request);
+
     checked(uuid, microsoft::send(response, tr!("Minecraft 玩家资料")))?;
+
     Ok(())
 }
 
@@ -369,6 +394,7 @@ fn change_request(token: &str, action: Change) -> Result<ureq::http::Request<Vec
     let mut bearer = header::HeaderValue::from_str(&format!("Bearer {token}"))?;
     bearer.set_sensitive(true);
     let request = Request::builder().header(header::AUTHORIZATION, bearer);
+
     Ok(match action {
         Change::Reset => request
             .method("DELETE")
@@ -385,6 +411,7 @@ fn change_request(token: &str, action: Change) -> Result<ureq::http::Request<Vec
             .body(serde_json::to_vec(&serde_json::json!({"capeId":id}))?)?,
         Change::Upload(skin) => {
             let boundary = Uuid::new_v4().simple().to_string();
+
             request
                 .method("POST")
                 .uri(format!("{PROFILE}/skins"))

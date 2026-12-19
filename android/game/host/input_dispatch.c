@@ -9,13 +9,16 @@ bool bamboo_input_push(InputQueue *queue, InputEvent event) {
         if (capacity < queue->capacity || capacity > SIZE_MAX / sizeof(*queue->events)) {
             return false;
         }
+
         InputEvent *events = realloc(queue->events, capacity * sizeof(*events));
         if (!events) {
             return false;
         }
+
         queue->events = events;
         queue->capacity = capacity;
     }
+
     queue->events[queue->count++] = event;
     return true;
 }
@@ -27,6 +30,7 @@ enum { PAD = 1, DEVICE = 2, GESTURE = 4, SYNTHETIC = 8, EXTERNAL = 16 };
 static void binding(InputState *state, const InputSink *sink, void *window, int code,
                     uint8_t source, bool down, int mods) {
     if (code < -1 - GLFW_MOUSE_BUTTON_LAST || code > GLFW_KEY_LAST) return;
+
     uint8_t *owners = code < 0 ? &state->buttons[-1 - code] : &state->keys[code];
     uint8_t before = *owners;
     *owners = down ? before | source : before & ~source;
@@ -44,6 +48,7 @@ static void clear_bindings(InputState *state, const InputSink *sink, void *windo
                            uint8_t sources) {
     for (int i = 0; i <= GLFW_KEY_LAST; i++)
         if (state->keys[i] & sources) binding(state, sink, window, i, sources, false, 0);
+
     for (int i = 0; i <= GLFW_MOUSE_BUTTON_LAST; i++)
         if (state->buttons[i] & sources) binding(state, sink, window, -1 - i, sources, false, 0);
 }
@@ -56,9 +61,11 @@ void bamboo_input_release(InputState *state, const InputSink *sink, void *window
 
 void bamboo_input_cursor(InputState *state, bool captured, unsigned generation) {
     if (state->captured == captured) return;
+
     state->generation = generation;
     state->captured = captured;
     state->gesture = (TouchGesture){0};
+
     // setScreen unlocks the cursor before the new screen's event handlers exist.
     // Never call back into the client from glfwSetInputMode, even outside a poll.
     state->release_controls = true;
@@ -84,14 +91,17 @@ static void apply_touch(InputState *state, const InputSink *sink, void *window,
         binding(state, sink, window, -1, GESTURE, true, 0);
         if (state->generation != generation) return;
     }
+
     if (update.moved) {
         sink->move(window, update.relative, update.x, update.y);
         if (state->generation != generation) return;
     }
+
     if (update.button == TOUCH_BUTTON_CLICK) {
         sink->editor_tap(window, (int)update.y);
         binding(state, sink, window, -1, GESTURE, true, 0);
     }
+
     if (update.button == TOUCH_BUTTON_RELEASE || update.button == TOUCH_BUTTON_CLICK)
         binding(state, sink, window, -1, GESTURE, false, 0);
 }
@@ -113,11 +123,15 @@ static void editor_key(InputState *state, const InputSink *sink, void *window, i
     // The game queries modifier state as well as the modifier mask supplied with the GLFW callback.
     if (mods & GLFW_MOD_SHIFT)
         binding(state, sink, window, GLFW_KEY_LEFT_SHIFT, SYNTHETIC, true, mods);
+
     if (mods & GLFW_MOD_CONTROL)
         binding(state, sink, window, GLFW_KEY_LEFT_CONTROL, SYNTHETIC, true, mods);
+
     tap(state, sink, window, key, mods);
+
     if (mods & GLFW_MOD_CONTROL)
         binding(state, sink, window, GLFW_KEY_LEFT_CONTROL, SYNTHETIC, false, 0);
+
     if (mods & GLFW_MOD_SHIFT)
         binding(state, sink, window, GLFW_KEY_LEFT_SHIFT, SYNTHETIC, false, 0);
 }
@@ -130,26 +144,34 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
         if ((event->type != INPUT_TOUCH || event->touch.phase != TOUCH_MOVE) &&
             event->type != INPUT_PAD_LOOK)
             flush_move(state, sink, window, &move);
+
         release_old_controls(state, sink, window);
+
         switch (event->type) {
         case INPUT_TOUCH: {
             if (event->generation != state->generation) break;
+
             TouchUpdate held = bamboo_touch_before_event(&state->gesture, &event->touch,
                                                          state->captured);
+
             if (held.button != TOUCH_BUTTON_NONE) {
                 flush_move(state, sink, window, &move);
                 if (event->generation != state->generation) break;
+
                 apply_touch(state, sink, window, held);
                 if (event->generation != state->generation) break;
             }
+
             double slop = (state->captured ? 2.0 : 4.0) * density;
             TouchUpdate update = bamboo_touch_update(&state->gesture, &event->touch,
                                                      state->captured, slop);
+
             if (event->touch.phase != TOUCH_MOVE || !bamboo_touch_coalesce_move(&move, update)) {
                 flush_move(state, sink, window, &move);
                 if (event->generation == state->generation)
                     apply_touch(state, sink, window, update);
             }
+
             break;
         }
         case INPUT_HOVER:
@@ -194,6 +216,7 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
                 (event->look.dx != 0.0 || event->look.dy != 0.0)) {
                 TouchUpdate delta = {.moved = true, .relative = true, .x = event->look.dx,
                     .y = event->look.dy};
+
                 if (!bamboo_touch_coalesce_move(&move, delta)) {
                     flush_move(state, sink, window, &move);
                     if (event->generation == state->generation)
@@ -217,7 +240,9 @@ void bamboo_input_dispatch(InputState *state, const InputSink *sink, void *windo
             break;
         }
     }
+
     flush_move(state, sink, window, &move);
     if (now_ns >= 0) apply_touch(state, sink, window, bamboo_touch_hold(&state->gesture, now_ns));
+
     release_old_controls(state, sink, window);
 }

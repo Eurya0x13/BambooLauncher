@@ -48,11 +48,13 @@ impl PreparedRepair {
     pub fn files(&self) -> &[RepairFile] {
         &self.files
     }
+
     pub fn original(&self) -> Option<(&ModRecord, &str)> {
         self.original
             .as_ref()
             .map(|(record, version, _)| (record, version.as_str()))
     }
+
     pub fn matches(
         &self,
         directory: &Path,
@@ -82,9 +84,11 @@ impl PreparedRepair {
         );
         let mods = directory.join("game/mods");
         verify_replacement(&mods.join(&req.target.requester), &self.requester_sha1)?;
+
         if let Some((old, _, hash)) = &self.original {
             verify_replacement(&mods.join(&old.filename), hash)?;
         }
+
         for file in &self.files {
             let path = self.directory.path().join(&file.record.filename);
             ensure!(
@@ -93,7 +97,9 @@ impl PreparedRepair {
             );
             verify_replacement(&path, &file.sha1)?;
         }
+
         self.request.audit(self.directory.path(), &self.files)?;
+
         Ok((
             self.directory,
             self.files,
@@ -109,6 +115,7 @@ impl RepairRequest {
             .iter()
             .map(|file| file.record.filename.clone())
             .collect::<Vec<_>>();
+
         diagnostics::verify_repair(
             &req.directory.join("game/mods"),
             req.loader,
@@ -130,6 +137,7 @@ fn slugs(id: &str) -> Vec<String> {
     {
         return vec![];
     }
+
     let alias = match id {
         "cloth_config" | "cloth-config2" => "cloth-config",
         "fabric" => "fabric-api",
@@ -139,11 +147,13 @@ fn slugs(id: &str) -> Vec<String> {
         _ => id,
     };
     let mut values = vec![alias.to_owned()];
+
     for slug in [id.to_owned(), id.replace('_', "-")] {
         if !values.contains(&slug) {
             values.push(slug);
         }
     }
+
     values
 }
 
@@ -164,8 +174,10 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
     } else {
         identify_mod_file(&mods, &target.requester, Some(&requester))?
     };
+
     let mut original = None;
     let mut sources = Vec::new();
+
     if let Some(name) = &target.replace {
         let item = req
             .installed
@@ -185,6 +197,7 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
     } else {
         sources.extend(slugs(&target.dependency));
     }
+
     let mut required = BTreeMap::new();
     if let Some(parent) = parent.as_ref() {
         for dep in &parent.dependencies {
@@ -195,6 +208,7 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
             }
         }
     }
+
     if original.is_none() {
         sources.extend(
             required
@@ -204,10 +218,12 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
                 .cloned(),
         );
     }
+
     let mut seen = HashSet::new();
     let mut attempts = 0;
     let mut remaining = MAX_CANDIDATE_BYTES;
     let mut last = None;
+
     'projects: for source in sources {
         control.checkpoint()?;
         let project: DependencyProject = match api(&Url::parse(&format!("{API}/project/{source}"))?)
@@ -217,19 +233,24 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
                 if original.is_some() {
                     return Err(e);
                 }
+
                 continue;
             }
         };
+
         if (original.is_some() || required.contains_key(&source)) && source != project.id {
             continue;
         }
+
         checked_id(&project.id)?;
+
         if !seen.insert(project.id.clone())
             || project.project_type != "mod"
             || project.client_side.as_deref() == Some("unsupported")
         {
             continue;
         }
+
         if let Some(existing) = req.installed.iter().find(|item| {
             item.record.project_id == project.id
                 && Some(&item.record.filename) != target.replace.as_ref()
@@ -240,6 +261,7 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
             )));
             continue;
         }
+
         let pin = required.get(&project.id).copied().flatten();
         let mut releases = versions(
             ProjectType::Mod,
@@ -254,6 +276,7 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
                         .is_some_and(|f| !f.hashes.sha1.eq_ignore_ascii_case(hash))
                 })
         });
+
         if target.replace.as_ref() != Some(&target.requester) {
             // Prefer releases matching the constraint, but labels often include MC or loader
             // prefixes.
@@ -263,16 +286,19 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
                 Some(false) => 2,
             });
         }
+
         let count = if required.contains_key(&source) && original.is_none() && required.len() > 1 {
             // The API lists several required projects but does not map them to loader IDs.
             1
         } else {
             MAX_PER_PROJECT
         };
+
         for version in releases.into_iter().take(count) {
             if attempts >= MAX_CANDIDATES {
                 break 'projects;
             }
+
             attempts += 1;
             control.checkpoint()?;
             let install = InstallRequest {
@@ -299,11 +325,13 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
                 .iter()
                 .map(|f| f.size.unwrap_or(MAX_CANDIDATE_BYTES))
                 .sum::<u64>();
+
             remaining = remaining
                 .checked_sub(bytes)
                 .context(tr!("候选文件过大，请在资源页手动选择版本"))?;
             control.checkpoint()?;
             let staged = stage_mod_files(&req.directory, &files, records, control)?;
+
             // InstallPlan stores records root first and file specs dependency first.
             let files = staged
                 .records
@@ -314,12 +342,14 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
                         spec.path == Path::new(&record.filename),
                         tr!("模组文件名无效")
                     );
+
                     Ok(RepairFile {
                         record,
                         sha1: spec.sha1,
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
+
             match req.audit(staged.directory.path(), &files) {
                 Ok(()) => {
                     return Ok(PreparedRepair {
@@ -336,5 +366,6 @@ fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
             }
         }
     }
+
     Err(last.unwrap_or_else(|| anyhow::anyhow!(tr!("未找到通过本地依赖检查的 Modrinth 版本"))))
 }

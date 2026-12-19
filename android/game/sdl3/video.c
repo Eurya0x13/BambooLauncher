@@ -118,6 +118,7 @@ static void keyboard(GLFWwindow *native, int key, int scan, int action, int mods
     } else if (key == GLFW_KEY_LEFT_SHIFT) {
         code = SDL_SCANCODE_LSHIFT;
     }
+
     if (code != SDL_SCANCODE_UNKNOWN)
         SDL_SendKeyboardKey(0, SDL_GLOBAL_KEYBOARD_ID, scan, code, action != GLFW_RELEASE);
 }
@@ -125,6 +126,7 @@ static void keyboard(GLFWwindow *native, int key, int scan, int action, int mods
 static void character(GLFWwindow *native, unsigned int codepoint) {
     SDL_Window *window = glfwGetWindowUserPointer(native);
     if (!window || SDL_GetKeyboardFocus() != window) return;
+
     char text[5];
     *SDL_UCS4ToUTF8(codepoint, text) = '\0';
     SDL_SendKeyboardText(text);
@@ -133,13 +135,16 @@ static void character(GLFWwindow *native, unsigned int codepoint) {
 static void cursor(GLFWwindow *native, double x, double y) {
     SDL_Window *window = glfwGetWindowUserPointer(native);
     if (!window) return;
+
     struct SDL_WindowData *data = window->internal;
     const bool relative = glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
+
     if (!relative || data->mouse_position_known) {
         SDL_SendMouseMotion(0, window, SDL_GLOBAL_MOUSE_ID, relative,
             relative ? (float)(x - data->mouse_x) : (float)x,
             relative ? (float)(y - data->mouse_y) : (float)y);
     }
+
     data->mouse_x = x;
     data->mouse_y = y;
     data->mouse_position_known = true;
@@ -149,6 +154,7 @@ static void mouse_button(GLFWwindow *native, int button, int action, int mods) {
     (void)mods;
     const Uint8 buttons[] = {SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT, SDL_BUTTON_MIDDLE};
     SDL_Window *window = glfwGetWindowUserPointer(native);
+
     if (window && button >= 0 && (size_t)button < SDL_arraysize(buttons)) {
         SDL_SendMouseButton(0, window, SDL_GLOBAL_MOUSE_ID, buttons[button], action == GLFW_PRESS);
     }
@@ -170,37 +176,46 @@ static bool relative_mouse(bool enabled) {
     SDL_Window *window = SDL_GetKeyboardFocus();
     struct SDL_VideoData *video = SDL_GetVideoDevice()->internal;
     if (!window || window != video->presented) return true;
+
     GLFWwindow *native = video->context;
 #ifdef SDL_VIDEO_VULKAN
     if (window->internal->vulkan_window) native = window->internal->vulkan_window;
 #endif
     if (!native) return true;
+
     window->internal->mouse_position_known = false;
     glfwSetInputMode(native, GLFW_CURSOR, enabled ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+
     return glfw_result();
 }
 
 static bool video_init(SDL_VideoDevice *device) {
     (void)device;
+
     if (!glfwInit()) {
         glfw_result();
         return false;
     }
+
     const GLFWvidmode *mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
     if (!mode) {
         glfwTerminate();
         return SDL_SetError("Bamboo could not read Android display dimensions");
     }
+
     const SDL_DisplayMode display = {
         .format = SDL_PIXELFORMAT_RGBA8888,
         .w = mode->width, .h = mode->height,
         .pixel_density = 1.0f, .refresh_rate = (float)mode->refreshRate,
     };
+
     if (!SDL_AddBasicVideoDisplay(&display)) {
         glfwTerminate();
         return false;
     }
+
     SDL_GetMouse()->SetRelativeMouseMode = relative_mouse;
+
     return true;
 }
 
@@ -223,11 +238,13 @@ static bool create_vulkan_window(struct SDL_VideoData *video, SDL_Window *window
                                  SDL_PropertiesID props) {
     if (video->presented)
         return SDL_SetError("Bamboo supports one onscreen SDL window");
+
     glfwDefaultWindowHints();
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_VISIBLE, !(window->flags & SDL_WINDOW_HIDDEN));
     const char *title = SDL_GetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "");
     GLFWwindow *native = glfwCreateWindow(window->w, window->h, title, NULL, NULL);
+
     if (!native) {
         glfw_result();
         return false;
@@ -238,6 +255,7 @@ static bool create_vulkan_window(struct SDL_VideoData *video, SDL_Window *window
     glfwSetWindowUserPointer(native, window);
     set_window_callbacks(native);
     focus(native, glfwGetWindowAttrib(native, GLFW_FOCUSED));
+
     return true;
 }
 
@@ -247,6 +265,7 @@ static bool create_vulkan_surface(SDL_VideoDevice *device, SDL_Window *window,
     struct SDL_VideoData *video = device->internal;
     if (!window->internal->vulkan_window || video->vulkan_surface)
         return SDL_SetError("Bamboo requires an unbound Vulkan window");
+
     PFN_vkGetInstanceProcAddr get_proc =
         (PFN_vkGetInstanceProcAddr)device->vulkan_config.vkGetInstanceProcAddr;
     PFN_vkCreateAndroidSurfaceKHR create = get_proc
@@ -260,15 +279,18 @@ static bool create_vulkan_surface(SDL_VideoDevice *device, SDL_Window *window,
         .window = video->vulkan_binding.handle,
     };
     VkResult result = create(instance, &info, allocator, surface);
+
     if (result != VK_SUCCESS) {
         bamboo_window_release(&video->vulkan_binding);
         return SDL_SetError("vkCreateAndroidSurfaceKHR failed: %s",
                             SDL_Vulkan_GetResultString(result));
     }
+
     video->vulkan_surface = *surface;
     __android_log_print(ANDROID_LOG_INFO, "BambooGame",
                         "BAMBOO_VK_SURFACE_BOUND generation=%u revision=%u",
                         video->vulkan_binding.generation, video->vulkan_binding.revision);
+
     return true;
 }
 
@@ -276,6 +298,7 @@ static void destroy_vulkan_surface(SDL_VideoDevice *device, VkInstance instance,
                                    VkSurfaceKHR surface, const VkAllocationCallbacks *allocator) {
     struct SDL_VideoData *video = device->internal;
     if (surface != video->vulkan_surface) return;
+
     SDL_Vulkan_DestroySurface_Internal(device->vulkan_config.vkGetInstanceProcAddr, instance,
                                        surface, allocator);
     video->vulkan_surface = VK_NULL_HANDLE;
@@ -289,8 +312,10 @@ bool bamboo_sdl_vulkan_surface_current(SDL_Window *window, unsigned *generation)
     SDL_VideoDevice *device = SDL_GetVideoDevice();
     if (!device || device->internal->presented != window || !device->internal->vulkan_surface)
         return false;
+
     const BambooWindowBinding *binding = &device->internal->vulkan_binding;
     if (generation) *generation = binding->generation;
+
     return bamboo_window_current(binding);
 }
 
@@ -305,6 +330,7 @@ bool bamboo_sdl_vulkan_revision(unsigned *revision) {
     SDL_VideoDevice *device = SDL_GetVideoDevice();
     if (!device || !device->internal->vulkan_surface ||
         !bamboo_window_current(&device->internal->vulkan_binding)) return false;
+
     *revision = device->internal->vulkan_binding.revision;
     return true;
 }
@@ -325,6 +351,7 @@ static bool create_window(SDL_VideoDevice *device, SDL_Window *window, SDL_Prope
 #endif
     if (!(window->flags & graphics))
         return SDL_SetError("Bamboo SDL requires a graphics API window");
+
     window->internal = SDL_calloc(1, sizeof(*window->internal));
     if (!window->internal) return false;
 #ifdef SDL_VIDEO_VULKAN
@@ -345,6 +372,7 @@ static void destroy_window(SDL_VideoDevice *device, SDL_Window *window) {
         bamboo_sdl_bind_pbuffer(video->context, EGL_NO_SURFACE);
         video->current = NULL;
     }
+
     if (video->presented == window) {
         if (video->context) glfwSetWindowUserPointer(video->context, NULL);
         video->presented = NULL;
@@ -359,6 +387,7 @@ static void destroy_window(SDL_VideoDevice *device, SDL_Window *window) {
 
 static void window_pixels(SDL_VideoDevice *device, SDL_Window *window, int *width, int *height) {
     (void)device;
+
     if ((window->flags & SDL_WINDOW_HIDDEN) || !bamboo_surface_size(width, height)) {
         *width = window->w;
         *height = window->h;
@@ -369,18 +398,24 @@ static bool load_gl(SDL_VideoDevice *device, const char *path) {
     const char *selected = bamboo_glfw_egl_library();
     const char *library = path ? path : selected;
     const char *base = SDL_strrchr(library, '/');
+
     if (SDL_strcmp(base ? base + 1 : library, selected) != 0)
         return SDL_SetError("Bamboo SDL requires %s", selected);
+
     SDL_SharedObject *handle = SDL_LoadObject(library);
     if (!handle) return false;
+
     device->internal->get_proc = (BambooEglGetProcAddress)SDL_LoadFunction(handle,
                                                                            "eglGetProcAddress");
+
     if (!device->internal->get_proc) {
         SDL_UnloadObject(handle);
         return false;
     }
+
     device->gl_config.dll_handle = handle;
     SDL_strlcpy(device->gl_config.driver_path, library, sizeof(device->gl_config.driver_path));
+
     return true;
 }
 
@@ -401,9 +436,11 @@ static bool make_current(SDL_VideoDevice *device, SDL_Window *window, SDL_GLCont
     if (!context) {
         if (video->context && !bamboo_sdl_bind_pbuffer(video->context, EGL_NO_SURFACE))
             return SDL_SetError("Bamboo could not release the OpenGL context");
+
         video->current = NULL;
         return true;
     }
+
     if (!window || (GLFWwindow *)context != video->context)
         return SDL_SetError("Invalid Bamboo OpenGL context");
 
@@ -411,23 +448,29 @@ static bool make_current(SDL_VideoDevice *device, SDL_Window *window, SDL_GLCont
         if (!window->internal->pbuffer)
             window->internal->pbuffer = bamboo_sdl_create_pbuffer(video->context, window->w,
                                                                   window->h);
+
         if (!window->internal->pbuffer ||
             !bamboo_sdl_bind_pbuffer(video->context, window->internal->pbuffer))
             return SDL_SetError("Bamboo could not bind an offscreen EGL surface");
     } else {
         if (video->presented && video->presented != window)
             return SDL_SetError("Bamboo supports one onscreen SDL window");
+
         if (!bamboo_sdl_bind_window(video->context))
             return SDL_SetError("Bamboo could not bind the Android EGL surface");
+
         if (!video->presented) {
             video->presented = window;
             glfwSetWindowUserPointer(video->context, window);
             int width, height;
             if (bamboo_surface_size(&width, &height)) resize(video->context, width, height);
+
             focus(video->context, glfwGetWindowAttrib(video->context, GLFW_FOCUSED));
         }
     }
+
     video->current = window;
+
     return true;
 }
 
@@ -442,8 +485,10 @@ static SDL_GLContext create_context(SDL_VideoDevice *device, SDL_Window *window)
     glfwDefaultWindowHints();
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, device->gl_config.major_version);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, device->gl_config.minor_version);
+
     if (device->gl_config.profile_mask == SDL_GL_CONTEXT_PROFILE_CORE)
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+
     glfwWindowHint(GLFW_DEPTH_BITS, device->gl_config.depth_size);
     glfwWindowHint(GLFW_STENCIL_BITS, device->gl_config.stencil_size);
     GLFWwindow *native = glfwCreateWindow(window->w, window->h, window->title, NULL, NULL);
@@ -451,14 +496,18 @@ static SDL_GLContext create_context(SDL_VideoDevice *device, SDL_Window *window)
         glfw_result();
         return NULL;
     }
+
     video->context = native;
+
     if (!make_current(device, window, (SDL_GLContext)native)) {
         glfwDestroyWindow(native);
         video->context = NULL;
         return NULL;
     }
+
     set_window_callbacks(native);
     glfwPollEvents();
+
     return (SDL_GLContext)native;
 }
 
@@ -466,14 +515,17 @@ static bool destroy_context(SDL_VideoDevice *device, SDL_GLContext context) {
     struct SDL_VideoData *video = device->internal;
     if ((GLFWwindow *)context != video->context)
         return SDL_SetError("Invalid Bamboo OpenGL context");
+
     if (!make_current(device, NULL, NULL)) return false;
     for (SDL_Window *window = device->windows; window; window = window->next) {
         if (!window->internal) continue;
         bamboo_sdl_destroy_pbuffer(window->internal->pbuffer);
         window->internal->pbuffer = EGL_NO_SURFACE;
     }
+
     glfwDestroyWindow(video->context);
     video->context = NULL;
+
     return true;
 }
 
@@ -492,6 +544,7 @@ static bool swap_window(SDL_VideoDevice *device, SDL_Window *window) {
     const bool swapped = glfwGetCurrentContext() == video->context
         ? bamboo_sdl_swap_window(video->context)
         : bamboo_sdl_swap_pbuffer(window->internal->pbuffer);
+
     return swapped ||
            SDL_SetError("Bamboo could not present the SDL window");
 }
@@ -504,9 +557,11 @@ static int text_input_bottom(SDL_Window *window) {
 static bool start_text_input(SDL_VideoDevice *device, SDL_Window *window, SDL_PropertiesID props) {
     (void)device;
     (void)props;
+
     // SDL starts text input for autofocus too. Only an editor click or the
     // explicit keyboard control may open the IME. Keep the caret anchor.
     bamboo_text_input_area(text_input_bottom(window));
+
     return true;
 }
 
@@ -531,11 +586,14 @@ static void free_device(SDL_VideoDevice *device) {
 static SDL_VideoDevice *create_device(void) {
     SDL_VideoDevice *device = SDL_calloc(1, sizeof(*device));
     if (!device) return NULL;
+
     device->internal = SDL_calloc(1, sizeof(*device->internal));
+
     if (!device->internal) {
         SDL_free(device);
         return NULL;
     }
+
     device->VideoInit = video_init;
     device->VideoQuit = video_quit;
     device->PumpEvents = pump_events;
@@ -562,6 +620,7 @@ static SDL_VideoDevice *create_device(void) {
     device->Vulkan_DestroySurface = destroy_vulkan_surface;
 #endif
     device->free = free_device;
+
     return device;
 }
 

@@ -11,6 +11,7 @@ pub fn preview(names: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> 
     for name in names {
         let file = name.as_ref().rsplit(['/', '\\']).next().unwrap_or_default();
         let lower = file.to_ascii_lowercase();
+
         let reason = if lower.ends_with(".dll")
             || lower.ends_with(".dylib")
             || lower.contains("natives-windows")
@@ -26,14 +27,17 @@ pub fn preview(names: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> 
         } else {
             continue;
         };
+
         lines.push(format!(
             "{reason} - {}",
             file.chars().take(90).collect::<String>()
         ));
+
         if lines.len() == 3 {
             break;
         }
     }
+
     lines.push(
         tr!("清单无法确认所有原生库及图形要求。安装后请在「工具 → 实例健康检查」中核对。").into(),
     );
@@ -51,15 +55,19 @@ fn inspect(path: &Path) -> anyhow::Result<Option<&'static str>> {
     let mut foreign = false;
     let mut matching = false;
     let mut count = 0;
+
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i)?;
         let name = entry.name()?.to_ascii_lowercase();
+
         if name.ends_with(".dll") || name.ends_with(".dylib") {
             foreign = true;
         }
+
         if !name.ends_with(".so") && !name.contains(".so.") {
             continue;
         }
+
         count += 1;
         anyhow::ensure!(
             count <= 128 && entry.size() <= 512 * 1024 * 1024,
@@ -68,12 +76,14 @@ fn inspect(path: &Path) -> anyhow::Result<Option<&'static str>> {
         drop(entry);
         let mut header = [0; 20];
         zip.by_index(i)?.read_exact(&mut header)?;
+
         if arm64(&header) {
             matching = true;
         } else {
             foreign = true;
         }
     }
+
     Ok((foreign && !matching).then(|| tr!("含其他平台原生库，未找到 ARM64 库")))
 }
 
@@ -84,6 +94,7 @@ pub(crate) fn installed(mods: &Path) -> Vec<String> {
         Err(_) => return vec![tr!("无法核对模组原生库").into()],
     };
     let mut warnings = Vec::new();
+
     for file in entries.flatten() {
         let path = file.path();
         if !file.file_type().is_ok_and(|ty| ty.is_file())
@@ -93,13 +104,16 @@ pub(crate) fn installed(mods: &Path) -> Vec<String> {
         {
             continue;
         }
+
         if let Some(reason) = inspect(&path).unwrap_or(Some(tr!("无法核对模组原生库"))) {
             warnings.push(format!("{reason} - {}", file.file_name().to_string_lossy()));
         }
+
         if warnings.len() == 8 {
             break;
         }
     }
+
     warnings
 }
 

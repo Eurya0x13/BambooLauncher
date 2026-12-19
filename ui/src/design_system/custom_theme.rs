@@ -50,9 +50,11 @@ impl ThemeDefinition {
             move |_, _| {
                 let remaining = ticks.get() - 1;
                 ticks.set(remaining);
+
                 if remaining == 0 {
                     return Err(mlua::Error::runtime(tr!("主题脚本超出执行上限")));
                 }
+
                 Ok(VmState::Continue)
             },
         )?;
@@ -62,6 +64,7 @@ impl ThemeDefinition {
             .set_mode(ChunkMode::Text)
             .set_environment(lua.create_table()?)
             .eval()?;
+
         Ok(lua.from_value(definition)?)
     }
 
@@ -75,6 +78,7 @@ impl ThemeDefinition {
             !self.dark.is_empty() || !self.light.is_empty(),
             tr!("主题需定义至少一个颜色")
         );
+
         Ok(CustomTheme {
             name: name.into(),
             dark: resolve_palette(Appearance::Dark, &self.dark).context("dark")?,
@@ -122,6 +126,7 @@ pub(crate) fn resolve_palette(
     for (role, value) in overrides {
         let alpha = matches!(role.as_str(), "scrim" | "shadow");
         let expected = if alpha { 8 } else { 6 };
+
         let channels = value
             .strip_prefix('#')
             .filter(|hex| hex.len() == expected && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
@@ -134,17 +139,20 @@ pub(crate) fn resolve_palette(
                 )
             })?;
         let color = if alpha { rgba(channels) } else { rgb(channels) };
+
         ensure!(
             resolved.set_role(role, color.into()),
             tr_format!("未知的主题颜色角色 {role}", role = role)
         );
     }
+
     // Older Lua themes supplied accent as the foreground of a selected surface.
     if !overrides.contains_key("on_selected")
         && (overrides.contains_key("accent") || overrides.contains_key("surface_selected"))
     {
         resolved.on_selected = resolved.accent;
     }
+
     Ok(resolved)
 }
 

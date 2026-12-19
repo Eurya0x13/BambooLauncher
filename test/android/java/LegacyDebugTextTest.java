@@ -18,6 +18,7 @@ public final class LegacyDebugTextTest {
         if (args.length == 0 || args.length % 2 != 0) {
             throw new IllegalArgumentException("Pass vanilla client JAR and official SHA-1 pairs");
         }
+
         for (int i = 0; i < args.length; i += 2) {
             verifyClient(Path.of(args[i]), args[i + 1]);
             System.out.println(Path.of(args[i]).getFileName() + " F3 layout verified");
@@ -34,6 +35,7 @@ public final class LegacyDebugTextTest {
                 assert patched.isEmpty();
                 return;
             }
+
             assert patched.size() == 2 : patched.keySet();
             checkHooks(patched, client.getFileName().toString().equals("1.12.2.jar"));
             try (var loader = new URLClassLoader(urls) {
@@ -43,18 +45,21 @@ public final class LegacyDebugTextTest {
                     if (bytes == null) {
                         URL resource = findResource(name.replace('.', '/') + ".class");
                         if (resource == null) throw new ClassNotFoundException(name);
+
                         try (InputStream stream = resource.openStream()) {
                             bytes = stream.readAllBytes();
                         } catch (IOException error) {
                             throw new ClassNotFoundException(name, error);
                         }
                     }
+
                     return defineClass(name, bytes, 0, bytes.length);
                 }
             }) {
                 for (String name : patched.keySet())
                     Class.forName(name, false, loader).getDeclaredMethods();
             }
+
             for (String name : patched.keySet()) {
                 ClassLoader shadowed = new ClassLoader(original) {
                     @Override
@@ -64,6 +69,7 @@ public final class LegacyDebugTextTest {
                         return super.getResourceAsStream(resource);
                     }
                 };
+
                 try {
                     DebugTextPatch.prepare(client, classes, shadowed);
                     throw new AssertionError("accepted a classpath override of " + name);
@@ -79,11 +85,13 @@ public final class LegacyDebugTextTest {
         for (byte[] bytes : patched.values()) {
             var owner = new ClassNode();
             new ClassReader(bytes).accept(owner, 0);
+
             for (var method : owner.methods) {
                 for (var instruction : method.instructions) {
                     if (!(instruction instanceof MethodInsnNode call)) continue;
                     if (call.owner.equals("org/lwjgl/opengl/BambooDebugText")) {
                         assert call.getOpcode() == Opcodes.INVOKESTATIC;
+
                         if (method.name.equals("bamboo$drawDebugLine")) {
                             lineHooks++;
                         } else {
@@ -100,6 +108,7 @@ public final class LegacyDebugTextTest {
                 }
             }
         }
+
         assert glyphHooks == 20 && lineHooks == 3 && lines == 2;
         assert usageCalls == (hardwareLines ? 2 : 0);
     }

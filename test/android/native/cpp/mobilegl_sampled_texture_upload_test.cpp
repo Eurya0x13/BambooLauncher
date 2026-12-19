@@ -9,6 +9,7 @@ int main() {
     constexpr auto recreatedAtlasLifetime = 0x20000005cULL;
     constexpr auto unrelatedLifetime = 7u;
     DrawTextureReads reads;
+
     assert(!reads.NeedsSamplerWalk(0, 0));
     assert(!reads.WasRead(atlasLifetime));
 

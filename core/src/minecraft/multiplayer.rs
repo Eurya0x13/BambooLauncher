@@ -40,6 +40,7 @@ impl FromStr for ServerAddress {
         let (host, port) = if value.starts_with('[') {
             let (host, suffix) = value[1..].split_once(']').context("IPv6 地址缺少右括号")?;
             host.parse::<Ipv6Addr>().context("IPv6 地址无效")?;
+
             let port = if suffix.is_empty() {
                 PORT
             } else {
@@ -48,6 +49,7 @@ impl FromStr for ServerAddress {
                     .context("服务器端口无效")?
                     .parse()?
             };
+
             (host, port)
         } else if value.parse::<Ipv6Addr>().is_ok() {
             (value, PORT)
@@ -56,6 +58,7 @@ impl FromStr for ServerAddress {
         } else {
             (value, PORT)
         };
+
         ensure!(port > 0, "服务器端口无效");
         ensure!(
             host.parse::<IpAddr>().is_ok()
@@ -72,6 +75,7 @@ impl FromStr for ServerAddress {
                     })),
             "请输入有效的服务器地址"
         );
+
         Ok(Self {
             host: host.to_ascii_lowercase(),
             port,
@@ -100,6 +104,7 @@ impl fmt::Display for ServerAddress {
         } else {
             f.write_str(&self.host)?;
         }
+
         if self.port == PORT {
             Ok(())
         } else {
@@ -128,16 +133,19 @@ pub struct StatusPlayers {
 pub fn status(address: &ServerAddress) -> Result<ServerStatus> {
     let start = Instant::now();
     let mut last_error = None;
+
     for remote in (address.host(), address.port()).to_socket_addrs()? {
         let left = TIMEOUT.saturating_sub(start.elapsed());
         if left.is_zero() {
             break;
         }
+
         match TcpStream::connect_timeout(&remote, left.min(Duration::from_secs(2))) {
             Ok(mut stream) => return exchange_status(&mut stream, address, start),
             Err(error) => last_error = Some(error),
         }
     }
+
     Err(last_error.map_or_else(|| anyhow::anyhow!("服务器不可达"), anyhow::Error::from))
 }
 
@@ -177,6 +185,7 @@ fn exchange_status(
     packet.read_exact(&mut json)?;
     let mut status: ServerStatus = serde_json::from_slice(&json)?;
     status.latency = start.elapsed();
+
     Ok(status)
 }
 
@@ -191,6 +200,7 @@ impl Read for DeadlineReader<'_> {
         if left.is_zero() {
             return Err(std::io::ErrorKind::TimedOut.into());
         }
+
         self.stream.set_read_timeout(Some(left))?;
         self.stream.read(buf)
     }
@@ -202,6 +212,7 @@ fn encode(value: i32, into: &mut Vec<u8>) {
         into.push(value as u8 | 0x80);
         value >>= 7;
     }
+
     into.push(value as u8);
 }
 
@@ -213,10 +224,12 @@ fn decode(reader: &mut impl Read) -> Result<i32> {
         let byte = byte[0];
         ensure!(shift != 28 || byte <= 0x0f, "VarInt 超出范围");
         value |= u32::from(byte & 0x7f) << shift;
+
         if byte & 0x80 == 0 {
             return Ok(value as i32);
         }
     }
+
     unreachable!("the fifth byte cannot continue")
 }
 

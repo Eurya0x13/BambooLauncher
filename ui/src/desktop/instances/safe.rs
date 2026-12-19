@@ -7,6 +7,7 @@ impl AppShell {
         let blocked =
             self.launch_blocked(id) || !(skip.mods || skip.shaders || skip.resource_packs);
         let mut choices = row().flex_wrap().gap(SPACE_S3);
+
         for (key, label, value) in [
             ("skip-mods", tr!("模组"), skip.mods),
             ("skip-packs", tr!("资源包"), skip.resource_packs),
@@ -24,11 +25,13 @@ impl AppShell {
                             "skip-packs" => skip.resource_packs = *checked,
                             _ => skip.shaders = *checked,
                         }
+
                         cx.notify();
                     }
                 }),
             ));
         }
+
         column()
             .gap(SPACE_S2)
             .child(TEXT_CAPTION.apply(muted(

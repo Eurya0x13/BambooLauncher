@@ -37,6 +37,7 @@ fn check_files(
     let platform = Platform::current()?;
     let os = os_version();
     let launch_id = safe_name(&req.launch_version)?;
+
     let layer = if launch_id == base.id && req.loader == Loader::Vanilla {
         None
     } else {
@@ -44,6 +45,7 @@ fn check_files(
         checker.loader_downloads(downloads)?;
         Some(layer)
     };
+
     let cache = checker.cache;
     let cp = classpath(
         cache,
@@ -55,12 +57,14 @@ fn check_files(
         cache,
         checker,
     )?;
+
     if let Some(log) = profile.logging.as_ref().and_then(|l| l.client.as_ref()) {
         let path = cache
             .join("assets/log_configs")
             .join(safe_name(&log.file.id)?);
         checker.check(&path, Some(&log.file.artifact))?;
     }
+
     Ok(cp)
 }
 
@@ -83,13 +87,16 @@ fn desktop_graphics(req: &Request, runtime: &java::Runtime, control: &Control) -
     let (renderer, mut details) = {
         let _ = control;
         let opengl = req.game.requested_opengl();
+
         (
             host.apply_opengl(&mut command, opengl, &mut warnings),
             Vec::new(),
         )
     };
     let warning = !warnings.is_empty();
+
     details.append(&mut warnings);
+
     Ok(Graphics {
         route: renderer.to_owned(),
         details,
@@ -170,6 +177,7 @@ pub fn inspect_with_progress(
         if required == 8 && matches!(req.loader, Loader::LiteLoader | Loader::OptiFine) {
             ensure!(r.major == 8, tr!("此独立加载器需要使用 Java 8"));
         }
+
         Ok(r)
     });
     #[cfg(not(target_os = "android"))]
@@ -179,6 +187,7 @@ pub fn inspect_with_progress(
     };
     #[cfg(target_os = "android")]
     let java = android_java(req, required);
+
     completed(Check::Java(&java));
     let mut checker = inspector(&cache, &control);
     let classpath = check_files(req, &profile, &layer, &mut checker);
@@ -189,6 +198,7 @@ pub fn inspect_with_progress(
             && layer.main_class.as_deref() == Some("net.minecraft.client.main.Main")
     });
     let files = classpath.map(|_| checker.checked + 1);
+
     completed(Check::Files(&files));
     let mut checker = inspector(&cache, &control);
     let assets = game_assets(&cache, &req.content.join("game"), &profile, &mut checker)
@@ -211,7 +221,9 @@ pub fn inspect_with_progress(
             let warning = !native.is_empty()
                 || route.native == android_vulkan::Route::OpenGl
                     && graphics::prefers_vulkan(req.game.api, graphics::native_requirements(id));
+
             details.extend(native);
+
             Graphics {
                 route: route.primary().wire().into(),
                 details,
@@ -219,6 +231,7 @@ pub fn inspect_with_progress(
             }
         });
     completed(Check::Graphics(&graphics));
+
     Ok(Report {
         java,
         files,

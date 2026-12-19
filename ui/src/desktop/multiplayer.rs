@@ -50,6 +50,7 @@ impl MultiplayerTab {
         if multiplayer::terracotta::supported() {
             return Self::Room;
         }
+
         Self::Servers
     }
 }
@@ -82,10 +83,12 @@ impl Multiplayer {
                 {
                     view.close_server_form(window, cx);
                 }
+
                 view.load_servers(cx);
             }
         })
         .detach();
+
         Self {
             tab: MultiplayerTab::initial(),
             scroll: ScrollHandle::new(),
@@ -140,13 +143,16 @@ impl AppShell {
             .into_iter()
             .map(|item| Choice::new(Some(item.id), item.name.clone()))
             .collect();
+
         self.multiplayer.instance.update(cx, |select, cx| {
             select.set_items(choices, window, cx);
             select.set_selected_value(&target, window, cx);
         });
+
         if self.multiplayer.adding_to.is_some() && self.multiplayer.adding_to != target {
             self.close_server_form(window, cx);
         }
+
         self.load_servers(cx);
     }
 
@@ -179,10 +185,13 @@ impl AppShell {
                 .ok_or_else(|| anyhow::anyhow!(tr!("实例还未安装完成")))?;
             let _lock = store::lock(&path.join("bamboo-servers.lock"))?;
             let mut changed = read(path)?;
+
             change(&mut changed)?;
             store::write(&path.join("bamboo-servers.json"), &changed)?;
+
             Ok::<_, anyhow::Error>(changed)
         })();
+
         match result {
             Ok(changed) => {
                 self.multiplayer
@@ -215,15 +224,18 @@ impl AppShell {
             }
         };
         let name = self.multiplayer.name.read(cx).value().trim().to_owned();
+
         let name = if name.is_empty() {
             address.to_string()
         } else {
             name
         };
+
         if name.chars().count() > 96 || name.chars().any(char::is_control) {
             self.notify_warning(tr!("服务器名称无效"), cx);
             return;
         }
+
         if self.change_servers(
             |servers| {
                 anyhow::ensure!(servers.len() < 256, tr!("服务器列表已满"));
@@ -257,15 +269,18 @@ impl AppShell {
         if !self.has_server_form() {
             return false;
         }
+
         self.close_server_form(window, cx);
         true
     }
 
     fn close_server_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.multiplayer.adding_to = None;
+
         for field in [&self.multiplayer.name, &self.multiplayer.address] {
             field.update(cx, |input, cx| input.set_value("", window, cx));
         }
+
         cx.notify();
     }
 
@@ -278,9 +293,11 @@ impl AppShell {
         else {
             return;
         };
+
         if matches!(self.multiplayer.pings.get(&id), Some(Ping::Checking)) {
             return;
         }
+
         let address = server.address.clone();
         let instance = self.multiplayer_instance(cx);
         self.multiplayer.pings.insert(id, Ping::Checking);
@@ -323,6 +340,7 @@ impl AppShell {
                 cx.listener(move |view, index: &usize, _, cx| {
                     let prev = view.multiplayer.tab;
                     let next = choices[*index].0;
+
                     if prev != next {
                         view.multiplayer.tab = next;
                         reset_scroll(&view.multiplayer.scroll);
@@ -334,6 +352,7 @@ impl AppShell {
                 cx,
             ))
             .track_scroll(&self.multiplayer.scroll);
+
         if tab == MultiplayerTab::Room {
             return page.body(self.room_panel(cx));
         }
@@ -351,9 +370,11 @@ impl AppShell {
                             .variant(ButtonVariant::Outline)
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.multiplayer.adding_to = view.multiplayer_instance(cx);
+
                                 if !cfg!(target_os = "android") {
                                     view.multiplayer.name.focus_handle(cx).focus(window, cx);
                                 }
+
                                 cx.notify();
                             }))
                     })),
@@ -420,6 +441,7 @@ impl AppShell {
                     .iter()
                     .map(|server| self.server_row(server, selected, cx)),
             );
+
         page.body(list)
     }
 
@@ -462,6 +484,7 @@ impl AppShell {
             Some(Ping::Unreachable) => status(tr!("服务器未响应"), StatusTone::Warning, cx),
             None => muted(address.to_string(), cx),
         };
+
         row()
             .w_full()
             .flex_wrap()

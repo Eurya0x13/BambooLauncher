@@ -8,6 +8,7 @@ import org.objectweb.asm.tree.*;
 public final class FrameLimitHookTest extends ClassLoader implements Opcodes {
     private static final String MODERN = "net/minecraft/client/FramerateLimiter";
     private static boolean enabled, poll;
+
     public static boolean limitDisplayFps(int fps, boolean events) {
         if (fps != 90) throw new AssertionError();
         poll = events;
@@ -31,10 +32,12 @@ public final class FrameLimitHookTest extends ClassLoader implements Opcodes {
         assert FrameLimitHook.transform(patched, false) == null;
         ClassNode node = new ClassNode();
         new ClassReader(patched).accept(node, 0);
+
         for (AbstractInsnNode insn : node.methods.get(0).instructions) {
             if (insn instanceof MethodInsnNode call && call.owner.equals(FrameLimitHook.BRIDGE))
                 call.owner = Type.getInternalName(FrameLimitHookTest.class);
         }
+
         writer = new ClassWriter(0);
         node.accept(writer);
         byte[] code = writer.toByteArray();
@@ -53,19 +56,23 @@ public final class FrameLimitHookTest extends ClassLoader implements Opcodes {
         FrameLimitHookTest test = new FrameLimitHookTest();
         test.check(MODERN);
         test.check(FrameLimitHook.RENDER);
+
         for (String file : args) {
             try (JarFile jar = new JarFile(file)) {
                 int count = 0;
                 for (String name : new String[]{MODERN, FrameLimitHook.RENDER}) {
                     var entry = jar.getEntry(name + ".class");
                     if (entry == null) continue;
+
                     try (var stream = jar.getInputStream(entry)) {
                         if (FrameLimitHook.transform(stream.readAllBytes(), true) != null) count++;
                     }
                 }
+
                 assert count == 1 : file;
             }
         }
+
         System.out.println("Frame limiter hooks passed, client jars=" + args.length);
     }
 }

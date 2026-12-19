@@ -18,6 +18,7 @@ fn reads_native_progress_and_only_reports_changes() {
         .create_userdata(NativeProgress(fraction.clone()))
         .unwrap();
     let mut binding = Binding::new(&lua, Value::UserData(native), Scalar::fraction).unwrap();
+
     assert!(binding.needs_polling());
     assert_eq!(binding.value, None);
     assert!(!binding.refresh().unwrap());

@@ -16,11 +16,13 @@ public final class GuestModImagesTest {
         String hash = String.join("", Collections.nCopies(64, "a"));
         Files.write(plan, Collections.singletonList("../outside\tdependency"));
         if (!GuestModImages.prepare(storage).isEmpty()) throw new AssertionError();
+
         Path dir = storage.resolve("glibc-guest/dependencies").resolve(hash);
         Files.createDirectories(dir.getParent());
         Files.createSymbolicLink(dir, storage);
         Files.write(plan, Arrays.asList(hash + "\t64", hash + "\tdependency"));
         if (!GuestModImages.prepare(storage).isEmpty()) throw new AssertionError();
+
         Files.delete(dir);
         Files.createDirectory(dir);
         String expected = File.pathSeparator + dir;

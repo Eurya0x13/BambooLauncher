@@ -54,17 +54,21 @@ pub(super) fn game_path(game: &Path, relative: &Path, create: bool) -> Result<Pa
     ensure!(real_directory(game)?, tr!("找不到实例游戏目录"));
     let mut current = game.to_owned();
     let mut parts = relative.iter().peekable();
+
     while let Some(part) = parts.next() {
         current.push(part);
+
         if parts.peek().is_none() {
             break;
         }
+
         match metadata(&current)? {
             Some(item) => ensure!(item.is_dir(), tr!("整合包更新路径已更改")),
             None if create => fs::create_dir(&current)?,
             None => {}
         }
     }
+
     Ok(current)
 }
 
@@ -81,6 +85,7 @@ fn save_conflict_backups(directory: &Path, pending: &Path, journal: &Journal) ->
     if !journal.files.iter().any(|change| change.keep_backup) {
         return Ok(());
     }
+
     ensure!(
         !journal.new_version.is_empty()
             && journal
@@ -93,10 +98,12 @@ fn save_conflict_backups(directory: &Path, pending: &Path, journal: &Journal) ->
     if !real_directory(&root)? {
         fs::create_dir(&root)?;
     }
+
     let root = root.join(&journal.new_version);
     if !real_directory(&root)? {
         fs::create_dir(&root)?;
     }
+
     for (index, change) in journal
         .files
         .iter()
@@ -105,9 +112,11 @@ fn save_conflict_backups(directory: &Path, pending: &Path, journal: &Journal) ->
     {
         let from = pending.join("original").join(index.to_string());
         let to = game_path(&root, &change.path, true)?;
+
         if current_hash(&to)? == change.before {
             continue;
         }
+
         let hash = current_hash(&from)?;
         ensure!(
             hash.is_some() && hash == change.before,
@@ -117,6 +126,7 @@ fn save_conflict_backups(directory: &Path, pending: &Path, journal: &Journal) ->
         backup.disable_cleanup(true);
         backup.persist_noclobber(to)?;
     }
+
     Ok(())
 }
 
@@ -125,6 +135,7 @@ fn recover_pending(directory: &Path) -> Result<()> {
     if !real_directory(&pending)? {
         return Ok(());
     }
+
     let journal: Journal = serde_json::from_reader(BufReader::new(
         File::open(pending.join(TRANSACTION)).context(tr!("读取整合包恢复记录"))?,
     ))?;
@@ -134,10 +145,12 @@ fn recover_pending(directory: &Path) -> Result<()> {
         .pack
         .context(tr!("整合包版本与实例记录不匹配"))?
         .record;
+
     ensure!(
         pack.project_id == journal.project,
         tr!("整合包版本与实例记录不匹配")
     );
+
     if pack.version_id == journal.new_version {
         save_conflict_backups(directory, &pending, &journal)?;
     } else {
@@ -150,15 +163,18 @@ fn recover_pending(directory: &Path) -> Result<()> {
             let original = pending.join("original").join(index.to_string());
             let live = game_path(&game, &change.path, false)?;
             let hash = current_hash(&live)?;
+
             if let Some(backup) = current_hash(&original)? {
                 ensure!(
                     Some(&backup) == change.before.as_ref(),
                     tr!("整合包备份校验失败")
                 );
+
                 if hash.is_some() {
                     ensure!(hash == change.after, tr!("恢复时发现实例文件已被修改"));
                     fs::remove_file(&live)?;
                 }
+
                 let mut backup = TempPath::try_from_path(original)?;
                 backup.disable_cleanup(true);
                 backup.persist_noclobber(&live)?;
@@ -171,13 +187,16 @@ fn recover_pending(directory: &Path) -> Result<()> {
                 fs::remove_file(&live)?;
             }
         }
+
         if let Some(records) = &journal.mods_before {
             mods::write_manifest(directory, records)?;
         }
     }
+
     // Move the transaction out of the recovery path before deleting its journal.
     let cleanup = tempfile::tempdir_in(directory)?;
     fs::rename(pending, cleanup.path().join("committed")).context(tr!("清理整合包更新记录"))?;
+
     Ok(())
 }
 
@@ -189,12 +208,14 @@ pub(super) fn recover_pack_update(directory: &Path) -> Result<()> {
     if !pack_update_pending(directory) {
         return Ok(());
     }
+
     let _instance = minecraft::game_directory::lock(directory)?;
     let _running = minecraft::game_directory::lock_if_present(directory)?;
     #[cfg(not(target_os = "android"))]
     minecraft::game_directory::check_game_processes(directory)?;
     let _mods = mods::lock(directory)?;
     let _content = super::lock(&directory.join("content.lock"))?;
+
     recover_pending(directory)
 }
 
@@ -222,6 +243,7 @@ pub(in crate::desktop) fn commit_pack_update(
         .pack
         .context(tr!("整合包版本与实例记录不匹配"))?
         .record;
+
     ensure!(
         saved.game_location == GameLocation::Isolated
             && pack.project_id == plan.current.project_id
@@ -241,16 +263,19 @@ pub(in crate::desktop) fn commit_pack_update(
         .tempdir_in(directory)?;
     let original = transaction.path().join("original");
     let incoming = transaction.path().join("incoming");
+
     fs::create_dir(&original)?;
     fs::create_dir(&incoming)?;
     let mut seen = BTreeSet::new();
     let mut changed_mods = BTreeMap::new();
+
     for (index, change) in changes.iter().enumerate() {
         let _ = game_path(&game, &change.path, false)?;
         ensure!(
             seen.insert(change.path.to_string_lossy().to_lowercase()),
             tr!("整合包存在大小写冲突的文件路径")
         );
+
         if let (Some(source), Some(expected)) = (&change.incoming, &change.after) {
             let source = game_path(&staged_game, source, false)?;
             let ready = incoming.join(index.to_string());
@@ -261,6 +286,7 @@ pub(in crate::desktop) fn commit_pack_update(
                 tr!("整合包更新文件校验失败")
             );
         }
+
         if change.path.parent() == Some(Path::new("mods"))
             && let Some(filename) = change.path.file_name().and_then(|name| name.to_str())
         {
@@ -270,6 +296,7 @@ pub(in crate::desktop) fn commit_pack_update(
             }
         }
     }
+
     let mods_before = (!changed_mods.is_empty())
         .then(|| mods::read_manifest(directory))
         .transpose()?;
@@ -301,6 +328,7 @@ pub(in crate::desktop) fn commit_pack_update(
             .collect(),
         mods_before,
     };
+
     write(&transaction.path().join(TRANSACTION), &journal)?;
 
     config["version"] = serde_json::to_value(&staged.game.id)?;
@@ -339,22 +367,28 @@ pub(in crate::desktop) fn commit_pack_update(
                 current_hash(&live)? == change.before,
                 tr!("实例文件已变更，请重新核对整合包更新")
             );
+
             if change.before.is_some() {
                 fs::rename(&live, original.join(index.to_string()))?;
             }
+
             if change.after.is_some() {
                 TempPath::try_from_path(incoming.join(index.to_string()))?
                     .persist_noclobber(&live)?;
             }
         }
+
         if let Some(records) = &mods_after {
             mods::write_manifest(directory, records)?;
         }
+
         write(&path, &config)
     })();
+
     if committed.is_ok() {
         point.complete();
     }
+
     match (committed, recover_pending(directory)) {
         (Ok(()), Ok(())) => Ok(()),
         (Ok(()), Err(error)) => {

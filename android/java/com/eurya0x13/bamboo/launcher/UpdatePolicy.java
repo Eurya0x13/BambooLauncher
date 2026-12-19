@@ -40,21 +40,27 @@ final class UpdatePolicy {
             throws IOException, NoSuchAlgorithmException {
         if (size <= 0 || size > LIMIT || hash == null || !hash.matches("[0-9a-f]{64}"))
             return false;
+
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[128 * 1024];
         long count = 0;
+
         for (int n; (n = in.read(buffer)) != -1; ) {
             count += n;
             if (count > size) return false;
+
             sha.update(buffer, 0, n);
             out.write(buffer, 0, n);
         }
+
         if (count != size) return false;
+
         byte[] actual = sha.digest();
         for (int i = 0; i < actual.length; i++) {
             if ((actual[i] & 255) != Integer.parseInt(hash.substring(i * 2, i * 2 + 2), 16))
                 return false;
         }
+
         return true;
     }
 }

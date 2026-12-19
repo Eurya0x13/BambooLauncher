@@ -13,6 +13,7 @@ public final class VulkanSurfacePatchTest {
         try (ZipFile jar = new ZipFile(args[0])) {
             var window = jar.getEntry("com/mojang/blaze3d/platform/Window.class");
             if (jar.getEntry(backend + ".class") == null || window == null) return;
+
             ClassNode platform = new ClassNode();
             new ClassReader(jar.getInputStream(window)).accept(platform, ClassReader.SKIP_DEBUG);
             boolean sdl = false;
@@ -23,7 +24,9 @@ public final class VulkanSurfacePatchTest {
                         sdl = true;
                 }
             }
+
             if (!sdl) return;
+
             String client = "net/minecraft/client/Minecraft";
             byte[] bytes = jar.getInputStream(jar.getEntry(client + ".class")).readAllBytes();
             VulkanSurfacePatch.patch(backend,
@@ -32,6 +35,7 @@ public final class VulkanSurfacePatchTest {
             new ClassReader(VulkanSurfacePatch.patch(client, bytes)).accept(node, 0);
             String constructor = null;
             String resume = null;
+
             for (var method : node.methods) {
                 for (var instruction : method.instructions) {
                     if (!(instruction instanceof MethodInsnNode call) ||
@@ -39,12 +43,15 @@ public final class VulkanSurfacePatchTest {
                             !call.owner.equals("com/mojang/renderpearl/api/device/GpuDevice") ||
                             !call.name.equals("createSurface"))
                         continue;
+
                     if (method.name.equals("<init>")) constructor = call.desc;
                     if (method.name.equals("bamboo$prepareVulkanSurface")) resume = call.desc;
                 }
             }
+
             if (constructor == null || !constructor.equals(resume))
                 throw new AssertionError("Window recreation must use the same surface factory");
+
             System.out.println("Vulkan surface recreation passed " + resume);
         }
     }

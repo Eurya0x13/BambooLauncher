@@ -40,9 +40,11 @@ class Device:
         result = subprocess.run(
             [*self.command, *args], input=source, text=True, capture_output=True, timeout=timeout,
         )
+
         if check and result.returncode:
             raise ValueError(result.stderr.strip() or result.stdout.strip()
                              or f"adb {args[0]} failed")
+
         return result
 
     def shell(self, *args, **kwargs):
@@ -53,10 +55,12 @@ class Device:
             result = self.run("shell", "-T", "getprop", "ro.serialno", timeout=5, check=False)
         except subprocess.TimeoutExpired:
             return None
+
         serial = result.stdout.strip()
         if (result.returncode or serial.casefold() in ("", "unknown", "null", "none", "n/a")
                 or not serial.strip("0") or any(c.isspace() for c in serial)):
             return None
+
         return hashlib.sha256(serial.encode()).hexdigest()
 
     def pid(self, process):
@@ -68,20 +72,27 @@ class Device:
     def layer(self, activity, requested):
         activities = self.shell("dumpsys", "activity", "activities").splitlines()
         foreground = [line for line in activities if "topResumedActivity" in line]
+
         if not foreground:
             foreground = [line for line in activities
                           if "ResumedActivity:" in line or "mResumedActivity" in line]
+
         package, class_name = activity.split("/", 1)
         aliases = {activity}
+
         if class_name.startswith(package + "."):
             aliases.add(package + "/" + class_name[len(package):])
+
         if not any(aliases.intersection(line.replace("}", " ").split()) for line in foreground):
             raise ValueError(f"{activity} must remain the resumed Android activity")
+
         windows = self.shell("dumpsys", "window", "displays").splitlines()
         focused = [line for line in windows if "mCurrentFocus=" in line]
+
         if focused and not any(
             aliases.intersection(line.replace("}", " ").split()) for line in focused):
             raise ValueError(f"{activity} must hold window focus while sampling")
+
         layers = self.shell("dumpsys", "SurfaceFlinger", "--list").splitlines()
         if requested:
             if requested not in layers:
@@ -89,11 +100,14 @@ class Device:
             if not any(alias in requested for alias in aliases):
                 raise ValueError(f"requested layer does not belong to {activity}: {requested}")
             return requested
+
         candidates = [line for line in layers
                       if re.fullmatch(re.escape(activity) + r"#[0-9]+", line)]
+
         if len(candidates) != 1:
             raise ValueError(
                 f"expected one game layer for {activity}, found {candidates}; use --layer")
+
         return candidates[0]
 
     def installed_build(self, package):
@@ -101,21 +115,27 @@ class Device:
                  for line in self.shell("pm", "path", package).splitlines()
                  if line.startswith("package:")]
         bases = [path for path in paths if Path(path).name == "base.apk"]
+
         if len(bases) != 1:
             raise ValueError(f"expected one base APK for {package}")
+
         hashes = {}
         for line in self.shell("sha256sum", *paths, timeout=40).splitlines():
             digest, path = line.split(maxsplit=1)
             if re.fullmatch(r"[a-f0-9]{64}", digest):
                 hashes[Path(path).name] = digest
+
         if set(hashes) != {Path(path).name for path in paths}:
             raise ValueError("could not fingerprint all installed APKs")
+
         manifest = self.shell("unzip", "-p", bases[0], SWAPPY_ASSET, check=False)
         baseline = json.loads(manifest) if manifest else None
+
         if baseline is not None and (not isinstance(baseline, dict)
                                      or baseline.get("schema_version") != 1
                                      or baseline.get("baseline") not in BASELINES):
             raise ValueError("unrecognized frame-baseline manifest")
+
         return {"apk_sha256": hashes, "frame_baseline": baseline}
 
 
@@ -126,12 +146,14 @@ def trace_config(args):
 data_sources { config { name: "gpu.renderstages" } }
 """ if args.frame_timeline else ""
     fence_events = ""
+
     if args.fence_trace:
         fence_events = '''      atrace_categories: "sync"
       ftrace_events: "dma_fence/dma_fence_wait_start"
       ftrace_events: "dma_fence/dma_fence_wait_end"
       ftrace_events: "dma_fence/dma_fence_signaled"
 '''
+
     return f"""buffers {{ size_kb: {max(65536, args.seconds * 4096)} fill_policy: RING_BUFFER }}
 duration_ms: {min(args.seconds * 1400 + 7500, (args.seconds + 23) * 1000)}
 data_sources {{
@@ -162,11 +184,14 @@ def collect(device, args, out, layer):
             source=config, timeout=40, check=False,
         )
         (out / "perfetto.log").write_text(result.stdout + result.stderr)
+
         if result.returncode:
             raise ValueError("Perfetto failed to start; see perfetto.log")
+
         trace_pid = result.stdout.strip()
         if not re.fullmatch(r"[1-9][0-9]*", trace_pid):
             raise ValueError("Perfetto did not report its background PID; see perfetto.log")
+
         # Take snapshots on the device so wireless ADB round-trip delays do not drain the ring.
         snapshot_script = f"""
 set -e
@@ -180,6 +205,7 @@ done
 """
         samples = device.shell("sh", "-s", source=snapshot_script, timeout=args.seconds * 2 + 15)
         (out / "surface-latency.txt").write_text(samples + "\n")
+
         # Wait for this Perfetto process to finish flushing and close the trace.
         wait_script = f"""
 for i in $(seq 1 100); do
@@ -193,12 +219,15 @@ for i in $(seq 1 100); do
 done
 exit 1
 """
+
         try:
             device.shell("sh", "-c", wait_script, timeout=30)
         except ValueError as error:
             raise ValueError("Perfetto did not finish writing the trace") from error
+
         capture = out / "frames.pftrace"
         device.run("pull", remote, str(capture), timeout=90)
+
         return samples
     finally:
         # Other Perfetto sessions and their files are unrelated to this capture.
@@ -230,8 +259,10 @@ def export_tuningfork(device, package, out, logs):
             break
     else:
         return None
+
     result, tracer, filename = init.groups()
     metadata = {"init_result": int(result), "swappy_tracer": tracer == "1", "report": None}
+
     if result == "0":
         command = shlex.join(["run-as", package, "cat", f"files/{filename}"])
         try:
@@ -239,11 +270,13 @@ def export_tuningfork(device, package, out, logs):
         except (OSError, subprocess.TimeoutExpired) as error:
             print(f"APT report unavailable: {error}", file=sys.stderr)
             return metadata
+
         # The SDK worker may be in the middle of appending its next record.
         complete, newline, _ = report.stdout.rpartition("\n")
         if report.returncode == 0 and complete:
             metadata["report"] = "tuningfork.jsonl"
             (out / metadata["report"]).write_text(complete + newline)
+
     return metadata
 
 
@@ -253,10 +286,13 @@ def capture(device, args, scenario):
     layer = device.layer(args.activity, args.layer)
     build = device.installed_build(args.package)
     manifest = build["frame_baseline"]
+
     if args.expect_baseline and (manifest or {}).get("baseline") != args.expect_baseline:
         raise ValueError(f"installed APK does not declare baseline {args.expect_baseline}")
+
     if args.fence_trace and not (manifest or {}).get("fence_trace"):
         raise ValueError("--fence-trace requires an APK built with BAMBOO_ANDROID_FENCE_TRACE=1")
+
     out.mkdir(parents=True, exist_ok=False)
     (out / "pid.txt").write_text(f"{pid}\n")
     (out / "layer.txt").write_text(layer + "\n")
@@ -272,31 +308,43 @@ def capture(device, args, scenario):
     }
     serial_digest = device.serial_digest()
     options = option_values(device, args.options)
+
     if args.warmup:
         time.sleep(args.warmup)
+
     (out / "thermal-before.txt").write_text(device.shell("dumpsys", "thermalservice") + "\n")
+
     if device.pid(args.process) != pid or device.layer(args.activity, args.layer) != layer:
         raise ValueError("game process or Surface changed before sampling")
+
     samples = collect(device, args, out, layer)
     if device.pid(args.process) != pid or device.layer(args.activity, args.layer) != layer:
         raise ValueError("game process or Surface changed during sampling")
+
     (out / "thermal-after.txt").write_text(device.shell("dumpsys", "thermalservice") + "\n")
+
     if option_values(device, args.options) != options:
         raise ValueError("game options changed during sampling")
+
     logs = game_logs(device, pid, out)
     tuningfork = export_tuningfork(device, args.package, out, logs)
 
     stamps, first, period = read_present_history(samples)
     end = stamps[bisect.bisect_right(stamps, first + args.seconds * SECOND) - 1]
+
     if end - first < (args.seconds - 0.5) * SECOND:
         raise ValueError("SurfaceFlinger did not cover the requested sampling window")
+
     presentation = {
         "window_monotonic_ns": [first, end], "refresh_period_ns": period,
     }
+
     if args.frame_timeline:
         presentation["frame_timeline"] = True
+
     if args.cadence_target_vblanks is not None:
         presentation["cadence_target_vblanks"] = args.cadence_target_vblanks
+
     (out / "presentation.json").write_text(json.dumps(presentation, indent=2) + "\n")
     rates = measure(out, args.trace_processor, args.render_tid,
                     prefer_swappy=args.expect_backend == "swappy")
@@ -331,20 +379,27 @@ def capture(device, args, scenario):
                               if "Swappy " in line and "Swappy active" not in line],
         "trace_data_loss": trace_health,
     }
+
     if serial_digest:
         metadata["ro_serialno_sha256"] = serial_digest
+
     if tuningfork is not None:
         metadata["performance_tuner"] = tuningfork
+
     (out / "capture.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
     (out / "rates.json").write_text(json.dumps([rates], indent=2) + "\n")
+
     if trace_health:
         raise ValueError("Perfetto reported data loss; see capture.json")
+
     if args.expect_backend and backend != args.expect_backend:
         raise ValueError(f"expected {args.expect_backend}, trace "
                          f"recorded {backend} ({swappy}/{swaps} Swappy swaps)")
+
     if args.fence_trace:
         evidence = export_evidence(out, args.trace_processor, out / "fence-evidence.csv")
         (out / "fence-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+
     table = markdown([rates])
     (out / "rates.md").write_text(table + "\n")
     print(table)
@@ -383,16 +438,22 @@ def main():
         if (args.expect_backend == "system-egl"
                 or args.expect_baseline not in (None, "swappy-upstream")):
             parser.error("--fence-trace observes the upstream Swappy backend")
+
         args.expect_baseline = "swappy-upstream"
         args.expect_backend = "swappy"
+
     if not args.serial or args.warmup < 0:
         parser.error("select an ADB serial and a non-negative warmup")
+
     if args.cadence_target_vblanks is not None and args.cadence_target_vblanks < 1:
         parser.error("--cadence-target-vblanks must be a positive integer")
+
     args.process = args.process or f"{args.package}:game"
     args.activity = args.activity or f"{args.package}/dev.bamboo.game.GameActivity"
+
     if not args.activity.startswith(args.package + "/") or not args.activity.split("/", 1)[1]:
         parser.error("--activity must be a component of --package")
+
     try:
         scenario = json.loads(args.scenario.read_text())
         if (not isinstance(scenario, dict) or not isinstance(scenario.get("workload"), str)

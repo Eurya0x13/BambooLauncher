@@ -64,9 +64,11 @@ impl State {
             tag: tag.into(),
             completed: Vec::new(),
         };
+
         if prefix != 0 {
             state.add(0..prefix);
         }
+
         Ok(state)
     }
 
@@ -81,15 +83,19 @@ impl State {
     pub fn holes(&self) -> Vec<Range<u64>> {
         let mut holes = Vec::with_capacity(self.completed.len() + 1);
         let mut next = 0;
+
         for range in &self.completed {
             if next < range.start {
                 holes.push(next..range.start);
             }
+
             next = range.end;
         }
+
         if next < self.total {
             holes.push(next..self.total);
         }
+
         holes
     }
 
@@ -98,6 +104,7 @@ impl State {
             .completed
             .partition_point(|done| done.end < range.start);
         let mut end = first;
+
         while let Some(done) = self
             .completed
             .get(end)
@@ -107,6 +114,7 @@ impl State {
             range.end = range.end.max(done.end);
             end += 1;
         }
+
         self.completed.splice(first..end, [range]);
     }
 
@@ -121,14 +129,17 @@ impl State {
         if !tokio::fs::try_exists(&metadata).await? {
             return Ok(None);
         }
+
         let path = path.to_owned();
         let object = object_key(expected);
         let source = source_key(url);
+
         disk(move || {
             let state = File::open(&metadata)
                 .map_err(anyhow::Error::from)
                 .and_then(|file| Ok(serde_json::from_reader::<_, State>(file.take(MAX_JOURNAL))?));
             let length = path.metadata().map(|stat| stat.len()).unwrap_or_default();
+
             if let Ok(state) = state
                 && state.version == VERSION
                 && state.object == object
@@ -151,7 +162,9 @@ impl State {
             {
                 return Ok(Some(state));
             }
+
             reset_sync(&path, &metadata)?;
+
             Ok(None)
         })
         .await
@@ -163,6 +176,7 @@ impl State {
         let path = sidecar(part);
         let part = part.to_owned();
         let encoded = serde_json::to_vec(self);
+
         disk(move || {
             let encoded = encoded?;
             File::options().write(true).open(part)?.sync_data()?;
@@ -171,6 +185,7 @@ impl State {
             staged.write_all(&encoded)?;
             staged.as_file().sync_data()?;
             staged.persist(&path)?;
+
             // Persist the name before any sparse writes can begin. On other
             // platforms the atomic replacement provides process-restart recovery.
             #[cfg(unix)]
@@ -182,6 +197,7 @@ impl State {
             {
                 return Err(error.into());
             }
+
             Ok(())
         })
     }
@@ -201,6 +217,7 @@ fn reset_sync(path: &Path, metadata: &Path) -> Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
+
     match fs::remove_file(metadata) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),

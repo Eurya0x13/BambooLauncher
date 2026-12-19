@@ -16,13 +16,17 @@ fn actions(ready: bool, home: bool, busy: bool, blocked: bool) -> Vec<Action> {
     if ready && !blocked && !busy {
         actions.push(Action::Launch);
     }
+
     actions.push(Action::Details);
+
     if ready && !busy {
         if !home {
             actions.push(Action::Home);
         }
+
         actions.extend([Action::Copy, Action::Delete]);
     }
+
     actions
 }
 
@@ -35,6 +39,7 @@ impl AppShell {
     ) -> AnyElement {
         let id = instance.id;
         let title = instance.name.clone();
+
         menu::attach(
             ("instance-menu", id),
             trigger,
@@ -44,10 +49,13 @@ impl AppShell {
                 let Some(shell) = owner.upgrade() else {
                     return vec![];
                 };
+
                 let view = shell.read(cx);
+
                 let Some(item) = view.library.instance(id) else {
                     return vec![];
                 };
+
                 actions(
                     item.directory.is_some(),
                     view.library.home == Some(id),
@@ -65,6 +73,7 @@ impl AppShell {
                         Action::Delete => (tr!("删除实例"), IconName::Trash),
                     };
                     let owner = owner.clone();
+
                     menu::entry(
                         i,
                         label,
@@ -77,11 +86,13 @@ impl AppShell {
                                 let Some(item) = view.library.instance(id) else {
                                     return;
                                 };
+
                                 if action != Action::Details
                                     && (item.directory.is_none() || view.instance_busy(id))
                                 {
                                     return;
                                 }
+
                                 match action {
                                     Action::Launch => {
                                         view.launch_from(id, view.route, None, window, cx)
@@ -104,6 +115,7 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::{Action::*, actions};
+
     #[test]
     fn instance_menu_matches_available_operations() {
         assert_eq!(

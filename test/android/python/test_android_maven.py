@@ -17,6 +17,7 @@ class MavenDownloadTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.file = self.root / "dependency.jar"
         curl = self.root / "curl"
+
         curl.write_text("""#!/bin/bash
 set -eu
 while [[ $1 != https://* ]]; do shift; done

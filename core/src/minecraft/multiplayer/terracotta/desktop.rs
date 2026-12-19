@@ -102,14 +102,17 @@ impl Room {
         let executable_name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
         let executable = root.join(&executable_name);
         let mut tar = tar::Archive::new(GzDecoder::new(packed.as_slice()));
+
         for member in tar.entries()? {
             let mut member = member?;
             let path = member.path()?;
+
             if path != Path::new(&executable_name)
                 && !(cfg!(windows) && path == Path::new("VCRUNTIME140.DLL"))
             {
                 continue;
             }
+
             ensure!(
                 member.header().entry_type().is_file() && member.size() <= 64 * 1024 * 1024,
                 "陶瓦归档的文件无效"
@@ -119,6 +122,7 @@ impl Room {
             #[cfg(unix)]
             file.set_permissions(fs::Permissions::from_mode(0o700))?;
         }
+
         ensure!(
             executable.is_file() && (!cfg!(windows) || root.join("VCRUNTIME140.DLL").is_file()),
             "陶瓦归档缺少运行文件"
@@ -163,6 +167,7 @@ impl Room {
             peer_cli: None,
             public_nodes: PublicNodes::default(),
         };
+
         session.handshake()?;
         let base = session.base.as_ref().context("陶瓦控制接口未就绪")?;
         let route = match mode {
@@ -170,6 +175,7 @@ impl Room {
             Mode::Guest(_) => "state/guesting",
         };
         let mut url = base.join(route)?;
+
         url.query_pairs_mut().append_pair("player", player);
         {
             let mut query = url.query_pairs_mut();
@@ -179,6 +185,7 @@ impl Room {
                 }
                 Mode::Guest(invite) => {
                     query.append_pair("room", &invite.room);
+
                     for node in invite.nodes {
                         query.append_pair("public_nodes", &node);
                     }
@@ -190,6 +197,7 @@ impl Room {
             .get(url.as_str())
             .call()
             .context("启动陶瓦房间")?;
+
         Ok(session)
     }
 
@@ -200,6 +208,7 @@ impl Room {
             "port.json"
         });
         let deadline = Instant::now() + Duration::from_secs(8);
+
         loop {
             match fs::read(&info) {
                 Ok(bytes) if cfg!(target_os = "macos") && bytes.len() < 2 => {}
@@ -215,6 +224,7 @@ impl Room {
                     } else {
                         serde_json::from_slice(&bytes)?
                     };
+
                     ensure!(ready.port != 0, "陶瓦控制端口无效");
                     let base = Url::parse(&format!("http://127.0.0.1:{}/", ready.port))?;
                     let meta: Meta = self.json(&base.join("meta")?)?;
@@ -225,6 +235,7 @@ impl Room {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
+
             ensure!(self.child.try_wait()?.is_none(), "陶瓦联机进程已退出");
             ensure!(Instant::now() < deadline, "等待陶瓦控制接口超时");
             thread::sleep(Duration::from_millis(40));
@@ -235,6 +246,7 @@ impl Room {
         ensure!(self.child.try_wait()?.is_none(), "陶瓦联机进程已退出");
         let base = self.base.as_ref().context("陶瓦控制接口未就绪")?;
         let mut state: RoomState = self.json(&base.join("state/")?)?;
+
         if let RoomState::HostOk {
             room, invitation, ..
         } = &mut state
@@ -245,12 +257,15 @@ impl Room {
                 if cli.is_none() {
                     *cli = find_peer_cli(root);
                 }
+
                 cli.as_ref()
                     .and_then(|(path, port)| read_public_peers(path, *port).ok())
                     .unwrap_or_default()
             });
+
             *invitation = RoomInvite::share(room, nodes);
         }
+
         state.validate()
     }
 
@@ -263,6 +278,7 @@ impl Room {
             .take(65537)
             .read_to_end(&mut body)?;
         ensure!(body.len() <= 65536, "陶瓦控制接口响应过大");
+
         Ok(serde_json::from_slice(&body)?)
     }
 }
@@ -274,6 +290,7 @@ impl Drop for Room {
         {
             let _ = self.agent.get(url.as_str()).call();
         }
+
         if matches!(self.child.try_wait(), Ok(None)) {
             // The session is started in its own process group. Stop EasyTier as
             // well if the local control endpoint failed to close it.
@@ -294,16 +311,21 @@ fn find_peer_cli(root: &Path) -> Option<(PathBuf, u16)> {
         let cli = path
             .join("embedded-easytier")
             .join(format!("easytier-cli{}", std::env::consts::EXE_SUFFIX));
+
         if !cli.is_file() {
             continue;
         }
+
         let Ok(log) = File::open(path.join("application.log")) else {
             continue;
         };
+
         let mut prefix = Vec::new();
+
         if log.take(128 * 1024).read_to_end(&mut prefix).is_err() {
             continue;
         }
+
         if let Some(port) = String::from_utf8_lossy(&prefix)
             .lines()
             .filter(|line| line.starts_with("[Easytier]: Starting easytier:"))
@@ -313,6 +335,7 @@ fn find_peer_cli(root: &Path) -> Option<(PathBuf, u16)> {
             return Some((cli, port));
         }
     }
+
     None
 }
 
@@ -329,23 +352,28 @@ fn read_public_peers(cli: &Path, port: u16) -> Result<Vec<String>> {
         .stderr(Stdio::null())
         .spawn()?;
     let deadline = Instant::now() + Duration::from_secs(2);
+
     loop {
         if let Some(status) = child.try_wait()? {
             ensure!(status.success(), "EasyTier peer query failed");
             break;
         }
+
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
             anyhow::bail!("EasyTier peer query timed out");
         }
+
         thread::sleep(Duration::from_millis(20));
     }
+
     ensure!(
         output.metadata()?.len() <= 4 * 1024 * 1024,
         "EasyTier peer response too large"
     );
     output.seek(SeekFrom::Start(0))?;
+
     Ok(connected_nodes(&serde_json::from_reader(output)?))
 }
 
@@ -353,12 +381,15 @@ fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
     let verified =
         |bytes: &[u8]| bytes.len() as u64 == length && hex::encode(Sha256::digest(bytes)) == digest;
     let mut bytes = Vec::with_capacity(length as usize + 1);
+
     match File::open(path) {
         Ok(file) => {
             file.take(length + 1).read_to_end(&mut bytes)?;
+
             if verified(&bytes) {
                 return Ok(bytes);
             }
+
             bytes.clear();
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -377,6 +408,7 @@ fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
         .user_agent(concat!("BambooLauncher/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
+
     agent
         .get(format!("{RELEASE}/{name}"))
         .call()
@@ -390,6 +422,7 @@ fn cached_archive(path: &Path, length: u64, digest: &str) -> Result<Vec<u8>> {
     io::Write::write_all(&mut staged, &bytes)?;
     staged.as_file().sync_all()?;
     staged.persist(path)?;
+
     Ok(bytes)
 }
 
@@ -410,9 +443,11 @@ mod tests {
                     .join(format!("terracotta-{VERSION}-{arch}-pkg.tar.gz")),
             )?;
         }
+
         let mut room = Room::start(directory.path(), Mode::Host, "BambooQA")?;
         let working_dir = room.directory.path().to_owned();
         let port = room.base.as_ref().unwrap().port().unwrap();
+
         assert_eq!(room.state()?, RoomState::HostScanning);
         drop(room);
         assert!(
@@ -423,11 +458,13 @@ mod tests {
             std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).is_err(),
             "room control endpoint still listening after leaving"
         );
+
         // Exercise another launch from the verified archive in the same cache.
         assert_eq!(
             Room::start(directory.path(), Mode::Host, "BambooQA")?.state()?,
             RoomState::HostScanning
         );
+
         Ok(())
     }
 }

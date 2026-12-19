@@ -31,6 +31,7 @@ fn historical_checks_are_bounded_and_keep_the_newest_evidence() {
         .iter()
         .map(|version| (version.to_owned(), true))
         .collect();
+
     index.apply_check(&first_check, DAY);
     let next_check = index.pending(&catalog, 32 * DAY);
     assert_eq!(next_check.len(), HISTORY_BATCH);
@@ -59,11 +60,13 @@ fn cache_updates_merge_on_disk_and_recover_from_invalid_data() -> Result<()> {
         });
         first.join().expect("first cache writer")?;
         second.join().expect("second cache writer")?;
+
         Ok::<_, anyhow::Error>(())
     })?;
     assert_eq!(
         read(&path).supported().collect::<Vec<_>>(),
         ["1.20.1", "26.3"]
     );
+
     Ok(())
 }

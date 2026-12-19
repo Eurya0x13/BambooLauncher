@@ -133,6 +133,7 @@ fn current() ?*Context {
 pub export fn bambooLegacyGlBind(token: ?*anyopaque, resolve: ?Resolver) bool {
     current_context = null;
     const bound = token orelse return true;
+
     if (owned_context) |state| {
         if (state.token != bound) return false;
         current_context = state;
@@ -144,16 +145,19 @@ pub export fn bambooLegacyGlBind(token: ?*anyopaque, resolve: ?Resolver) bool {
         owned_context = state;
         current_context = state;
     }
+
     return true;
 }
 
 pub export fn bambooLegacyGlDestroy(token: *anyopaque) void {
     const state = owned_context orelse return;
     if (state.token != token) return;
+
     current_context = null;
     owned_context = null;
     state.display_lists.deinit();
     if (state.renderer) |*renderer| renderer.deinit();
+
     state.immediate.deinit();
     state.recorded_steps.deinit(std.heap.c_allocator);
     state.textures.deinit(std.heap.c_allocator);
@@ -234,9 +238,11 @@ pub export fn bambooLegacyGlGetProcAddress(name: [*:0]const u8) ?Proc {
         .{ "glListBase", &glListBase },
         .{ "glDeleteLists", &glDeleteLists },
     };
+
     inline for (functions) |entry| {
         if (std.mem.eql(u8, requested, entry[0])) return @ptrCast(entry[1]);
     }
+
     inline for (@typeInfo(Uniforms).@"struct".fields) |field| {
         if (std.mem.eql(u8, requested, field.name) or
             std.mem.eql(u8, requested, field.name ++ "ARB"))
@@ -244,17 +250,21 @@ pub export fn bambooLegacyGlGetProcAddress(name: [*:0]const u8) ?Proc {
             if (state.uniforms == null) {
                 state.uniforms = api.load(Uniforms, state.resolve) orelse return null;
             }
+
             return uniformEntry(field.name, field.type);
         }
     }
+
     const aliases = .{
         .{ "glBufferDataARB", "glBufferData" },
         .{ "glGenBuffersARB", "glGenBuffers" },
         .{ "glBlendFuncSeparateEXT", "glBlendFuncSeparate" },
     };
+
     inline for (aliases) |entry| {
         if (std.mem.eql(u8, requested, entry[0])) return state.resolve(entry[1]);
     }
+
     return state.resolve(name);
 }
 
@@ -262,13 +272,16 @@ fn glGetError() callconv(.c) Enum {
     const state = current() orelse return 0;
     const pending = state.pending_error;
     state.pending_error = .none;
+
     return if (pending == .none) state.backend.glGetError() else @intFromEnum(pending);
 }
 
 fn glGetIntegerv(name: Enum, values: [*]i32) callconv(.c) void {
     const state = current() orelse return;
+
     // The game never binds VAOs of its own. Only expose its VAO-0 state.
     if (name == element_array_buffer_binding) restoreVertexArray(state);
+
     values[0] = switch (name) {
         current_program => @bitCast(state.program),
         vertex_array_binding => 0,
@@ -307,6 +320,7 @@ fn glGetFloatv(name: Enum, values: [*]f32) callconv(.c) void {
         element_array_buffer_binding => restoreVertexArray(state),
         else => {},
     }
+
     const mode: matrix.Mode = switch (name) {
         0x0BA6 => .modelview, // GL_MODELVIEW_MATRIX
         0x0BA7 => .projection, // GL_PROJECTION_MATRIX
@@ -322,6 +336,7 @@ fn glActiveTexture(unit: Enum) callconv(.c) void {
         state.recordError(.invalid_enum);
         return;
     }
+
     state.backend.glActiveTexture(unit);
     state.matrices.active_texture = unit - texture0;
 }
@@ -399,12 +414,14 @@ fn glClientActiveTexture(unit: Enum) callconv(.c) void {
     const state = current() orelse return;
     if (unit < texture0 or unit >= texture0 +
         matrix.texture_units) return state.recordError(.invalid_enum);
+
     state.client_texture = unit - texture0;
 }
 
 fn glBindBuffer(target: Enum, buffer: u32) callconv(.c) void {
     const state = current() orelse return;
     if (target == geometry.element_array_buffer) restoreVertexArray(state);
+
     state.backend.glBindBuffer(target, buffer);
     if (target == geometry.array_buffer) state.array_buffer = buffer;
     if (target == geometry.copy_read_buffer) state.copy_read_buffer = buffer;
@@ -414,6 +431,7 @@ fn glDeleteBuffers(count: i32, buffers: [*]const u32) callconv(.c) void {
     const state = current() orelse return;
     if (count < 0) return state.recordError(.invalid_value);
     if (count == 0) return;
+
     state.backend.glDeleteBuffers(count, buffers);
     const deleted = buffers[0..@intCast(count)];
     if (std.mem.indexOfScalar(u32, deleted, state.array_buffer) != null) state.array_buffer = 0;
@@ -422,19 +440,23 @@ fn glDeleteBuffers(count: i32, buffers: [*]const u32) callconv(.c) void {
     {
         state.copy_read_buffer = 0;
     }
+
     if (state.renderer) |*renderer| renderer.invalidateDeletedBuffers(deleted);
 }
 
 fn glGenTextures(count: i32, names: [*]u32) callconv(.c) void {
     const state = current() orelse return;
     if (count < 0) return state.recordError(.invalid_value);
+
     const amount: u32 = @intCast(count);
     state.textures.ensureUnusedCapacity(std.heap.c_allocator, amount) catch
         return state.recordError(.out_of_memory);
+
     for (names[0..amount]) |*name| {
         while (state.next_texture_name == 0 or state.textures.contains(state.next_texture_name)) {
             state.next_texture_name +%= 1;
         }
+
         name.* = state.next_texture_name;
         state.next_texture_name +%= 1;
         state.textures.putAssumeCapacityNoClobber(name.*, 0);
@@ -444,6 +466,7 @@ fn glGenTextures(count: i32, names: [*]u32) callconv(.c) void {
 fn glBindTexture(target: Enum, name: u32) callconv(.c) void {
     const state = current() orelse return;
     if (target != texture_2d) return state.recordError(.invalid_enum);
+
     var native: u32 = 0;
     if (name != 0) {
         const entry = state.textures.getOrPut(std.heap.c_allocator, name) catch
@@ -454,10 +477,13 @@ fn glBindTexture(target: Enum, name: u32) callconv(.c) void {
             var generated: [1]u32 = .{0};
             state.backend.glGenTextures(1, &generated);
             if (generated[0] == 0) return state.recordError(.out_of_memory);
+
             entry.value_ptr.* = generated[0];
         }
+
         native = entry.value_ptr.*;
     }
+
     state.backend.glBindTexture(target, native);
     state.bound_textures[state.matrices.active_texture] = name;
 }
@@ -485,6 +511,7 @@ fn glFramebufferTexture2D(
     const native = if (name == 0) 0 else state.textures.get(name) orelse
         return state.recordError(.invalid_operation);
     if (name != 0 and native == 0) return state.recordError(.invalid_operation);
+
     state.backend.glFramebufferTexture2D(target, attachment, texture_target, native, level);
 }
 
@@ -496,6 +523,7 @@ fn glTexParameteri(target: Enum, name: Enum, value: i32) callconv(.c) void {
     const state = current() orelse return;
     const translated = if (target == texture_2d and
         legacyClamp(name) and value == 0x2900) 0x812F else value;
+
     // GL_CLAMP_TO_EDGE for vanilla's framebuffer blit
     state.backend.glTexParameteri(target, name, translated);
 }
@@ -551,7 +579,9 @@ fn uniformEntry(comptime name: []const u8, comptime T: type) Proc {
 fn glUseProgram(program: u32) callconv(.c) void {
     const state = current() orelse return;
     if (program == 0 and state.program == 0) return;
+
     state.backend.glUseProgram(program);
+
     // Only an application shader change needs this query. Keep the fixed draw path
     // free of it, and preserve the previous binding if the new program was rejected.
     var active: i32 = 0;
@@ -561,6 +591,7 @@ fn glUseProgram(program: u32) callconv(.c) void {
         if (selected != 0 and selected == renderer.programs.bound) return;
         renderer.programs.bound = 0;
     }
+
     state.program = selected;
 }
 
@@ -582,24 +613,30 @@ fn glPushAttrib(mask: Enum) callconv(.c) void {
     const state = current() orelse return;
     if (mask != client_attrib_mask) return state.recordError(.invalid_value);
     if (state.attribute_depth == attrib_stack_depth) return state.recordError(.stack_overflow);
+
     const snapshot = &state.attributes[state.attribute_depth];
     snapshot.fixed_state = state.fixed_state;
+
     for (native_capabilities, &snapshot.native) |capability, *enabled| {
         enabled.* = state.backend.glIsEnabled(capability) != 0;
     }
+
     state.attribute_depth += 1;
 }
 
 fn glPopAttrib() callconv(.c) void {
     const state = current() orelse return;
     if (state.attribute_depth == 0) return state.recordError(.stack_underflow);
+
     state.attribute_depth -= 1;
     const snapshot = &state.attributes[state.attribute_depth];
+
     for (native_capabilities, snapshot.native) |capability, enabled| {
         const current_enable = state.backend.glIsEnabled(capability) != 0;
         if (enabled == current_enable) continue;
         if (enabled) state.backend.glEnable(capability) else state.backend.glDisable(capability);
     }
+
     const target = &state.fixed_state;
     const saved = &snapshot.fixed_state;
     target.texture_mask = saved.texture_mask;
@@ -613,6 +650,7 @@ fn glPopAttrib() callconv(.c) void {
     target.normalize = saved.normalize;
     target.rescale_normal = saved.rescale_normal;
     target.flat = saved.flat;
+
     target.changed();
 }
 
@@ -651,6 +689,7 @@ fn setPointer(
     };
     if (count < minimum or count > 4 or stride < 0) return state.recordError(.invalid_value);
     if (geometry.Pointer.componentSize(kind) == null) return state.recordError(.invalid_enum);
+
     state.arrays[@intFromEnum(slot)].pointer = .{
         .components = count,
         .kind = kind,
@@ -717,6 +756,7 @@ fn drawArrays(
     if (!arrays[@intFromEnum(geometry.Slot.position)].enabled) {
         return state.recordError(.invalid_operation);
     }
+
     const renderer = ensureRenderer(state) orelse return;
     if (state.display_lists.recording != null) {
         const stored = renderer.store(
@@ -742,6 +782,7 @@ fn ensureRenderer(state: *Context) ?*geometry.Renderer {
         };
         state.renderer = renderer;
     }
+
     return &state.renderer.?;
 }
 
@@ -788,6 +829,7 @@ fn glDrawArrays(mode: Enum, first: i32, count: i32) callconv(.c) void {
 fn glAlphaFunc(func: Enum, reference: f32) callconv(.c) void {
     const state = current() orelse return;
     if (func < 0x0200 or func > 0x0207) return state.recordError(.invalid_enum);
+
     state.fixed_state.alpha_func = @intCast(func - 0x0200);
     state.fixed_state.alpha_ref = std.math.clamp(reference, 0, 1);
     state.fixed_state.changed();
@@ -800,6 +842,7 @@ fn glFogi(name: Enum, value: i32) callconv(.c) void {
 fn glFogf(name: Enum, value: f32) callconv(.c) void {
     const state = current() orelse return;
     const fog = &state.fixed_state.fog;
+
     if (name == 0x0B65) { // GL_FOG_MODE
         const mode: i32 = if (value == 0x0800)
             1
@@ -810,6 +853,7 @@ fn glFogf(name: Enum, value: f32) callconv(.c) void {
         else
             return state.recordError(.invalid_enum);
         if (fog.mode == mode) return;
+
         fog.mode = mode;
     } else {
         const field = switch (name) {
@@ -819,14 +863,17 @@ fn glFogf(name: Enum, value: f32) callconv(.c) void {
             else => return state.recordError(.invalid_enum),
         };
         if (field.* == value) return;
+
         field.* = value;
     }
+
     fog.updateCoefficients();
     state.fixed_state.changed();
 }
 
 fn glFogfv(name: Enum, values: [*]const f32) callconv(.c) void {
     if (name != 0x0B66) return glFogf(name, values[0]);
+
     const state = current() orelse return;
     state.fixed_state.fog.color = values[0..4].*;
     state.fixed_state.changed();
@@ -834,14 +881,17 @@ fn glFogfv(name: Enum, values: [*]const f32) callconv(.c) void {
 
 fn glColorMaterial(face: Enum, mode: Enum) callconv(.c) void {
     const state = current() orelse return;
+
     // The vanilla client uses one-sided lighting and changes the front material.
     if (face != 0x0404 and face != 0x0408) return state.recordError(.invalid_enum);
+
     const mask: u2 = switch (mode) {
         0x1200 => 1, // GL_AMBIENT
         0x1201 => 2, // GL_DIFFUSE
         0x1602 => 3, // GL_AMBIENT_AND_DIFFUSE
         else => return state.recordError(.invalid_enum),
     };
+
     if (state.fixed_state.material_color_mask != mask) {
         state.fixed_state.material_color_mask = mask;
         state.fixed_state.changed();
@@ -851,8 +901,10 @@ fn glColorMaterial(face: Enum, mode: Enum) callconv(.c) void {
 fn glLightfv(light: Enum, name: Enum, values: [*]const f32) callconv(.c) void {
     const state = current() orelse return;
     if (light < 0x4000 or light > 0x4001) return state.recordError(.invalid_enum);
+
     const target = &state.fixed_state.lights[light - 0x4000];
     const v = values[0..4].*;
+
     switch (name) {
         0x1200 => target.ambient = v,
         0x1201 => target.diffuse = v,
@@ -864,12 +916,14 @@ fn glLightfv(light: Enum, name: Enum, values: [*]const f32) callconv(.c) void {
         },
         else => return state.recordError(.invalid_enum),
     }
+
     state.fixed_state.changed();
 }
 
 fn glLightModelfv(name: Enum, values: [*]const f32) callconv(.c) void {
     const state = current() orelse return;
     if (name != 0x0B53) return state.recordError(.invalid_enum); // GL_LIGHT_MODEL_AMBIENT
+
     state.fixed_state.ambient = values[0..4].*;
     state.fixed_state.changed();
 }
@@ -882,6 +936,7 @@ fn glNormal3f(x: f32, y: f32, z: f32) callconv(.c) void {
 fn glShadeModel(mode: Enum) callconv(.c) void {
     const state = current() orelse return;
     if (mode != 0x1D00 and mode != 0x1D01) return state.recordError(.invalid_enum);
+
     state.fixed_state.flat = mode == 0x1D00;
     state.fixed_state.changed();
 }
@@ -890,6 +945,7 @@ fn glMultiTexCoord2f(unit: Enum, s: f32, t: f32) callconv(.c) void {
     const state = current() orelse return;
     if (unit < texture0 or unit >= texture0 +
         matrix.texture_units) return state.recordError(.invalid_enum);
+
     const slot: geometry.Slot = @enumFromInt(@intFromEnum(geometry.Slot.uv) + unit - texture0);
     setAttribute(state, slot, .{ s, t, 0, 1 });
 }
@@ -901,6 +957,7 @@ fn glTexCoord2f(s: f32, t: f32) callconv(.c) void {
 fn glTexEnvi(target: Enum, name: Enum, value: i32) callconv(.c) void {
     const state = current() orelse return;
     if (target != texture_env or name != texture_env_mode) return state.recordError(.invalid_enum);
+
     const bit = @as(u32, 1) << @as(u5, @intCast(state.matrices.active_texture));
     state.fixed_state.replace_mask = switch (value) {
         0x2100 => state.fixed_state.replace_mask & ~bit, // GL_MODULATE
@@ -947,18 +1004,22 @@ noinline fn recordMatrix(state: *Context, op: lists.MatrixCommand) void {
 
 fn flushListDraws(state: *Context, batch: *geometry.ListBatch) void {
     if (batch.len == 0) return;
+
     defer {
         batch.len = 0;
         batch.vertices = 0;
     }
     const renderer = ensureRenderer(state) orelse return;
     const first = batch.draws[0];
+
     // Rebasing index values can change the effect of an application restart index.
     const primitive_restart = 0x8F9D;
+
     if (batch.len > 1 and state.backend.glIsEnabled(primitive_restart) == 0) {
         const frame = drawState(state, &first.arrays, &state.constants, first.mode, 0, first.count);
         if (renderer.drawListBatch(batch, frame)) |_| return else |_| {}
     }
+
     for (batch.draws[0..batch.len]) |draw| {
         render(state, renderer, &draw.arrays, &state.constants, draw.mode, 0, draw.count);
     }
@@ -982,6 +1043,7 @@ fn execute(
         .draw, .call, .call_offset => {},
         else => flushListDraws(state, pending),
     };
+
     switch (command.*) {
         .matrix => |op| if (state.primitive == null)
             applyMatrix(state, op)
@@ -996,8 +1058,10 @@ fn execute(
                     flushListDraws(state, pending);
                     if (pending.append(draw)) return;
                 }
+
                 flushListDraws(state, pending);
             }
+
             const renderer = ensureRenderer(state) orelse return;
             render(state, renderer, &draw.arrays, &state.constants, draw.mode, 0, draw.count);
         },
@@ -1024,6 +1088,7 @@ fn submit(state: *Context, command: lists.Command) void {
         };
         if (!recording.execute) return;
     }
+
     switch (command) {
         .call, .call_offset => {
             var batch: geometry.ListBatch = .{};
@@ -1062,6 +1127,7 @@ fn glGenLists(range: i32) callconv(.c) u32 {
         state.recordError(.invalid_value);
         return 0;
     }
+
     return state.display_lists.reserve(@intCast(range)) orelse 0;
 }
 
@@ -1071,6 +1137,7 @@ fn glNewList(name: u32, mode: Enum) callconv(.c) void {
     if (mode != 0x1300 and mode != 0x1301) return state.recordError(.invalid_enum);
     if (state.display_lists.recording != null or
         state.primitive != null) return state.recordError(.invalid_operation);
+
     state.display_lists.recording = .{ .name = name, .execute = mode == 0x1301 };
 }
 
@@ -1078,6 +1145,7 @@ fn glEndList() callconv(.c) void {
     const state = current() orelse return;
     if (state.display_lists.recording == null or
         state.primitive != null) return state.recordError(.invalid_operation);
+
     const old = state.display_lists.finish() catch return state.recordError(.out_of_memory);
     if (old) |list| lists.State.free(list, if (state.renderer) |*gpu| gpu else null);
 }
@@ -1094,18 +1162,22 @@ fn glCallList(name: u32) callconv(.c) void {
 fn glCallLists(count: i32, kind: Enum, offsets: ?[*]const u8) callconv(.c) void {
     const state = current() orelse return;
     if (count < 0) return state.recordError(.invalid_value);
+
     const format = std.enums.fromInt(lists.OffsetType, kind) orelse
         return state.recordError(.invalid_enum);
     if (count == 0) return;
+
     const data = offsets orelse return state.recordError(.invalid_value);
     const length: usize = @intCast(count);
     const width = format.width();
+
     if (state.display_lists.recording == null) {
         var batch: geometry.ListBatch = .{};
         for (0..length) |i| {
             executeList(state, state.display_lists.base +% format.read(data +
                 i * width), 0, &batch);
         }
+
         flushListDraws(state, &batch);
     } else if (state.primitive != null) {
         for (0..length) |i| recordPrimitiveStep(state, .{ .call_offset = format.read(data +
@@ -1124,8 +1196,10 @@ fn glListBase(base: u32) callconv(.c) void {
 fn glDeleteLists(first: u32, range: i32) callconv(.c) void {
     const state = current() orelse return;
     if (range < 0) return state.recordError(.invalid_value);
+
     const end = @min(@as(u64, first) + @as(u64, @intCast(range)), @as(u64, std.math.maxInt(u32)) +
         1);
+
     // Most deletes remove a small contiguous run of generated names.
     for (first..end) |id| {
         if (state.display_lists.entries.fetchRemove(@intCast(id))) |entry| {
@@ -1138,6 +1212,7 @@ fn glBegin(mode: Enum) callconv(.c) void {
     const state = current() orelse return;
     if (state.primitive != null) return state.recordError(.invalid_operation);
     if (mode > 7) return state.recordError(.invalid_enum);
+
     state.primitive = mode;
     if (state.display_lists.recording != null) {
         state.recorded_steps.clearRetainingCapacity();
@@ -1162,6 +1237,7 @@ fn renderImmediate(state: *Context, mode: Enum) void {
     const count = std.math.cast(i32, state.immediate.count) orelse
         return state.recordError(.invalid_value);
     if (count == 0) return;
+
     const renderer = ensureRenderer(state) orelse return;
     const arrays = state.immediate.arrays();
     render(state, renderer, &arrays, &state.immediate.first, mode, 0, count);
@@ -1169,6 +1245,7 @@ fn renderImmediate(state: *Context, mode: Enum) void {
 
 fn recordPrimitiveStep(state: *Context, step: lists.PrimitiveStep) void {
     if (state.primitive_recording_failed) return;
+
     state.recorded_steps.append(std.heap.c_allocator, step) catch {
         state.primitive_recording_failed = true;
         state.recordError(.out_of_memory);
@@ -1177,6 +1254,7 @@ fn recordPrimitiveStep(state: *Context, step: lists.PrimitiveStep) void {
 
 fn replayPrimitive(state: *Context, primitive: lists.Primitive, depth: usize) void {
     if (state.primitive != null) return state.recordError(.invalid_operation);
+
     state.immediate.begin(.empty);
     state.primitive = primitive.mode;
     for (primitive.steps) |step| {
@@ -1196,6 +1274,7 @@ fn replayPrimitive(state: *Context, primitive: lists.Primitive, depth: usize) vo
             },
         }
     }
+
     state.primitive = null;
     renderImmediate(state, primitive.mode);
 }
@@ -1208,9 +1287,11 @@ fn storePrimitiveSteps(state: *Context, mode: Enum) void {
 
 fn storePrimitive(state: *Context, mode: Enum) void {
     if (state.primitive_recording_failed) return;
+
     var written: immediate.Fields = .empty;
     var vertex_attributes: immediate.Fields = .empty;
     var vertex_count: usize = 0;
+
     for (state.recorded_steps.items) |step| {
         switch (step) {
             .attribute => |attribute| written.insert(attribute.slot),
@@ -1239,6 +1320,7 @@ fn storePrimitive(state: *Context, mode: Enum) void {
             .call, .call_offset => unreachable,
         }
     }
+
     if (count > 0) {
         const renderer = ensureRenderer(state) orelse return;
         const arrays = state.immediate.arrays();
@@ -1251,8 +1333,10 @@ fn storePrimitive(state: *Context, mode: Enum) void {
             state.copy_read_buffer,
         ) catch
             return state.recordError(.invalid_operation);
+
         submit(state, .{ .draw = draw });
     }
+
     var changed = written.iterator();
     while (changed.next()) |slot| {
         submit(state, .{ .attribute = .{ .slot = slot, .value = values[@intFromEnum(slot)] } });
@@ -1263,6 +1347,7 @@ fn glEnd() callconv(.c) void {
     const state = current() orelse return;
     const mode = state.primitive orelse return state.recordError(.invalid_operation);
     state.primitive = null;
+
     if (state.display_lists.recording != null) {
         storePrimitive(state, mode);
     } else {

@@ -25,6 +25,7 @@ public final class VulkanPresentation {
             fifoSwapchain = info.presentMode() == KHRSurface.VK_PRESENT_MODE_FIFO_KHR
                     ? output.get(output.position()) : 0;
         }
+
         return result;
     }
 
@@ -37,12 +38,15 @@ public final class VulkanPresentation {
         var capabilities = queue.getCapabilities();
         long present = capabilities.vkQueuePresentKHR;
         long address = info.address();
+
         if (Checks.CHECKS) {
             Checks.check(present);
             VkPresentInfoKHR.validate(address);
         }
+
         long timing = capabilities.VK_GOOGLE_display_timing
                 ? capabilities.vkGetPastPresentationTimingGOOGLE : 0;
+
         return StartupSignals.vulkanPresent(queue.getDevice().address(), queue.address(),
                 address, present, timing,
                 info.swapchainCount() == 1 && info.pSwapchains().get(0) == fifoSwapchain);

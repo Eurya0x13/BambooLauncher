@@ -123,6 +123,7 @@ impl ButtonColors {
                         colors.surface.blend(colors.accent.opacity(0.12)),
                     )
                 };
+
                 Self {
                     background: match variant {
                         ButtonVariant::Secondary => colors.surface,
@@ -166,6 +167,7 @@ pub(crate) fn control_glyph(name: IconName, size: Pixels) -> Icon {
     if size > gpui_kit::px(20.) {
         return Icon::new(name);
     }
+
     thread_local! {
         static PATHS: RefCell<HashMap<IconName, SharedString>> = RefCell::default();
     }
@@ -207,6 +209,7 @@ pub(crate) fn play_icon() -> impl IntoElement {
             triangle.line_to(at(14.5, 9.));
             triangle.line_to(at(6., 14.6));
             triangle.close();
+
             if let Ok(path) = triangle.build() {
                 window.paint_path(path, window.text_style().color);
             }
@@ -316,6 +319,7 @@ impl Button {
         scale: f32,
     ) -> Self {
         let width = ICON_INLINE * scale;
+
         Self::labeled_glyph(
             id,
             label,
@@ -353,6 +357,7 @@ impl Button {
             .gap(SPACE_S2)
             .child(TEXT_LABEL.centered_label(div(), label, 1.0))
             .child(inline_icon(IconName::ArrowRight));
+
         Self::with_content(id, label, content)
             .tile()
             .size(ControlSize::Small)
@@ -464,18 +469,21 @@ impl RenderOnce for Button {
             && (window.last_input_was_keyboard() || window.is_a11y_active());
         let ready = self.state == ButtonState::Ready;
         let loading = self.state == ButtonState::Loading;
+
         let (depth, observer) = if ready && !cx.reduce_motion() {
             let (depth, listener) = super::press::feedback(self.id.clone(), window, cx);
             (depth, Some(listener))
         } else {
             (0., None)
         };
+
         let compression = depth.max(0.);
         let ring_outset = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
         let row = matches!(self.selection, Some((_, SelectionStyle::Row)));
         let content_selection = matches!(self.selection, Some((_, SelectionStyle::Content)));
         let selected_row = matches!(self.selection, Some((true, SelectionStyle::Row)));
         let selected = self.selection.is_some_and(|(selected, _)| selected);
+
         let selection = if let Some((selected, _)) = self.selection
             && !content_selection
         {
@@ -483,14 +491,17 @@ impl RenderOnce for Button {
         } else {
             0.
         };
+
         let selectable = self.selection.is_some() && !content_selection;
         let selection_color = self
             .selection_panel
             .map_or(colors.surface_selected, |panel| {
                 super::theme::panel_selection_fill(panel, colors)
             });
+
         let selection_background = |amount| {
             let fill = selection_color.opacity(amount);
+
             if style.background.a == 0.0 {
                 fill
             } else {
@@ -498,11 +509,13 @@ impl RenderOnce for Button {
             }
             .opacity(self.surface_opacity)
         };
+
         // Lists share a continuous surface. Keep the baseline, separators and
         // selection rail stationary even while the press spring settles.
         let list_row =
             row || (self.full_width && self.tile && matches!(self.variant, ButtonVariant::Ghost));
         let row_press = list_row && compression > 0.;
+
         let selected_background = if row_press {
             let base = selection_background(selection);
             if selection > 0. {
@@ -517,6 +530,7 @@ impl RenderOnce for Button {
         } else {
             selection_background(selection)
         };
+
         let preview = |state: StyleRefinement| {
             state
                 .bg(selection_background(1.))
@@ -525,22 +539,26 @@ impl RenderOnce for Button {
         let icon_only = matches!(self.content, ButtonContent::Icon(_));
         let compact_topbar = self.compact_topbar;
         let scale = self.layout_scale;
+
         let min_height = if compact_topbar {
             SHELL_TOPBAR_HEIGHT - STROKE_DIVIDER
         } else {
             self.size.min_height() * scale
         };
+
         let target = min_height.max(CONTROL_DESKTOP_MIN_TARGET * scale);
         let padding = self.padding.unwrap_or(if row {
             (LIST_ACTION_PADDING, LIST_ACTION_PADDING)
         } else {
             (SPACE_S3, SPACE_S1)
         });
+
         let radius = if icon_only || self.tile {
             RADIUS_NONE
         } else {
             RADIUS_MD
         };
+
         let glyph_scale = scale * (1. - 0.08 * depth);
         let content = match self.content {
             ButtonContent::Text => TEXT_LABEL
@@ -576,6 +594,7 @@ impl RenderOnce for Button {
                 .into_any_element(),
             ButtonContent::Custom(content) => content,
         };
+
         let content = if compact_topbar {
             div()
                 .flex()
@@ -613,6 +632,7 @@ impl RenderOnce for Button {
         };
 
         let inset_face = depth != 0. && !compact_topbar && !list_row;
+
         let painted = |color| {
             if inset_face {
                 transparent_black()
@@ -620,6 +640,7 @@ impl RenderOnce for Button {
                 color
             }
         };
+
         let button = BaseButton::new(self.id.clone())
             .track_focus(&focus)
             .when(compact_topbar && selectable, |button| {
@@ -715,6 +736,7 @@ impl RenderOnce for Button {
                             style
                         }
                     };
+
                     button
                         .when(
                             self.selection.is_none()
@@ -725,6 +747,7 @@ impl RenderOnce for Button {
                                 } else {
                                     style.hover
                                 };
+
                                 button.hover(|state| feedback(state, hover))
                             },
                         )
@@ -745,8 +768,10 @@ impl RenderOnce for Button {
                 } else {
                     Pixels::ZERO
                 };
+
                 let x = SPACE_S1 * (if icon_only { 0.45 } else { 0.75 } * depth) - stroke;
                 let y = SPACE_S1 * 0.4 * depth - stroke;
+
                 let fill = if selected && !content_selection {
                     selected_background.blend(colors.accent.opacity(0.12 * compression))
                 } else if selected_background.a == 0. {
@@ -757,6 +782,7 @@ impl RenderOnce for Button {
                         .blend(style.pressed.opacity(compression))
                         .opacity(self.surface_opacity)
                 };
+
                 button.opacity(1. - 0.12 * compression).child(
                     div()
                         .absolute()
@@ -810,6 +836,7 @@ impl RenderOnce for Button {
         } else {
             button
         };
+
         TEXT_LABEL.apply_scaled(button, scale)
     }
 }
@@ -834,10 +861,12 @@ fn icon_tooltip(
     let hover_label = label.clone();
     let button = button
         .hoverable_tooltip(move |window, cx| Tooltip::new(hover_label.clone()).build(window, cx));
+
     if !focus.is_focused(window) || !window.last_input_was_keyboard() {
         dismissed.set(false);
         return button;
     }
+
     if dismissed.get() {
         return button;
     }

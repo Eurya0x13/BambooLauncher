@@ -51,11 +51,14 @@ pub(super) fn catalog(html: &str, game: &str) -> Result<Vec<Release>> {
     let prefix = format!("OptiFine_{game}_");
     let mut releases = Vec::<Release>::new();
     let mut entries = CATALOG_LINKS.captures_iter(html).peekable();
+
     ensure!(entries.peek().is_some(), tr!("OptiFine 官方版本目录无效"));
+
     for link in entries {
         let file = &link[1];
         let stable = !file.starts_with("preview_");
         let candidate = file.strip_prefix("preview_").unwrap_or(file);
+
         if let Some(build) = candidate
             .strip_prefix(&prefix)
             .and_then(|name| name.strip_suffix(".jar"))
@@ -69,7 +72,9 @@ pub(super) fn catalog(html: &str, game: &str) -> Result<Vec<Release>> {
             });
         }
     }
+
     releases.sort_by_key(|release| !release.stable);
+
     Ok(releases)
 }
 
@@ -108,6 +113,7 @@ pub(super) fn prepare(root: &Path, game: &str, build: &str, control: &Control) -
         let mut version = String::new();
         entry.take(48).read_to_string(&mut version)?;
         let version = safe_name(version.trim())?;
+
         Some((
             format!("optifine:launchwrapper-of:{version}"),
             format!("launchwrapper-of-{version}.jar"),
@@ -120,10 +126,12 @@ pub(super) fn prepare(root: &Path, game: &str, build: &str, control: &Control) -
     } else {
         None
     };
+
     if let Some((name, entry)) = wrapper {
         let path = Path::new("libraries").join(coordinate_path(&name)?);
         let mut file = jar.by_name(&entry)?;
         let size = file.size();
+
         ensure!(size <= 1024 * 1024, tr!("OptiFine 安装文件无效"));
         let digest =
             files::publish_if_damaged(&root.join(&path), &mut file, None, Some(size), control)?;
@@ -148,6 +156,7 @@ pub(super) fn prepare(root: &Path, game: &str, build: &str, control: &Control) -
         library,
     }));
     plan.embedded = embedded;
+
     Ok(plan)
 }
 
@@ -170,6 +179,7 @@ impl OptiFine {
     ) -> Result<BTreeMap<PathBuf, FileDigest>> {
         let stage = tempfile::tempdir_in(root)?;
         let result = stage.path().join("OptiFine.jar");
+
         if self.patch {
             crate::minecraft::download::require(control, vanilla.strip_prefix(root)?)?;
             let mut command = java::java_command(&runtime.executable);
@@ -189,6 +199,7 @@ impl OptiFine {
         } else {
             fs::copy(self.installer.path(), &result)?;
         }
+
         let mut file = File::open(result)?;
         ensure!(
             ZipArchive::new(&mut file)?
@@ -200,6 +211,7 @@ impl OptiFine {
         crate::minecraft::download::require(control, &self.library)?;
         let digest =
             files::publish_if_damaged(&root.join(&self.library), &mut file, None, None, control)?;
+
         Ok(BTreeMap::from([(self.library.clone(), digest)]))
     }
 }

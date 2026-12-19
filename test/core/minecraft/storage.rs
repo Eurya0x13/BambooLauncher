@@ -5,6 +5,7 @@ use anyhow::Result;
 fn counts_group_totals_once_and_sorts_instances_by_size() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
+
     for (file, n) in [
         ("minecraft/assets/objects/22/object", 31),
         ("minecraft/versions/1.21.4/game.jar", 22),
@@ -22,6 +23,7 @@ fn counts_group_totals_once_and_sorts_instances_by_size() -> Result<()> {
         fs::create_dir_all(p.parent().unwrap())?;
         fs::write(p, vec![1; n])?;
     }
+
     let r = scan(root)?;
     assert_eq!(
         (r.usage.bytes, r.usage.files, r.usage.skipped),
@@ -38,6 +40,7 @@ fn counts_group_totals_once_and_sorts_instances_by_size() -> Result<()> {
     assert_eq!(instances.children[0].usage.bytes, 13);
     let disk = r.capacity.unwrap();
     assert!(disk.total > 0 && disk.total >= disk.available);
+
     Ok(())
 }
 
@@ -47,6 +50,7 @@ fn missing_data_is_not_created_by_scan() -> Result<()> {
     let path = tmp.path().join("not-created");
     assert_eq!(scan(&path)?.usage.files, 0);
     assert!(!path.exists());
+
     Ok(())
 }
 
@@ -67,5 +71,6 @@ fn skips_links_at_all_depths_without_counting_external_data() -> Result<()> {
     let r = scan(&p)?;
     assert_eq!((r.usage.bytes, r.usage.files, r.usage.skipped), (0, 0, 3));
     assert!(scan(&p.join("shared-game")).is_err());
+
     Ok(())
 }

@@ -54,6 +54,7 @@ fn discard_report(state: &mut Option<State>) -> bool {
         *state = None;
         return true;
     }
+
     false
 }
 
@@ -77,17 +78,21 @@ impl AppShell {
                 self.detail.health =
                     Some(State::Error(tr!("实例正在使用，请稍后重新检查。").into()));
             }
+
             return;
         }
+
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let (Some(directory), Some(content)) = (
             instance.directory.clone(),
             instance.content_directory().map(ToOwned::to_owned),
         ) else {
             return;
         };
+
         let global = &self.game_settings.saved;
         let mut req = Request {
             root: match minecraft::data_dir() {
@@ -118,20 +123,24 @@ impl AppShell {
             login: Default::default(),
             server: None,
         };
+
         self.repairing.insert(content.clone());
         self.detail.health = Some(State::Running(repair, Box::default()));
         reset_scroll(&self.detail.scroll);
+
         // Four engine checks and the mod audit stream back before the final log lookup.
         let (send, updates) = async_channel::unbounded();
         let work = cx.background_executor().spawn(async move {
             let progress = |check: health::Check<'_>| {
                 let _ = send.try_send(check_row(check));
             };
+
             if repair {
                 health::repair_with_progress(&mut req, progress)?;
             } else {
                 health::inspect_with_progress(&req, progress)?;
             }
+
             let mods = diagnostics::audit(
                 &req.content.join("game/mods"),
                 req.loader,
@@ -169,6 +178,7 @@ impl AppShell {
                     None
                 }
             };
+
             Ok::<_, anyhow::Error>(Summary {
                 entries: Vec::new(),
                 mod_findings: findings,
@@ -192,9 +202,11 @@ impl AppShell {
                     }
                 });
             }
+
             let result = work.await;
             let _ = view.update(cx, |view, cx| {
                 view.repairing.remove(&content);
+
                 if view.detail.instance == Some(id)
                     && let Some(State::Running(_, partial)) = &mut view.detail.health
                 {
@@ -210,6 +222,7 @@ impl AppShell {
                 } else if repair {
                     view.notify_success(tr!("实例复检完成"), cx);
                 }
+
                 cx.notify();
             });
         })
@@ -229,9 +242,11 @@ impl AppShell {
     pub(super) fn health_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
         let busy = self.instance_busy(id);
         let mut panel = column().gap(SPACE_S2);
+
         let Some(state) = &self.detail.health else {
             return panel.child(muted(tr!("实例还未安装完成"), cx));
         };
+
         let repair = Button::new("repair-instance", tr!("修复并复检"))
             .tile().variant(ButtonVariant::Primary)
             .state(ButtonState::disabled_if(busy)).on_click(cx.listener(move |view, _, win, cx| {
@@ -255,9 +270,11 @@ impl AppShell {
             (IconName::ScrollText, tr!("最近一次异常退出")),
         ];
         let colors = palette(cx);
+
         for (index, (glyph, label)) in labels.into_iter().enumerate() {
             let completed = summary.entries.get(index);
             let active = index == summary.entries.len();
+
             let (tone, description) = match completed {
                 Some((tone, text)) => (*tone, text.as_str()),
                 None if active => (
@@ -270,6 +287,7 @@ impl AppShell {
                 ),
                 None => (StatusTone::Neutral, tr!("等待检查")),
             };
+
             let mark = div()
                 .size(BUTTON_SMALL)
                 .flex_shrink_0()
@@ -278,11 +296,13 @@ impl AppShell {
                 .justify_center()
                 .bg(colors.surface_selected)
                 .text_color(colors.accent);
+
             let mark = if active {
                 mark.child(crate::design_system::loading_spinner(ICON_MEDIUM, cx))
             } else {
                 mark.child(icon(glyph))
             };
+
             let mut item = row()
                 .w_full()
                 .border(STROKE_CONTROL)
@@ -296,6 +316,7 @@ impl AppShell {
                         .child(status(label, tone, cx))
                         .child(TEXT_CAPTION.apply(muted(description.to_owned(), cx))),
                 );
+
             if index == 4 && summary.mod_findings {
                 item = item.child(
                     Button::new("health-mods", tr!("检查依赖"))
@@ -304,6 +325,7 @@ impl AppShell {
                         .on_click(cx.listener(move |v, _, win, cx| v.open_mod_audit(id, win, cx))),
                 );
             }
+
             if index == 5
                 && let Some(record) = summary.failure
             {
@@ -317,8 +339,10 @@ impl AppShell {
                         })),
                 );
             }
+
             panel = panel.child(item);
         }
+
         if matches!(state, State::Ready(_))
             && summary
                 .entries
@@ -328,6 +352,7 @@ impl AppShell {
         {
             panel = panel.child(row().justify_end().child(repair));
         }
+
         #[cfg(target_os = "android")]
         if let Some(advice) = &summary.advice
             && self
@@ -337,6 +362,7 @@ impl AppShell {
         {
             panel = panel.child(self.advice_button(id, advice, busy, cx));
         }
+
         panel
     }
 }

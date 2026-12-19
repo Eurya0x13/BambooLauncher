@@ -23,13 +23,16 @@ static void atlasReplay() {
     std::array<std::vector<std::uint8_t>, levels> expected;
     packed::Plan plan;
     std::size_t regionCount = 0;
+
     for (int level = 0; level < levels; ++level) {
         const auto pitch = packed::BytesPerTexel * (atlasWidth >> level);
         const auto size = pitch * (atlasHeight >> level);
         shadow[level].resize(size);
+
         for (std::size_t i = 0; i < size; ++i) {
             shadow[level][i] = static_cast<std::uint8_t>(i * 151 + (i / pitch) * 17 + level);
         }
+
         original[level].assign(size, 91);
         expected[level] = original[level];
         for (const auto& rect : rects) {
@@ -37,8 +40,10 @@ static void atlasReplay() {
             const int width = rect[2] >> level, height = rect[3] >> level;
             const auto offset = y * pitch + x * packed::BytesPerTexel;
             const auto* pixels = shadow[level].data() + offset;
+
             plan.Add({pixels, pitch, level, x, y, width, height}, true);
             ++regionCount;
+
             for (int row = 0; row < height; ++row) {
                 std::memcpy(expected[level].data() + offset + row * pitch, pixels + row * pitch,
                             width * packed::BytesPerTexel);
@@ -53,6 +58,7 @@ static void atlasReplay() {
     std::vector<std::uint8_t> page(static_cast<std::size_t>(packed::PageSide) * packed::PageSide *
                                    packed::BytesPerTexel);
     std::vector<bool> occupied(static_cast<std::size_t>(packed::PageSide) * packed::PageSide);
+
     packedPage.Write(page.data());
     for (const auto& copy : packedPage.copies) {
         const auto& region = copy.region;
@@ -61,11 +67,13 @@ static void atlasReplay() {
         const auto pitch = packed::BytesPerTexel * (atlasWidth >> region.level);
         auto* dest = original[region.level].data() + region.y * pitch +
             region.x * packed::BytesPerTexel;
+
         for (int row = 0; row < region.height; ++row) {
             const auto pixel = static_cast<std::size_t>(copy.y + row) * packed::PageSide + copy.x;
             std::memcpy(dest + row * pitch,
                         page.data() + (copy.y + row) * pagePitch + copy.x * packed::BytesPerTexel,
                         region.width * packed::BytesPerTexel);
+
             for (int column = 0; column < region.width; ++column) {
                 assert(!occupied[pixel + column]);
                 occupied[pixel + column] = true;
@@ -93,6 +101,7 @@ static void rejectsExpensiveOrUnsupportedBatches() {
 static void splitMipUploads() {
     constexpr int atlasWidth = 1024;
     constexpr int atlasHeight = 512;
+
     // Eight sprite writes across five mips exceed the shared page's region cap.
     // The two groups are separated vertically and overlap on X.
     constexpr boxes::Box sprites[] = {
@@ -100,10 +109,12 @@ static void splitMipUploads() {
         {96, 32, 112, 48}, {60, 336, 76, 352}, {192, 16, 208, 32}, {112, 352, 128, 368},
     };
     constexpr std::size_t count = std::size(sprites);
+
     for (int level = 0; level < 5; ++level) {
         const int width = atlasWidth >> level, height = atlasHeight >> level;
         std::vector<std::uint32_t> before(static_cast<std::size_t>(width) * height);
         for (std::size_t i = 0; i < before.size(); ++i) before[i] = 0x7fcc4321u ^ (i * 513);
+
         auto shadow = before;
         auto actual = before;
         std::array<boxes::Box, boxes::MaxRegions> footprint;
@@ -112,10 +123,12 @@ static void splitMipUploads() {
                 rect.bottom >> level};
         };
         auto bounds = shift(sprites[0]);
+
         for (std::size_t i = 0; i < count; ++i) {
             const auto rect = shift(sprites[i]);
             footprint[i] = rect;
             bounds = boxes::Union(bounds, rect);
+
             for (int y = rect.top; y < rect.bottom; ++y) {
                 for (int x = rect.left; x < rect.right; ++x) {
                     shadow[y * width + x] ^= (0xffeedd11u + i);
@@ -126,11 +139,13 @@ static void splitMipUploads() {
         const auto plan = boxes::Split(bounds, footprint, count);
         const auto upload = [&](boxes::Box rect) {
             assert(rect.left >= 0 && rect.top >= 0 && rect.right <= width && rect.bottom <= height);
+
             for (int y = rect.top; y < rect.bottom; ++y) {
                 const auto offset = y * width + rect.left;
                 std::copy_n(shadow.data() + offset, rect.right - rect.left, actual.data() + offset);
             }
         };
+
         if (level < 2) {
             assert(plan);
             const auto& [first, second] = *plan;
@@ -142,6 +157,7 @@ static void splitMipUploads() {
             assert(!plan);
             upload(bounds);
         }
+
         assert(actual == shadow);
     }
 }

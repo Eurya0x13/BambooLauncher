@@ -211,9 +211,11 @@ impl TouchWidget {
         self.hitbox_pad = finite_or(self.hitbox_pad, 6.0).clamp(0.0, 24.0);
         self.opacity = finite_or(self.opacity, 0.78).clamp(0.15, 1.0);
         self.deadzone = finite_or(self.deadzone, 0.18).clamp(0.08, 0.45);
+
         if self.label.len() > 64 {
             self.label = self.label.chars().take(24).collect();
         }
+
         if self.description.len() > 160 {
             self.description = self.description.chars().take(64).collect();
         }
@@ -276,21 +278,26 @@ impl Default for TouchProfile {
 impl TouchProfile {
     pub fn sanitize(&mut self) {
         self.look.clamp();
+
         if let Some(position) = &mut self.settings_button {
             position.x = finite_or(position.x, 12.0).clamp(-400.0, 1600.0);
             position.y = finite_or(position.y, 8.0).clamp(-400.0, 1000.0);
         }
+
         if let Some(style) = &mut self.input_button {
             style.x = finite_or(style.x, 60.0).clamp(-400.0, 1600.0);
             style.y = finite_or(style.y, 8.0).clamp(-400.0, 1000.0);
             style.size = finite_or(style.size, 40.0).clamp(32.0, 80.0);
             style.opacity = finite_or(style.opacity, 0.85).clamp(0.15, 1.0);
         }
+
         self.widgets.truncate(MAX_WIDGETS);
+
         for (index, widget) in self.widgets.iter_mut().enumerate() {
             if widget.id.trim().is_empty() {
                 widget.id = format!("widget-{}", index + 1);
             }
+
             widget.clamp();
         }
     }
@@ -328,6 +335,7 @@ impl TouchControlsStore {
         let two_finger = preset_profile(PresetKind::TwoFinger, zh);
         let four_finger = preset_profile(PresetKind::FourFinger, zh);
         let classic_dpad = preset_profile(PresetKind::ClassicDpad, zh);
+
         Self {
             version: SCHEMA_VERSION,
             active_profile_id: two_finger.id.clone(),
@@ -338,19 +346,24 @@ impl TouchControlsStore {
     pub fn sanitize(&mut self, language: &str) {
         self.version = SCHEMA_VERSION;
         self.profiles.truncate(MAX_PROFILES);
+
         if self.profiles.is_empty() {
             *self = Self::default_for_language(language);
             return;
         }
+
         for (index, profile) in self.profiles.iter_mut().enumerate() {
             if profile.id.trim().is_empty() {
                 profile.id = format!("profile-{}", index + 1);
             }
+
             if profile.name.trim().is_empty() {
                 profile.name = format!("Profile {}", index + 1);
             }
+
             profile.sanitize();
         }
+
         if !self
             .profiles
             .iter()
@@ -385,12 +398,15 @@ impl TouchControlsStore {
             self.active_profile_id = existing.id.clone();
             return;
         }
+
         let zh = language.starts_with("zh");
         let fresh = preset_profile(preset, zh);
         let id = fresh.id.clone();
+
         if self.profiles.len() >= MAX_PROFILES {
             return;
         }
+
         self.profiles.push(fresh);
         self.active_profile_id = id;
     }
@@ -405,6 +421,7 @@ impl TouchControlsStore {
             other => other,
         };
         let mut fresh = preset_profile(preset, zh);
+
         fresh.id = id;
         fresh.name = name;
         *active = fresh;
@@ -430,6 +447,7 @@ impl TouchControlsStore {
             .context("布局方案不存在")?;
         self.profiles.remove(index);
         self.active_profile_id = self.profiles[index.min(self.profiles.len() - 1)].id.clone();
+
         Ok(())
     }
 
@@ -437,6 +455,7 @@ impl TouchControlsStore {
         ensure!(self.profiles.len() < MAX_PROFILES, "已达到布局方案数量上限");
         let zh = language.starts_with("zh");
         let mut copy = self.active().clone();
+
         // A deleted profile may still be referenced by an instance.
         copy.id = format!("custom-{}", uuid::Uuid::new_v4());
         copy.name = (self.profiles.len() + 1..)
@@ -453,6 +472,7 @@ impl TouchControlsStore {
         let id = copy.id.clone();
         self.profiles.push(copy);
         self.active_profile_id = id.clone();
+
         Ok(id)
     }
 
@@ -461,16 +481,19 @@ impl TouchControlsStore {
         profile.sanitize();
         ensure!(!profile.widgets.is_empty(), "布局中至少需要一个控件");
         ensure!(self.profiles.len() < MAX_PROFILES, "已达到布局方案数量上限");
+
         if profile.id.trim().is_empty() || self.profiles.iter().any(|p| p.id == profile.id) {
             profile.id = (1..)
                 .map(|suffix| format!("import-{suffix}"))
                 .find(|id| self.profiles.iter().all(|p| p.id != *id))
                 .expect("a bounded profile list cannot exhaust IDs");
         }
+
         let id = profile.id.clone();
         self.profiles.push(profile);
         self.active_profile_id = id.clone();
         self.sanitize(language);
+
         Ok(id)
     }
 
@@ -483,6 +506,7 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
     let Some(path) = path else {
         return TouchControlsStore::default_for_language(language);
     };
+
     match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<TouchControlsStore>(&text) {
             Ok(mut store) => {
@@ -500,9 +524,11 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
         Err(error) if error.kind() == ErrorKind::NotFound => {
             let mut store = TouchControlsStore::default_for_language(language);
             let legacy_path = path.with_file_name("touch-layout.lua");
+
             if legacy_path.is_file() {
                 let widgets = crate::scripting::touch_layout::load(Some(&legacy_path), language)
                     .and_then(|json| Ok(serde_json::from_str::<Vec<TouchWidget>>(&json)?));
+
                 match widgets {
                     Ok(widgets) => {
                         let mut profile = TouchProfile {
@@ -523,6 +549,7 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
                             },
                             widgets,
                         };
+
                         profile.sanitize();
                         store.active_profile_id.clone_from(&profile.id);
                         store.profiles.push(profile);
@@ -530,6 +557,7 @@ pub fn load_store(path: Option<&Path>, language: &str) -> TouchControlsStore {
                     Err(error) => eprintln!("Unable to import touch-layout.lua: {error:#}"),
                 }
             }
+
             store
         }
         Err(error) => {
@@ -554,6 +582,7 @@ pub fn save_store(path: &Path, store: &TouchControlsStore) -> Result<()> {
     tmp.write_all(&serde_json::to_vec_pretty(&sanitized)?)?;
     tmp.as_file().sync_all()?;
     tmp.persist(path)?;
+
     Ok(())
 }
 
@@ -1157,6 +1186,7 @@ pub fn preset_profile(preset: PresetKind, zh: bool) -> TouchProfile {
             ]
         }
     };
+
     widgets.extend(menu_assist_widgets(zh));
 
     let (id, name) = match preset {
@@ -1217,6 +1247,7 @@ mod tests {
             x: 32.0,
             y: 16.0,
         };
+
         assert!(store.active().settings_button.is_none());
         store.active_mut().settings_button = Some(position);
         store.sanitize("en-US");
@@ -1294,6 +1325,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("controls.json");
         let store = TouchControlsStore::default_for_language("en-US");
+
         save_store(&path, &store).unwrap();
         let read = |id: &str| -> TouchProfile {
             serde_json::from_str(&layout_for_instance(Some(&path), "en-US", Some(id)).unwrap())
@@ -1315,6 +1347,7 @@ mod tests {
             store.active_profile_id = profile.id.clone();
             assert!(store.delete_active(&profile.id).is_err());
         }
+
         let first = store.duplicate_active("zh-CN").unwrap();
         let second = store.duplicate_active("zh-CN").unwrap();
         assert!(store.delete_active(&first).is_err());
@@ -1342,6 +1375,7 @@ mod tests {
         let path = dir.join("touch-controls.json");
 
         let mut store = TouchControlsStore::default_for_language("zh-CN");
+
         store.select_preset(PresetKind::FourFinger, "zh-CN");
         store.active_mut().look.sensitivity_x = 1.45;
         store.active_mut().look.accel_mode = LookAccelMode::Speed;
@@ -1355,6 +1389,7 @@ mod tests {
         let exported = loaded.export_active_json().unwrap();
         let mut imported = TouchControlsStore::default_for_language("zh-CN");
         let new_id = imported.import_profile_json(&exported, "zh-CN").unwrap();
+
         assert_eq!(imported.active().id, new_id);
         assert_eq!(imported.profiles.len(), 4);
 

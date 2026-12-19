@@ -85,6 +85,7 @@ impl Admission {
                     request,
                 };
             }
+
             let key = (request.priority, state.next);
             state.next += 1;
             state.pending.insert(key, request);
@@ -94,6 +95,7 @@ impl Admission {
             admission: self,
             key: Some(key),
         };
+
         loop {
             {
                 let mut state = self.state.lock().unwrap();
@@ -101,6 +103,7 @@ impl Admission {
                     .pending
                     .iter()
                     .find(|(_, request)| state.fits(**request));
+
                 if first.is_some_and(|(first, _)| *first == key) {
                     state.pending.remove(&key);
                     state.reserve(request);
@@ -112,6 +115,7 @@ impl Admission {
                     };
                 }
             }
+
             // The sender lives for the lifetime of the queue.
             changes.changed().await.expect("download queue closed");
         }
@@ -143,6 +147,7 @@ impl Drop for Permit<'_> {
         state.files -= 1;
         state.large -= usize::from(self.request.large);
         state.bytes -= self.request.bytes;
+
         if !state.pending.is_empty() {
             self.admission.changed.send_replace(());
         }
@@ -178,8 +183,10 @@ impl Candidate {
         if self.permit.borrow().is_some() {
             return Ok(());
         }
+
         loop {
             control.ready().await?;
+
             match control
                 .until_interrupted(self.window.clone().acquire_owned())
                 .await
@@ -206,6 +213,7 @@ impl<'a> FileAdmission<'a> {
         let active = control
             .until_interrupted(control.admission.acquire(request))
             .await?;
+
         Ok(Self {
             request,
             active: Some(active),
@@ -215,18 +223,23 @@ impl<'a> FileAdmission<'a> {
 
     pub(super) async fn wait(&mut self, delay: Duration, control: &'a Control) -> Result<()> {
         self.active.take();
+
         if let Some(candidate) = self.candidate {
             candidate.park();
         }
+
         control.until_interrupted(tokio::time::sleep(delay)).await?;
+
         if let Some(candidate) = self.candidate {
             candidate.enter(control).await?;
         }
+
         self.active = Some(
             control
                 .until_interrupted(control.admission.acquire(self.request))
                 .await?,
         );
+
         Ok(())
     }
 }

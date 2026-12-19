@@ -41,10 +41,12 @@ static void correct_phase(uint32_t id, int64_t actual) {
     const unsigned i = id % TIMING_CAPACITY;
     const int64_t panel = cadence.plan.panel_ns;
     if (!panel || cadence.history[i].id != id || !cadence.history[i].target) return;
+
     // A delayed receipt can describe a missed refresh. Only feed sub-period
     // error back into the threshold, never shift the grid by a whole refresh.
     const int64_t delta = actual - cadence.history[i].target;
     const int64_t error = delta % panel;
+
     // Move the next draw earlier when the buffer missed its slot. Relax
     // gradually on clean presents, independently of the timestamp phase.
     if (delta > panel / 2) {
@@ -54,7 +56,9 @@ static void correct_phase(uint32_t id, int64_t actual) {
         cadence.advance_ns -= panel / 128;
         if (cadence.advance_ns < 0) cadence.advance_ns = 0;
     }
+
     cadence.history[i].target = 0;
+
     if (error >= -panel / 4 && error <= panel / 4)
         cadence.phase_ns += (error - cadence.phase_ns) / 4;
 }
@@ -62,21 +66,28 @@ static void correct_phase(uint32_t id, int64_t actual) {
 static int64_t choose_time(unsigned cap, bool native) {
     const BambooDisplayTiming mode = cap ? bamboo_display_timing() : (BambooDisplayTiming){0};
     const bool enabled = cap && mode.effective_millihz > (int)cap + 500;
+
     // Kopper shares the GL controller's subscription.
     if (native) bamboo_request_display_timeline(enabled);
+
     BambooFrameSchedule *plan = &cadence.plan;
     if ((plan->revision || plan->target_millihz) &&
         (plan->revision != mode.revision || plan->target_millihz != cap))
         memset(&cadence, 0, sizeof(cadence));
+
     if (!enabled) return 0;
+
     BambooDisplaySlot slots[BAMBOO_DISPLAY_SLOTS];
     const size_t count = bamboo_display_slots(slots);
+
     // The schedule is cleared on every swapchain retirement, including handle reuse.
     const BambooFrameSurface surface = {1, 1};
+
     if (bamboo_frame_schedule_choose(plan, surface, mode, 1, cap, bamboo_monotonic_ns(),
             1000000, NULL, slots, count) != BAMBOO_PLAN_SELECTED ||
         bamboo_frame_schedule_verify(plan, surface, bamboo_display_revision(),
             bamboo_monotonic_ns(), NULL) != BAMBOO_PLAN_VERIFIED) return 0;
+
     return plan->slot.present_ns - plan->panel_ns / 2 + cadence.phase_ns;
 }
 #endif
@@ -90,6 +101,7 @@ static bool uses_game_timing(const VkPresentInfoKHR *info) {
     for (const VkBaseInStructure *entry = info->pNext; entry; entry = entry->pNext) {
         if (entry->sType == VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE) return true;
     }
+
     return false;
 }
 
@@ -100,26 +112,32 @@ static void record_present_times(VkDevice device, uint64_t hud_epoch,
     const VkResult result = timing(device, sampling.swapchain, &size, history);
     int64_t timestamps[TIMING_CAPACITY];
     unsigned count = 0;
+
     if (result == VK_SUCCESS || result == VK_INCOMPLETE) {
         for (uint32_t i = 0; i < size; ++i) {
             // Exclude timing left by the previous HUD visibility epoch and
             // timestamp sentinels. Unsigned differences also handle ID wrap.
             const uint32_t offset = history[i].presentID - sampling.base_id;
             const uint64_t actual = history[i].actualPresentTime;
+
             if (!offset || offset > present_id - sampling.base_id || !actual || actual > INT64_MAX)
                 continue;
 #if BAMBOO_ANDROID_DEADLINE_PACING
             correct_phase(history[i].presentID, (int64_t)actual);
 #endif
             unsigned position = count++;
+
             while (position && timestamps[position - 1] > (int64_t)actual) {
                 timestamps[position] = timestamps[position - 1];
                 position--;
             }
+
             timestamps[position] = (int64_t)actual;
         }
     }
+
     sampling.empty_polls = count ? 0 : sampling.empty_polls + 1;
+
     if (count && !sampling.logged_active) {
         sampling.logged_active = true;
         RATES_LOG("BAMBOO_FRAME_RATES vulkan_timing=active");
@@ -127,6 +145,7 @@ static void record_present_times(VkDevice device, uint64_t hud_epoch,
         sampling.logged_empty = true;
         RATES_LOG("BAMBOO_FRAME_RATES vulkan_timing=empty_history polls=%u", sampling.empty_polls);
     }
+
     if (hud_epoch)
         bamboo_frame_rates_record_vulkan(hud_epoch, timestamps, count, result != VK_SUCCESS);
 }
@@ -160,13 +179,16 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFps
         sampling.logged_empty = false;
         sampling.logged_active = false;
     }
+
     if (!timing && !sampling.logged_unavailable) {
         sampling.logged_unavailable = true;
         RATES_LOG("BAMBOO_FRAME_RATES vulkan_timing=unavailable");
     }
+
     // Some WSI implementations advertise the extension and leave history empty.
     const bool sampling_available = timing && sampling.empty_polls < EMPTY_POLL_LIMIT;
     if (sampling_available && uses_game_timing(info)) sampling.game_timing = true;
+
     const bool tagged = sampling_available && !sampling.game_timing;
     int64_t desired = 0;
 #if BAMBOO_ANDROID_DEADLINE_PACING
@@ -179,6 +201,7 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFps
         .pNext = info->pNext, .swapchainCount = 1, .pTimes = &stamp,
     };
     VkPresentInfoKHR timed = *info;
+
     timed.pNext = &times;
     const VkResult result = present(queue, tagged ? &timed : info);
     const bool ok = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
@@ -189,6 +212,7 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFps
         const unsigned i = stamp.presentID % TIMING_CAPACITY;
         cadence.history[i].id = stamp.presentID;
         cadence.history[i].target = plan->slot.present_ns;
+
         if (receipt && plan->vblanks >= 2) *receipt = (BambooFpsSlot){
             .deadline_ns = plan->cutoff_ns, .period_ns = plan->period_ns,
             .advance_ns = cadence.advance_ns,
@@ -204,5 +228,6 @@ VkResult bamboo_vulkan_queue_present(uint64_t hud_epoch, unsigned cap, BambooFps
             bamboo_frame_rates_record_vulkan(hud_epoch, NULL, 0, false);
         }
     }
+
     return result;
 }

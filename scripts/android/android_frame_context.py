@@ -30,6 +30,7 @@ def number(value):
 
 def observations(folder, processor, rates):
     offset = rates["window_boot_ns"][0] - rates["window_monotonic_ns"][0]
+
     return query(processor, folder / "frames.pftrace", f"""
         SELECT s.id AS slice_id, s.name, t.tid, s.ts - {offset} AS start, s.dur
         FROM slice s JOIN thread_track tt ON tt.id = s.track_id JOIN thread t USING (utid)
@@ -45,6 +46,7 @@ def observations(folder, processor, rates):
 def game_work(rows, game_frames, window=None):
     samples = set()
     spans = defaultdict(list)
+
     for row in rows:
         tid = int(row["tid"])
         if match := WORK_SAMPLE.fullmatch(row["name"]):
@@ -61,16 +63,20 @@ def game_work(rows, game_frames, window=None):
         key = frame["tid"], frame["id"]
         if key not in samples:
             continue
+
         begin = [e["monotonic_ns"] for e in frame["events"] if e["phase"] == "tick_begin"]
         end = [e["monotonic_ns"] for e in frame["events"] if e["phase"] == "tick_end"]
+
         if len(begin) == len(end) == 1 and begin[0] < end[0]:
             starts[key[0]].append((begin[0], end[0], key))
 
     linked = defaultdict(list)
     unlinked = omitted = 0
+
     for tid, scopes in spans.items():
         intervals = sorted(starts[tid])
         lefts = [left for left, _, _ in intervals]
+
         for scope in scopes:
             i = bisect_right(lefts, scope["start_ns"]) - 1
             if (i < 0 or scope["end_ns"] > intervals[i][1]
@@ -81,7 +87,9 @@ def game_work(rows, game_frames, window=None):
                 else:
                     unlinked += 1
                 continue
+
             linked[intervals[i][2]].append(scope)
+
     return samples, linked, unlinked, omitted
 
 
@@ -91,9 +99,11 @@ def timeline_markers(rows):
     physical_frames = defaultdict(set)
     waits = defaultdict(list)
     misses = defaultdict(list)
+
     for row in rows:
         name = row["name"]
         stamp, tid = int(row["start"]), int(row["tid"])
+
         if match := FRAME_TIMESTAMP.fullmatch(name):
             known_at[(*map(int, match.groups()[:3]), match[4])].append((stamp, tid, int(match[5])))
         elif match := FRAME_SWAP.fullmatch(name):
@@ -107,6 +117,7 @@ def timeline_markers(rows):
         elif name.startswith("BF_MISS "):
             frame_id, previous, checked, _ = map(int, name.split()[1:])
             misses[frame_id].append((tid, previous, checked))
+
     return known_at, swap_slices, physical_frames, waits, misses
 
 
@@ -115,15 +126,21 @@ def swappy_wait(frame, render_tid, bindings, egl_occurrences, waits, misses):
     eid = frame["egl_frame_id"]
     checks = [c for c in misses.get(eid, ())
               if c[0] == render_tid and c[2] <= frame["swap_begin_monotonic_ns"]]
+
     if not checks:
         return {"status": "no_observed_check"}
+
     if len(bindings) != 1 or egl_occurrences[eid] != 1 or len({c[1] for c in checks}) != 1:
         return {"status": "ambiguous_egl_binding"}
+
     _, previous, checked = min(checks, key=lambda row: row[2])
     results = waits.get(previous, ())
+
     if egl_occurrences[previous] != 1 or len(results) != 1 or previous == eid:
         return {"status": "unmatched_fence", "previous_fence_egl_frame_id": previous}
+
     observed, waiter_tid, result, returned = results[0]
+
     return {
         "status": "wait_return_observed" if result == SWAPPY_WAIT_SATISFIED
                 else "wait_without_signal",
@@ -156,24 +173,29 @@ def gpu_evidence(folder, processor, rates):
         FROM gpu_slice gpu JOIN process p USING (upid)
         WHERE p.pid = {int(rates["pid"])} AND gpu.ts < {end} AND gpu.ts+gpu.dur >= {start}
     """)
+
     return rows, {name: int(value) for name, value in coverage.items()}
 
 
 def unique_gpu_links(rows, owner):
     cpu_ends_by_gpu = defaultdict(set)
     jobs = {}
+
     for row in rows:
         gpu = int(row["gpu_id"])
         cpu_ends_by_gpu[gpu].add(int(row["cpu_id"]))
         jobs[gpu] = row
+
     by_frame = defaultdict(list)
     for gpu, producer_ids in cpu_ends_by_gpu.items():
         keys = {owner.get(i) for i in producer_ids}
         if len(keys) != 1 or None in keys:
             continue
+
         key, = keys
         row = jobs[gpu]
         begin = int(row["start"])
+
         by_frame[key].append({
             "source": "Perfetto flow from CPU submission scope",
             "gpu_slice_id": gpu, "cpu_slice_ids": sorted(producer_ids),
@@ -181,6 +203,7 @@ def unique_gpu_links(rows, owner):
             "hardware_queue_id": number(row["hw_queue_id"]),
             "start_ns": begin, "end_ns": begin+int(row["dur"]),
         })
+
     return by_frame
 
 
@@ -190,6 +213,7 @@ def stamp_event(data, marks, key, token):
     emissions = [(stamp, tid) for stamp, tid, raw in source
                  if raw == value and stamp >= value] if value is not None else []
     observed, tid = min(emissions) if emissions else (None, None)
+
     return {**data, "source": "eglGetFrameTimestampsANDROID",
             "first_visible_ns": observed, "observer_thread_id": tid}
 
@@ -203,9 +227,11 @@ def build_context(folder, processor):
     attempts = {a["id"]: a for a in host.get("attempts", ())}
     game = {(f["tid"], f["id"]): f["events"] for f in host.get("game_frames", ())}
     present_scopes = defaultdict(list)
+
     for scope in host.get("scopes", ()):
         if scope["event"] == "mgl_present":
             present_scopes[scope["host_attempt_id"]].append(scope)
+
     frames = rates["frame_timeline"]["frames"]
     intervals = {i: a["swap_interval_request"] for i, a in attempts.items()}
     plans, candidates = trace_inputs(folder, processor, rates)
@@ -221,31 +247,38 @@ def build_context(folder, processor):
                                for f in frames if (a := attempts.get(f.get("host_attempt_id"))))
     outputs = []
     owner = {}
+
     for f, prediction in zip(frames, predictions, strict=True):
         key = frame_key(f)
         a = attempts.get(f.get("host_attempt_id"), {})
         game_key = (a.get("tid"), a.get("game_frame_id"))
+
         # A game frame can contain more than one native attempt. In that case
         # the game-level scopes remain contextual, but can't identify a GPU submit.
         one_swap = len(a.get("native_attempts", ())) == 1 and game_swap_counts[game_key] == 1
         linked = work.get(game_key, ())
+
         for sid in swap_slices.get(key, ()):
             owner[sid] = key
+
         if one_swap:
             for span in linked:
                 owner[span["slice_id"]] = key
+
         stamps = f["timestamps"]
         present = stamps["display_present"]["monotonic_ns"]
         queue = f["queue_buffer_complete_monotonic_ns"]
         scope = present_scopes.get(f.get("host_attempt_id"), ())
         present_work = {"status": "exact" if len(scope) == 1 else "ambiguous" if scope
                         else "unavailable", "scopes": scope}
+
         if len(scope) == 1 and one_swap:
             before, after = f["swap_begin_monotonic_ns"], f["swap_return_monotonic_ns"]
             entry, leave = scope[0]["start_monotonic_ns"], scope[0]["end_monotonic_ns"]
             if before is not None and after is not None and entry <= before <= after <= leave:
                 present_work.update(before_native_swap_ns=before-entry,
                                     after_native_swap_ns=leave-after)
+
         outputs.append({
             "key": dict(zip(("surface_generation", "surface_binding", "submission_sequence"), key)),
             "egl_frame_id": f["egl_frame_id"], "render_thread_id": rates["tid"],
@@ -293,20 +326,24 @@ def build_context(folder, processor):
                       "gpu_execution")
     }
     durations = defaultdict(lambda: defaultdict(list))
+
     for out in outputs:
         gap = out["actual_present"]["gap_vblanks"]
         if gap is None or gap < 1:
             continue
+
         group = "one_refresh" if gap == 1 else "more_than_one_refresh"
         tick = next((e["monotonic_ns"] for e in out["game_events"]
                      if e["phase"] == "tick_begin"), None)
         swap, queue, present = (out["swap"]["start_ns"], out["swap"]["queue_end_ns"],
                                 out["actual_present"]["ns"])
+
         for field, start, end in (("tick_to_native_swap", tick, swap),
                                   ("native_swap_to_queue", swap, queue),
                                   ("queue_to_present", queue, present)):
             if start is not None and end is not None and end >= start:
                 durations[group][field].append(end-start)
+
     return {
         "frames": outputs, "counts": counts, "unattributed_work_scopes": unattributed,
         "work_scopes_outside_measurement_window": outside_window,

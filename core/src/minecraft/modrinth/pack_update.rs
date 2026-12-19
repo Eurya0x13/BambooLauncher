@@ -57,6 +57,7 @@ pub fn pack_update_catalog(pack: &PackRecord) -> Result<PackUpdateCatalog> {
             release.id != current.id && release.date_published > current.date_published
         })
         .collect();
+
     Ok(PackUpdateCatalog { current, releases })
 }
 
@@ -133,9 +134,11 @@ impl PackUpdatePlan {
 
         let _lock = game_directory::lock(directory)?;
         let _running = game_directory::lock_if_present(directory)?;
+
         #[cfg(not(target_os = "android"))]
         game_directory::check_game_processes(directory)?;
         let review = review_files(&directory.join("game"), &old, &new)?;
+
         Ok(Self {
             current,
             target,
@@ -171,6 +174,7 @@ impl PackUpdatePlan {
             _downloaded = directory;
             archive
         };
+
         let index = Index::read(&mut archive)?;
         let target = PackTarget {
             record: PackRecord {
@@ -184,6 +188,7 @@ impl PackUpdatePlan {
             #[cfg(not(target_os = "android"))]
             java,
         };
+
         stage_archive(
             archive,
             index,
@@ -207,6 +212,7 @@ impl PackFileReview {
                 .context(tr!("整合包冲突处理选项已过期"))?;
             changes.extend(conflict.changes.iter().cloned());
         }
+
         Ok(changes)
     }
 }
@@ -228,23 +234,28 @@ fn archive_manifest(
                 if url.host_str() != Some("cdn.modrinth.com") {
                     return None;
                 }
+
                 let mut parts = url.path_segments()?;
                 (parts.next()? == "data").then_some(())?;
                 let project = checked_id(parts.next()?).ok()?;
+
                 (parts.next()? == "versions").then(|| project.to_owned())
             })?;
             Some((file.path.clone(), project))
         })
         .collect();
+
     for file in index.client_files()? {
         if protected_path(&file.path) {
             continue;
         }
+
         let project = if mod_path(&file.path) {
             projects.get(&file.label).cloned()
         } else {
             None
         };
+
         files.insert(
             file.path,
             PackFile {
@@ -253,25 +264,30 @@ fn archive_manifest(
             },
         );
     }
+
     let overrides = Overrides::read(archive, "overrides", Some("client-overrides"))?;
     for (entry, path) in overrides.entries() {
         if protected_path(path) {
             continue;
         }
+
         let mut file = archive.by_index(entry)?;
         let expected = file.size();
         let mut hasher = Sha1::new();
         let mut bytes = 0;
         let mut buffer = [0; 64 * 1024];
+
         loop {
             let read = file.read(&mut buffer)?;
             if read == 0 {
                 break;
             }
+
             bytes += read as u64;
             ensure!(bytes <= expected, tr!("整合包覆盖文件校验失败"));
             hasher.update(&buffer[..read]);
         }
+
         ensure!(bytes == expected, tr!("整合包覆盖文件校验失败"));
         files.insert(
             path.to_owned(),
@@ -281,6 +297,7 @@ fn archive_manifest(
             },
         );
     }
+
     let mut names = BTreeSet::new();
     for path in files.keys() {
         ensure!(
@@ -288,6 +305,7 @@ fn archive_manifest(
             tr!("整合包存在大小写冲突的文件路径")
         );
     }
+
     for path in &names {
         ensure!(
             !path
@@ -296,6 +314,7 @@ fn archive_manifest(
             tr!("整合包存在文件与目录冲突")
         );
     }
+
     Ok((game, loader, files))
 }
 
@@ -369,14 +388,17 @@ pub fn pack_file_hash(path: &Path) -> Result<String> {
         before.len() == after.len() && before.modified()? == after.modified()?,
         tr!("实例文件已变更，请重新核对整合包更新")
     );
+
     Ok(hash)
 }
 
 fn observe_one(root: &Path, path: &Path) -> Result<LocalFile> {
     let mut full = root.to_owned();
     let mut parts = path.iter().peekable();
+
     while let Some(part) = parts.next() {
         full.push(part);
+
         match fs::symlink_metadata(&full) {
             Ok(meta) if parts.peek().is_none() && meta.is_file() => {
                 return Ok(LocalFile::Present(path.to_owned(), pack_file_hash(&full)?));
@@ -386,16 +408,19 @@ fn observe_one(root: &Path, path: &Path) -> Result<LocalFile> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let parent = full.parent().expect("path rooted in the game directory");
                 let name = part.to_string_lossy().to_lowercase();
+
                 for entry in fs::read_dir(parent)? {
                     if entry?.file_name().to_string_lossy().to_lowercase() == name {
                         return Ok(LocalFile::Blocked);
                     }
                 }
+
                 return Ok(LocalFile::Missing(path.to_owned()));
             }
             Err(error) => return Err(error).with_context(|| full.display().to_string()),
         }
     }
+
     unreachable!("validated pack path")
 }
 
@@ -404,10 +429,12 @@ fn observe(root: &Path, path: &Path, reserved: &BTreeSet<&Path>) -> Result<Local
     if !mod_path(path) {
         return Ok(active);
     }
+
     let alias = disabled_path(path);
     if reserved.contains(alias.as_path()) {
         return Ok(active);
     }
+
     let disabled = observe_one(root, &alias)?;
     match (active, disabled) {
         (LocalFile::Missing(_), found @ LocalFile::Present(_, _)) => Ok(found),
@@ -426,12 +453,14 @@ fn unique_mod_paths(manifest: &Manifest) -> HashMap<&str, Option<&Path>> {
                 .or_insert(Some(path.as_path()));
         }
     }
+
     projects
 }
 
 fn change(path: &Path, existing: &LocalFile, new: Option<(&Path, &str)>) -> Option<PackFileChange> {
     let before = existing.sha1();
     let after = new.map(|(_, hash)| hash);
+
     (before != after).then(|| PackFileChange {
         path: path.to_owned(),
         before: before.map(str::to_owned),
@@ -452,16 +481,19 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
     let reserved: BTreeSet<_> = old.keys().chain(new.keys()).map(PathBuf::as_path).collect();
     let mut names = BTreeMap::<String, &Path>::new();
     let mut blocked = BTreeSet::new();
+
     for &path in &reserved {
         if let Some(other) = names.insert(path.to_string_lossy().to_lowercase(), path) {
             blocked.extend([other, path]);
         }
+
         for ancestor in path.ancestors().skip(1) {
             if reserved.contains(ancestor) {
                 blocked.extend([ancestor, path]);
             }
         }
     }
+
     let paths = unique_mod_paths(new);
     let renamed: BTreeMap<_, _> = unique_mod_paths(old)
         .into_iter()
@@ -472,16 +504,20 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
         })
         .collect();
     let renamed_targets: BTreeSet<_> = renamed.values().copied().collect();
+
     for path in reserved.iter().copied() {
         if renamed_targets.contains(path) {
             continue;
         }
+
         let before = old.get(path).map(|file| file.hash.as_str());
         let incoming = renamed.get(path).copied().unwrap_or(path);
         let after = new.get(incoming).map(|file| file.hash.as_str());
+
         if before == after && path == incoming {
             continue;
         }
+
         if blocked.contains(path) || blocked.contains(incoming) {
             review.conflicts.push(PackConflict {
                 path: path.to_owned(),
@@ -491,10 +527,12 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
             });
             continue;
         }
+
         let local = observe(root, path, &reserved)?;
         let destination = (path != incoming)
             .then(|| observe(root, incoming, &reserved))
             .transpose()?;
+
         let kind = if local.path().is_none()
             || destination
                 .as_ref()
@@ -522,6 +560,7 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
         };
 
         let mut changes = Vec::new();
+
         if kind != Some(PackConflictKind::BlockedPath) {
             let actual = local.path().expect("not blocked");
             if let Some(destination) = &destination {
@@ -532,6 +571,7 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
                 } else {
                     original_destination.to_owned()
                 };
+
                 changes.extend(change(
                     &target,
                     destination,
@@ -541,6 +581,7 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
                 changes.extend(change(actual, &local, after.map(|hash| (incoming, hash))));
             }
         }
+
         if let Some(kind) = kind {
             review.conflicts.push(PackConflict {
                 path: local.path().unwrap_or(path).to_owned(),
@@ -552,6 +593,7 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
             review.automatic.extend(changes);
         }
     }
+
     Ok(review)
 }
 

@@ -47,6 +47,7 @@ impl AppShell {
             self.java_settings.refresh_pending = true;
             return;
         }
+
         self.android_java_operation(tr!("正在检查内置 Java…"), || Ok(()), window, cx);
     }
 
@@ -60,6 +61,7 @@ impl AppShell {
         if self.java_settings.work.is_some() {
             return;
         }
+
         self.java_settings.error = None;
         let check = cx.background_executor().spawn(async move {
             let error = action().err();
@@ -78,9 +80,11 @@ impl AppShell {
                     Err(scan_error) => error.or(Some(scan_error)),
                 };
                 settings.error = error.map(|error| format!("{error:#}"));
+
                 if std::mem::take(&mut settings.refresh_pending) && settings.error.is_none() {
                     view.refresh_java(window, cx);
                 }
+
                 cx.notify();
             });
         });
@@ -99,9 +103,11 @@ impl AppShell {
             self.open_download(id, window, cx);
             return;
         }
+
         if self.game_launch.is_active() || self.java_settings.work.is_some() {
             return;
         }
+
         if installed {
             self.confirm(
                 tr!("清理解包文件"),
@@ -140,6 +146,7 @@ impl AppShell {
         let settings = &self.java_settings;
         let colors = palette(cx);
         let busy = settings.work.is_some() || self.game_launch.is_active();
+
         self.workspace_panel(cx)
             .gap_0()
             .py(SPACE_S2)
@@ -164,6 +171,7 @@ impl AppShell {
                                 let major = runtime.major;
                                 let installed = runtime.version.is_some();
                                 let queued = self.android_java_download(major);
+
                                 let (label, tone, action) = if let Some((_, label, tone)) = queued {
                                     (label, tone, tr!("查看进度"))
                                 } else if installed {
@@ -171,6 +179,7 @@ impl AppShell {
                                 } else {
                                     (tr!("待解包"), StatusTone::Neutral, tr!("解包"))
                                 };
+
                                 row()
                                     .id(("bundled-java", major as usize))
                                     .role(Role::Row)

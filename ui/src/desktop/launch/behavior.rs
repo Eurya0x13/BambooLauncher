@@ -50,19 +50,24 @@ fn visibility(window: &Window, show: bool, _: &mut Context<AppShell>) -> anyhow:
     use x11rb::protocol::xproto::ConnectionExt as _;
     let id = xid(window).ok_or_else(|| anyhow::anyhow!("X11 window unavailable"))?;
     let (connection, _) = x11rb::connect(None)?;
+
     if show {
         connection.map_window(id)?.check()?;
     } else {
         connection.unmap_window(id)?.check()?;
     }
+
     Ok(())
 }
+
 #[cfg(windows)]
 fn visibility(window: &Window, show: bool, _: &mut Context<AppShell>) -> anyhow::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_RESTORE, ShowWindow};
+
     let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)?.as_raw() else {
         anyhow::bail!("Win32 window unavailable");
     };
+
     // The GPUI window owns this handle. Both calls run on its UI thread.
     unsafe {
         ShowWindow(
@@ -70,8 +75,10 @@ fn visibility(window: &Window, show: bool, _: &mut Context<AppShell>) -> anyhow:
             if show { SW_RESTORE } else { SW_HIDE },
         );
     }
+
     Ok(())
 }
+
 #[cfg(not(any(target_os = "linux", windows)))]
 fn visibility(_window: &Window, show: bool, cx: &mut Context<AppShell>) -> anyhow::Result<()> {
     if show {
@@ -79,6 +86,7 @@ fn visibility(_window: &Window, show: bool, cx: &mut Context<AppShell>) -> anyho
     } else {
         cx.hide();
     }
+
     Ok(())
 }
 
@@ -142,7 +150,9 @@ impl AppShell {
         }) else {
             return;
         };
+
         let (mode, restore) = self.appearance.launch_behavior();
+
         match mode.supported(window) {
             Action::Keep => {}
             Action::Exit => {
@@ -154,6 +164,7 @@ impl AppShell {
                     self.notify_warning(tr!("已设置退出后命令，启动器将保持打开。"), cx);
                     return;
                 }
+
                 let automatic = session.directory.join("world-backups/automatic.json");
                 let backup = match std::fs::read_to_string(automatic) {
                     Ok(s) => s.trim() != "0",
@@ -170,6 +181,7 @@ impl AppShell {
                     session.overrides.exclusions.is_some(),
                     backup,
                 );
+
                 if let Some(reason) = blocked {
                     self.notify_warning(reason.label(), cx);
                 } else {
@@ -180,6 +192,7 @@ impl AppShell {
                 if restore && self.game_launch.restore.is_none() {
                     self.game_launch.restore = Some(Action::Minimize);
                 }
+
                 window.minimize_window();
             }
             Action::Hide => match visibility(window, false, cx) {
@@ -198,6 +211,7 @@ impl AppShell {
         {
             return;
         }
+
         if self.game_launch.restore.is_some() {
             self.reveal_launcher(window, cx);
         }
@@ -213,6 +227,7 @@ impl AppShell {
         {
             self.notify_warning(tr_format!("恢复启动器窗口失败 - {}", error), cx);
         }
+
         window.activate_window();
     }
 }

@@ -17,6 +17,7 @@ fn catalog(auto: bool) -> Choice {
 #[test]
 fn only_automatic_critical_catalogs_can_hedge() {
     assert!(!catalog(false).hedge());
+
     for route in [
         Route::VersionCatalog,
         Route::ForgeCatalog,
@@ -31,6 +32,7 @@ fn only_automatic_critical_catalogs_can_hedge() {
             .hedge()
         );
     }
+
     for route in [
         Route::MavenChecksum,
         Route::Assets,
@@ -54,9 +56,11 @@ fn an_unmeasured_loser_is_only_retried_on_resample() {
     let mut times = RouteTimings::default();
     times.record(Source::Official, now, Some(0.01));
     times.outpaced = Some(Source::Bmclapi);
+
     for _ in 1..RESAMPLE_EVERY {
         assert_eq!(times.preferred(now), Source::Official);
     }
+
     assert_eq!(times.preferred(now), Source::Bmclapi);
     times.record(Source::Bmclapi, now, Some(0.001));
     assert_eq!(times.preferred(now), Source::Bmclapi);
@@ -91,13 +95,16 @@ struct Traffic {
 async fn serve(listener: TcpListener, response: Response, traffic: &Traffic) -> Result<()> {
     let (socket, _) = listener.accept().await?;
     let mut stream = BufReader::new(socket);
+
     loop {
         let mut line = String::new();
         anyhow::ensure!(stream.read_line(&mut line).await? > 0);
+
         if line == "\r\n" {
             break;
         }
     }
+
     traffic.requests.set(traffic.requests.get() + 1);
     let mut socket = stream.into_inner();
     let mut body = if response.valid {
@@ -112,6 +119,7 @@ async fn serve(listener: TcpListener, response: Response, traffic: &Traffic) -> 
     } else {
         br#"{"versions":[]}"#.to_vec()
     };
+
     body.resize(SIZE, b' ');
     socket
         .write_all(
@@ -119,9 +127,11 @@ async fn serve(listener: TcpListener, response: Response, traffic: &Traffic) -> 
                 .as_bytes(),
         )
         .await?;
+
     if response.first_ms != 0 {
         sleep(Duration::from_millis(response.first_ms)).await;
     }
+
     socket.write_all(&body[..response.prefix]).await?;
     traffic.bytes.set(traffic.bytes.get() + response.prefix);
     sleep(Duration::from_millis(response.delay_ms)).await;
@@ -129,6 +139,7 @@ async fn serve(listener: TcpListener, response: Response, traffic: &Traffic) -> 
     traffic
         .bytes
         .set(traffic.bytes.get() + SIZE - response.prefix);
+
     Ok(())
 }
 
@@ -142,6 +153,7 @@ async fn compare(
     let b = TcpListener::bind("127.0.0.1:0").await?;
     let url = |socket: &TcpListener| format!("http://{}/versions", socket.local_addr().unwrap());
     let urls = [url(&b), url(&a)];
+
     if cooldown {
         transfer::note(
             &Url::parse(&urls[0])?,
@@ -149,6 +161,7 @@ async fn compare(
             "5",
         );
     }
+
     let traffic = Traffic::default();
     let control = Control::default();
     let start = Instant::now();
@@ -165,6 +178,7 @@ async fn compare(
         super::super::parse_version_catalog(&bytes)?;
         Ok(source)
     });
+
     // Poll both servers with the client. No delayed write or listener survives the winner.
     let servers = async {
         tokio::try_join!(serve(a, first, &traffic), serve(b, second, &traffic))?;
@@ -175,6 +189,7 @@ async fn compare(
         r = servers => r?,
         _ = sleep(Duration::from_secs(4)) => anyhow::bail!("catalog timed out"),
     };
+
     Ok((
         source,
         start.elapsed(),
@@ -200,6 +215,7 @@ fn stalled_primary_is_dropped_and_only_valid_catalogs_win() -> Result<()> {
         assert_eq!((source, count), (Source::Bmclapi, 2));
         let (source, _, count, _) = compare(true, invalid, valid(5), false).await?;
         assert_eq!((source, count), (Source::Official, 2));
+
         Ok(())
     })
 }
@@ -211,6 +227,7 @@ fn manual_healthy_and_cooling_sources_do_not_duplicate_traffic() -> Result<()> {
             let (source, _, count, bytes) = compare(auto, valid(ms), valid(1), cooldown).await?;
             assert_eq!((source, count, bytes), (Source::Bmclapi, 1, SIZE));
         }
+
         Ok(())
     })
 }
@@ -254,6 +271,7 @@ fn cancellation_while_both_sources_are_running_stops_both() -> Result<()> {
             use tokio::io::AsyncReadExt;
             let ((mut first, _), (mut other, _)) = tokio::try_join!(a.accept(), b.accept())?;
             control.cancel();
+
             for socket in [&mut first, &mut other] {
                 let mut sent = Vec::new();
                 match socket.read_to_end(&mut sent).await {
@@ -262,14 +280,17 @@ fn cancellation_while_both_sources_are_running_stops_both() -> Result<()> {
                     Err(e) => return Err(e),
                 }
             }
+
             Ok::<_, std::io::Error>(())
         };
         let (result, closed) = timeout(Duration::from_secs(4), async {
             tokio::join!(client, servers)
         })
         .await?;
+
         closed?;
         assert!(result.is_err());
+
         Ok(())
     })
 }
@@ -322,6 +343,7 @@ fn metadata_hedge_benchmark() -> Result<()> {
                 }
             }
         }
+
         Ok(())
     })
 }

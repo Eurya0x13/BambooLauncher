@@ -6,6 +6,7 @@ fn repeated_state_keeps_timing_and_reversal_starts_at_visible_value() {
     let opening = Transition::settled(0., start).retarget(1., start, MOTION_NORMAL, false);
     let halfway = start + MOTION_NORMAL / 2;
     let unchanged = opening.retarget(1., halfway, MOTION_NORMAL, false);
+
     assert_eq!(unchanged.started, start);
     assert_eq!(unchanged.value(start + MOTION_NORMAL), 1.);
 
@@ -39,13 +40,17 @@ fn settling_motion_crosses_once_and_stays_within_a_pixel_of_overshoot() {
     assert_eq!(settle_offset(1.), 0.);
     let samples = (0..=100).map(|i| settle_offset(i as f32 / 100.));
     let mut crossed = false;
+
     for offset in samples {
         assert!((-0.081..=1.).contains(&offset));
+
         if crossed {
             assert!(offset <= 0.);
         }
+
         crossed |= offset < 0.;
     }
+
     assert!(crossed);
 }
 
@@ -56,6 +61,7 @@ fn interrupted_slide_keeps_its_position_and_has_a_fresh_finish() {
     let first = Slide::start(None, px(12.), start);
     let late = start + MOTION_NORMAL * 9 / 10;
     let reverse = Slide::start(Some(first), px(-12.), late);
+
     assert_eq!(reverse.sample(late), first.sample(late));
     assert!(reverse.sample(late + MOTION_NORMAL / 2).unwrap() < px(-3.));
     assert!(reverse.sample(late + MOTION_NORMAL).is_none());

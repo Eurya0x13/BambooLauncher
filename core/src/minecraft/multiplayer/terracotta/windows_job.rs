@@ -17,9 +17,11 @@ pub(super) fn own(mut child: Child) -> io::Result<(Child, OwnedHandle)> {
         if raw.is_null() {
             return Err(io::Error::last_os_error());
         }
+
         let job = OwnedHandle::from_raw_handle(raw);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+
         if SetInformationJobObject(
             raw,
             JobObjectExtendedLimitInformation,
@@ -30,8 +32,10 @@ pub(super) fn own(mut child: Child) -> io::Result<(Child, OwnedHandle)> {
         {
             return Err(io::Error::last_os_error());
         }
+
         Ok(job)
     };
+
     match attached() {
         Ok(job) => Ok((child, job)),
         Err(err) => {

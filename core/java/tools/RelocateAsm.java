@@ -8,6 +8,7 @@ import java.nio.file.Path;
 
 final class RelocateAsm {
     private static final String ASM = "org/objectweb/asm/";
+
     public static void main(String[] args) throws Exception {
         Path input = Path.of(args[0]);
         Path output = Path.of(args[1]);

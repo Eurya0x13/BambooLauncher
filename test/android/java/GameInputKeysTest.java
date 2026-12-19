@@ -60,6 +60,7 @@ public final class GameInputKeysTest {
         assert GameInputKeys.hardware(KEYCODE_SLASH) == '/';
         assert GameInputKeys.hardware(KEYCODE_VOLUME_UP) == 0;
         for (int key : GameInputKeys.BUTTONS) assert GameInputKeys.pad(key) != 0;
+
         assert GameInputKeys.pad(KEYCODE_BUTTON_A) == ' ';
         assert GameInputKeys.pad(KEYCODE_BUTTON_B) == 340;
         assert GameInputKeys.pad(KEYCODE_BUTTON_L2) == -2;

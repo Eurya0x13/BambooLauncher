@@ -9,6 +9,7 @@ fn lua_can_replace_and_restore_theme_colors() {
     let runtime =
         LuaRuntime::with_host_modules(data.path().into(), |lua| register(lua, commands.clone()))
             .unwrap();
+
     runtime
         .run::<()>(
             "theme.lua",

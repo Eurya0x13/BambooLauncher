@@ -17,17 +17,20 @@ pub fn capacity(path: &Path) -> io::Result<Capacity> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let path = CString::new(path.as_os_str().as_bytes())?;
     let mut out = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+
     // SAF document URIs are never passed here. We need the filesystem that
     // actually contains this root, including external Android app storage.
     if unsafe { libc::statvfs(path.as_ptr(), out.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
+
     let stats = unsafe { out.assume_init() };
     let unit = if stats.f_frsize == 0 {
         stats.f_bsize
     } else {
         stats.f_frsize
     } as u64;
+
     Ok(Capacity {
         available: (stats.f_bavail as u64).saturating_mul(unit),
         total: (stats.f_blocks as u64).saturating_mul(unit),
@@ -42,6 +45,7 @@ pub fn capacity(path: &Path) -> io::Result<Capacity> {
         available: 0,
         total: 0,
     };
+
     // Use the caller's quota, not all free bytes on the volume.
     if unsafe {
         windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
@@ -54,6 +58,7 @@ pub fn capacity(path: &Path) -> io::Result<Capacity> {
     {
         return Err(io::Error::last_os_error());
     }
+
     Ok(out)
 }
 
@@ -83,6 +88,7 @@ pub fn check_staging_space<'a>(
             tr!("目标存储空间不足。")
         );
     }
+
     Ok(())
 }
 
@@ -126,17 +132,21 @@ fn measure(path: &Path, detail: bool) -> Folder {
         ..Default::default()
     };
     let mut stack = vec![path.to_owned()];
+
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
             result.usage.skipped += 1;
             continue;
         };
+
         for entry in entries {
             let Ok(entry) = entry else {
                 result.usage.skipped += 1;
                 continue;
             };
+
             let child = entry.path();
+
             match snapshots::metadata(&child) {
                 Ok(Some(meta)) if meta.is_file() => {
                     result.usage.bytes = result.usage.bytes.saturating_add(meta.len());
@@ -156,6 +166,7 @@ fn measure(path: &Path, detail: bool) -> Folder {
             }
         }
     }
+
     result.children.sort_unstable_by(|a, b| {
         b.usage
             .bytes
@@ -183,16 +194,21 @@ pub fn scan(root: &Path) -> anyhow::Result<Report> {
         folders: Vec::new(),
         other: Usage::default(),
     };
+
     if !report.exists {
         return Ok(report);
     }
+
     report.capacity = capacity(root).ok().filter(|v| v.total != 0);
+
     for item in fs::read_dir(root)? {
         let Ok(item) = item else {
             report.other.skipped += 1;
             continue;
         };
+
         let path = item.path();
+
         match snapshots::metadata(&path) {
             Ok(Some(meta)) if meta.is_file() => {
                 report.other.files += 1;
@@ -205,6 +221,7 @@ pub fn scan(root: &Path) -> anyhow::Result<Report> {
                     &path,
                     matches!(key, "instances" | "minecraft" | "shared-game"),
                 );
+
                 if CATEGORIES.contains(&key) {
                     report.usage.add(folder.usage);
                     report.folders.push(folder);
@@ -215,7 +232,9 @@ pub fn scan(root: &Path) -> anyhow::Result<Report> {
             _ => report.other.skipped += 1,
         }
     }
+
     report.usage.add(report.other);
+
     Ok(report)
 }
 

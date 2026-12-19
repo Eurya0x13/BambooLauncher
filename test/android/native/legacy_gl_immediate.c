@@ -15,6 +15,7 @@ static void count_subdata(GLenum target, GLintptr offset, GLsizeiptr size, const
         writes++;
         bytes += size;
     }
+
     glBufferSubData(target, offset, size, data);
 }
 
@@ -27,6 +28,7 @@ static BambooLegacyGlProc resolve(const char *name) {
 static void expect_pixel(int x, int y, int r, int g, int b) {
     GLubyte pixel[4];
     glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+
     if (abs(pixel[0] - r) > 1 || abs(pixel[1] - g) > 1 || abs(pixel[2] - b) > 1 ||
         pixel[3] != 255) {
         fprintf(stderr, "pixel %d,%d expected %d,%d,%d and got %u,%u,%u,%u\n",
@@ -49,6 +51,7 @@ static void expect_upload(GLsizeiptr size) {
                 writes, bytes);
         abort();
     }
+
     writes = 0;
     bytes = 0;
 }

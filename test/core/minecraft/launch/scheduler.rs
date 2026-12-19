@@ -55,8 +55,10 @@ fn workers_are_limited_by_cores_capacity_and_process_cpu_budget() {
     assert_eq!(topology.workers(12), 4);
     assert_eq!(topology.workers(4), 2);
     assert!(Topology::from_cpus(&[]).is_none());
+
     for major in [17, 21, 25] {
         assert_eq!(worker_limit(major, &[], &topology, 12), Some(4));
+
         for arg in [
             "-Dmax.bg.threads=7",
             "-Dmax.bg.threads",
@@ -65,6 +67,7 @@ fn workers_are_limited_by_cores_capacity_and_process_cpu_budget() {
             assert_eq!(worker_limit(major, &[arg.into()], &topology, 12), None);
         }
     }
+
     assert_eq!(worker_limit(8, &[], &topology, 12), None);
 }
 
@@ -84,6 +87,7 @@ fn thread_names_preserve_pause_workers_and_user_settings() {
     ] {
         assert_eq!(policy.role(name), Some(role), "{name}");
     }
+
     for name in [
         "GC Thread#1",
         "VM Thread",
@@ -97,6 +101,7 @@ fn thread_names_preserve_pause_workers_and_user_settings() {
     ] {
         assert_eq!(policy.role(name), None, "{name}");
     }
+
     for arg in [
         "@args",
         "-XX:Flags=flags",
@@ -105,6 +110,7 @@ fn thread_names_preserve_pause_workers_and_user_settings() {
     ] {
         assert!(Policy::plan(17, HOTSPOT, &[arg.into()]).is_none());
     }
+
     let policy = Policy::plan(
         21,
         HOTSPOT,
@@ -213,6 +219,7 @@ public class SchedulingTest {
         .spawn()?;
     let mut ready = String::new();
     let mut output = BufReader::new(child.stdout.take().unwrap());
+
     output.read_line(&mut ready)?;
     assert_eq!(ready.trim(), "ready");
     let tid = child.id();
@@ -222,6 +229,7 @@ public class SchedulingTest {
             let Ok(line) = fs::read_to_string(entry?.path().join("stat")) else {
                 continue;
             };
+
             let (name, rest) = line.split_once('(').unwrap().1.rsplit_once(')').unwrap();
             values.insert(
                 name.into(),
@@ -232,14 +240,18 @@ public class SchedulingTest {
                     .unwrap(),
             );
         }
+
         Ok(values)
     };
+
     let before = priorities()?;
     let mut log = tempfile::tempfile()?;
+
     // Simulate only the two Intel PMU cpu lists. Keep real allowed CPUs,
     // SMT, NUMA, cache discovery and kernel placement for the entire test.
     let host = platform::topology().unwrap();
     let mut ids: Vec<_> = host.cpus.iter().map(|c| c.id).collect();
+
     ids.sort_unstable();
     let mut cores: Vec<_> = host.cpus.iter().map(|c| c.core).collect();
     cores.sort_unstable();
@@ -252,6 +264,7 @@ public class SchedulingTest {
         let cpu = host.cpus.iter().find(|c| c.id == *id).unwrap();
         cores.binary_search(&cpu.core).unwrap() % 2 == 0
     });
+
     for (pmu, list) in [("cpu_core", &game), ("cpu_atom", &background)] {
         let dir = root.path().join(pmu);
         fs::create_dir(&dir)?;
@@ -263,6 +276,7 @@ public class SchedulingTest {
                 .join(","),
         )?;
     }
+
     let topology = platform::topology_with_pmu(root.path()).unwrap();
     let plan = Placement::detect(&topology).unwrap();
     assert_eq!(plan.strategy, placement::Strategy::Hybrid);
@@ -296,11 +310,13 @@ public class SchedulingTest {
             },
             0
         );
+
         (0..libc::CPU_SETSIZE as u32)
             .filter(|&id| unsafe { libc::CPU_ISSET(id as usize, &mask) })
             .collect()
     };
     let mut pinned = unsafe { std::mem::zeroed::<libc::cpu_set_t>() };
+
     unsafe { libc::CPU_SET(ids[0] as usize, &mut pinned) };
     assert_eq!(
         unsafe {
@@ -321,8 +337,10 @@ public class SchedulingTest {
             if affinity("Render thread") == expected {
                 return;
             }
+
             thread::sleep(Duration::from_millis(20));
         }
+
         assert_eq!(affinity("Render thread"), expected);
     };
     wait_for(&game);
@@ -331,9 +349,11 @@ public class SchedulingTest {
     assert_eq!(affinity("Server thread"), game);
     assert_eq!(affinity("IO-Worker-1"), background);
     assert_eq!(affinity("IO-Worker-2"), [ids[0]]);
+
     for name in ["Mod thread", "GC Thread#99", "Worker-Main-1", "VM Thread"] {
         assert_eq!(affinity(name), ids, "{name}");
     }
+
     for name in ["C1 CompilerThre", "C2 CompilerThre"] {
         if threads.contains_key(name) {
             let mask = affinity(name);
@@ -341,6 +361,7 @@ public class SchedulingTest {
             assert_eq!(mask, background);
         }
     }
+
     // Confirm execution, not just successful affinity writes. stat fields
     // 14/15 are CPU ticks and field 39 is the last CPU actually used.
     let observe = |name: &str| -> io::Result<(u64, u32)> {
@@ -352,6 +373,7 @@ public class SchedulingTest {
             .split_ascii_whitespace()
             .collect();
         let ticks = fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
+
         Ok((ticks, fields[36].parse().unwrap()))
     };
     let roles = [
@@ -366,9 +388,11 @@ public class SchedulingTest {
     for (name, _) in roles {
         observations.insert(name, (observe(name)?.0, HashSet::new()));
     }
+
     let start = std::time::Instant::now();
     for _ in 0..100 {
         thread::sleep(Duration::from_millis(10));
+
         for (name, expected) in roles {
             let (_, cpu) = observe(name)?;
             assert!(
@@ -378,6 +402,7 @@ public class SchedulingTest {
             observations.get_mut(name).unwrap().1.insert(cpu);
         }
     }
+
     for (name, (ticks, cpus)) in observations {
         let delta = observe(name)?.0 - ticks;
         assert!(delta > 0, "{name} did not run");
@@ -386,6 +411,7 @@ public class SchedulingTest {
             start.elapsed()
         );
     }
+
     child.stdin.as_mut().unwrap().write_all(b"x")?;
     ready.clear();
     output.read_line(&mut ready)?;
@@ -401,11 +427,13 @@ public class SchedulingTest {
     eprintln!("{output}");
     assert!(output.contains("failed=0, affinity applied="));
     assert!(output.contains("restored=1, skipped=1, failed=0"));
+
     for (name, nice) in &before {
         if name.starts_with("GC Thread#") || name == "VM Thread" || name == "G1 Main Marker" {
             assert_eq!(after[name], *nice, "{name}");
         }
     }
+
     for (name, delta) in [
         ("Render thread", 0),
         ("Server thread", 0),
@@ -416,6 +444,7 @@ public class SchedulingTest {
     ] {
         assert_eq!(after[name], before[name] + delta, "{name}");
     }
+
     Ok(())
 }
 
@@ -434,11 +463,13 @@ fn dual_l3_keeps_smt_siblings_together_and_prefers_larger_cache() {
         .collect();
     let plan = Placement::detect(&Topology::from_cpus(&cpus).unwrap()).unwrap();
     assert_eq!(plan.game, (0..32).step_by(2).collect::<Vec<_>>());
+
     for cpu in &mut cpus {
         if cpu.cache == Some(1) {
             cpu.l3_bytes = Some(96 << 20);
         }
     }
+
     let x3d = Placement::detect(&Topology::from_cpus(&cpus).unwrap()).unwrap();
     assert_eq!(x3d.game, plan.background);
     assert_eq!(x3d.background, plan.game);
@@ -460,6 +491,7 @@ fn hybrid_uses_cpu_set_ids_and_declines_ambiguous_or_tiny_pools() {
         .collect();
     let detect = |cpus: &[Cpu]| Placement::detect(&Topology::from_cpus(cpus).unwrap());
     let groups = detect(&cpus).unwrap();
+
     assert_eq!(groups.game, (100..132).step_by(2).collect::<Vec<_>>());
     assert_eq!(groups.background, (132..164).step_by(2).collect::<Vec<_>>());
     assert!(detect(&cpus[..16]).is_none());
@@ -487,6 +519,7 @@ fn hybrid_prefers_core_class_over_cache_and_rejects_partial_masks() {
         .collect();
     let detect = |cpus: &[Cpu]| Placement::detect(&Topology::from_cpus(cpus).unwrap());
     let plan = detect(&cpus).unwrap();
+
     assert_eq!(plan.game, (0..16).step_by(2).collect::<Vec<_>>());
     assert_eq!(plan.background, (1..16).step_by(2).collect::<Vec<_>>());
     cpus[0].capacity = None;
@@ -508,9 +541,11 @@ fn delayed_placement_follows_role_changes_without_claiming_user_pins() {
         panic!("before game ready")
     });
     state.ready = true;
+
     for role in [Role::Worker, Role::ConcurrentGc] {
         state.visit(&plan, 3, 1, Some(role), |_, _| panic!("unrestricted"));
     }
+
     state.visit(&plan, 5, 1, Some(Role::Render), |old, new| {
         assert_eq!(old, None);
         assert_eq!(new, Some(plan.game.as_slice()));

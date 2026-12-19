@@ -23,6 +23,7 @@ public final class NeoForgeCpu {
         sampledAt = now;
         previousCpuTime = currentCpuTime;
         sampled = true;
+
         return load;
     }
 
@@ -36,6 +37,7 @@ public final class NeoForgeCpu {
             double value = percent.doubleValue();
             if (!(value >= 0 && value <= 100)) return "CPU: N/A";
         }
+
         return String.format(format, args);
     }
 }

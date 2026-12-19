@@ -11,6 +11,7 @@ fn archive(entries: &[(&str, &str)]) -> Result<ZipArchive<Cursor<Vec<u8>>>> {
         writer.start_file(path, SimpleFileOptions::default())?;
         writer.write_all(contents.as_bytes())?;
     }
+
     Ok(ZipArchive::new(writer.finish()?)?)
 }
 
@@ -39,6 +40,7 @@ fn installs_the_pinned_runtime_and_only_required_client_files() -> Result<()> {
     let mut archive = archive(&[(INDEX_NAME, &manifest.to_string())])?;
     let mut index = Index::read(&mut archive)?;
     let (game, loader) = index.runtime()?;
+
     assert_eq!(game, "1.20.1");
     let loader = loader.unwrap();
     assert_eq!(loader.loader, Loader::Fabric);
@@ -57,6 +59,7 @@ fn installs_the_pinned_runtime_and_only_required_client_files() -> Result<()> {
             PathBuf::from("mods/client.jar")
         ]
     );
+
     Ok(())
 }
 
@@ -71,6 +74,7 @@ fn applies_the_client_layer_after_shared_overrides_with_safe_paths() -> Result<(
     let directory = tempfile::tempdir()?;
     let control = Control::default();
     let mut hashes = HashMap::from([(PathBuf::from("mods/附带.jar"), "previous".into())]);
+
     Overrides::read(&mut pack, "overrides", Some("client-overrides"))?.apply(
         &mut pack,
         directory.path(),
@@ -94,6 +98,7 @@ fn applies_the_client_layer_after_shared_overrides_with_safe_paths() -> Result<(
         )
         .is_err()
     );
+
     for name in [
         "../escape",
         "C:/escape",
@@ -105,5 +110,6 @@ fn applies_the_client_layer_after_shared_overrides_with_safe_paths() -> Result<(
     ] {
         assert!(pack_path(name).is_err(), "{name}");
     }
+
     Ok(())
 }

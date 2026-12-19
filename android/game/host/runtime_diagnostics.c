@@ -25,32 +25,39 @@ static bool driver_library(const char *name) {
     for (size_t i = 0; i < sizeof(tokens) / sizeof(tokens[0]); ++i) {
         if (strcasestr(name, tokens[i])) return true;
     }
+
     return false;
 }
 
 static void write_runtime_env_locked(const char *stage) {
     if (!runtime_env_path[0]) return;
+
     char tmp_path[PATH_MAX];
     const int tmp_len = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", runtime_env_path);
     if (tmp_len < 0 || (size_t)tmp_len >= sizeof(tmp_path)) return;
+
     FILE *out = fopen(tmp_path, "wb");
     if (!out) return;
 
     fprintf(out, "pid=%d\nstage=%s\ntime_epoch=%lld\n%s",
             (int)getpid(), stage ? stage : "unknown", (long long)time(NULL), runtime_env_header);
     if (actual_backend) fprintf(out, "backend=%s\n", actual_backend);
+
     FILE *maps = handoff_started ? fopen("/proc/self/maps", "r") : NULL;
     if (maps) {
         fputs("=== Mapped libraries ===\n", out);
         char seen[96][256];
         size_t count = 0;
         char line[4096];
+
         while (count < 96 && fgets(line, sizeof(line), maps)) {
             char *name = strrchr(line, '/');
             if (!name) continue;
+
             ++name;
             name[strcspn(name, "\r\n")] = 0;
             if (strlen(name) >= sizeof(seen[0]) || !driver_library(name)) continue;
+
             size_t i = 0;
             while (i < count && strcmp(seen[i], name)) ++i;
             if (i == count) {
@@ -58,8 +65,10 @@ static void write_runtime_env_locked(const char *stage) {
                 fprintf(out, "%s\n", name);
             }
         }
+
         fclose(maps);
     }
+
     const bool failed = ferror(out);
     if (fclose(out) != 0 || failed || rename(tmp_path, runtime_env_path) != 0) {
         unlink(tmp_path);
@@ -68,14 +77,17 @@ static void write_runtime_env_locked(const char *stage) {
 
 void bamboo_runtime_env_record(const BambooRuntimeEnv *env) {
     if (!env || !env->external_dir || !env->external_dir[0]) return;
+
     pthread_mutex_lock(&runtime_env_lock);
     const int path_len = snprintf(runtime_env_path, sizeof(runtime_env_path),
                                   "%s/runtime-env.txt", env->external_dir);
+
     if (path_len < 0 || (size_t)path_len >= sizeof(runtime_env_path)) {
         runtime_env_path[0] = '\0';
         pthread_mutex_unlock(&runtime_env_lock);
         return;
     }
+
     snprintf(runtime_env_header, sizeof(runtime_env_header),
              "device=%s\n"
              "soc_manufacturer=%s\n"
@@ -115,12 +127,15 @@ static void *refresh_maps(void *unused) {
     (void)unused;
     pthread_mutex_lock(&runtime_env_lock);
     if (handoff_started) write_runtime_env_locked("handoff");
+
     pthread_mutex_unlock(&runtime_env_lock);
+
     return NULL;
 }
 
 void bamboo_runtime_env_handoff(bool native_vulkan) {
     pthread_mutex_lock(&runtime_env_lock);
+
     if (runtime_env_path[0] && !handoff_started) {
         actual_backend = native_vulkan ? "NativeVulkan" :
             bamboo_selected_gl()->name;
@@ -128,5 +143,6 @@ void bamboo_runtime_env_handoff(bool native_vulkan) {
         handoff_started = pthread_create(&thread, NULL, refresh_maps, NULL) == 0;
         if (handoff_started) pthread_detach(thread);
     }
+
     pthread_mutex_unlock(&runtime_env_lock);
 }

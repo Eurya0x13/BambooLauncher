@@ -27,10 +27,12 @@ fn interrupted(directory: &Path) -> Result<()> {
     let old = pending.join("original/0");
     let replaced = game.join("config/conflict.toml");
     let added = game.join("config/added.toml");
+
     fs::write(&old, "user edits")?;
     fs::write(&replaced, "new settings")?;
     fs::write(&added, "new default")?;
     fs::write(game.join("saves/world/level.dat"), "world")?;
+
     write(
         &pending.join(TRANSACTION),
         &Journal {
@@ -70,6 +72,7 @@ fn interrupted_pack_update_rolls_back_without_manipulating_saves() -> Result<()>
     assert!(!path.join("game/config/added.toml").exists());
     assert_eq!(fs::read(path.join("game/saves/world/level.dat"))?, b"world");
     assert!(!pack_update_pending(path));
+
     Ok(())
 }
 
@@ -93,5 +96,6 @@ fn committed_pack_update_keeps_backups_of_displaced_local_files() -> Result<()> 
         b"new default"
     );
     assert!(!pack_update_pending(path));
+
     Ok(())
 }

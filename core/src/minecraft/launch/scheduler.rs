@@ -50,8 +50,10 @@ impl Topology {
         };
         let cores = count(|cpu| Some(cpu.core));
         let hybrid = cpus.iter().all(|cpu| cpu.capacity.is_some()) && count(|cpu| cpu.capacity) > 1;
+
         let fast = if hybrid {
             let max = cpus.iter().filter_map(|c| c.capacity).max();
+
             cpus.iter()
                 .filter(|cpu| cpu.capacity == max)
                 .map(|cpu| cpu.core)
@@ -60,6 +62,7 @@ impl Topology {
         } else {
             cores
         };
+
         (cores > 0).then_some(Self {
             logical: cpus.len(),
             cores,
@@ -108,6 +111,7 @@ impl Policy {
         {
             return None;
         }
+
         let hotspot = vm.starts_with("OpenJDK ") || vm.starts_with("Java HotSpot(");
         let compiler = hotspot
             && !args.iter().any(|a| {
@@ -119,6 +123,7 @@ impl Policy {
             && !args
                 .iter()
                 .any(|a| a.starts_with("-XX:") && (a.contains("GC") || a.contains("G1")));
+
         Some(Self {
             compiler,
             concurrent_gc,
@@ -133,6 +138,7 @@ impl Policy {
             name.strip_prefix(prefix)
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         };
+
         match name {
             "Render thread" | "Client thread" => Some(Role::Render),
             "Server thread" => Some(Role::Server),
@@ -166,6 +172,7 @@ pub(super) fn prepare(
     if mode == JavaScheduling::System {
         return None;
     }
+
     let Some(mut policy) = Policy::plan(runtime.major, &runtime.vm_name, args) else {
         let _ = writeln!(
             log,
@@ -173,20 +180,25 @@ pub(super) fn prepare(
         );
         return None;
     };
+
     let Ok(available) = thread::available_parallelism() else {
         let _ = writeln!(log, "Java scheduling - system (CPU quota unavailable)");
         return None;
     };
+
     let Some(topology) = platform::topology() else {
         let _ = writeln!(log, "Java scheduling - system (CPU topology unavailable)");
         return None;
     };
+
     if available.get().min(topology.cores) < 4 {
         let _ = writeln!(log, "Java scheduling - system (limited CPU budget)");
         return None;
     }
+
     if mode == JavaScheduling::CoreAffinity {
         policy.placement = Placement::detect(&topology);
+
         if policy.placement.is_none() {
             let _ = writeln!(
                 log,
@@ -194,10 +206,12 @@ pub(super) fn prepare(
             );
         }
     }
+
     let workers = worker_limit(runtime.major, args, &topology, available.get());
     if let Some(limit) = workers {
         args.push(format!("-Dmax.bg.threads={limit}"));
     }
+
     let _ = writeln!(
         log,
         "Java scheduling - game first, logical={}, cores={}, fast={}, \
@@ -211,6 +225,7 @@ pub(super) fn prepare(
         policy.compiler,
         policy.concurrent_gc
     );
+
     if let Some(plan) = &policy.placement {
         let _ = writeln!(
             log,
@@ -220,6 +235,7 @@ pub(super) fn prepare(
             plan.background_ids()
         );
     }
+
     Some(policy)
 }
 
@@ -253,10 +269,13 @@ struct Scan {
 impl Scan {
     fn visit(&mut self, tid: u32, born: u64, role: Role, apply: impl FnOnce() -> io::Result<bool>) {
         self.live.insert(tid);
+
         if self.seen.insert(tid, (born, role)) == Some((born, role)) {
             return;
         }
+
         *self.roles.entry(role).or_default() += 1;
+
         match apply() {
             Ok(true) => self.changed += 1,
             Err(_) => self.failed += 1,
@@ -289,6 +308,7 @@ impl Monitor {
             .spawn(move || {
                 let mut scan = Scan::default();
                 let mut interval = Duration::from_millis(250);
+
                 loop {
                     match rx.recv_timeout(interval) {
                         // Avoid having startup pools inherit render-thread affinity.
@@ -296,22 +316,28 @@ impl Monitor {
                             if policy.placement.is_none() {
                                 continue;
                             }
+
                             scan.bindings.ready = true;
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         _ => break,
                     }
+
                     scan.live.clear();
+
                     if let Err(error) = process.scan(&policy, &mut scan) {
                         if error.kind() != io::ErrorKind::NotFound {
                             let _ = writeln!(log, "Java scheduling - monitor stopped ({error})");
                         }
+
                         break;
                     }
+
                     scan.seen.retain(|tid, _| scan.live.contains(tid));
                     scan.bindings.reap(&scan.live);
                     interval = (interval * 2).min(Duration::from_secs(3));
                 }
+
                 let _ = writeln!(
                     log,
                     "Java scheduling - {:?}, adjusted={}, failed={}, affinity \
@@ -325,6 +351,7 @@ impl Monitor {
                     scan.bindings.failed
                 );
             })?;
+
         Ok(Self {
             signals,
             worker: Some(worker),

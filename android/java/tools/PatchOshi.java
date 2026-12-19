@@ -30,15 +30,18 @@ public final class PatchOshi {
             ClassReader reader = new ClassReader(input);
             ClassWriter writer = new ClassWriter(reader, 0);
             int[] returns = {0};
+
             reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String descriptor,
                         String signature, String[] exceptions) {
                     MethodVisitor target = super.visitMethod(access, name, descriptor, signature,
                             exceptions);
+
                     if (!name.equals(method) || !descriptor.equals("()" + returnType)) {
                         return target;
                     }
+
                     return new MethodVisitor(Opcodes.ASM9, target) {
                         @Override
                         public void visitInsn(int instruction) {
@@ -47,14 +50,17 @@ public final class PatchOshi {
                                         "(" + returnType + ")" + returnType, false);
                                 returns[0]++;
                             }
+
                             super.visitInsn(instruction);
                         }
                     };
                 }
             }, 0);
+
             if (returns[0] == 0) {
                 throw new IOException("Missing OSHI return in " + type + "." + method);
             }
+
             Path path = output.resolve(classFile);
             Files.createDirectories(path.getParent());
             Files.write(path, writer.toByteArray());

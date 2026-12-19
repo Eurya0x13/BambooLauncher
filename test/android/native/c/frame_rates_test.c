@@ -50,6 +50,7 @@ int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex) {
         atomic_store(&waited_after_query, atomic_load(&last_query));
         return __real_pthread_cond_wait(cond, mutex);
     }
+
     // Bound the teardown test if the reader forgets to wake the render thread.
     atomic_store(&detach_waiting, 1);
     struct timespec deadline;
@@ -57,6 +58,7 @@ int __wrap_pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex) {
     deadline.tv_sec++;
     const int result = pthread_cond_timedwait(cond, mutex, &deadline);
     assert(result == 0);
+
     return result;
 }
 
@@ -75,8 +77,14 @@ const char *eglQueryString(EGLDisplay display, EGLint name) {
     return supports_present ? "EGL_ANDROID_get_frame_timestamps" : "";
 }
 
-EGLint eglGetError(void) { return EGL_BAD_ACCESS; }
-EGLDisplay eglGetCurrentDisplay(void) { return &display_token; }
+EGLint eglGetError(void) {
+    return EGL_BAD_ACCESS;
+}
+
+EGLDisplay eglGetCurrentDisplay(void) {
+    return &display_token;
+}
+
 EGLSurface eglGetCurrentSurface(EGLint which) {
     assert(which == EGL_DRAW);
     return &surface_token;
@@ -95,7 +103,9 @@ static EGLBoolean supported(EGLDisplay display, EGLSurface surface, EGLint field
     if (field == EGL_COMPOSITION_LATCH_TIME_ANDROID) return supports_latch_field;
     if (field == EGL_FIRST_COMPOSITION_START_TIME_ANDROID) return supports_comp_start_field;
     if (field == EGL_READS_DONE_TIME_ANDROID) return supports_reads_done_field;
+
     assert(false);
+
     return EGL_FALSE;
 }
 
@@ -104,6 +114,7 @@ static EGLBoolean next_id(EGLDisplay display, EGLSurface surface, EGLuint64KHR *
     assert(pthread_equal(render, pthread_self()));
     ++id_reads;
     *frame = next_frame;
+
     return EGL_TRUE;
 }
 
@@ -111,6 +122,7 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
                              const EGLint *fields, EGLnsecsANDROID *values) {
     check_handles(display, surface);
     assert(!pthread_equal(render, pthread_self()));
+
     if (combined) {
         for (EGLint i = 0; i < count; ++i) {
             switch (fields[i]) {
@@ -129,29 +141,35 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
                     assert(false);
             }
         }
+
         atomic_store(&last_query, (unsigned)id);
         return EGL_TRUE;
     }
+
     if (stream == LATCH_ONLY) {
         assert(count == 1 && fields[0] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
         values[0] = (EGLnsecsANDROID)id * 16666667;
         atomic_store(&last_query, (unsigned)id);
         return EGL_TRUE;
     }
+
     if (stream == START_ONLY) {
         assert(count == 1 && fields[0] == EGL_FIRST_COMPOSITION_START_TIME_ANDROID);
         values[0] = (EGLnsecsANDROID)id * 16666667;
         atomic_store(&last_query, (unsigned)id);
         return EGL_TRUE;
     }
+
     if (stream == INTERMITTENT) {
         // Five misses followed by an invalid frame must never reach six.
         assert(count == 2 && fields[0] == EGL_DISPLAY_PRESENT_TIME_ANDROID);
         values[0] = id % 6 ? EGL_TIMESTAMP_PENDING_ANDROID : EGL_TIMESTAMP_INVALID_ANDROID;
         values[1] = id % 6 ? (EGLnsecsANDROID)id * 16666667 : EGL_TIMESTAMP_INVALID_ANDROID;
         atomic_store(&last_query, (unsigned)id);
+
         return EGL_TRUE;
     }
+
     if (stream == BROKEN_HWC) {
         if (count == 2) {
             assert(fields[0] == EGL_DISPLAY_PRESENT_TIME_ANDROID &&
@@ -164,11 +182,14 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
             atomic_fetch_add(&fallback_single_field_queries, 1);
             values[0] = (EGLnsecsANDROID)id * 16666667;
         }
+
         atomic_store(&last_query, (unsigned)id);
         return EGL_TRUE;
     }
+
     assert(count == 2 && fields[0] == EGL_DISPLAY_PRESENT_TIME_ANDROID);
     assert(fields[1] == EGL_COMPOSITION_LATCH_TIME_ANDROID);
+
     if (stream != NORMAL) {
         // Nine swaps for every eight display opportunities. A replaced buffer
         // has no timestamp. Every tenth displayed frame has a delayed receipt.
@@ -176,6 +197,7 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
         const unsigned age = atomic_load(&submitted_id) - (unsigned)id;
         const int64_t present = (int64_t)slot * 1000000000 / 120;
         bool ok = true;
+
         if (slot == (id - 1) * 8 / 9 || (stream == DROPPED && slot % 10 == 0)) {
             values[0] = values[1] = EGL_TIMESTAMP_INVALID_ANDROID;
         } else if (slot % 10 == 0 && age < 8) {
@@ -185,43 +207,55 @@ static EGLBoolean timestamps(EGLDisplay display, EGLSurface surface, EGLuint64KH
                 atomic_fetch_add(&late_queries, 1);
                 ok = stream != SHORT_HISTORY;
             }
+
             values[0] = present;
             values[1] = present - 1000000;
         }
+
         atomic_store(&last_query, (unsigned)id);
+
         return ok;
     }
+
     if (hold_query) {
         atomic_store(&held_query, 1);
         wait_for_value(&detach_waiting, 1);
     }
+
     if (incomplete) {
         values[0] = (EGLnsecsANDROID)id * 20000000;
         values[1] = values[0] - 1000000;
         atomic_store(&last_query, (unsigned)id);
         return id == 3 ? EGL_FALSE : EGL_TRUE;
     }
+
     // The original surface drops frame 2 and both surfaces repeat frame 1's timestamp.
     const EGLnsecsANDROID present[] = {8333333, EGL_TIMESTAMP_PENDING_ANDROID, 8333333, 16666666,
         33333333};
     values[0] = id <= sizeof(present) / sizeof(*present) ? present[id - 1]
         : EGL_TIMESTAMP_INVALID_ANDROID;
+
     if (id == 2) {
         const unsigned previous_reads = atomic_fetch_add(&pending_queries, 1);
         if (surface == &replacement_surface_token && previous_reads) values[0] = 10000000;
     }
+
     values[1] = values[0] == EGL_TIMESTAMP_PENDING_ANDROID ? EGL_TIMESTAMP_PENDING_ANDROID : 10;
     atomic_store(&last_query, (unsigned)id);
+
     return EGL_TRUE;
 }
 
 __eglMustCastToProperFunctionPointerType eglGetProcAddress(const char *name) {
     if (!strcmp(name, "eglGetFrameTimestampSupportedANDROID"))
         return (__eglMustCastToProperFunctionPointerType)supported;
+
     if (!strcmp(name, "eglGetNextFrameIdANDROID"))
         return (__eglMustCastToProperFunctionPointerType)next_id;
+
     if (!strcmp(name, "eglGetFrameTimestampsANDROID"))
         return (__eglMustCastToProperFunctionPointerType)timestamps;
+
     return NULL;
 }
 
@@ -255,13 +289,16 @@ static void test_high_rate_receipts(void) {
         bamboo_frame_rates_detach();
         reset_queries();
         stream = scenario;
+
         for (unsigned second = 1; second <= 2; ++second) {
             for (; next_frame <= 135 * second; ++next_frame) {
                 atomic_store(&submitted_id, (unsigned)next_frame);
                 submit_frame(&surface_token, true);
                 if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
             }
+
             seconds++;
+
             if (stream == DELAYED) {
                 assert_metrics(135, 120, 83);
             } else {
@@ -272,10 +309,12 @@ static void test_high_rate_receipts(void) {
                                flag | (second == 1 ? 92 : 93));
             }
         }
+
         if (stream == SHORT_HISTORY) assert(atomic_load(&late_queries) == 1);
         if (stream == DELAYED) assert(atomic_load(&late_queries) > 1);
         if (stream == DROPPED) assert(atomic_load(&late_queries) == 0);
     }
+
     bamboo_frame_rates_detach();
     stream = NORMAL;
 }
@@ -296,6 +335,7 @@ static void test_shared_draw_samples(void) {
     reset_queries();
     combined = true;
     submit_draw_through(4);
+
     // The first present fence remains pending. Feedback from frame 2 can be
     // consumed without waiting for it, while HUD accounting stays in order.
     wait_for_value(&waited_after_query, 2);
@@ -333,14 +373,17 @@ static void test_timestamp_fallbacks(void) {
     supports_comp_start_field = false;
     supports_reads_done_field = false;
     stream = LATCH_ONLY;
+
     // Draw pacing must stay disabled when DISPLAY_PRESENT is absent.
     assert(!bamboo_frame_rates_before_swap(&display_token, &surface_token, true));
     bamboo_frame_rates_after_swap(true);
     next_frame = 2;
+
     for (; next_frame <= 60; ++next_frame) {
         submit_frame(&surface_token, true);
         if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
     }
+
     seconds++;
     assert_metrics(60, estimated | 60, estimated | 167);
 
@@ -352,10 +395,12 @@ static void test_timestamp_fallbacks(void) {
     supports_comp_start_field = true;
     supports_reads_done_field = false;
     stream = START_ONLY;
+
     for (; next_frame <= 60; ++next_frame) {
         submit_frame(&surface_token, true);
         if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
     }
+
     seconds++;
     assert_metrics(60, estimated | 60, estimated | 167);
 
@@ -369,19 +414,23 @@ static void test_timestamp_fallbacks(void) {
     supports_comp_start_field = false;
     supports_reads_done_field = false;
     stream = INTERMITTENT;
+
     for (; next_frame <= 40; ++next_frame) {
         submit_frame(&surface_token, true);
         if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
     }
+
     seconds++;
     assert_metrics(40, unavailable, unavailable);
     bamboo_frame_rates_detach();
     reset_queries();
     stream = BROKEN_HWC;
+
     for (; next_frame <= 60; ++next_frame) {
         submit_frame(&surface_token, true);
         if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
     }
+
     seconds++;
     assert(atomic_load(&fallback_single_field_queries) > 0);
     assert_metrics(60, estimated | 60, estimated | 167);
@@ -391,6 +440,7 @@ static void test_timestamp_fallbacks(void) {
         submit_frame(&surface_token, true);
         wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
     }
+
     seconds++;
     assert_metrics(60, estimated | 60, estimated | 167);
 
@@ -400,7 +450,9 @@ static void test_timestamp_fallbacks(void) {
             submit_frame(&surface_token, true);
             wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
         }
+
         seconds++;
+
         if (window == 5) {
             assert_metrics(60, 60, 167);
         } else {
@@ -412,10 +464,12 @@ static void test_timestamp_fallbacks(void) {
     bamboo_frame_rates_detach();
     atomic_store(&fallback_single_field_queries, 0);
     reset_queries();
+
     for (; next_frame <= 40; ++next_frame) {
         submit_frame(&surface_token, true);
         if (next_frame > 3) wait_for_value(&waited_after_query, (unsigned)next_frame - 3);
     }
+
     assert(atomic_load(&fallback_single_field_queries) > 0);
     combined = true;
     submit_draw_through(44);
@@ -437,6 +491,7 @@ static void test_timestamp_fallbacks(void) {
     assert_metrics(1, unavailable, unavailable);
 
     supports_reads_done_field = false;
+
     // Restore defaults.
     bamboo_frame_rates_detach();
     supports_display_field = true;
@@ -454,23 +509,27 @@ static void test_fifo_fallback(void) {
     // 1. FIFO interval=1 at 120 Hz, submit below panel refresh -> estimate equals submit.
     bamboo_frame_rates_set_fifo_fallback(true, 1, 120000);
     for (unsigned i = 0; i < 90; ++i) submit_frame(&surface_token, true);
+
     seconds++;
     assert_metrics(90, estimated | 90, estimated | 111);
 
     // 2. FIFO interval=1 at 120 Hz, submit jitter above 120 -> clamped to 120.
     for (unsigned i = 0; i < 125; ++i) submit_frame(&surface_token, true);
+
     seconds++;
     assert_metrics(125, estimated | 120, estimated | 83);
 
     // 3. FIFO interval=2 at 120 Hz -> clamped to 60.
     bamboo_frame_rates_set_fifo_fallback(true, 2, 120000);
     for (unsigned i = 0; i < 80; ++i) submit_frame(&surface_token, true);
+
     seconds++;
     assert_metrics(80, estimated | 60, estimated | 167);
 
     // 4. Mailbox (interval=0) -> NEVER fabricate present FPS.
     bamboo_frame_rates_set_fifo_fallback(false, 0, 120000);
     for (unsigned i = 0; i < 180; ++i) submit_frame(&surface_token, true);
+
     seconds++;
     assert_metrics(180, unavailable, unavailable);
 
@@ -479,6 +538,7 @@ static void test_fifo_fallback(void) {
     bamboo_frame_rates_set_fifo_fallback(true, 1, 60000);
     const uint64_t epoch = bamboo_frame_rates_hud_epoch();
     for (unsigned i = 0; i < 62; ++i) bamboo_frame_rates_record_vulkan(epoch, NULL, 0, false);
+
     seconds++;
     assert_metrics(62, estimated | 60, estimated | 167);
 
@@ -528,6 +588,7 @@ int main(void) {
     assert_metrics(unavailable, unavailable, unavailable);
     submit_frame(&surface_token, false);
     submit_through(&surface_token, 5);
+
     // Later timestamps can be read even while frame 2 is unresolved.
     wait_for_value(&waited_after_query, 2);
     assert(atomic_load(&pending_queries) == 1);
@@ -580,11 +641,14 @@ int main(void) {
     bamboo_frame_rates_detach();
     incomplete = true;
     atomic_store(&last_query, 0);
+
     for (next_frame = 1; next_frame <= 22; next_frame++) {
         submit_frame(&surface_token, true);
         if (next_frame > 4) wait_for_value(&last_query, (unsigned)next_frame - 3);
     }
+
     seconds++;
+
     // Derive a marked estimate from the observed intervals despite expired EGL history.
     assert_metrics(22, estimated | 50, estimated | 200);
 

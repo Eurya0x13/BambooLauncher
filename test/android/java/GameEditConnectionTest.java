@@ -11,11 +11,14 @@ import java.util.List;
 
 /** Runs the framework's real BaseInputConnection separately from the game and keyboard. */
 public final class GameEditConnectionTest extends Instrumentation {
-    @Override public void onCreate(Bundle arguments) {
+    @Override
+    public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         start();
     }
-    @Override public void onStart() {
+
+    @Override
+    public void onStart() {
         Bundle result = new Bundle();
         try {
             runOnMainSync(() -> runChecks(new View(getTargetContext())));
@@ -30,6 +33,7 @@ public final class GameEditConnectionTest extends Instrumentation {
     static void runChecks(View target) {
         check(target);
         checkComposition(target);
+
         // 560px docked IME, 18dp tap padding at density 3.
         checkOffset(1080, 560, 336, true, 0);
         checkOffset(1080, 560, 500, true, 34);
@@ -107,6 +111,7 @@ public final class GameEditConnectionTest extends Instrumentation {
         input.setComposingText("late", 1);
         input.deleteSurroundingText(1, 0);
         equal(events, "259/0/1", "你", "测试", "257/0/1");
+
         // Sentinel must never leak into committed output.
         for (String item : events) {
             if (item.indexOf(GameEditConnection.SENTINEL) >= 0)

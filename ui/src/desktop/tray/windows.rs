@@ -56,6 +56,7 @@ fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
         if menu.is_null() {
             return None;
         }
+
         for (i, entry) in entries.iter().enumerate() {
             let label = wide(&entry.label.replace('&', "&&"));
             let flags = if entry.enabled {
@@ -63,8 +64,10 @@ fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
             } else {
                 MF_STRING | MF_GRAYED
             };
+
             AppendMenuW(menu, flags, i + 1, label.as_ptr());
         }
+
         let mut cursor = POINT::default();
         GetCursorPos(&mut cursor);
         SetForegroundWindow(window);
@@ -80,6 +83,7 @@ fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
         PostMessageW(window, WM_NULL, 0, 0);
         DestroyMenu(menu);
         let index = usize::try_from(choice).ok()?.checked_sub(1)?;
+
         entries.get(index).filter(|e| e.enabled).map(|e| e.action)
     }
 }
@@ -89,9 +93,11 @@ pub(super) fn run(mut menu: Menu, updates: Receiver<Menu>, actions: Sender<Actio
     let title = wide("Bamboo Launcher");
     let taskbar = wide("TaskbarCreated");
     let mut pixels = icon::argb(32);
+
     for px in pixels.chunks_exact_mut(4) {
         px.reverse();
     } // ARGB to BGRA
+
     // SAFETY: All Win32 objects below are created, used and released on this
     // thread. CreateIcon reads a 32x32 1-bit mask and a 32-bit pixel buffer.
     unsafe {
@@ -102,9 +108,11 @@ pub(super) fn run(mut menu: Menu, updates: Receiver<Menu>, actions: Sender<Actio
             hInstance: instance,
             ..Default::default()
         };
+
         if RegisterClassW(&definition) == 0 {
             return;
         }
+
         TASKBAR.store(RegisterWindowMessageW(taskbar.as_ptr()), Ordering::Relaxed);
         let host = CreateWindowExW(
             0,
@@ -120,10 +128,12 @@ pub(super) fn run(mut menu: Menu, updates: Receiver<Menu>, actions: Sender<Actio
             instance,
             null(),
         );
+
         if host.is_null() {
             UnregisterClassW(class.as_ptr(), instance);
             return;
         }
+
         let icon = CreateIcon(
             instance,
             32,
@@ -144,6 +154,7 @@ pub(super) fn run(mut menu: Menu, updates: Receiver<Menu>, actions: Sender<Actio
         };
         data.szTip[..title.len()].copy_from_slice(&title);
         HOST.store(host, Ordering::Release);
+
         if !icon.is_null() && !updates.is_closed() {
             Shell_NotifyIconW(NIM_ADD, &data);
             let mut msg = MSG::default();
@@ -156,11 +167,13 @@ pub(super) fn run(mut menu: Menu, updates: Receiver<Menu>, actions: Sender<Actio
                         if let Ok(next) = updates.try_recv() {
                             menu = next;
                         }
+
                         let action = match msg.lParam as u32 {
                             WM_LBUTTONUP => Some(Action::Show),
                             WM_RBUTTONUP | WM_CONTEXTMENU => popup(host, &menu),
                             _ => None,
                         };
+
                         if let Some(action) = action {
                             let _ = actions.try_send(action);
                         }
@@ -171,12 +184,16 @@ pub(super) fn run(mut menu: Menu, updates: Receiver<Menu>, actions: Sender<Actio
                     }
                 }
             }
+
             Shell_NotifyIconW(NIM_DELETE, &data);
         }
+
         HOST.store(null_mut(), Ordering::Release);
+
         if !icon.is_null() {
             DestroyIcon(icon);
         }
+
         DestroyWindow(host);
         UnregisterClassW(class.as_ptr(), instance);
     }

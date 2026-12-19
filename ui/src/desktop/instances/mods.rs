@@ -104,6 +104,7 @@ impl ModPage {
             view.prune_mod_selection(cx);
             reset_scroll(&view.detail.scroll);
         });
+
         Self {
             browse_focus: cx.focus_handle(),
             query,
@@ -127,6 +128,7 @@ impl ModPage {
 
     fn visible<'a>(&self, instance: &'a Instance, cx: &App) -> Vec<&'a InstalledMod> {
         let query = self.query.read(cx).value().trim().to_lowercase();
+
         instance
             .mods
             .iter()
@@ -170,36 +172,44 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(instance) = self.library.instance_mut(id) else {
             return;
         };
+
         let Some(directory) = instance.content_directory().map(std::path::Path::to_owned) else {
             return;
         };
+
         let updates = &mut instance.mod_updates;
+
         if instance.mods.is_empty()
             || matches!(updates.state, ModCheckState::Checking(_))
             || (!force && !matches!(updates.state, ModCheckState::Idle))
         {
             return;
         }
+
         let Some(mut checker) =
             modrinth::ModUpdateChecker::new(&directory, instance.version.clone(), instance.loader)
         else {
             return;
         };
+
         let revision = updates.revision;
         let files: Vec<_> = instance
             .mods
             .iter()
             .map(|item| {
                 let filename = &item.record.filename;
+
                 (
                     filename.clone(),
                     updates.fingerprints.get(filename).cloned(),
                 )
             })
             .collect();
+
         updates.results.clear();
         updates.state = ModCheckState::Checking(files[0].0.clone());
         self.prune_mod_selection(cx);
@@ -221,16 +231,20 @@ impl AppShell {
                     let Some(instance) = view.library.instance_mut(id) else {
                         return false;
                     };
+
                     let updates = &mut instance.mod_updates;
+
                     if updates.revision != revision {
                         return false;
                     }
+
                     for (filename, fingerprint, checked) in checked_batch {
                         if let Some(fingerprint) = fingerprint {
                             updates.fingerprints.insert(filename.clone(), fingerprint);
                         } else {
                             updates.fingerprints.remove(&filename);
                         }
+
                         updates.results.insert(
                             filename,
                             match checked {
@@ -240,6 +254,7 @@ impl AppShell {
                             },
                         );
                     }
+
                     updates.state = match next_name {
                         Some(next) => ModCheckState::Checking(next),
                         None => {
@@ -252,6 +267,7 @@ impl AppShell {
                     cx.notify();
                     true
                 });
+
                 if !matches!(active, Ok(true)) {
                     break;
                 }
@@ -264,6 +280,7 @@ impl AppShell {
         let Route::Detail(id) = self.route else {
             return;
         };
+
         if let Some(instance) = self.library.instance(id) {
             let visible: HashSet<_> = self
                 .detail
@@ -285,6 +302,7 @@ impl AppShell {
         if self.detail.mods.audit.is_none() {
             return false;
         }
+
         self.close_mod_audit();
         reset_scroll(&self.detail.scroll);
         cx.notify();
@@ -305,9 +323,11 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let Some(dir) = instance.content_directory().map(|d| d.join("game/mods")) else {
             return;
         };
+
         let (loader, version, build) = (
             instance.loader,
             instance.version.clone(),
@@ -327,6 +347,7 @@ impl AppShell {
                 }
             });
         });
+
         self.detail.mods.audit = Some(AuditPage::Scanning(task));
         reset_scroll(&self.detail.scroll);
         cx.notify();
@@ -369,6 +390,7 @@ impl AppShell {
         let panel = self
             .workspace_panel(cx)
             .child(TEXT_H3.apply(div().child(tr!("模组依赖检查"))));
+
         let body = match audit {
             AuditPage::Scanning(_task) => panel.child(crate::design_system::loading_indicator(
                 "local-mod-audit",
@@ -378,6 +400,7 @@ impl AppShell {
             AuditPage::Ready(Err(e)) => panel.child(status(e.clone(), StatusTone::Danger, cx)),
             AuditPage::Ready(Ok(audit)) => {
                 let colors = palette(cx);
+
                 panel
                     .child(status(
                         tr_format!(
@@ -425,6 +448,7 @@ impl AppShell {
                             }
                             _ => StatusTone::Danger,
                         };
+
                         column()
                             .gap(SPACE_S1)
                             .pt(SPACE_S2)
@@ -460,6 +484,7 @@ impl AppShell {
                     }))
             }
         };
+
         page.body_header(Some(header)).body(body)
     }
 
@@ -474,9 +499,11 @@ impl AppShell {
         let state = &self.detail.mods;
         let colors = palette(cx);
         let id = instance.id;
+
         if let Some(audit) = &state.audit {
             return self.mod_audit_page(page, id, audit, cx);
         }
+
         let install = self.instance_install_state(id);
         let busy = self.instance_busy(id);
         let updates = &instance.mod_updates;
@@ -507,6 +534,7 @@ impl AppShell {
                 tr!("正在识别模组来源…"),
             ));
         }
+
         if checking {
             let done = updates.results.len();
             let total = instance.mods.len();
@@ -532,22 +560,26 @@ impl AppShell {
                         .filter(|result| matches!(result, ModCheckResult::Unidentified))
                         .count();
                     let identified = updates.results.len() - missing - failed;
+
                     let unidentified = if missing == 0 {
                         String::new()
                     } else {
                         tr_format!(" - {missing} 个未识别", missing = missing)
                     };
+
                     let summary = tr_format!(
                         "已识别 {identified} 个 - {available} 个可更新{unidentified}",
                         identified = identified,
                         available = available,
                         unidentified = unidentified
                     );
+
                     let tone = if available == 0 {
                         StatusTone::Neutral
                     } else {
                         StatusTone::Active
                     };
+
                     status(summary.clone(), tone, cx)
                         .id("mod-check-summary")
                         .min_w_0()
@@ -584,9 +616,11 @@ impl AppShell {
                         } else {
                             view.detail.mods.selected.clear();
                         }
+
                         cx.notify();
                     }),
                 ));
+
             if chosen.is_empty() {
                 TEXT_LABEL.apply(
                     header
@@ -619,6 +653,7 @@ impl AppShell {
                                 } else {
                                     tr!(multiple)
                                 };
+
                                 Button::new(key, label)
                                     .tile()
                                     .size(ControlSize::Small)
@@ -699,10 +734,13 @@ impl AppShell {
                 if view.detail.mods.filter == filter {
                     return;
                 }
+
                 view.detail.mods.filter = filter;
+
                 if filter == ModFilter::Updates {
                     view.check_mod_updates(id, false, cx);
                 }
+
                 view.prune_mod_selection(cx);
                 reset_scroll(&view.detail.scroll);
                 cx.notify();
@@ -799,6 +837,7 @@ impl AppShell {
                                 } else {
                                     view.detail.mods.selected.remove(&mod_id);
                                 }
+
                                 cx.notify();
                             }),
                         ));
@@ -898,9 +937,11 @@ impl AppShell {
                                 },
                             )
                         });
+
                     super::management::Target::Mod(mod_id).wrap(id, &item.record.name, line, cx)
                 }))
         });
+
         page.body_header(Some(toolbar))
             .body(div().children(empty_state).children(list))
     }
@@ -913,10 +954,13 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let Some(item) = instance.mods.iter().find(|item| item.id == mod_id) else {
             return;
         };
+
         let updates = &instance.mod_updates;
+
         if let Some(url) = item.record.project_url(
             updates
                 .identified(item)
@@ -927,6 +971,7 @@ impl AppShell {
             cx.open_url(&url);
             return;
         }
+
         if self
             .detail
             .mods
@@ -936,6 +981,7 @@ impl AppShell {
         {
             return;
         }
+
         let mods = instance
             .content_directory()
             .filter(|_| {
@@ -945,11 +991,13 @@ impl AppShell {
                 )
             })
             .map(|directory| directory.join("game/mods"));
+
         let Some(mods) = mods else {
             self.cancel_mod_source_lookup();
             self.notify_warning(tr!("未找到此模组对应的项目页。"), cx);
             return;
         };
+
         let record = item.record.clone();
         let fingerprint = updates.fingerprints.get(&record.filename).cloned();
         let task = cx.spawn(async move |view, cx| {
@@ -963,6 +1011,7 @@ impl AppShell {
             let _ = view.update(cx, |view, cx| {
                 view.cancel_mod_source_lookup();
                 cx.notify();
+
                 if view.route != Route::Detail(id)
                     || view.detail.tab != super::DetailTab::Mods
                     || !view.library.instance(id).is_some_and(|instance| {
@@ -974,6 +1023,7 @@ impl AppShell {
                 {
                     return;
                 }
+
                 match result {
                     Ok(Some(version)) => {
                         if let Some(url) = record.project_url(Some(&version.project_id)) {
@@ -985,6 +1035,7 @@ impl AppShell {
                 }
             });
         });
+
         self.detail.mods.source_lookup = Some((mod_id, task));
         cx.notify();
     }
@@ -999,13 +1050,17 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(instance) = self.library.instance_mut(id) else {
             return;
         };
+
         let Some(directory) = instance.content_directory().map(std::path::Path::to_owned) else {
             return;
         };
+
         let mut error = None;
+
         for item in instance
             .mods
             .iter_mut()
@@ -1018,8 +1073,10 @@ impl AppShell {
                 }
             }
         }
+
         self.library.sync_shared_content(id);
         self.prune_mod_selection(cx);
+
         if let Some(error) = error {
             self.notify_error(tr_format!("更改模组状态失败：{error:#}", error = error), cx);
         } else {
@@ -1038,9 +1095,11 @@ impl AppShell {
         if self.instance_busy(id) {
             return;
         }
+
         let Some(instance) = self.library.instance(id) else {
             return;
         };
+
         let items: Vec<_> = if let Some(target) = target {
             instance
                 .mods
@@ -1058,6 +1117,7 @@ impl AppShell {
                 })
                 .collect()
         };
+
         if items.is_empty() {
             return;
         }
@@ -1070,6 +1130,7 @@ impl AppShell {
             ModAction::Remove => {
                 let (description, lines) = if let [item] = items.as_slice() {
                     let owner = tr_format!("实例「{}」", instance.name);
+
                     (
                         tr_format!("从{target}移除「{}」？", item.record.name, target = owner),
                         Vec::new(),
@@ -1080,6 +1141,7 @@ impl AppShell {
                         items.iter().map(|item| item.record.name.clone()).collect(),
                     )
                 };
+
                 let ids: HashSet<_> = items.iter().map(|item| item.id).collect();
                 self.confirm(
                     tr!("移除模组"),
@@ -1093,20 +1155,25 @@ impl AppShell {
                         if view.instance_busy(id) {
                             return;
                         }
+
                         let Some(instance) = view.library.instance_mut(id) else {
                             return;
                         };
+
                         let Some(directory) =
                             instance.content_directory().map(std::path::Path::to_owned)
                         else {
                             return;
                         };
+
                         let mut error = None;
                         let before = instance.mods.len();
+
                         instance.mods.retain(|item| {
                             if !ids.contains(&item.id) {
                                 return true;
                             }
+
                             match store::remove_mod(&directory, &item.record) {
                                 Ok(()) => false,
                                 Err(issue) => {
@@ -1115,12 +1182,15 @@ impl AppShell {
                                 }
                             }
                         });
+
                         if instance.mods.len() != before {
                             instance.mod_updates.invalidate();
                             view.check_mod_updates(id, false, cx);
                         }
+
                         view.library.sync_shared_content(id);
                         view.prune_mod_selection(cx);
+
                         if let Some(error) = error {
                             view.notify_error(
                                 tr_format!("移除模组失败：{error:#}", error = error),
@@ -1144,17 +1214,20 @@ impl AppShell {
                 else {
                     return;
                 };
+
                 let ids: HashSet<_> = items.iter().map(|item| item.id).collect();
                 let lines = items
                     .iter()
                     .filter_map(|item| {
                         let checked = instance.mod_updates.identified(item)?;
                         let target = checked.available.as_ref()?;
+
                         let state = if item.enabled {
                             tr!("已启用")
                         } else {
                             tr!("已停用")
                         };
+
                         Some(format!(
                             "{} - {} → {} - {state}",
                             item.record.name, checked.current.version_number, target.version_number
@@ -1179,6 +1252,7 @@ impl AppShell {
                         .collect(),
                 };
                 let origin = self.detail.origin;
+
                 let (title, description, action, variant) = if instance.pack.is_some() {
                     (
                         tr!("更新整合包模组"),
@@ -1199,6 +1273,7 @@ impl AppShell {
                         ButtonVariant::Primary,
                     )
                 };
+
                 self.confirm(
                     title,
                     description,

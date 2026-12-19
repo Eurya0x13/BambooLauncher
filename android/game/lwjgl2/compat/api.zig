@@ -6,5 +6,6 @@ pub fn load(comptime Table: type, resolve: Resolver) ?Table {
     inline for (@typeInfo(Table).@"struct".fields) |field| {
         @field(table, field.name) = @ptrCast(resolve(field.name) orelse return null);
     }
+
     return table;
 }

@@ -32,6 +32,7 @@ class FixedCadenceTest(unittest.TestCase):
                       slot(44, 4, 44), slot(46, 5, 52)]
         first, second, third = replay(
             frames, {i: 1 for i in (1, 2, 3)}, plans, candidates, 8 * MS, 2, 0)["decisions"]
+
         self.assertEqual((first["candidate_vsync_id"], second["candidate_vsync_id"]), (1, 3))
         self.assertFalse(first["recorded_queue_and_render_complete_by_deadline"])
         self.assertTrue(first["recorded_present_in_candidate_time_window"])
@@ -45,6 +46,7 @@ class FixedCadenceTest(unittest.TestCase):
                       slot(20, 4, 28, revision=2)]
         first, second = replay(frames, {1: 1, 2: 1}, plans, candidates, 8 * MS, 2,
                                1 * MS)["decisions"]
+
         self.assertEqual(first["decision_cutoff_monotonic_ns"], 20 * MS)
         self.assertEqual(second["candidate_vsync_id"], 4)
         rejected, _ = replay(frames, {1: 1, 2: 1}, plans, candidates, 8 * MS, 2,
@@ -56,6 +58,7 @@ class FixedCadenceTest(unittest.TestCase):
         plans = {(1, 1, 2): [plan(19, 20)] * 2, (1, 1, 3): [plan(19, 20)],
                  (1, 1, 4): [plan(21, 30)], (1, 1, 5): [plan(19, 20, period=16)]}
         result = replay(frames, {1: 1, 2: 1, 3: 0, 4: 1, 5: 1}, plans, [], 8 * MS, 1, 0)
+
         self.assertEqual([r["decision"] for r in result["decisions"]],
                          ["missing_egl_timing", "ambiguous_egl_timing",
                           "vsync_interval_unavailable_or_not_one",
@@ -69,6 +72,7 @@ class FixedCadenceTest(unittest.TestCase):
         candidates = [Candidate(deadline - 2 * MS, 1, i, deadline, deadline + 5 * MS)
                       for i, deadline in enumerate(deadlines, 1)]
         result = replay(frames, {1: 1, 2: 1, 3: 1}, plans, candidates, 8 * MS, 2, 0)
+
         self.assertEqual([r["candidate_vsync_id"] for r in result["decisions"]], [1, 2, 3])
 
     def test_glfw_uses_the_completed_game_frame_and_previous_egl_prediction(self):
@@ -91,6 +95,7 @@ class FixedCadenceTest(unittest.TestCase):
         later = Plan(19 * MS, 2, 20 * MS, period, 5 * MS)
         plans = {(1, 1, 1): [known], (1, 1, 2): [later]}
         inputs = glfw_inputs(report, plans, period)
+
         self.assertIs(inputs[1, 1, 2].plan, known)
         result = replay([current], {2: 1}, plans, [slot(17, 1, 20)], period, 1, 0, inputs)
         decision, = result["decisions"]

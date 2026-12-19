@@ -122,6 +122,7 @@ impl TryFrom<String> for Color {
         const ERROR: &str = "expected a color in #RRGGBB or #RRGGBBAA format";
         let hex = value.strip_prefix('#').ok_or(ERROR)?;
         let channels = u32::from_str_radix(hex, 16).map_err(|_| ERROR)?;
+
         match hex.len() {
             6 => Ok(Self(rgba((channels << 8) | 255).into())),
             8 => Ok(Self(rgba(channels).into())),
