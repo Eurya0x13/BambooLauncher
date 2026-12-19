@@ -222,7 +222,7 @@ typedef struct {
     // Temporary caps restore the role policy, not the policy before startup.
     cpu_set_t baseline;
     int baseline_nice, cap;
-    bool moved, lowered, hot, candidate;
+    bool moved, lowered, hot, candidate, uses_builders;
     cpu_set_t affinity;
     int nice_value;
     int64_t sample_ms;
@@ -710,7 +710,10 @@ static int desired_cap(BambooThreadRole role, bool hot, const Pressure *p) {
 
 static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools,
                        const cpu_set_t *mask) {
-    if (cap == e->cap) return;
+    // JIT stays at nice 10 when thermal pressure changes its CPU pool.
+    const bool builders = mask == &pools->builders;
+    if (cap == e->cap && (!cap || e->uses_builders == builders)) return;
+
     const pid_t tid = e->task.tid;
     if (!cap) {
         if (!release_cap(e)) return;
@@ -744,7 +747,12 @@ static void adjust_cap(ManagedTask *e, int cap, const BambooCpuPools *pools,
                 return;
             }
         }
-        if (!e->lowered && !e->moved) return;
+        // On three clusters the builder pool can already be the compiler's baseline.
+        if (!e->lowered && !e->moved) {
+            e->cap = 0;
+            return;
+        }
+        e->uses_builders = builders;
         e->cap = cap;
     }
     SCHED_LOG("BAMBOO_THREAD_SCHED tid=%d comm=%s cap=%d pool=%s lowered=%d",
@@ -766,7 +774,8 @@ static void control_task(int dir, ManagedTask *entry, const Task *task, BambooTh
         }
     }
     int cap = desired_cap(role, entry->hot, &monitor.pressure);
-    bool partial = role == BAMBOO_THREAD_BUILDER && cap < 10;
+    const bool partial = (role == BAMBOO_THREAD_BUILDER && cap < 10) ||
+        (role == BAMBOO_THREAD_COMPILER && monitor.pressure.contended && monitor.pressure.heat < 2);
     adjust_cap(entry, cap, pools, partial ? &pools->builders : &pools->background);
 }
 

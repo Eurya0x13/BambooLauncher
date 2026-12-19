@@ -549,6 +549,19 @@ int main(void) {
     fail_write = false;
     control_task(-1, &compiler, &compiler.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
     assert(!compiler.moved && CPU_EQUAL(&mask, &pools.non_prime));
+    // Cooling during contention restores non-prime cores. Reheating must still take effect.
+    monitor.pressure.contended = true;
+    const int thermal_cycle[] = {2, 1, 2, 0};
+    for (size_t i = 0; i < sizeof(thermal_cycle) / sizeof(thermal_cycle[0]); ++i) {
+        monitor.pressure.heat = thermal_cycle[i];
+        control_task(-1, &compiler, &compiler.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
+
+        const bool warm = thermal_cycle[i] >= 2;
+        assert(CPU_EQUAL(&mask, warm ? &pools.background : &pools.builders));
+        assert(compiler.moved == warm && current_nice == 10);
+    }
+    monitor.pressure.contended = false;
+
     monitor.nice_floor = 20;
     current_nice = 0;
     adjust_cap(&compiler, 6, &pools, &pools.background);
@@ -559,8 +572,7 @@ int main(void) {
     adjust_cap(&compiler, 10, &pools, &pools.background);
     assert(!compiler.moved && !compiler.lowered);
 
-    // On 4+4 (no distinct prime cluster, >= 4 big cores), compiler and concurrent GC
-    // use all cores while calm and demote to background under contention or thermal pressure.
+    // On 4+4, JIT shares the builder pool during contention. Concurrent GC stays on little cores.
     BambooCpu quad[] = {{0,1},{1,1},{2,1},{3,1},{4,2},{5,2},{6,2},{7,2}};
     pools = bamboo_cpu_partition(quad, 8);
     assert(CPU_COUNT(&pools.non_prime) == 0 && pools.high_count == 4);
@@ -586,8 +598,17 @@ int main(void) {
     apply_policy(&c2, BAMBOO_THREAD_COMPILER, &pools, true, NULL, 100);
     assert(CPU_EQUAL(&mask, &pools.allowed) && current_nice == 10);
     monitor.pressure.contended = true;
-    control_task(-1, &c2, &c2.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
-    assert(CPU_EQUAL(&mask, &pools.background) && current_nice == 10 && c2.moved);
+
+    // Change pools in both directions without changing nice or leaving contention.
+    const int levels[] = {0, 1, 2, 3, 1, 0};
+    for (size_t i = 0; i < sizeof(levels) / sizeof(levels[0]); ++i) {
+        monitor.pressure.heat = levels[i];
+        control_task(-1, &c2, &c2.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
+
+        const cpu_set_t *expected = levels[i] < 2 ? &pools.builders : &pools.background;
+        assert(CPU_EQUAL(&mask, expected) && current_nice == 10 && c2.moved);
+    }
+
     monitor.pressure.contended = false;
     control_task(-1, &c2, &c2.task, BAMBOO_THREAD_COMPILER, &pools, 0, 100);
     assert(CPU_EQUAL(&mask, &pools.allowed) && current_nice == 10 && !c2.moved);
