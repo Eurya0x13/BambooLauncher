@@ -45,7 +45,7 @@ impl Wardrobe {
     }
 }
 impl CapeTexture {
-    fn decode(bytes: &[u8]) -> Option<Self> {
+    pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
         let reader = image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
         if reader.into_dimensions().ok()? != (64, 32) {
             return None;

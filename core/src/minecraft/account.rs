@@ -16,6 +16,8 @@ pub struct OfflineProfile {
     pub uuid: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skin: Option<skin::Skin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cape: Option<Uuid>,
 }
 
 impl OfflineProfile {
@@ -31,6 +33,7 @@ impl OfflineProfile {
         Ok(Self {
             name: name.to_owned(),
             skin: None,
+            cape: None,
             uuid: Builder::from_md5_bytes(hash.finalize().into()).into_uuid(),
         })
     }

@@ -4,6 +4,7 @@ import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.security.ProtectionDomain;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.objectweb.asm.*;
@@ -13,11 +14,13 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
     private static UUID player;
     private static String url;
     private static String model;
+    private static String capeUrl;
 
     public static void premain(String args, Instrumentation instrumentation) {
         player = UUID.fromString(System.getProperty("bamboo.skin.uuid"));
         url = System.getProperty("bamboo.skin.url");
         model = System.getProperty("bamboo.skin.model");
+        capeUrl = System.getProperty("bamboo.cape.url");
         instrumentation.addTransformer(new LocalSkin());
     }
 
@@ -54,13 +57,19 @@ public final class LocalSkin implements ClassFileTransformer, Opcodes {
             Class<?> texture = loader.loadClass(base);
             Object skin = texture.getConstructor(String.class, Map.class)
                 .newInstance(url, Collections.singletonMap("model", model));
+            Object cape = capeUrl == null ? null : texture.getConstructor(String.class, Map.class)
+                .newInstance(capeUrl, Collections.emptyMap());
             if (method.equals("getTextures")) {
                 Object key = loader.loadClass(base + "$Type").getField("SKIN").get(null);
-                return Collections.singletonMap(key, skin);
+                if (cape == null) return Collections.singletonMap(key, skin);
+                Map<Object, Object> textures = new HashMap<>();
+                textures.put(key, skin);
+                textures.put(loader.loadClass(base + "$Type").getField("CAPE").get(null), cape);
+                return textures;
             }
             Class<?> state = loader.loadClass("com.mojang.authlib.SignatureState");
             return loader.loadClass(base + "s").getConstructor(texture, texture, texture, state)
-                .newInstance(skin, null, null, state.getField("UNSIGNED").get(null));
+                .newInstance(skin, cape, null, state.getField("UNSIGNED").get(null));
         } catch (ReflectiveOperationException | IllegalStateException e) {
             System.err.println("[Bamboo] Local skin unavailable: " + e);
             return null;

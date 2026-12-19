@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::Read, path::Path};
 use uuid::Uuid;
 
+pub mod capes;
 pub mod library;
 mod preview;
 pub use preview::CapeTexture;
@@ -103,27 +104,31 @@ fn decode(bytes: &[u8], model: Model) -> Result<image::DynamicImage> {
     Ok(image)
 }
 
-pub fn offline(uuid: Uuid) -> Result<Option<Skin>> {
-    Ok(store::load_accounts()?
+pub fn offline_profile(uuid: Uuid) -> Result<super::OfflineProfile> {
+    store::load_accounts()?
         .profiles
         .into_iter()
         .find(|p| p.uuid == uuid)
-        .context(tr!("该离线账户已被修改或移除"))?
-        .skin)
+        .context(tr!("该离线账户已被修改或移除"))
 }
 
 pub(crate) fn offline_agent(uuid: Uuid, dir: &Path, assets: &Path) -> Result<Option<agent::Agent>> {
-    offline(uuid)?
-        .map(|skin| local_agent(uuid, dir, assets, &skin))
-        .transpose()
+    let profile = offline_profile(uuid)?;
+    // A missing library file must not prevent an offline launch.
+    let cape = profile.cape.and_then(|id| capes::pixels(id).ok());
+    let skin = match profile.skin {
+        Some(skin) => skin,
+        None if cape.is_some() => super::head::default_skin(uuid)?,
+        None => return Ok(None),
+    };
+    local_agent(uuid, dir, assets, &skin, cape.as_deref()).map(Some)
 }
 
-fn local_agent(uuid: Uuid, dir: &Path, assets: &Path, skin: &Skin) -> Result<agent::Agent> {
+fn seed_texture(assets: &Path, png: &[u8]) -> Result<url::Url> {
     use sha1::{Digest as _, Sha1};
     use std::io::Write;
 
-    let png = skin.pixels()?;
-    let hash = hex::encode(sha2::Sha256::digest(&png));
+    let hash = hex::encode(sha2::Sha256::digest(png));
     // Older clients key skins by the URL basename. Newer clients use
     // Guava sha1().hashUnencodedChars(basename), i.e. UTF-16LE.
     let key = hex::encode(Sha1::digest(
@@ -139,23 +144,37 @@ fn local_agent(uuid: Uuid, dir: &Path, assets: &Path, skin: &Skin) -> Result<age
             continue;
         }
         let mut pending = tempfile::NamedTempFile::new_in(&bucket)?;
-        pending.write_all(&png)?;
+        pending.write_all(png)?;
         pending.persist(path)?;
+    }
+    let path = assets.join("skins").join(&hash[..2]).join(hash);
+    url::Url::from_file_path(path.canonicalize()?)
+        .ok()
+        .context(tr!("账户组件路径无效。"))
+}
+
+fn local_agent(
+    uuid: Uuid,
+    dir: &Path,
+    assets: &Path,
+    skin: &Skin,
+    cape: Option<&[u8]>,
+) -> Result<agent::Agent> {
+    let url = seed_texture(assets, &skin.pixels()?)?;
+    let mut properties = vec![
+        format!("-Dbamboo.skin.url={url}"),
+        format!("-Dbamboo.skin.uuid={uuid}"),
+        format!("-Dbamboo.skin.model={}", skin.model.value()),
+    ];
+    if let Some(cape) = cape {
+        properties.push(format!("-Dbamboo.cape.url={}", seed_texture(assets, cape)?));
     }
     let jar = dir.join("bamboo-skin.jar");
     fs::write(&jar, include_bytes!("../../../assets/bamboo-skin.jar"))?;
-    let path = assets.join("skins").join(&hash[..2]).join(hash);
-    let url = url::Url::from_file_path(path.canonicalize()?)
-        .ok()
-        .context(tr!("账户组件路径无效。"))?;
     Ok(agent::Agent {
         jar,
         argument: None,
-        properties: vec![
-            format!("-Dbamboo.skin.url={url}"),
-            format!("-Dbamboo.skin.uuid={uuid}"),
-            format!("-Dbamboo.skin.model={}", skin.model.value()),
-        ],
+        properties,
     })
 }
 

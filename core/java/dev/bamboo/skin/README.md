@@ -1,9 +1,13 @@
 # Bamboo offline skins
 
-Only offline launches with a custom skin load this agent. The launcher validates
-the PNG and seeds the legacy and modern caches under `assets/skins`. The agent
+Only offline launches with a custom skin or cape load this agent. The launcher validates
+each PNG and seeds the legacy and modern caches under `assets/skins`. The agent
 selects the local texture by UUID. It does not start a server or modify authlib
 on disk. Modern textures remain unsigned. Other users keep the normal lookup.
+
+A cape-only selection uses the same default skin as the launcher preview. The optional
+`bamboo.cape.url` property adds a CAPE entry for legacy clients or a cape texture
+for modern clients. Omit it to check the skin-only path.
 
 The distributed JAR includes relocated ASM and its license. Rebuild it from the
 repository root with JDK 17 and Python 3 after changing the Java source. Commit
@@ -25,5 +29,6 @@ javac --release 8 -d target/skin-test test/java/skin/SkinProbe.java
 java -Xverify:all -javaagent:core/assets/bamboo-skin.jar \
   -Dbamboo.skin.uuid=12345678-aaaa-bbbb-cccc-123456789abc \
   -Dbamboo.skin.url=file:///example/0123456789abcdef -Dbamboo.skin.model=slim \
+  -Dbamboo.cape.url=file:///example/123456789abcdef0 \
   -cp "target/skin-test:$GAME_CP" SkinProbe modern
 ```

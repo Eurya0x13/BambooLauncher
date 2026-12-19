@@ -49,6 +49,7 @@ impl Accounts {
         let position = self.position(uuid)?;
         let mut profile = self.new_profile(name, Some(uuid))?;
         profile.skin = self.profiles[position].skin.take();
+        profile.cape = self.profiles[position].cape;
         let renamed_uuid = profile.uuid;
         self.profiles[position] = profile;
         if self.active == Some(uuid) {
@@ -66,6 +67,12 @@ impl Accounts {
             self.external.push(account);
         }
         self.ensure_active();
+        Ok(())
+    }
+
+    pub fn set_cape(&mut self, uuid: Uuid, cape: Option<Uuid>) -> Result<()> {
+        let index = self.position(uuid)?;
+        self.profiles[index].cape = cape;
         Ok(())
     }
 

@@ -346,11 +346,7 @@ impl AppShell {
             .when(compact, |actions| actions.px(SPACE_S3).pb(SPACE_S3))
             .when(!compact, |actions| actions.pr(SPACE_S2))
             .children((account.kind != AccountKind::External).then(|| {
-                let label = if account.kind == AccountKind::Offline {
-                    tr!("皮肤")
-                } else {
-                    tr!("皮肤与披风")
-                };
+                let label = tr!("皮肤与披风");
                 action("account-skin", label, IconName::Shirt).on_click(
                     cx.listener(move |view, _, window, cx| view.open_appearance(id, window, cx)),
                 )

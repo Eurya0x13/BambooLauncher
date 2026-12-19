@@ -11,7 +11,7 @@ public class SkinProbe {
             .newInstance(UUID.fromString(System.getProperty("bamboo.skin.uuid")), "Self");
         Object other = profile.getConstructor(UUID.class, String.class)
             .newInstance(UUID.randomUUID(), "Other");
-        Object skin;
+        Object skin, cape;
         if (args[0].equals("modern")) {
             Class<?> discovery = Class.forName(auth + "services.MinecraftServicesDiscoveryService");
             Object offline;
@@ -27,6 +27,7 @@ public class SkinProbe {
             Object marker = packed.invoke(service, self);
             Object textures = service.getClass().getMethod("unpackTextures", marker.getClass())
                 .invoke(service, marker);
+            cape = textures.getClass().getMethod("cape").invoke(textures);
             skin = textures.getClass().getMethod("skin").invoke(textures);
         } else {
             Class<?> authService = Class.forName(auth + "yggdrasil.YggdrasilAuthenticationService");
@@ -39,12 +40,18 @@ public class SkinProbe {
             Object service = authService.getMethod("createMinecraftSessionService").invoke(offline);
             java.lang.reflect.Method get = service.getClass().getMethod("getTextures", profile, boolean.class);
             if (!((Map<?, ?>)get.invoke(service, other, false)).isEmpty()) throw new AssertionError("other");
-            skin = ((Map<?, ?>)get.invoke(service, self, false)).values().iterator().next();
+            Map<?, ?> textures = (Map<?, ?>)get.invoke(service, self, false);
+            Class<?> type = Class.forName(auth + "minecraft.MinecraftProfileTexture$Type");
+            skin = textures.get(type.getField("SKIN").get(null));
+            cape = textures.get(type.getField("CAPE").get(null));
         }
         if (!System.getProperty("bamboo.skin.url").equals(skin.getClass().getMethod("getUrl").invoke(skin))
             || !System.getProperty("bamboo.skin.model").equals(
                 skin.getClass().getMethod("getMetadata", String.class).invoke(skin, "model")))
             throw new AssertionError("texture");
+        String expected = System.getProperty("bamboo.cape.url");
+        Object actual = cape == null ? null : cape.getClass().getMethod("getUrl").invoke(cape);
+        if (!java.util.Objects.equals(expected, actual)) throw new AssertionError("cape");
         System.out.println("PASS " + skin.getClass().getMethod("getHash").invoke(skin));
     }
 }

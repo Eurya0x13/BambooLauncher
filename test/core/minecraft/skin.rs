@@ -27,6 +27,7 @@ fn skin_validation_and_rename_do_not_change_other_profiles() -> Result<()> {
     let id = users.add("Alice")?;
     users.add("Bob")?;
     users.set_skin(id, Some(skin))?;
+    users.set_cape(id, Some(Uuid::nil()))?;
     let mut users: store::Accounts = serde_json::from_slice(&serde_json::to_vec(&users)?)?;
     let new = users.rename(id, "AliceX")?;
     let skin = users.profiles[0].skin.as_ref().unwrap();
@@ -34,6 +35,8 @@ fn skin_validation_and_rename_do_not_change_other_profiles() -> Result<()> {
     assert_eq!(skin.pixels()?, png(64, 64));
     assert!(users.profiles[1].skin.is_none());
     users.set_skin(new, None)?;
+    assert_eq!(users.profiles[0].cape, Some(Uuid::nil()));
+    assert!(users.profiles[1].cape.is_none());
     assert!(users.profiles[0].skin.is_none());
     Ok(())
 }
@@ -109,7 +112,7 @@ fn local_agent_uses_only_bundled_files() -> Result<()> {
     let assets = root.path().join("assets");
     let pixels = png(64, 64);
     let skin = Skin::new(&pixels, Model::Slim)?;
-    let agent = local_agent(Uuid::nil(), root.path(), &assets, &skin)?;
+    let agent = local_agent(Uuid::nil(), root.path(), &assets, &skin, None)?;
     assert!(fs::read(agent.jar)?.starts_with(b"PK"));
     let url = url::Url::parse(
         agent.properties[0]
@@ -128,6 +131,14 @@ fn local_agent_uses_only_bundled_files() -> Result<()> {
     }
     lengths.sort();
     assert_eq!(lengths, [40, 64]);
+    let cape = png(64, 32);
+    let agent = local_agent(Uuid::nil(), root.path(), &assets, &skin, Some(&cape))?;
+    let url = url::Url::parse(
+        agent.properties[3]
+            .strip_prefix("-Dbamboo.cape.url=")
+            .unwrap(),
+    )?;
+    assert_eq!(fs::read(url.to_file_path().unwrap())?, cape);
     Ok(())
 }
 
