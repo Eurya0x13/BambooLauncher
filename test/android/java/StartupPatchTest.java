@@ -17,7 +17,11 @@ public final class StartupPatchTest {
     public static class Level {}
     public static class Client {
         public Level level;
-        public void setLevel(Level value) { level = value; }
+        private Level lastLevel;
+        public void setLevel(Level value) {
+            lastLevel = level;
+            level = value;
+        }
         public void setOverlay(Overlay value) { overlay = value; }
         public boolean ready;
         public Overlay overlay;

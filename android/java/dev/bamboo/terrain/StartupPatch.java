@@ -331,6 +331,12 @@ final class StartupPatch implements Opcodes {
         String desc = "L" + n.level() + ";";
         List<FieldNode> fields = type.fields.stream()
                 .filter(f -> (f.access & ACC_STATIC) == 0 && f.desc.equals(desc)).toList();
+        // A mixin may cache the previous level in a private field. Only resolve
+        // ambiguity when the public, mutable client field remains unique.
+        if (fields.size() > 1) {
+            fields = fields.stream()
+                    .filter(f -> (f.access & (ACC_PUBLIC | ACC_FINAL)) == ACC_PUBLIC).toList();
+        }
         if (fields.size() != 1) return false;
         String field = fields.get(0).name;
         if (!observeWrites(type, field, desc, null, false)) return false;
