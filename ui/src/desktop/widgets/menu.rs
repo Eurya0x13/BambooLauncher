@@ -14,7 +14,7 @@ type Body = Box<dyn FnOnce(WeakEntity<PopoverState>, &App) -> Div>;
 #[derive(IntoElement)]
 struct PointerMenu {
     id: ElementId,
-    trigger: Button,
+    trigger: AnyElement,
     body: Body,
 }
 
@@ -117,7 +117,7 @@ impl RenderOnce for PointerMenu {
 
 pub(in crate::desktop) fn attach(
     id: impl Into<ElementId>,
-    trigger: Button,
+    trigger: impl IntoElement + 'static,
     button: MouseButton,
     title: String,
     entries: impl FnOnce(WeakEntity<PopoverState>, &App) -> Vec<Div> + 'static,
@@ -158,7 +158,7 @@ pub(in crate::desktop) fn attach(
     } else {
         PointerMenu {
             id: id.into(),
-            trigger,
+            trigger: trigger.into_any_element(),
             body: Box::new(body),
         }
         .into_any_element()
