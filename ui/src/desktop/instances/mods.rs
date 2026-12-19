@@ -58,7 +58,7 @@ impl ModFilter {
 }
 
 #[derive(Clone, Copy)]
-enum ModAction {
+pub(super) enum ModAction {
     Enable,
     Disable,
     Update,
@@ -619,7 +619,7 @@ impl AppShell {
                                             .any(|item| action.applies(item, updates)),
                                     ))
                                     .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.apply_mod_action(id, action, window, cx)
+                                        view.apply_mod_action(id, action, None, window, cx)
                                     }))
                             },
                         ))),
@@ -873,17 +873,22 @@ impl AppShell {
                     .on_click(
                         cx.listener(move |view, _, _, cx| view.open_mod_project(id, mod_id, cx)),
                     );
-                    entry
+                    let line = entry
                         .child(div().flex_1().min_w_0().child(open))
                         .child(status_column(enabled))
                         .id(("installed-mod", mod_id))
                         .role(Role::ListItem)
                         .when_some(failure, |line, error| {
-                            line.aria_description(error.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(error.clone()).build(window, cx)
-                                })
-                        })
+                            line.aria_description(error.clone()).when(
+                                !cfg!(target_os = "android"),
+                                |line| {
+                                    line.tooltip(move |window, cx| {
+                                        Tooltip::new(error.clone()).build(window, cx)
+                                    })
+                                },
+                            )
+                        });
+                    super::management::Target::Mod(mod_id).wrap(id, &item.record.name, line, cx)
                 }))
         });
         page.body_header(Some(toolbar))
@@ -894,7 +899,7 @@ impl AppShell {
         self.detail.mods.source_lookup = None;
     }
 
-    fn open_mod_project(&mut self, id: ItemId, mod_id: ItemId, cx: &mut Context<Self>) {
+    pub(super) fn open_mod_project(&mut self, id: ItemId, mod_id: ItemId, cx: &mut Context<Self>) {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
@@ -1012,10 +1017,11 @@ impl AppShell {
         }
     }
 
-    fn apply_mod_action(
+    pub(super) fn apply_mod_action(
         &mut self,
         id: ItemId,
         kind: ModAction,
+        target: Option<ItemId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1025,16 +1031,23 @@ impl AppShell {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
-        let items: Vec<_> = self
-            .detail
-            .mods
-            .visible(instance, cx)
-            .into_iter()
-            .filter(|item| {
-                self.detail.mods.selected.contains(&item.id)
-                    && kind.applies(item, &instance.mod_updates)
-            })
-            .collect();
+        let items: Vec<_> = if let Some(target) = target {
+            instance
+                .mods
+                .iter()
+                .filter(|item| item.id == target && kind.applies(item, &instance.mod_updates))
+                .collect()
+        } else {
+            self.detail
+                .mods
+                .visible(instance, cx)
+                .into_iter()
+                .filter(|item| {
+                    self.detail.mods.selected.contains(&item.id)
+                        && kind.applies(item, &instance.mod_updates)
+                })
+                .collect()
+        };
         if items.is_empty() {
             return;
         }
@@ -1045,11 +1058,22 @@ impl AppShell {
                 self.set_mods_enabled(id, &ids, matches!(kind, ModAction::Enable), cx);
             }
             ModAction::Remove => {
-                let lines = items.iter().map(|item| item.record.name.clone()).collect();
+                let (description, lines) = if let [item] = items.as_slice() {
+                    let owner = tr_format!("实例「{}」", instance.name);
+                    (
+                        tr_format!("从{target}移除「{}」？", item.record.name, target = owner),
+                        Vec::new(),
+                    )
+                } else {
+                    (
+                        tr_format!("从「{}」移除所选模组？", instance.name),
+                        items.iter().map(|item| item.record.name.clone()).collect(),
+                    )
+                };
                 let ids: HashSet<_> = items.iter().map(|item| item.id).collect();
                 self.confirm(
                     tr!("移除模组"),
-                    tr_format!("从「{}」移除所选模组？", instance.name),
+                    description,
                     lines,
                     tr!("移除模组"),
                     ButtonVariant::Danger,
@@ -1093,7 +1117,14 @@ impl AppShell {
                                 cx,
                             );
                         } else {
-                            view.notify_success(tr!("已移除所选模组"), cx);
+                            view.notify_success(
+                                if target.is_some() {
+                                    tr!("已移除内容")
+                                } else {
+                                    tr!("已移除所选模组")
+                                },
+                                cx,
+                            );
                         }
                     },
                 );

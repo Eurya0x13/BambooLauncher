@@ -4,6 +4,7 @@ mod health;
 #[cfg(not(target_os = "android"))]
 mod incoming;
 mod lan;
+mod management;
 mod menu;
 #[cfg(target_os = "android")]
 mod mobile;
