@@ -293,6 +293,17 @@ impl AppShell {
         }
     }
 
+    pub(super) fn clear_mod_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let selected = &mut self.detail.mods.selected;
+        if selected.is_empty() {
+            return false;
+        }
+
+        selected.clear();
+        cx.notify();
+        true
+    }
+
     pub(super) fn close_mod_audit(&mut self) {
         self.detail.mods.audit = None;
         self.detail.mods.repair = None;

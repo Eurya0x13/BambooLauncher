@@ -53,7 +53,10 @@ fn android_main(app: AndroidApp) {
         pin_shortcut,
         resolve_shortcut,
         set_native_appearance,
-        set_can_handle_back,
+        bamboo_ui::android::Navigation {
+            publish_back: set_can_handle_back,
+            long_press: long_press_feedback,
+        },
         activity::set_native_editor_hint_provider,
     );
 }
@@ -64,6 +67,25 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeBac
     _class: jclass,
 ) {
     bamboo_ui::android::back();
+}
+
+fn long_press_feedback() {
+    if let Err(error) = activity::with_env(|env| {
+        let activity = activity::activity(env)?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("bambooLongPressFeedback"),
+            jni::jni_sig!("()V"),
+            &[],
+        )
+        .map_err(|error| {
+            let _ = env.exception_clear();
+            error.to_string()
+        })?;
+        Ok(())
+    }) {
+        log::warn!("Android long press feedback: {error}");
+    }
 }
 
 fn set_can_handle_back(enabled: bool) {

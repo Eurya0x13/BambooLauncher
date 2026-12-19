@@ -139,11 +139,36 @@ impl TabUnderline {
     }
 }
 
+fn reveal_tab(left: Pixels, width: Pixels, viewport: Pixels) -> Pixels {
+    if left < Pixels::ZERO || width > viewport {
+        -left
+    } else {
+        (viewport - left - width).min(Pixels::ZERO)
+    }
+}
+
+#[test]
+fn tab_reveal_only_moves_as_far_as_the_clipped_edge() {
+    use gpui_kit::px;
+
+    assert_eq!(reveal_tab(px(16.), px(60.), px(120.)), px(0.));
+    assert_eq!(reveal_tab(px(-8.), px(60.), px(120.)), px(8.));
+    assert_eq!(reveal_tab(px(72.), px(60.), px(120.)), px(-12.));
+    assert_eq!(reveal_tab(px(32.), px(144.), px(120.)), px(-32.));
+}
+
 impl RenderOnce for UnderlinedTabs {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let position = window.with_element_namespace(self.id, |window| {
             window.use_keyed_state("underline", cx, |_, _| {
                 Cell::<Option<TabUnderline>>::new(None)
+            })
+        });
+        let viewport = cfg!(target_os = "android").then(|| {
+            window.with_element_namespace(self.id, |window| {
+                window.use_keyed_state("tab-viewport", cx, |_, _| {
+                    (ScrollHandle::new(), Cell::new(None::<Pixels>))
+                })
             })
         });
         let Self {
@@ -158,8 +183,11 @@ impl RenderOnce for UnderlinedTabs {
             .relative()
             .id(self.id)
             .min_w_0()
-            .when(cfg!(target_os = "android"), |strip| {
-                strip.flex().overflow_x_scroll()
+            .when_some(viewport.as_ref(), |strip, state| {
+                strip
+                    .flex()
+                    .overflow_x_scroll()
+                    .track_scroll(&state.read(cx).0)
             })
             .child(tabs)
             .child(
@@ -169,6 +197,23 @@ impl RenderOnce for UnderlinedTabs {
                         let to = (tab.left() - bounds.left(), tab.size.width);
                         let now = Instant::now();
                         let state = position.read(cx);
+                        // Only reveal on navigation or resize. A swipe must be free to
+                        // move the active label off screen until the next selection.
+                        if let Some(viewport) = &viewport {
+                            let (handle, last_width) = viewport.read(cx);
+                            let width = bounds.size.width;
+                            let changed = last_width.replace(Some(width)) != Some(width)
+                                || state.get().is_none_or(|old| old.selected != selected);
+                            if changed {
+                                let mut offset = handle.offset();
+                                let shift = reveal_tab(to.0 + offset.x, to.1, width);
+                                if shift != Pixels::ZERO {
+                                    offset.x += shift;
+                                    handle.set_offset(offset);
+                                    window.request_animation_frame();
+                                }
+                            }
+                        }
                         let underline = match state.get() {
                             Some(previous)
                                 if !cx.reduce_motion() && previous.selected != selected =>

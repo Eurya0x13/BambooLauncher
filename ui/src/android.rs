@@ -87,9 +87,14 @@ pub(crate) fn pending_back() -> async_channel::Receiver<()> {
     BACK.1.clone()
 }
 
+pub struct Navigation {
+    pub publish_back: fn(bool),
+    pub long_press: fn(),
+}
+
 struct BackHandler {
     enabled: Option<bool>,
-    publish: fn(bool),
+    navigation: Navigation,
 }
 impl Global for BackHandler {}
 
@@ -97,8 +102,12 @@ pub(crate) fn set_can_handle_back(cx: &mut App, enabled: bool) {
     let state = cx.global_mut::<BackHandler>();
     if state.enabled != Some(enabled) {
         state.enabled = Some(enabled);
-        (state.publish)(enabled);
+        (state.navigation.publish_back)(enabled);
     }
+}
+
+pub(crate) fn long_press_feedback(cx: &App) {
+    (cx.global::<BackHandler>().navigation.long_press)();
 }
 
 struct NativeAppearance(fn([i32; 4], StartupAppearance));
@@ -115,7 +124,7 @@ pub fn run(
     pin: fn(&str, &str) -> Result<(), String>,
     resolve: fn(i64) -> String,
     native_appearance: fn([i32; 4], StartupAppearance),
-    publish_back: fn(bool),
+    navigation: Navigation,
     set_native_editor_hint_provider: fn(NativeEditorHintProvider),
 ) {
     application.with_assets(LauncherAssets).run(move |cx| {
@@ -127,7 +136,7 @@ pub fn run(
         });
         cx.set_global(BackHandler {
             enabled: None,
-            publish: publish_back,
+            navigation,
         });
         cx.set_global(NativeAppearance(native_appearance));
         init(cx);

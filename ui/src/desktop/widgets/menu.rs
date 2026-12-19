@@ -9,7 +9,7 @@ use gpui_kit::{
     canvas, deferred, px,
 };
 
-type Body = Box<dyn FnOnce(WeakEntity<PopoverState>, &App) -> Div>;
+type Body = Box<dyn FnOnce(WeakEntity<PopoverState>, &Window, &App) -> Div>;
 
 #[derive(IntoElement)]
 struct PointerMenu {
@@ -72,6 +72,8 @@ impl RenderOnce for PointerMenu {
                                         }
 
                                         window.capture_long_press(&state);
+                                        #[cfg(target_os = "android")]
+                                        crate::android::long_press_feedback(cx);
                                         show(event.start_position, window, cx);
                                     } else if !window.has_long_press_capture(&state) {
                                         return;
@@ -104,19 +106,25 @@ impl RenderOnce for PointerMenu {
             .on_action(window.listener_for(&state, PopoverState::on_action_cancel))
             .child(menu_open_up(
                 "pointer-menu-enter",
-                (self.body)(state.downgrade(), cx),
+                (self.body)(state.downgrade(), window, cx),
             ))
             .on_mouse_down_out(move |_, window, cx| {
                 state.update(cx, |s, cx| s.dismiss(window, cx))
             });
         let cursor = Bounds::new(*origin.read(cx), Default::default());
+        #[cfg(target_os = "android")]
+        let margin = crate::android_insets::logical(window)
+            .0
+            .map(|v| *v + SPACE_S1);
+        #[cfg(not(target_os = "android"))]
+        let margin = SPACE_S1;
 
         trigger.child(
             deferred(
                 anchored()
                     .attach(cursor, Anchor::BottomRight)
                     .offset(point(SPACE_S1, SPACE_S1))
-                    .snap_to_window_with_margin(SPACE_S1)
+                    .snap_to_window_with_margin(margin)
                     .child(content),
             )
             .with_priority(POPUP_PRIORITY),
@@ -131,10 +139,10 @@ pub(in crate::desktop) fn attach(
     title: String,
     entries: impl FnOnce(WeakEntity<PopoverState>, &App) -> Vec<Div> + 'static,
 ) -> AnyElement {
-    let body = move |state, cx: &App| {
+    let body = move |state, window: &Window, cx: &App| {
         let colors = palette(cx);
 
-        column()
+        let menu = column()
             .w(ui_length(px(216.)))
             .gap_0()
             .p(SPACE_S1)
@@ -145,6 +153,7 @@ pub(in crate::desktop) fn attach(
             .child(
                 TEXT_LABEL.apply(
                     div()
+                        .flex_shrink_0()
                         .mx(SPACE_S2)
                         .py(SPACE_S2)
                         .border_b(STROKE_DIVIDER)
@@ -154,8 +163,28 @@ pub(in crate::desktop) fn attach(
                         .text_ellipsis()
                         .child(title),
                 ),
+            );
+        let items = entries(state, cx);
+
+        #[cfg(target_os = "android")]
+        {
+            let (safe, _) = crate::android_insets::logical(window);
+            let height = window.viewport_size().height - safe.top - safe.bottom;
+
+            menu.max_h((height - SPACE_S4).max(px(48.))).child(
+                column()
+                    .id("menu-items")
+                    .min_h_0()
+                    .gap_0()
+                    .overflow_y_scroll()
+                    .children(items),
             )
-            .children(entries(state, cx))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = window;
+            menu.children(items)
+        }
     };
 
     if button == MouseButton::Left {
@@ -163,8 +192,8 @@ pub(in crate::desktop) fn attach(
             .anchor(Anchor::TopRight)
             .offset(SPACE_S1)
             .trigger_with(move |_, _, _| trigger.into_any_element())
-            .content(move |_, _, cx| {
-                menu_open_up("overflow-menu-enter", body(cx.weak_entity(), cx))
+            .content(move |_, window, cx| {
+                menu_open_up("overflow-menu-enter", body(cx.weak_entity(), window, cx))
             })
             .into_any_element()
     } else {
@@ -217,6 +246,7 @@ pub(in crate::desktop) fn entry(
         );
 
     column()
+        .flex_shrink_0()
         .gap_0()
         .when(destructive, |d| {
             d.child(div().mx(SPACE_S2).h(STROKE_DIVIDER).bg(colors.border))
@@ -226,6 +256,9 @@ pub(in crate::desktop) fn entry(
                 .tile()
                 .full_width()
                 .padding(SPACE_S2, SPACE_S1)
+                .when(cfg!(target_os = "android"), |b| {
+                    b.fill_height(CONTROL_ANDROID_MIN_TARGET_DP)
+                })
                 .variant(ButtonVariant::Ghost)
                 .on_click(move |_, window, cx| {
                     let _ = popup.update(cx, |s, cx| s.dismiss(window, cx));

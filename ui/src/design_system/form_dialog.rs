@@ -73,6 +73,19 @@ impl<'a> FormDialog<'a> {
             SPACE_S6
         };
 
+        // Dialogs are centered on the full surface. Mirror the larger inset so
+        // even an asymmetric camera cutout leaves the close button reachable.
+        #[cfg(target_os = "android")]
+        let (horizontal, vertical) = {
+            let (safe, _) = crate::android_insets::logical(window);
+            (
+                inset + safe.left.max(safe.right),
+                inset + safe.top.max(safe.bottom),
+            )
+        };
+        #[cfg(not(target_os = "android"))]
+        let (horizontal, vertical) = (inset, inset);
+
         Dialog::new(cx)
             .accessibility_label(self.title)
             .focus_handle(self.focus.clone())
@@ -95,8 +108,8 @@ impl<'a> FormDialog<'a> {
                             .id("form-dialog-panel")
                             .occlude()
                             .w(LAYOUT_DIALOG_WIDTH)
-                            .max_w((viewport.width - 2. * inset).max(Pixels::ZERO))
-                            .max_h((viewport.height - 2. * inset).max(Pixels::ZERO))
+                            .max_w((viewport.width - 2. * horizontal).max(Pixels::ZERO))
+                            .max_h((viewport.height - 2. * vertical).max(Pixels::ZERO))
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()

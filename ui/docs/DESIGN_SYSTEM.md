@@ -627,7 +627,7 @@ Android 仅接管从角色预览画布内开始的单指拖动，移出画布可
 - 断点基于扣除系统栏和刘海等稳定 inset 后的视口。IME 的临时 inset 用于定位编辑栏或调整表单可视区，保留布局档位。旋转、窗口变化和返回前台须保留路由及正在编辑的表单。[Android edge-to-edge 与 insets](https://developer.android.com/develop/ui/views/layout/edge-to-edge)
 - 大屏和分屏由实际窗口尺寸决定布局。竖屏或可用宽度低于 600 dp 时，紧凑单栏和独立详情页是待验证的兜底方案。[Android 窗口尺寸分类](https://developer.android.com/develop/ui/views/layout/use-window-size-classes) - [方向与窗口限制](https://developer.android.com/develop/adaptive-apps/guides/app-orientation-aspect-ratio-resizability)
 - 发布验收的一般互动命中区至少 48 × 48 dp，紧凑顶栏采用[顶栏尺寸](#顶栏尺寸与安全区)。命中区可比可见图形更大，且相邻命中区须避免重叠。触摸完成后激活，拖离或被系统取消时清除按压状态。长按和悬停可以作为快捷方式，相关任务也应有可见入口。外接键盘和鼠标沿用通用焦点规则。[Android 无障碍指南](https://developer.android.com/guide/topics/ui/accessibility/apps)
-- 系统返回依次处理当前 IME、顶层可关闭浮层、页面返回栈，再交给系统。在支持的宿主上接入预测性返回。中文输入、粘贴、文本选择和 TalkBack 动作需要用实际宿主验证。[Android 预测性返回](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)
+- 系统返回依次处理当前 IME、顶层可关闭浮层、页面返回栈，再交给系统。Android 系统返回键由 Activity 统一处理，避免同时派发 Escape 导致一次退出两层。添加账户时先退回登录方式，重新登录直接关闭。筛选展开时先收起并保留条件。日志按诊断包、日志预览、启动检查、记录列表的顺序逐层返回。长按菜单使用系统触觉反馈，避开安全区，过长时标题固定、操作项在内部滚动。在支持的宿主上接入预测性返回。中文输入、粘贴、文本选择和 TalkBack 动作需要用实际宿主验证。[Android 预测性返回](https://developer.android.com/guide/navigation/custom-back/predictive-back-gesture)
 
 Android 验收先在模拟器检查启动和布局，再在真机验证前后台、Surface 恢复、旋转与分屏、触控滚动、返回、IME、中英文与 TalkBack。至少跑通「打开实例详情 → 输入或修改配置 → 保存 → 返回」及一个下载状态更新流程。界面验证和 Minecraft 运行时验证分别留证。`[android]` 中的发布条件通过后才把 UI 状态改为 `release_ready`。若改用 Android 原生控件实现界面，继续共用语义 token、路由和任务状态，用相同用例验收。
 

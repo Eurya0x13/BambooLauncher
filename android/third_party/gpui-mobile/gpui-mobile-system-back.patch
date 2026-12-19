@@ -1,0 +1,12 @@
+diff --git a/src/android/jni.rs b/src/android/jni.rs
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -807,2 +807,8 @@
+                             let key_code: u32 = key_event.key_code().into();
++                            // The Activity handles Back on release. Mapping the same
++                            // key down to Escape also dismisses the foreground popup,
++                            // so the subsequent Back would leave its parent page.
++                            if key_code == 4 {
++                                return android_activity::InputStatus::Unhandled;
++                            }
+                             let meta_state: u32 = key_event.meta_state().0;

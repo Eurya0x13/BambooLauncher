@@ -22,6 +22,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
@@ -171,19 +172,16 @@ public final class LauncherActivity extends GpuiInputActivity {
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
-        if (editor != null) {
-            closeEditor(false);
-            return;
-        }
+        handleBack();
+    }
 
-        if (canHandleBack) {
-            nativeBack();
-            return;
-        }
-
-        // NativeActivity + GPUI runs one Application per process; keep the task alive in background
-        // rather than finishing the Activity and re-entering android_main in the same process.
-        moveTaskToBack(true);
+    public void bambooLongPressFeedback() {
+        runOnUiThread(() -> {
+            if (hasWindowFocus() && !isFinishing() && !isDestroyed()) {
+                getWindow().getDecorView()
+                        .performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+        });
     }
 
     @Override

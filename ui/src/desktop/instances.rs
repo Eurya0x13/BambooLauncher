@@ -1158,7 +1158,9 @@ impl AppShell {
     }
 
     pub(super) fn step_back_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.detail.tab == DetailTab::Mods && self.dismiss_mod_audit(cx) {
+        if self.detail.tab == DetailTab::Mods
+            && (self.dismiss_mod_audit(cx) || self.clear_mod_selection(cx))
+        {
             return;
         }
 
