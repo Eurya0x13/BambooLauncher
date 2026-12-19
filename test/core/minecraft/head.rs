@@ -152,3 +152,27 @@ fn offline_cache_handles_corruption_reset_and_removal() -> Result<()> {
     assert!(!file.exists());
     Ok(())
 }
+
+#[test]
+fn wardrobe_texture_cache_reuses_valid_pixels_and_repairs_corrupt_files() {
+    let root = tempfile::tempdir().unwrap();
+    let url = checked_texture_url(MOJANG, "https://textures.minecraft.net/texture/abc123").unwrap();
+    let decode = |bytes: &[u8]| (bytes == b"pixels").then_some(1);
+    let fetch = |_| Some(b"pixels".to_vec());
+    assert_eq!(
+        cached_texture(root.path(), url.clone(), fetch, decode),
+        Some(1)
+    );
+    assert_eq!(
+        cached_texture(root.path(), url.clone(), |_| panic!("cache miss"), decode),
+        Some(1)
+    );
+    let file = fs::read_dir(root.path().join("cache/textures"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(file, b"bad").unwrap();
+    assert_eq!(cached_texture(root.path(), url, fetch, decode), Some(1));
+}

@@ -130,3 +130,31 @@ fn local_agent_uses_only_bundled_files() -> Result<()> {
     assert_eq!(lengths, [40, 64]);
     Ok(())
 }
+
+#[test]
+fn wardrobe_cache_is_private_scoped_and_recoverable() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let id = Uuid::from_u128(7);
+    let other = Uuid::from_u128(8);
+    let profile: Wardrobe = serde_json::from_value(serde_json::json!({
+        "id":id, "accessToken":"secret",
+        "skins":[{"variant":"SLIM","state":"ACTIVE","url":"http://textures.minecraft.net/texture/abc123"}],
+        "capes":[{"id":other,"state":"ACTIVE","alias":"Example","url":"https://example.com/?secret"}]
+    }))?;
+    profile.persist(root.path())?;
+    let path = wardrobe_path(root.path(), id);
+    let bytes = fs::read_to_string(&path)?;
+    assert!(!bytes.contains("secret"));
+    assert!(bytes.contains("https://textures.minecraft.net/texture/abc123"));
+    assert_eq!(
+        read_cached(root.path(), id).unwrap().active_model(),
+        Some(Model::Slim)
+    );
+    fs::copy(&path, wardrobe_path(root.path(), other))?;
+    assert!(read_cached(root.path(), other).is_none());
+    fs::write(&path, b"broken")?;
+    assert!(read_cached(root.path(), id).is_none());
+    forget_wardrobe(root.path(), id);
+    assert!(!path.exists());
+    Ok(())
+}

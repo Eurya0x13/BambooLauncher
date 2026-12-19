@@ -1,31 +1,57 @@
 use super::{Model, Skin, Wardrobe};
-use crate::minecraft::account::head::official_texture;
+use crate::minecraft::account::head::{local_texture, official_texture};
 use image::{ImageFormat, Pixel, RgbaImage};
 use std::io::Cursor;
 
 pub struct CapeTexture(RgbaImage);
 
 impl CapeTexture {
+    pub fn thumbnail(&self) -> anyhow::Result<Vec<u8>> {
+        let back = image::imageops::crop_imm(&self.0, 1, 1, 10, 16).to_image();
+        let mut png = Cursor::new(Vec::new());
+        image::imageops::resize(&back, 60, 96, image::imageops::FilterType::Nearest)
+            .write_to(&mut png, ImageFormat::Png)?;
+        Ok(png.into_inner())
+    }
+
     pub fn rgba(&self) -> &RgbaImage {
         &self.0
     }
 }
 
 impl Wardrobe {
-    pub fn active_skin(&self) -> Option<Skin> {
+    pub fn cached_skin(&self) -> Option<Skin> {
         let current = self.skins.iter().find(|s| s.state == "ACTIVE")?;
-        Skin::new(&official_texture(&current.url)?, self.active_model()?).ok()
+        local_texture(&current.url, |bytes| {
+            Skin::new(bytes, self.active_model()?).ok()
+        })
     }
 
-    pub fn active_cape(&self) -> Option<CapeTexture> {
-        let cape = self.capes.iter().find(|c| c.active())?;
-        let bytes = official_texture(&cape.url)?;
-        let reader = image::ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Png);
+    pub fn active_skin(&self) -> Option<Skin> {
+        let current = self.skins.iter().find(|s| s.state == "ACTIVE")?;
+        official_texture(&current.url, |bytes| {
+            Skin::new(bytes, self.active_model()?).ok()
+        })
+    }
+
+    pub fn cape_texture(&self, id: uuid::Uuid) -> Option<CapeTexture> {
+        let cape = self.capes.iter().find(|c| c.id == id)?;
+        official_texture(&cape.url, CapeTexture::decode)
+    }
+
+    pub fn cached_cape(&self, id: uuid::Uuid) -> Option<CapeTexture> {
+        let cape = self.capes.iter().find(|c| c.id == id)?;
+        local_texture(&cape.url, CapeTexture::decode)
+    }
+}
+impl CapeTexture {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let reader = image::ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
         if reader.into_dimensions().ok()? != (64, 32) {
             return None;
         }
         Some(CapeTexture(
-            image::load_from_memory_with_format(&bytes, ImageFormat::Png)
+            image::load_from_memory_with_format(bytes, ImageFormat::Png)
                 .ok()?
                 .into_rgba8(),
         ))
@@ -34,9 +60,9 @@ impl Wardrobe {
 
 impl Skin {
     /// Two orthographic views, in native texels before nearest-neighbour scaling.
-    pub fn preview(&self, cape: Option<&CapeTexture>) -> anyhow::Result<Vec<u8>> {
+    pub fn preview(&self) -> anyhow::Result<Vec<u8>> {
         let atlas = self.rgba()?;
-        let views = render(&atlas, self.model, cape);
+        let views = render(&atlas, self.model);
         let mut png = Cursor::new(Vec::new());
         image::imageops::resize(&views, 200, 160, image::imageops::FilterType::Nearest)
             .write_to(&mut png, ImageFormat::Png)?;
@@ -44,7 +70,7 @@ impl Skin {
     }
 }
 
-fn render(src: &RgbaImage, model: Model, cape: Option<&CapeTexture>) -> RgbaImage {
+fn render(src: &RgbaImage, model: Model) -> RgbaImage {
     let mut out = RgbaImage::new(40, 32);
     let legacy = src.height() == 32;
     let hat = !legacy || (0..32).any(|y| (32..64).any(|x| src.get_pixel(x, y)[3] < 128));
@@ -109,14 +135,6 @@ fn render(src: &RgbaImage, model: Model, cape: Option<&CapeTexture>) -> RgbaImag
         } else {
             part(12, 8, arm, 12, 4, (36, 52), Some((52, 52)), false);
             part(8, 20, 4, 12, 4, (20, 52), Some((4, 52)), false);
-        }
-    }
-    if let Some(cape) = cape {
-        for y in 0..16 {
-            for x in 0..10 {
-                out.get_pixel_mut(27 + x, 8 + y)
-                    .blend(cape.0.get_pixel(1 + x, 1 + y));
-            }
         }
     }
     out

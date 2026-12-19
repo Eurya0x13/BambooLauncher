@@ -289,8 +289,60 @@ fn remote(path: &Path, url: Url, fetch: impl FnOnce(Url) -> Option<Vec<u8>>) -> 
     }
 }
 
-pub(super) fn official_texture(raw: &str) -> Option<Vec<u8>> {
-    download_texture(checked_texture_url(MOJANG, raw)?)
+pub(super) fn official_url(raw: &str) -> Option<Url> {
+    checked_texture_url(MOJANG, raw)
+}
+
+pub(super) fn local_texture<T>(raw: &str, decode: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+    cached_texture(
+        &crate::minecraft::private_data_dir().ok()?,
+        official_url(raw)?,
+        |_| None,
+        decode,
+    )
+}
+
+pub(super) fn official_texture<T>(raw: &str, decode: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+    let url = checked_texture_url(MOJANG, raw)?;
+    let Ok(root) = crate::minecraft::private_data_dir() else {
+        return decode(&download_texture(url)?);
+    };
+    cached_texture(&root, url, download_texture, decode)
+}
+
+// Official CDN paths are immutable. Never cache an external provider's URL here.
+fn cached_texture<T>(
+    root: &Path,
+    url: Url,
+    fetch: impl FnOnce(Url) -> Option<Vec<u8>>,
+    decode: impl Fn(&[u8]) -> Option<T>,
+) -> Option<T> {
+    use std::io::Write as _;
+    let dir = root.join("cache/textures");
+    let file = dir.join(format!("{}.png", hex::encode(Sha256::digest(url.as_str()))));
+    if let Ok(source) = fs::File::open(&file) {
+        let mut bytes = Vec::new();
+        if source
+            .take(super::skin::MAX + 1)
+            .read_to_end(&mut bytes)
+            .is_ok()
+            && bytes.len() as u64 <= super::skin::MAX
+            && let Some(value) = decode(&bytes)
+        {
+            return Some(value);
+        }
+    }
+    let bytes = fetch(url)?;
+    let value = decode(&bytes)?;
+    // Read-only caches should never prevent a preview.
+    let _ = (|| -> Result<()> {
+        fs::create_dir_all(&dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&bytes)?;
+        tmp.persist(file)?;
+        Ok(())
+    })();
+    Some(value)
 }
 
 fn download_texture(url: Url) -> Option<Vec<u8>> {

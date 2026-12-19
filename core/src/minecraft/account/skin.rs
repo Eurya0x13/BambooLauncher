@@ -159,7 +159,7 @@ fn local_agent(uuid: Uuid, dir: &Path, assets: &Path, skin: &Skin) -> Result<age
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Cape {
     pub id: Uuid,
     pub alias: String,
@@ -173,14 +173,14 @@ impl Cape {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct RemoteSkin {
     #[serde(default)]
     url: String,
     state: String,
     variant: String,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Wardrobe {
     id: Uuid,
     #[serde(default)]
@@ -232,6 +232,65 @@ fn checked(
     microsoft::require(response, tr!("Minecraft 玩家资料"))
 }
 
+fn wardrobe_path(directory: &Path, id: Uuid) -> std::path::PathBuf {
+    directory.join("cache/wardrobes").join(format!("{id}.json"))
+}
+
+pub(super) fn forget_wardrobe(directory: &Path, id: Uuid) {
+    let _ = fs::remove_file(wardrobe_path(directory, id));
+}
+
+fn read_cached(directory: &Path, id: Uuid) -> Option<Wardrobe> {
+    let file = fs::File::open(wardrobe_path(directory, id)).ok()?;
+    let data: Wardrobe = serde_json::from_reader(file.take(MAX)).ok()?;
+    (data.id == id).then_some(data)
+}
+
+/// Display only. Authorize changes with the live account session.
+pub fn cached_wardrobe(id: Uuid) -> Option<Wardrobe> {
+    read_cached(&crate::minecraft::private_data_dir().ok()?, id)
+}
+
+impl Wardrobe {
+    fn persist(&self, directory: &Path) -> Result<()> {
+        // Persist only the typed cosmetic fields, never credentials or arbitrary links.
+        let mut data = self.clone();
+        for url in data
+            .skins
+            .iter_mut()
+            .map(|s| &mut s.url)
+            .chain(data.capes.iter_mut().map(|c| &mut c.url))
+        {
+            *url = super::head::official_url(url)
+                .map(String::from)
+                .unwrap_or_default();
+        }
+        let path = wardrobe_path(directory, self.id);
+        let parent = path.parent().unwrap();
+        fs::create_dir_all(parent)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer(&mut file, &data)?;
+        file.persist(path)?;
+        Ok(())
+    }
+
+    pub fn remember(&self) {
+        if let Ok(root) = crate::minecraft::private_data_dir() {
+            let _ = self.persist(&root);
+        }
+    }
+
+    pub fn same_cape(&self, previous: &Self, id: Uuid) -> bool {
+        self.capes.iter().any(|c| {
+            c.id == id
+                && previous.capes.iter().any(|old| {
+                    old.id == id
+                        && super::head::official_url(&old.url) == super::head::official_url(&c.url)
+                })
+        })
+    }
+}
+
 pub fn wardrobe(uuid: Uuid) -> Result<Wardrobe> {
     let session = store::minecraft_session(uuid)?;
     let response = microsoft::agent()
@@ -246,13 +305,38 @@ pub fn wardrobe(uuid: Uuid) -> Result<Wardrobe> {
     Ok(profile)
 }
 
-pub fn change(uuid: Uuid, action: Change) -> Result<()> {
-    if let Change::Wear(id) = &action {
-        ensure!(
-            wardrobe(uuid)?.capes.iter().any(|cape| cape.id == *id),
-            tr!("此账户没有该披风。")
-        );
+impl Wardrobe {
+    /// This snapshot was already checked against the signed-in account on load.
+    pub fn change_cape(&self, choice: Option<Uuid>) -> Result<()> {
+        if let Some(id) = choice {
+            ensure!(
+                self.capes.iter().any(|cape| cape.id == id),
+                tr!("此账户没有该披风。")
+            );
+        }
+        send_change(self.id, choice.map_or(Change::Hide, Change::Wear))?;
+        let mut updated = self.clone();
+        for cape in &mut updated.capes {
+            cape.state = if choice == Some(cape.id) {
+                "ACTIVE"
+            } else {
+                "INACTIVE"
+            }
+            .into();
+        }
+        updated.remember();
+        Ok(())
     }
+}
+
+pub fn change(uuid: Uuid, action: Change) -> Result<()> {
+    if let Change::Wear(id) = action {
+        return wardrobe(uuid)?.change_cape(Some(id));
+    }
+    send_change(uuid, action)
+}
+
+fn send_change(uuid: Uuid, action: Change) -> Result<()> {
     let session = store::minecraft_session(uuid)?;
     let request = change_request(&session.token, action)?;
     let response = microsoft::agent().run(request);

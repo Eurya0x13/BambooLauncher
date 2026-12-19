@@ -227,6 +227,7 @@ fn update<T>(
     }
     for key in previous {
         super::head::forget(directory, key);
+        super::skin::forget_wardrobe(directory, key);
     }
     Ok((accounts, result))
 }
