@@ -35,6 +35,8 @@ On desktop, go to **Settings → About → Check updates**. If no release is ava
 <details>
 <summary><strong>Accounts, skins and capes</strong></summary>
 
+Offline and Microsoft accounts share imported skins on this device. Offline accounts share a local cape library. Each Microsoft account shows only its own official capes. Equipped items are saved separately for each account.
+
 - **Microsoft sign-in** opens your browser for authorization. Use **Skin and capes** to upload or reset a skin and equip or hide a cape you own.
 - **Offline accounts** can use Steve, Alex or a local PNG. In **Skin and capes**, import a 64×32 PNG (up to 1 MiB) into the cape library. Preview it and select **Wear cape**. Offline skins and capes are visible only on your device. The agent is bundled.
 - **External sign-in** requires a trusted provider's HTTPS Yggdrasil API URL and separate credentials. The first launch downloads [authlib-injector](https://github.com/yushijinhun/authlib-injector). **Never enter your Microsoft password on a skin provider's site.**
