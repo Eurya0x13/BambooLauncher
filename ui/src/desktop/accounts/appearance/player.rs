@@ -3,6 +3,10 @@ use gpui_kit::{MouseButton, MouseExitEvent, MouseMoveEvent, Point, Render, Rende
 
 pub(super) const DEFAULT_VIEW: (f32, f32) = (0., 0.);
 
+pub(super) fn stage_height(height: f32) -> f32 {
+    (height - if height < 620. { 314. } else { 282. }).clamp(128., 284.)
+}
+
 pub(super) struct Player {
     atlas: Arc<image::RgbaImage>,
     model: Model,
@@ -54,6 +58,16 @@ impl Player {
         self.cape = cape;
         self.dirty = true;
         cx.notify();
+    }
+
+    // Return from the automatic cape pose, but keep a manually adjusted view.
+    pub(super) fn leave_cape_view(&mut self, cx: &mut Context<Self>) {
+        if self.view == (std::f32::consts::PI + DEFAULT_VIEW.0, DEFAULT_VIEW.1) {
+            self.view = DEFAULT_VIEW;
+            self.reset = None;
+            self.dirty = true;
+            cx.notify();
+        }
     }
 
     pub(super) fn show_back(&mut self, cx: &mut Context<Self>) {
@@ -120,7 +134,7 @@ impl Render for Player {
         self.update_frame(window, cx);
         let player = cx.weak_entity();
         let height = f32::from(window.viewport_size().height) * 16. / f32::from(window.rem_size());
-        let side = ui_length(px((height - 282.).clamp(128., 284.)));
+        let side = ui_length(px(stage_height(height)));
         let stage = div()
             .id("player-stage")
             .w_full()

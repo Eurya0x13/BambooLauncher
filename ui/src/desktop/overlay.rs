@@ -4,7 +4,8 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, InputState, form_dialog, palette, scrollable, text_field, tokens::*,
+    Button, ButtonVariant, InputEvent, InputState, form_dialog, palette, scrollable, text_field,
+    tokens::*,
 };
 
 use super::{
@@ -140,6 +141,39 @@ impl AppShell {
         let return_focus = window.focused(cx);
         let focus = cx.focus_handle().tab_stop(false);
         focus_text_on_desktop(&input, &focus, window, cx);
+        if fields.is_none() && !cfg!(target_os = "android") {
+            input.update(cx, |input, cx| input.select_all(window, cx));
+        }
+        cx.subscribe_in(&input, window, |view, source, event, window, cx| {
+            // An input can emit a final event after its dialog has been replaced.
+            let Some(DialogBody::Prompt {
+                input,
+                error,
+                fields,
+                ..
+            }) = view.overlay.as_mut().map(|dialog| &mut dialog.body)
+            else {
+                return;
+            };
+            if input.entity_id() != source.entity_id() {
+                return;
+            }
+            match event {
+                InputEvent::Change => {
+                    if error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } if fields.is_none() => {
+                    view.submit_overlay(window, cx);
+                }
+                _ => {}
+            }
+        })
+        .detach();
         self.overlay = Some(Overlay {
             title,
             button,
