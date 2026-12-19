@@ -215,9 +215,8 @@ impl Form {
 
     fn preview_skin(&mut self, pending: Option<usize>, cx: &mut Context<AppShell>) {
         self.pending = pending;
+        self.player.update(cx, |player, cx| player.try_skin(cx));
         self.sync_player(cx);
-        self.player
-            .update(cx, |player, cx| player.leave_cape_view(cx));
         if !self.stale {
             self.error = None;
         }

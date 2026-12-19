@@ -1,7 +1,7 @@
 use super::menu::Item;
 use super::*;
 use crate::design_system::{icon, list_scrollbar};
-use gpui_kit::{Div, WeakEntity, uniform_list};
+use gpui_kit::{Animation, AnimationExt as _, Div, WeakEntity, uniform_list};
 use gpui_kit::{MouseButton, TouchPhase};
 use std::sync::{Once, OnceLock};
 
@@ -460,6 +460,21 @@ impl AppShell {
         selected: bool,
         cx: &App,
     ) -> Button {
+        let image = if selected && !cx.reduce_motion() {
+            image
+                .with_animation(
+                    ("texture-lift", index),
+                    Animation::new(MOTION_NORMAL),
+                    |image, t| {
+                        image
+                            .relative()
+                            .bottom(SPACE_S1 * 0.75 * (std::f32::consts::PI * t).sin().powi(2))
+                    },
+                )
+                .into_any_element()
+        } else {
+            image.into_any_element()
+        };
         let content = column()
             .gap_0()
             .items_center()

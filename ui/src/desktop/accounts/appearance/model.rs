@@ -30,10 +30,65 @@ impl V {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Pose {
+    pub blink: f32,
+    pub turn: f32,
+    pub flourish: Flourish,
     pub yaw: f32,
     pub pitch: f32,
     pub gaze: (f32, f32),
+}
+
+// Joint accents for the wardrobe spin. Distances are in skin texels.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub(super) struct Flourish {
+    lift: f32,
+    reach: f32,
+    trail: f32,
+    nod: f32,
+}
+
+impl Flourish {
+    pub(super) fn spin(t: f32, amplitude: f32) -> Self {
+        let pulse = |start: f32, end: f32| {
+            if t <= start || t >= end {
+                return 0.;
+            }
+            amplitude * (PI * (t - start) / (end - start)).sin().powi(2)
+        };
+        // The head leads the takeoff. The arms open before the apex,
+        // while the cape settles a beat after the feet touch down.
+        let airborne = ((t - 0.16) / 0.58).clamp(0., 1.);
+        Self {
+            lift: amplitude * 1.95 * 4. * airborne * (1. - airborne),
+            reach: pulse(0.08, 0.81),
+            trail: pulse(0.24, 0.94),
+            nod: -0.18 * pulse(0., 0.22) + 0.09 * pulse(0.20, 0.62) - 0.16 * pulse(0.69, 1.),
+        }
+    }
+}
+
+// Only animate conventional paired eyes with bright outer whites and
+// matching darker pupils. Never repaint face accessories or the original PNG.
+pub(super) fn has_eyes(atlas: &RgbaImage) -> bool {
+    if atlas.width() < 64 || atlas.height() < 32 {
+        return false;
+    }
+    let pixel = |x: u32, y: u32| atlas.get_pixel(x, y).0;
+    let close = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) < 38);
+    close(pixel(10, 12), pixel(13, 12))
+        && [(9, 10), (14, 13)].into_iter().all(|(white, pupil)| {
+            let eye = pixel(white, 12);
+            let iris = pixel(pupil, 12);
+            eye[..3].iter().all(|&c| c >= 196)
+                && iris[..3].iter().any(|&c| c < 150)
+                && close(pixel(white, 13), pixel(pupil, 13))
+                && !close(iris, pixel(pupil, 13))
+                && [white, pupil].into_iter().all(|x| {
+                    pixel(x + 32, 12)[3] == 0 && pixel(x, 12)[3] == 255 && pixel(x, 13)[3] == 255
+                })
+        })
 }
 
 // Rotated grid: four distinct positions along either axis, even on shallow slopes.
@@ -79,6 +134,7 @@ struct Face<'a> {
     uv: [u32; 4],
     overlay: bool,
     mirrored: bool,
+    blink: f32,
 }
 
 impl Face<'_> {
@@ -94,6 +150,7 @@ impl Face<'_> {
             uv: [u, v, w, h],
             overlay,
             mirrored,
+            blink,
         } = *self;
         let s = (dx * dv.1 - dy * dv.0) / det;
         let t = (dy * du.0 - dx * du.1) / det;
@@ -107,7 +164,18 @@ impl Face<'_> {
         }
         let dx = (s * w as f32) as u32;
         let tx = if mirrored { w - 1 - dx } else { dx };
-        let [r, g, b, alpha] = atlas.get_pixel(u + tx, v + (t * h as f32) as u32).0;
+        let ty = t * h as f32;
+        let mut color = atlas.get_pixel(u + tx, v + ty as u32).0;
+        if blink > 0. && matches!(tx, 1 | 2 | 5 | 6) && (4.0..4.0 + blink).contains(&ty) {
+            // Slide the lid down in face UV space, keeping a thin lash at its edge.
+            color = atlas.get_pixel(u + tx, 13).0;
+            if ty > 4. + blink - 0.21 {
+                for c in &mut color[..3] {
+                    *c = (*c as f32 * 0.48) as u8;
+                }
+            }
+        }
+        let [r, g, b, alpha] = color;
         if overlay && alpha == 0 {
             return;
         }
@@ -125,6 +193,7 @@ struct Canvas<const SIZE: usize> {
     pixels: RgbaImage,
     depth: Vec<f32>,
     camera: V,
+    blink: f32,
     edges: Vec<EdgePixel>,
     rows: Vec<usize>,
 }
@@ -208,6 +277,11 @@ impl<const SIZE: usize> Canvas<SIZE> {
             uv: [u, v, w, h],
             overlay,
             mirrored,
+            blink: if !overlay && [u, v, w, h] == [8, 8, 8, 8] {
+                self.blink
+            } else {
+                0.
+            },
         };
         for y in bounds(a.1, b.1, c.1, d.1) {
             let dy = y as f32 - a.1;
@@ -363,7 +437,7 @@ pub(super) fn thumbnail(atlas: &RgbaImage, model: Model) -> RgbaImage {
         Pose {
             yaw,
             pitch,
-            gaze: (0., 0.),
+            ..Pose::default()
         },
     )
 }
@@ -379,13 +453,20 @@ fn render_at<const SIZE: usize>(
         depth: vec![f32::NEG_INFINITY; SIZE * SIZE],
         edges: Vec::new(),
         rows: Vec::new(),
+        blink: pose.blink,
         camera: V(pose.pitch, pose.yaw, 0.),
     };
     let legacy = atlas.height() == 32;
     let hat = !legacy || (0..32).any(|y| (32..64).any(|x| atlas.get_pixel(x, y)[3] < 128));
     let arm = if model == Model::Slim { 3 } else { 4 };
-    let hip = V(0., 4., 0.);
-    let neck = V(0., -8., 0.);
+    let Flourish {
+        lift,
+        reach,
+        trail,
+        nod,
+    } = pose.flourish;
+    let hip = V(0., 4. - lift, 0.);
+    let neck = hip + V(0., -12., 0.);
     let mut parts = Vec::with_capacity(6);
     parts.extend([
         Part {
@@ -394,7 +475,7 @@ fn render_at<const SIZE: usize>(
             outer: hat.then_some((32, 0)),
             pivot: neck,
             offset: V(0., -4., 0.),
-            rotation: V(pose.gaze.1, pose.gaze.0, 0.),
+            rotation: V(pose.gaze.1 + nod, pose.gaze.0, 0.075 * reach),
             mirror: false,
         },
         Part {
@@ -418,7 +499,11 @@ fn render_at<const SIZE: usize>(
             outer: (!legacy).then_some(if left { (48, 48) } else { (40, 32) }),
             pivot: shoulder,
             offset: V(0., 4., 0.),
-            rotation: V(0., 0., -side * 0.06),
+            rotation: V(
+                side * (0.14 * pose.turn + 0.24 * reach),
+                0.,
+                -side * (0.06 + 0.13 * pose.turn + 0.46 * reach) + 0.12 * reach,
+            ),
             mirror,
         });
         parts.push(Part {
@@ -427,7 +512,7 @@ fn render_at<const SIZE: usize>(
             outer: (!legacy).then_some(if left { (0, 48) } else { (0, 32) }),
             pivot: hip + V(side * 2., 0., 0.),
             offset: V(0., 6., 0.),
-            rotation: V(0., 0., 0.),
+            rotation: V(-side * 0.32 * reach, 0., -side * 0.08 * reach),
             mirror,
         });
     }
@@ -445,7 +530,7 @@ fn render_at<const SIZE: usize>(
                     outer: Some((0, 0)),
                     pivot: neck + V(0., 0., -3.),
                     offset: V(0., 8., 0.),
-                    rotation: V(0.16, PI, 0.),
+                    rotation: V(0.16 + 0.17 * pose.turn + 0.38 * trail, PI, 0.10 * trail),
                     mirror: false,
                 },
                 cape,
@@ -469,7 +554,7 @@ mod tests {
         Pose {
             yaw,
             pitch: 0.,
-            gaze: (0., 0.),
+            ..Pose::default()
         }
     }
 
@@ -509,6 +594,7 @@ mod tests {
         let mut canvas = Canvas::<12> {
             pixels: RgbaImage::new(12, 12),
             depth: vec![f32::NEG_INFINITY; 144],
+            blink: 0.,
             camera: V(0., 0., 0.),
             edges: Vec::new(),
             rows: Vec::new(),
@@ -552,6 +638,66 @@ mod tests {
     }
 
     #[test]
+    fn spin_returns_to_rest_and_fits_the_preview() {
+        assert_eq!(Flourish::spin(0., 1.), Flourish::default());
+        assert_eq!(Flourish::spin(1., 1.), Flourish::default());
+        assert!(Flourish::spin(0.45, 1.).lift > 1.9);
+        let atlas = super::super::Skin::builtin(Model::Classic)
+            .unwrap()
+            .rgba()
+            .unwrap();
+        let cape = RgbaImage::from_pixel(64, 32, Rgba([0, 128, 64, 255]));
+        for i in 0..=24 {
+            let t = i as f32 / 24.;
+            for pitch in [-0.85, -0.3, 0., 0.3, 0.85] {
+                let frame = render_at::<96>(
+                    &atlas,
+                    Model::Classic,
+                    Some(&cape),
+                    Pose {
+                        yaw: 2. * PI * t * t * (3. - 2. * t),
+                        pitch,
+                        turn: (PI * t).sin().powi(2),
+                        flourish: Flourish::spin(t, 1.),
+                        ..Pose::default()
+                    },
+                );
+                assert!(
+                    frame
+                        .enumerate_pixels()
+                        .all(|(x, y, c)| c[3] == 0 || (x > 0 && x < 95 && y > 0 && y < 95)),
+                    "clipping at {t} {pitch}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn blinking_is_limited_to_uncovered_eyes() {
+        for model in [Model::Slim, Model::Classic] {
+            let mut atlas = super::super::Skin::builtin(model).unwrap().rgba().unwrap();
+            assert!(has_eyes(&atlas));
+            let draw = |yaw, blink| {
+                render(
+                    &atlas,
+                    model,
+                    None,
+                    Pose {
+                        yaw,
+                        blink,
+                        ..Pose::default()
+                    },
+                )
+            };
+            assert_ne!(draw(0., 0.), draw(0., 1.));
+            assert_eq!(draw(PI, 0.), draw(PI, 1.));
+            atlas.put_pixel(42, 12, Rgba([0, 0, 0, 255]));
+            assert!(!has_eyes(&atlas));
+        }
+        assert!(!has_eyes(&RgbaImage::new(64, 32)));
+    }
+
+    #[test]
     fn both_models_fit_the_default_view() {
         let (yaw, pitch) = super::super::player::DEFAULT_VIEW;
         for model in [Model::Slim, Model::Classic] {
@@ -563,7 +709,7 @@ mod tests {
                 Pose {
                     yaw,
                     pitch,
-                    gaze: (0., 0.),
+                    ..Pose::default()
                 },
             );
             assert!(frame.pixels().filter(|p| p[3] != 0).count() > 12000);

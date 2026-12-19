@@ -13,11 +13,57 @@ pub(super) fn stage_height(height: f32) -> f32 {
     (height - if height < 620. { 314. } else { 282. }).clamp(128., 284.)
 }
 
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+const BACK: (f32, f32) = (PI, 0.);
+
+struct Turn {
+    start: Instant,
+    seconds: f32,
+    from: (f32, f32),
+    delta: (f32, f32),
+    previous: Option<(Arc<image::RgbaImage>, Model)>,
+    swap_at: f32,
+    skin: bool,
+}
+
+fn shortest(angle: f32) -> f32 {
+    if angle.abs() <= PI {
+        angle
+    } else {
+        angle.sin().atan2(angle.cos())
+    }
+}
+
+// A settled preview takes a full revolution. When interrupted, continue
+// forward to the intended angle without stacking another full turn.
+fn skin_arc(from: f32, target: f32) -> (f32, f32) {
+    let remaining = (target - from).rem_euclid(TAU);
+    let yaw = if remaining < 0.01 {
+        remaining + TAU
+    } else {
+        remaining
+    };
+    // Switch at the next narrow silhouette, or earlier for a short retarget.
+    let side = (FRAC_PI_2 - from).rem_euclid(PI);
+    (yaw, (side / yaw).min(1. / 3.))
+}
+
+fn blink_at(seconds: f32) -> f32 {
+    (seconds / 0.065)
+        .min(1.)
+        .min((0.18 - seconds) / 0.09)
+        .max(0.)
+}
+
 pub(super) struct Player {
     atlas: Arc<image::RgbaImage>,
     model: Model,
     cape: Option<Arc<skin::CapeTexture>>,
-    reset: Option<(Instant, (f32, f32))>,
+    turn: Option<Turn>,
+    target: (f32, f32),
+    eyes: bool,
+    blink: Option<Instant>,
+    wake: Option<gpui_kit::Task<()>>,
     view: (f32, f32),
     gaze: (f32, f32),
     drag: Option<Point<Pixels>>,
@@ -36,15 +82,22 @@ impl Player {
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.drag = None;
+                this.finish_motion();
                 this.look((0., 0.), cx);
             }
+            this.dirty = true;
+            cx.notify();
         })
         .detach();
         Self {
             atlas: Arc::default(),
             model: Model::Classic,
             cape: None,
-            reset: None,
+            turn: None,
+            target: DEFAULT_VIEW,
+            eyes: false,
+            blink: None,
+            wake: None,
             view: DEFAULT_VIEW,
             gaze: (0., 0.),
             drag: None,
@@ -59,34 +112,102 @@ impl Player {
         cape: Option<Arc<skin::CapeTexture>>,
         cx: &mut Context<Self>,
     ) {
-        self.atlas = preview.map(|p| p.atlas.clone()).unwrap_or_default();
+        let atlas = preview.map(|p| p.atlas.clone()).unwrap_or_default();
+        if !Arc::ptr_eq(&self.atlas, &atlas) {
+            self.eyes = model::has_eyes(&atlas);
+            self.blink = None;
+            self.wake = None;
+            self.atlas = atlas;
+        }
         self.model = preview.map(|p| p.skin.model).unwrap_or(Model::Classic);
         self.cape = cape;
         self.dirty = true;
         cx.notify();
     }
 
-    // Return from the automatic cape pose, but keep a manually adjusted view.
-    pub(super) fn leave_cape_view(&mut self, cx: &mut Context<Self>) {
-        if self.view == (std::f32::consts::PI + DEFAULT_VIEW.0, DEFAULT_VIEW.1) {
-            self.view = DEFAULT_VIEW;
-            self.reset = None;
+    fn finish_motion(&mut self) {
+        if self.turn.take().is_some() {
+            self.view = self.target;
             self.dirty = true;
-            cx.notify();
         }
+        if self.blink.take().is_some() {
+            self.dirty = true;
+        }
+        self.wake = None;
     }
 
-    pub(super) fn show_back(&mut self, cx: &mut Context<Self>) {
-        self.reset = None;
-        self.view = (std::f32::consts::PI + DEFAULT_VIEW.0, DEFAULT_VIEW.1);
+    fn turn_to(&mut self, target: (f32, f32), skin: bool, seconds: f32, cx: &mut Context<Self>) {
+        let (yaw, swap_at) = if skin {
+            skin_arc(self.view.0, target.0)
+        } else {
+            (shortest(target.0 - self.view.0), 0.)
+        };
+        // On rapid selection carry forward the visible skin, never an unseen intermediate.
+        let previous = if skin && !self.atlas.is_empty() {
+            Some(
+                self.turn
+                    .as_mut()
+                    .and_then(|turn| turn.previous.take())
+                    .unwrap_or_else(|| (self.atlas.clone(), self.model)),
+            )
+        } else {
+            None
+        };
+        // Keep the existing jump and its landing on rapid skin changes.
+        // Only replace the pending texture, without restarting the body motion.
+        if skin
+            && !cx.reduce_motion()
+            && let Some(turn) = self.turn.as_mut().filter(|t| t.skin)
+        {
+            turn.previous = previous;
+            self.blink = None;
+            self.dirty = true;
+            cx.notify();
+            return;
+        }
+        self.target = target;
+        self.drag = None;
         self.gaze = (0., 0.);
+        self.blink = None;
+        self.wake = None;
+        self.turn = None;
+        if cx.reduce_motion()
+            || (!skin && yaw.abs() < 0.001 && (target.1 - self.view.1).abs() < 0.001)
+        {
+            self.view = target;
+        } else {
+            self.turn = Some(Turn {
+                previous,
+                swap_at,
+                skin,
+                start: Instant::now(),
+                seconds,
+                from: self.view,
+                delta: (yaw, target.1 - self.view.1),
+            });
+        }
         self.dirty = true;
         cx.notify();
     }
 
+    pub(super) fn try_skin(&mut self, cx: &mut Context<Self>) {
+        let target = if self.target == BACK {
+            DEFAULT_VIEW
+        } else {
+            self.target
+        };
+        self.turn_to(target, true, 0.82, cx);
+    }
+
+    pub(super) fn show_back(&mut self, cx: &mut Context<Self>) {
+        self.turn_to(BACK, false, 0.48, cx);
+    }
+
     fn begin_rotation(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.target = self.view;
+        self.finish_motion();
+        cx.notify();
         self.look((0., 0.), cx);
-        self.reset = None;
         self.drag = Some(position);
     }
 
@@ -99,6 +220,7 @@ impl Player {
         self.view.0 += f32::from(position.x - last.x) * 0.023 * scale;
         self.view.1 =
             (self.view.1 + f32::from(position.y - last.y) * 0.012 * scale).clamp(-0.85, 0.85);
+        self.target = self.view;
         self.drag = Some(position);
         self.dirty = true;
         cx.notify();
@@ -115,30 +237,64 @@ impl Player {
     // Coalesce input into the next paint. The atlas is already decoded, so
     // switching skins needs neither a worker round-trip nor a second redraw.
     fn update_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.atlas.is_empty() || (!self.dirty && self.reset.is_none()) {
+        if self.atlas.is_empty() {
+            return;
+        }
+        let animate = window.is_window_active() && !cx.reduce_motion();
+        if !animate {
+            self.finish_motion();
+        }
+        if !self.dirty && self.turn.is_none() && self.blink.is_none() {
             return;
         }
         self.dirty = false;
         let now = Instant::now();
-        if let Some((start, delta)) = self.reset {
-            let p = (now.duration_since(start).as_secs_f32() / MOTION_NORMAL.as_secs_f32()).min(1.);
-            let remaining = (1. - p).powi(3);
+        let mut swing = 0.;
+        let mut flourish = model::Flourish::default();
+        if let Some(turn) = &mut self.turn {
+            let t = (now.duration_since(turn.start).as_secs_f32() / turn.seconds).min(1.);
+            let p = t * t * (3. - 2. * t);
             self.view = (
-                DEFAULT_VIEW.0 + delta.0 * remaining,
-                DEFAULT_VIEW.1 + delta.1 * remaining,
+                turn.from.0 + turn.delta.0 * p,
+                turn.from.1 + turn.delta.1 * p,
             );
-            if p >= 1. {
-                self.reset = None;
+            swing = (PI * t).sin().powi(2) * (turn.delta.0.abs() / PI).min(1.);
+            if turn.skin {
+                flourish = model::Flourish::spin(t, (turn.delta.0.abs() / TAU).min(1.));
+            }
+            if p >= turn.swap_at {
+                turn.previous = None;
+            }
+            if t >= 1. {
+                self.turn = None;
+                self.view = self.target;
+                swing = 0.;
+            }
+        }
+        let mut blink = 0.;
+        if let Some(start) = self.blink {
+            let elapsed = now.duration_since(start).as_secs_f32();
+            blink = blink_at(elapsed);
+            if elapsed >= 0.18 {
+                self.blink = None;
             }
         }
         let pose = Pose {
             yaw: self.view.0,
             pitch: self.view.1,
-            gaze: self.gaze,
+            gaze: (self.gaze.0 + swing * 0.15, self.gaze.1 + swing * 0.08),
+            turn: swing,
+            flourish,
+            blink,
         };
+        let (atlas, model) = self
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.previous.as_ref())
+            .map_or((&self.atlas, self.model), |(atlas, model)| (atlas, *model));
         let image = model::render(
-            &self.atlas,
-            self.model,
+            atlas,
+            model,
             self.cape.as_deref().map(skin::CapeTexture::rgba),
             pose,
         );
@@ -146,8 +302,22 @@ impl Player {
         if let Some(old) = self.frame.replace(frame) {
             cx.drop_image(old, Some(window));
         }
-        if self.reset.is_some() {
+        if self.turn.is_some() || self.blink.is_some() {
             window.request_animation_frame();
+        } else if animate && self.eyes && self.wake.is_none() && self.view.0.cos() > 0. {
+            // No frame loop between blinks. Dropping the player cancels the timer.
+            self.wake = Some(cx.spawn(async move |player, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(3650))
+                    .await;
+                let _ = player.update(cx, |p, cx| {
+                    p.wake = None;
+                    if p.drag.is_none() && p.view.0.cos() > 0. {
+                        p.blink = Some(Instant::now());
+                        cx.notify();
+                    }
+                });
+            }));
         }
     }
 }
@@ -222,7 +392,7 @@ impl Render for Player {
                                 return;
                             }
                             let _ = player.update(cx, |this, cx| {
-                                if this.reset.is_some() || this.drag.is_some() || cx.reduce_motion()
+                                if this.turn.is_some() || this.drag.is_some() || cx.reduce_motion()
                                 {
                                     return;
                                 }
@@ -268,21 +438,33 @@ impl Render for Player {
                         .size(ControlSize::Small)
                         .variant(ButtonVariant::Ghost)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.gaze = (0., 0.);
-                            if cx.reduce_motion() {
-                                this.reset = None;
-                                this.view = DEFAULT_VIEW;
-                            } else {
-                                let yaw = this.view.0 - DEFAULT_VIEW.0;
-                                this.reset = Some((
-                                    Instant::now(),
-                                    (yaw.sin().atan2(yaw.cos()), this.view.1 - DEFAULT_VIEW.1),
-                                ));
-                            }
-                            this.dirty = true;
-                            cx.notify();
+                            this.turn_to(DEFAULT_VIEW, false, MOTION_NORMAL.as_secs_f32(), cx);
                         })),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn skin_turn_completes_a_revolution_and_retargets_without_reversing() {
+        assert_eq!(skin_arc(0., 0.), (TAU, 0.25));
+        assert_eq!(skin_arc(-1.1, -1.1).0, TAU);
+        assert_eq!(skin_arc(PI, 0.).0, PI);
+        for from in [0.2, 1.5, 3.2, 5.9] {
+            let (yaw, swap) = skin_arc(from, 0.);
+            assert!((from + yaw - TAU).abs() < 0.00001);
+            assert!((0.0..=1. / 3.).contains(&swap));
+        }
+    }
+
+    #[test]
+    fn blink_opens_again_and_angles_take_the_short_path() {
+        assert_eq!(blink_at(0.), 0.);
+        assert_eq!(blink_at(0.08), 1.);
+        assert_eq!(blink_at(0.18), 0.);
+        assert!((shortest(PI * 6. - 0.2) + 0.2).abs() < 0.00001);
     }
 }
