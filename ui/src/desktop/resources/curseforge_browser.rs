@@ -404,7 +404,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn select_curseforge_project(
+    pub(super) fn select_curseforge_project(
         &mut self,
         id: u32,
         retry: bool,
@@ -584,11 +584,8 @@ impl AppShell {
                         compact,
                         surface_opacity,
                         cx,
-                        move |_, window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                view.select_curseforge_project(id, false, window, cx);
-                            });
-                        },
+                        owner,
+                        super::actions::Project::CurseForge(id),
                     ))
                 });
                 row.map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
@@ -724,13 +721,7 @@ impl AppShell {
                 .flex_1(),
             )
             .children(release.map(|file| {
-                let issue = if !project.downloadable() || !file.usable() {
-                    Some(InstallIssue::Unavailable)
-                } else if kind != ProjectType::Pack {
-                    self.curseforge_install_target(project.id, file, cx).err()
-                } else {
-                    None
-                };
+                let issue = self.curseforge_issue(project, file, cx);
                 self.resource_install_footer(
                     issue.as_ref(),
                     (kind == ProjectType::Pack)
@@ -738,15 +729,50 @@ impl AppShell {
                         .flatten(),
                     is_data_pack && self.resources.world_id(cx).is_none(),
                     cx,
-                    move |view, window, cx| {
-                        if kind == ProjectType::Pack {
-                            view.confirm_curseforge_pack(window, cx);
-                        } else {
-                            view.confirm_curseforge_resource(window, cx);
-                        }
-                    },
+                    Self::install_curseforge_selection,
                 )
             }))
+    }
+
+    fn curseforge_issue(
+        &self,
+        project: &Project,
+        file: &Release,
+        cx: &App,
+    ) -> Option<InstallIssue> {
+        let kind = self.resources.kind.curseforge();
+        if !project.downloadable() || !file.usable() {
+            Some(InstallIssue::Unavailable)
+        } else if kind != ProjectType::Pack {
+            self.curseforge_install_target(project.id, file, cx).err()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn can_install_curseforge(&self, id: u32, cx: &App) -> bool {
+        let Some(project) = self.resources.curseforge.project() else {
+            return false;
+        };
+        self.resources.source() == ResourceSource::CurseForge
+            && project.id == id
+            && self.curseforge_release(cx).is_some_and(|file| {
+                (self.resources.kind != ResourceKind::Pack
+                    || self.curseforge_pack_download(file.id).is_none())
+                    && self.curseforge_issue(project, file, cx).is_none()
+            })
+    }
+
+    pub(super) fn install_curseforge_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.resources.kind == ResourceKind::Pack {
+            self.confirm_curseforge_pack(window, cx);
+        } else {
+            self.confirm_curseforge_resource(window, cx);
+        }
     }
 
     fn curseforge_release(&self, cx: &App) -> Option<&Arc<Release>> {

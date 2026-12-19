@@ -1,3 +1,4 @@
+mod actions;
 mod curseforge_browser;
 mod install;
 mod modrinth_browser;
@@ -13,10 +14,10 @@ use std::{
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _,
-    Pixels, Role, ScrollDelta, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, list, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Role,
+    ScrollDelta, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, list, px,
 };
 
 use crate::design_system::{
@@ -1221,11 +1222,12 @@ impl AppShell {
     }
 
     fn resource_row(
-        item: ResourceRow<'_>,
+        mut item: ResourceRow<'_>,
         compact: bool,
         surface_opacity: f32,
         cx: &App,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        owner: gpui_kit::WeakEntity<AppShell>,
+        project: actions::Project,
     ) -> gpui_kit::Stateful<Div> {
         let colors = palette(cx);
         let content = row()
@@ -1255,7 +1257,7 @@ impl AppShell {
                                             .text_ellipsis()
                                     }),
                             )
-                            .child(labels(item.labels, item.selected, cx)),
+                            .child(labels(std::mem::take(&mut item.labels), item.selected, cx)),
                     )
                     .child(
                         TEXT_CAPTION
@@ -1278,19 +1280,7 @@ impl AppShell {
             .role(Role::ListItem)
             .border_b(STROKE_DIVIDER)
             .border_color(colors.border)
-            .child(
-                Button::with_content(
-                    format!("open-resource-{}", item.id),
-                    item.title.to_owned(),
-                    content,
-                )
-                .tile()
-                .full_width()
-                .variant(ButtonVariant::Ghost)
-                .surface_opacity(surface_opacity)
-                .selected_row(item.selected)
-                .on_click(on_click),
-            )
+            .child(project.wrap(owner, &item, content, surface_opacity))
     }
 
     fn resource_inspector(&self, width: Pixels, cx: &Context<Self>) -> impl IntoElement {

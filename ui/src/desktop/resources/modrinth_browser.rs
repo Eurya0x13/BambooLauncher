@@ -495,7 +495,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn select_modrinth_project(
+    pub(super) fn select_modrinth_project(
         &mut self,
         project: String,
         retry: bool,
@@ -664,11 +664,8 @@ impl AppShell {
                         compact,
                         surface_opacity,
                         cx,
-                        move |_, window, cx| {
-                            let _ = owner.update(cx, |view, cx| {
-                                view.select_modrinth_project(id.clone(), false, window, cx);
-                            });
-                        },
+                        owner,
+                        super::actions::Project::Modrinth(id),
                     ))
                 });
                 row.map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
@@ -820,11 +817,7 @@ impl AppShell {
                     ),
             );
         }
-        let issue = selected.and_then(|version| match kind {
-            ProjectType::Mod => self.mod_target(version, cx).err(),
-            ProjectType::Pack => None,
-            ProjectType::Content(kind) => self.content_target(kind, version, cx).err(),
-        });
+        let issue = selected.and_then(|version| self.modrinth_issue(kind, version, cx));
         let pack_job = selected
             .filter(|_| kind == ProjectType::Pack)
             .and_then(|version| self.pack_download(&version.id));
@@ -846,15 +839,52 @@ impl AppShell {
                     pack_job,
                     download_only,
                     cx,
-                    move |view, window, cx| match kind {
-                        ProjectType::Mod => view.confirm_modrinth_install(window, cx),
-                        ProjectType::Pack => view.confirm_modrinth_pack(window, cx),
-                        ProjectType::Content(kind) => {
-                            view.confirm_modrinth_content(kind, window, cx)
-                        }
-                    },
+                    Self::install_modrinth_selection,
                 )
             }))
+    }
+
+    fn modrinth_issue(
+        &self,
+        kind: ProjectType,
+        version: &modrinth::Version,
+        cx: &App,
+    ) -> Option<InstallIssue> {
+        match kind {
+            ProjectType::Mod => self.mod_target(version, cx).err(),
+            ProjectType::Pack => None,
+            ProjectType::Content(kind) => self.content_target(kind, version, cx).err(),
+        }
+    }
+
+    pub(super) fn can_install_modrinth(&self, id: &str, cx: &App) -> bool {
+        let Some(kind) = self.resources.kind.modrinth() else {
+            return false;
+        };
+        self.resources.source() == ResourceSource::Modrinth
+            && self
+                .resources
+                .remote
+                .project()
+                .is_some_and(|p| p.project_id == id)
+            && self.picked_modrinth_version(cx).is_some_and(|version| {
+                version.download_file(kind).is_some()
+                    && (kind != ProjectType::Pack || self.pack_download(&version.id).is_none())
+                    && self.modrinth_issue(kind, version, cx).is_none()
+            })
+    }
+
+    pub(super) fn install_modrinth_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.resources.kind.modrinth() {
+            Some(ProjectType::Mod) => self.confirm_modrinth_install(window, cx),
+            Some(ProjectType::Pack) => self.confirm_modrinth_pack(window, cx),
+            Some(ProjectType::Content(kind)) => self.confirm_modrinth_content(kind, window, cx),
+            None => {}
+        }
     }
 
     fn picked_modrinth_version(&self, cx: &App) -> Option<&Arc<modrinth::Version>> {
