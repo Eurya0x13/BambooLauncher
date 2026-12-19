@@ -69,26 +69,63 @@ impl Flourish {
     }
 }
 
-// Only animate conventional paired eyes with bright outer whites and
-// matching darker pupils. Never repaint face accessories or the original PNG.
-pub(super) fn has_eyes(atlas: &RgbaImage) -> bool {
+// Detect paired single-row and shaded two-row eyes in the base face.
+// Coordinates below are atlas rows, inclusive. Never paint over a face accessory.
+fn eye_rows(atlas: &RgbaImage) -> Option<(u32, u32)> {
     if atlas.width() < 64 || atlas.height() < 32 {
-        return false;
+        return None;
     }
+
     let pixel = |x: u32, y: u32| atlas.get_pixel(x, y).0;
     let close = |a: [u8; 4], b: [u8; 4]| (0..3).all(|i| a[i].abs_diff(b[i]) < 38);
-    close(pixel(10, 12), pixel(13, 12))
-        && [(9, 10), (14, 13)].into_iter().all(|(white, pupil)| {
-            let eye = pixel(white, 12);
-            let iris = pixel(pupil, 12);
-            eye[..3].iter().all(|&c| c >= 196)
-                && iris[..3].iter().any(|&c| c < 150)
-                && close(pixel(white, 13), pixel(pupil, 13))
-                && !close(iris, pixel(pupil, 13))
-                && [white, pupil].into_iter().all(|x| {
-                    pixel(x + 32, 12)[3] == 0 && pixel(x, 12)[3] == 255 && pixel(x, 13)[3] == 255
-                })
-        })
+    let paired = |y| close(pixel(10, y), pixel(13, y)) && close(pixel(9, y), pixel(14, y));
+    let sides = [(9, 10), (14, 13)];
+    let contrast = |y| {
+        paired(y)
+            && sides.iter().all(|&(white, pupil)| {
+                let outer = pixel(white, y);
+                let inner = pixel(pupil, y);
+                (0..3).all(|i| outer[i] > inner[i].saturating_add(24))
+            })
+    };
+
+    for bottom in [14, 13, 12] {
+        if !paired(bottom)
+            || !sides.iter().all(|&(white, pupil)| {
+                let eye = pixel(white, bottom);
+                let iris = pixel(pupil, bottom);
+                eye[..3].iter().all(|&c| c >= 196)
+                    && iris[..3].iter().any(|&c| c < 150)
+                    && close(pixel(white, bottom + 1), pixel(pupil, bottom + 1))
+                    && !close(iris, pixel(pupil, bottom + 1))
+            })
+        {
+            continue;
+        }
+
+        let top = if bottom > 12 && contrast(bottom - 1) {
+            bottom - 1
+        } else {
+            bottom
+        };
+        let clear = [9, 10, 13, 14].into_iter().all(|x| {
+            pixel(x, bottom + 1)[3] == 255
+                && (top..=bottom).all(|y| pixel(x, y)[3] == 255 && pixel(x + 32, y)[3] == 0)
+        });
+        return clear.then_some((top, bottom));
+    }
+    None
+}
+
+pub(super) fn has_eyes(atlas: &RgbaImage) -> bool {
+    eye_rows(atlas).is_some()
+}
+
+#[derive(Clone, Copy)]
+struct Lid {
+    top: f32,
+    edge: f32,
+    cheek: u32,
 }
 
 // Rotated grid: four distinct positions along either axis, even on shallow slopes.
@@ -134,7 +171,7 @@ struct Face<'a> {
     uv: [u32; 4],
     overlay: bool,
     mirrored: bool,
-    blink: f32,
+    lid: Option<Lid>,
 }
 
 impl Face<'_> {
@@ -150,7 +187,7 @@ impl Face<'_> {
             uv: [u, v, w, h],
             overlay,
             mirrored,
-            blink,
+            lid,
         } = *self;
         let s = (dx * dv.1 - dy * dv.0) / det;
         let t = (dy * du.0 - dx * du.1) / det;
@@ -166,10 +203,13 @@ impl Face<'_> {
         let tx = if mirrored { w - 1 - dx } else { dx };
         let ty = t * h as f32;
         let mut color = atlas.get_pixel(u + tx, v + ty as u32).0;
-        if blink > 0. && matches!(tx, 1 | 2 | 5 | 6) && (4.0..4.0 + blink).contains(&ty) {
+        if let Some(lid) = lid
+            && matches!(tx, 1 | 2 | 5 | 6)
+            && (lid.top..lid.edge).contains(&ty)
+        {
             // Slide the lid down in face UV space, keeping a thin lash at its edge.
-            color = atlas.get_pixel(u + tx, 13).0;
-            if ty > 4. + blink - 0.21 {
+            color = atlas.get_pixel(u + tx, lid.cheek).0;
+            if ty > lid.edge - 0.21 {
                 for c in &mut color[..3] {
                     *c = (*c as f32 * 0.48) as u8;
                 }
@@ -277,10 +317,14 @@ impl<const SIZE: usize> Canvas<SIZE> {
             uv: [u, v, w, h],
             overlay,
             mirrored,
-            blink: if !overlay && [u, v, w, h] == [8, 8, 8, 8] {
-                self.blink
+            lid: if self.blink > 0. && !overlay && [u, v, w, h] == [8, 8, 8, 8] {
+                eye_rows(atlas).map(|(top, bottom)| Lid {
+                    top: (top - v) as f32,
+                    edge: (top - v) as f32 + (bottom + 1 - top) as f32 * self.blink,
+                    cheek: bottom + 1,
+                })
             } else {
-                0.
+                None
             },
         };
         for y in bounds(a.1, b.1, c.1, d.1) {
@@ -695,6 +739,40 @@ mod tests {
             assert!(!has_eyes(&atlas));
         }
         assert!(!has_eyes(&RgbaImage::new(64, 32)));
+    }
+
+    #[test]
+    fn shaded_eyes_blink_below_bangs_but_not_through_accessories() {
+        let mut atlas = RgbaImage::new(64, 64);
+        for (outer, inner) in [(9, 10), (14, 13)] {
+            atlas.put_pixel(outer + 32, 12, Rgba([20, 20, 20, 255]));
+            atlas.put_pixel(outer, 13, Rgba([92, 84, 90, 255]));
+            atlas.put_pixel(inner, 13, Rgba([35, 33, 31, 255]));
+            atlas.put_pixel(outer, 14, Rgba([220, 213, 212, 255]));
+            atlas.put_pixel(inner, 14, Rgba([110, 102, 104, 255]));
+            atlas.put_pixel(outer, 15, Rgba([233, 201, 188, 255]));
+            atlas.put_pixel(inner, 15, Rgba([245, 221, 209, 255]));
+        }
+
+        assert_eq!(eye_rows(&atlas), Some((13, 14)));
+        let draw = |blink| {
+            render(
+                &atlas,
+                Model::Slim,
+                None,
+                Pose {
+                    blink,
+                    ..Pose::default()
+                },
+            )
+        };
+        assert_ne!(draw(0.), draw(1.));
+
+        atlas.put_pixel(42, 13, Rgba([0, 0, 0, 255]));
+        assert!(!has_eyes(&atlas));
+        atlas.put_pixel(42, 13, Rgba([0; 4]));
+        atlas.put_pixel(13, 14, Rgba([255; 4]));
+        assert!(!has_eyes(&atlas));
     }
 
     #[test]
