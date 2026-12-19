@@ -3,9 +3,10 @@ use super::*;
 use crate::design_system::menu_open_up;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, Bounds, ElementId, MouseButton, RenderOnce, WeakEntity, anchored,
+    Anchor, Bounds, ElementId, HitboxBehavior, LongPressEvent, MouseButton, RenderOnce, TouchPhase,
+    WeakEntity, anchored,
     base::{POPUP_PRIORITY, Popover, PopoverState},
-    deferred, px,
+    canvas, deferred, px,
 };
 
 type Body = Box<dyn FnOnce(WeakEntity<PopoverState>, &App) -> Div>;
@@ -24,21 +25,63 @@ impl RenderOnce for PointerMenu {
         let origin =
             window.use_keyed_state((self.id.clone(), "point"), cx, |_, _| point(px(0.), px(0.)));
         let open = state.read(cx).is_open();
+        let show = {
+            let state = state.clone();
+            let origin = origin.clone();
+            move |position, window: &mut Window, cx: &mut App| {
+                origin.update(cx, |p, cx| {
+                    *p = position;
+                    cx.notify();
+                });
+                state.update(cx, |s, cx| s.show(window, cx));
+            }
+        };
         let trigger = div()
             .id(self.id)
+            .relative()
             .w_full()
             .child(self.trigger)
             .on_mouse_down(MouseButton::Right, {
-                let state = state.clone();
-                let origin = origin.clone();
+                let show = show.clone();
                 move |event, window, cx| {
                     cx.stop_propagation();
-                    origin.update(cx, |p, cx| {
-                        *p = event.position;
-                        cx.notify();
-                    });
-                    state.update(cx, |s, cx| s.show(window, cx));
+                    show(event.position, window, cx);
                 }
+            })
+            .when(cfg!(target_os = "android"), |trigger| {
+                // Let GPUI arbitrate taps, scrolling and long presses. Claiming
+                // Started prevents release from activating the underlying row.
+                let state = state.clone();
+                trigger.child(
+                    canvas(
+                        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                        move |_, hitbox, window, _| {
+                            window.on_mouse_event(
+                                move |event: &LongPressEvent, phase, window, cx| {
+                                    if !phase.bubble() {
+                                        return;
+                                    }
+                                    if event.phase == TouchPhase::Started {
+                                        if window.default_prevented() || !hitbox.is_hovered(window)
+                                        {
+                                            return;
+                                        }
+                                        window.capture_long_press(&state);
+                                        show(event.start_position, window, cx);
+                                    } else if !window.has_long_press_capture(&state) {
+                                        return;
+                                    }
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
             });
         if !open {
             return trigger;
