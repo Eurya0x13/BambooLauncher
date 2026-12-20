@@ -328,3 +328,30 @@ pub fn select<V: 'static, T: Clone + PartialEq + 'static>(
     .detach();
     field
 }
+
+pub const SIDEBAR_SWITCH_WIDTH: Pixels = CONTROL_ANDROID_MIN_TARGET_DP;
+
+pub const SIDEBAR_CARD_HEIGHT: Pixels = gpui_kit::px(52.);
+
+/// Route a page action to its owner without keeping the window alive.
+pub struct Dispatch<A>(std::rc::Rc<dyn Fn(A, &mut Window, &mut App)>);
+
+impl<A: 'static> Dispatch<A> {
+    pub fn new<V: 'static>(
+        cx: &Context<V>,
+        handle: fn(&mut V, A, &mut Window, &mut Context<V>),
+    ) -> Self {
+        let owner = cx.weak_entity();
+        Self(std::rc::Rc::new(move |action, window, cx| {
+            let _ = owner.update(cx, |view, cx| handle(view, action, window, cx));
+        }))
+    }
+
+    pub fn click(&self, action: A) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + use<A>
+    where
+        A: Clone,
+    {
+        let dispatch = self.0.clone();
+        move |_, window, cx| dispatch(action.clone(), window, cx)
+    }
+}

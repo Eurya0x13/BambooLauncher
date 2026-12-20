@@ -40,9 +40,8 @@ use super::{
     widgets::{column, muted, row},
 };
 
-pub(super) const SIDEBAR_CARD_HEIGHT: Pixels = px(52.);
+pub(super) use bamboo_ui_widgets::{SIDEBAR_CARD_HEIGHT, SIDEBAR_SWITCH_WIDTH};
 const SIDEBAR_LAUNCH_HEIGHT: Pixels = px(64.);
-pub(super) const SIDEBAR_SWITCH_WIDTH: Pixels = CONTROL_ANDROID_MIN_TARGET_DP;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SidebarCard {
@@ -58,67 +57,19 @@ struct Notice {
     shown_at: Instant,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Route {
-    Home,
-    Instances,
-    ExportInstances,
-    PackUpdate(ItemId),
-    Detail(ItemId),
-    Create,
-    Resources,
-    Multiplayer,
-    Download(ItemId),
-    Launch(ItemId),
-    Settings,
-    Accounts,
-    Skins,
-}
-
-impl Route {
-    const NAV: [(Self, &'static str, &'static str, IconName); 5] = [
-        (Self::Home, "nav-home", "首页", IconName::House),
-        (Self::Instances, "nav-instances", "实例", IconName::Package),
-        (Self::Resources, "nav-resources", "资源", IconName::Search),
-        (
-            Self::Multiplayer,
-            "nav-multiplayer",
-            "多人联机",
-            IconName::Server,
-        ),
-        (Self::Settings, "nav-settings", "设置", IconName::Settings),
-    ];
-
-    pub(super) fn title(self) -> &'static str {
-        match self {
-            Self::Home => tr!("首页"),
-            Self::Instances => tr!("实例"),
-            Self::ExportInstances => tr!("导出整合包"),
-            Self::PackUpdate(_) => tr!("更新整合包"),
-            Self::Detail(_) => tr!("实例详情"),
-            Self::Create => tr!("新建实例"),
-            Self::Resources => tr!("资源"),
-            Self::Multiplayer => tr!("多人联机"),
-            Self::Download(_) => tr!("下载"),
-            Self::Launch(_) => tr!("游戏启动"),
-            Self::Settings => tr!("设置"),
-            Self::Accounts => tr!("账户管理"),
-            Self::Skins => tr!("皮肤库"),
-        }
-    }
-
-    fn is_main_page(self) -> bool {
-        matches!(
-            self,
-            Self::Home
-                | Self::Instances
-                | Self::Resources
-                | Self::Multiplayer
-                | Self::Settings
-                | Self::Accounts
-        )
-    }
-}
+pub(super) use bamboo_ui_model::Route;
+const NAV: [(Route, &'static str, &'static str, IconName); 5] = [
+    (Route::Home, "nav-home", "首页", IconName::House),
+    (Route::Instances, "nav-instances", "实例", IconName::Package),
+    (Route::Resources, "nav-resources", "资源", IconName::Search),
+    (
+        Route::Multiplayer,
+        "nav-multiplayer",
+        "多人联机",
+        IconName::Server,
+    ),
+    (Route::Settings, "nav-settings", "设置", IconName::Settings),
+];
 
 pub(crate) struct AppShell {
     pub(super) route: Route,
@@ -634,11 +585,11 @@ impl AppShell {
         }
     }
 
-    fn navigation_buttons(&self, compact: bool, cx: &Context<Self>) -> [Button; Route::NAV.len()] {
+    fn navigation_buttons(&self, compact: bool, cx: &Context<Self>) -> [Button; NAV.len()] {
         let current = self.current_navigation();
         let surface_opacity = self.appearance.workspace_surface_opacity();
 
-        Route::NAV.map(|(route, id, label, glyph)| {
+        NAV.map(|(route, id, label, glyph)| {
             Button::labeled_icon_scaled(id, tr!(label), glyph, SIDEBAR_SCALE)
                 .tile()
                 .full_width()

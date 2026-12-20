@@ -1,0 +1,18 @@
+[package]
+name = "bamboo-ui-downloads"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-design = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-minecraft = { workspace = true }
+bamboo-ui-model = { workspace = true }
+bamboo-ui-store = { workspace = true }
+bamboo-ui-widgets = { workspace = true }
+gpui-kit = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
