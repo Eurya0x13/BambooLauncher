@@ -10,7 +10,7 @@ use url::Origin;
 
 use super::{Candidate, Control, WORKERS, http::HOST_LIMIT};
 
-pub(crate) const WINDOW: usize = WORKERS * 2;
+pub const WINDOW: usize = WORKERS * 2;
 // Stop polling input after this many pending descriptors (plus the remainder
 // of one batch). No files, sockets or response buffers are opened for them.
 const LOOKAHEAD: usize = 256;
@@ -21,7 +21,7 @@ struct Lane<T> {
     active: usize,
 }
 
-pub(crate) async fn dispatch<T, B, F>(
+pub async fn dispatch<T, B, F>(
     control: &Control,
     batches: impl Stream<Item = Result<B>>,
     origin: impl Fn(&T) -> Option<Origin>,
@@ -102,5 +102,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/download/scheduler.rs"]
+#[path = "../../../../test/core/download/scheduler.rs"]
 mod tests;

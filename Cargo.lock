@@ -600,30 +600,28 @@ dependencies = [
  "android-activity",
  "anyhow",
  "ash",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-images",
  "base64 0.22.1",
- "bytes",
  "chrono",
  "dirs 7.0.0",
  "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "hex",
- "httpdate",
  "if-addrs",
  "image",
  "libc",
- "lua-src",
  "md-5 0.11.0",
  "mlua",
  "object",
  "qrcodegen",
  "quircs",
- "rcgen",
  "regex",
  "reqwest",
  "roxmltree 0.21.2",
  "rustix",
- "rustls",
  "semver",
  "serde",
  "serde_json",
@@ -631,7 +629,6 @@ dependencies = [
  "sha2 0.11.3",
  "shlex",
  "snow",
- "sys-locale",
  "sysinfo 0.40.5",
  "tar",
  "tempfile",
@@ -640,11 +637,51 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
- "webpki-roots",
  "windows-sys 0.101.0",
  "x11rb 0.14.0",
  "xz2",
  "zip",
+]
+
+[[package]]
+name = "bamboo-download"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "bytes",
+ "futures-util",
+ "hex",
+ "httpdate",
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "url",
+ "webpki-roots",
+]
+
+[[package]]
+name = "bamboo-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "bamboo-images"
+version = "0.1.0"
+dependencies = [
+ "image",
 ]
 
 [[package]]
@@ -662,6 +699,7 @@ dependencies = [
  "image",
  "ksni",
  "log",
+ "lua-src",
  "mlua",
  "raw-window-handle",
  "serde",

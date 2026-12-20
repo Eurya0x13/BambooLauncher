@@ -24,7 +24,7 @@ static OUTPUT: LazyLock<Option<Mutex<File>>> = LazyLock::new(|| {
 });
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) fn enabled() -> bool {
+pub fn enabled() -> bool {
     OUTPUT.is_some()
 }
 
@@ -42,11 +42,11 @@ fn emit(kind: &str, file: Option<u64>, data: Value) {
     }
 }
 
-pub(crate) fn now() -> Option<Instant> {
+pub fn now() -> Option<Instant> {
     enabled().then(Instant::now)
 }
 
-pub(crate) fn phase(kind: &str, file: Option<u64>, start: Option<Instant>, bytes: Option<u64>) {
+pub fn phase(kind: &str, file: Option<u64>, start: Option<Instant>, bytes: Option<u64>) {
     if let Some(start) = start {
         emit(
             kind,
@@ -56,7 +56,7 @@ pub(crate) fn phase(kind: &str, file: Option<u64>, start: Option<Instant>, bytes
     }
 }
 
-pub(crate) fn begin(stage: impl serde::Serialize, size: Option<u64>) -> Option<u64> {
+pub fn begin(stage: impl serde::Serialize, size: Option<u64>) -> Option<u64> {
     if !enabled() {
         return None;
     }
@@ -70,7 +70,7 @@ pub(crate) fn begin(stage: impl serde::Serialize, size: Option<u64>) -> Option<u
     Some(id)
 }
 
-pub(crate) fn end(file: Option<u64>, bytes: Option<u64>) {
+pub fn end(file: Option<u64>, bytes: Option<u64>) {
     if let Some(id) = file {
         emit(
             "file.end",
@@ -80,7 +80,7 @@ pub(crate) fn end(file: Option<u64>, bytes: Option<u64>) {
     }
 }
 
-pub(crate) fn scan(start: Option<Instant>, hits: usize, bytes: u64, misses: usize) {
+pub fn scan(start: Option<Instant>, hits: usize, bytes: u64, misses: usize) {
     if let Some(start) = start {
         emit(
             "cache.scan",

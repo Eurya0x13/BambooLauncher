@@ -1,7 +1,35 @@
 [workspace]
-members = ["core", "ui", "scripts/build-platform"]
-default-members = ["core", "ui"]
+members = ["core", "ui", "crates/*", "scripts/build-platform"]
+default-members = ["core", "ui", "crates/*"]
 resolver = "3"
+
+[workspace.dependencies]
+anyhow = "1"
+bamboo-download = { path = "crates/download" }
+bamboo-i18n = { path = "crates/i18n" }
+bamboo-images = { path = "crates/images" }
+bytes = "1"
+futures-util = "0.3"
+hex = "0.4"
+httpdate = "1"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+rcgen = { version = "0.12.1", default-features = false, features = ["ring"] }
+reqwest = { version = "0.13", default-features = false, features = [
+    "rustls",
+    "http2",
+    "system-proxy",
+] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+sys-locale = "0.3"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+url = "2"
+webpki-roots = "1"
 
 [patch.crates-io]
 # Keep the Linux font catalog and per-face weight cache on GPUI's normal startup path.
@@ -35,6 +63,18 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-download]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-i18n]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-images]
 debug = 2
 split-debuginfo = "unpacked"
 

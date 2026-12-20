@@ -2,7 +2,7 @@ use std::io::Cursor;
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage, imageops::FilterType};
 
-pub(crate) fn decode(bytes: &[u8]) -> Option<DynamicImage> {
+pub fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -24,7 +24,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     reader.decode().ok()
 }
 
-pub(crate) fn png(thumbnail: DynamicImage) -> Option<Vec<u8>> {
+pub fn png(thumbnail: DynamicImage) -> Option<Vec<u8>> {
     let mut png = Cursor::new(Vec::new());
     thumbnail.write_to(&mut png, ImageFormat::Png).ok()?;
     Some(png.into_inner())

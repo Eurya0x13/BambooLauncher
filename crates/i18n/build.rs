@@ -3,7 +3,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 use toml::Table;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    const ENGLISH: &str = "assets/locales/en-US.toml";
+    const ENGLISH: &str = "../../core/assets/locales/en-US.toml";
     println!("cargo:rerun-if-changed={ENGLISH}");
     let catalog: Table = toml::from_str(&fs::read_to_string(ENGLISH)?)?;
     let mut generated = String::from(

@@ -159,5 +159,5 @@ impl Drop for Slot<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/download/network.rs"]
+#[path = "../../../../test/core/download/network.rs"]
 mod tests;

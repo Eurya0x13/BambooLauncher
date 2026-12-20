@@ -109,7 +109,7 @@ impl Registry {
 
 static COOLDOWNS: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
 
-pub(crate) fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+pub fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
         // An overflowing decimal still means "later", never "retry now".
@@ -180,7 +180,7 @@ struct Source {
     ready_at: Instant,
 }
 
-pub(crate) async fn retry<'a, T>(
+pub async fn retry<'a, T>(
     control: &'a Control,
     mut limits: impl ExactSizeIterator<Item = usize>,
     mut admission: Option<&mut FileAdmission<'a>>,
@@ -261,6 +261,10 @@ pub(crate) async fn retry<'a, T>(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[path = "../../../../test/core/download/support.rs"]
+pub(super) mod support;
+
 #[cfg(test)]
-#[path = "../../../test/core/download/download_backoff.rs"]
+#[path = "../../../../test/core/download/download_backoff.rs"]
 pub(super) mod tests;

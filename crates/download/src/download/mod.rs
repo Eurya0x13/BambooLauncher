@@ -2,22 +2,22 @@
 mod admission;
 mod backoff;
 mod cache;
-#[cfg(test)]
-pub(crate) use backoff::tests::{OK, note, serve};
-pub(crate) use cache::ObjectCache;
+#[cfg(any(test, feature = "test-support"))]
+pub use backoff::support::{OK, note, serve};
+pub use cache::ObjectCache;
 mod http;
 mod network;
 mod range_state;
 mod scheduler;
 mod segments;
-#[cfg(test)]
-pub(crate) use scheduler::WINDOW;
-pub(crate) use scheduler::dispatch;
-pub(crate) mod trace;
+#[cfg(any(test, feature = "test-support"))]
+pub use scheduler::WINDOW;
+pub use scheduler::dispatch;
+pub mod trace;
 
-pub(super) use admission::{Admission, Candidate, FileAdmission};
-pub(super) use backoff::{retry, retry_after};
-pub(super) use http::{
+pub use admission::{Admission, Candidate, FileAdmission};
+pub use backoff::{retry, retry_after};
+pub use http::{
     Endpoint, JobHosts, MetadataActivity, Policy, Sample, SourcePolicy, metadata, query,
     tracked_metadata,
 };
@@ -38,15 +38,15 @@ use std::{
 use tokio::{fs::File, io::AsyncWriteExt as _, sync::Semaphore};
 
 mod control;
-pub(crate) use admission::Priority;
-pub(crate) use control::Control;
-pub(crate) const WORKERS: usize = 12;
+pub use admission::Priority;
+pub use control::Control;
+pub const WORKERS: usize = 12;
 
 const BUFFER: usize = 128 * 1024;
-pub(super) const BASE_CACHE_LIMIT: usize = 8;
+pub const BASE_CACHE_LIMIT: usize = 8;
 // Small hosts keep the existing I/O overlap. Larger hosts can verify more files
 // in parallel while leaving CPU capacity for running games and network transfers.
-pub(super) static CACHE_CHECK_LIMIT: LazyLock<usize> = LazyLock::new(|| {
+pub static CACHE_CHECK_LIMIT: LazyLock<usize> = LazyLock::new(|| {
     std::thread::available_parallelism()
         .map(|cores| cores.get().saturating_sub(2).clamp(BASE_CACHE_LIMIT, 12))
         .unwrap_or(BASE_CACHE_LIMIT)
@@ -72,11 +72,11 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime> {
 
 // Only enter from synchronous callers or Tokio's blocking pool. Network futures
 // may borrow the installation plan, so they don't have to be 'static.
-pub(crate) fn run<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+pub fn run<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
     runtime()?.block_on(f)
 }
 
-pub(crate) fn spawn(task: impl Future<Output = ()> + Send + 'static) -> Result<()> {
+pub fn spawn(task: impl Future<Output = ()> + Send + 'static) -> Result<()> {
     runtime()?.spawn(task);
     Ok(())
 }
@@ -98,7 +98,7 @@ pub async fn catalog_request<T: Send + 'static>(
 }
 
 #[derive(Debug)]
-pub(super) struct Paused;
+pub struct Paused;
 impl std::fmt::Display for Paused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("下载已暂停")
@@ -107,7 +107,7 @@ impl std::fmt::Display for Paused {
 impl std::error::Error for Paused {}
 
 #[derive(Clone, Copy)]
-pub(super) enum Expected<'a> {
+pub enum Expected<'a> {
     Sha1(&'a str, Option<&'a str>),
     Sha256(&'a str),
 }
@@ -157,13 +157,11 @@ impl Hash {
     }
 }
 
-pub(super) async fn disk<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T> + Send + 'static,
-) -> Result<T> {
+pub async fn disk<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     blocking(&DISK, f).await
 }
 
-pub(super) async fn check_cache<T: Send + 'static>(
+pub async fn check_cache<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
     blocking(&CACHE_CHECKS, f).await
@@ -207,7 +205,7 @@ async fn open_output(path: &Path, offset: u64) -> Result<File> {
 // Entries live only while at least one installer is acquiring this verified content.
 type Published = tokio::sync::Mutex<Option<fs::File>>;
 static FLIGHTS: LazyLock<Mutex<HashMap<String, Weak<Published>>>> = LazyLock::new(Mutex::default);
-pub(super) struct Flight {
+pub struct Flight {
     key: String,
     pub published: Arc<Published>,
 }
@@ -233,14 +231,14 @@ impl Drop for Flight {
     }
 }
 
-pub(super) struct Object<'a> {
+pub struct Object<'a> {
     pub size: Option<u64>,
     pub limit: u64,
     pub digest: Expected<'a>,
     pub split: bool,
 }
 
-pub(super) struct Verified {
+pub struct Verified {
     pub bytes: u64,
     handle: Option<File>,
     durable: bool,
@@ -265,7 +263,7 @@ impl Verified {
     }
 }
 
-pub(super) fn archive(path: &Path, size: Option<u64>, multi: bool) -> bool {
+pub fn archive(path: &Path, size: Option<u64>, multi: bool) -> bool {
     size.is_some_and(|size| size >= segments::THRESHOLD)
         && path.extension().is_some_and(|ext| {
             (multi && ext.eq_ignore_ascii_case("jar"))
@@ -275,7 +273,7 @@ pub(super) fn archive(path: &Path, size: Option<u64>, multi: bool) -> bool {
         })
 }
 
-pub(super) async fn discard_temporary_ranges(path: &Path) {
+pub async fn discard_temporary_ranges(path: &Path) {
     let _ = range_state::clear(path).await;
 }
 
@@ -587,7 +585,7 @@ fn interval(body: &http::Body) -> Option<(u64, u64, u64)> {
     .then_some((start, end, total))
 }
 
-pub(super) async fn lock(
+pub async fn lock(
     path: &Path,
     control: &Control,
     candidate: Option<&Candidate>,
@@ -622,5 +620,5 @@ pub(super) async fn lock(
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/download/download_resume.rs"]
+#[path = "../../../../test/core/download/download_resume.rs"]
 mod tests;

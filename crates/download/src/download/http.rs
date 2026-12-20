@@ -19,7 +19,7 @@ pub(super) const HOST_LIMIT: usize = 8;
 // Independent installations share the process budget but may each use eight
 // requests to an origin. A single installation cannot consume the whole budget.
 #[derive(Default)]
-pub(crate) struct JobHosts {
+pub struct JobHosts {
     job: Job,
     pools: Mutex<HashMap<url::Origin, Weak<Semaphore>>>,
 }
@@ -61,11 +61,11 @@ static FAST: LazyLock<Result<Client>> = LazyLock::new(|| client(false, true));
 static LOCAL: LazyLock<Result<Client>> = LazyLock::new(|| client(true, false));
 
 #[cfg(test)]
-#[path = "../../../test/core/download/transfer_tls.rs"]
+#[path = "../../../../test/core/download/transfer_tls.rs"]
 mod tls_tests;
 
 /// Checked on the original URL and again before every redirect hop.
-pub(crate) trait SourcePolicy: Sync {
+pub trait SourcePolicy: Sync {
     fn allows(&self, url: &Url, redirected: bool) -> bool;
 
     fn probe_ranges(&self, _url: &str) -> bool {
@@ -82,8 +82,8 @@ pub(crate) trait SourcePolicy: Sync {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Policy<'a> {
-    #[cfg(test)]
+pub enum Policy<'a> {
+    #[cfg(any(test, feature = "test-support"))]
     Loopback,
     Verified,
     Source(&'a dyn SourcePolicy),
@@ -92,7 +92,7 @@ pub(crate) enum Policy<'a> {
 impl Policy<'_> {
     fn allows(self, url: &Url, redirected: bool) -> bool {
         match self {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Self::Loopback => url.scheme() == "http" && url.host_str() == Some("127.0.0.1"),
             Self::Verified => {
                 !redirected
@@ -107,7 +107,7 @@ impl Policy<'_> {
 }
 
 #[derive(Default)]
-pub(crate) struct Sample {
+pub struct Sample {
     pub bytes: Cell<u64>,
     pub elapsed: Cell<Duration>,
     pub file: Option<u64>,
@@ -120,7 +120,7 @@ pub(super) struct Body {
     trace: Option<super::trace::Http>,
 }
 
-pub(crate) struct Endpoint<'a> {
+pub struct Endpoint<'a> {
     pub url: &'a str,
     pub policy: Policy<'a>,
     pub sample: Sample,
@@ -137,7 +137,7 @@ enum Request<'a> {
 }
 
 impl Endpoint<'_> {
-    pub(crate) fn probe_ranges(&self) -> bool {
+    pub fn probe_ranges(&self) -> bool {
         !matches!(self.policy, Policy::Source(policy) if !policy.probe_ranges(self.url))
     }
 
@@ -213,7 +213,7 @@ impl Endpoint<'_> {
             // A sibling request may have received a cooldown while we queued.
             super::backoff::check(&url)?;
             let local = matches!(self.policy, Policy::Source(policy) if policy.local())
-                || (cfg!(test) && url.scheme() == "http");
+                || (cfg!(any(test, feature = "test-support")) && url.scheme() == "http");
 
             let client = if local {
                 &*LOCAL
@@ -380,7 +380,7 @@ impl Body {
     }
 }
 
-pub(crate) fn retryable(error: &anyhow::Error) -> bool {
+pub fn retryable(error: &anyhow::Error) -> bool {
     if let Some(e) = error.downcast_ref::<reqwest::Error>() {
         return e.status().map_or_else(
             || e.is_connect() || e.is_timeout() || e.is_body() || e.is_decode() || e.is_request(),
@@ -425,7 +425,7 @@ async fn limited(
     Ok(bytes)
 }
 
-pub(crate) struct Reply {
+pub struct Reply {
     pub status: StatusCode,
     pub headers: header::HeaderMap,
     bytes: Vec<u8>,
@@ -439,7 +439,7 @@ impl Reply {
 }
 
 /// One non-redirecting API query. Never replay a submitted body on resume.
-pub(crate) async fn query(
+pub async fn query(
     url: &str,
     policy: Policy<'_>,
     payload: Option<&[u8]>,
@@ -473,7 +473,7 @@ pub(crate) async fn query(
 
 /// Short metadata requests share URL validation, admission, cancellation and
 /// Retry-After with file streams. Never trust Content-Length as the only bound.
-pub(crate) async fn metadata(
+pub async fn metadata(
     url: &str,
     policy: Policy<'_>,
     limit: u64,
@@ -486,7 +486,7 @@ pub(crate) async fn metadata(
 /// Only time network inactivity. A request queued for a permit or paused by
 /// the user must not trigger a second transfer.
 #[derive(Default)]
-pub(crate) struct MetadataActivity(tokio::sync::watch::Sender<Option<tokio::time::Instant>>);
+pub struct MetadataActivity(tokio::sync::watch::Sender<Option<tokio::time::Instant>>);
 
 impl MetadataActivity {
     fn suspend(&self) {
@@ -497,7 +497,7 @@ impl MetadataActivity {
         self.0.send_replace(Some(tokio::time::Instant::now()));
     }
 
-    pub(crate) async fn stalled(&self, delay: Duration) {
+    pub async fn stalled(&self, delay: Duration) {
         let mut updates = self.0.subscribe();
         loop {
             let last = *updates.borrow_and_update();
@@ -514,7 +514,7 @@ impl MetadataActivity {
     }
 }
 
-pub(crate) async fn tracked_metadata(
+pub async fn tracked_metadata(
     url: &str,
     policy: Policy<'_>,
     limit: u64,
@@ -555,9 +555,9 @@ pub(crate) async fn tracked_metadata(
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/download/network_benchmark.rs"]
+#[path = "../../../../test/core/download/network_benchmark.rs"]
 mod network_benchmark;
 
 #[cfg(test)]
-#[path = "../../../test/core/download/proxy.rs"]
+#[path = "../../../../test/core/download/proxy.rs"]
 mod proxy_tests;

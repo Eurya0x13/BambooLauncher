@@ -1,17 +1,7 @@
+use super::support::{OK, note, serve};
 use super::*;
 use crate::download::{Endpoint, Paused, Policy, run};
-use std::{
-    cell::Cell,
-    io::{BufRead, BufReader, Write},
-    net::TcpListener,
-    thread,
-};
-
-pub(crate) fn note(url: &Url, status: StatusCode, delay: &'static str) -> anyhow::Error {
-    let mut headers = header::HeaderMap::new();
-    headers.insert(header::RETRY_AFTER, header::HeaderValue::from_static(delay));
-    observe(url, status, &headers).unwrap_err()
-}
+use std::{cell::Cell, net::TcpListener};
 
 #[test]
 fn parses_decimal_and_http_dates_including_expired_dates() {
@@ -123,82 +113,6 @@ fn cooldown_wait_yields_to_pause_and_cancel() {
     }
 }
 
-pub(crate) struct Request {
-    pub(crate) at: Instant,
-    range: Option<String>,
-    pub(crate) post: bool,
-    pub(crate) has_api_key: bool,
-    pub(crate) body: Vec<u8>,
-}
-
-pub(crate) fn serve(
-    responses: Vec<impl AsRef<str> + Send + 'static>,
-) -> (String, thread::JoinHandle<Vec<Request>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/file", listener.local_addr().unwrap());
-    listener.set_nonblocking(true).unwrap();
-    let handle = thread::spawn(move || {
-        let mut arrivals = Vec::new();
-        for response in responses {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut socket = loop {
-                match listener.accept() {
-                    Ok((socket, _)) => break socket,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(Instant::now() < deadline, "missing HTTP request");
-                        thread::sleep(Duration::from_millis(2));
-                    }
-                    Err(error) => panic!("{error}"),
-                }
-            };
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let at = Instant::now();
-            let mut range = None;
-            let mut post = false;
-            let mut has_api_key = false;
-            let mut length = 0;
-            let mut reader = BufReader::new(&mut socket);
-
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                    break;
-                }
-
-                let lower = line.trim().to_ascii_lowercase();
-                post |= line.starts_with("POST ");
-                has_api_key |= lower.starts_with("x-api-key:");
-
-                if let Some(value) = lower.strip_prefix("content-length: ") {
-                    length = value.parse().unwrap();
-                }
-
-                if let Some(value) = lower.strip_prefix("range: ") {
-                    range = Some(value.to_owned());
-                }
-            }
-
-            let mut body = vec![0; length];
-            std::io::Read::read_exact(&mut reader, &mut body).unwrap();
-            arrivals.push(Request {
-                at,
-                range,
-                post,
-                has_api_key,
-                body,
-            });
-            socket.write_all(response.as_ref().as_bytes()).unwrap();
-        }
-
-        arrivals
-    });
-
-    (url, handle)
-}
-
-pub(crate) const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc";
 const BUSY: &str = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: \
     0\r\nConnection: close\r\n\r\n";
 const MISSING: &str = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";

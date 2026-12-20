@@ -89,7 +89,7 @@ impl Locale {
         }
     }
 
-    pub(crate) fn game_codes(self) -> [&'static str; 2] {
+    pub fn game_codes(self) -> [&'static str; 2] {
         match self {
             Self::Chinese => ["zh_cn", "zh_CN"],
             Self::English => ["en_us", "en_US"],
@@ -108,5 +108,5 @@ pub fn text(source: &str) -> &str {
 }
 
 #[cfg(test)]
-#[path = "../../test/core/i18n.rs"]
+#[path = "../../../test/core/i18n.rs"]
 mod tests;

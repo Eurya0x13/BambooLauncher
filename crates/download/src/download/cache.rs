@@ -12,20 +12,20 @@ use super::Expected;
 const BYTES: u64 = 1024 * 1024 * 1024;
 const FILES: usize = 4096;
 
-pub(crate) struct ObjectCache {
+pub struct ObjectCache {
     root: PathBuf,
     pending_bytes: AtomicU64,
 }
 
 impl ObjectCache {
-    pub(crate) fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf) -> Self {
         Self {
             root,
             pending_bytes: AtomicU64::new(0),
         }
     }
 
-    pub(crate) fn path(&self, digest: Expected<'_>) -> Option<PathBuf> {
+    pub fn path(&self, digest: Expected<'_>) -> Option<PathBuf> {
         let (hex, len) = match digest {
             Expected::Sha1(_, Some(strong)) => (strong, 128),
             Expected::Sha1(sha1, None) => (sha1, 40),
@@ -39,7 +39,7 @@ impl ObjectCache {
     // The destination has already been published independently. Rename the
     // verified ticket file without ever exposing a writable .part as a hit.
     // Failure (including cross-volume moves) leaves normal ticket cleanup intact.
-    pub(crate) async fn retain(&self, part: &Path, entry: &Path, size: u64) {
+    pub async fn retain(&self, part: &Path, entry: &Path, size: u64) {
         if size > BYTES
             || tokio::fs::create_dir_all(&self.root).await.is_err()
             || tokio::fs::rename(part, entry).await.is_err()
@@ -56,7 +56,7 @@ impl ObjectCache {
         }
     }
 
-    pub(crate) fn finish(&self) {
+    pub fn finish(&self) {
         if self.pending_bytes.swap(0, Ordering::Relaxed) != 0 {
             let _ = trim(&self.root, BYTES, FILES);
         }
@@ -119,5 +119,5 @@ fn trim(root: &Path, max_bytes: u64, max_files: usize) -> io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/download/object_cache.rs"]
+#[path = "../../../../test/core/download/object_cache.rs"]
 mod object_cache;

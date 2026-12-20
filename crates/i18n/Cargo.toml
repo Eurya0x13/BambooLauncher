@@ -1,0 +1,15 @@
+[package]
+name = "bamboo-i18n"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+sys-locale = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[build-dependencies]
+toml = "1"

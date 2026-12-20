@@ -4,41 +4,45 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-anyhow = "1"
+bamboo-download = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-images = { workspace = true }
+anyhow = { workspace = true }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dirs = "7"
 flate2 = "1"
-image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image = { workspace = true }
 md-5 = "0.11"
 mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
-bytes = "1"
-futures-util = "0.3"
-httpdate = "1"
-hex = "0.4"
+futures-util = { workspace = true }
+hex = { workspace = true }
 getrandom = "0.4"
 qrcodegen = "1.8"
 quircs = "0.10"
-snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-sha2", "use-getrandom", "use-curve25519"] }
+snow = { version = "0.10", default-features = false, features = [
+    "std",
+    "use-chacha20poly1305",
+    "use-sha2",
+    "use-getrandom",
+    "use-curve25519",
+] }
 if-addrs = "0.14"
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-webpki-roots = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }
+reqwest = { workspace = true }
+tokio = { workspace = true }
 regex = "1"
 roxmltree = "0.21"
 semver = "1"
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-sha1 = "0.11"
-sha2 = "0.11"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
 shlex = "2"
-sys-locale = "0.3"
-tempfile = "3"
+tempfile = { workspace = true }
 tar = { version = "0.4", default-features = false }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
-ureq = { version = "3", default-features = false, features = ["rustls"] }
-url = "2"
+ureq = { workspace = true }
+url = { workspace = true }
 uuid = { version = "1", features = ["serde", "v4"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
@@ -71,15 +75,22 @@ windows-sys = { version = "0.101", features = [
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
-object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "std", "unaligned"] }
+object = { version = "0.40", default-features = false, features = [
+    "read_core",
+    "archive",
+    "elf",
+    "std",
+    "unaligned",
+] }
 xz2 = { version = "0.1", features = ["static"] }
-
-[build-dependencies]
-# Keep Lua 5.5.1 pinned in the separate Android Cargo workspace as well.
-lua-src = "=551.1.1"
-toml = "1"
 
 [dev-dependencies]
-object = { version = "0.40", default-features = false, features = ["read_core", "archive", "elf", "std", "unaligned"] }
+bamboo-download = { workspace = true, features = ["test-support"] }
+object = { version = "0.40", default-features = false, features = [
+    "read_core",
+    "archive",
+    "elf",
+    "std",
+    "unaligned",
+] }
 xz2 = { version = "0.1", features = ["static"] }
-rcgen = { version = "0.12.1", default-features = false, features = ["ring"] }

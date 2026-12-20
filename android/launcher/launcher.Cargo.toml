@@ -15,9 +15,14 @@ anyhow = "1"
 bamboo-core = { path = "@PROJECT_ROOT@/core" }
 bamboo-ui = { package = "bamboo-launcher", path = "@PROJECT_ROOT@/ui" }
 gpui-kit = "=0.11.0"
-gpui-mobile = { package = "gpui-pre-mobile", path = "../gpui-mobile", default-features = false, features = ["clipboard", "share"] }
 jni = "0.22"
 log = "0.4"
+
+[dependencies.gpui-mobile]
+package = "gpui-pre-mobile"
+path = "../gpui-mobile"
+default-features = false
+features = ["clipboard", "share"]
 
 [patch.crates-io]
 cosmic-text = { path = "@PROJECT_ROOT@/vendor/cosmic-text" }
@@ -49,6 +54,18 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-download]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-i18n]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-images]
 debug = 2
 split-debuginfo = "unpacked"
 

@@ -17,7 +17,7 @@ const BYTE_BUDGET: u64 = 160 * MIB;
 const LARGE_SLOTS: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Priority {
+pub enum Priority {
     Metadata,
     Launch,
     Content,
@@ -68,7 +68,7 @@ impl State {
 }
 
 #[derive(Default)]
-pub(crate) struct Admission {
+pub struct Admission {
     state: Mutex<State>,
     changed: watch::Sender<()>,
 }
@@ -154,19 +154,19 @@ impl Drop for Permit<'_> {
     }
 }
 
-pub(crate) struct FileAdmission<'a> {
+pub struct FileAdmission<'a> {
     request: Request,
     active: Option<Permit<'a>>,
     candidate: Option<&'a Candidate>,
 }
 
-pub(crate) struct Candidate {
+pub struct Candidate {
     window: Arc<Semaphore>,
     permit: RefCell<Option<OwnedSemaphorePermit>>,
 }
 
 impl Candidate {
-    pub(crate) async fn take(window: Arc<Semaphore>, control: &Control) -> Result<Self> {
+    pub async fn take(window: Arc<Semaphore>, control: &Control) -> Result<Self> {
         let candidate = Self {
             window,
             permit: RefCell::new(None),
@@ -175,11 +175,11 @@ impl Candidate {
         Ok(candidate)
     }
 
-    pub(crate) fn park(&self) {
+    pub fn park(&self) {
         self.permit.borrow_mut().take();
     }
 
-    pub(crate) async fn enter(&self, control: &Control) -> Result<()> {
+    pub async fn enter(&self, control: &Control) -> Result<()> {
         if self.permit.borrow().is_some() {
             return Ok(());
         }
@@ -203,7 +203,7 @@ impl Candidate {
 }
 
 impl<'a> FileAdmission<'a> {
-    pub(crate) async fn acquire(
+    pub async fn acquire(
         control: &'a Control,
         priority: Priority,
         size: Option<u64>,
@@ -245,5 +245,5 @@ impl<'a> FileAdmission<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/download/download_admission.rs"]
+#[path = "../../../../test/core/download/download_admission.rs"]
 mod tests;
