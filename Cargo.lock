@@ -1122,6 +1122,7 @@ dependencies = [
 name = "bamboo-ui-accounts"
 version = "0.1.0"
 dependencies = [
+ "bamboo-account",
  "bamboo-design",
  "bamboo-i18n",
  "bamboo-ui-model",
@@ -1297,12 +1298,15 @@ dependencies = [
 name = "bamboo-ui-player"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bamboo-account",
  "bamboo-design",
  "bamboo-i18n",
  "bamboo-ui-widgets",
+ "chrono",
  "gpui-kit",
  "image",
+ "uuid",
 ]
 
 [[package]]

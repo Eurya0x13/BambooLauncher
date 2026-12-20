@@ -3,43 +3,6 @@ use super::*;
 use crate::design_system::{icon, list_scrollbar};
 use gpui_kit::{Animation, AnimationExt as _, Div, WeakEntity, uniform_list};
 use gpui_kit::{MouseButton, TouchPhase};
-use std::sync::{Once, OnceLock};
-
-// Only the two bundled projections outlive the page.
-#[derive(Default)]
-pub(super) struct Thumbnail {
-    started: Once,
-    image: OnceLock<Arc<gpui_kit::RenderImage>>,
-}
-
-impl Preview {
-    fn thumbnail(
-        &self,
-        owner: WeakEntity<AppShell>,
-        cx: &App,
-    ) -> Option<Arc<gpui_kit::RenderImage>> {
-        self.thumbnail.started.call_once(|| {
-            let cache = Arc::downgrade(&self.thumbnail);
-            let atlas = self.atlas.clone();
-            let model = self.skin.model;
-            let task = cx.background_executor().spawn(async move {
-                let frame = model::thumbnail(&atlas, model);
-                Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(frame)]))
-            });
-
-            cx.spawn(async move |cx| {
-                let image = task.await;
-                if let Some(cache) = cache.upgrade() {
-                    let _ = cache.image.set(image);
-                    let _ = owner.update(cx, |_, cx| cx.notify());
-                }
-            })
-            .detach();
-        });
-        self.thumbnail.image.get().cloned()
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Grid {
     columns: usize,

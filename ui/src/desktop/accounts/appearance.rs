@@ -3,160 +3,15 @@ mod menu;
 use super::*;
 use crate::design_system::ButtonState;
 use crate::desktop::app_shell::Route;
-use crate::minecraft::account::skin::{self, Change, Model, Skin, Wardrobe};
-use bamboo_ui_player::{model, player};
+use crate::minecraft::account::skin::{self, Change, Model, Wardrobe};
+pub(super) use bamboo_ui_accounts::invalidate;
+use bamboo_ui_player::{
+    gallery::{CapePreview, Preview, Tile, backup_names, cape_preview, gallery, load_cape},
+    player,
+};
 use gpui_kit::AppContext as _;
-use gpui_kit::{App, Asset, Image, ImageFormat, PathPromptOptions, Pixels, img};
+use gpui_kit::{App, PathPromptOptions, Pixels, img};
 use gpui_kit::{UniformListScrollHandle, px};
-
-// GPUI caches resolved images by launcher account id (including site identity).
-// No network, file access, or skin projection runs in the render callback.
-#[derive(Clone, Copy, Hash, Eq, PartialEq)]
-enum Source {
-    Cached(Uuid),
-    Current(Uuid),
-}
-
-struct Head;
-impl Asset for Head {
-    type Source = Source;
-    type Output = Option<Arc<Image>>;
-
-    fn load(source: Source, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        async move {
-            use crate::minecraft::account::head;
-            let png = match source {
-                Source::Cached(id) => head::cached(id).or_else(|| head::fallback(id).ok()),
-                Source::Current(id) => head::saved(id),
-            }?;
-            Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
-        }
-    }
-}
-
-pub(super) fn invalidate(id: Uuid, cx: &mut App) {
-    cx.remove_asset::<Head>(&Source::Cached(id));
-    cx.remove_asset::<Head>(&Source::Current(id));
-}
-
-pub(in crate::desktop) fn head(
-    account: &Account,
-    size: Pixels,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let id = account.uuid;
-    let current = window.use_asset::<Head>(&Source::Current(id), cx);
-    let image = match current {
-        Some(Some(image)) => Some(image),
-        None if account.kind == AccountKind::Offline => None,
-        _ => window.use_asset::<Head>(&Source::Cached(id), cx).flatten(),
-    };
-
-    div()
-        .size(size)
-        .flex_shrink_0()
-        .children(image.map(|image| img(image).size_full()))
-        .into_any_element()
-}
-
-#[derive(Clone)]
-struct Preview {
-    skin: Skin,
-    thumbnail: Arc<grid::Thumbnail>,
-    atlas: Arc<image::RgbaImage>,
-}
-impl Preview {
-    fn new(skin: Skin) -> anyhow::Result<Self> {
-        let atlas = skin.rgba()?;
-        Ok(Self::decoded(skin, atlas))
-    }
-
-    fn decoded(skin: Skin, atlas: image::RgbaImage) -> Self {
-        Self {
-            atlas: Arc::new(atlas),
-            thumbnail: Default::default(),
-            skin,
-        }
-    }
-}
-struct Tile {
-    name: String,
-    preview: Preview,
-    local: bool,
-}
-
-// Imported files keep their names, including numeric ones.
-fn backup_names(taken: std::collections::HashSet<usize>) -> impl Iterator<Item = String> {
-    (1usize..)
-        .filter(move |n| !taken.contains(n))
-        .map(|n| format!("{n:02}"))
-}
-
-fn builtin_preview(model: Model) -> anyhow::Result<Preview> {
-    use std::sync::OnceLock;
-
-    static CLASSIC: OnceLock<Preview> = OnceLock::new();
-    static SLIM: OnceLock<Preview> = OnceLock::new();
-    let slot = match model {
-        Model::Classic => &CLASSIC,
-        Model::Slim => &SLIM,
-    };
-
-    if let Some(preview) = slot.get() {
-        return Ok(preview.clone());
-    }
-
-    let preview = Preview::new(Skin::builtin(model)?)?;
-
-    Ok(slot.get_or_init(|| preview).clone())
-}
-
-fn gallery() -> anyhow::Result<Vec<Tile>> {
-    let mut tiles = Vec::new();
-    for (name, model) in [("Steve", Model::Classic), ("Alex", Model::Slim)] {
-        tiles.push(Tile {
-            name: name.into(),
-            preview: builtin_preview(model)?,
-            local: false,
-        });
-    }
-
-    let builtin_count = tiles.len();
-    let entries = skin::library::previews()?;
-    let mut names = backup_names(
-        entries
-            .iter()
-            .filter_map(|(e, _)| e.name.parse().ok())
-            .collect(),
-    );
-
-    for (mut entry, atlas) in entries {
-        // An imported copy of a bundled skin must not create a second slot.
-        if tiles[..builtin_count]
-            .iter()
-            .any(|tile| tile.preview.skin == entry.skin)
-        {
-            continue;
-        }
-
-        // Older copies used "account · YYYY-MM-DD HH:MM:SS". Only shorten their display label.
-        if let Some((_, stamp)) = entry.name.rsplit_once(" · ")
-            && stamp.len() == 19
-            && chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M:%S").is_ok()
-        {
-            entry.name = names.next().unwrap();
-        }
-
-        tiles.push(Tile {
-            name: entry.name,
-            preview: Preview::decoded(entry.skin, atlas),
-            local: true,
-        });
-    }
-
-    Ok(tiles)
-}
 
 enum Imported {
     Skin(Tile),
@@ -166,24 +21,6 @@ enum Imported {
 enum Data {
     Offline(Option<Model>),
     Online(Arc<Wardrobe>),
-}
-
-fn load_cape(source: &Wardrobe, id: Uuid) -> Option<CapePreview> {
-    cape_preview(source.cape_texture(id)?)
-}
-
-fn cape_preview(texture: skin::CapeTexture) -> Option<CapePreview> {
-    let texture = Arc::new(texture);
-    let image = Arc::new(Image::from_bytes(
-        ImageFormat::Png,
-        texture.thumbnail().ok()?,
-    ));
-    Some(CapePreview { texture, image })
-}
-
-struct CapePreview {
-    texture: Arc<skin::CapeTexture>,
-    image: Arc<Image>,
 }
 
 pub(super) struct SkinImport {

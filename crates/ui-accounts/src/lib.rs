@@ -1,6 +1,9 @@
 #[macro_use]
 extern crate bamboo_i18n;
 
+mod avatar;
+pub use avatar::{head, invalidate};
+
 use bamboo_design::{
     design_system::{
         Button, ButtonVariant, ControlSize, IconName, StatusTone, palette, panel_selection_fill,
@@ -12,7 +15,7 @@ use bamboo_ui_model::model::{Account, AccountKind, ItemId};
 use bamboo_ui_widgets::{Dispatch, column, detail_section, empty, muted, panel_on, row};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, FocusHandle, Hsla, InteractiveElement as _, ParentElement as _, Pixels, Role,
+    App, FocusHandle, Hsla, InteractiveElement as _, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use std::collections::HashMap;
@@ -57,7 +60,6 @@ pub struct AccountList<'a> {
     pub surface: Hsla,
     pub backdrop: bool,
     pub scale: f32,
-    pub head: fn(&Account, Pixels, &mut Window, &mut App) -> AnyElement,
     pub actions: Dispatch<Action>,
 }
 
@@ -95,7 +97,7 @@ impl AccountList<'_> {
                 row()
                     .w_full()
                     .min_w_0()
-                    .child((self.head)(account, SPACE_S12, window, cx))
+                    .child(head(account, SPACE_S12, window, cx))
                     .child(
                         column()
                             .gap(SPACE_S1)

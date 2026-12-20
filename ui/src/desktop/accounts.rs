@@ -1,5 +1,5 @@
 mod appearance;
-pub(super) use appearance::head as account_head;
+pub(super) use bamboo_ui_accounts::head as account_head;
 mod external;
 
 use std::{
@@ -189,7 +189,6 @@ impl AppShell {
             surface: self.appearance.workspace_surface(cx),
             backdrop: self.appearance.has_backdrop(),
             scale: self.appearance.ui_scale(),
-            head: appearance::head,
             actions: Dispatch::new(cx, Self::account_action),
         }
         .render(layout, window, cx)
