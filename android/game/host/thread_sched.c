@@ -424,9 +424,13 @@ static bool restore_task(ManagedTask *entry) {
 
     restore_affinity(entry);
 
-    if (entry->nice_changed &&
-        setpriority(PRIO_PROCESS, (id_t)entry->task.tid, entry->nice_value) == 0)
-        entry->nice_changed = false;
+    if (entry->nice_changed) {
+        errno = 0;
+        if (setpriority(PRIO_PROCESS, (id_t)entry->task.tid, entry->nice_value) == 0 ||
+            errno == EACCES || errno == EPERM) {
+            entry->nice_changed = false;
+        }
+    }
 
     return !entry->affinity_changed && !entry->nice_changed;
 }

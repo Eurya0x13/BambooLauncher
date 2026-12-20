@@ -18,7 +18,7 @@ static bool use_schedstat;
 static unsigned long long render_run, render_wait;
 static int64_t sample_time;
 static int boot_seconds = 2;
-static bool fail_write;
+static bool fail_write, deny_nice;
 static cpu_set_t mask;
 static volatile int current_nice = -10;
 
@@ -95,6 +95,11 @@ int __wrap_getpriority(int which, id_t tid) {
 int __wrap_setpriority(int which, id_t tid, int value) {
     assert(which == PRIO_PROCESS && tid == (id_t)getpid());
     ++nice_writes;
+
+    if (deny_nice) {
+        errno = EACCES;
+        return -1;
+    }
 
     if (fail_write) {
         errno = EAGAIN;
@@ -693,6 +698,13 @@ int main(void) {
     assert(is_adpf_graphics_helper("mali-event-hand"));
     assert(is_adpf_graphics_helper("mali-cpu-comman"));
     assert(!is_adpf_graphics_helper("AudioTrack"));
+
+    // A renamed demoted thread must finish restoring when raising nice hits EACCES.
+    ManagedTask renamed = {.task.tid = getpid(), .nice_changed = true, .nice_value = 0};
+    current_nice = 10;
+    deny_nice = true;
+    assert(restore_task(&renamed) && !renamed.nice_changed && current_nice == 10);
+    deny_nice = false;
 
     free(tasks);
     puts("Builder affinity recovery, retry and inheritance sanitization passed");

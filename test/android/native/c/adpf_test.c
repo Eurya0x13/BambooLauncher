@@ -108,18 +108,24 @@ static int max_gfx_threads(void *owner) {
     return (int)gfx_limit;
 }
 
+static unsigned open_gfx;
+
 static int create_using_config(void *owner, Config *c, struct APerformanceHintSession **out) {
     assert(owner == &manager && c == &cfg && out);
+    // The prior graphics session must be closed before opening a replacement.
+    assert(open_gfx == 0);
     ++gfx_creates;
 
     if (reject_gfx) {
         // Simulate EBUSY returning a session handle that caller must close before fallback.
         *out = &sessions[7];
+        ++open_gfx;
         return 16;
     }
 
     assert(creates < 7);
     ++creates;
+    ++open_gfx;
     *out = &sessions[creates - 1];
 
     return 0;
@@ -205,6 +211,7 @@ static int set_threads(struct APerformanceHintSession *session, const pid_t *tid
 
 static void close_session(struct APerformanceHintSession *session) {
     assert(session);
+    if (open_gfx > 0) --open_gfx;
     ++closes;
 }
 

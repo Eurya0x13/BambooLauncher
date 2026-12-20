@@ -176,6 +176,9 @@ void android_main(struct android_app *app) {
         pthread_join(session.thread, NULL);
     }
 
+#if BAMBOO_ANDROID_DEADLINE_PACING || BAMBOO_ANDROID_FRAME_TIMELINE
+    bamboo_detach_display_timeline();
+#endif
     bamboo_retire_window();
 #if BAMBOO_ANDROID_EMBEDDED_SESSION
     atomic_store(&session_active, false);

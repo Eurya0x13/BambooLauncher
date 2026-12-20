@@ -54,7 +54,7 @@ static struct {
     uint64_t swappy_target;
     const char *blocked;
 #endif
-#if BAMBOO_ANDROID_SWAPPY || BAMBOO_ANDROID_FILAMENT_PACING
+#if BAMBOO_ANDROID_SWAPPY
     bool interval_checked, zero_supported;
 #endif
 #if BAMBOO_ANDROID_DEADLINE_PACING
@@ -66,6 +66,7 @@ static struct {
     bool draw_checked, draw_supported, draw_auto_rejected;
 #endif
 #if BAMBOO_ANDROID_FILAMENT_PACING
+    bool filament_interval_checked, filament_zero_supported;
     bool filament_requested, filament_ready, filament_blocked, filament_overridden;
 #endif
 } presenter = {.interval = 1, .restore_interval = 1};
@@ -639,12 +640,14 @@ void bamboo_present_invalidate_filament(void) {
 }
 
 static bool filament_supports_zero(EGLDisplay display, EGLSurface surface) {
-    if (!presenter.interval_checked) {
-        presenter.zero_supported = supports_zero(display, surface, presenter.filament_requested);
-        presenter.interval_checked = true;
+    if (!presenter.filament_interval_checked) {
+        presenter.filament_zero_supported = supports_zero(display, surface,
+                                                          presenter.filament_requested);
+        if (!presenter.filament_zero_supported) (void)eglGetError();
+        presenter.filament_interval_checked = true;
     }
 
-    return presenter.zero_supported;
+    return presenter.filament_zero_supported;
 }
 
 static void mark_minecraft_filament(const char *name) {
@@ -714,7 +717,7 @@ static bool decline_filament_swap(EGLDisplay display, EGLSurface surface, const 
 static bool filament_swap(BambooFilamentFrame *pacing, EGLDisplay display, EGLSurface surface,
                           EGLBoolean *result) {
     if (!filament_supports_zero(display, surface)) {
-        return decline_filament_swap(display, surface, "zero_unsupported", eglGetError(), true,
+        return decline_filament_swap(display, surface, "zero_unsupported", EGL_BAD_MATCH, true,
                                      result);
     }
 
@@ -839,13 +842,13 @@ bool bamboo_present_native_swap(EGLDisplay display, EGLSurface surface, ANativeW
         release_swappy();
         presenter.blocked = NULL;
         presenter.zero_confirmed = false;
-#endif
-#if BAMBOO_ANDROID_SWAPPY || BAMBOO_ANDROID_FILAMENT_PACING
         presenter.interval_checked = false;
 #endif
 #if BAMBOO_ANDROID_FILAMENT_PACING
+        presenter.filament_interval_checked = false;
         presenter.filament_ready = false;
         presenter.filament_blocked = false;
+        presenter.filament_overridden = false;
 #endif
 #if BAMBOO_ANDROID_DEADLINE_PACING
         presenter.binding++;
@@ -958,13 +961,13 @@ void bamboo_present_attach(struct ANativeWindow *window, unsigned generation) {
     presenter.blocked = NULL;
     presenter.interval_overridden = false;
     presenter.zero_confirmed = false;
-#endif
-#if BAMBOO_ANDROID_SWAPPY || BAMBOO_ANDROID_FILAMENT_PACING
     presenter.interval_checked = false;
 #endif
 #if BAMBOO_ANDROID_FILAMENT_PACING
+    presenter.filament_interval_checked = false;
     presenter.filament_ready = false;
     presenter.filament_blocked = false;
+    presenter.filament_overridden = false;
 #endif
     presenter.window = window;
     presenter.generation = generation;
@@ -998,6 +1001,7 @@ void bamboo_present_detach(void) {
         __android_log_print(ANDROID_LOG_WARN, TAG,
                             "Unable to restore retiring Filament binding: 0x%x", eglGetError());
     }
+    presenter.filament_overridden = false;
     presenter.filament_ready = false;
 #endif
 #if BAMBOO_ANDROID_SWAPPY || BAMBOO_ANDROID_DEADLINE_PACING

@@ -48,18 +48,22 @@ static struct {
     int64_t (*frame_time)(const AChoreographerFrameCallbackData *);
     size_t (*preferred)(const AChoreographerFrameCallbackData *);
 #endif
-    bool checked, foreground, observing, pending;
+    bool symbols_loaded, foreground, observing, pending;
 } choreographer;
 
 #if BAMBOO_ANDROID_DEADLINE_PACING
-// The first looper iteration publishes this before starting the render thread.
+static pthread_mutex_t looper_lock = PTHREAD_MUTEX_INITIALIZER;
 static ALooper *display_looper;
 static atomic_bool requested;
 
 void bamboo_request_display_timeline(bool needed) {
     if (atomic_load_explicit(&requested, memory_order_relaxed) == needed) return;
     atomic_store_explicit(&requested, needed, memory_order_release);
-    if (display_looper) ALooper_wake(display_looper);
+
+    if (pthread_mutex_lock(&looper_lock) == 0) {
+        if (display_looper) ALooper_wake(display_looper);
+        pthread_mutex_unlock(&looper_lock);
+    }
 }
 #endif
 
@@ -173,7 +177,16 @@ static void display_callback(const AChoreographerFrameCallbackData *data, void *
 
 void bamboo_observe_display(bool foreground) {
 #if BAMBOO_ANDROID_DEADLINE_PACING
-    if (!display_looper) display_looper = ALooper_forThread();
+    if (pthread_mutex_lock(&looper_lock) == 0) {
+        if (!display_looper) {
+            ALooper *looper = ALooper_forThread();
+            if (looper) {
+                ALooper_acquire(looper);
+                display_looper = looper;
+            }
+        }
+        pthread_mutex_unlock(&looper_lock);
+    }
 #endif
     choreographer.foreground = foreground;
     const bool observing = needs_callback();
@@ -191,8 +204,9 @@ void bamboo_observe_display(bool foreground) {
 
     choreographer.observing = observing;
     if (!observing || choreographer.pending) return;
-    if (!choreographer.checked) {
-        choreographer.checked = true;
+
+    if (!choreographer.symbols_loaded) {
+        choreographer.symbols_loaded = true;
         if (android_get_device_api_level() < 33) return;
 
         choreographer.post = dlsym(RTLD_DEFAULT, "AChoreographer_postVsyncCallback");
@@ -210,14 +224,31 @@ void bamboo_observe_display(bool foreground) {
         choreographer.preferred = dlsym(RTLD_DEFAULT,
             "AChoreographerFrameCallbackData_getPreferredFrameTimelineIndex");
 #endif
-        if (choreographer.post && choreographer.count && choreographer.id &&
-            choreographer.deadline && choreographer.expected) {
-            choreographer.instance = AChoreographer_getInstance();
-        }
+    }
+
+    if (!choreographer.instance && choreographer.post && choreographer.count && choreographer.id &&
+        choreographer.deadline && choreographer.expected) {
+        choreographer.instance = AChoreographer_getInstance();
     }
 
     if (choreographer.instance) {
         choreographer.pending = true;
         choreographer.post(choreographer.instance, display_callback, NULL);
     }
+}
+
+void bamboo_detach_display_timeline(void) {
+    bamboo_observe_display(false);
+    choreographer.instance = NULL;
+    choreographer.pending = false;
+    choreographer.observing = false;
+    choreographer.foreground = false;
+#if BAMBOO_ANDROID_DEADLINE_PACING
+    if (pthread_mutex_lock(&looper_lock) == 0) {
+        ALooper *looper = display_looper;
+        display_looper = NULL;
+        pthread_mutex_unlock(&looper_lock);
+        if (looper) ALooper_release(looper);
+    }
+#endif
 }

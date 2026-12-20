@@ -299,14 +299,29 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
     const char *action = "setThreads";
     if (!adpf.session || !adpf.set_threads ||
         adpf.set_threads(adpf.session, tids, applied_count) != 0) {
+        const bool closed_graphics = adpf.session && adpf.graphics_pipeline;
+        // Graphics-pipeline thread counts are cumulative across open sessions on API 36+.
+        // Close the previous graphics session before creating its replacement to avoid EBUSY.
+        if (closed_graphics) {
+            adpf.close_session(adpf.session);
+            adpf.session = NULL;
+            adpf.graphics_pipeline = false;
+            release_work_locked();
+        }
+
         bool graphics = false;
         APerformanceHintSession *replacement = create_session_locked(tids, count, target_ns,
                                                                      &applied_count, &graphics);
+        if (!replacement && closed_graphics && count > 1) {
+            applied_count = 1;
+            replacement = create_session_locked(tids, 1, target_ns, &applied_count, &graphics);
+            if (replacement) adpf.retry_threads_ns = now + INT64_C(2000000000);
+        }
 
         if (!replacement) {
             // Keep a working session on transient failure. Unsupported devices
             // only retry when the thread set or window changes.
-            if (adpf.session) adpf.retry_threads_ns = now + INT64_C(2000000000);
+            if (adpf.session || closed_graphics) adpf.retry_threads_ns = now + INT64_C(2000000000);
 
             __android_log_print(ANDROID_LOG_INFO, TAG,
                                 "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu "
