@@ -13,16 +13,13 @@ bamboo-instance = { workspace = true }
 bamboo-platform = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-
-[dev-dependencies]
+tar = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 dirs = { workspace = true }
 flate2 = { workspace = true }
 reqwest = { workspace = true }
-tar = { workspace = true }
-tempfile = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
 zip = { workspace = true }
