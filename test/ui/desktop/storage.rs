@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 
 fn fixture() -> Result<(tempfile::TempDir, Roots)> {
     let tmp = tempfile::tempdir()?;

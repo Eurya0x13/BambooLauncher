@@ -57,6 +57,10 @@ debug = "line-tables-only"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-ui-instances]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-ui-resources]
 debug = 2
 split-debuginfo = "unpacked"

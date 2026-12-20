@@ -146,7 +146,7 @@ impl AppShell {
             Err(error) => Some(tr_format!("读取账户失败 - {error:#}", error = error)),
         };
         let accounts = AccountPage::new(&library.accounts, cx);
-        let instance_list = InstanceList::new(&library.instances, window, cx);
+        let instance_list = super::instances::new_list(&library.instances, window, cx);
         let detail = InstanceDetail::new(window, cx);
         let (appearance, theme_error) = AppearanceSettings::new(window, cx);
 

@@ -1,0 +1,21 @@
+[package]
+name = "bamboo-ui-instances"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-design = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-minecraft = { workspace = true }
+bamboo-ui-launch = { workspace = true }
+bamboo-ui-model = { workspace = true }
+bamboo-ui-store = { workspace = true }
+bamboo-ui-widgets = { workspace = true }
+gpui-kit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

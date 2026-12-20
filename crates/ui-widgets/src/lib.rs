@@ -347,6 +347,14 @@ impl<A: 'static> Dispatch<A> {
         }))
     }
 
+    pub fn change<T>(
+        &self,
+        action: impl Fn(&T) -> A + 'static,
+    ) -> impl Fn(&T, &mut Window, &mut App) + 'static {
+        let dispatch = self.0.clone();
+        move |value, window, cx| dispatch(action(value), window, cx)
+    }
+
     pub fn click(&self, action: A) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + use<A>
     where
         A: Clone,

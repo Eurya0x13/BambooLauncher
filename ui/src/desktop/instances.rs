@@ -85,169 +85,56 @@ fn management_toolbar(
 
 const INSTANCE_ICON: gpui_kit::Pixels = BUTTON_MEDIUM;
 const SELECTION_COLUMN: gpui_kit::Pixels = CONTROL_DESKTOP_MIN_TARGET;
-pub(super) struct InstanceList {
-    organizer: organize::Organizer,
-    query: Entity<InputState>,
-    version: Entity<SelectFieldState<Option<String>>>,
-    loader: Entity<SelectFieldState<Option<Loader>>>,
-    grid_scroll: ScrollHandle,
-    rows: rows::Rows,
-    pub create_focus: FocusHandle,
-    export_focus: FocusHandle,
-    row_focus: HashMap<ItemId, FocusHandle>,
-    pub(super) filters_expanded: bool,
-    multi_select: bool,
-    selected: HashSet<ItemId>,
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    deduplicating: bool,
-}
-
-impl InstanceList {
-    pub(super) fn new(
-        instances: &[Instance],
-        window: &mut Window,
-        cx: &mut Context<AppShell>,
-    ) -> Self {
-        let query = input(
-            "输入实例名称",
-            window,
-            cx,
-            AppShell::instance_filter_changed,
-        );
-        let version = select(
-            version_choices(instances),
-            None,
-            window,
-            cx,
-            |view, _, cx| view.instance_filter_changed(cx),
-        );
-        let loaders = std::iter::once(Choice::localized(None, "全部加载器"))
-            .chain(
-                Loader::ALL
-                    .into_iter()
-                    .map(|loader| Choice::localized(Some(loader), loader.source_label())),
-            )
-            .collect();
-        let loader = select(loaders, None, window, cx, |view, _, cx| {
-            view.instance_filter_changed(cx);
-        });
-
-        Self {
-            organizer: organize::Organizer::new(instances, window, cx),
-            query,
-            version,
-            loader,
-            grid_scroll: ScrollHandle::new(),
-            rows: rows::Rows::default(),
-            create_focus: cx.focus_handle(),
-            export_focus: cx.focus_handle(),
-            filters_expanded: false,
-            multi_select: false,
-            selected: HashSet::new(),
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            deduplicating: false,
-            row_focus: instances
-                .iter()
-                .map(|item| (item.id, cx.focus_handle()))
-                .collect(),
-        }
-    }
-
-    fn reset_scroll(&self) {
-        reset_scroll(&self.grid_scroll);
-        self.rows.reset_scroll();
-    }
-
-    fn filter<'a>(&'a self, cx: &'a App) -> impl Fn(&Instance) -> bool + 'a {
-        let query = self.query.read(cx).value().trim().to_lowercase();
-        let game = self
-            .version
-            .read(cx)
-            .selected_value()
-            .and_then(Option::as_deref);
-        let loader = self.loader.read(cx).selected_value().copied().flatten();
-        let group = self.organizer.filter.read(cx).selected_value();
-
-        move |instance| {
-            game.is_none_or(|game| game == instance.version)
-                && loader.is_none_or(|loader| loader == instance.loader)
-                && self.organizer.matches(instance.id, group)
-                && (query.is_empty() || instance.name.to_lowercase().contains(&query))
-        }
-    }
-
-    pub(super) fn refresh(&mut self, instances: &[Instance], window: &mut Window, cx: &mut App) {
-        self.organizer.refresh(instances, window, cx);
-        self.row_focus
-            .retain(|id, _| instances.iter().any(|item| item.id == *id));
-        self.selected.retain(|id| self.row_focus.contains_key(id));
-
-        for item in instances {
-            self.row_focus
-                .entry(item.id)
-                .or_insert_with(|| cx.focus_handle());
-        }
-
-        self.version.update(cx, |state, cx| {
-            state.set_items(version_choices(instances), window, cx)
-        });
-
-        if self.version.read(cx).selected_value().is_none() {
-            self.version
-                .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
-        }
-    }
-
-    pub(super) fn filters_active(&self, cx: &App) -> bool {
-        self.organizer
-            .filter
-            .read(cx)
-            .selected_value()
-            .is_some_and(|v| v != &organize::Filter::All)
-            || !self.query.read(cx).value().trim().is_empty()
-            || self
-                .version
-                .read(cx)
-                .selected_value()
-                .is_some_and(Option::is_some)
-            || self
-                .loader
-                .read(cx)
-                .selected_value()
-                .is_some_and(Option::is_some)
-    }
-
-    pub(super) fn clear(&self, window: &mut Window, cx: &mut App) {
-        self.organizer.filter.update(cx, |state, cx| {
-            state.set_selected_value(&organize::Filter::All, window, cx)
-        });
-        self.query
-            .update(cx, |state, cx| state.set_value("", window, cx));
-        self.version
-            .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
-        self.loader
-            .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
-        self.reset_scroll();
-
-        if !cfg!(target_os = "android") {
-            self.query.focus_handle(cx).focus(window, cx);
-        }
-    }
-}
-
-fn version_choices(instances: &[Instance]) -> Vec<Choice<Option<String>>> {
-    let mut versions: Vec<_> = instances.iter().map(|item| item.version.as_str()).collect();
-    versions.sort_unstable();
-    versions.dedup();
-
-    std::iter::once(Choice::localized(None, "全部版本"))
+pub(super) use bamboo_ui_instances::InstanceList;
+use bamboo_ui_instances::version_choices;
+pub(super) fn new_list(
+    instances: &[Instance],
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+) -> InstanceList {
+    let query = input(
+        "输入实例名称",
+        window,
+        cx,
+        AppShell::instance_filter_changed,
+    );
+    let version = select(
+        version_choices(instances),
+        None,
+        window,
+        cx,
+        |view, _, cx| view.instance_filter_changed(cx),
+    );
+    let loaders = std::iter::once(Choice::localized(None, "全部加载器"))
         .chain(
-            versions
+            Loader::ALL
                 .into_iter()
-                .rev()
-                .map(|version| Choice::new(Some(version.to_owned()), version.to_owned())),
+                .map(|loader| Choice::localized(Some(loader), loader.source_label())),
         )
-        .collect()
+        .collect();
+    let loader = select(loaders, None, window, cx, |view, _, cx| {
+        view.instance_filter_changed(cx);
+    });
+
+    InstanceList {
+        organizer: organize::new_organizer(instances, window, cx),
+        query,
+        version,
+        loader,
+        grid_scroll: ScrollHandle::new(),
+        rows: rows::Rows::default(),
+        create_focus: cx.focus_handle(),
+        export_focus: cx.focus_handle(),
+        filters_expanded: false,
+        multi_select: false,
+        selected: HashSet::new(),
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        deduplicating: false,
+        row_focus: instances
+            .iter()
+            .map(|item| (item.id, cx.focus_handle()))
+            .collect(),
+    }
 }
 
 pub(super) use bamboo_ui_model::DetailTab;
@@ -995,13 +882,30 @@ impl AppShell {
                 ),
             );
         let list = &mut self.instance_list;
+        let owner = cx.weak_entity();
         let rows = list.rows.render(
             &visible,
             &list.row_focus,
-            columns,
             compact,
             self.appearance.ui_scale(),
-            cx,
+            move |index, cx| {
+                let Some(shell) = owner.upgrade() else {
+                    return div().into_any_element();
+                };
+
+                let view = shell.read(cx);
+                let order = &view.instance_list.rows.order;
+
+                let Some(&(slot, id)) = order.get(index) else {
+                    return div().into_any_element();
+                };
+
+                let Some(instance) = view.library.instances.get(slot).filter(|i| i.id == id) else {
+                    return div().into_any_element();
+                };
+
+                view.instance_row(index, instance, columns, owner.clone(), cx)
+            },
         );
 
         page.fixed_body().body(header).body(rows)

@@ -32,7 +32,7 @@ use crate::desktop::{
 };
 
 use bamboo_ui_launch::history::*;
-pub(in crate::desktop) use bamboo_ui_launch::history::{last_failure, last_played};
+pub(in crate::desktop) use bamboo_ui_launch::history::last_failure;
 
 struct Preview {
     scroll: ScrollHandle,
