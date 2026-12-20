@@ -10,6 +10,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -135,9 +136,18 @@ public final class DownloadService extends Service {
         }
     }
 
+    private void promoteForeground(Notification notification) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(ID, notification);
+        }
+    }
+
     private void refresh() {
         if (queue.active > 0) {
-            startForeground(ID, notification(this, true));
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) manager.notify(ID, notification(this, true));
         } else {
             current = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -149,20 +159,24 @@ public final class DownloadService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && PAUSE.equals(intent.getAction())) {
-            if (queue.active > 0) {
-                nativeAction(1);
-            } else {
-                stopSelf(startId);
-            }
+            if (queue.active > 0) nativeAction(1);
+            if (current != this) stopSelf(startId);
 
             return START_NOT_STICKY;
         }
 
         queue.startCompleted();
-        current = this;
 
-        // A short transfer can finish between startForegroundService and this callback.
-        startForeground(ID, notification(this, true));
+        try {
+            // A short transfer can finish between startForegroundService and this callback.
+            promoteForeground(notification(this, true));
+        } catch (RuntimeException error) {
+            Log.w("BambooLauncher", "Cannot promote downloads service to foreground", error);
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+
+        current = this;
         if (queue.active == 0) refresh();
 
         return START_NOT_STICKY;
@@ -171,6 +185,7 @@ public final class DownloadService extends Service {
     @Override
     public void onDestroy() {
         if (current == this) current = null;
+        if (current == null) queue.startCompleted();
         super.onDestroy();
     }
 

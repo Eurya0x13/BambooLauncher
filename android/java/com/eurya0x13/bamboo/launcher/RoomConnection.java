@@ -14,13 +14,15 @@ final class RoomConnection {
     private static final class Binding implements ServiceConnection {
         final CountDownLatch ready = new CountDownLatch(1);
         volatile ITerracottaRoom service;
+        volatile boolean dead;
 
         public void onServiceConnected(ComponentName name, IBinder binder) {
-            service = ITerracottaRoom.Stub.asInterface(binder);
+            if (!dead) service = ITerracottaRoom.Stub.asInterface(binder);
             ready.countDown();
         }
 
         public void onServiceDisconnected(ComponentName name) {
+            dead = true;
             service = null;
             ready.countDown();
         }
@@ -38,13 +40,22 @@ final class RoomConnection {
     synchronized String execute(Context context, String operation, String code, String player) {
         boolean closing = operation.equals("stop");
         if (closing && binding == null) return "{\"state\":\"waiting\"}";
+
+        boolean starting = operation.equals("host") || operation.equals("guest");
+        if (starting && binding != null) {
+            return "{\"error\":" + JSONObject.quote("java.lang.IllegalStateException: "
+                    + "Room already active") + "}";
+        }
+
+        boolean startedService = false;
         try {
-            if (operation.equals("host") || operation.equals("guest")) {
-                if (binding != null) throw new IllegalStateException("Room already active");
+            if (starting) {
+                Intent intent = new Intent(context, RoomService.class);
+                context.startForegroundService(intent);
+                startedService = true;
 
                 Binding next = new Binding();
-                if (!context.bindService(new Intent(context, RoomService.class), next,
-                        Context.BIND_AUTO_CREATE))
+                if (!context.bindService(intent, next, Context.BIND_AUTO_CREATE))
                     throw new IllegalStateException("Cannot bind room service");
 
                 binding = next;
@@ -62,8 +73,16 @@ final class RoomConnection {
             return "{\"error\":" + JSONObject.quote(e.toString()) + "}";
         } finally {
             if (closing && binding != null) {
-                context.unbindService(binding);
+                Binding old = binding;
                 binding = null;
+                old.dead = true;
+                try {
+                    context.unbindService(old);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+            if (closing && startedService) {
+                context.stopService(new Intent(context, RoomService.class));
             }
         }
     }

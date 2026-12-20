@@ -186,6 +186,9 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     @Override
     protected void onDestroy() {
+        closeEditor(false);
+        hideLauncherCover();
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && backCallbackRegistered && backCallback != null) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
@@ -202,7 +205,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     private void handleBack() {
         if (editor != null) {
-            closeEditor(false);
+            closeEditor(true);
             return;
         }
 
@@ -436,8 +439,13 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     private void hideLauncherCover() {
         if (launcherCover == null) return;
-        getWindowManager().removeViewImmediate(launcherCover);
+
+        View cover = launcherCover;
         launcherCover = null;
+        try {
+            getWindowManager().removeViewImmediate(cover);
+        } catch (IllegalArgumentException ignored) {
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -498,7 +506,7 @@ public final class LauncherActivity extends GpuiInputActivity {
         });
     }
 
-    private final RoomConnection roomConnection = new RoomConnection();
+    private static final RoomConnection roomConnection = new RoomConnection();
 
     public String bambooRoomCommand(String operation, String code, String player) {
         return roomConnection.execute(getApplicationContext(), operation, code, player);
@@ -591,7 +599,14 @@ public final class LauncherActivity extends GpuiInputActivity {
         }
 
         runOnUiThread(() -> {
-            if (session < lastKeyboardSession || isFinishing() || isDestroyed()) return;
+            if (session < lastKeyboardSession) return;
+
+            View decor = getWindow().getDecorView();
+            if (!resumed || isFinishing() || isDestroyed()
+                    || !decor.isAttachedToWindow() || decor.getWindowToken() == null) {
+                nativeIme(session, EDITOR_CLOSED, text, start, end);
+                return;
+            }
 
             lastKeyboardSession = session;
             closeEditor(false);
@@ -601,8 +616,8 @@ public final class LauncherActivity extends GpuiInputActivity {
                 editorFont = Typeface.createFromAsset(getAssets(), "GoogleSans-Regular.ttf");
             }
 
-            editor = new KeyboardEditor(this, text, hint, start, end, multiline, editorFont,
-                    (value, selectionStart, selectionEnd, closed) -> {
+            KeyboardEditor next = new KeyboardEditor(this, text, hint, start, end, multiline,
+                    editorFont, (value, selectionStart, selectionEnd, closed) -> {
                         if (closed) {
                             editor = null;
                         }
@@ -610,8 +625,13 @@ public final class LauncherActivity extends GpuiInputActivity {
                         nativeIme(session, closed ? EDITOR_CLOSED : EDITOR_CHANGED,
                                 value, selectionStart, selectionEnd);
                     });
+            editor = next;
             applyEditorColors();
-            editor.show();
+
+            if (!next.show()) {
+                if (editor == next) editor = null;
+                nativeIme(session, EDITOR_CLOSED, text, start, end);
+            }
         });
 
         return true;

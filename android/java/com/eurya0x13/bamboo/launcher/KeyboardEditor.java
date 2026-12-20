@@ -221,8 +221,14 @@ final class KeyboardEditor {
         }
     }
 
-    void show() {
-        dialog.show();
+    boolean show() {
+        try {
+            dialog.show();
+        } catch (WindowManager.BadTokenException detached) {
+            finished = true;
+            return false;
+        }
+
         dialog.getWindow().setLayout(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
 
@@ -233,8 +239,10 @@ final class KeyboardEditor {
 
         field.requestFocus();
         field.post(() -> {
-            if (!finished) inputMethod().showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+            InputMethodManager imm = finished ? null : inputMethod();
+            if (imm != null) imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
         });
+        return true;
     }
 
     void close(boolean accept) {
@@ -246,8 +254,13 @@ final class KeyboardEditor {
             sendUpdate(true);
         }
 
-        inputMethod().hideSoftInputFromWindow(field.getWindowToken(), 0);
-        dialog.dismiss();
+        InputMethodManager imm = inputMethod();
+        if (imm != null) imm.hideSoftInputFromWindow(field.getWindowToken(), 0);
+
+        try {
+            dialog.dismiss();
+        } catch (IllegalArgumentException ignored) {
+        }
     }
 
     private void scheduleSync() {

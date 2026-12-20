@@ -33,10 +33,10 @@
         <activity
             android:name=".LauncherActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:enableOnBackInvokedCallback="true"
             android:theme="@style/BambooLauncherTheme"
-            android:configChanges=
-                "keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection|navigation|touchscreen|mcc|mnc|colorMode"
             android:screenOrientation="landscape"
             android:windowSoftInputMode="adjustResize">
             <meta-data android:name="android.app.lib_name" android:value="bamboo_launcher" />

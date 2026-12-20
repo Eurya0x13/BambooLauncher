@@ -18,6 +18,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
 
 public final class UpdateInstaller extends BroadcastReceiver {
     static final int FAILED = 0, SUBMITTED = 1, SETTINGS = 2, REJECTED = 3;
@@ -27,11 +28,13 @@ public final class UpdateInstaller extends BroadcastReceiver {
         return new File(context.getFilesDir(), "launcher-updates/pending.apk");
     }
 
+    @SuppressWarnings("deprecation")
     private static UpdatePolicy.Package describe(PackageInfo info) {
-        if (info == null || info.applicationInfo == null || info.signingInfo == null
+        if (info == null || info.applicationInfo == null
                 || info.applicationInfo.minSdkVersion > Build.VERSION.SDK_INT) return null;
 
-        Signature[] signers = info.signingInfo.getApkContentsSigners();
+        Signature[] signers = info.signingInfo != null
+                ? info.signingInfo.getApkContentsSigners() : info.signatures;
         if (signers == null || signers.length != 1) return null;
 
         return new UpdatePolicy.Package(info.packageName,
@@ -46,13 +49,18 @@ public final class UpdateInstaller extends BroadcastReceiver {
         try {
             PackageManager pm = activity.getPackageManager();
             String name = activity.getPackageName();
+            File root = activity.getFilesDir().getCanonicalFile();
+            File expected = new File(root, "launcher-updates/pending.apk");
             File file = pending(activity);
             long size = file.length();
 
-            if (!file.isFile() || !file.equals(file.getCanonicalFile())
+            if (!file.isFile() || !file.getCanonicalFile().equals(expected)
+                    || Files.isSymbolicLink(file.toPath())
+                    || Files.isSymbolicLink(file.getParentFile().toPath())
                     || size <= 0 || size > UpdatePolicy.LIMIT) return REJECTED;
 
-            int flags = PackageManager.GET_SIGNING_CERTIFICATES;
+            @SuppressWarnings("deprecation")
+            int flags = PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES;
             if (!UpdatePolicy.accepts(describe(pm.getPackageInfo(name, flags)),
                     describe(pm.getPackageArchiveInfo(file.getPath(), flags)), version))
                 return REJECTED;

@@ -6,9 +6,12 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
+import android.util.Log;
 import java.io.File;
 import java.io.IOException;
 
@@ -40,9 +43,12 @@ public final class RoomService extends Service {
                         }
                         break;
                     case "state":
+                        if (!roomStarted) return "{\"state\":\"waiting\"}";
                         break;
                     case "stop":
                         closeRoom();
+                        stopForeground(STOP_FOREGROUND_REMOVE);
+                        stopSelf();
                         return "{\"state\":\"waiting\"}";
                     default: throw new IllegalArgumentException("Unknown room operation");
                 }
@@ -52,15 +58,39 @@ public final class RoomService extends Service {
         }
     };
 
-    @Override
-    public IBinder onBind(Intent intent) {
+    private Notification foregroundNotification() {
         NotificationManager manager = getSystemService(NotificationManager.class);
         String title = getString(R.string.terracotta_room);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, title,
                 NotificationManager.IMPORTANCE_LOW));
-        startForeground(1, new Notification.Builder(this, CHANNEL).setContentTitle(title)
-                .setSmallIcon(android.R.drawable.stat_notify_sync).setOngoing(true).build());
+        return new Notification.Builder(this, CHANNEL).setContentTitle(title)
+                .setSmallIcon(android.R.drawable.stat_notify_sync).setOngoing(true).build();
+    }
 
+    private void promoteForeground() {
+        Notification notification = foregroundNotification();
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(1, notification);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        try {
+            promoteForeground();
+        } catch (RuntimeException error) {
+            Log.w("BambooRoom", "Cannot promote room service to foreground", error);
+            stopSelf(startId);
+        }
+
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
         return control;
     }
 
@@ -76,9 +106,18 @@ public final class RoomService extends Service {
 
     @Override
     public boolean onUnbind(Intent intent) {
-        closeRoom();
-        stopForeground(STOP_FOREGROUND_REMOVE);
+        if (!roomStarted) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+        }
+
         return false;
+    }
+
+    @Override
+    public void onDestroy() {
+        closeRoom();
+        super.onDestroy();
     }
 
     // Dynamic JNI registration uses these exact signatures in the pinned 0.4.2 release.
