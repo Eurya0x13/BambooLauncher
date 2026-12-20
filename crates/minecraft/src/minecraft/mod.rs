@@ -2,9 +2,9 @@ pub use bamboo_account::account;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub mod android_storage;
 pub use bamboo_curseforge::curseforge;
+pub use bamboo_diagnostics::diagnostics;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub use bamboo_modrinth::dedup;
-pub use bamboo_diagnostics::diagnostics;
 
 pub use bamboo_instance::game_directory;
 pub use bamboo_java::java;

@@ -31,8 +31,8 @@ use crate::desktop::{
     widgets::{column, configuration_row, muted, reset_scroll, row},
 };
 
-use bamboo_ui_launch::history::*;
 pub(in crate::desktop) use bamboo_ui_launch::history::last_failure;
+use bamboo_ui_launch::history::*;
 
 struct Preview {
     scroll: ScrollHandle,
