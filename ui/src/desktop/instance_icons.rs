@@ -25,34 +25,7 @@ pub(super) enum IconTarget {
     Instance(ItemId),
 }
 
-pub(super) struct IconDraft {
-    pub selected: InstanceIcon,
-    custom_image: Option<Arc<Image>>,
-    trigger: FocusHandle,
-}
-
-impl IconDraft {
-    pub(super) fn new(selected: InstanceIcon, trigger: FocusHandle) -> Self {
-        let custom_image = match &selected {
-            InstanceIcon::Custom(image) => Some(image.clone()),
-            _ => None,
-        };
-
-        Self {
-            selected,
-            custom_image,
-            trigger,
-        }
-    }
-
-    fn select(&mut self, icon: InstanceIcon) {
-        if let InstanceIcon::Custom(image) = &icon {
-            self.custom_image = Some(image.clone());
-        }
-
-        self.selected = icon;
-    }
-}
+use bamboo_ui_create::IconDraft;
 
 pub(super) struct IconPicker {
     target: IconTarget,

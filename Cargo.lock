@@ -879,6 +879,7 @@ dependencies = [
  "bamboo-core",
  "bamboo-design",
  "bamboo-ui-assets",
+ "bamboo-ui-create",
  "bamboo-ui-downloads",
  "bamboo-ui-home",
  "bamboo-ui-instances",
@@ -1116,6 +1117,23 @@ dependencies = [
  "futures-util",
  "gpui-kit",
  "image",
+]
+
+[[package]]
+name = "bamboo-ui-create"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-instance",
+ "bamboo-loaders",
+ "bamboo-ui-model",
+ "bamboo-ui-settings",
+ "bamboo-ui-widgets",
+ "gpui-kit",
+ "log",
+ "serde_json",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ edition = "2024"
 name = "bamboo_ui"
 
 [dependencies]
+bamboo-ui-create = { workspace = true }
 bamboo-ui-settings = { workspace = true }
 bamboo-ui-wallpaper = { workspace = true }
 bamboo-ui-multiplayer = { workspace = true }

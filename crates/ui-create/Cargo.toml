@@ -1,0 +1,20 @@
+[package]
+name = "bamboo-ui-create"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-design = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-loaders = { workspace = true }
+bamboo-ui-model = { workspace = true }
+bamboo-ui-settings = { workspace = true }
+bamboo-ui-widgets = { workspace = true }
+gpui-kit = { workspace = true }
+log.workspace = true
+
+[dev-dependencies]
+serde_json = { workspace = true }

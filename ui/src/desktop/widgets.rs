@@ -1,19 +1,14 @@
 pub(super) use bamboo_ui_widgets::*;
 
 use gpui_kit::{
-    App, Context, Div, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div,
+    App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div,
 };
 
 use super::{
-    app_shell::AppShell,
-    catalog::loader_icon,
-    instance_icons::IconDraft,
-    model::Instance,
-    settings::game::{AdvancedForm, GameSettings},
+    app_shell::AppShell, catalog::loader_icon, model::Instance, settings::game::GameSettings,
 };
-use crate::design_system::{IconName, InputState, icon, palette, tokens::*};
+use crate::design_system::{IconName, icon, palette, tokens::*};
 
 impl AppShell {
     pub(super) fn detail_tile(&self, compact: bool, cx: &App) -> Div {
@@ -120,72 +115,4 @@ pub(super) fn runtime_summary(
         )
 }
 
-pub(super) struct InstanceForm {
-    pub icon: IconDraft,
-    pub name: Entity<InputState>,
-    pub game: AdvancedForm,
-}
-
-impl InstanceForm {
-    pub(super) fn new(
-        instance: &Instance,
-        settings: &GameSettings,
-        window: &mut Window,
-        cx: &mut Context<AppShell>,
-    ) -> Self {
-        let name = input("输入实例名称", window, cx, |_, _| {});
-        name.update(cx, |name, cx| {
-            name.set_value(instance.name.clone(), window, cx)
-        });
-
-        Self {
-            name,
-            game: AdvancedForm::instance(
-                settings,
-                instance.options.clone(),
-                instance.required_java(),
-                window,
-                cx,
-            ),
-            icon: IconDraft::new(instance.icon.clone(), cx.focus_handle()),
-        }
-    }
-
-    pub(super) fn focus_on_entry(
-        &self,
-        container: &FocusHandle,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        focus_text_on_desktop(&self.name, container, window, cx);
-    }
-
-    pub(super) fn name_field(
-        &self,
-        error: Option<&'static str>,
-        surface: Hsla,
-        cx: &App,
-    ) -> impl IntoElement {
-        crate::design_system::text_field_on(
-            "instance-name",
-            tr!("实例名称"),
-            &self.name,
-            error,
-            surface,
-            cx,
-        )
-    }
-
-    pub(super) fn fields(
-        &self,
-        error: Option<&'static str>,
-        settings: &GameSettings,
-        surface: Hsla,
-        cx: &Context<AppShell>,
-    ) -> impl IntoElement {
-        column()
-            .gap(SPACE_S2)
-            .child(self.name_field(error, surface, cx))
-            .child(self.game.instance_panel(settings, surface, cx))
-    }
-}
+pub(super) use bamboo_ui_create::InstanceForm;

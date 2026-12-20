@@ -336,6 +336,12 @@ pub const SIDEBAR_CARD_HEIGHT: Pixels = gpui_kit::px(52.);
 /// Route a page action to its owner without keeping the window alive.
 pub struct Dispatch<A>(std::rc::Rc<dyn Fn(A, &mut Window, &mut App)>);
 
+impl<A> Clone for Dispatch<A> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
 impl<A: 'static> Dispatch<A> {
     pub fn new<V: 'static>(
         cx: &Context<V>,
