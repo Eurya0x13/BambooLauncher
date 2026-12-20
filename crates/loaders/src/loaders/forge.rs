@@ -12,7 +12,7 @@ use serde::Deserialize;
 use zip::ZipArchive;
 
 use super::{LaunchProfile, Plan, coordinate_path, resolve_libraries};
-use crate::minecraft::{
+use crate::{
     Control, Stage, download,
     files::{self, FileDigest, FileSpec},
     java::{self, run_java},
@@ -66,7 +66,7 @@ struct Executable {
     minimum_java: u8,
 }
 
-pub(in crate::minecraft) struct Script {
+pub struct Script {
     installer: PathBuf,
     data: BTreeMap<String, SidedValue>,
     processors: Vec<Processor>,

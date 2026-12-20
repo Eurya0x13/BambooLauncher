@@ -7,16 +7,16 @@ use std::{
 
 use anyhow::Result;
 
-use super::{Control, files::FileSpec, modrinth::valid_mod_filename};
+use super::{Control, files::FileSpec, valid_mod_filename};
 
 /// Size index of possible sources for a single Modrinth installation.
 #[derive(Default)]
-pub(super) struct LocalModFiles {
+pub struct LocalModFiles {
     by_size: HashMap<u64, Vec<PathBuf>>,
 }
 
 impl LocalModFiles {
-    pub(super) fn attach<'a>(
+    pub fn attach<'a>(
         root: &Path,
         target: Option<&Path>,
         files: impl IntoIterator<Item = &'a mut FileSpec>,
@@ -124,7 +124,7 @@ impl LocalModFiles {
         Ok(())
     }
 
-    pub(super) fn candidates(&self, size: Option<u64>) -> &[PathBuf] {
+    pub fn candidates(&self, size: Option<u64>) -> &[PathBuf] {
         size.and_then(|size| self.by_size.get(&size))
             .map_or(&[], Vec::as_slice)
     }
@@ -150,5 +150,5 @@ fn metadata(path: &Path) -> Option<Metadata> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/local_mods.rs"]
+#[path = "../../../../test/core/minecraft/local_mods.rs"]
 mod tests;

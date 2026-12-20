@@ -1,10 +1,9 @@
 //! Backups live outside the game tree and follow its content isolation policy.
 use super::{Control, LEVEL_FILE, folder_entries, has_level_file, is_java_level};
-use crate::minecraft::{
-    files, game_directory,
-    snapshots::{self, Blob, Objects, directory, metadata},
-};
 use anyhow::{Context as _, Result, bail, ensure};
+use bamboo_install::files;
+use bamboo_instance::game_directory;
+use bamboo_storage::snapshots::{self, Blob, Objects, directory, metadata};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -56,7 +55,7 @@ pub enum Action {
     Restore { id: String, replace: bool },
 }
 
-pub(in crate::minecraft) struct Store {
+pub struct Store {
     root: PathBuf,
     saves: PathBuf,
     objects: Objects,
@@ -108,7 +107,7 @@ fn policy(root: &Path) -> Result<usize> {
     Ok(count)
 }
 
-pub(in crate::minecraft) fn session_lock(world: &Path) -> Result<Option<File>> {
+pub fn session_lock(world: &Path) -> Result<Option<File>> {
     let path = world.join("session.lock");
     let Some(m) = metadata(&path)? else {
         return Ok(None);
@@ -161,7 +160,7 @@ fn stamps(world: &Path) -> Result<BTreeMap<String, (u64, SystemTime)>> {
 }
 
 impl Store {
-    pub(in crate::minecraft) fn open(content: &Path) -> Result<Self> {
+    pub fn open(content: &Path) -> Result<Self> {
         ensure!(directory(content, false)?, tr!("实例目录不存在"));
         let lock = game_directory::lock(content)?;
         let game = game_directory::lock_if_present(content)?;
@@ -240,7 +239,7 @@ impl Store {
 
     // Match the actual backup against the reviewed files, since an external
     // editor can still change the world during a long transfer.
-    pub(in crate::minecraft) fn save_before_sync(
+    pub fn save_before_sync(
         &mut self,
         folder: &str,
         session: &Option<File>,
@@ -359,7 +358,7 @@ impl Store {
         let parent = self.saves.parent().unwrap();
 
         directory(parent, true)?;
-        crate::minecraft::storage::check_staging_space(parent, record.files.values())?;
+        bamboo_storage::storage::check_staging_space(parent, record.files.values())?;
         directory(&self.saves, true)?;
         let stage = tempfile::Builder::new()
             .prefix(".restore-")

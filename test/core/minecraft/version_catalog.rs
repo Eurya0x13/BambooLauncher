@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::anyhow;
 
 const CATALOG: &[u8] = br#"{"versions":[
   {"id":"1.21.4","type":"release","releaseTime":"2024-12-03T10:00:00Z",

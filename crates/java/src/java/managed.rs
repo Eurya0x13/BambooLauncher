@@ -16,18 +16,21 @@ use super::{
     registry::Registry,
     run_java, system_paths,
 };
-use crate::minecraft::{Control, Stage, data_dir, files, settings::JavaChoice, transfer};
+use bamboo_download as transfer;
+use bamboo_install::{Control, Stage, files};
+use bamboo_instance::settings::JavaChoice;
+use bamboo_platform::data_dir;
 
 const ARCHIVE_LIMIT: u64 = 512 * 1024 * 1024;
 
 #[derive(Clone, serde::Serialize)]
 pub struct Runtime {
-    pub(crate) executable: PathBuf,
-    pub(crate) major: u8,
-    pub(crate) version: String,
-    pub(crate) vendor: String,
+    pub executable: PathBuf,
+    pub major: u8,
+    pub version: String,
+    pub vendor: String,
     #[serde(skip)]
-    pub(crate) vm_name: String,
+    pub vm_name: String,
     pub arch: String,
 }
 
@@ -412,7 +415,7 @@ fn find_runtime(
     Ok(None)
 }
 
-pub(in crate::minecraft) fn processor_java(
+pub fn processor_java(
     root: &Path,
     preferred: &Runtime,
     minimum: u8,
@@ -432,7 +435,7 @@ pub(in crate::minecraft) fn processor_java(
         })
 }
 
-pub(in crate::minecraft) fn resolve_runtime(
+pub fn resolve_runtime(
     root: &Path,
     choice: &JavaChoice,
     required: u8,
@@ -441,7 +444,7 @@ pub(in crate::minecraft) fn resolve_runtime(
     select_runtime(root, choice, required, control, true)
 }
 
-pub(in crate::minecraft) fn select_runtime(
+pub fn select_runtime(
     root: &Path,
     choice: &JavaChoice,
     required: u8,
@@ -526,7 +529,7 @@ fn installation_lock_file(root: &Path, installation: &str) -> Result<File> {
         .context("打开 Java 安装目录锁")
 }
 
-pub(in crate::minecraft) fn hold_runtime(root: &Path, executable: &Path) -> Result<Option<File>> {
+pub fn hold_runtime(root: &Path, executable: &Path) -> Result<Option<File>> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     let Some(installation) = executable
         .strip_prefix(&root)
@@ -560,11 +563,7 @@ fn lock_installation(root: &Path, installation: &str, control: &Control) -> Resu
     }
 }
 
-pub(in crate::minecraft) fn install_release(
-    root: &Path,
-    release: &Release,
-    control: &Control,
-) -> Result<Runtime> {
+pub fn install_release(root: &Path, release: &Release, control: &Control) -> Result<Runtime> {
     control.stage(Stage::JavaCheck, Some(release.label()));
     let installation = release.installation();
     let destination = root.join(&installation);
@@ -638,8 +637,7 @@ impl Release {
             Checksum::Sha256(value) | Checksum::Sha1(value) => value,
         };
         let partial = control
-            .download_cache
-            .as_ref()
+            .download_cache()
             .map(|cache| cache.join(format!("java-{digest}.part")));
         control.stage(Stage::JavaFiles, Some(self.filename.clone()));
         let previous = control.snapshot();

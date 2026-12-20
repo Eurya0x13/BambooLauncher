@@ -6,15 +6,17 @@ use std::{
     process::Command,
 };
 
-use crate::minecraft::{Control, Stage, private_data_dir, settings::JavaChoice};
 use anyhow::{Context as _, Result, bail, ensure};
+use bamboo_install::{Control, Stage};
+use bamboo_instance::settings::JavaChoice;
+use bamboo_platform::private_data_dir;
 
 pub const ANDROID_JAVA_VERSIONS: [u8; 4] = [8, 17, 21, 25];
 
 #[cfg(not(target_arch = "aarch64"))]
 compile_error!("Android game runtimes require ARM64");
 
-pub(in crate::minecraft) fn java8_library_dir(home: &Path) -> PathBuf {
+pub fn java8_library_dir(home: &Path) -> PathBuf {
     home.join("lib/aarch64")
 }
 
@@ -60,7 +62,7 @@ impl Archive {
 
 fn runtime_catalog() -> Result<String> {
     let mut catalog = String::new();
-    crate::android::app()?
+    bamboo_platform::android::app()?
         .asset_manager()
         .open(c"runtimes/runtimes.sha256")
         .context(tr!("APK 缺少 Android Java 运行时目录。"))?
@@ -85,7 +87,7 @@ pub fn android_runtimes() -> Result<Vec<BundledRuntime>> {
         .collect()
 }
 
-pub(in crate::minecraft) fn android_runtime_health(major: u8) -> Result<String> {
+pub fn android_runtime_health(major: u8) -> Result<String> {
     let archive = Archive::new(
         major,
         &runtime_catalog()?,
@@ -95,7 +97,7 @@ pub(in crate::minecraft) fn android_runtime_health(major: u8) -> Result<String> 
     super::runtime_health(major, complete_runtime(&archive.home, major), || {
         let path = CString::new(format!("runtimes/{}", archive.name))?;
 
-        Ok(crate::android::app()?
+        Ok(bamboo_platform::android::app()?
             .asset_manager()
             .open(&path)
             .map(|asset| asset.length()))
@@ -123,24 +125,20 @@ pub fn android_auto_java(required: u8) -> Option<u8> {
         .find(|major| *major >= required)
 }
 
-pub(in crate::minecraft) fn processor_java(
-    preferred: Option<u8>,
-    minimum: u8,
-    control: &Control,
-) -> Result<PathBuf> {
+pub fn processor_java(preferred: Option<u8>, minimum: u8, control: &Control) -> Result<PathBuf> {
     let choice = preferred
         .filter(|major| *major >= minimum && ANDROID_JAVA_VERSIONS.contains(major))
         .map_or(JavaChoice::Auto, JavaChoice::Major);
     prepare_bundled_runtime(&choice, minimum, control, false)
 }
 
-pub(in crate::minecraft) fn processor_java_command(
+pub fn processor_java_command(
     runtime: &Path,
     stage: &Path,
     classpath: &OsStr,
     main: &str,
 ) -> Result<Command> {
-    let executable = crate::android::processor_executable()?;
+    let executable = bamboo_platform::android::processor_executable()?;
     let libraries = executable
         .parent()
         .context("Android APK native library directory")?;
@@ -157,11 +155,7 @@ pub(in crate::minecraft) fn processor_java_command(
     Ok(command)
 }
 
-pub(in crate::minecraft) fn bundled_runtime(
-    choice: &JavaChoice,
-    required: u8,
-    control: &Control,
-) -> Result<PathBuf> {
+pub fn bundled_runtime(choice: &JavaChoice, required: u8, control: &Control) -> Result<PathBuf> {
     prepare_bundled_runtime(choice, required, control, true)
 }
 
@@ -201,7 +195,7 @@ fn prepare_bundled_runtime(
         )),
     };
 
-    let app = crate::android::app()?;
+    let app = bamboo_platform::android::app()?;
     let assets = app.asset_manager();
     let archive = Archive::new(
         major,

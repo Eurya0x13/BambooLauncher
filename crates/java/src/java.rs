@@ -21,7 +21,7 @@ pub use android::{
     clear_android_runtime,
 };
 #[cfg(target_os = "android")]
-pub(super) use android::{
+pub use android::{
     android_runtime_health, bundled_runtime, java8_library_dir, processor_java,
     processor_java_command,
 };
@@ -62,9 +62,7 @@ pub use managed::{
     Runtime, RuntimeEntry, RuntimeOrigin, add_custom, discover, remove_runtime, set_runtime_enabled,
 };
 #[cfg(not(target_os = "android"))]
-pub(super) use managed::{
-    hold_runtime, install_release, processor_java, resolve_runtime, select_runtime,
-};
+pub use managed::{hold_runtime, install_release, processor_java, resolve_runtime, select_runtime};
 
 #[cfg(not(target_os = "android"))]
 const JAVA_EXECUTABLE: &str = if cfg!(windows) { "java.exe" } else { "java" };
@@ -173,7 +171,7 @@ fn major_version(version: &str) -> Option<u8> {
         .ok()
 }
 
-pub(super) fn java_command(path: &Path) -> Command {
+pub fn java_command(path: &Path) -> Command {
     let mut command = Command::new(path);
     command
         .env_remove("JAVA_TOOL_OPTIONS")
@@ -182,7 +180,7 @@ pub(super) fn java_command(path: &Path) -> Command {
     command
 }
 
-pub(super) fn run_java(
+pub fn run_java(
     mut command: Command,
     limit: Duration,
     control: &Control,

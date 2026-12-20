@@ -14,11 +14,11 @@ use url::Url;
 
 use super::{Control, Stage, local_mods::LocalModFiles, manifest::Artifact, mirror, transfer};
 
-pub(super) const BUFFER_SIZE: usize = 64 * 1024;
-pub(super) const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
-pub(super) const ARTIFACT_LIMIT: u64 = 512 * 1024 * 1024;
+pub const BUFFER_SIZE: usize = 64 * 1024;
+pub const METADATA_LIMIT: u64 = 16 * 1024 * 1024;
+pub const ARTIFACT_LIMIT: u64 = 512 * 1024 * 1024;
 
-pub(super) enum TransferEvent {
+pub enum TransferEvent {
     Bytes(u64),
     Verifying,
 }
@@ -52,7 +52,7 @@ const PACK_REDIRECT_HOSTS: &[&str] = &[
     "media.githubusercontent.com",
 ];
 
-pub(super) fn valid_path_component(name: &str) -> bool {
+pub fn valid_path_component(name: &str) -> bool {
     let device = name
         .split('.')
         .next()
@@ -78,7 +78,7 @@ pub(super) fn valid_path_component(name: &str) -> bool {
         && !reserved
 }
 
-pub(super) fn archive_path(raw: &str) -> Result<PathBuf> {
+pub fn archive_path(raw: &str) -> Result<PathBuf> {
     let mut path = PathBuf::new();
     for part in raw.split('/') {
         ensure!(valid_path_component(part), "归档包含无效的路径 {raw:?}");
@@ -88,7 +88,7 @@ pub(super) fn archive_path(raw: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(super) fn official_url(url: &str) -> bool {
+pub fn official_url(url: &str) -> bool {
     Url::parse(url).is_ok_and(|parsed| {
         secure_url(&parsed)
             && matches!(
@@ -119,7 +119,7 @@ pub(super) fn official_url(url: &str) -> bool {
     })
 }
 
-pub(super) fn secure_url(url: &Url) -> bool {
+pub fn secure_url(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
@@ -128,13 +128,13 @@ pub(super) fn secure_url(url: &Url) -> bool {
 }
 
 #[derive(Clone)]
-pub(super) enum CurseForgeAccess {
+pub enum CurseForgeAccess {
     Official(HeaderValue),
     Preview(Url),
 }
 
 impl CurseForgeAccess {
-    pub(super) fn allows_download(&self, url: &Url) -> bool {
+    pub fn allows_download(&self, url: &Url) -> bool {
         match self {
             Self::Official(_) => {
                 secure_url(url)
@@ -154,7 +154,7 @@ impl CurseForgeAccess {
         }
     }
 
-    pub(super) fn key(&self) -> Option<&HeaderValue> {
+    pub fn key(&self) -> Option<&HeaderValue> {
         match self {
             Self::Official(key) => Some(key),
             Self::Preview(_) => None,
@@ -162,11 +162,11 @@ impl CurseForgeAccess {
     }
 }
 
-pub(super) fn modrinth_cdn(url: &str) -> bool {
+pub fn modrinth_cdn(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| secure_url(&url) && url.host_str() == Some("cdn.modrinth.com"))
 }
 
-pub(super) fn pack_host(url: &Url, redirect: bool) -> bool {
+pub fn pack_host(url: &Url, redirect: bool) -> bool {
     secure_url(url)
         && url.host_str().is_some_and(|host| {
             PACK_HOSTS.contains(&host) || (redirect && PACK_REDIRECT_HOSTS.contains(&host))
@@ -174,11 +174,11 @@ pub(super) fn pack_host(url: &Url, redirect: bool) -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn fetch_metadata(control: &Control, url: &str) -> Result<Vec<u8>> {
+pub fn fetch_metadata(control: &Control, url: &str) -> Result<Vec<u8>> {
     transfer::run(official_metadata(url, control, None))
 }
 
-pub(super) async fn official_metadata(
+pub async fn official_metadata(
     url: &str,
     control: &Control,
     activity: Option<&transfer::MetadataActivity>,
@@ -194,7 +194,7 @@ pub(super) async fn official_metadata(
     .await
 }
 
-pub(super) fn game_metadata<T>(
+pub fn game_metadata<T>(
     url: &str,
     control: &Control,
     decode: impl Fn(Vec<u8>) -> Result<T>,
@@ -208,7 +208,7 @@ pub(super) fn game_metadata<T>(
     ))
 }
 
-pub(super) fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
+pub fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
     transfer::run(transfer::metadata(
         url,
         transfer::Policy::Source(&Repository::Official),
@@ -218,7 +218,7 @@ pub(super) fn fetch_bytes(url: &str, limit: u64) -> Result<Vec<u8>> {
     ))
 }
 
-pub(super) enum Repository {
+pub enum Repository {
     Official,
     Mirror,
     Pack,
@@ -277,13 +277,13 @@ enum DownloadSource {
 }
 
 #[derive(Clone)]
-pub(super) struct FileSpec {
+pub struct FileSpec {
     pub path: PathBuf,
     pub label: String,
     source: DownloadSource,
     pub sha1: String,
     pub size: Option<u64>,
-    pub(super) local_mod_files: Option<Arc<LocalModFiles>>,
+    pub local_mod_files: Option<Arc<LocalModFiles>>,
 }
 
 type DownloadEndpoint<'a> = (String, transfer::Policy<'a>, usize, Option<mirror::Choice>);
@@ -317,7 +317,7 @@ fn range_peer<'a>(
 impl FileSpec {
     // Do not call mirror::choices until a file is actually dispatched. Merely
     // inspecting the queue must not advance adaptive source sampling.
-    pub(super) fn origin(&self) -> Option<url::Origin> {
+    pub fn origin(&self) -> Option<url::Origin> {
         let raw = match &self.source {
             DownloadSource::Official(url)
             | DownloadSource::VerifiedUrl(url)
@@ -327,7 +327,7 @@ impl FileSpec {
         Url::parse(raw).ok().map(|url| url.origin())
     }
 
-    pub(super) fn official_url(&self) -> Option<&str> {
+    pub fn official_url(&self) -> Option<&str> {
         match &self.source {
             DownloadSource::Official(url) => Some(url),
             _ => None,
@@ -345,7 +345,7 @@ impl FileSpec {
         }
     }
 
-    pub(super) fn verified_url(filename: String, url: Url, sha1: String, size: u64) -> Self {
+    pub fn verified_url(filename: String, url: Url, sha1: String, size: u64) -> Self {
         Self {
             path: PathBuf::from(&filename),
             label: filename,
@@ -387,7 +387,7 @@ impl FileSpec {
         })
     }
 
-    pub(super) fn curseforge(
+    pub fn curseforge(
         path: PathBuf,
         label: String,
         url: String,
@@ -418,7 +418,7 @@ impl FileSpec {
         transfer::run(Self::maven(path, url, control))
     }
 
-    pub(super) async fn maven(path: PathBuf, url: String, control: &Control) -> Result<Self> {
+    pub async fn maven(path: PathBuf, url: String, control: &Control) -> Result<Self> {
         let file = path.file_name().context("依赖文件名为空")?;
         let label = file.to_string_lossy().into_owned();
         let checksum = |bytes: Vec<u8>| {
@@ -469,7 +469,7 @@ impl FileSpec {
         ))
     }
 
-    pub(super) async fn fetch_ready(
+    pub async fn fetch_ready(
         &self,
         root: &Path,
         control: &Control,
@@ -488,7 +488,7 @@ impl FileSpec {
         .await
     }
 
-    pub(super) async fn fetch_metadata(&self, root: &Path, control: &Control) -> Result<()> {
+    pub async fn fetch_metadata(&self, root: &Path, control: &Control) -> Result<()> {
         self.fetch_with(
             root,
             control,
@@ -500,7 +500,7 @@ impl FileSpec {
         .await
     }
 
-    pub(super) fn repair(
+    pub fn repair(
         &self,
         root: &Path,
         control: &Control,
@@ -848,11 +848,11 @@ impl FileSpec {
         }
     }
 
-    pub(super) fn cached(&self, path: &Path, control: &Control) -> Result<Option<u64>> {
+    pub fn cached(&self, path: &Path, control: &Control) -> Result<Option<u64>> {
         self.cached_with_buffer(path, control, None)
     }
 
-    pub(super) fn cached_with_buffer(
+    pub fn cached_with_buffer(
         &self,
         path: &Path,
         control: &Control,
@@ -963,11 +963,11 @@ impl FileSpec {
     }
 }
 
-pub(super) fn valid_hash(hash: &str) -> bool {
+pub fn valid_hash(hash: &str) -> bool {
     hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-pub(super) fn file_sha1(file: &mut File, size: u64, control: &Control) -> Result<String> {
+pub fn file_sha1(file: &mut File, size: u64, control: &Control) -> Result<String> {
     let copied = copy_and_hash(
         file,
         &mut io::sink(),
@@ -981,11 +981,11 @@ pub(super) fn file_sha1(file: &mut File, size: u64, control: &Control) -> Result
     Ok(copied.sha1)
 }
 
-pub(super) fn valid_sha512(hash: &str) -> bool {
+pub fn valid_sha512(hash: &str) -> bool {
     hash.len() == 128 && hash.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-pub(super) fn verify(path: &Path, sha1: &str, size: Option<u64>, control: &Control) -> Result<()> {
+pub fn verify(path: &Path, sha1: &str, size: Option<u64>, control: &Control) -> Result<()> {
     let file = copy_and_hash(
         &mut File::open(path).with_context(|| format!("打开 {}", path.display()))?,
         &mut io::sink(),
@@ -1003,7 +1003,7 @@ pub(super) fn verify(path: &Path, sha1: &str, size: Option<u64>, control: &Contr
     Ok(())
 }
 
-pub(super) fn publish(
+pub fn publish(
     path: &Path,
     input: &mut impl Read,
     sha1: Option<&str>,
@@ -1014,12 +1014,12 @@ pub(super) fn publish(
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct FileDigest {
+pub struct FileDigest {
     pub sha1: String,
     pub size: u64,
 }
 
-pub(super) fn publish_if_damaged(
+pub fn publish_if_damaged(
     path: &Path,
     input: &mut impl Read,
     sha1: Option<&str>,
@@ -1155,9 +1155,9 @@ async fn publish_download(
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/files.rs"]
+#[path = "../../../../test/core/minecraft/files.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/object_cache.rs"]
+#[path = "../../../../test/core/minecraft/object_cache.rs"]
 mod object_cache;

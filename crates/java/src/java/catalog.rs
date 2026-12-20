@@ -4,7 +4,8 @@ use anyhow::{Context as _, Result};
 use serde::Deserialize;
 use url::Url;
 
-use crate::minecraft::{Control, files, transfer};
+use bamboo_download as transfer;
+use bamboo_install::{Control, files};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum Distribution {

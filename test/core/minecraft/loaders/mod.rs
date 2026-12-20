@@ -37,7 +37,7 @@ fn forge_processor_repair_verifies_before_replacing_only_the_damaged_output() ->
 
     fs::write(&client, "client fixture")?;
     let java = root.path().join("java-fixture");
-    let runtime = crate::minecraft::java::Runtime {
+    let runtime = bamboo_java::java::Runtime {
         executable: java.clone(),
         major: 21,
         version: "21".into(),
@@ -178,7 +178,7 @@ fn bmcl_catalogs_preserve_installer_coordinates_and_reject_missing_games() -> Re
 #[test]
 #[ignore = "requires access to the public BMCLAPI mirror"]
 fn bmcl_metadata_without_official_fallback() -> Result<()> {
-    use crate::minecraft::{VERSION_MANIFEST, mirror, parse_version_catalog};
+    use bamboo_install::{VERSION_MANIFEST, mirror, parse_version_catalog};
     use sha1::{Digest, Sha1};
 
     let control = Control::with_source(GameDownloadSource::Bmclapi);

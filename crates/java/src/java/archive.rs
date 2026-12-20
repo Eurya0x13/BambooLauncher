@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context as _, Result, ensure};
 
-use crate::minecraft::{Control, files};
+use bamboo_install::{Control, files};
 
 use super::catalog::ArchiveType;
 

@@ -1,0 +1,25 @@
+[package]
+name = "bamboo-install"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-download = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-platform = { workspace = true }
+futures-util = { workspace = true }
+hex = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+bamboo-download = { workspace = true, features = ["test-support"] }

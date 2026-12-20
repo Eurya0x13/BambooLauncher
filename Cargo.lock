@@ -639,11 +639,15 @@ dependencies = [
  "bamboo-download",
  "bamboo-i18n",
  "bamboo-images",
+ "bamboo-install",
  "bamboo-instance",
+ "bamboo-java",
+ "bamboo-loaders",
  "bamboo-multiplayer",
  "bamboo-platform",
  "bamboo-storage",
  "bamboo-update",
+ "bamboo-world",
  "base64 0.22.1",
  "chrono",
  "dirs 7.0.0",
@@ -726,6 +730,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-install"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-instance",
+ "bamboo-platform",
+ "futures-util",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "bamboo-instance"
 version = "0.1.0"
 dependencies = [
@@ -738,6 +763,29 @@ dependencies = [
  "shlex",
  "sysinfo 0.40.5",
  "tempfile",
+]
+
+[[package]]
+name = "bamboo-java"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-platform",
+ "dirs 7.0.0",
+ "flate2",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "tokio",
+ "url",
+ "xz2",
+ "zip",
 ]
 
 [[package]]
@@ -768,6 +816,32 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "x11rb 0.14.0",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-loaders"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-java",
+ "futures-util",
+ "hex",
+ "md-5 0.11.0",
+ "regex",
+ "reqwest",
+ "roxmltree 0.21.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha1",
+ "tempfile",
+ "tokio",
+ "url",
  "zip",
 ]
 
@@ -839,6 +913,26 @@ dependencies = [
  "tokio",
  "ureq",
  "url",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-world"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-platform",
+ "bamboo-storage",
+ "flate2",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
  "zip",
 ]
 

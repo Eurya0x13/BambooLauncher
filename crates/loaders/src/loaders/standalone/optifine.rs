@@ -14,7 +14,7 @@ use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
 use super::{Loader, Plan, coordinate_path, make_plan};
-use crate::minecraft::{
+use crate::{
     Control, Stage,
     files::{self, FileDigest},
     java,
@@ -78,7 +78,7 @@ pub(super) fn catalog(html: &str, game: &str) -> Result<Vec<Release>> {
     Ok(releases)
 }
 
-pub(in crate::minecraft) struct OptiFine {
+pub struct OptiFine {
     installer: NamedTempFile,
     patch: bool,
     library: PathBuf,
@@ -170,7 +170,7 @@ fn download_token<'a>(html: &'a str, filename: &str) -> Result<&'a str> {
 }
 
 impl OptiFine {
-    pub(in crate::minecraft::loaders) fn run(
+    pub(in crate::loaders) fn run(
         &self,
         root: &Path,
         vanilla: &Path,
@@ -181,7 +181,7 @@ impl OptiFine {
         let result = stage.path().join("OptiFine.jar");
 
         if self.patch {
-            crate::minecraft::download::require(control, vanilla.strip_prefix(root)?)?;
+            crate::download::require(control, vanilla.strip_prefix(root)?)?;
             let mut command = java::java_command(&runtime.executable);
             command
                 .current_dir(stage.path())
@@ -208,7 +208,7 @@ impl OptiFine {
             tr!("OptiFine 安装处理器未生成可用的 JAR")
         );
         file.rewind()?;
-        crate::minecraft::download::require(control, &self.library)?;
+        crate::download::require(control, &self.library)?;
         let digest =
             files::publish_if_damaged(&root.join(&self.library), &mut file, None, None, control)?;
 

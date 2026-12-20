@@ -374,7 +374,7 @@ fn download_pipeline_benchmark() -> Result<()> {
 
 #[test]
 fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()> {
-    use crate::download::{OK, note, serve};
+    use bamboo_download::{OK, note, serve};
     use reqwest::StatusCode;
     use sha1::{Digest as _, Sha1};
 
@@ -424,42 +424,6 @@ fn cooling_objects_leave_room_for_healthy_files_in_the_same_batch() -> Result<()
     let cold = cold_server.join().unwrap();
     let healthy = healthy_server.join().unwrap();
     assert!(healthy[0].at < cold[0].at);
-
-    Ok(())
-}
-
-#[test]
-fn paused_installations_leave_capacity_for_new_jobs_and_cancel_without_running() -> Result<()> {
-    use crate::minecraft::{DownloadOptions, Job};
-    let queued = (0..24)
-        .map(|_| {
-            Job::spawn(
-                DownloadOptions {
-                    paused: true,
-                    ..Default::default()
-                },
-                "paused",
-                |_| Ok(1),
-            )
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let active = Job::spawn(DownloadOptions::default(), "active", |_| {
-        transfer::run(async {
-            tokio::task::yield_now().await;
-            Ok(2)
-        })
-    })?;
-    assert_eq!(active.result.recv_timeout(Duration::from_secs(3))??, 2);
-
-    for (i, job) in queued.into_iter().enumerate() {
-        if i == 0 {
-            job.set_paused(false);
-            assert_eq!(job.result.recv_timeout(Duration::from_secs(3))??, 1);
-        } else {
-            job.cancel();
-            assert!(job.result.recv_timeout(Duration::from_secs(3))?.is_err());
-        }
-    }
 
     Ok(())
 }
@@ -583,7 +547,7 @@ fn processor_reads_only_verified_inputs_while_an_unrelated_library_is_pending() 
     let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
     let client = cached_input(root, "client", b"client")?;
     let tool = cached_input(root, "tool", b"tool")?;
-    let (url, repair) = crate::download::serve(vec![
+    let (url, repair) = bamboo_download::serve(vec![
         "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nMP1",
     ]);
     let input = FileSpec::verified_url(
@@ -718,7 +682,7 @@ fn failed_pack_file_is_repaired_without_repeating_verified_downloads() -> Result
     let index = cached_input(root, "index", br#"{"objects":{}}"#)?;
     let client = cached_input(root, "client", b"client")?;
     let kept = cached_input(&pack, "client", b"pack data")?;
-    let (url, server) = crate::download::serve(vec![
+    let (url, server) = bamboo_download::serve(vec![
         "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nPK3",
     ]);

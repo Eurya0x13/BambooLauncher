@@ -285,7 +285,7 @@ fn copy_entry(
     Ok(())
 }
 
-pub(super) fn is_java_level(level: &Path) -> Result<()> {
+pub fn is_java_level(level: &Path) -> Result<()> {
     let mut gzip = GzDecoder::new(File::open(level)?);
     let mut prefix = [0; 3];
     ensure!(
@@ -295,7 +295,7 @@ pub(super) fn is_java_level(level: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn stage_world(request: WorldRequest, control: &Control) -> Result<StagedWorld> {
+pub fn stage_world(request: WorldRequest, control: &Control) -> Result<StagedWorld> {
     control.checkpoint()?;
     let selected = request
         .source

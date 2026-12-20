@@ -1,5 +1,5 @@
 mod graph;
-pub(super) use graph::require;
+pub use graph::require;
 
 use std::{
     fs::{self, File},
@@ -13,7 +13,7 @@ use futures_util::{Stream, StreamExt as _, stream};
 
 use super::{Control, FileSpec, Progress, Stage, asset_files, files, transfer};
 
-pub(super) struct Group<'a> {
+pub struct Group<'a> {
     pub root: &'a Path,
     pub stage: Stage,
     pub files: &'a [FileSpec],
@@ -62,7 +62,7 @@ fn batches<'a>(
     })
 }
 
-pub(super) fn batch(root: &Path, control: &Control, specs: &[FileSpec]) -> Result<()> {
+pub fn batch(root: &Path, control: &Control, specs: &[FileSpec]) -> Result<()> {
     transfer::run(fetch(
         control,
         stream::iter(batches(root, None, specs).map(Ok)),
@@ -70,7 +70,7 @@ pub(super) fn batch(root: &Path, control: &Control, specs: &[FileSpec]) -> Resul
     ))
 }
 
-pub(super) fn repair_batch(
+pub fn repair_batch(
     root: &Path,
     parent: &Control,
     stage: Stage,
@@ -156,7 +156,7 @@ fn update_totals(state: &mut super::ProgressState) {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn runtime_size(control: &Control, size: Option<u64>) -> bool {
+pub fn runtime_size(control: &Control, size: Option<u64>) -> bool {
     let mut state = control.progress.lock().unwrap();
     let Some(inventory) = &mut state.inventory else {
         return false;
@@ -168,7 +168,7 @@ pub(super) fn runtime_size(control: &Control, size: Option<u64>) -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(super) fn runtime_ready(control: &Control) {
+pub fn runtime_ready(control: &Control) {
     let mut state = control.progress.lock().unwrap();
     if let Some(inventory) = &mut state.inventory {
         inventory.pending -= 1;
@@ -179,14 +179,14 @@ pub(super) fn runtime_ready(control: &Control) {
     control.phase_finished(Stage::JavaCheck);
 }
 
-pub(super) struct Dependencies<'a> {
+pub struct Dependencies<'a> {
     root: &'a Path,
     control: &'a Control,
     sender: tokio::sync::mpsc::UnboundedSender<Batch<'a>>,
 }
 
 impl Dependencies<'_> {
-    pub(super) fn discovered(self, libraries: &[FileSpec], loader: &[FileSpec]) -> Result<()> {
+    pub fn discovered(self, libraries: &[FileSpec], loader: &[FileSpec]) -> Result<()> {
         {
             let mut state = self.control.progress.lock().unwrap();
             let inventory = state.inventory.as_mut().expect("active install inventory");
@@ -227,7 +227,7 @@ impl Dependencies<'_> {
 
 // Report the first preparation failure before joining a sibling which may
 // itself be blocked on network I/O. Cancellation errors must not hide the cause.
-pub(super) fn prepare_step<T>(control: &Control, work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub fn prepare_step<T>(control: &Control, work: impl FnOnce() -> Result<T>) -> Result<T> {
     let result = work();
     if let Err(error) = result {
         let mut state = control.progress.lock().unwrap();
@@ -247,7 +247,7 @@ pub(super) fn prepare_step<T>(control: &Control, work: impl FnOnce() -> Result<T
     result
 }
 
-pub(super) fn install<T: Send>(
+pub fn install<T: Send>(
     root: &Path,
     index: &FileSpec,
     groups: &[Group<'_>],
@@ -528,5 +528,5 @@ async fn fetch<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/download_plan.rs"]
+#[path = "../../../../test/core/minecraft/download_plan.rs"]
 mod tests;

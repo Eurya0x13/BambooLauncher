@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::download as transfer;
 use anyhow::{Context as _, Result};
+use bamboo_download as transfer;
 use url::{Host, Url};
 
 use super::{Control, files, settings::GameDownloadSource};
@@ -148,23 +148,23 @@ impl RouteTimings {
     }
 }
 
-pub(super) struct Mirror {
+pub struct Mirror {
     auto: bool,
 }
 
 impl Mirror {
-    pub(super) fn automatic(&self) -> bool {
+    pub fn automatic(&self) -> bool {
         self.auto
     }
 
-    pub(super) fn new(source: GameDownloadSource) -> Self {
+    pub fn new(source: GameDownloadSource) -> Self {
         Self {
             auto: source == GameDownloadSource::Auto,
         }
     }
 }
 
-pub(super) enum Catalog<'a> {
+pub enum Catalog<'a> {
     Forge(&'a str),
     ForgePromos,
     NeoForge(&'a str),
@@ -183,7 +183,7 @@ impl Catalog<'_> {
     }
 
     // BMCLAPI's per-game indexes use a different schema than upstream Maven.
-    pub(super) fn fetch<T>(
+    pub fn fetch<T>(
         self,
         control: &Control,
         decode: impl Fn(&[u8]) -> Result<T>,
@@ -199,7 +199,7 @@ impl Catalog<'_> {
     }
 }
 
-pub(super) async fn download<T>(
+pub async fn download<T>(
     raw_url: &str,
     control: &Control,
     limit: u64,
@@ -260,7 +260,7 @@ async fn request<T>(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Choice {
+pub struct Choice {
     source: Source,
     key: (Route, bool),
     auto: bool,
@@ -360,7 +360,7 @@ impl Choice {
     }
 }
 
-pub(super) fn choices(
+pub fn choices(
     raw_url: &str,
     size: Option<u64>,
     control: &Control,
@@ -438,7 +438,7 @@ async fn fallback<T>(
     }
 }
 
-pub(super) fn secure_node(url: &Url) -> bool {
+pub fn secure_node(url: &Url) -> bool {
     url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
@@ -490,9 +490,9 @@ fn mirror_url(raw: &str) -> Option<(Url, Route)> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/mirror.rs"]
+#[path = "../../../../test/core/minecraft/mirror.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/metadata_hedge.rs"]
+#[path = "../../../../test/core/minecraft/metadata_hedge.rs"]
 mod hedge_tests;

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use zip::ZipArchive;
 
 use super::{Loader, LoaderBuild, Plan, coordinate_path, legacy_library};
-use crate::minecraft::{
+use crate::{
     Control, Stage,
     files::{self, FileSpec},
     manifest::{Library, Platform, safe_name},

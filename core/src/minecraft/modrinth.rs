@@ -239,22 +239,7 @@ impl VersionFile {
     }
 }
 
-pub fn valid_filename(name: &str) -> bool {
-    name.len() > 4 && name.to_ascii_lowercase().ends_with(".jar") && safe_mod_filename(name)
-}
-
-pub fn valid_mod_filename(name: &str) -> bool {
-    valid_filename(name)
-        || (name.len() > ".litemod".len()
-            && name.to_ascii_lowercase().ends_with(".litemod")
-            && safe_mod_filename(name))
-}
-
-fn safe_mod_filename(name: &str) -> bool {
-    !name
-        .chars()
-        .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
-}
+pub use bamboo_install::{valid_filename, valid_mod_filename};
 
 fn checked_id(id: &str) -> Result<&str> {
     ensure!(

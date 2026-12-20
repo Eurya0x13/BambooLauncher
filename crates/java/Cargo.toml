@@ -1,0 +1,31 @@
+[package]
+name = "bamboo-java"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-download = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-install = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-platform = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+dirs = { workspace = true }
+flate2 = { workspace = true }
+reqwest = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
+zip = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+xz2 = { workspace = true }

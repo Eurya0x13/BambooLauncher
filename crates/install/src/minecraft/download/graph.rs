@@ -54,7 +54,7 @@ impl Inputs {
 // Called by the synchronous processor at its actual point of consumption.
 // An existing file on disk might still be awaiting verification or repair.
 // Embedded inputs and launch-time repairs have no outstanding download edge.
-pub(in crate::minecraft) fn require(control: &Control, relative: &Path) -> Result<()> {
+pub fn require(control: &Control, relative: &Path) -> Result<()> {
     // Subscribe before checking the state so a concurrent cancellation or
     // publication cannot be lost between the decision and the wait.
     let mut changes = control.changed.subscribe();

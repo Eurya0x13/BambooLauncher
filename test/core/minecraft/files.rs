@@ -384,7 +384,7 @@ fn mixed_batch_counts_hits_and_only_fetches_missing_or_corrupt_files() -> Result
 
 #[test]
 fn direct_mojang_binaries_skip_the_probe_and_official_mirrors_can_split() {
-    use crate::download::{Endpoint, Policy};
+    use bamboo_download::{Endpoint, Policy};
 
     for (url, policy, probe) in [
         (

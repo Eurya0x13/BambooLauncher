@@ -57,6 +57,22 @@ debug = "line-tables-only"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-world]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-loaders]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-java]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-install]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-storage]
 debug = 2
 split-debuginfo = "unpacked"

@@ -28,7 +28,7 @@ const QUILT: &str = "https://meta.quiltmc.org/v3/versions/loader";
 const FORGE_META: &str = "https://files.minecraftforge.net/net/minecraftforge/forge";
 const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/";
 const NEO_MAVEN: &str = "https://maven.neoforged.net/releases/";
-pub(super) const MOJANG_MAVEN: &str = "https://libraries.minecraft.net/";
+pub const MOJANG_MAVEN: &str = "https://libraries.minecraft.net/";
 
 pub use bamboo_instance::{Loader, LoaderSelection};
 
@@ -377,7 +377,7 @@ fn endpoint(base: &str, components: &[&str]) -> Result<String> {
     Ok(url.to_string())
 }
 
-pub(super) fn coordinate_path(coordinate: &str) -> Result<PathBuf> {
+pub fn coordinate_path(coordinate: &str) -> Result<PathBuf> {
     let (coordinate, extension) = coordinate.split_once('@').unwrap_or((coordinate, "jar"));
     let mut parts = coordinate.split(':');
     let group = parts.next().context("Maven group 缺失")?;
@@ -444,11 +444,7 @@ async fn resolve_in_order<T, U>(
     Ok(results.into_iter().map(|(_, item)| item).collect())
 }
 
-pub(super) fn legacy_library(
-    library: &Library,
-    fallback: &str,
-    control: &Control,
-) -> Result<FileSpec> {
+pub fn legacy_library(library: &Library, fallback: &str, control: &Control) -> Result<FileSpec> {
     transfer::run(resolve_library(library, fallback, control))
 }
 
@@ -512,15 +508,15 @@ impl LaunchProfile {
     }
 }
 
-pub(super) struct Plan {
+pub struct Plan {
     pub id: String,
     pub files: Vec<FileSpec>,
     pub script: Option<Script>,
     embedded: BTreeMap<PathBuf, FileDigest>,
-    pub(super) profile: Vec<u8>,
+    pub profile: Vec<u8>,
 }
 
-pub(super) enum Script {
+pub enum Script {
     Forge(forge::Script),
     #[cfg(not(target_os = "android"))]
     OptiFine(standalone::OptiFine),
@@ -556,7 +552,7 @@ impl Script {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct ProfileIntegrity {
+pub struct ProfileIntegrity {
     pub profile: FileDigest,
     pub outputs: BTreeMap<PathBuf, FileDigest>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -564,7 +560,7 @@ pub(super) struct ProfileIntegrity {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(super) struct RecordedDownload {
+pub struct RecordedDownload {
     pub digest: FileDigest,
     pub url: String,
 }
@@ -701,7 +697,7 @@ impl Plan {
     }
 }
 
-pub(super) fn client_mappings(game: &str, artifact: &Artifact) -> FileSpec {
+pub fn client_mappings(game: &str, artifact: &Artifact) -> FileSpec {
     let label = format!("{game}-client-mappings.txt");
 
     FileSpec::artifact(
@@ -711,7 +707,7 @@ pub(super) fn client_mappings(game: &str, artifact: &Artifact) -> FileSpec {
     )
 }
 
-pub(super) fn prepare(
+pub fn prepare(
     root: &Path,
     game: &str,
     selection: &LoaderSelection,

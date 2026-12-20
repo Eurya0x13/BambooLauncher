@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bamboo-install = { workspace = true }
+bamboo-java = { workspace = true }
+bamboo-loaders = { workspace = true }
+bamboo-world = { workspace = true }
 bamboo-account = { workspace = true }
 bamboo-controls = { workspace = true }
 bamboo-instance = { workspace = true }
@@ -38,7 +42,7 @@ if-addrs = "0.14"
 reqwest = { workspace = true }
 tokio = { workspace = true }
 regex = { workspace = true }
-roxmltree = "0.21"
+roxmltree = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -58,7 +62,7 @@ sysinfo = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
 libc = { workspace = true }
-rustix = { version = "1", features = ["fs"] }
+rustix = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 ash = { version = "0.38", default-features = false, features = ["loaded"] }
@@ -89,7 +93,7 @@ object = { version = "0.40", default-features = false, features = [
     "std",
     "unaligned",
 ] }
-xz2 = { version = "0.1", features = ["static"] }
+xz2 = { workspace = true }
 
 [dev-dependencies]
 bamboo-download = { workspace = true, features = ["test-support"] }
@@ -100,4 +104,4 @@ object = { version = "0.40", default-features = false, features = [
     "std",
     "unaligned",
 ] }
-xz2 = { version = "0.1", features = ["static"] }
+xz2 = { workspace = true }

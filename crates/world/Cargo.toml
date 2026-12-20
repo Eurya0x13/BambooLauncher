@@ -1,0 +1,25 @@
+[package]
+name = "bamboo-world"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-install = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-platform = { workspace = true }
+bamboo-storage = { workspace = true }
+flate2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true }
+zip = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+rustix = { workspace = true }

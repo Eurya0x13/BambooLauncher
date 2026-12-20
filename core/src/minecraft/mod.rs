@@ -6,17 +6,16 @@ pub mod curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod dedup;
 pub mod diagnostics;
-mod download;
-mod files;
+
 pub use bamboo_instance::game_directory;
-pub mod java;
+pub use bamboo_java::java;
 pub mod lan;
 pub mod launch;
-mod loaders;
-mod local_mods;
+use bamboo_loaders as loaders;
+
 use bamboo_instance::manifest;
 pub mod migration;
-mod mirror;
+
 pub mod mod_icon;
 pub mod modrinth;
 pub use bamboo_multiplayer::multiplayer;
@@ -25,17 +24,17 @@ pub mod pack_games;
 pub use bamboo_instance::settings;
 pub use bamboo_storage::snapshots;
 pub use bamboo_storage::storage;
-pub mod world;
+pub use bamboo_world::world;
 
 use crate::download as transfer;
 
 use std::{
     collections::{BTreeMap, HashSet},
-    fs::{self, File},
-    io::{BufReader, Read as _, Write as _},
+    fs::File,
+    io::BufReader,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         mpsc::{self, Receiver, TryRecvError},
     },
 };
@@ -43,128 +42,14 @@ use std::{
 use anyhow::{Context as _, Result, anyhow, ensure};
 
 use files::FileSpec;
-use manifest::{AssetIndex, Manifest, Platform, Profile, library_path, safe_name};
+use manifest::{Platform, Profile, library_path, safe_name};
 use settings::GameDownloadSource;
 
 pub use loaders::{Loader, LoaderBuild, LoaderCatalog, LoaderSelection};
 pub use manifest::Version;
 
-const VERSION_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-const RUNTIME_WORKER: usize = usize::MAX;
-
+pub use bamboo_install::{cached_versions, is_april_version, versions};
 pub use bamboo_platform::{data_dir, private_data_dir};
-
-pub fn versions(source: GameDownloadSource) -> Result<Vec<Version>> {
-    version_catalog(&Control::with_source(source))
-}
-
-/// Let the instance wizard show the last validated catalog while refreshing.
-pub fn cached_versions() -> Option<Vec<Version>> {
-    read_version_cache(
-        &private_data_dir()
-            .ok()?
-            .join("minecraft-version-catalog.json"),
-    )
-}
-
-fn read_version_cache(path: &Path) -> Option<Vec<Version>> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(files::METADATA_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    parse_version_catalog(&bytes).ok()
-}
-
-fn version_catalog(control: &Control) -> Result<Vec<Version>> {
-    let cache = private_data_dir()
-        .ok()
-        .map(|dir| dir.join("minecraft-version-catalog.json"));
-
-    with_version_cache(cache.as_deref(), control, || {
-        files::game_metadata(VERSION_MANIFEST, control, |bytes| {
-            let versions = parse_version_catalog(&bytes)?;
-            Ok((bytes, versions))
-        })
-        .context(tr!("读取 Mojang 官方版本目录"))
-    })
-}
-
-fn parse_version_catalog(bytes: &[u8]) -> Result<Vec<Version>> {
-    ensure!(bytes.len() as u64 <= files::METADATA_LIMIT, "版本目录过大");
-    let manifest: Manifest =
-        serde_json::from_slice(bytes).context(tr!("解析 Mojang 官方版本目录"))?;
-    let mut seen = HashSet::new();
-    let versions: Vec<_> = manifest
-        .versions
-        .into_iter()
-        .filter(|entry| {
-            safe_name(&entry.id).is_ok()
-                && files::valid_hash(&entry.sha1)
-                && files::official_url(&entry.url)
-                && seen.insert(entry.id.clone())
-        })
-        .collect();
-
-    ensure!(!versions.is_empty(), tr!("Mojang 官方版本目录为空"));
-
-    Ok(versions)
-}
-
-fn with_version_cache(
-    cache: Option<&Path>,
-    control: &Control,
-    fetch: impl FnOnce() -> Result<(Vec<u8>, Vec<Version>)>,
-) -> Result<Vec<Version>> {
-    match fetch() {
-        Ok((bytes, versions)) => {
-            if let Some(path) = cache
-                && let Some(parent) = path.parent()
-            {
-                let _ = (|| -> Result<()> {
-                    fs::create_dir_all(parent)?;
-                    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-                    staged.write_all(&bytes)?;
-                    staged.as_file().sync_all()?;
-                    staged.persist(path)?;
-
-                    Ok(())
-                })();
-            }
-
-            Ok(versions)
-        }
-        Err(network) => {
-            control.check_cancelled()?;
-
-            if let Some(versions) = cache.and_then(read_version_cache) {
-                return Ok(versions);
-            }
-
-            Err(network)
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "../../../test/core/minecraft/version_catalog.rs"]
-mod version_catalog_tests;
-
-pub fn is_april_version(id: &str) -> bool {
-    matches!(
-        id,
-        "26w14a"
-            | "25w14craftmine"
-            | "24w14potato"
-            | "23w13a_or_b"
-            | "22w13oneblockatatime"
-            | "20w14infinite"
-            | "3D Shareware v1.34"
-            | "1.RV-Pre1"
-            | "15w14a"
-    )
-}
 
 pub fn required_java_for(version: &Version, source: GameDownloadSource) -> Result<Option<u8>> {
     let root = data_dir()?.join("minecraft");
@@ -183,257 +68,8 @@ fn java_requirement(profile: &Profile) -> Option<u8> {
         .or_else(|| (!cfg!(target_os = "android")).then_some(8))
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    PackArchive,
-    #[default]
-    Metadata,
-    JavaCheck,
-    JavaFiles,
-    JavaSetup,
-    Client,
-    Libraries,
-    Assets,
-    Loader,
-    Processors,
-    ModFiles,
-    ContentFile,
-    WorldFiles,
-    PackFiles,
-    PackOverrides,
-    Save,
-}
-
-impl From<Stage> for transfer::Priority {
-    fn from(stage: Stage) -> Self {
-        use transfer::Priority;
-
-        match stage {
-            Stage::Metadata | Stage::PackArchive => Priority::Metadata,
-            Stage::JavaCheck
-            | Stage::JavaFiles
-            | Stage::Client
-            | Stage::Libraries
-            | Stage::Loader => Priority::Launch,
-            _ => Priority::Content,
-        }
-    }
-}
-
-impl Stage {
-    pub const ALL: [Self; 7 + cfg!(not(target_os = "android")) as usize] = [
-        Self::Metadata,
-        #[cfg(not(target_os = "android"))]
-        Self::JavaCheck,
-        Self::Client,
-        Self::Libraries,
-        Self::Assets,
-        Self::Loader,
-        Self::Processors,
-        Self::Save,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::PackArchive => tr!("下载整合包"),
-            Self::Metadata => tr!("读取版本资料"),
-            #[cfg(not(target_os = "android"))]
-            Self::JavaCheck => tr!("检查本机 Java"),
-            #[cfg(target_os = "android")]
-            Self::JavaCheck => tr!("检查内置 Java"),
-            #[cfg(not(target_os = "android"))]
-            Self::JavaFiles => tr!("下载 Java 运行时"),
-            #[cfg(target_os = "android")]
-            Self::JavaFiles => tr!("解包 Java 运行时"),
-            Self::JavaSetup => tr!("安装并验证 Java"),
-            Self::Client => tr!("下载客户端"),
-            Self::Libraries => tr!("下载依赖库"),
-            Self::Assets => tr!("下载游戏资源"),
-            Self::Loader => tr!("下载加载器依赖"),
-            Self::Processors => tr!("安装加载器"),
-            Self::ModFiles => tr!("下载模组文件"),
-            Self::ContentFile => tr!("下载内容文件"),
-            Self::WorldFiles => tr!("导入存档文件"),
-            Self::PackFiles => tr!("下载整合包文件"),
-            Self::PackOverrides => tr!("应用整合包配置"),
-            Self::Save => tr!("保存实例"),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
-pub struct Progress {
-    pub stage: Stage,
-    pub file: Option<String>,
-    pub bytes: u64,
-    pub total_bytes: u64,
-    pub files: usize,
-    pub total_files: usize,
-    pub pack_runtime: Option<PackRuntime>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct PackRuntime {
-    pub game: String,
-    pub loader: Option<LoaderSelection>,
-}
-
-impl Progress {
-    pub fn fraction(&self) -> Option<f32> {
-        if self.total_bytes != 0 {
-            Some(self.bytes as f32 / self.total_bytes as f32)
-        } else {
-            (self.total_files != 0).then(|| self.files as f32 / self.total_files as f32)
-        }
-    }
-}
-
-#[derive(Default)]
-struct ActiveFile {
-    label: String,
-    bytes: u64,
-    stage: Option<Stage>,
-}
-
-#[derive(Default)]
-struct ProgressState {
-    completed: Progress,
-    active: BTreeMap<usize, ActiveFile>,
-    pending: BTreeMap<Stage, usize>,
-    inventory: Option<download::Inventory>,
-}
-
-impl ProgressState {
-    fn complete_phase(&mut self, stage: Option<Stage>, files: usize) -> bool {
-        if let Some(stage) = stage
-            && let Some(left) = self.pending.get_mut(&stage)
-        {
-            *left -= files;
-
-            if *left == 0 {
-                self.pending.remove(&stage);
-
-                if self.pending.is_empty() {
-                    self.completed.stage = stage;
-                    self.completed.file = None;
-                }
-
-                return true;
-            }
-        }
-
-        false
-    }
-}
-
-#[derive(Default)]
-struct Control {
-    transport: transfer::Control,
-    mirror: Option<Arc<mirror::Mirror>>,
-    download_cache: Option<PathBuf>,
-    runtime_cache: Option<PathBuf>,
-    objects: Option<transfer::ObjectCache>,
-    progress: Mutex<ProgressState>,
-}
-
-impl std::ops::Deref for Control {
-    type Target = transfer::Control;
-
-    fn deref(&self) -> &Self::Target {
-        &self.transport
-    }
-}
-
-impl Control {
-    fn with_source(source: GameDownloadSource) -> Self {
-        Self {
-            mirror: (source != GameDownloadSource::Official)
-                .then(|| Arc::new(mirror::Mirror::new(source))),
-            ..Self::default()
-        }
-    }
-
-    fn stage(&self, stage: Stage, file: Option<String>) {
-        let mut progress = self.progress.lock().unwrap();
-        progress.completed.stage = stage;
-        progress.completed.file = file;
-    }
-
-    fn totals(&self, files: usize, bytes: u64) {
-        let mut progress = self.progress.lock().unwrap();
-        progress.completed.total_files = files;
-        progress.completed.total_bytes = bytes;
-    }
-
-    fn pack_runtime(&self, game: &str, loader: Option<&LoaderSelection>) {
-        self.progress.lock().unwrap().completed.pack_runtime = Some(PackRuntime {
-            game: game.to_owned(),
-            loader: loader.cloned(),
-        });
-    }
-
-    fn begin(&self, worker: usize, label: &str) {
-        self.begin_in(worker, label, None);
-    }
-
-    fn begin_in(&self, worker: usize, label: &str, stage: Option<Stage>) {
-        self.progress.lock().unwrap().active.insert(
-            worker,
-            ActiveFile {
-                label: label.to_owned(),
-                bytes: 0,
-                stage,
-            },
-        );
-    }
-
-    fn received(&self, worker: usize, bytes: u64) {
-        if let Some(file) = self.progress.lock().unwrap().active.get_mut(&worker) {
-            file.bytes = bytes;
-        }
-    }
-
-    fn end(&self, worker: usize, verified: Option<u64>) {
-        let mut progress = self.progress.lock().unwrap();
-        let stage = progress.active.remove(&worker).and_then(|file| file.stage);
-
-        if let Some(bytes) = verified {
-            progress.completed.files += 1;
-            progress.completed.bytes += bytes;
-
-            if worker != RUNTIME_WORKER && progress.complete_phase(stage, 1) {
-                drop(progress);
-                self.wake();
-            }
-        }
-    }
-
-    fn phase_finished(&self, stage: Stage) {
-        self.progress.lock().unwrap().complete_phase(Some(stage), 1);
-        self.wake();
-    }
-
-    fn snapshot(&self) -> Progress {
-        let state = self.progress.lock().unwrap();
-        let mut snapshot = state.completed.clone();
-        let active = state.active.values();
-
-        if let Some((&stage, _)) = state.pending.first_key_value() {
-            snapshot.stage = stage;
-            snapshot.file = active
-                .clone()
-                .find(|file| file.stage == Some(stage))
-                .map(|file| file.label.clone())
-                .or_else(|| state.completed.file.clone());
-        } else if let Some(file) = active.clone().next() {
-            snapshot.file = Some(file.label.clone());
-        }
-
-        snapshot.bytes += active.map(|file| file.bytes).sum::<u64>();
-        snapshot
-    }
-}
+use bamboo_install::{Control, asset_files, download, files, local_mods, version_catalog};
+pub use bamboo_install::{PackRuntime, Progress, Stage};
 
 pub struct InstalledVersion {
     pub required_java: Option<u8>,
@@ -660,15 +296,7 @@ impl<T: Send + 'static> Job<T> {
         source: GameDownloadSource,
         run: impl FnOnce(&Control) -> Result<T> + Send + 'static,
     ) -> Result<Self> {
-        let mut control = Control::with_source(source);
-        if options.cache.is_some()
-            && let Ok(root) = data_dir()
-        {
-            control.runtime_cache = Some(root.join("minecraft"));
-            control.objects = Some(transfer::ObjectCache::new(root.join("download-objects/v1")));
-        }
-
-        control.download_cache = options.cache;
+        let control = Control::for_install(source, options.cache);
         control.set_paused(options.paused);
         let control = Arc::new(control);
         let worker = control.clone();
@@ -693,9 +321,7 @@ impl<T: Send + 'static> Job<T> {
                     let _permit = permit;
                     worker.checkpoint()?;
                     let result = run(&worker);
-                    if let Some(cache) = &worker.objects {
-                        cache.finish();
-                    }
+                    worker.finish_cache();
 
                     result
                 })
@@ -1017,31 +643,6 @@ fn libraries(
     Ok(files)
 }
 
-fn asset_files(index: &AssetIndex) -> Result<Vec<FileSpec>> {
-    let mut known = std::collections::HashMap::with_capacity(index.objects.len());
-    let mut files = Vec::with_capacity(index.objects.len());
-
-    for (label, asset) in &index.objects {
-        let hash = asset.hash.to_ascii_lowercase();
-        ensure!(
-            hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "游戏资源 {label} 的哈希无效"
-        );
-
-        if let Some(size) = known.insert(hash.clone(), asset.size) {
-            ensure!(size == asset.size, "游戏资源 {label} 的大小不一致");
-            continue;
-        }
-
-        let prefix = &hash[..2];
-        files.push(FileSpec::new(
-            Path::new("assets").join("objects").join(prefix).join(&hash),
-            label.clone(),
-            format!("https://resources.download.minecraft.net/{prefix}/{hash}"),
-            hash,
-            Some(asset.size),
-        ));
-    }
-
-    Ok(files)
-}
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/jobs.rs"]
+mod job_tests;
