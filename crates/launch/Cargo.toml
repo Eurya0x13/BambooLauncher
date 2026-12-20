@@ -7,7 +7,6 @@ publish = false
 [dependencies]
 anyhow = { workspace = true }
 bamboo-account = { workspace = true }
-bamboo-diagnostics = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-install = { workspace = true }
 bamboo-instance = { workspace = true }
@@ -53,6 +52,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+bamboo-diagnostics = { workspace = true }
 bamboo-download = { workspace = true }
 object = { version = "0.40", default-features = false, features = [
     "read_core",
