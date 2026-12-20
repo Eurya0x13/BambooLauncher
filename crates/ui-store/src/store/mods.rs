@@ -12,7 +12,7 @@ use crate::minecraft::modrinth::{InstalledMod, ModRecord, StagedMods, valid_mod_
 
 use super::super::model::Instance;
 
-pub(in crate::desktop) use update::{commit_mod_repair, commit_mod_updates};
+pub use update::{commit_mod_repair, commit_mod_updates};
 use update::{pending_update, recover_update};
 
 const MANIFEST: &str = "mods.json";
@@ -35,9 +35,7 @@ pub(super) fn lock(directory: &Path) -> Result<super::MetadataLock> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(in crate::desktop) fn deduplicate(
-    mut directories: Vec<PathBuf>,
-) -> Result<crate::minecraft::dedup::Report> {
+pub fn deduplicate(mut directories: Vec<PathBuf>) -> Result<crate::minecraft::dedup::Report> {
     use crate::minecraft::game_directory;
 
     // Take all locks before touching any data. Another launcher may have started a game.
@@ -70,7 +68,7 @@ fn mod_paths(directory: &Path, record: &ModRecord) -> Result<(PathBuf, PathBuf)>
     ))
 }
 
-pub(in crate::desktop) fn installed(directory: &Path) -> Result<Vec<InstalledMod>> {
+pub fn installed(directory: &Path) -> Result<Vec<InstalledMod>> {
     if super::real_directory(&pending_update(directory))? {
         let _lock = lock(directory)?;
         return installed_with_lock_held(directory);
@@ -135,10 +133,7 @@ fn installed_from_records(directory: &Path, records: Vec<ModRecord>) -> Result<V
     Ok(items)
 }
 
-pub(in crate::desktop) fn install_mods(
-    instance: &Instance,
-    staged: StagedMods,
-) -> Result<Vec<ModRecord>> {
+pub fn install_mods(instance: &Instance, staged: StagedMods) -> Result<Vec<ModRecord>> {
     let directory = instance
         .content_directory()
         .context(tr!("目标实例尚未安装完成"))?;
@@ -206,11 +201,7 @@ pub(in crate::desktop) fn install_mods(
     Ok(staged.records)
 }
 
-pub(in crate::desktop) fn set_mod_enabled(
-    directory: &Path,
-    record: &ModRecord,
-    enabled: bool,
-) -> Result<()> {
+pub fn set_mod_enabled(directory: &Path, record: &ModRecord, enabled: bool) -> Result<()> {
     let _lock = lock(directory)?;
     recover_update(directory)?;
     let (active, disabled) = mod_paths(directory, record)?;
@@ -232,7 +223,7 @@ pub(in crate::desktop) fn set_mod_enabled(
     fs::rename(from, to).with_context(|| tr_format!("更改 {} 的启用状态", record.name))
 }
 
-pub(in crate::desktop) fn remove_mod(directory: &Path, record: &ModRecord) -> Result<()> {
+pub fn remove_mod(directory: &Path, record: &ModRecord) -> Result<()> {
     let _lock = lock(directory)?;
     recover_update(directory)?;
     let mut records = records_with_local(directory)?;

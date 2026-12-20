@@ -1,9 +1,9 @@
 mod content;
 #[cfg(not(target_os = "android"))]
-pub(super) mod incoming;
+pub mod incoming;
 mod mods;
 mod pack_update;
-pub(super) mod restore;
+pub mod restore;
 mod shared_game;
 mod transfer;
 mod worlds;
@@ -33,21 +33,19 @@ use super::{
     },
 };
 
-pub(super) use content::{install_content, installed_content, remove_content};
+pub use content::{install_content, installed_content, remove_content};
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(super) use mods::deduplicate;
-pub(super) use mods::{
-    commit_mod_repair, commit_mod_updates, install_mods, remove_mod, set_mod_enabled,
-};
-pub(super) use pack_update::{commit_pack_update, pack_update_pending};
-pub(super) use transfer::{CopyOptions, copy_instance, finish_migration};
-pub(super) use worlds::{install_world, installed_worlds, rename_world};
+pub use mods::deduplicate;
+pub use mods::{commit_mod_repair, commit_mod_updates, install_mods, remove_mod, set_mod_enabled};
+pub use pack_update::{commit_pack_update, pack_update_pending};
+pub use transfer::{CopyOptions, copy_instance, finish_migration};
+pub use worlds::{install_world, installed_worlds, rename_world};
 
 const CONFIG_FILE: &str = "instance.json";
 const GLOBAL_SETTINGS_FILE: &str = "game-settings.json";
 const HOME_INSTANCE_FILE: &str = "home-instance.json";
 
-pub(super) fn save_home_instance(instance: &Instance) -> Result<()> {
+pub fn save_home_instance(instance: &Instance) -> Result<()> {
     let directory = instance
         .directory
         .as_deref()
@@ -73,7 +71,7 @@ fn home_instance(library: &Library, preference: &Path) -> Option<super::model::I
         .map(|instance| instance.id)
 }
 
-pub(super) fn load_global_settings() -> Result<GlobalSettings> {
+pub fn load_global_settings() -> Result<GlobalSettings> {
     let path = minecraft::private_data_dir()?.join(GLOBAL_SETTINGS_FILE);
     match File::open(path) {
         Ok(file) => serde_json::from_reader(BufReader::new(file)).context(tr!("解析全局游戏设置")),
@@ -82,19 +80,19 @@ pub(super) fn load_global_settings() -> Result<GlobalSettings> {
     }
 }
 
-pub(super) fn save_global_settings(settings: &GlobalSettings) -> Result<()> {
+pub fn save_global_settings(settings: &GlobalSettings) -> Result<()> {
     minecraft::settings::jvm_arguments(&settings.game.jvm_args)?;
     let directory = minecraft::private_data_dir()?;
     fs::create_dir_all(&directory)?;
     write(&directory.join(GLOBAL_SETTINGS_FILE), settings).context(tr!("保存全局游戏设置"))
 }
 
-pub(super) fn shared_directory() -> Result<PathBuf> {
+pub fn shared_directory() -> Result<PathBuf> {
     Ok(minecraft::data_dir()?.join("shared-game"))
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-pub(super) struct Record {
+pub struct Record {
     name: String,
     version: String,
     kind: Option<VersionKind>,
@@ -157,7 +155,7 @@ impl From<SavedIcon> for InstanceIcon {
 }
 
 impl Record {
-    pub(super) fn new(instance: &Instance) -> Self {
+    pub fn new(instance: &Instance) -> Self {
         Self {
             name: instance.name.clone(),
             version: instance.version.clone(),
@@ -182,7 +180,7 @@ impl Record {
         }
     }
 
-    pub(super) fn into_instance(self, id: super::model::ItemId) -> Result<Instance> {
+    pub fn into_instance(self, id: super::model::ItemId) -> Result<Instance> {
         let mut instance = Instance::new(id, self.name, self.version, self.loader, self.build);
         instance.version_kind = self.kind;
         instance.java_requirement = self.required_java;
@@ -209,7 +207,7 @@ impl Record {
     }
 }
 
-pub(super) fn load_library() -> Result<(Library, usize)> {
+pub fn load_library() -> Result<(Library, usize)> {
     let mut library = Library::default();
     restore::recover(&shared_directory()?)?;
     let private = minecraft::private_data_dir()?;
@@ -326,7 +324,7 @@ pub(super) fn load_library() -> Result<(Library, usize)> {
     Ok((library, failed))
 }
 
-pub(super) fn load_instance_contents(instance: &mut Instance, library: &mut Library) -> usize {
+pub fn load_instance_contents(instance: &mut Instance, library: &mut Library) -> usize {
     let Some(directory) = instance.content_directory().map(Path::to_owned) else {
         return 0;
     };
@@ -394,7 +392,7 @@ pub(super) fn load_instance_contents(instance: &mut Instance, library: &mut Libr
     failed
 }
 
-pub(super) fn reload_instance_contents(library: &mut Library, id: super::model::ItemId) -> usize {
+pub fn reload_instance_contents(library: &mut Library, id: super::model::ItemId) -> usize {
     let Some(index) = library
         .instances
         .iter()
@@ -411,7 +409,7 @@ pub(super) fn reload_instance_contents(library: &mut Library, id: super::model::
     failed
 }
 
-pub(super) fn save_new_instance(
+pub fn save_new_instance(
     instance: &Instance,
     version: &minecraft::InstalledVersion,
     contents: Option<(&Path, &[ModRecord])>,
@@ -471,7 +469,7 @@ pub(super) fn save_new_instance(
     Ok(destination.to_owned())
 }
 
-pub(super) fn save_settings(
+pub fn save_settings(
     instance: &Instance,
     name: &str,
     options: &InstanceOptions,
@@ -492,7 +490,7 @@ pub(super) fn save_settings(
     write(&file, &config)
 }
 
-pub(super) fn save_loader_change(
+pub fn save_loader_change(
     instance: &Instance,
     loader: Option<&LoaderSelection>,
     installed: &InstalledVersion,
@@ -553,7 +551,7 @@ fn load_matching_config(file: &Path, instance: &Instance) -> Result<serde_json::
     Ok(config)
 }
 
-pub(super) fn remove(instance: &Instance) -> Result<()> {
+pub fn remove(instance: &Instance) -> Result<()> {
     let directory = instance
         .directory
         .as_deref()
@@ -578,7 +576,7 @@ pub(super) fn remove(instance: &Instance) -> Result<()> {
     }
 }
 
-pub(super) fn write(path: &Path, record: &impl Serialize) -> Result<()> {
+pub fn write(path: &Path, record: &impl Serialize) -> Result<()> {
     let mut staged = NamedTempFile::new_in(path.parent().context(tr!("保存目录无效"))?)?;
     serde_json::to_writer(&mut staged, record)?;
     staged.flush()?;
@@ -590,14 +588,14 @@ pub(super) fn write(path: &Path, record: &impl Serialize) -> Result<()> {
 
 // Private, short-lived metadata locks. Unlike the game directory lock these
 // must never be retained by a concurrently spawned child until exec.
-pub(super) struct MetadataLock(File);
+pub struct MetadataLock(File);
 impl Drop for MetadataLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }
 }
 
-pub(super) fn lock(path: &Path) -> Result<MetadataLock> {
+pub fn lock(path: &Path) -> Result<MetadataLock> {
     let file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -627,7 +625,7 @@ fn real_directory(path: &Path) -> Result<bool> {
 mod tests;
 
 #[cfg(target_os = "android")]
-pub(super) fn apply_mobile_options(
+pub fn apply_mobile_options(
     instance: &Instance,
     options: &InstanceOptions,
     distance: u8,

@@ -86,14 +86,7 @@ impl VersionCatalog {
     }
 }
 
-pub(super) fn version_kind(version: &Version) -> VersionKind {
-    match version.kind.as_str() {
-        "release" => VersionKind::Release,
-        "old_alpha" | "old_beta" => VersionKind::Legacy,
-        _ if crate::minecraft::is_april_version(&version.id) => VersionKind::April,
-        _ => VersionKind::Snapshot,
-    }
-}
+pub(super) use super::catalog::version_kind;
 
 impl Step {
     #[cfg(any(test, target_os = "android"))]

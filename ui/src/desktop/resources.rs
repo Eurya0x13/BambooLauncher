@@ -26,10 +26,7 @@ use crate::design_system::{
     SelectEvent, SelectFieldState, icon, motion_progress, new_select, palette, search_field_on,
     select_field_on, state_feedback, tokens::*,
 };
-use crate::minecraft::{
-    Loader, curseforge,
-    modrinth::{ContentKind, ProjectType},
-};
+use crate::minecraft::Loader;
 
 use super::{
     app_shell::{AppShell, Route},
@@ -203,28 +200,6 @@ fn group_digits(count: u64) -> String {
         formatted.insert(position, ',');
     }
     formatted
-}
-
-impl ResourceKind {
-    fn modrinth(self) -> Option<ProjectType> {
-        match self {
-            Self::Pack => Some(ProjectType::Pack),
-            Self::Mod => Some(ProjectType::Mod),
-            _ => self.downloadable_content().map(ProjectType::Content),
-        }
-    }
-
-    fn curseforge(self) -> curseforge::ProjectType {
-        use curseforge::ProjectType as Kind;
-        match self {
-            Self::Pack => Kind::Pack,
-            Self::Mod => Kind::Mod,
-            Self::Texture => Kind::Content(ContentKind::ResourcePack),
-            Self::Shader => Kind::Content(ContentKind::Shader),
-            Self::Data => Kind::Content(ContentKind::DataPack),
-            Self::World => Kind::World,
-        }
-    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]

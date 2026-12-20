@@ -64,10 +64,7 @@ fn pack_directory(instance: &Path, folder: PackDirectory, world: Option<&str>) -
     Ok(path)
 }
 
-pub(in crate::desktop) fn installed_content(
-    instance: &Path,
-    worlds: &[WorldRecord],
-) -> Result<Vec<ContentRecord>> {
+pub fn installed_content(instance: &Path, worlds: &[WorldRecord]) -> Result<Vec<ContentRecord>> {
     let mut records: Records = read_manifest(instance)?
         .into_iter()
         .map(|record| {
@@ -163,10 +160,7 @@ fn scan_directory(
     Ok(installed)
 }
 
-pub(in crate::desktop) fn install_content(
-    instance: &Path,
-    staged: StagedContent,
-) -> Result<ContentRecord> {
+pub fn install_content(instance: &Path, staged: StagedContent) -> Result<ContentRecord> {
     let _lock = super::lock(&instance.join("content.lock"))?;
     let record = staged.record;
     ensure!(
@@ -222,10 +216,7 @@ pub(in crate::desktop) fn install_content(
     Ok(record)
 }
 
-pub(in crate::desktop) fn remove_content(
-    instance: &Path,
-    content: &ContentRecord,
-) -> Result<Option<TempDir>> {
+pub fn remove_content(instance: &Path, content: &ContentRecord) -> Result<Option<TempDir>> {
     let _lock = super::lock(&instance.join("content.lock"))?;
     ensure!(
         valid_location(content) && valid_content_name(&content.filename),

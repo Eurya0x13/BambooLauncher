@@ -2,7 +2,7 @@ mod accounts;
 mod app_shell;
 mod archive;
 mod assets;
-mod catalog;
+use bamboo_ui_model::catalog;
 mod create;
 mod downloads;
 mod home;
@@ -13,14 +13,14 @@ mod integration;
 #[cfg_attr(target_os = "android", path = "java_runtime/android.rs")]
 mod java_runtime;
 mod launch;
-mod model;
+use bamboo_ui_model::model;
 mod multiplayer;
 mod overlay;
 mod pack_update;
 use bamboo_design::page_scaffold;
 mod resources;
 mod settings;
-mod store;
+use bamboo_ui_store::store;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
 mod widgets;

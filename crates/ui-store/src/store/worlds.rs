@@ -41,7 +41,7 @@ pub(super) fn world_directory(instance: &Path, folder: &str) -> Result<PathBuf> 
     Ok(path)
 }
 
-pub(in crate::desktop) fn installed_worlds(instance: &Path) -> Result<Vec<WorldRecord>> {
+pub fn installed_worlds(instance: &Path) -> Result<Vec<WorldRecord>> {
     let saves = saves_directory(instance)?;
     let entries = match fs::read_dir(&saves) {
         Ok(entries) => entries,
@@ -74,7 +74,7 @@ pub(in crate::desktop) fn installed_worlds(instance: &Path) -> Result<Vec<WorldR
     Ok(worlds)
 }
 
-pub(in crate::desktop) fn install_world(
+pub fn install_world(
     instance: &Path,
     staged: StagedWorld,
     save_destination: impl FnOnce(&str) -> Result<()>,
@@ -114,7 +114,7 @@ pub(in crate::desktop) fn install_world(
     ))
 }
 
-pub(in crate::desktop) fn rename_world(instance: &Path, folder: &str, name: &str) -> Result<()> {
+pub fn rename_world(instance: &Path, folder: &str, name: &str) -> Result<()> {
     let _lock = super::lock(&instance.join("content.lock"))?;
     world_directory(instance, folder)?;
     let mut names = read_names(instance)?;

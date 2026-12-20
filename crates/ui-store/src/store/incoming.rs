@@ -11,7 +11,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub(in crate::desktop) struct Plan {
+pub struct Plan {
     pub files: Vec<Item>,
     pub skipped: Vec<String>,
     pub world_copy: bool,
@@ -32,7 +32,7 @@ fn names(root: &Path, subdir: &str) -> Result<HashSet<String>> {
     Ok(files)
 }
 
-pub(in crate::desktop) fn plan(root: &Path, items: Vec<Item>) -> Result<Plan> {
+pub fn plan(root: &Path, items: Vec<Item>) -> Result<Plan> {
     let mut existing = HashMap::new();
     let mut result = Plan {
         files: vec![],
@@ -69,7 +69,7 @@ pub(in crate::desktop) fn plan(root: &Path, items: Vec<Item>) -> Result<Plan> {
 
 // Use a sibling temporary file for each ZIP. Validate the copy and publish all
 // destinations with no-clobber semantics while holding the content lock.
-pub(in crate::desktop) fn install(root: &Path, files: Vec<Item>) -> Result<Vec<ContentRecord>> {
+pub fn install(root: &Path, files: Vec<Item>) -> Result<Vec<ContentRecord>> {
     let _lock = super::lock(&root.join("content.lock"))?;
     let batch = plan(root, files)?;
     ensure!(

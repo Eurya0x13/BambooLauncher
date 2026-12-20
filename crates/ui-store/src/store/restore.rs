@@ -34,7 +34,7 @@ const KEYS: [&str; 7] = [
 ];
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::desktop) enum Operation {
+pub enum Operation {
     Mods,
     Pack,
     Loader,
@@ -64,7 +64,7 @@ struct Point {
     settings: Vec<Setting>,
 }
 
-pub(in crate::desktop) struct Summary {
+pub struct Summary {
     pub id: String,
     pub directory: PathBuf,
     pub time: i64,
@@ -240,7 +240,7 @@ fn records(directory: &Path) -> Result<Vec<(String, Point)>> {
     Ok(all)
 }
 
-pub(in crate::desktop) fn list(directory: &Path, content: &Path) -> Result<Vec<Summary>> {
+pub fn list(directory: &Path, content: &Path) -> Result<Vec<Summary>> {
     let mut results = Vec::new();
     for dir in std::iter::once(directory).chain((content != directory).then_some(content)) {
         for (id, point) in records(dir)? {
@@ -444,12 +444,7 @@ fn prune(dir: &Path) -> Result<()> {
     Objects::open(&dir.join(ROOT))?.prune(&hashes)
 }
 
-pub(in crate::desktop) fn apply(
-    dir: &Path,
-    content: &Path,
-    id: &str,
-    delete: bool,
-) -> Result<Option<Record>> {
+pub fn apply(dir: &Path, content: &Path, id: &str, delete: bool) -> Result<Option<Record>> {
     let _lock = game_directory::lock(dir)?;
     let _shared = (dir != content)
         .then(|| game_directory::lock(content))
@@ -568,10 +563,7 @@ pub(in crate::desktop) fn apply(
 #[path = "../../../../test/ui/desktop/store/restore.rs"]
 mod tests;
 
-pub(in crate::desktop) fn unused(
-    dir: &Path,
-    approval: Option<&snapshots::Unused>,
-) -> Result<snapshots::Unused> {
+pub fn unused(dir: &Path, approval: Option<&snapshots::Unused>) -> Result<snapshots::Unused> {
     if !snapshots::directory(&dir.join(ROOT), false)? {
         return Ok(snapshots::Unused::default());
     }

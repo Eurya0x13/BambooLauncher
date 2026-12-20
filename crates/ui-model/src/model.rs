@@ -7,19 +7,19 @@ use std::{
 use gpui_kit::Image;
 use uuid::Uuid;
 
-use crate::minecraft::{
-    account::store::Accounts,
-    modrinth::{ContentRecord, ModFingerprints, ModRecord, ModVersionCheck, PackRecord},
-    settings::InstanceOptions,
-    world::WorldRecord,
+use bamboo_account::account::store::Accounts;
+use bamboo_instance::settings::InstanceOptions;
+use bamboo_modrinth::modrinth::{
+    ContentRecord, ModFingerprints, ModRecord, ModVersionCheck, PackRecord,
 };
+use bamboo_world::world::WorldRecord;
 
 use super::catalog::{Loader, ResourceKind, VersionKind};
 
-pub(super) type ItemId = u64;
+pub type ItemId = u64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) enum InstanceIcon {
+pub enum InstanceIcon {
     #[default]
     Auto,
     Bamboo,
@@ -27,7 +27,21 @@ pub(super) enum InstanceIcon {
     Custom(Arc<Image>),
 }
 
-pub(super) struct Instance {
+impl InstanceIcon {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Auto => tr!("自动选择"),
+            Self::Bamboo => tr!("方块竹林"),
+            Self::Block(VersionKind::Release) => tr!("草方块"),
+            Self::Block(VersionKind::Legacy) => tr!("基岩"),
+            Self::Block(VersionKind::Snapshot) => tr!("命令方块"),
+            Self::Block(VersionKind::April) => tr!("毒马铃薯块"),
+            Self::Custom(_) => tr!("自定义图标"),
+        }
+    }
+}
+
+pub struct Instance {
     pub id: ItemId,
     pub name: String,
     pub version: String,
@@ -49,7 +63,7 @@ pub(super) struct Instance {
 }
 
 impl Instance {
-    pub(super) fn new(
+    pub fn new(
         id: ItemId,
         name: String,
         version: String,
@@ -78,15 +92,15 @@ impl Instance {
         }
     }
 
-    pub(super) fn kind(&self) -> Option<VersionKind> {
+    pub fn kind(&self) -> Option<VersionKind> {
         self.version_kind
     }
 
-    pub(super) fn required_java(&self) -> Option<u8> {
+    pub fn required_java(&self) -> Option<u8> {
         self.java_requirement
     }
 
-    pub(super) fn content_directory(&self) -> Option<&Path> {
+    pub fn content_directory(&self) -> Option<&Path> {
         self.directory.as_ref()?;
 
         self.shared_directory
@@ -94,7 +108,7 @@ impl Instance {
             .or(self.directory.as_deref())
     }
 
-    pub(super) fn labels(&self) -> impl Iterator<Item = &str> {
+    pub fn labels(&self) -> impl Iterator<Item = &str> {
         self.kind()
             .map(VersionKind::label)
             .into_iter()
@@ -102,7 +116,7 @@ impl Instance {
     }
 
     /// Count the category and borrow up to two names without a second pass.
-    pub(super) fn content_summary(&self, kind: ResourceKind) -> (usize, [&str; 2]) {
+    pub fn content_summary(&self, kind: ResourceKind) -> (usize, [&str; 2]) {
         let mut names = [""; 2];
         let count = if kind == ResourceKind::World {
             for (slot, world) in names.iter_mut().zip(&self.worlds) {
@@ -128,7 +142,7 @@ impl Instance {
         (count, names)
     }
 
-    pub(super) fn available_mod_updates(&self) -> usize {
+    pub fn available_mod_updates(&self) -> usize {
         self.mods
             .iter()
             .filter(|item| self.mod_updates.available(item).is_some())
@@ -136,34 +150,34 @@ impl Instance {
     }
 }
 
-pub(super) struct InstalledPack {
+pub struct InstalledPack {
     pub record: PackRecord,
     pub icon: Option<Arc<Image>>,
 }
 
 #[derive(Clone)]
-pub(super) struct InstalledMod {
+pub struct InstalledMod {
     pub id: ItemId,
     pub record: ModRecord,
     pub enabled: bool,
 }
 
 #[derive(Default)]
-pub(super) enum ModCheckState {
+pub enum ModCheckState {
     #[default]
     Idle,
     Checking(String),
     Complete,
 }
 
-pub(super) enum ModCheckResult {
+pub enum ModCheckResult {
     Identified(ModVersionCheck),
     Unidentified,
     Failed(String),
 }
 
 #[derive(Default)]
-pub(super) struct ModUpdates {
+pub struct ModUpdates {
     pub state: ModCheckState,
     pub results: HashMap<String, ModCheckResult>,
     pub fingerprints: ModFingerprints,
@@ -171,21 +185,21 @@ pub(super) struct ModUpdates {
 }
 
 impl ModUpdates {
-    pub(super) fn identified(&self, item: &InstalledMod) -> Option<&ModVersionCheck> {
+    pub fn identified(&self, item: &InstalledMod) -> Option<&ModVersionCheck> {
         match self.results.get(&item.record.filename)? {
             ModCheckResult::Identified(check) => Some(check),
             _ => None,
         }
     }
 
-    pub(super) fn available(&self, item: &InstalledMod) -> Option<&str> {
+    pub fn available(&self, item: &InstalledMod) -> Option<&str> {
         self.identified(item)?
             .available
             .as_deref()
             .map(|version| version.version_number.as_str())
     }
 
-    pub(super) fn invalidate(&mut self) {
+    pub fn invalidate(&mut self) {
         self.revision += 1;
         self.results.clear();
         self.state = ModCheckState::Idle;
@@ -193,26 +207,26 @@ impl ModUpdates {
 }
 
 #[derive(Clone)]
-pub(super) struct InstalledAsset {
+pub struct InstalledAsset {
     pub id: ItemId,
     pub record: ContentRecord,
 }
 
 #[derive(Clone)]
-pub(super) struct WorldSave {
+pub struct WorldSave {
     pub id: ItemId,
     pub record: WorldRecord,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AccountKind {
+pub enum AccountKind {
     Microsoft,
     Offline,
     External,
 }
 
 impl AccountKind {
-    pub(super) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Microsoft => tr!("微软登录"),
             Self::Offline => tr!("离线账户"),
@@ -221,7 +235,7 @@ impl AccountKind {
     }
 }
 
-pub(super) struct Account {
+pub struct Account {
     pub id: ItemId,
     pub name: String,
     pub uuid: Uuid,
@@ -230,7 +244,7 @@ pub(super) struct Account {
 }
 
 impl Account {
-    pub(super) fn description(&self) -> String {
+    pub fn description(&self) -> String {
         match &self.server {
             Some(host) => format!("{} - {host}", self.kind.label()),
             None => self.kind.label().to_owned(),
@@ -238,7 +252,7 @@ impl Account {
     }
 }
 
-pub(super) struct Library {
+pub struct Library {
     pub instances: Vec<Instance>,
     pub accounts: Vec<Account>,
     pub home: Option<ItemId>,
@@ -261,21 +275,21 @@ impl Default for Library {
 }
 
 impl Library {
-    pub(super) fn allocate_id(&mut self) -> ItemId {
+    pub fn allocate_id(&mut self) -> ItemId {
         let id = self.next_id;
         self.next_id += 1;
         id
     }
 
-    pub(super) fn instance(&self, id: ItemId) -> Option<&Instance> {
+    pub fn instance(&self, id: ItemId) -> Option<&Instance> {
         self.instances.iter().find(|instance| instance.id == id)
     }
 
-    pub(super) fn instance_mut(&mut self, id: ItemId) -> Option<&mut Instance> {
+    pub fn instance_mut(&mut self, id: ItemId) -> Option<&mut Instance> {
         self.instances.iter_mut().find(|instance| instance.id == id)
     }
 
-    pub(super) fn inherit_shared_content(&mut self, id: ItemId) -> bool {
+    pub fn inherit_shared_content(&mut self, id: ItemId) -> bool {
         let Some(path) = self
             .instance(id)
             .and_then(|instance| instance.shared_directory.as_ref())
@@ -301,7 +315,7 @@ impl Library {
         false
     }
 
-    pub(super) fn sync_shared_content(&mut self, id: ItemId) -> Option<PathBuf> {
+    pub fn sync_shared_content(&mut self, id: ItemId) -> Option<PathBuf> {
         let instance = self.instance(id)?;
         let path = instance.shared_directory.clone()?;
         let (mods, assets, worlds) = (
@@ -325,12 +339,12 @@ impl Library {
         Some(path)
     }
 
-    pub(super) fn selected_account(&self) -> Option<&Account> {
+    pub fn selected_account(&self) -> Option<&Account> {
         let id = self.active_account?;
         self.accounts.iter().find(|account| account.id == id)
     }
 
-    pub(super) fn restore_accounts(&mut self, saved: Accounts) {
+    pub fn restore_accounts(&mut self, saved: Accounts) {
         let ids: HashMap<_, _> = std::mem::take(&mut self.accounts)
             .into_iter()
             .map(|account| (account.uuid, account.id))

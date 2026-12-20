@@ -1,0 +1,17 @@
+[package]
+name = "bamboo-ui-model"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bamboo-curseforge = { workspace = true }
+bamboo-account = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-install = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-modrinth = { workspace = true }
+bamboo-world = { workspace = true }
+gpui-kit = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }

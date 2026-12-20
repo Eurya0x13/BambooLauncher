@@ -200,7 +200,7 @@ fn recover_pending(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::desktop) fn pack_update_pending(directory: &Path) -> bool {
+pub fn pack_update_pending(directory: &Path) -> bool {
     fs::symlink_metadata(directory.join(PENDING)).is_ok()
 }
 
@@ -219,7 +219,7 @@ pub(super) fn recover_pack_update(directory: &Path) -> Result<()> {
     recover_pending(directory)
 }
 
-pub(in crate::desktop) fn commit_pack_update(
+pub fn commit_pack_update(
     directory: &Path,
     plan: &PackUpdatePlan,
     staged: &StagedPack,
@@ -332,7 +332,7 @@ pub(in crate::desktop) fn commit_pack_update(
     write(&transaction.path().join(TRANSACTION), &journal)?;
 
     config["version"] = serde_json::to_value(&staged.game.id)?;
-    config["kind"] = serde_json::to_value(super::super::create::version_kind(&staged.game))?;
+    config["kind"] = serde_json::to_value(crate::catalog::version_kind(&staged.game))?;
     config["required_java"] = serde_json::to_value(staged.runtime.required_java)?;
     config["launch_version"] = serde_json::to_value(&staged.runtime.launch_version)?;
     config["loader"] = serde_json::to_value(

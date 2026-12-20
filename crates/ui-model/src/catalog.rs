@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use crate::minecraft::modrinth::ContentKind;
+use bamboo_curseforge::curseforge;
+use bamboo_modrinth::modrinth::{ContentKind, ProjectType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum VersionKind {
+pub enum VersionKind {
     Release,
     Snapshot,
     April,
@@ -12,9 +13,9 @@ pub(super) enum VersionKind {
 }
 
 impl VersionKind {
-    pub(super) const ALL: [Self; 4] = [Self::Release, Self::Snapshot, Self::April, Self::Legacy];
+    pub const ALL: [Self; 4] = [Self::Release, Self::Snapshot, Self::April, Self::Legacy];
 
-    pub(super) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Release => tr!("正式版"),
             Self::Snapshot => tr!("快照版"),
@@ -23,7 +24,7 @@ impl VersionKind {
         }
     }
 
-    pub(super) fn icon(self) -> &'static str {
+    pub fn icon(self) -> &'static str {
         match self {
             Self::Release => "desktop/version-release.png",
             Self::Snapshot => "desktop/version-snapshot.png",
@@ -33,9 +34,9 @@ impl VersionKind {
     }
 }
 
-pub(super) use crate::minecraft::Loader;
+pub use bamboo_instance::Loader;
 
-pub(super) fn loader_icon(loader: Loader) -> Option<&'static str> {
+pub fn loader_icon(loader: Loader) -> Option<&'static str> {
     match loader {
         Loader::Vanilla | Loader::OptiFine | Loader::LiteLoader => None,
         Loader::Fabric => Some("desktop/loader-fabric.png"),
@@ -47,7 +48,7 @@ pub(super) fn loader_icon(loader: Loader) -> Option<&'static str> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum ResourceKind {
+pub enum ResourceKind {
     #[default]
     Pack,
     Mod,
@@ -58,7 +59,27 @@ pub(super) enum ResourceKind {
 }
 
 impl ResourceKind {
-    pub(super) const ALL: [Self; 6] = [
+    pub fn modrinth(self) -> Option<ProjectType> {
+        match self {
+            Self::Pack => Some(ProjectType::Pack),
+            Self::Mod => Some(ProjectType::Mod),
+            _ => self.downloadable_content().map(ProjectType::Content),
+        }
+    }
+
+    pub fn curseforge(self) -> curseforge::ProjectType {
+        use curseforge::ProjectType as Kind;
+        match self {
+            Self::Pack => Kind::Pack,
+            Self::Mod => Kind::Mod,
+            Self::Texture => Kind::Content(ContentKind::ResourcePack),
+            Self::Shader => Kind::Content(ContentKind::Shader),
+            Self::Data => Kind::Content(ContentKind::DataPack),
+            Self::World => Kind::World,
+        }
+    }
+
+    pub const ALL: [Self; 6] = [
         Self::Pack,
         Self::Mod,
         Self::Texture,
@@ -66,9 +87,9 @@ impl ResourceKind {
         Self::Data,
         Self::World,
     ];
-    pub(super) const CONTENT: [Self; 4] = [Self::Texture, Self::Shader, Self::Data, Self::World];
+    pub const CONTENT: [Self; 4] = [Self::Texture, Self::Shader, Self::Data, Self::World];
 
-    pub(super) fn downloadable_content(self) -> Option<ContentKind> {
+    pub fn downloadable_content(self) -> Option<ContentKind> {
         match self {
             Self::Texture => Some(ContentKind::ResourcePack),
             Self::Shader => Some(ContentKind::Shader),
@@ -77,7 +98,7 @@ impl ResourceKind {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Pack => tr!("整合包"),
             Self::Mod => tr!("模组"),
@@ -88,7 +109,7 @@ impl ResourceKind {
         }
     }
 
-    pub(super) fn install_action(self) -> &'static str {
+    pub fn install_action(self) -> &'static str {
         match self {
             Self::Pack => tr!("安装为新实例"),
             Self::Mod => tr!("安装到实例"),
@@ -98,7 +119,7 @@ impl ResourceKind {
         }
     }
 
-    pub(super) fn content_hint(self) -> &'static str {
+    pub fn content_hint(self) -> &'static str {
         match self {
             Self::Texture => tr!("在游戏内的「资源包」设置中启用。"),
             Self::Shader => tr!("在游戏内启用光影。资源包格式的光影从「资源包」设置中启用。"),
@@ -116,5 +137,14 @@ impl From<ContentKind> for ResourceKind {
             ContentKind::Shader => Self::Shader,
             ContentKind::DataPack => Self::Data,
         }
+    }
+}
+
+pub fn version_kind(version: &bamboo_instance::manifest::Version) -> VersionKind {
+    match version.kind.as_str() {
+        "release" => VersionKind::Release,
+        "old_alpha" | "old_beta" => VersionKind::Legacy,
+        _ if bamboo_install::is_april_version(&version.id) => VersionKind::April,
+        _ => VersionKind::Snapshot,
     }
 }

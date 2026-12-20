@@ -73,20 +73,6 @@ const PRESETS: [InstanceIcon; 6] = [
     InstanceIcon::Block(VersionKind::April),
 ];
 
-impl InstanceIcon {
-    fn label(&self) -> &'static str {
-        match self {
-            Self::Auto => tr!("自动选择"),
-            Self::Bamboo => tr!("方块竹林"),
-            Self::Block(VersionKind::Release) => tr!("草方块"),
-            Self::Block(VersionKind::Legacy) => tr!("基岩"),
-            Self::Block(VersionKind::Snapshot) => tr!("命令方块"),
-            Self::Block(VersionKind::April) => tr!("毒马铃薯块"),
-            Self::Custom(_) => tr!("自定义图标"),
-        }
-    }
-}
-
 impl AppShell {
     fn icon_draft(&self, target: IconTarget) -> Option<&IconDraft> {
         match (self.route, target) {

@@ -11,12 +11,12 @@ use super::{CONFIG_FILE, Record, content as content_store, lock, mods, real_dire
 use crate::minecraft::{self, game_directory, migration};
 
 #[derive(Clone, Copy)]
-pub(in crate::desktop) struct CopyOptions {
+pub struct CopyOptions {
     pub saves: bool,
     pub content: bool,
 }
 
-pub(in crate::desktop) fn copy_instance(
+pub fn copy_instance(
     copy: &Instance,
     source: &Path,
     content: &Path,
@@ -105,7 +105,7 @@ fn copy_metadata(source: &Path, destination: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::desktop) fn finish_migration(
+pub fn finish_migration(
     instance: &Instance,
     staged: TempDir,
     destination: &Path,

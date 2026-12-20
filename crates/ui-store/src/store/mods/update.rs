@@ -20,7 +20,7 @@ const JOURNAL: &str = "transaction.json";
 const ORIGINALS: &str = "originals";
 
 #[derive(Serialize, Deserialize)]
-pub(in crate::desktop) struct ModReplacement {
+pub struct ModReplacement {
     pub before: ModRecord,
     pub after: ModRecord,
     pub enabled: bool,
@@ -231,10 +231,7 @@ pub(super) fn recover_update(directory: &Path) -> Result<()> {
     clean_pending(&pending).context(tr!("清理已完成的模组更新"))
 }
 
-pub(in crate::desktop) fn commit_mod_updates(
-    directory: &Path,
-    staged: &StagedModUpdates,
-) -> Result<()> {
+pub fn commit_mod_updates(directory: &Path, staged: &StagedModUpdates) -> Result<()> {
     let _game = crate::minecraft::game_directory::lock(directory)?;
     let _running = crate::minecraft::game_directory::lock_if_present(directory)?;
     let _lock = lock(directory)?;
@@ -314,7 +311,7 @@ pub(in crate::desktop) fn commit_mod_updates(
     Ok(())
 }
 
-pub(in crate::desktop) fn commit_mod_repair(directory: &Path, plan: PreparedRepair) -> Result<()> {
+pub fn commit_mod_repair(directory: &Path, plan: PreparedRepair) -> Result<()> {
     use crate::minecraft::game_directory;
     let _game = game_directory::lock(directory)?;
     let _legacy = game_directory::lock_if_present(directory)?;
