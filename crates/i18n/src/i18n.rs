@@ -9,7 +9,52 @@ macro_rules! tr {
     };
 }
 
-include!(concat!(env!("OUT_DIR"), "/launcher_i18n.rs"));
+pub type Arguments<'a> = &'a [(&'static str, &'a dyn std::fmt::Display)];
+pub type Formatter = fn(Arguments<'_>) -> String;
+
+/// The application links the catalog. Domain libraries only depend on this interface.
+pub struct Catalog {
+    pub message: fn(&str) -> Option<&'static str>,
+    pub format: fn(&str) -> Option<Formatter>,
+}
+
+inventory::collect!(Catalog);
+
+fn catalog() -> Option<&'static Catalog> {
+    static CATALOG: std::sync::OnceLock<Option<&'static Catalog>> = std::sync::OnceLock::new();
+    *CATALOG.get_or_init(|| inventory::iter::<Catalog>.into_iter().next())
+}
+
+#[doc(hidden)]
+pub fn formatter(source: &str) -> Option<Formatter> {
+    if Locale::current() != Locale::English {
+        return None;
+    }
+
+    (catalog()?.format)(source)
+}
+
+#[macro_export]
+macro_rules! tr_format {
+    (@args $format:ident [$($parsed:tt)*]) => {
+        $format(&[$($parsed)*])
+    };
+    (@args $format:ident [$($parsed:tt)*] $name:ident = $value:expr $(, $($rest:tt)*)?) => {
+        $crate::tr_format!(@args $format [
+            $($parsed)* (stringify!($name), &$value),
+        ] $($($rest)*)?)
+    };
+    (@args $format:ident [$($parsed:tt)*] $value:expr $(, $($rest:tt)*)?) => {
+        $crate::tr_format!(@args $format [$($parsed)* ("", &$value),] $($($rest)*)?)
+    };
+    ($source:literal $(, $($args:tt)*)?) => {{
+        if let Some(render) = $crate::i18n::formatter($source) {
+            $crate::tr_format!(@args render [] $($($args)*)?)
+        } else {
+            format!($source $(, $($args)*)?)
+        }
+    }};
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum LanguagePreference {
@@ -98,9 +143,11 @@ impl Locale {
 }
 
 pub fn translation(source: &str) -> Option<&'static str> {
-    (Locale::current() == Locale::English)
-        .then(|| english_translation(source))
-        .flatten()
+    if Locale::current() != Locale::English {
+        return None;
+    }
+
+    (catalog()?.message)(source)
 }
 
 pub fn text(source: &str) -> &str {

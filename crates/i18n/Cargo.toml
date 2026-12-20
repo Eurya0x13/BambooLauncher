@@ -5,11 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
+inventory = { workspace = true }
 serde = { workspace = true }
 sys-locale = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-
-[build-dependencies]
-toml = "1"

@@ -1,3 +1,5 @@
+mod catalog;
+
 pub use bamboo_i18n::{i18n, tr, tr_format};
 #[cfg(target_os = "android")]
 pub mod android;

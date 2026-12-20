@@ -11,6 +11,10 @@ bamboo-images = { workspace = true }
 bamboo-minecraft = { workspace = true }
 bamboo-scripting = { workspace = true }
 bamboo-update = { workspace = true }
+inventory = { workspace = true }
+
+[build-dependencies]
+toml = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 bamboo-platform = { workspace = true }
