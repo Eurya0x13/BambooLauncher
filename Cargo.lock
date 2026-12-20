@@ -1277,7 +1277,6 @@ name = "bamboo-ui-model"
 version = "0.1.0"
 dependencies = [
  "bamboo-account",
- "bamboo-curseforge",
  "bamboo-i18n",
  "bamboo-install",
  "bamboo-instance",

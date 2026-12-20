@@ -121,7 +121,7 @@ impl AppShell {
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 let current = view.resources.source() == ResourceSource::CurseForge
-                    && view.resources.kind.curseforge() == kind;
+                    && project_type(view.resources.kind) == kind;
                 let state = &mut view.resources.curseforge;
                 state.categories.insert(
                     kind,
@@ -165,7 +165,7 @@ impl AppShell {
             }
         };
         let search = Search {
-            kind: browser.kind.curseforge(),
+            kind: project_type(browser.kind),
             query: browser.query.read(cx).value().trim().to_owned(),
             game: browser.search_game(&self.library, cx),
             loader: browser.search_loader(&self.library, cx),
@@ -209,7 +209,7 @@ impl AppShell {
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.resources.source() != ResourceSource::CurseForge
-                    || view.resources.kind.curseforge() != search.kind
+                    || project_type(view.resources.kind) != search.kind
                     || view.resources.curseforge.key.as_ref() != Some(&search)
                 {
                     return;
@@ -285,7 +285,7 @@ impl AppShell {
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.resources.source() != ResourceSource::CurseForge
-                    || view.resources.kind.curseforge() != search.kind
+                    || project_type(view.resources.kind) != search.kind
                 {
                     return;
                 }
@@ -441,7 +441,7 @@ impl AppShell {
     ) -> Stateful<Div> {
         let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.resources.curseforge;
-        let kind = self.resources.kind.curseforge();
+        let kind = project_type(self.resources.kind);
         let label = self.resources.kind.label();
         let is_data_pack = kind == ProjectType::Content(ContentKind::DataPack);
         let Some(project) = state.project() else {
@@ -579,7 +579,7 @@ impl AppShell {
         file: &Release,
         cx: &App,
     ) -> Option<InstallIssue> {
-        let kind = self.resources.kind.curseforge();
+        let kind = project_type(self.resources.kind);
         if !project.downloadable() || !file.usable() {
             Some(InstallIssue::Unavailable)
         } else if kind != ProjectType::Pack {
@@ -689,7 +689,7 @@ impl AppShell {
         let Ok(Some(client)) = &state.client else {
             return Err(InstallIssue::Unavailable);
         };
-        let kind = self.resources.kind.curseforge();
+        let kind = project_type(self.resources.kind);
         if kind == ProjectType::Mod && target.loader == Loader::Vanilla {
             return Err(InstallIssue::ModLoader);
         }
@@ -751,7 +751,7 @@ impl AppShell {
             format!("Minecraft {}", target.version),
             format!("{} - {}", file.name, file.filename),
         ];
-        let destination = match kind.curseforge() {
+        let destination = match project_type(kind) {
             ProjectType::Mod => {
                 lines.push(tr_format!("Mod 加载器 - {}", target.loader.label()));
                 if file.has_required_dependencies() {

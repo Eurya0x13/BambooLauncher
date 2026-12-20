@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use bamboo_curseforge::curseforge;
 use bamboo_modrinth::modrinth::{ContentKind, ProjectType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -64,18 +63,6 @@ impl ResourceKind {
             Self::Pack => Some(ProjectType::Pack),
             Self::Mod => Some(ProjectType::Mod),
             _ => self.downloadable_content().map(ProjectType::Content),
-        }
-    }
-
-    pub fn curseforge(self) -> curseforge::ProjectType {
-        use curseforge::ProjectType as Kind;
-        match self {
-            Self::Pack => Kind::Pack,
-            Self::Mod => Kind::Mod,
-            Self::Texture => Kind::Content(ContentKind::ResourcePack),
-            Self::Shader => Kind::Content(ContentKind::Shader),
-            Self::Data => Kind::Content(ContentKind::DataPack),
-            Self::World => Kind::World,
         }
     }
 

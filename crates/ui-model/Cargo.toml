@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 bamboo-account = { workspace = true }
-bamboo-curseforge = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-install = { workspace = true }
 bamboo-instance = { workspace = true }

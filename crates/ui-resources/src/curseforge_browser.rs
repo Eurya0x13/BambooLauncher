@@ -10,6 +10,20 @@ use std::{
     time::Instant,
 };
 
+use bamboo_ui_model::catalog::ResourceKind;
+
+pub fn project_type(kind: ResourceKind) -> ProjectType {
+    use bamboo_modrinth::modrinth::ContentKind;
+    match kind {
+        ResourceKind::Pack => ProjectType::Pack,
+        ResourceKind::Mod => ProjectType::Mod,
+        ResourceKind::Texture => ProjectType::Content(ContentKind::ResourcePack),
+        ResourceKind::Shader => ProjectType::Content(ContentKind::Shader),
+        ResourceKind::Data => ProjectType::Content(ContentKind::DataPack),
+        ResourceKind::World => ProjectType::World,
+    }
+}
+
 pub struct CurseForgeBrowser {
     pub client: Result<Option<Client>, String>,
     pub category: Entity<SelectFieldState<Option<u32>>>,

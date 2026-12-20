@@ -494,8 +494,11 @@ impl ResourceBrowser {
             }
         }
         if source == ResourceSource::CurseForge {
-            self.curseforge
-                .refresh_categories(self.kind.curseforge(), window, cx);
+            self.curseforge.refresh_categories(
+                curseforge_browser::project_type(self.kind),
+                window,
+                cx,
+            );
         }
         let target = self
             .target(library, cx)
@@ -551,7 +554,10 @@ impl ResourceBrowser {
         }
         let mut games: Vec<_> = if source == ResourceSource::CurseForge {
             self.curseforge
-                .games(self.kind.curseforge(), self.search_loader(library, cx))
+                .games(
+                    curseforge_browser::project_type(self.kind),
+                    self.search_loader(library, cx),
+                )
                 .collect()
         } else if self.kind == ResourceKind::Pack {
             self.remote
