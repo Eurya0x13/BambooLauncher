@@ -15,14 +15,13 @@ use gpui_kit::{
     canvas, fill,
 };
 
-use crate::{
-    design_system::{IconName, palette},
-    minecraft::modrinth,
-};
+use bamboo_design::design_system::{IconName, palette};
+use bamboo_images as images;
+use bamboo_minecraft::minecraft::{self, modrinth};
+use bamboo_ui_model::model::{InstalledMod, ItemId};
+use bamboo_ui_widgets::mark;
 
-use super::{model::InstalledMod, widgets::mark};
-
-pub(crate) struct LauncherAssets;
+pub struct LauncherAssets;
 
 macro_rules! images {
     ($($file:literal),* $(,)?) => {
@@ -30,7 +29,7 @@ macro_rules! images {
             $(
                 (
                     concat!("desktop/", $file),
-                    include_bytes!(concat!("../../assets/desktop/", $file)),
+                    include_bytes!(concat!("../../../ui/assets/desktop/", $file)),
                 ),
             )*
         ];
@@ -92,7 +91,7 @@ impl AssetSource for LauncherAssets {
     }
 }
 
-pub(super) fn project_icon(id: &str) -> Option<&'static str> {
+pub fn project_icon(id: &str) -> Option<&'static str> {
     match id {
         "fabulously-optimized" => Some("desktop/project-fabulously-optimized.webp"),
         "iris" => Some("desktop/project-iris.webp"),
@@ -106,25 +105,19 @@ pub(super) fn project_icon(id: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn decode_thumbnail(
+pub fn decode_thumbnail(
     bytes: &[u8],
     width: u32,
     height: u32,
 ) -> Option<std::sync::Arc<gpui_kit::Image>> {
     Some(Arc::new(Image::from_bytes(
         ImageFormat::Png,
-        crate::images::thumbnail_png(bytes, width, height)?,
+        images::thumbnail_png(bytes, width, height)?,
     )))
 }
 
-pub(super) fn decode_render_thumbnail(
-    bytes: &[u8],
-    width: u32,
-    height: u32,
-) -> Option<Arc<RenderImage>> {
-    Some(render_icon(crate::images::thumbnail_rgba(
-        bytes, width, height,
-    )?))
+pub fn decode_render_thumbnail(bytes: &[u8], width: u32, height: u32) -> Option<Arc<RenderImage>> {
+    Some(render_icon(images::thumbnail_rgba(bytes, width, height)?))
 }
 
 fn render_icon(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
@@ -150,10 +143,10 @@ const RETAINED_ICON_SIZES: usize = 4;
 
 impl Global for ProjectIcons {}
 
-pub(super) struct ModrinthIcon;
+pub struct ModrinthIcon;
 
 impl ModrinthIcon {
-    pub(super) fn release(url: &str, cx: &mut App) {
+    pub fn release(url: &str, cx: &mut App) {
         let sources = &mut cx.default_global::<ProjectIcons>().0;
         let Some(index) = sources.iter().position(|(key, _)| key.as_ref() == url) else {
             return;
@@ -206,12 +199,12 @@ impl Asset for ModrinthIcon {
 
         async move {
             let artwork = artwork.await?;
-            Some(render_icon(crate::images::icon_at_size(&artwork, edge)))
+            Some(render_icon(images::icon_at_size(&artwork, edge)))
         }
     }
 }
 
-pub(super) fn resource_mark(
+pub fn resource_mark(
     url: Option<&str>,
     bundled: Option<&'static str>,
     size: Pixels,
@@ -230,7 +223,7 @@ pub(super) fn resource_mark(
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct InstalledModIcon {
     path: PathBuf,
-    id: super::model::ItemId,
+    id: ItemId,
     version: String,
     edge: u32,
 }
@@ -258,9 +251,7 @@ impl Asset for InstalledModIcon {
             cx.remove_asset::<Self>(&oldest);
         }
 
-        async move {
-            crate::minecraft::mod_icon::thumbnail_at(&source.path, source.edge).map(render_icon)
-        }
+        async move { minecraft::mod_icon::thumbnail_at(&source.path, source.edge).map(render_icon) }
     }
 }
 
@@ -293,7 +284,7 @@ impl Asset for ModProjectIconUrl {
     }
 }
 
-pub(super) fn installed_mod_mark(
+pub fn installed_mod_mark(
     mods: Option<&Path>,
     item: &InstalledMod,
     project_id: &str,
@@ -360,7 +351,7 @@ fn asset_mark(
                     f32::from(bounds.size.width.max(bounds.size.height)) * window.scale_factor();
 
                 resolve(
-                    (edge.round() as u32).clamp(1, crate::images::MAX_ICON_EDGE),
+                    (edge.round() as u32).clamp(1, images::MAX_ICON_EDGE),
                     window,
                     cx,
                 )

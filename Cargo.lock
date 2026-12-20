@@ -877,8 +877,11 @@ dependencies = [
  "async-channel",
  "bamboo-core",
  "bamboo-design",
+ "bamboo-ui-assets",
  "bamboo-ui-model",
+ "bamboo-ui-player",
  "bamboo-ui-store",
+ "bamboo-ui-widgets",
  "chrono",
  "dirs 7.0.0",
  "futures-util",
@@ -1093,6 +1096,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-ui-assets"
+version = "0.1.0"
+dependencies = [
+ "bamboo-design",
+ "bamboo-images",
+ "bamboo-minecraft",
+ "bamboo-ui-model",
+ "bamboo-ui-widgets",
+ "futures-util",
+ "gpui-kit",
+ "image",
+]
+
+[[package]]
 name = "bamboo-ui-model"
 version = "0.1.0"
 dependencies = [
@@ -1106,6 +1123,18 @@ dependencies = [
  "gpui-kit",
  "serde",
  "uuid",
+]
+
+[[package]]
+name = "bamboo-ui-player"
+version = "0.1.0"
+dependencies = [
+ "bamboo-account",
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-ui-widgets",
+ "gpui-kit",
+ "image",
 ]
 
 [[package]]
@@ -1124,6 +1153,16 @@ dependencies = [
  "sha1",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "bamboo-ui-widgets"
+version = "0.1.0"
+dependencies = [
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-ui-model",
+ "gpui-kit",
 ]
 
 [[package]]

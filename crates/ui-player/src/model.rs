@@ -514,7 +514,7 @@ pub(super) fn render(
     render_at::<384>(atlas, model, cape, pose)
 }
 
-pub(super) fn thumbnail(atlas: &RgbaImage, model: Model) -> RgbaImage {
+pub fn thumbnail(atlas: &RgbaImage, model: Model) -> RgbaImage {
     let (yaw, pitch) = super::player::DEFAULT_VIEW;
 
     render_at::<192>(

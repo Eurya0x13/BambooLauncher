@@ -1,12 +1,25 @@
-use super::{model::Pose, *};
+use super::{
+    model::{self, Pose},
+    skin::{self, Model},
+};
+use bamboo_design::design_system::{Button, ButtonVariant, ControlSize, tokens::*};
+use bamboo_ui_widgets::{column, muted, row};
+use gpui_kit::{
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Styled as _, Window,
+    div, img, px,
+};
 use gpui_kit::{
     HitboxBehavior, MouseButton, MouseExitEvent, MouseMoveEvent, Point, Render, RenderImage,
     TouchDragEvent, TouchPhase, canvas,
 };
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-pub(super) const DEFAULT_VIEW: (f32, f32) = (0., 0.);
+pub const DEFAULT_VIEW: (f32, f32) = (0., 0.);
 
-pub(super) fn stage_height(height: f32) -> f32 {
+pub fn stage_height(height: f32) -> f32 {
     if height < 400. {
         return (height - 230.).clamp(88., 128.);
     }
@@ -80,7 +93,7 @@ fn blink_at(seconds: f32) -> f32 {
         .max(0.)
 }
 
-pub(super) struct Player {
+pub struct Player {
     atlas: Arc<image::RgbaImage>,
     model: Model,
     cape: Option<Arc<skin::CapeTexture>>,
@@ -97,7 +110,7 @@ pub(super) struct Player {
 }
 
 impl Player {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release_in(window, |this, window, cx| {
             if let Some(old) = this.frame.take() {
                 cx.drop_image(old, Some(window));
@@ -133,13 +146,13 @@ impl Player {
         }
     }
 
-    pub(super) fn select(
+    pub fn select(
         &mut self,
-        preview: Option<&Preview>,
+        preview: Option<(&Arc<image::RgbaImage>, Model)>,
         cape: Option<Arc<skin::CapeTexture>>,
         cx: &mut Context<Self>,
     ) {
-        let atlas = preview.map(|p| p.atlas.clone()).unwrap_or_default();
+        let atlas = preview.map(|(atlas, _)| atlas.clone()).unwrap_or_default();
         if !Arc::ptr_eq(&self.atlas, &atlas) {
             self.eyes = model::has_eyes(&atlas);
             self.blink = None;
@@ -147,7 +160,7 @@ impl Player {
             self.atlas = atlas;
         }
 
-        self.model = preview.map(|p| p.skin.model).unwrap_or(Model::Classic);
+        self.model = preview.map(|(_, model)| model).unwrap_or(Model::Classic);
         self.cape = cape;
         self.dirty = true;
         cx.notify();
@@ -227,7 +240,7 @@ impl Player {
         cx.notify();
     }
 
-    pub(super) fn try_skin(&mut self, cx: &mut Context<Self>) {
+    pub fn try_skin(&mut self, cx: &mut Context<Self>) {
         let target = if self.target == BACK {
             DEFAULT_VIEW
         } else {
@@ -237,7 +250,7 @@ impl Player {
         self.turn_to(target, true, 0.82, cx);
     }
 
-    pub(super) fn show_back(&mut self, cx: &mut Context<Self>) {
+    pub fn show_back(&mut self, cx: &mut Context<Self>) {
         self.turn_to(BACK, false, 0.48, cx);
     }
 

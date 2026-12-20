@@ -1,11 +1,10 @@
 mod grid;
 mod menu;
-mod model;
-mod player;
 use super::*;
 use crate::design_system::ButtonState;
 use crate::desktop::app_shell::Route;
 use crate::minecraft::account::skin::{self, Change, Model, Skin, Wardrobe};
+use bamboo_ui_player::{model, player};
 use gpui_kit::AppContext as _;
 use gpui_kit::{App, Asset, Image, ImageFormat, PathPromptOptions, Pixels, img};
 use gpui_kit::{UniformListScrollHandle, px};
@@ -352,7 +351,8 @@ impl Form {
                 .selected_cape()
                 .and_then(|id| self.cape_previews.get(&id)?.as_ref())
                 .map(|p| p.texture.clone());
-            player.select(preview, cape, cx)
+            let skin = preview.map(|p| (&p.atlas, p.skin.model));
+            player.select(skin, cape, cx)
         });
     }
 }

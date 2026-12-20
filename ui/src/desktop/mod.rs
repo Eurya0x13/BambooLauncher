@@ -1,7 +1,7 @@
 mod accounts;
 mod app_shell;
 mod archive;
-mod assets;
+use bamboo_ui_assets as assets;
 use bamboo_ui_model::catalog;
 mod create;
 mod downloads;

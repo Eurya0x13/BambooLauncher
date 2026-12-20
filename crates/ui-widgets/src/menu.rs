@@ -113,7 +113,7 @@ impl RenderOnce for PointerMenu {
             });
         let cursor = Bounds::new(*origin.read(cx), Default::default());
         #[cfg(target_os = "android")]
-        let margin = crate::android_insets::logical(window)
+        let margin = bamboo_design::android_insets::logical(window)
             .0
             .map(|v| *v + SPACE_S1);
         #[cfg(not(target_os = "android"))]
@@ -132,7 +132,7 @@ impl RenderOnce for PointerMenu {
     }
 }
 
-pub(in crate::desktop) fn attach(
+pub fn attach(
     id: impl Into<ElementId>,
     trigger: impl IntoElement + 'static,
     button: MouseButton,
@@ -168,7 +168,7 @@ pub(in crate::desktop) fn attach(
 
         #[cfg(target_os = "android")]
         {
-            let (safe, _) = crate::android_insets::logical(window);
+            let (safe, _) = bamboo_design::android_insets::logical(window);
             let height = window.viewport_size().height - safe.top - safe.bottom;
 
             menu.max_h((height - SPACE_S4).max(px(48.))).child(
@@ -206,7 +206,7 @@ pub(in crate::desktop) fn attach(
     }
 }
 
-pub(in crate::desktop) fn entry(
+pub fn entry(
     id: usize,
     label: &'static str,
     glyph: IconName,

@@ -19,11 +19,11 @@ fn local_icon_is_center_cropped_and_invalid_files_are_rejected() {
         jpeg.get_ref(),
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/assets/desktop/version-release.png"
+            "/../../ui/assets/desktop/version-release.png"
         )),
         include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/assets/desktop/project-sodium.webp"
+            "/../../ui/assets/desktop/project-sodium.webp"
         )),
         &gif,
     ];

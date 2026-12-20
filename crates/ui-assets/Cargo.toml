@@ -1,0 +1,15 @@
+[package]
+name = "bamboo-ui-assets"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bamboo-design = { workspace = true }
+bamboo-images = { workspace = true }
+bamboo-minecraft = { workspace = true }
+bamboo-ui-model = { workspace = true }
+bamboo-ui-widgets = { workspace = true }
+futures-util = { workspace = true }
+gpui-kit = { workspace = true }
+image = { workspace = true }

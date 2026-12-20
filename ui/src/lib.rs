@@ -13,7 +13,7 @@ mod lua_ui;
 #[cfg(not(target_os = "android"))]
 pub use lua_ui::run as run_lua_ui;
 
-pub(crate) use bamboo_core::{images, minecraft};
+pub(crate) use bamboo_core::minecraft;
 
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() {
