@@ -1,10 +1,5 @@
-use std::path::PathBuf;
-
-use bamboo_core::{
-    i18n::Locale,
-    touch_controls::{
-        LookAccelMode, PresetKind, TouchControlsStore, WidgetKind, load_store, save_store,
-    },
+use bamboo_core::touch_controls::{
+    LookAccelMode, PresetKind, TouchControlsStore, WidgetKind, load_store, save_store,
 };
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -55,31 +50,7 @@ pub(crate) struct ControlSettings {
     deadzone: SliderField,
 }
 
-pub(super) fn current_language() -> &'static str {
-    match Locale::current() {
-        Locale::Chinese => "zh-CN",
-        Locale::English => "en-US",
-    }
-}
-
-pub(super) fn controls_file_path() -> Option<PathBuf> {
-    #[cfg(target_os = "android")]
-    {
-        bamboo_core::android::touch_controls_path()
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        Some(
-            dirs::config_dir()?
-                .join("BambooLauncher")
-                .join("touch-controls.json"),
-        )
-    }
-}
-
-pub(super) fn show_controls_tab() -> bool {
-    cfg!(target_os = "android") || std::env::var_os("BAMBOO_SHOW_TOUCH_SETTINGS").is_some()
-}
+pub(super) use bamboo_ui_settings::controls::*;
 
 fn new_slider(min: f32, max: f32, step: f32, value: f32, cx: &mut App) -> SliderField {
     SliderField {

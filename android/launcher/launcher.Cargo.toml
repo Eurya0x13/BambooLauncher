@@ -57,6 +57,14 @@ debug = "line-tables-only"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-ui-wallpaper]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-settings]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-ui-multiplayer]
 debug = 2
 split-debuginfo = "unpacked"

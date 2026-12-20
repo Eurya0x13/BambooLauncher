@@ -671,6 +671,7 @@ dependencies = [
  "bamboo-i18n",
  "gpui-kit",
  "log",
+ "lua-src",
  "mlua",
  "serde",
  "serde_json",
@@ -887,7 +888,9 @@ dependencies = [
  "bamboo-ui-multiplayer",
  "bamboo-ui-player",
  "bamboo-ui-resources",
+ "bamboo-ui-settings",
  "bamboo-ui-store",
+ "bamboo-ui-wallpaper",
  "bamboo-ui-widgets",
  "chrono",
  "dirs 7.0.0",
@@ -897,7 +900,6 @@ dependencies = [
  "image",
  "ksni",
  "log",
- "lua-src",
  "mlua",
  "raw-window-handle",
  "serde",
@@ -1258,6 +1260,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-ui-settings"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-controls",
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-minecraft",
+ "bamboo-platform",
+ "bamboo-ui-instances",
+ "bamboo-ui-widgets",
+ "dirs 7.0.0",
+ "gpui-kit",
+]
+
+[[package]]
 name = "bamboo-ui-store"
 version = "0.1.0"
 dependencies = [
@@ -1273,6 +1291,17 @@ dependencies = [
  "sha1",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "bamboo-ui-wallpaper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "gpui-kit",
+ "image",
+ "tempfile",
 ]
 
 [[package]]

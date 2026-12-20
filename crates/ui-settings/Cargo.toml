@@ -1,0 +1,17 @@
+[package]
+name = "bamboo-ui-settings"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-controls = { workspace = true }
+bamboo-design = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-minecraft = { workspace = true }
+bamboo-platform = { workspace = true }
+bamboo-ui-instances = { workspace = true }
+bamboo-ui-widgets = { workspace = true }
+dirs = { workspace = true }
+gpui-kit = { workspace = true }

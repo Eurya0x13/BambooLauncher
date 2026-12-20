@@ -1,3 +1,4 @@
+use bamboo_i18n::tr;
 use std::{
     fs::{self, File},
     io::{self, BufReader, Cursor, Read, Write},
@@ -15,20 +16,20 @@ use image::{
 
 mod preview;
 
-const BUILTIN: &[u8] = include_bytes!("../../../docs/previews/appearance-bamboo-wallpaper.png");
+const BUILTIN: &[u8] = include_bytes!("../../../ui/docs/previews/appearance-bamboo-wallpaper.png");
 const BUILTIN_PREVIEW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wallpaper-preview.rgba"));
 const MAX_FILE_SIZE: u64 = 32 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 8192;
 const MAX_RENDER_DIMENSION: u32 = 1920;
 
-pub(super) fn builtin() -> Result<RgbaImage> {
+pub fn builtin() -> Result<RgbaImage> {
     decode(ImageReader::with_format(
         Cursor::new(BUILTIN),
         ImageFormat::Png,
     ))
 }
 
-pub(super) fn first_frame(custom: Option<&Path>, blur: u8) -> Option<Arc<RenderImage>> {
+pub fn first_frame(custom: Option<&Path>, blur: u8) -> Option<Arc<RenderImage>> {
     let (small, scale) = if let Some(path) = custom {
         let file = File::open(path).ok()?;
         PreviewCache::for_source(path, &file)?.read()?
@@ -42,7 +43,7 @@ pub(super) fn first_frame(custom: Option<&Path>, blur: u8) -> Option<Arc<RenderI
     ))
 }
 
-pub(super) fn open(path: &Path) -> Result<RgbaImage> {
+pub fn open(path: &Path) -> Result<RgbaImage> {
     let file = File::open(path)?;
     read_image(file)
 }
@@ -98,7 +99,7 @@ fn source_stamp(file: &File) -> io::Result<[u8; 20]> {
     Ok(stamp)
 }
 
-pub(super) struct PreviewCache {
+pub struct PreviewCache {
     path: PathBuf,
     stamp: [u8; 20],
 }
@@ -128,7 +129,7 @@ impl PreviewCache {
         preview::decode(&bytes)
     }
 
-    pub(super) fn write(&self, image: &RgbaImage) -> Result<()> {
+    pub fn write(&self, image: &RgbaImage) -> Result<()> {
         let mut temp = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
         temp.write_all(&self.stamp)?;
         temp.write_all(&preview::encode(image))?;
@@ -139,10 +140,7 @@ impl PreviewCache {
 }
 
 // Backfill the preview for existing PNGs after their full image is ready to draw.
-pub(super) fn open_managed(
-    path: &Path,
-    needs_preview: bool,
-) -> Result<(RgbaImage, Option<PreviewCache>)> {
+pub fn open_managed(path: &Path, needs_preview: bool) -> Result<(RgbaImage, Option<PreviewCache>)> {
     let file = File::open(path)?;
     let cache = if needs_preview {
         PreviewCache::for_source(path, &file)
@@ -153,7 +151,7 @@ pub(super) fn open_managed(
     Ok((read_image(file)?, cache))
 }
 
-pub(super) fn save(image: &RgbaImage, path: &Path) -> Result<()> {
+pub fn save(image: &RgbaImage, path: &Path) -> Result<()> {
     let parent = path.parent().expect("managed wallpaper path has a parent");
     fs::create_dir_all(parent)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
@@ -172,7 +170,7 @@ pub(super) fn save(image: &RgbaImage, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn render(image: &RgbaImage, blur: u8) -> Arc<RenderImage> {
+pub fn render(image: &RgbaImage, blur: u8) -> Arc<RenderImage> {
     let mut image = if blur == 0 {
         image.clone()
     } else {
@@ -210,5 +208,5 @@ pub(super) fn render(image: &RgbaImage, blur: u8) -> Arc<RenderImage> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/ui/desktop/wallpaper.rs"]
+#[path = "../../../test/ui/desktop/wallpaper.rs"]
 mod tests;

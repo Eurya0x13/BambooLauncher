@@ -1,13 +1,13 @@
 use super::*;
 use crate::minecraft::settings::LaunchCommands;
 
-pub(super) struct Form {
-    open: Entity<bool>,
-    before: Entity<TextareaState>,
-    after: Entity<TextareaState>,
+pub struct Form {
+    pub open: Entity<bool>,
+    pub before: Entity<TextareaState>,
+    pub after: Entity<TextareaState>,
 }
 
-pub(super) fn summary(value: &LaunchCommands) -> Vec<String> {
+pub fn summary(value: &LaunchCommands) -> Vec<String> {
     [
         (tr!("启动前命令"), &value.before),
         (tr!("退出后命令"), &value.after),
@@ -19,10 +19,10 @@ pub(super) fn summary(value: &LaunchCommands) -> Vec<String> {
 }
 
 impl Form {
-    pub(super) fn new(
+    pub fn new(
         value: &LaunchCommands,
         window: &mut Window,
-        cx: &mut Context<AppShell>,
+        cx: &mut Context<impl GameHost>,
     ) -> Self {
         let open = cx.new(|_| false);
         let mut field = |line: &String| {
@@ -47,14 +47,14 @@ impl Form {
         }
     }
 
-    pub(super) fn value(&self, cx: &App) -> LaunchCommands {
+    pub fn value(&self, cx: &App) -> LaunchCommands {
         LaunchCommands {
             before: self.before.read(cx).value().trim().to_owned(),
             after: self.after.read(cx).value().trim().to_owned(),
         }
     }
 
-    pub(super) fn render(&self, saved: &LaunchCommands, cx: &Context<AppShell>) -> Div {
+    pub fn render(&self, saved: &LaunchCommands, cx: &Context<impl GameHost>) -> Div {
         let toggle = self.open.clone();
         let open = *self.open.read(cx);
         let enabled = !saved.is_empty();

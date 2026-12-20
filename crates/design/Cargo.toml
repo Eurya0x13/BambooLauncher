@@ -20,4 +20,6 @@ async-channel = { workspace = true }
 log = { workspace = true }
 
 [build-dependencies]
+# Keep Lua 5.5.1 pinned in the separate Android Cargo workspace as well.
+lua-src = "=551.1.1"
 toml = { workspace = true }

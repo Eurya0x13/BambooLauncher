@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::{labeled_checkbox, new_select, text_field_on};
+use crate::design_system::{SelectFieldState, labeled_checkbox, new_select, text_field_on};
 use anyhow::Context as _;
 use std::{
     io::Write,

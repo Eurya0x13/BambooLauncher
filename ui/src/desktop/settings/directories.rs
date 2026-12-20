@@ -6,123 +6,23 @@ use crate::{
     },
     desktop::{
         app_shell::Route,
-        instances::{
-            DetailTab,
-            storage::{Copies, DownloadCache, size},
-        },
+        instances::{DetailTab, storage::size},
         model::ItemId,
         widgets::{column, muted, row},
     },
-    minecraft::{
-        self,
-        storage::{self, Folder, Report, Usage},
-    },
+    minecraft::storage::{self, Folder, Usage},
 };
 use gpui_kit::{
     App, ClipboardItem, Context, Div, FontWeight, ParentElement as _, Styled as _, div,
 };
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 const PAGE: usize = 8;
 
-#[derive(Default)]
-pub(super) struct State {
-    working: bool,
-    result: Option<Summary>,
-    expanded: BTreeMap<PathBuf, usize>,
-}
-
-enum Location {
-    External,
-    Private,
-}
-
-impl Location {
-    fn id(&self) -> &'static str {
-        match self {
-            Self::External => "volume-data",
-            Self::Private => "volume-private",
-        }
-    }
-
-    #[cfg(target_os = "android")]
-    fn title(&self) -> &'static str {
-        match self {
-            Self::External => tr!("外部存储"),
-            Self::Private => tr!("内部存储"),
-        }
-    }
-}
-
-#[derive(Default)]
-struct Summary {
-    reports: Vec<(Location, Report)>,
-    errors: Vec<String>,
-    cleanup: Option<Arc<Cleanup>>,
-    busy: bool,
-}
-
-pub(super) struct Cleanup {
-    data: PathBuf,
-    private: PathBuf,
-    files: Copies,
-    bytes: u64,
-}
-
-impl Summary {
-    fn read(approved: Option<Arc<Cleanup>>) -> Self {
-        let mut summary = Self::default();
-        let data = minecraft::data_dir();
-        let private = minecraft::private_data_dir();
-
-        if let (Ok(data), Ok(private)) = (&data, &private) {
-            let cache = DownloadCache { data, private };
-            if let Some(approved) = approved {
-                let result = if *data == approved.data && *private == approved.private {
-                    cache.clean(&approved.files)
-                } else {
-                    Err(anyhow::anyhow!(tr!("清理清单已变化，请重新扫描。")))
-                };
-
-                if let Err(e) = result {
-                    summary.errors.push(e.to_string());
-                }
-            }
-
-            match cache.inspect() {
-                Ok(None) => summary.busy = true,
-                Ok(Some(files)) if !files.is_empty() => {
-                    summary.cleanup = Some(Arc::new(Cleanup {
-                        data: data.clone(),
-                        private: private.clone(),
-                        bytes: files.values().map(|v| v.0).sum(),
-                        files,
-                    }))
-                }
-                Ok(Some(_)) => {}
-                Err(e) => summary.errors.push(e.to_string()),
-            }
-        }
-
-        for (location, path) in [(Location::External, data), (Location::Private, private)] {
-            match path {
-                Ok(path) if summary.reports.iter().any(|(_, v)| v.root == path) => {}
-                Ok(path) => match storage::scan(&path) {
-                    Ok(report) => summary.reports.push((location, report)),
-                    Err(e) => summary.errors.push(format!("{} - {e}", path.display())),
-                },
-                Err(e) => summary.errors.push(e.to_string()),
-            }
-        }
-
-        summary.errors.dedup();
-        summary
-    }
-}
+use bamboo_ui_settings::directories::*;
 
 impl AppShell {
     pub(super) fn scan_directories(
@@ -608,7 +508,10 @@ fn path_actions(id: &str, path: &Path, exists: bool, cx: &Context<AppShell>) -> 
                 .variant(ButtonVariant::Ghost)
                 .state(ButtonState::disabled_if(!exists))
                 .on_click(cx.listener(move |v, _, _, cx| {
-                    if matches!(minecraft::snapshots::directory(&target, false), Ok(true)) {
+                    if matches!(
+                        crate::minecraft::snapshots::directory(&target, false),
+                        Ok(true)
+                    ) {
                         cx.open_with_system(&target);
                     } else {
                         v.notify_error(tr!("目录不可用，请重新扫描。"), cx);

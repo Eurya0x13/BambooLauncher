@@ -30,9 +30,9 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState,
-    SelectFieldState, StatusTone, checkbox, checkbox_mark, icon, palette, search_field_on,
-    select_field_on, status, tabs, tokens::*,
+    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState, StatusTone,
+    checkbox, checkbox_mark, icon, palette, search_field_on, select_field_on, status, tabs,
+    tokens::*,
 };
 
 use super::{

@@ -16,7 +16,7 @@ pub(super) mod controls;
 mod directories;
 pub(super) mod game;
 pub(super) mod update;
-mod wallpaper;
+use bamboo_ui_wallpaper as wallpaper;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum SettingsTab {

@@ -1,5 +1,6 @@
 use std::{env, fmt::Write, fs, path::PathBuf};
 
+use lua_src as _;
 use toml::Table;
 
 const DESIGN_SPEC: &str = "../../ui/assets/design/tokens.toml";
