@@ -13,7 +13,6 @@ bamboo-instance = { workspace = true }
 bamboo-modpack = { workspace = true }
 bamboo-modrinth = { workspace = true }
 bamboo-world = { workspace = true }
-hex = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

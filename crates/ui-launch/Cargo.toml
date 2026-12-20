@@ -5,17 +5,17 @@ edition = "2024"
 publish = false
 
 [dependencies]
+anyhow = { workspace = true }
+bamboo-design = { workspace = true }
 bamboo-diagnostics = { workspace = true }
+bamboo-i18n = { workspace = true }
 bamboo-install = { workspace = true }
 bamboo-launch = { workspace = true }
 bamboo-multiplayer = { workspace = true }
-chrono = { workspace = true, features = ["clock"] }
-anyhow = { workspace = true }
-bamboo-design = { workspace = true }
-bamboo-i18n = { workspace = true }
 bamboo-ui-model = { workspace = true }
 bamboo-ui-store = { workspace = true }
 bamboo-ui-widgets = { workspace = true }
+chrono = { workspace = true, features = ["clock"] }
 gpui-kit = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }

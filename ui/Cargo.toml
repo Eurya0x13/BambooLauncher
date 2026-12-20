@@ -7,38 +7,36 @@ edition = "2024"
 name = "bamboo_ui"
 
 [dependencies]
-bamboo-ui-storage = { workspace = true }
-bamboo-ui-accounts = { workspace = true }
-bamboo-ui-java = { workspace = true }
-bamboo-ui-create = { workspace = true }
-bamboo-ui-settings = { workspace = true }
-bamboo-ui-wallpaper = { workspace = true }
-bamboo-ui-multiplayer = { workspace = true }
-bamboo-ui-instances = { workspace = true }
-bamboo-ui-resources = { workspace = true }
-bamboo-ui-launch = { workspace = true }
-bamboo-ui-downloads = { workspace = true }
-bamboo-ui-home = { workspace = true }
-bamboo-ui-assets = { workspace = true }
-bamboo-ui-player = { workspace = true }
-bamboo-ui-widgets = { workspace = true }
-bamboo-ui-model = { workspace = true }
-bamboo-ui-store = { workspace = true }
-bamboo-design = { workspace = true }
 anyhow = { workspace = true }
 async-channel = { workspace = true }
 bamboo-core = { path = "../core" }
+bamboo-design = { workspace = true }
+bamboo-ui-accounts = { workspace = true }
+bamboo-ui-assets = { workspace = true }
+bamboo-ui-create = { workspace = true }
+bamboo-ui-downloads = { workspace = true }
+bamboo-ui-home = { workspace = true }
+bamboo-ui-instances = { workspace = true }
+bamboo-ui-java = { workspace = true }
+bamboo-ui-launch = { workspace = true }
+bamboo-ui-model = { workspace = true }
+bamboo-ui-multiplayer = { workspace = true }
+bamboo-ui-player = { workspace = true }
+bamboo-ui-resources = { workspace = true }
+bamboo-ui-settings = { workspace = true }
+bamboo-ui-storage = { workspace = true }
+bamboo-ui-store = { workspace = true }
+bamboo-ui-wallpaper = { workspace = true }
+bamboo-ui-widgets = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = { workspace = true }
 futures-util = { workspace = true }
 gpui-kit = { workspace = true }
 image = { workspace = true }
 log = { workspace = true }
-mlua = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-ureq = { workspace = true }
 url = { workspace = true }
 uuid = { version = "1", features = ["serde"] }
 
@@ -63,5 +61,3 @@ bamboo-ui-lua = { workspace = true }
 
 [dev-dependencies]
 zip = { workspace = true }
-hex = { workspace = true }
-sha1 = { workspace = true }

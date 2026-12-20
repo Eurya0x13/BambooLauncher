@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-bamboo-mod-icon = { workspace = true }
 anyhow = { workspace = true }
 bamboo-account = { workspace = true }
 bamboo-curseforge = { workspace = true }
@@ -20,6 +19,7 @@ bamboo-lan = { workspace = true }
 bamboo-launch = { workspace = true }
 bamboo-loaders = { workspace = true }
 bamboo-migration = { workspace = true }
+bamboo-mod-icon = { workspace = true }
 bamboo-modrinth = { workspace = true }
 bamboo-multiplayer = { workspace = true }
 bamboo-platform = { workspace = true }

@@ -5,16 +5,16 @@ edition = "2024"
 publish = false
 
 [dependencies]
-bamboo-instance = { workspace = true }
-bamboo-java = { workspace = true }
-bamboo-launch = { workspace = true }
-bamboo-storage = { workspace = true }
-bamboo-ui-storage = { workspace = true }
 anyhow = { workspace = true }
 bamboo-controls = { workspace = true }
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-java = { workspace = true }
+bamboo-launch = { workspace = true }
 bamboo-platform = { workspace = true }
+bamboo-storage = { workspace = true }
+bamboo-ui-storage = { workspace = true }
 bamboo-ui-widgets = { workspace = true }
 dirs = { workspace = true }
 gpui-kit = { workspace = true }

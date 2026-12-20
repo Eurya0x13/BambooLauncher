@@ -5,10 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
-bamboo-modrinth = { workspace = true }
 anyhow = { workspace = true }
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }
+bamboo-modrinth = { workspace = true }
 bamboo-ui-launch = { workspace = true }
 bamboo-ui-model = { workspace = true }
 bamboo-ui-store = { workspace = true }

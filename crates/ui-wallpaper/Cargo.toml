@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-bamboo-i18n = { workspace = true }
 anyhow = { workspace = true }
+bamboo-i18n = { workspace = true }
 gpui-kit = { workspace = true }
 image = { workspace = true }
 

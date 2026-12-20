@@ -136,151 +136,7 @@ strip = "none"
 [profile.fast.package."*"]
 debug = "line-tables-only"
 
-[profile.fast.package.bamboo-core]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-storage]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-mod-icon]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-accounts]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-java]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-create]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-wallpaper]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-settings]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-multiplayer]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-instances]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-resources]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-launch]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-downloads]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-home]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-lua]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-player]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-assets]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-widgets]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-store]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-ui-model]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-design]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-scripting]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-minecraft]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-migration]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-curseforge]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-modrinth]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-modpack]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-game]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-launch]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-diagnostics]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-lan]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-world]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-loaders]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-java]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-install]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-storage]
-debug = 2
-split-debuginfo = "unpacked"
-
-[profile.fast.package.bamboo-update]
+[profile.fast.package.bamboo-account]
 debug = 2
 split-debuginfo = "unpacked"
 
@@ -288,23 +144,27 @@ split-debuginfo = "unpacked"
 debug = 2
 split-debuginfo = "unpacked"
 
-[profile.fast.package.bamboo-multiplayer]
+[profile.fast.package.bamboo-core]
 debug = 2
 split-debuginfo = "unpacked"
 
-[profile.fast.package.bamboo-account]
+[profile.fast.package.bamboo-curseforge]
 debug = 2
 split-debuginfo = "unpacked"
 
-[profile.fast.package.bamboo-platform]
+[profile.fast.package.bamboo-design]
 debug = 2
 split-debuginfo = "unpacked"
 
-[profile.fast.package.bamboo-instance]
+[profile.fast.package.bamboo-diagnostics]
 debug = 2
 split-debuginfo = "unpacked"
 
 [profile.fast.package.bamboo-download]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-game]
 debug = 2
 split-debuginfo = "unpacked"
 
@@ -316,6 +176,146 @@ split-debuginfo = "unpacked"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-install]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-instance]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-java]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-lan]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-launch]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-launcher]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-loaders]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-migration]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-minecraft]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-mod-icon]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-modpack]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-modrinth]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-multiplayer]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-platform]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-scripting]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-storage]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-accounts]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-assets]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-create]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-downloads]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-home]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-instances]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-java]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-launch]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-lua]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-model]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-multiplayer]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-player]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-resources]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-settings]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-storage]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-store]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-wallpaper]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-widgets]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-update]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-world]
 debug = 2
 split-debuginfo = "unpacked"
