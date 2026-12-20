@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+test-support = ["bamboo-download/test-support"]
+
 [dependencies]
 anyhow = { workspace = true }
 bamboo-download = { workspace = true }

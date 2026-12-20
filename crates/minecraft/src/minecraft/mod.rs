@@ -1,7 +1,6 @@
 pub use bamboo_account::account;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 pub mod android_storage;
-pub(crate) mod artifact_download;
 pub use bamboo_curseforge::curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod dedup;
@@ -48,7 +47,7 @@ pub use bamboo_platform::{data_dir, private_data_dir};
 
 use bamboo_game::install;
 pub use bamboo_game::{InstalledVersion, required_java_for};
-use bamboo_install::{Control, files};
+use bamboo_install::Control;
 pub use bamboo_install::{PackRuntime, Progress, Stage};
 
 pub struct Job<T = InstallResult> {
@@ -264,14 +263,14 @@ impl Job {
 }
 
 impl<T: Send + 'static> Job<T> {
-    pub(crate) fn background(
+    pub fn background(
         name: &str,
         run: impl FnOnce() -> Result<T> + Send + 'static,
     ) -> Result<Self> {
         Self::spawn(DownloadOptions::default(), name, move |_| run())
     }
 
-    fn spawn(
+    pub fn spawn(
         options: DownloadOptions,
         name: &str,
         run: impl FnOnce(&Control) -> Result<T> + Send + 'static,
@@ -337,7 +336,7 @@ impl<T: Send + 'static> Job<T> {
         }
     }
 
-    pub(crate) fn wait_result(&self) -> Result<T> {
+    pub fn wait_result(&self) -> Result<T> {
         self.result.recv().context(tr!("下载任务意外中断"))?
     }
 
@@ -357,9 +356,9 @@ impl<T> Drop for Job<T> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/jobs.rs"]
+#[path = "../../../../test/core/minecraft/jobs.rs"]
 mod job_tests;
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/live_repair.rs"]
+#[path = "../../../../test/core/minecraft/live_repair.rs"]
 mod live_repair;

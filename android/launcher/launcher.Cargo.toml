@@ -57,6 +57,14 @@ debug = "line-tables-only"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-scripting]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-minecraft]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-migration]
 debug = 2
 split-debuginfo = "unpacked"

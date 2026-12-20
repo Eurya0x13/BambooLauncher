@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use mlua::{FromLuaMulti, Function, Lua, LuaOptions, StdLib, Table, Value, chunk::ChunkMode};
 
-use crate::minecraft::artifact_download::Downloader;
+use crate::artifact_download::Downloader;
 
 /// Makes `require("bamboo.downloader")` available to a Lua host with the package library.
 pub fn register_downloader(lua: &Lua, directory: PathBuf) -> mlua::Result<()> {
@@ -110,5 +110,5 @@ impl LuaRuntime {
 }
 
 #[cfg(test)]
-#[path = "../../test/core/scripting.rs"]
+#[path = "../../../test/core/scripting.rs"]
 mod tests;

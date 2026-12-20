@@ -21,10 +21,12 @@ bamboo-lan = { path = "crates/lan" }
 bamboo-launch = { path = "crates/launch" }
 bamboo-loaders = { path = "crates/loaders" }
 bamboo-migration = { path = "crates/migration" }
+bamboo-minecraft = { path = "crates/minecraft" }
 bamboo-modpack = { path = "crates/modpack" }
 bamboo-modrinth = { path = "crates/modrinth" }
 bamboo-multiplayer = { path = "crates/multiplayer" }
 bamboo-platform = { path = "crates/platform" }
+bamboo-scripting = { path = "crates/scripting" }
 bamboo-storage = { path = "crates/storage" }
 bamboo-update = { path = "crates/update" }
 bamboo-world = { path = "crates/world" }
@@ -112,6 +114,14 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-scripting]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-minecraft]
 debug = 2
 split-debuginfo = "unpacked"
 

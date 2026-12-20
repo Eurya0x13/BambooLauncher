@@ -1,0 +1,23 @@
+[package]
+name = "bamboo-scripting"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-controls = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-images = { workspace = true }
+bamboo-install = { workspace = true }
+bamboo-minecraft = { workspace = true }
+mlua = { workspace = true }
+serde = { workspace = true }
+tempfile = { workspace = true }
+url = { workspace = true }
+
+[dev-dependencies]
+bamboo-install = { workspace = true, features = ["test-support"] }
+hex = { workspace = true }
+sha1 = { workspace = true }
+zip = { workspace = true }

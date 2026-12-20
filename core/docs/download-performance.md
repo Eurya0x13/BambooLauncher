@@ -65,6 +65,6 @@ Linux x86_64 Release，本机回环，耗时单位为 ms。各行只对照相同
 
 ```sh
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-cargo test --locked --release -p bamboo-core --lib
-cargo test --locked --release -p bamboo-core --lib benchmark -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p bamboo-download -p bamboo-install --lib
+cargo test --locked --release -p bamboo-download -p bamboo-install --lib benchmark -- --ignored --nocapture --test-threads=1
 ```

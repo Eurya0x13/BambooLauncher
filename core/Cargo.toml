@@ -4,100 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bamboo-curseforge = { workspace = true }
-bamboo-game = { workspace = true }
-bamboo-migration = { workspace = true }
-bamboo-modrinth = { workspace = true }
-bamboo-diagnostics = { workspace = true }
-bamboo-lan = { workspace = true }
-bamboo-launch = { workspace = true }
-bamboo-install = { workspace = true }
-bamboo-java = { workspace = true }
-bamboo-loaders = { workspace = true }
-bamboo-world = { workspace = true }
-bamboo-account = { workspace = true }
 bamboo-controls = { workspace = true }
-bamboo-instance = { workspace = true }
-bamboo-multiplayer = { workspace = true }
-bamboo-platform = { workspace = true }
-bamboo-storage = { workspace = true }
-bamboo-update = { workspace = true }
 bamboo-download = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-images = { workspace = true }
-anyhow = { workspace = true }
-base64 = { workspace = true }
-chrono = { workspace = true }
-dirs = { workspace = true }
-flate2 = { workspace = true }
-image = { workspace = true }
-md-5 = { workspace = true }
-mlua = { workspace = true }
-futures-util = { workspace = true }
-hex = { workspace = true }
-reqwest = { workspace = true }
-tokio = { workspace = true }
-regex = { workspace = true }
-roxmltree = { workspace = true }
-semver = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha1 = { workspace = true }
-sha2 = { workspace = true }
-shlex = { workspace = true }
-tempfile = { workspace = true }
-tar = { workspace = true }
-toml = { workspace = true }
-ureq = { workspace = true }
-url = { workspace = true }
-uuid = { workspace = true }
-zip = { workspace = true }
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-sysinfo = { workspace = true }
-
-[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
-libc = { workspace = true }
-rustix = { workspace = true }
-
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-ash = { version = "0.38", default-features = false, features = ["loaded"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.14", features = ["randr"] }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.101", features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Gdi",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_JobObjects",
-    "Win32_System_LibraryLoader",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-    "Win32_UI_WindowsAndMessaging",
-] }
+bamboo-minecraft = { workspace = true }
+bamboo-scripting = { workspace = true }
+bamboo-update = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { workspace = true }
-object = { version = "0.40", default-features = false, features = [
-    "read_core",
-    "archive",
-    "elf",
-    "std",
-    "unaligned",
-] }
-xz2 = { workspace = true }
-
-[dev-dependencies]
-bamboo-download = { workspace = true, features = ["test-support"] }
-object = { version = "0.40", default-features = false, features = [
-    "read_core",
-    "archive",
-    "elf",
-    "std",
-    "unaligned",
-] }
-xz2 = { workspace = true }
+bamboo-platform = { workspace = true }

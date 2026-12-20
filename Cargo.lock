@@ -631,63 +631,14 @@ dependencies = [
 name = "bamboo-core"
 version = "0.1.0"
 dependencies = [
- "android-activity",
- "anyhow",
- "ash",
- "bamboo-account",
  "bamboo-controls",
- "bamboo-curseforge",
- "bamboo-diagnostics",
  "bamboo-download",
- "bamboo-game",
  "bamboo-i18n",
  "bamboo-images",
- "bamboo-install",
- "bamboo-instance",
- "bamboo-java",
- "bamboo-lan",
- "bamboo-launch",
- "bamboo-loaders",
- "bamboo-migration",
- "bamboo-modrinth",
- "bamboo-multiplayer",
+ "bamboo-minecraft",
  "bamboo-platform",
- "bamboo-storage",
+ "bamboo-scripting",
  "bamboo-update",
- "bamboo-world",
- "base64 0.22.1",
- "chrono",
- "dirs 7.0.0",
- "flate2",
- "futures-util",
- "hex",
- "image",
- "libc",
- "md-5 0.11.0",
- "mlua",
- "object",
- "regex",
- "reqwest",
- "roxmltree 0.21.2",
- "rustix",
- "semver",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.3",
- "shlex",
- "sysinfo 0.40.5",
- "tar",
- "tempfile",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "ureq",
- "url",
- "uuid",
- "windows-sys 0.101.0",
- "x11rb 0.14.0",
- "xz2",
- "zip",
 ]
 
 [[package]]
@@ -980,6 +931,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-minecraft"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-account",
+ "bamboo-curseforge",
+ "bamboo-diagnostics",
+ "bamboo-download",
+ "bamboo-game",
+ "bamboo-i18n",
+ "bamboo-images",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-java",
+ "bamboo-lan",
+ "bamboo-launch",
+ "bamboo-loaders",
+ "bamboo-migration",
+ "bamboo-modrinth",
+ "bamboo-multiplayer",
+ "bamboo-platform",
+ "bamboo-storage",
+ "bamboo-world",
+ "image",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "zip",
+]
+
+[[package]]
 name = "bamboo-modpack"
 version = "0.1.0"
 dependencies = [
@@ -1053,6 +1039,25 @@ dependencies = [
 [[package]]
 name = "bamboo-platform-build"
 version = "0.1.0"
+
+[[package]]
+name = "bamboo-scripting"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-controls",
+ "bamboo-i18n",
+ "bamboo-images",
+ "bamboo-install",
+ "bamboo-minecraft",
+ "hex",
+ "mlua",
+ "serde",
+ "sha1",
+ "tempfile",
+ "url",
+ "zip",
+]
 
 [[package]]
 name = "bamboo-storage"

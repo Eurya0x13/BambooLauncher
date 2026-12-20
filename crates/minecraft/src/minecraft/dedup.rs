@@ -182,5 +182,5 @@ fn share_ranges(source: &File, destination: &File, size: u64) -> io::Result<bool
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/dedup.rs"]
+#[path = "../../../../test/core/minecraft/dedup.rs"]
 mod tests;

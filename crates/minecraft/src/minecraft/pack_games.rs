@@ -223,5 +223,5 @@ fn update(path: &Path, change: impl FnOnce(&mut Index) -> bool) -> Result<Index>
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/pack_games.rs"]
+#[path = "../../../../test/core/minecraft/pack_games.rs"]
 mod tests;

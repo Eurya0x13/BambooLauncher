@@ -4,7 +4,8 @@ use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
 use url::Url;
 
-use super::{DownloadOptions, Job, Stage, files};
+use crate::minecraft::{DownloadOptions, Job, Stage};
+use bamboo_install::files;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -833,7 +833,7 @@ impl FileSpec {
 
         match &self.source {
             DownloadSource::Official(url) => mirror::choices(url, self.size, control),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             DownloadSource::VerifiedUrl(url) if url.starts_with("http://") => {
                 vec![(url.clone(), Policy::Loopback, 3, None)]
             }

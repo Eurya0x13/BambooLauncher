@@ -5,7 +5,7 @@ Java 运行时选择及游戏启动。业务接口可在桌面主机上独立执
 
 ## API 边界
 
-- [`download`](../src/download/mod.rs) 管理 Tokio 运行时、候选分发、传输、校验和续传。
+- [`download`](../../crates/download/src/download/mod.rs) 管理 Tokio 运行时、候选分发、传输、校验和续传。
   测试方法和结果见[下载性能对照](download-performance.md)。
 - `minecraft` 提供工作请求与结果。下载和安装通过 `Job` 与 `Progress` 读写状态。
   游戏启动使用 `launch::Request` 与 `launch::Event`。

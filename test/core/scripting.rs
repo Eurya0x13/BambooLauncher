@@ -122,8 +122,7 @@ fn native_download_binding_tracks_a_real_transfer_without_a_view() {
         stream.write_all(&body[len / 2..]).unwrap();
     });
 
-    let downloader =
-        crate::minecraft::artifact_download::Downloader::fixture(root.path().to_owned());
+    let downloader = crate::artifact_download::Downloader::fixture(root.path().to_owned());
     let lua = LuaRuntime::with_native_downloader(downloader).unwrap();
     let start = format!(
         r#"

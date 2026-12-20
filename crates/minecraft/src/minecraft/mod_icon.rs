@@ -124,5 +124,5 @@ pub fn thumbnail_at(path: &Path, edge: u32) -> Option<image::RgbaImage> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/mod_icon.rs"]
+#[path = "../../../../test/core/minecraft/mod_icon.rs"]
 mod tests;

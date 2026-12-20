@@ -1,6 +1,6 @@
 use mlua::{Lua, Table, Value};
 
-use crate::minecraft::artifact_download::Downloader;
+use crate::artifact_download::Downloader;
 
 use super::{Module, decode, native_error, task};
 

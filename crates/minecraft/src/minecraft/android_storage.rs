@@ -162,5 +162,5 @@ fn relocate_inner(
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/android_storage.rs"]
+#[path = "../../../../test/core/minecraft/android_storage.rs"]
 mod tests;
