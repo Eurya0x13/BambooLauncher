@@ -15,7 +15,7 @@ Measure the launcher process and the affected GPUI route. Android Minecraft runs
 | Slow version or loader list | [Instance creation](../../../ui/src/desktop/create.rs) | Check the range handed to each `uniform_list` row builder and work done before that callback, including filtering and format or allocation work. |
 | Slow resource query or scrolling | [Resource browser](../../../ui/src/desktop/resources.rs) | Time request, result delivery, and first rendered result separately. Hold response size, filters, selected item, and scroll input fixed. |
 | Images or covers | [Launcher asset loader](../../../ui/src/desktop/assets.rs) and [Home](../../../ui/src/desktop/home.rs) | Attribute network fetch, local read, decode, and rendered image use separately where observable. Profile cold and warm caches as distinct cases. |
-| Layout or interactive control | [PageScaffold](../../../ui/src/desktop/page_scaffold.rs) and [design system](../../../ui/src/design_system/) | Use Settings → Appearance → Component Preview to isolate a control, then repeat the normal page workflow with the same input. |
+| Layout or interactive control | [PageScaffold](../../../crates/design/src/page_scaffold.rs) and [design system](../../../crates/design/src/design_system/) | Use Settings → Appearance → Component Preview to isolate a control, then repeat the normal page workflow with the same input. |
 
 ## Compare builds
 

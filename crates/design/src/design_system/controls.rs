@@ -20,7 +20,7 @@ use super::{
     tokens::*,
 };
 
-pub(crate) fn tabs(
+pub fn tabs(
     id: &'static str,
     labels: &[&'static str],
     selected: usize,
@@ -263,7 +263,7 @@ impl RenderOnce for UnderlinedTabs {
     }
 }
 
-pub(crate) fn checkbox(
+pub fn checkbox(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,
@@ -283,7 +283,7 @@ pub(crate) fn checkbox(
         .on_change(on_change)
 }
 
-pub(crate) fn labeled_checkbox(
+pub fn labeled_checkbox(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,
@@ -299,7 +299,7 @@ pub(crate) fn labeled_checkbox(
         .child(TEXT_LABEL.centered_label(div(), label, 1.0))
 }
 
-pub(crate) fn choice_mark(selected: bool, cx: &App) -> Div {
+pub fn choice_mark(selected: bool, cx: &App) -> Div {
     let colors = palette(cx);
 
     div()
@@ -315,14 +315,14 @@ pub(crate) fn choice_mark(selected: bool, cx: &App) -> Div {
         })
 }
 
-pub(crate) fn checkbox_mark(checked: bool, cx: &App) -> Div {
+pub fn checkbox_mark(checked: bool, cx: &App) -> Div {
     choice_mark(checked, cx).when(!checked, |mark| {
         mark.border(STROKE_CONTROL)
             .border_color(palette(cx).border_control)
     })
 }
 
-pub(crate) fn toggle(
+pub fn toggle(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,
@@ -419,7 +419,7 @@ pub(super) fn focus_outline(color: Hsla) -> Div {
         .border_color(color)
 }
 
-pub(crate) fn progress(
+pub fn progress(
     id: impl Into<ElementId>,
     label: &'static str,
     fraction: f32,
@@ -449,7 +449,7 @@ pub(crate) fn progress(
         .child(progress_fill(id, fraction, colors.accent))
 }
 
-pub(crate) fn progress_fill(id: ElementId, fraction: f32, color: Hsla) -> impl IntoElement {
+pub fn progress_fill(id: ElementId, fraction: f32, color: Hsla) -> impl IntoElement {
     ProgressFill {
         id,
         fraction,
@@ -480,18 +480,14 @@ impl RenderOnce for ProgressFill {
     }
 }
 
-pub(crate) fn loading_spinner(size: Pixels, cx: &App) -> impl IntoElement {
+pub fn loading_spinner(size: Pixels, cx: &App) -> impl IntoElement {
     Spinner::new()
         .icon(Icon::new(IconName::LoaderCircle))
         .with_size(size)
         .color(palette(cx).accent)
 }
 
-pub(crate) fn loading_indicator(
-    id: &'static str,
-    message: &'static str,
-    cx: &App,
-) -> impl IntoElement {
+pub fn loading_indicator(id: &'static str, message: &'static str, cx: &App) -> impl IntoElement {
     let colors = palette(cx);
 
     TEXT_LABEL.apply(
@@ -509,7 +505,7 @@ pub(crate) fn loading_indicator(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum StatusTone {
+pub enum StatusTone {
     Neutral,
     Active,
     Success,
@@ -518,7 +514,7 @@ pub(crate) enum StatusTone {
 }
 
 impl StatusTone {
-    pub(crate) fn marker(self) -> Option<IconName> {
+    pub fn marker(self) -> Option<IconName> {
         match self {
             Self::Success => Some(IconName::Check),
             Self::Warning => Some(IconName::TriangleAlert),
@@ -527,7 +523,7 @@ impl StatusTone {
         }
     }
 
-    pub(crate) fn color(self, colors: Palette) -> Hsla {
+    pub fn color(self, colors: Palette) -> Hsla {
         match self {
             Self::Neutral => colors.text_muted,
             Self::Active | Self::Success => colors.accent,
@@ -537,7 +533,7 @@ impl StatusTone {
     }
 }
 
-pub(crate) fn status_text(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
+pub fn status_text(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
     TEXT_LABEL
         .apply(
             div()
@@ -549,7 +545,7 @@ pub(crate) fn status_text(label: impl Into<SharedString>, tone: StatusTone, cx: 
         })
 }
 
-pub(crate) fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
+pub fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App) -> Div {
     let label = label.into();
     let Some(marker) = tone.marker() else {
         return status_text(label, tone, cx);
@@ -571,7 +567,7 @@ pub(crate) fn status(label: impl Into<SharedString>, tone: StatusTone, cx: &App)
     )
 }
 
-pub(crate) fn tag(
+pub fn tag(
     label: impl Into<SharedString>,
     glyph: Option<impl IntoElement>,
     parent_selected: bool,
@@ -597,7 +593,7 @@ pub(crate) fn tag(
     )
 }
 
-pub(crate) fn scrollable(
+pub fn scrollable(
     id: impl Into<ElementId>,
     scroll: &ScrollHandle,
     content: impl IntoElement,
@@ -623,7 +619,7 @@ pub(crate) fn scrollable(
         .child(Scrollbar::vertical(scroll).id("viewport-scrollbar"))
 }
 
-pub(crate) fn list_scrollbar(element: UniformList, scroll: &UniformListScrollHandle) -> Div {
+pub fn list_scrollbar(element: UniformList, scroll: &UniformListScrollHandle) -> Div {
     div()
         .relative()
         .flex()

@@ -18,7 +18,7 @@ use super::tokens::{
 use super::{IconName, StatusTone, control_glyph, palette, status};
 use crate::i18n::LanguageChanged;
 
-pub(crate) fn localized_placeholder(
+pub fn localized_placeholder(
     message: &'static str,
     window: &mut Window,
     cx: &mut Context<InputState>,
@@ -31,14 +31,14 @@ pub(crate) fn localized_placeholder(
 }
 
 #[derive(Clone, PartialEq)]
-pub(crate) struct Choice<T> {
-    pub(crate) value: T,
+pub struct Choice<T> {
+    pub value: T,
     label: SharedString,
     localize: bool,
 }
 
 impl<T> Choice<T> {
-    pub(crate) fn new(value: T, label: impl Into<SharedString>) -> Self {
+    pub fn new(value: T, label: impl Into<SharedString>) -> Self {
         Self {
             value,
             label: label.into(),
@@ -46,7 +46,7 @@ impl<T> Choice<T> {
         }
     }
 
-    pub(crate) fn localized(value: T, message: &'static str) -> Self {
+    pub fn localized(value: T, message: &'static str) -> Self {
         Self {
             value,
             label: message.into(),
@@ -77,9 +77,9 @@ impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {
     }
 }
 
-pub(crate) type SelectFieldState<T> = SelectState<Vec<Choice<T>>>;
+pub type SelectFieldState<T> = SelectState<Vec<Choice<T>>>;
 
-pub(crate) fn new_select<T: Clone + PartialEq + 'static>(
+pub fn new_select<T: Clone + PartialEq + 'static>(
     choices: Vec<Choice<T>>,
     value: T,
     window: &mut Window,
@@ -93,7 +93,7 @@ pub(crate) fn new_select<T: Clone + PartialEq + 'static>(
     })
 }
 
-pub(crate) fn text_field(
+pub fn text_field(
     id: &'static str,
     label: &'static str,
     state: &Entity<InputState>,
@@ -103,7 +103,7 @@ pub(crate) fn text_field(
     text_field_on(id, label, state, error, palette(cx).surface, cx)
 }
 
-pub(crate) fn text_field_on(
+pub fn text_field_on(
     id: &'static str,
     label: &'static str,
     state: &Entity<InputState>,
@@ -118,7 +118,7 @@ pub(crate) fn text_field_on(
     field(id, label, FieldFrame::new(input, state, cx), error, cx)
 }
 
-pub(crate) fn search_field(
+pub fn search_field(
     id: &'static str,
     label: &'static str,
     visible_label: bool,
@@ -128,7 +128,7 @@ pub(crate) fn search_field(
     search_field_on(id, label, visible_label, state, palette(cx).surface, cx)
 }
 
-pub(crate) fn search_field_on(
+pub fn search_field_on(
     id: &'static str,
     label: &'static str,
     visible_label: bool,
@@ -169,7 +169,7 @@ fn standard_input(
     )
 }
 
-pub(crate) fn technical_field(
+pub fn technical_field(
     id: &'static str,
     label: &'static str,
     state: &Entity<TextareaState>,
@@ -194,7 +194,7 @@ pub(crate) fn technical_field(
     )
 }
 
-pub(crate) fn select_field<T: Clone + PartialEq + 'static>(
+pub fn select_field<T: Clone + PartialEq + 'static>(
     id: &'static str,
     label: &'static str,
     placeholder: &'static str,
@@ -204,7 +204,7 @@ pub(crate) fn select_field<T: Clone + PartialEq + 'static>(
     select_field_on(id, label, placeholder, state, palette(cx).surface, cx)
 }
 
-pub(crate) fn select_field_on<T: Clone + PartialEq + 'static>(
+pub fn select_field_on<T: Clone + PartialEq + 'static>(
     id: &'static str,
     label: &'static str,
     placeholder: &'static str,
@@ -216,7 +216,7 @@ pub(crate) fn select_field_on<T: Clone + PartialEq + 'static>(
     field(id, label, FieldFrame::new(select, state, cx), None, cx)
 }
 
-pub(crate) fn menu_field<T: Clone + PartialEq + 'static>(
+pub fn menu_field<T: Clone + PartialEq + 'static>(
     id: &'static str,
     label: &'static str,
     state: &Entity<SelectFieldState<T>>,

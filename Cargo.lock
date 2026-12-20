@@ -663,6 +663,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-design"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "bamboo-i18n",
+ "gpui-kit",
+ "log",
+ "mlua",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
 name = "bamboo-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -860,6 +876,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "bamboo-core",
+ "bamboo-design",
  "chrono",
  "dirs 7.0.0",
  "futures-util",
@@ -875,7 +892,6 @@ dependencies = [
  "serde_json",
  "sha1",
  "tempfile",
- "toml 1.2.3+spec-1.1.0",
  "ureq",
  "url",
  "uuid",

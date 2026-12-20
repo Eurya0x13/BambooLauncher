@@ -3,34 +3,29 @@ use gpui_kit::{
     point, px, rems, rgb, rgba, size,
 };
 
-pub(crate) fn ui_length(length: Pixels) -> Rems {
+pub fn ui_length(length: Pixels) -> Rems {
     rems(f32::from(length) / 16.)
 }
 
-pub(crate) struct TextStyle {
+pub struct TextStyle {
     pub(super) size: Pixels,
-    pub(crate) line_height: Pixels,
+    pub line_height: Pixels,
     weight: FontWeight,
 }
 
 impl TextStyle {
-    pub(crate) fn apply<T: Styled>(&self, element: T) -> T {
+    pub fn apply<T: Styled>(&self, element: T) -> T {
         self.apply_scaled(element, 1.0)
     }
 
-    pub(crate) fn apply_scaled<T: Styled>(&self, element: T, scale: f32) -> T {
+    pub fn apply_scaled<T: Styled>(&self, element: T, scale: f32) -> T {
         element
             .text_size(ui_length(self.size * scale))
             .line_height(ui_length(self.line_height * scale))
             .font_weight(self.weight)
     }
 
-    pub(crate) fn centered_label(
-        &self,
-        element: Div,
-        label: impl Into<SharedString>,
-        scale: f32,
-    ) -> Div {
+    pub fn centered_label(&self, element: Div, label: impl Into<SharedString>, scale: f32) -> Div {
         let label = label.into();
 
         // A single line's font metrics include space outside the visible glyphs.

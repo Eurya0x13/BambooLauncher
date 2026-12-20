@@ -79,12 +79,12 @@ pub(super) fn ease_out(t: f32) -> f32 {
 
 // Signed translation: cross the resting position once, then settle without
 // moving the hit target again. Opacity always uses a monotonic curve.
-pub(crate) fn settle_offset(t: f32) -> f32 {
+pub fn settle_offset(t: f32) -> f32 {
     let remaining = 1. - t;
     remaining * remaining * (2.5 * remaining - 1.5)
 }
 
-pub(crate) fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f32 {
+pub fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f32 {
     let elapsed = now.duration_since(started);
     if elapsed >= duration {
         return 1.;
@@ -96,14 +96,14 @@ pub(crate) fn motion_progress(started: Instant, now: Instant, duration: Duration
 // Keep the currently painted displacement on interruption. The new content
 // gets a small directional cue even when the previous slide was almost done.
 #[derive(Clone, Copy)]
-pub(crate) struct Slide {
+pub struct Slide {
     started: Instant,
     from: Pixels,
     cue: Pixels,
 }
 
 impl Slide {
-    pub(crate) fn start(previous: Option<Self>, offset: Pixels, now: Instant) -> Self {
+    pub fn start(previous: Option<Self>, offset: Pixels, now: Instant) -> Self {
         match previous.and_then(|s| s.sample(now)) {
             Some(from) => Self {
                 started: now,
@@ -118,7 +118,7 @@ impl Slide {
         }
     }
 
-    pub(crate) fn sample(self, now: Instant) -> Option<Pixels> {
+    pub fn sample(self, now: Instant) -> Option<Pixels> {
         let t = now.duration_since(self.started).as_secs_f32() / MOTION_NORMAL.as_secs_f32();
         if t >= 1. {
             return None;
@@ -129,12 +129,7 @@ impl Slide {
     }
 }
 
-pub(crate) fn selection_amount(
-    id: ElementId,
-    selected: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> f32 {
+pub fn selection_amount(id: ElementId, selected: bool, window: &mut Window, cx: &mut App) -> f32 {
     let now = Instant::now();
     let target = if selected { 1. } else { 0. };
 
@@ -153,7 +148,7 @@ pub(crate) fn selection_amount(
     next.sample(now, window).0
 }
 
-pub(crate) fn disclosure_body(
+pub fn disclosure_body(
     id: impl Into<ElementId>,
     content: Option<impl IntoElement>,
 ) -> impl IntoElement {
@@ -212,7 +207,7 @@ impl RenderOnce for DisclosureBody {
     }
 }
 
-pub(crate) fn menu_open_up(
+pub fn menu_open_up(
     id: impl Into<ElementId>,
     menu: impl IntoElement + Styled + 'static,
 ) -> impl IntoElement {
@@ -223,14 +218,14 @@ pub(crate) fn menu_open_up(
     )
 }
 
-pub(crate) fn popup_entry<T: Styled>(panel: T, amount: f32) -> T {
+pub fn popup_entry<T: Styled>(panel: T, amount: f32) -> T {
     panel
         .relative()
         .top(SPACE_S1 * (1. - amount))
         .opacity(0.84 + 0.16 * amount)
 }
 
-pub(crate) fn state_feedback(started: Option<Instant>, element: Div) -> impl IntoElement {
+pub fn state_feedback(started: Option<Instant>, element: Div) -> impl IntoElement {
     StateFeedback { started, element }
 }
 
@@ -257,5 +252,5 @@ impl RenderOnce for StateFeedback {
 }
 
 #[cfg(test)]
-#[path = "../../../test/ui/design_system/motion.rs"]
+#[path = "../../../../test/ui/design_system/motion.rs"]
 mod tests;

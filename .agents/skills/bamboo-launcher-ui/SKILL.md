@@ -5,7 +5,7 @@ description: Implement or review BambooLauncher UI in Rust and GPUI. Use for des
 
 # BambooLauncher UI
 
-Use the repository's design system as the implementation reference. Start at the desktop or Android UI entry point, then follow the shared routes in `ui/src/desktop/` and the controls in `ui/src/design_system/`. Verify GPUI Kit APIs against the dependency resolution for the selected platform. [Design system](../../../ui/docs/DESIGN_SYSTEM.md) - [Desktop entry point](../../../ui/src/main.rs) - [Android UI entry point](../../../ui/src/android.rs)
+Use the repository's design system as the implementation reference. Start at the desktop or Android UI entry point, then follow the shared routes in `ui/src/desktop/` and the controls in `crates/design/src/design_system/`. Verify GPUI Kit APIs against the dependency resolution for the selected platform. [Design system](../../../ui/docs/DESIGN_SYSTEM.md) - [Desktop entry point](../../../ui/src/main.rs) - [Android UI entry point](../../../ui/src/android.rs)
 
 Implement and verify page changes directly in Rust and GPUI through the normal launcher routes. Use the live GPUI route as the baseline for existing layouts. Historical HTML previews document earlier decisions. Preserve separately labeled design proposals and release checks.
 
@@ -27,7 +27,7 @@ Implement and verify page changes directly in Rust and GPUI through the normal l
 
 ## Android top bar
 
-- Use the shared `AppShell` across pages. Register page navigation with `PageScaffold::place_back` and `Button::back`, or `subpage` for nested views. Keep the logo and Bamboo Launcher name in the global top bar on every page. Render “← Parent › Current page” inside the page heading on desktop and Android. The arrow and parent share a single unframed button. Use `Button::topbar_icon` for icon actions. [AppShell](../../../ui/src/desktop/app_shell.rs) - [PageScaffold](../../../ui/src/desktop/page_scaffold.rs) - [Button](../../../ui/src/design_system/button.rs)
+- Use the shared `AppShell` across pages. Register page navigation with `PageScaffold::place_back` and `Button::back`, or `subpage` for nested views. Keep the logo and Bamboo Launcher name in the global top bar on every page. Render “← Parent › Current page” inside the page heading on desktop and Android. The arrow and parent share a single unframed button. Use `Button::topbar_icon` for icon actions. [AppShell](../../../ui/src/desktop/app_shell.rs) - [PageScaffold](../../../crates/design/src/page_scaffold.rs) - [Button](../../../crates/design/src/design_system/button.rs)
 - Use the shared tokens for the 38 dp bar, 12 dp base side padding, and 28 dp visible button height. Icon buttons center a 28 dp outline in each adjoining 40 dp touch slot. Check the 12 dp gap between outlines and the 18 dp clearance at the right edge when no extra inset applies. [Top-bar contract](../../../ui/docs/DESIGN_SYSTEM.md#顶栏尺寸与安全区) - [Design tokens](../../../ui/assets/design/tokens.toml)
 - Use the Android inset adapter to check each side cutout against the top-bar content band. Apply the side safe inset if the cutout overlaps the band or the platform reports an inset without valid bounds. Keep waterfall insets and the top safe inset. Use the full safe insets for the sidebar and page body. Verify the bar with a side-centered cutout and a cutout that overlaps the bar. [Android inset adapter](../../../ui/src/android_insets.rs)
 

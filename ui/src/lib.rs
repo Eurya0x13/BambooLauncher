@@ -4,10 +4,9 @@ extern crate bamboo_core;
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(target_os = "android")]
-mod android_insets;
-mod design_system;
+use bamboo_design::android_insets;
+use bamboo_design::{design_system, i18n};
 mod desktop;
-mod i18n;
 #[cfg(not(target_os = "android"))]
 mod lua_ui;
 

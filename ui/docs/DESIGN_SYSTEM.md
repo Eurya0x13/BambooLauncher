@@ -547,7 +547,7 @@ Android 仅接管从角色预览画布内开始的单指拖动，移出画布可
 
 选中反馈使用共享按钮的底色。下载暂停或继续时过渡对应任务的强调线。首页实例摘要、资源结果和状态图标从 76% 淡入。仅实际状态变化触发反馈，文件名和百分比更新不会重播。GPUI Kit 0.11.0 的 Select 下拉沿用内置 150 ms 过渡、自动放置、键盘导航和滚动行为。
 
-[页面框架](../src/desktop/page_scaffold.rs) - [标签组件](../src/design_system/controls.rs) - [控件动效](../src/design_system/motion.rs) - [动效 token](../assets/design/tokens.toml)
+[页面框架](../../crates/design/src/page_scaffold.rs) - [标签组件](../../crates/design/src/design_system/controls.rs) - [控件动效](../../crates/design/src/design_system/motion.rs) - [动效 token](../assets/design/tokens.toml)
 
 ### 无障碍与可读性
 
@@ -582,7 +582,7 @@ Android 仅接管从角色预览画布内开始的单指拖动，移出画布可
 - **刘海避让。** 顶栏保留系统的顶部安全边距。左右两侧分别判断对应的刘海矩形是否与 38 dp 的顶栏内容区相交，相交的一侧加上系统给出的边距。矩形与顶栏分离时，该侧只保留瀑布屏安全边距和基础留白。系统提供侧边安全边距但缺少对应的有效矩形时，保留该安全边距。侧栏和正文使用完整的安全区。
 - **底部导航。** 背景铺到屏幕边缘。页面有固定底栏时由底栏避让导航栏，否则正文和详情栏共同避让。滚动内容在安全区内裁切，下方还有内容时边缘轻微渐隐。
 - **系统返回。** 长按菜单或弹出菜单打开时，先收起菜单，再处理弹窗和页面返回。游戏触控键与布局编辑器取底部系统栏和强制手势区域的较大值，游戏画面保持全屏。
-- **跨页面实现。** 页面使用 `AppShell` 挂载顶栏，`PageScaffold::place_back` 接入页面返回，嵌套子页通过 `PageScaffold::subpage` 更新标题与目标。其他顶栏图标操作使用 `Button::topbar_icon`。尺寸从 `tokens.toml` 读取，刘海边距由 Android 适配层计算。 [AppShell](../src/desktop/app_shell.rs) - [PageScaffold](../src/desktop/page_scaffold.rs) - [Button](../src/design_system/button.rs) - [Android 安全区](../src/android_insets.rs) - [设计 token](../assets/design/tokens.toml)
+- **跨页面实现。** 页面使用 `AppShell` 挂载顶栏，`PageScaffold::place_back` 接入页面返回，嵌套子页通过 `PageScaffold::subpage` 更新标题与目标。其他顶栏图标操作使用 `Button::topbar_icon`。尺寸从 `tokens.toml` 读取，刘海边距由 Android 适配层计算。 [AppShell](../src/desktop/app_shell.rs) - [PageScaffold](../../crates/design/src/page_scaffold.rs) - [Button](../../crates/design/src/design_system/button.rs) - [Android 安全区](../../crates/design/src/android_insets.rs) - [设计 token](../assets/design/tokens.toml)
 
 #### 窄屏页头
 
@@ -591,7 +591,7 @@ Android 仅接管从角色预览画布内开始的单指拖动，移出画布可
 
 #### 短屏工作区
 
-[WorkspaceLayout](../src/desktop/page_scaffold.rs) 按窗口安全区计算可用宽高。左右刘海各扣除一次，工作区宽度包含两侧页边距。比如 800 × 360 dp 横屏、单侧刘海 28 dp，工作区为 628 dp。宽度只决定内容能否并排，高度决定页头和正文之间的留白。
+[WorkspaceLayout](../../crates/design/src/page_scaffold.rs) 按窗口安全区计算可用宽高。左右刘海各扣除一次，工作区宽度包含两侧页边距。比如 800 × 360 dp 横屏、单侧刘海 28 dp，工作区为 628 dp。宽度只决定内容能否并排，高度决定页头和正文之间的留白。
 
 - 安全高度低于 420 dp 时，页头上、下留白最多为 s2，标题和工具栏的间距为 s1。长标题在单行内省略，标签栏允许横向滚动。表单弹窗外边距和内边距收至 s4，内容溢出时滚动。
 - 单行输入框、搜索框、选择框与同排的标准按钮共用 Medium 外框高度。验收时在非聚焦状态比较上下两条边，不包含焦点环。
@@ -646,7 +646,7 @@ Android 宿主 ──┘   └──> bamboo-core
 | 区域 | 职责 |
 | --- | --- |
 | `gpui-kit` | GPUI runtime 和上游基础行为、控件、焦点、浮层与主题能力。优先复用已经符合需求的行为。 |
-| `ui/src/design_system/` | 语义 token、主题映射、通用组件属性、布局、平台输入和上游控件映射。 |
+| `crates/design/src/design_system/` | 语义 token、主题映射、通用组件属性、布局、平台输入和上游控件映射。 |
 | `ui/src/desktop/` | 共享页面、路由、框架和实例、资源、下载、运行时与账户的领域组件。 |
 | `core/` | 提供业务请求、进度、错误和结果。 |
 
@@ -693,7 +693,7 @@ Android 宿主 ──┘   └──> bamboo-core
 ## 10 机器可读规范
 
 设计数值由 [tokens.toml](../assets/design/tokens.toml) 定义。
-`ui/build.rs` 生成 GPUI 使用的常量，`scripts/ui/check_theme.py` 读取同一文件检查
+`crates/design/build.rs` 生成 GPUI 使用的常量，`scripts/ui/check_theme.py` 读取同一文件检查
 主题角色和对比度。`schema_version` 表示数据结构，`spec_version` 表示实施基线。
 `defaults_status`、`layout.desktop_flows_status` 和 `android` 分别记录
 默认值、桌面流程和 Android 横屏的验收状态。

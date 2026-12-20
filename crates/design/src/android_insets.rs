@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use gpui_kit::{Context, Edges, Pixels, Window, px};
 
-use crate::{design_system::tokens::SHELL_TOPBAR_HEIGHT, desktop::AppShell};
+use crate::design_system::tokens::SHELL_TOPBAR_HEIGHT;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Cutout {
@@ -25,7 +25,7 @@ static CUTOUT: Mutex<CutoutState> = Mutex::new(CutoutState {
     updates: None,
 });
 
-pub(crate) fn observe(cx: &mut Context<AppShell>) {
+pub fn observe<T: 'static>(cx: &mut Context<T>) {
     let (sender, receiver) = async_channel::bounded(1);
     CUTOUT.lock().unwrap_or_else(|e| e.into_inner()).updates = Some(sender);
     cx.spawn(async move |shell, cx| {
@@ -38,7 +38,7 @@ pub(crate) fn observe(cx: &mut Context<AppShell>) {
     .detach();
 }
 
-pub(crate) fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
+pub fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
     let scale = window.scale_factor();
     let cutout = CUTOUT.lock().unwrap_or_else(|e| e.into_inner()).physical;
     let to_dp = |physical| px(physical as f32 / scale);

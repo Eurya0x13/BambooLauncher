@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::{Appearance, controls::focus_outline, palette, tokens::*};
 
-pub(crate) fn square_slider(
+pub fn square_slider(
     state: &Entity<SliderState>,
     focus: &FocusHandle,
     label: impl Into<SharedString>,
@@ -24,7 +24,7 @@ pub(crate) fn square_slider(
 }
 
 #[derive(IntoElement)]
-pub(crate) struct SquareSlider {
+pub struct SquareSlider {
     state: Entity<SliderState>,
     focus: FocusHandle,
     label: SharedString,
@@ -32,7 +32,7 @@ pub(crate) struct SquareSlider {
 }
 
 impl SquareSlider {
-    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+    pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }

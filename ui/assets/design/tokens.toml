@@ -499,7 +499,11 @@ inset_dp = 2
 
 [rules]
 max_emphasized_actions_per_task_group = 1
-allowed_raw_style_paths = ["ui/assets/design/tokens.toml", "ui/src/design_system/tokens.rs", "ui/src/design_system/theme.rs"]
+allowed_raw_style_paths = [
+    "ui/assets/design/tokens.toml",
+    "crates/design/src/design_system/tokens.rs",
+    "crates/design/src/design_system/theme.rs",
+]
 launcher_ui_forbidden_style_imports = ["gpui_kit::base", "gpui_kit::component"]
 raw_style_kinds = ["color", "spacing", "typography", "radius", "stroke", "shadow", "motion_duration"]
 required_for_new_component = ["semantic_tokens", "stable_id", "theme_coverage", "applicable_input_states", "workflow_example"]

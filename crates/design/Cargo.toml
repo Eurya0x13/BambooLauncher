@@ -1,0 +1,23 @@
+[package]
+name = "bamboo-design"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-i18n = { workspace = true }
+gpui-kit = { workspace = true }
+mlua = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+async-channel = { workspace = true }
+log = { workspace = true }
+
+[build-dependencies]
+toml = { workspace = true }

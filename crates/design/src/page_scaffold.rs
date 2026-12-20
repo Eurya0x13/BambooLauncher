@@ -19,7 +19,7 @@ use crate::design_system::{
 
 // The left cutout lives inside the sidebar. Subtract each inset only once.
 #[derive(Clone, Copy)]
-pub(super) struct WorkspaceLayout {
+pub struct WorkspaceLayout {
     pub compact: bool,
     pub short: bool,
     pub sidebar: Pixels,
@@ -66,7 +66,7 @@ impl WorkspaceLayout {
 }
 
 #[derive(IntoElement)]
-pub(super) struct PageScaffold {
+pub struct PageScaffold {
     id: ElementId,
     title: SharedString,
     large_title: bool,
@@ -96,14 +96,14 @@ pub(super) struct PageScaffold {
     short: bool,
 }
 
-pub(super) struct PageActivity {
+pub struct PageActivity {
     pub id: ElementId,
     pub message: SharedString,
     pub meter: Option<(&'static str, f32)>,
 }
 
 impl PageActivity {
-    pub(super) fn new(id: impl Into<ElementId>, message: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, message: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
             message: message.into(),
@@ -111,7 +111,7 @@ impl PageActivity {
         }
     }
 
-    pub(super) fn with_progress(mut self, label: &'static str, done: usize, total: usize) -> Self {
+    pub fn with_progress(mut self, label: &'static str, done: usize, total: usize) -> Self {
         self.meter = (total > 0).then(|| (label, done.min(total) as f32 / total as f32));
         self
     }
@@ -124,7 +124,7 @@ struct PageFooter {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum PageMotion {
+pub enum PageMotion {
     MainPage,
     Forward,
     Back,
@@ -139,14 +139,14 @@ pub(super) enum PageMotion {
 }
 
 impl PageMotion {
-    pub(super) fn slide_from(start_offset: Pixels) -> Self {
+    pub fn slide_from(start_offset: Pixels) -> Self {
         Self::Body {
             event: Instant::now(),
             start_offset,
         }
     }
 
-    pub(super) fn between_tabs(previous: usize, selected: usize) -> Self {
+    pub fn between_tabs(previous: usize, selected: usize) -> Self {
         Self::Tab {
             selected,
             start_offset: if selected > previous {
@@ -241,11 +241,7 @@ impl PageEntry {
 }
 
 impl PageScaffold {
-    pub(super) fn new(
-        id: impl Into<ElementId>,
-        title: impl Into<SharedString>,
-        padding: Pixels,
-    ) -> Self {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, padding: Pixels) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
@@ -277,87 +273,87 @@ impl PageScaffold {
         }
     }
 
-    pub(super) fn frame_width(mut self, width: Pixels) -> Self {
+    pub fn frame_width(mut self, width: Pixels) -> Self {
         self.frame_width = Some(width);
         self
     }
 
-    pub(super) fn header_padding(mut self, top: Pixels, bottom: Pixels) -> Self {
+    pub fn header_padding(mut self, top: Pixels, bottom: Pixels) -> Self {
         self.header_top = top;
         self.header_bottom = bottom;
         self
     }
 
-    pub(super) fn body_bottom(mut self, padding: Pixels) -> Self {
+    pub fn body_bottom(mut self, padding: Pixels) -> Self {
         self.body_bottom = padding;
         self
     }
 
-    pub(super) fn large_title(mut self, enabled: bool) -> Self {
+    pub fn large_title(mut self, enabled: bool) -> Self {
         self.large_title = enabled;
         self
     }
 
-    pub(super) fn section_number(mut self, number: &'static str) -> Self {
+    pub fn section_number(mut self, number: &'static str) -> Self {
         self.section_number = Some(number);
         self
     }
 
-    pub(super) fn title_companion(mut self, element: Option<impl IntoElement>) -> Self {
+    pub fn title_companion(mut self, element: Option<impl IntoElement>) -> Self {
         self.title_companion = element.map(IntoElement::into_any_element);
         self
     }
 
-    pub(super) fn place_back(&mut self, button: Button) {
+    pub fn place_back(&mut self, button: Button) {
         self.back = Some(button);
     }
 
-    pub(super) fn subpage(&mut self, title: &'static str, button: Button) {
+    pub fn subpage(&mut self, title: &'static str, button: Button) {
         self.title = title.into();
         self.place_back(button);
     }
 
     // Only the current page contributes work indicators. The shell lays them out
     // outside the scroll container, independently of timed notifications.
-    pub(super) fn add_activity(&mut self, activity: PageActivity) {
+    pub fn add_activity(&mut self, activity: PageActivity) {
         self.activities.push(activity);
     }
 
-    pub(super) fn take_activities(&mut self) -> Vec<PageActivity> {
+    pub fn take_activities(&mut self) -> Vec<PageActivity> {
         std::mem::take(&mut self.activities)
     }
 
-    pub(super) fn identity(mut self, image: impl IntoElement, subtitle: impl IntoElement) -> Self {
+    pub fn identity(mut self, image: impl IntoElement, subtitle: impl IntoElement) -> Self {
         self.image = Some(image.into_any_element());
         self.subtitle = Some(subtitle.into_any_element());
         self
     }
 
-    pub(super) fn actions(mut self, actions: impl IntoElement) -> Self {
+    pub fn actions(mut self, actions: impl IntoElement) -> Self {
         self.actions = Some(actions.into_any_element());
         self
     }
 
-    pub(super) fn optional_toolbar(mut self, toolbar: Option<AnyElement>) -> Self {
+    pub fn optional_toolbar(mut self, toolbar: Option<AnyElement>) -> Self {
         self.toolbar = toolbar;
         self
     }
 
-    pub(super) fn toolbar(mut self, toolbar: impl IntoElement) -> Self {
+    pub fn toolbar(mut self, toolbar: impl IntoElement) -> Self {
         self.toolbar = Some(toolbar.into_any_element());
         self
     }
 
-    pub(super) fn separated(mut self) -> Self {
+    pub fn separated(mut self) -> Self {
         self.separated = true;
         self
     }
 
-    pub(super) fn footer(self, content: impl IntoElement) -> Self {
+    pub fn footer(self, content: impl IntoElement) -> Self {
         self.with_footer(content, Pixels::ZERO, SPACE_S3)
     }
 
-    pub(super) fn instance_footer(self, content: impl IntoElement) -> Self {
+    pub fn instance_footer(self, content: impl IntoElement) -> Self {
         let summary_height =
             TEXT_H1.line_height + SPACE_S1 + TEXT_CAPTION.line_height + STROKE_DIVIDER * 2.;
         self.with_footer(content, summary_height.max(BUTTON_MEDIUM), SPACE_S2)
@@ -377,22 +373,22 @@ impl PageScaffold {
         self
     }
 
-    pub(super) fn inspector(mut self, inspector: impl IntoElement) -> Self {
+    pub fn inspector(mut self, inspector: impl IntoElement) -> Self {
         self.inspector = Some(inspector.into_any_element());
         self
     }
 
-    pub(super) fn body_header(mut self, header: Option<impl IntoElement>) -> Self {
+    pub fn body_header(mut self, header: Option<impl IntoElement>) -> Self {
         self.body_header = header.map(IntoElement::into_any_element);
         self
     }
 
-    pub(super) fn body(mut self, body: impl IntoElement) -> Self {
+    pub fn body(mut self, body: impl IntoElement) -> Self {
         self.body.push(body.into_any_element());
         self
     }
 
-    pub(super) fn in_workspace(
+    pub fn in_workspace(
         mut self,
         layout: WorkspaceLayout,
         motion: Option<PageMotion>,
@@ -412,13 +408,13 @@ impl PageScaffold {
         self
     }
 
-    pub(super) fn track_scroll(mut self, scroll: &ScrollHandle) -> Self {
+    pub fn track_scroll(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
         self
     }
 
     // A virtual list takes the available height and owns its own scroll position.
-    pub(super) fn fixed_body(mut self) -> Self {
+    pub fn fixed_body(mut self) -> Self {
         self.fixed_body = true;
         self
     }

@@ -14,45 +14,45 @@ use super::tokens::{Palette, RADIUS_NONE, TEXT_BODY};
 const UI_FONT: &str = "Google Sans";
 const MONO_FONT: &str = "Google Sans Code";
 
-pub(crate) fn register_fonts(cx: &App) {
+pub fn register_fonts(cx: &App) {
     cx.text_system()
         .add_fonts(vec![
             Cow::Borrowed(include_bytes!(
-                "../../assets/fonts/google-sans/GoogleSans-Regular.ttf"
+                "../../../../ui/assets/fonts/google-sans/GoogleSans-Regular.ttf"
             )),
             Cow::Borrowed(include_bytes!(
-                "../../assets/fonts/google-sans/GoogleSans-Medium.ttf"
+                "../../../../ui/assets/fonts/google-sans/GoogleSans-Medium.ttf"
             )),
             Cow::Borrowed(include_bytes!(
-                "../../assets/fonts/google-sans/GoogleSans-SemiBold.ttf"
+                "../../../../ui/assets/fonts/google-sans/GoogleSans-SemiBold.ttf"
             )),
             Cow::Borrowed(include_bytes!(
-                "../../assets/fonts/google-sans-code/GoogleSansCode[wght].ttf"
+                "../../../../ui/assets/fonts/google-sans-code/GoogleSansCode[wght].ttf"
             )),
         ])
         .expect("register bundled Google Sans fonts");
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Appearance {
+pub enum Appearance {
     Dark,
     Light,
 }
 
 impl Appearance {
-    pub(crate) fn current(cx: &App) -> Self {
+    pub fn current(cx: &App) -> Self {
         match Theme::global(cx).mode {
             ThemeMode::Dark => Self::Dark,
             ThemeMode::Light => Self::Light,
         }
     }
 
-    pub(crate) fn apply(self, cx: &mut App) {
+    pub fn apply(self, cx: &mut App) {
         self.apply_palette(self.default_palette(), cx);
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn sync_native(cx: &App) {
+    pub fn sync_native(cx: &App) {
         let colors = palette(cx);
         crate::android::set_native_appearance(
             cx,
@@ -87,7 +87,7 @@ impl Appearance {
         );
     }
 
-    pub(crate) fn apply_palette(self, colors: Palette, cx: &mut App) {
+    pub fn apply_palette(self, colors: Palette, cx: &mut App) {
         let mode = match self {
             Self::Dark => ThemeMode::Dark,
             Self::Light => ThemeMode::Light,
@@ -165,7 +165,7 @@ impl Appearance {
         }
     }
 
-    pub(crate) fn default_palette(self) -> Palette {
+    pub fn default_palette(self) -> Palette {
         match self {
             Self::Dark => Palette::dark(),
             Self::Light => Palette::light(),
@@ -180,7 +180,7 @@ fn android_argb(color: gpui_kit::Hsla) -> i32 {
     u32::from(gpui_kit::Rgba::from(color)).rotate_right(8) as i32
 }
 
-pub(crate) fn panel_selection_fill(surface: Hsla, colors: Palette) -> Hsla {
+pub fn panel_selection_fill(surface: Hsla, colors: Palette) -> Hsla {
     if surface.a < 1. {
         colors.accent.opacity(0.16)
     } else {
@@ -188,6 +188,6 @@ pub(crate) fn panel_selection_fill(surface: Hsla, colors: Palette) -> Hsla {
     }
 }
 
-pub(crate) fn palette(cx: &App) -> Palette {
+pub fn palette(cx: &App) -> Palette {
     *cx.global::<Palette>()
 }

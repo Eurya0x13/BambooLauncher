@@ -3,11 +3,11 @@ use gpui_kit::{App, IntoElement, ParentElement as _, Styled as _, div, img};
 use super::Appearance;
 use super::tokens::{BUTTON_SMALL, ICON_LARGE, RADIUS_NONE};
 
-pub(crate) fn bamboo_mark(cx: &App) -> impl IntoElement {
+pub fn bamboo_mark(cx: &App) -> impl IntoElement {
     scaled_bamboo_mark(cx, 1.0)
 }
 
-pub(crate) fn scaled_bamboo_mark(cx: &App, scale: f32) -> impl IntoElement {
+pub fn scaled_bamboo_mark(cx: &App, scale: f32) -> impl IntoElement {
     let asset = match Appearance::current(cx) {
         Appearance::Light => "desktop/bamboo-light.png",
         Appearance::Dark => "desktop/bamboo-dark.png",

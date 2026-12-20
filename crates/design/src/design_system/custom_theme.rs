@@ -24,7 +24,7 @@ const MAX_SOURCE_SIZE: u64 = 64 * 1024;
 #[cfg(test)]
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ThemeDefinition {
+pub struct ThemeDefinition {
     name: String,
     #[serde(default)]
     dark: BTreeMap<String, String>,
@@ -33,8 +33,8 @@ pub(crate) struct ThemeDefinition {
 }
 
 #[cfg(test)]
-pub(crate) struct CustomTheme {
-    pub(crate) name: String,
+pub struct CustomTheme {
+    pub name: String,
     dark: Palette,
     light: Palette,
 }
@@ -68,7 +68,7 @@ impl ThemeDefinition {
         Ok(lua.from_value(definition)?)
     }
 
-    pub(crate) fn resolve(&self) -> Result<CustomTheme> {
+    pub fn resolve(&self) -> Result<CustomTheme> {
         let name = self.name.trim();
         ensure!(
             !name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control),
@@ -89,7 +89,7 @@ impl ThemeDefinition {
 
 #[cfg(test)]
 impl CustomTheme {
-    pub(crate) fn load(path: &Path) -> Result<Option<Self>> {
+    pub fn load(path: &Path) -> Result<Option<Self>> {
         let file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -118,7 +118,7 @@ fn read_theme(file: File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(crate) fn resolve_palette(
+pub fn resolve_palette(
     appearance: Appearance,
     overrides: &BTreeMap<String, String>,
 ) -> Result<Palette> {
@@ -157,5 +157,5 @@ pub(crate) fn resolve_palette(
 }
 
 #[cfg(test)]
-#[path = "../../../test/ui/design_system/custom_theme.rs"]
+#[path = "../../../../test/ui/design_system/custom_theme.rs"]
 mod tests;

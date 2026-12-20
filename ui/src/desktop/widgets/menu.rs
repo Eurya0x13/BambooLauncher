@@ -73,7 +73,7 @@ impl RenderOnce for PointerMenu {
 
                                         window.capture_long_press(&state);
                                         #[cfg(target_os = "android")]
-                                        crate::android::long_press_feedback(cx);
+                                        bamboo_design::android::long_press_feedback(cx);
                                         show(event.start_position, window, cx);
                                     } else if !window.has_long_press_capture(&state) {
                                         return;

@@ -17,7 +17,7 @@ mod model;
 mod multiplayer;
 mod overlay;
 mod pack_update;
-mod page_scaffold;
+use bamboo_design::page_scaffold;
 mod resources;
 mod settings;
 mod store;

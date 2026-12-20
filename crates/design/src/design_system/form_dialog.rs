@@ -11,7 +11,7 @@ use super::tokens::{
     SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_BODY, TEXT_H2, modal_shadow,
 };
 
-pub(crate) fn form_dialog(
+pub fn form_dialog(
     title: &'static str,
     focus: &FocusHandle,
     content: impl IntoElement,
@@ -22,7 +22,7 @@ pub(crate) fn form_dialog(
     FormDialog::new(title, focus).render(content, on_cancel, window, cx)
 }
 
-pub(crate) struct FormDialog<'a> {
+pub struct FormDialog<'a> {
     title: &'static str,
     focus: &'a FocusHandle,
     before: Option<AnyElement>,
@@ -31,7 +31,7 @@ pub(crate) struct FormDialog<'a> {
 }
 
 impl<'a> FormDialog<'a> {
-    pub(crate) fn new(title: &'static str, focus: &'a FocusHandle) -> Self {
+    pub fn new(title: &'static str, focus: &'a FocusHandle) -> Self {
         Self {
             title,
             focus,
@@ -41,22 +41,22 @@ impl<'a> FormDialog<'a> {
         }
     }
 
-    pub(crate) fn exit_progress(mut self, progress: f32) -> Self {
+    pub fn exit_progress(mut self, progress: f32) -> Self {
         self.exit = progress;
         self
     }
 
-    pub(crate) fn leading(mut self, element: Option<impl IntoElement>) -> Self {
+    pub fn leading(mut self, element: Option<impl IntoElement>) -> Self {
         self.before = element.map(IntoElement::into_any_element);
         self
     }
 
-    pub(crate) fn trailing(mut self, element: impl IntoElement) -> Self {
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.after = Some(element.into_any_element());
         self
     }
 
-    pub(crate) fn render(
+    pub fn render(
         self,
         content: impl IntoElement,
         on_cancel: impl Fn(&mut Window, &mut App) + 'static,

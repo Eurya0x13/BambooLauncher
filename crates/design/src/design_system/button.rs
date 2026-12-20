@@ -27,7 +27,7 @@ use super::tokens::{
 use gpui_kit::assets::IconName;
 
 #[derive(Clone, Copy, Default)]
-pub(crate) enum ButtonVariant {
+pub enum ButtonVariant {
     Primary,
     #[default]
     Secondary,
@@ -40,7 +40,7 @@ pub(crate) enum ButtonVariant {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) enum ControlSize {
+pub enum ControlSize {
     Small,
     #[default]
     Medium,
@@ -56,7 +56,7 @@ impl ControlSize {
 }
 
 impl ButtonState {
-    pub(crate) fn disabled_if(disabled: bool) -> Self {
+    pub fn disabled_if(disabled: bool) -> Self {
         if disabled {
             Self::Disabled
         } else {
@@ -66,7 +66,7 @@ impl ButtonState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ButtonState {
+pub enum ButtonState {
     #[default]
     Ready,
     Loading,
@@ -163,7 +163,7 @@ enum SelectionStyle {
 
 /// Small controls use an optical weight of their own. Keep a stable SVG path so
 /// GPUI can reuse its rasterized mask across rows, colors and repaints.
-pub(crate) fn control_glyph(name: IconName, size: Pixels) -> Icon {
+pub fn control_glyph(name: IconName, size: Pixels) -> Icon {
     if size > gpui_kit::px(20.) {
         return Icon::new(name);
     }
@@ -180,19 +180,19 @@ pub(crate) fn control_glyph(name: IconName, size: Pixels) -> Icon {
     Icon::default().path(path)
 }
 
-pub(crate) fn icon(name: IconName) -> impl IntoElement {
+pub fn icon(name: IconName) -> impl IntoElement {
     scaled_icon(name, 1.0)
 }
 
-pub(crate) fn scaled_icon(name: IconName, scale: f32) -> impl IntoElement {
+pub fn scaled_icon(name: IconName, scale: f32) -> impl IntoElement {
     control_glyph(name, ICON_MEDIUM * scale).size(ui_length(ICON_MEDIUM * scale))
 }
 
-pub(crate) fn inline_icon(name: IconName) -> impl IntoElement {
+pub fn inline_icon(name: IconName) -> impl IntoElement {
     control_glyph(name, ICON_INLINE).size(ui_length(ICON_INLINE))
 }
 
-pub(crate) fn play_icon() -> impl IntoElement {
+pub fn play_icon() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |bounds, (), window, _| {
@@ -220,7 +220,7 @@ pub(crate) fn play_icon() -> impl IntoElement {
 }
 
 #[derive(IntoElement)]
-pub(crate) struct Button {
+pub struct Button {
     id: ElementId,
     label: SharedString,
     content: ButtonContent,
@@ -242,7 +242,7 @@ pub(crate) struct Button {
 }
 
 impl Button {
-    pub(crate) fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::from_parts(id.into(), label.into(), ButtonContent::Text)
     }
 
@@ -270,7 +270,7 @@ impl Button {
         }
     }
 
-    pub(crate) fn icon_only(
+    pub fn icon_only(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         icon: IconName,
@@ -278,7 +278,7 @@ impl Button {
         Self::from_parts(id.into(), label.into(), ButtonContent::Icon(icon))
     }
 
-    pub(crate) fn topbar_icon(
+    pub fn topbar_icon(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         icon: IconName,
@@ -286,13 +286,13 @@ impl Button {
         Self::icon_only(id, label, icon).topbar()
     }
 
-    pub(crate) fn topbar(mut self) -> Self {
+    pub fn topbar(mut self) -> Self {
         self.compact_topbar = cfg!(target_os = "android");
         self.layout_scale(SHELL_SCALE)
             .variant(ButtonVariant::Outline)
     }
 
-    pub(crate) fn with_content(
+    pub fn with_content(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         content: impl IntoElement,
@@ -304,7 +304,7 @@ impl Button {
         )
     }
 
-    pub(crate) fn labeled_icon(
+    pub fn labeled_icon(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         glyph: IconName,
@@ -312,7 +312,7 @@ impl Button {
         Self::labeled_icon_scaled(id, label, glyph, 1.0)
     }
 
-    pub(crate) fn labeled_icon_scaled(
+    pub fn labeled_icon_scaled(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         glyph: IconName,
@@ -329,7 +329,7 @@ impl Button {
         .layout_scale(scale)
     }
 
-    pub(crate) fn labeled_glyph(
+    pub fn labeled_glyph(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         glyph: impl IntoElement,
@@ -345,12 +345,12 @@ impl Button {
         )
     }
 
-    pub(crate) fn layout_scale(mut self, scale: f32) -> Self {
+    pub fn layout_scale(mut self, scale: f32) -> Self {
         self.layout_scale = scale;
         self
     }
 
-    pub(crate) fn forward_link(id: &'static str, label: &'static str) -> Self {
+    pub fn forward_link(id: &'static str, label: &'static str) -> Self {
         let content = div()
             .flex()
             .items_center()
@@ -364,7 +364,7 @@ impl Button {
             .variant(ButtonVariant::AccentGhost)
     }
 
-    pub(crate) fn back(id: &'static str, destination: &'static str) -> Self {
+    pub fn back(id: &'static str, destination: &'static str) -> Self {
         let label = tr_format!("返回{}", destination);
         let content = div()
             .flex()
@@ -379,83 +379,83 @@ impl Button {
             .variant(ButtonVariant::AccentGhost)
     }
 
-    pub(crate) fn footer_action(self) -> Self {
+    pub fn footer_action(self) -> Self {
         self.tile()
             .size(ControlSize::Medium)
             .min_width(FOOTER_ACTION_MIN_WIDTH)
     }
 
-    pub(crate) fn track_focus(mut self, focus: &FocusHandle) -> Self {
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
         self
     }
 
-    pub(crate) fn selected(mut self, selected: bool) -> Self {
+    pub fn selected(mut self, selected: bool) -> Self {
         self.selection = Some((selected, SelectionStyle::Outline));
         self
     }
 
-    pub(crate) fn selected_on_panel(mut self, selected: bool, panel: Hsla) -> Self {
+    pub fn selected_on_panel(mut self, selected: bool, panel: Hsla) -> Self {
         self.selection_panel = Some(panel);
         self.selected(selected)
     }
 
-    pub(crate) fn selected_in_content(mut self, selected: bool) -> Self {
+    pub fn selected_in_content(mut self, selected: bool) -> Self {
         self.selection = Some((selected, SelectionStyle::Content));
         self
     }
 
-    pub(crate) fn selected_row(mut self, selected: bool) -> Self {
+    pub fn selected_row(mut self, selected: bool) -> Self {
         self.selection = Some((selected, SelectionStyle::Row));
         self
     }
 
-    pub(crate) fn padding(mut self, horizontal: Pixels, vertical: Pixels) -> Self {
+    pub fn padding(mut self, horizontal: Pixels, vertical: Pixels) -> Self {
         self.padding = Some((horizontal, vertical));
         self
     }
 
-    pub(crate) fn full_width(mut self) -> Self {
+    pub fn full_width(mut self) -> Self {
         self.full_width = true;
         self
     }
 
-    pub(crate) fn surface_opacity(mut self, opacity: f32) -> Self {
+    pub fn surface_opacity(mut self, opacity: f32) -> Self {
         self.surface_opacity = opacity;
         self
     }
 
-    pub(crate) fn min_width(mut self, width: Pixels) -> Self {
+    pub fn min_width(mut self, width: Pixels) -> Self {
         self.minimum_width = width.max(CONTROL_DESKTOP_MIN_TARGET);
         self
     }
 
-    pub(crate) fn fill_height(mut self, minimum: Pixels) -> Self {
+    pub fn fill_height(mut self, minimum: Pixels) -> Self {
         self.fill_height = Some(minimum);
         self
     }
 
-    pub(crate) fn tile(mut self) -> Self {
+    pub fn tile(mut self) -> Self {
         self.tile = true;
         self
     }
 
-    pub(crate) fn variant(mut self, variant: ButtonVariant) -> Self {
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
         self
     }
 
-    pub(crate) fn size(mut self, size: ControlSize) -> Self {
+    pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
         self
     }
 
-    pub(crate) fn state(mut self, state: ButtonState) -> Self {
+    pub fn state(mut self, state: ButtonState) -> Self {
         self.state = state;
         self
     }
 
-    pub(crate) fn on_click(
+    pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
