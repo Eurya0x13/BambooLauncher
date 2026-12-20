@@ -1,8 +1,5 @@
-use crate::minecraft::{
-    self,
-    storage::{self, Report},
-};
-use bamboo_ui_instances::storage::{Copies, DownloadCache};
+use bamboo_storage::storage::{self, Report};
+use bamboo_ui_storage::{Copies, DownloadCache};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 #[derive(Default)]
@@ -52,8 +49,8 @@ pub struct Cleanup {
 impl Summary {
     pub fn read(approved: Option<Arc<Cleanup>>) -> Self {
         let mut summary = Self::default();
-        let data = minecraft::data_dir();
-        let private = minecraft::private_data_dir();
+        let data = bamboo_platform::data_dir();
+        let private = bamboo_platform::private_data_dir();
 
         if let (Ok(data), Ok(private)) = (&data, &private) {
             let cache = DownloadCache { data, private };

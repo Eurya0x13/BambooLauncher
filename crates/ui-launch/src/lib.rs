@@ -10,10 +10,8 @@ use bamboo_design::{
     },
     page_scaffold::PageScaffold,
 };
-use bamboo_minecraft::minecraft::{
-    self, Progress, Stage,
-    launch::{self, LaunchControl, Phase},
-};
+use bamboo_install::{Progress, Stage};
+use bamboo_launch::launch::{self, LaunchControl, Phase};
 use bamboo_ui_model::{
     Route,
     model::{AccountKind, Instance, ItemId, Library},
@@ -128,7 +126,7 @@ impl CheckResult {
 
 #[derive(Clone, Default)]
 pub struct Overrides {
-    pub server: Option<minecraft::multiplayer::ServerAddress>,
+    pub server: Option<bamboo_multiplayer::multiplayer::ServerAddress>,
     pub exclusions: Option<launch::safe::Exclusions>,
     pub account: Option<uuid::Uuid>,
 }

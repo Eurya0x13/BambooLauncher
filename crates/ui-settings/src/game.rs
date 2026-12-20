@@ -15,14 +15,11 @@ use crate::{
         palette, square_slider, technical_field, tokens::*,
     },
     i18n::{LanguageChanged, LanguagePreference},
-    minecraft::{
-        self,
-        settings::{
-            GameDownloadSource, GameOptions, GlobalSettings, GraphicsApi, InstanceOptions,
-            Isolation, JavaChoice, JavaScheduling, MemoryInfo, MemoryMode, MemorySetting,
-            OpenGlRenderer, Priority, VulkanDriver, WindowMode, jvm_arguments,
-        },
-    },
+};
+use bamboo_instance::settings::{
+    GameDownloadSource, GameOptions, GlobalSettings, GraphicsApi, InstanceOptions, Isolation,
+    JavaChoice, JavaScheduling, MemoryInfo, MemoryMode, MemorySetting, OpenGlRenderer, Priority,
+    VulkanDriver, WindowMode, jvm_arguments,
 };
 
 use bamboo_ui_widgets::{column, muted, panel_on, row, select};
@@ -59,7 +56,7 @@ pub struct Platform {
     #[cfg(target_os = "linux")]
     pub vulkan_candidates: Vec<PathBuf>,
     #[cfg(target_os = "linux")]
-    pub adapters: Vec<minecraft::launch::vulkan::gpu::Adapter>,
+    pub adapters: Vec<bamboo_launch::launch::vulkan::gpu::Adapter>,
     #[cfg(target_os = "android")]
     pub mesa_driver: Option<&'static str>,
     #[cfg(not(target_os = "android"))]
@@ -100,7 +97,7 @@ impl GameSettings {
             #[cfg(not(target_os = "android"))]
             java: Vec::new(),
             #[cfg(target_os = "android")]
-            java: minecraft::java::ANDROID_JAVA_VERSIONS
+            java: bamboo_java::java::ANDROID_JAVA_VERSIONS
                 .into_iter()
                 .map(|major| JavaEntry {
                     choice: JavaChoice::Major(major),
@@ -116,7 +113,7 @@ impl GameSettings {
         self.platform.get_or_insert_with(|| {
             #[cfg(not(target_os = "android"))]
             {
-                let platform = minecraft::launch::HostOptions::read();
+                let platform = bamboo_launch::launch::HostOptions::read();
 
                 Platform {
                     borderless: platform.borderless,
@@ -142,7 +139,7 @@ impl GameSettings {
 
     pub fn java_label(&self, choice: &JavaChoice, required: Option<u8>) -> String {
         #[cfg(target_os = "android")]
-        let required = required.and_then(minecraft::java::android_auto_java);
+        let required = required.and_then(bamboo_java::java::android_auto_java);
         match choice {
             JavaChoice::Auto => required.map_or_else(
                 || tr!("自动选择").into(),

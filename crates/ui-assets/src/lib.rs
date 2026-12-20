@@ -17,7 +17,7 @@ use gpui_kit::{
 
 use bamboo_design::design_system::{IconName, palette};
 use bamboo_images as images;
-use bamboo_minecraft::minecraft::{self, modrinth};
+use bamboo_modrinth::modrinth;
 use bamboo_ui_model::model::{InstalledMod, ItemId};
 use bamboo_ui_widgets::mark;
 
@@ -251,7 +251,7 @@ impl Asset for InstalledModIcon {
             cx.remove_asset::<Self>(&oldest);
         }
 
-        async move { minecraft::mod_icon::thumbnail_at(&source.path, source.edge).map(render_icon) }
+        async move { bamboo_mod_icon::thumbnail_at(&source.path, source.edge).map(render_icon) }
     }
 }
 

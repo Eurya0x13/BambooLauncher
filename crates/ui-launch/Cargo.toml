@@ -5,11 +5,14 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bamboo-diagnostics = { workspace = true }
+bamboo-install = { workspace = true }
+bamboo-launch = { workspace = true }
+bamboo-multiplayer = { workspace = true }
 chrono = { workspace = true, features = ["clock"] }
 anyhow = { workspace = true }
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }
-bamboo-minecraft = { workspace = true }
 bamboo-ui-model = { workspace = true }
 bamboo-ui-store = { workspace = true }
 bamboo-ui-widgets = { workspace = true }

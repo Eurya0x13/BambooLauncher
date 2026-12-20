@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bamboo-mod-icon = { workspace = true }
 anyhow = { workspace = true }
 bamboo-account = { workspace = true }
 bamboo-curseforge = { workspace = true }
@@ -12,7 +13,6 @@ bamboo-diagnostics = { workspace = true }
 bamboo-download = { workspace = true }
 bamboo-game = { workspace = true }
 bamboo-i18n = { workspace = true }
-bamboo-images = { workspace = true }
 bamboo-install = { workspace = true }
 bamboo-instance = { workspace = true }
 bamboo-java = { workspace = true }
@@ -25,17 +25,14 @@ bamboo-multiplayer = { workspace = true }
 bamboo-platform = { workspace = true }
 bamboo-storage = { workspace = true }
 bamboo-world = { workspace = true }
-image = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }
-toml = { workspace = true }
-zip = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
-libc = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+zip = { workspace = true }
 bamboo-download = { workspace = true, features = ["test-support"] }

@@ -892,6 +892,7 @@ dependencies = [
  "bamboo-ui-player",
  "bamboo-ui-resources",
  "bamboo-ui-settings",
+ "bamboo-ui-storage",
  "bamboo-ui-store",
  "bamboo-ui-wallpaper",
  "bamboo-ui-widgets",
@@ -974,7 +975,6 @@ dependencies = [
  "bamboo-download",
  "bamboo-game",
  "bamboo-i18n",
- "bamboo-images",
  "bamboo-install",
  "bamboo-instance",
  "bamboo-java",
@@ -982,18 +982,28 @@ dependencies = [
  "bamboo-launch",
  "bamboo-loaders",
  "bamboo-migration",
+ "bamboo-mod-icon",
  "bamboo-modrinth",
  "bamboo-multiplayer",
  "bamboo-platform",
  "bamboo-storage",
  "bamboo-world",
- "image",
- "libc",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-mod-icon"
+version = "0.1.0"
+dependencies = [
+ "bamboo-images",
+ "image",
+ "serde_json",
+ "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "zip",
 ]
@@ -1028,6 +1038,7 @@ dependencies = [
  "futures-util",
  "hex",
  "image",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
@@ -1125,7 +1136,8 @@ version = "0.1.0"
 dependencies = [
  "bamboo-design",
  "bamboo-images",
- "bamboo-minecraft",
+ "bamboo-mod-icon",
+ "bamboo-modrinth",
  "bamboo-ui-model",
  "bamboo-ui-widgets",
  "futures-util",
@@ -1190,7 +1202,7 @@ dependencies = [
  "anyhow",
  "bamboo-design",
  "bamboo-i18n",
- "bamboo-minecraft",
+ "bamboo-modrinth",
  "bamboo-ui-launch",
  "bamboo-ui-model",
  "bamboo-ui-store",
@@ -1219,8 +1231,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bamboo-design",
+ "bamboo-diagnostics",
  "bamboo-i18n",
- "bamboo-minecraft",
+ "bamboo-install",
+ "bamboo-launch",
+ "bamboo-multiplayer",
  "bamboo-ui-model",
  "bamboo-ui-store",
  "bamboo-ui-widgets",
@@ -1294,9 +1309,11 @@ dependencies = [
 name = "bamboo-ui-resources"
 version = "0.1.0"
 dependencies = [
+ "bamboo-curseforge",
  "bamboo-design",
  "bamboo-i18n",
- "bamboo-minecraft",
+ "bamboo-instance",
+ "bamboo-modrinth",
  "bamboo-ui-assets",
  "bamboo-ui-model",
  "bamboo-ui-widgets",
@@ -1311,12 +1328,27 @@ dependencies = [
  "bamboo-controls",
  "bamboo-design",
  "bamboo-i18n",
- "bamboo-minecraft",
+ "bamboo-instance",
+ "bamboo-java",
+ "bamboo-launch",
  "bamboo-platform",
- "bamboo-ui-instances",
+ "bamboo-storage",
+ "bamboo-ui-storage",
  "bamboo-ui-widgets",
  "dirs 7.0.0",
  "gpui-kit",
+]
+
+[[package]]
+name = "bamboo-ui-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "bamboo-storage",
+ "bamboo-ui-store",
+ "bamboo-world",
+ "tempfile",
 ]
 
 [[package]]
@@ -1324,9 +1356,16 @@ name = "bamboo-ui-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bamboo-game",
  "bamboo-i18n",
- "bamboo-minecraft",
+ "bamboo-instance",
+ "bamboo-launch",
+ "bamboo-migration",
+ "bamboo-modrinth",
+ "bamboo-platform",
+ "bamboo-storage",
  "bamboo-ui-model",
+ "bamboo-world",
  "gpui-kit",
  "hex",
  "log",

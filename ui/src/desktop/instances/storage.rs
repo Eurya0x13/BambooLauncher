@@ -1,7 +1,7 @@
 use super::*;
 use crate::{design_system::loading_indicator, minecraft};
 use anyhow::ensure;
-pub(in crate::desktop) use bamboo_ui_instances::storage::*;
+pub(in crate::desktop) use bamboo_ui_storage::*;
 
 impl AppShell {
     pub(super) fn load_tool_storage(&mut self, id: ItemId, cx: &mut Context<Self>) {

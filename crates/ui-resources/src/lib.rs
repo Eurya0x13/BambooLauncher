@@ -12,7 +12,7 @@ use bamboo_design::design_system;
 use bamboo_design::design_system::{
     Choice, InputState, SelectFieldState, motion_progress, palette, tokens::*,
 };
-use bamboo_minecraft::minecraft::Loader;
+use bamboo_instance::Loader;
 use bamboo_ui_model::{
     DetailTab, Route,
     catalog::ResourceKind,

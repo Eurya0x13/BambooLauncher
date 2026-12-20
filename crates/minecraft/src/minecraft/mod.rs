@@ -3,7 +3,7 @@ pub use bamboo_account::account;
 pub mod android_storage;
 pub use bamboo_curseforge::curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub mod dedup;
+pub use bamboo_modrinth::dedup;
 pub use bamboo_diagnostics::diagnostics;
 
 pub use bamboo_instance::game_directory;
@@ -15,7 +15,7 @@ use bamboo_loaders as loaders;
 use bamboo_instance::manifest;
 pub use bamboo_migration::migration;
 
-pub mod mod_icon;
+pub use bamboo_mod_icon as mod_icon;
 pub use bamboo_modrinth::modrinth;
 pub use bamboo_multiplayer::multiplayer;
 

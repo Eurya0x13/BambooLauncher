@@ -4,7 +4,6 @@ extern crate bamboo_i18n;
 pub mod export;
 pub mod organize;
 pub mod rows;
-pub mod storage;
 
 use bamboo_design::design_system::{Choice, InputState, SelectFieldState};
 use bamboo_ui_model::{

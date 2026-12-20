@@ -5,9 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bamboo-mod-icon = { workspace = true }
+bamboo-modrinth = { workspace = true }
 bamboo-design = { workspace = true }
 bamboo-images = { workspace = true }
-bamboo-minecraft = { workspace = true }
 bamboo-ui-model = { workspace = true }
 bamboo-ui-widgets = { workspace = true }
 futures-util = { workspace = true }

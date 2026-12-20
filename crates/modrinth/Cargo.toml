@@ -30,3 +30,6 @@ zip = { workspace = true }
 
 [dev-dependencies]
 bamboo-download = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = { workspace = true }

@@ -2,7 +2,7 @@ pub mod playtime;
 
 use super::{CheckResult, LaunchSession, LaunchState, PHASES, phase_name};
 use bamboo_design::design_system::{StatusTone, tokens::*};
-use bamboo_minecraft::minecraft::diagnostics;
+use bamboo_diagnostics::diagnostics;
 use bamboo_ui_store::store;
 use bamboo_ui_widgets::{muted, row};
 use chrono::{Local, Utc};
@@ -176,7 +176,7 @@ impl Capture {
             started: Utc::now().timestamp_millis(),
             crashes: content.join("game/crash-reports"),
             logs: [
-                SourceLog::new(crate::minecraft::launch::log_path(instance), OUTPUT_LOG),
+                SourceLog::new(bamboo_launch::launch::log_path(instance), OUTPUT_LOG),
                 SourceLog::new(
                     content.join("game").join("logs").join("latest.log"),
                     GAME_LOG,

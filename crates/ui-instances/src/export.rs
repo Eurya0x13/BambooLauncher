@@ -5,7 +5,7 @@ use bamboo_design::{
     },
     page_scaffold::PageScaffold,
 };
-use bamboo_minecraft::minecraft::modrinth::{ExportFileKind, ExportOptions, ExportPlan};
+use bamboo_modrinth::modrinth::{ExportFileKind, ExportOptions, ExportPlan};
 use bamboo_ui_model::model::ItemId;
 use bamboo_ui_widgets::{Dispatch, column, muted, row};
 use gpui_kit::component::tooltip::Tooltip;

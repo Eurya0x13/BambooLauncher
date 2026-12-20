@@ -1,5 +1,5 @@
 use super::*;
-use crate::minecraft::settings::LaunchCommands;
+use bamboo_instance::settings::LaunchCommands;
 
 pub struct Form {
     pub open: Entity<bool>,

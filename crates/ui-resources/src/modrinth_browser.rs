@@ -1,6 +1,6 @@
 use super::Loader;
 use bamboo_design::design_system::tokens::*;
-use bamboo_minecraft::minecraft::modrinth::{self, ContentKind, PackDirectory, ProjectType};
+use bamboo_modrinth::modrinth::{self, ContentKind, PackDirectory, ProjectType};
 use bamboo_ui_assets::ModrinthIcon;
 use gpui_kit::{App, Div, ParentElement as _, Styled as _, Task, div};
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Instant};

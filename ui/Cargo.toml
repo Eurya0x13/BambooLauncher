@@ -7,6 +7,7 @@ edition = "2024"
 name = "bamboo_ui"
 
 [dependencies]
+bamboo-ui-storage = { workspace = true }
 bamboo-ui-accounts = { workspace = true }
 bamboo-ui-java = { workspace = true }
 bamboo-ui-create = { workspace = true }

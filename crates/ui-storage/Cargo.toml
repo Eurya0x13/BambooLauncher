@@ -1,0 +1,15 @@
+[package]
+name = "bamboo-ui-storage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-storage = { workspace = true }
+bamboo-ui-store = { workspace = true }
+bamboo-world = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

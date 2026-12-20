@@ -24,6 +24,7 @@ bamboo-launch = { path = "crates/launch" }
 bamboo-loaders = { path = "crates/loaders" }
 bamboo-migration = { path = "crates/migration" }
 bamboo-minecraft = { path = "crates/minecraft" }
+bamboo-mod-icon = { path = "crates/mod-icon" }
 bamboo-modpack = { path = "crates/modpack" }
 bamboo-modrinth = { path = "crates/modrinth" }
 bamboo-multiplayer = { path = "crates/multiplayer" }
@@ -44,6 +45,7 @@ bamboo-ui-multiplayer = { path = "crates/ui-multiplayer" }
 bamboo-ui-player = { path = "crates/ui-player" }
 bamboo-ui-resources = { path = "crates/ui-resources" }
 bamboo-ui-settings = { path = "crates/ui-settings" }
+bamboo-ui-storage = { path = "crates/ui-storage" }
 bamboo-ui-store = { path = "crates/ui-store" }
 bamboo-ui-wallpaper = { path = "crates/ui-wallpaper" }
 bamboo-ui-widgets = { path = "crates/ui-widgets" }
@@ -135,6 +137,14 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-storage]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-mod-icon]
 debug = 2
 split-debuginfo = "unpacked"
 

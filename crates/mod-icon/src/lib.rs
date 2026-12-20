@@ -27,8 +27,8 @@ fn entry(jar: &mut Jar, name: &str, limit: u64) -> Option<Vec<u8>> {
 fn artwork(jar: &mut Jar, path: &str, edge: u32) -> Option<image::RgbaImage> {
     let bytes = entry(jar, path.trim_start_matches('/'), ICON_LIMIT)?;
 
-    Some(crate::images::icon_at_size(
-        &crate::images::decode(&bytes)?,
+    Some(bamboo_images::icon_at_size(
+        &bamboo_images::decode(&bytes)?,
         edge,
     ))
 }
@@ -57,12 +57,12 @@ fn json_artwork(jar: &mut Jar, icon: &Value, edge: u32) -> Option<image::RgbaIma
 
 /// Resolves the logo inside the archive. Nothing is extracted to the file system.
 pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
-    crate::images::png(thumbnail_at(path, 64)?.into())
+    bamboo_images::png(thumbnail_at(path, 64)?.into())
 }
 
 /// Choose an archive asset for the actual painted size and decode just that image.
 pub fn thumbnail_at(path: &Path, edge: u32) -> Option<image::RgbaImage> {
-    let edge = edge.clamp(1, crate::images::MAX_ICON_EDGE);
+    let edge = edge.clamp(1, bamboo_images::MAX_ICON_EDGE);
     if !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
@@ -124,5 +124,5 @@ pub fn thumbnail_at(path: &Path, edge: u32) -> Option<image::RgbaImage> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/mod_icon.rs"]
+#[path = "../../../test/core/minecraft/mod_icon.rs"]
 mod tests;

@@ -1,8 +1,8 @@
 use super::{Loader, modrinth_browser::Remote};
-use bamboo_design::design_system::{Choice, SelectFieldState, select_field_on};
-use bamboo_minecraft::minecraft::curseforge::{
+use bamboo_curseforge::curseforge::{
     self, Category, Client, Project, ProjectType, Release, Search,
 };
+use bamboo_design::design_system::{Choice, SelectFieldState, select_field_on};
 use gpui_kit::{App, Entity, Task, Window};
 use std::{
     collections::{HashMap, HashSet},

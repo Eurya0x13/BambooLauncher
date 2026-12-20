@@ -1,10 +1,10 @@
 //! On-demand accounting. Neither scanning nor sweeping opens any game files for writing.
 use anyhow::{Context as _, Result, ensure};
-use bamboo_minecraft::minecraft::{
-    snapshots::{self, Unused},
-    world::backup,
-};
+#[macro_use]
+extern crate bamboo_i18n;
+use bamboo_storage::snapshots::{self, Unused};
 use bamboo_ui_store::store;
+use bamboo_world::world::backup;
 use std::{
     collections::BTreeMap,
     fs,
