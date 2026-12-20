@@ -46,26 +46,7 @@ impl AppShell {
         label: impl Into<SharedString>,
         cx: &App,
     ) -> Div {
-        let colors = palette(cx);
-
-        row()
-            .min_h(ui_length(BUTTON_SMALL + SPACE_S2 + STROKE_DIVIDER))
-            .flex_wrap()
-            .justify_between()
-            .gap(SPACE_S2)
-            .pb(SPACE_S2)
-            .border_b(STROKE_DIVIDER)
-            .border_color(if self.appearance.has_backdrop() {
-                gpui_kit::transparent_black()
-            } else {
-                colors.text
-            })
-            .child(
-                row()
-                    .gap(SPACE_S3)
-                    .child(TEXT_H3.apply(div().text_color(colors.accent).child(number)))
-                    .child(TEXT_H3.apply(div().child(label.into()))),
-            )
+        detail_section(self.appearance.has_backdrop(), number, label, cx)
     }
 
     pub(super) fn detail_empty(&self, glyph: IconName, message: &'static str, cx: &App) -> Div {

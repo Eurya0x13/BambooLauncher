@@ -884,6 +884,7 @@ dependencies = [
  "bamboo-ui-launch",
  "bamboo-ui-lua",
  "bamboo-ui-model",
+ "bamboo-ui-multiplayer",
  "bamboo-ui-player",
  "bamboo-ui-resources",
  "bamboo-ui-store",
@@ -1212,6 +1213,20 @@ dependencies = [
  "bamboo-instance",
  "bamboo-modrinth",
  "bamboo-world",
+ "gpui-kit",
+ "serde",
+ "uuid",
+]
+
+[[package]]
+name = "bamboo-ui-multiplayer"
+version = "0.1.0"
+dependencies = [
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-multiplayer",
+ "bamboo-ui-model",
+ "bamboo-ui-widgets",
  "gpui-kit",
  "serde",
  "uuid",

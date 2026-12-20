@@ -363,3 +363,31 @@ impl<A: 'static> Dispatch<A> {
         move |_, window, cx| dispatch(action.clone(), window, cx)
     }
 }
+
+pub fn detail_section(
+    backdrop: bool,
+    number: &'static str,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let colors = palette(cx);
+
+    row()
+        .min_h(ui_length(BUTTON_SMALL + SPACE_S2 + STROKE_DIVIDER))
+        .flex_wrap()
+        .justify_between()
+        .gap(SPACE_S2)
+        .pb(SPACE_S2)
+        .border_b(STROKE_DIVIDER)
+        .border_color(if backdrop {
+            gpui_kit::transparent_black()
+        } else {
+            colors.text
+        })
+        .child(
+            row()
+                .gap(SPACE_S3)
+                .child(TEXT_H3.apply(div().text_color(colors.accent).child(number)))
+                .child(TEXT_H3.apply(div().child(label.into()))),
+        )
+}

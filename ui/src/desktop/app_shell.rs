@@ -217,7 +217,7 @@ impl AppShell {
             controls: ControlSettings::new(window, cx),
             game_launch: super::launch::GameLaunch::default(),
             resources: super::resources::new_browser(window, cx),
-            multiplayer: Multiplayer::new(window, cx),
+            multiplayer: super::multiplayer::new(window, cx),
             updates: Default::default(),
             home_create_focus: cx.focus_handle(),
             home_tile_pressed: None,
