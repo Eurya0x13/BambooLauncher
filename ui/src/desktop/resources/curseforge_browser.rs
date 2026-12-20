@@ -1,23 +1,16 @@
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Instant,
-};
+use std::{sync::Arc, time::Instant};
 
 use gpui_kit::{
-    App, Context, Div, Entity, IntoElement, ParentElement as _, Stateful, Styled as _, Task,
-    Window, div,
+    App, Context, Div, IntoElement, ParentElement as _, Stateful, Styled as _, Window, div,
 };
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, Choice, SelectFieldState, StatusTone, new_select, scrollable,
-        select_field_on, status, tokens::*,
+        Button, ButtonVariant, Choice, StatusTone, scrollable, select_field_on, status, tokens::*,
     },
     minecraft::{
         curseforge::{
-            self, Category, Client, PAGE_SIZE, Project, ProjectType, Release, ResourceTarget,
-            Search,
+            self, Client, PAGE_SIZE, Project, ProjectType, Release, ResourceTarget, Search,
         },
         modrinth::{ContentKind, InstalledMod, shader_loader_name},
         pack_games,
@@ -29,162 +22,10 @@ use super::{
     AppShell, Instance, Loader, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE,
     SearchAction, Sort, WorldSave,
     install::{InstallIssue, cached_data_pack},
-    modrinth_browser::{Remote, version_tokens},
-    watch_results,
 };
 
-pub(super) struct CurseForgeBrowser {
-    client: Result<Option<Client>, String>,
-    category: Entity<SelectFieldState<Option<u32>>>,
-    categories: HashMap<ProjectType, Remote<Vec<Category>>>,
-    available_games: HashMap<(ProjectType, Option<Loader>), HashSet<String>>,
-    pack_games_requested_at: Option<Instant>,
-    pub(super) offset: usize,
-    key: Option<Search>,
-    pub(super) results: Remote<curseforge::Page<Project>>,
-    search_task: Option<Task<()>>,
-    project: Option<u32>,
-    versions: Remote<Vec<Arc<Release>>>,
-    versions_task: Option<Task<()>>,
-}
-
-impl CurseForgeBrowser {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
-        let category = new_select(vec![Choice::localized(None, "全部分类")], None, window, cx);
-        watch_results(&category, window, cx);
-        Self {
-            client: Client::from_env().map_err(|error| format!("{error:#}")),
-            category,
-            categories: HashMap::new(),
-            available_games: HashMap::new(),
-            pack_games_requested_at: None,
-            offset: 0,
-            key: None,
-            results: Remote::Idle,
-            search_task: None,
-            project: None,
-            versions: Remote::Idle,
-            versions_task: None,
-        }
-    }
-
-    pub(super) fn label(&self) -> &'static str {
-        match &self.client {
-            Ok(Some(client)) if client.preview() => tr!("CurseForge（预览）"),
-            _ => "CurseForge",
-        }
-    }
-
-    pub(super) fn games(
-        &self,
-        kind: ProjectType,
-        loader: Option<Loader>,
-    ) -> impl Iterator<Item = String> + '_ {
-        self.available_games
-            .get(&(kind, loader))
-            .into_iter()
-            .flatten()
-            .cloned()
-    }
-
-    pub(super) fn category_field(
-        &self,
-        background: gpui_kit::Hsla,
-        cx: &App,
-    ) -> impl gpui_kit::IntoElement {
-        select_field_on(
-            "curseforge-category",
-            tr!("分类"),
-            tr!("全部分类"),
-            &self.category,
-            background,
-            cx,
-        )
-    }
-
-    pub(super) fn category_id(&self, cx: &App) -> Option<u32> {
-        self.category.read(cx).selected_value().copied().flatten()
-    }
-
-    pub(super) fn reset_category(&self, window: &mut Window, cx: &mut App) {
-        self.category
-            .update(cx, |field, cx| field.set_selected_value(&None, window, cx));
-    }
-
-    pub(super) fn refresh_categories(&self, kind: ProjectType, window: &mut Window, cx: &mut App) {
-        let categories = match self.categories.get(&kind) {
-            Some(Remote::Ready(categories)) => categories.as_slice(),
-            _ => &[],
-        };
-        self.category.update(cx, |field, cx| {
-            let items = std::iter::once(Choice::localized(None, "全部分类"))
-                .chain(
-                    categories
-                        .iter()
-                        .map(|category| Choice::new(Some(category.id), category.name.clone())),
-                )
-                .collect();
-            field.set_items(items, window, cx);
-            if field.selected_value().is_none() {
-                field.set_selected_value(&None, window, cx);
-            }
-        });
-    }
-
-    pub(super) fn clear_search(&mut self) {
-        self.offset = 0;
-        self.key = None;
-        self.search_task = None;
-        self.results = Remote::Idle;
-        self.clear_versions();
-    }
-
-    fn clear_versions(&mut self) {
-        self.project = None;
-        self.versions = Remote::Idle;
-        self.versions_task = None;
-    }
-
-    fn record_games(
-        &mut self,
-        kind: ProjectType,
-        page: &curseforge::Page<Project>,
-    ) -> Vec<(Option<Loader>, Vec<String>)> {
-        let mut observations = Vec::new();
-        for loader in game_filter_loaders() {
-            let known = self.available_games.entry((kind, loader)).or_default();
-            let mut added = Vec::new();
-            for game in page.data.iter().flat_map(|project| project.games(loader)) {
-                if !known.contains(game) {
-                    known.insert(game.to_owned());
-                    if kind == ProjectType::Pack {
-                        added.push(game.to_owned());
-                    }
-                }
-            }
-            if !added.is_empty() {
-                observations.push((loader, added));
-            }
-        }
-        observations
-    }
-
-    fn project(&self) -> Option<&Project> {
-        let id = self.project?;
-        match &self.results {
-            Remote::Ready(page) => page.data.iter().find(|project| project.id == id),
-            _ => None,
-        }
-    }
-
-    fn release(&self, id: &str) -> Option<&Arc<Release>> {
-        let id = id.parse::<u32>().ok()?;
-        match &self.versions {
-            Remote::Ready(versions) => versions.iter().find(|version| version.id == id),
-            _ => None,
-        }
-    }
-}
+use bamboo_ui_resources::curseforge_browser::*;
+use bamboo_ui_resources::modrinth_browser::{Remote, version_tokens};
 
 impl AppShell {
     fn load_curseforge_pack_games(
@@ -985,20 +826,6 @@ impl AppShell {
             },
         );
     }
-}
-
-fn game_filter_loaders() -> impl Iterator<Item = Option<Loader>> {
-    std::iter::once(None).chain(
-        Loader::ALL
-            .into_iter()
-            .filter(|loader| {
-                matches!(
-                    loader,
-                    Loader::Fabric | Loader::Forge | Loader::NeoForge | Loader::Quilt
-                )
-            })
-            .map(Some),
-    )
 }
 
 fn cache_source(client: &Client) -> pack_games::Source {

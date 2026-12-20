@@ -39,7 +39,7 @@ fn thumbnail(cx: &App) -> Div {
         .bg(palette(cx).text.opacity(0.11))
 }
 
-pub(super) fn results(message: &'static str, compact: bool, cx: &App) -> Div {
+pub fn results(message: &'static str, compact: bool, cx: &App) -> Div {
     let rows = column().gap_0().children(
         [
             0.43, 0.66, 0.54, 0.71, 0.38, 0.58, 0.48, 0.63, 0.42, 0.56, 0.68, 0.47,
@@ -107,7 +107,7 @@ fn fields(cx: &App) -> Div {
         }))
 }
 
-pub(super) fn detail(cx: &App) -> AnyElement {
+pub fn detail(cx: &App) -> AnyElement {
     let preview = column()
         .gap(SPACE_S4)
         .child(
@@ -132,7 +132,7 @@ pub(super) fn detail(cx: &App) -> AnyElement {
     pulse("resource-detail-pulse", preview, cx)
 }
 
-pub(super) fn versions(cx: &App) -> impl IntoElement {
+pub fn versions(cx: &App) -> impl IntoElement {
     div()
         .id("resource-version-status")
         .role(Role::Status)

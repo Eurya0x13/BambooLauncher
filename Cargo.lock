@@ -884,6 +884,7 @@ dependencies = [
  "bamboo-ui-lua",
  "bamboo-ui-model",
  "bamboo-ui-player",
+ "bamboo-ui-resources",
  "bamboo-ui-store",
  "bamboo-ui-widgets",
  "chrono",
@@ -1207,6 +1208,19 @@ dependencies = [
  "bamboo-ui-widgets",
  "gpui-kit",
  "image",
+]
+
+[[package]]
+name = "bamboo-ui-resources"
+version = "0.1.0"
+dependencies = [
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-minecraft",
+ "bamboo-ui-assets",
+ "bamboo-ui-model",
+ "bamboo-ui-widgets",
+ "gpui-kit",
 ]
 
 [[package]]

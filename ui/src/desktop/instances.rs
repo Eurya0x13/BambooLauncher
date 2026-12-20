@@ -250,28 +250,7 @@ fn version_choices(instances: &[Instance]) -> Vec<Choice<Option<String>>> {
         .collect()
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum DetailTab {
-    #[default]
-    Overview,
-    Mods,
-    Content,
-    Settings,
-    Tools,
-    Logs,
-}
-
-impl DetailTab {
-    const ALL: [Self; 6] = [
-        Self::Overview,
-        Self::Mods,
-        Self::Content,
-        Self::Settings,
-        Self::Tools,
-        Self::Logs,
-    ];
-    const LABELS: [&'static str; 6] = ["概览", "模组管理", "内容管理", "实例设置", "工具", "日志"];
-}
+pub(super) use bamboo_ui_model::DetailTab;
 
 pub(super) struct InstanceDetail {
     instance: Option<ItemId>,
