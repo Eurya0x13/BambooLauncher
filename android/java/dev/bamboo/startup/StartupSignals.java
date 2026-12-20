@@ -9,7 +9,7 @@ public final class StartupSignals {
     private static volatile boolean connected;
     // Startup progress stops at the first frame. Scene changes stay connected
     // for the rest of the JVM lifetime, including later resource reloads.
-    private static boolean hostReady;
+    private static volatile boolean hostReady;
     private static int scene;
     private static java.lang.ref.WeakReference<Object> lastLevel;
     private static final int MENU = 1, WORLD = 2, RELOADING = 4;
@@ -64,7 +64,7 @@ public final class StartupSignals {
     private static native void textInputClicked0();
 
     public static void textInputClicked(boolean editable) {
-        if (editable && connected) textInputClicked0();
+        if (editable && hostReady) textInputClicked0();
     }
 
     public static native boolean vulkanSurfaceStale();

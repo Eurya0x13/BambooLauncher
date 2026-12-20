@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /** Common class-path verification and installation, including on Java 8. */
@@ -57,7 +58,10 @@ public final class ClientPatches {
             // Preflight every hook before registering any replacements with the JVM.
             for (String name : classes) {
                 String entry = name + ".class";
-                byte[] bytes = read(archive.getInputStream(archive.getEntry(entry)));
+                ZipEntry zipEntry = archive.getEntry(entry);
+                if (zipEntry == null) throw new IOException("missing Minecraft class: " + name);
+
+                byte[] bytes = read(archive.getInputStream(zipEntry));
 
                 if (loader != null &&
                         !MessageDigest.isEqual(bytes, read(loader.getResourceAsStream(entry)))) {

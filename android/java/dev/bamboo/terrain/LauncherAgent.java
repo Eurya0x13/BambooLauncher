@@ -3,8 +3,12 @@ package dev.bamboo.terrain;
 import dev.bamboo.agent.ClientPatches;
 import dev.bamboo.input.TextWidgetPatch;
 import dev.bamboo.startup.StartupSignals;
+import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Path;
+import java.security.ProtectionDomain;
+import java.util.Map;
+import java.util.Set;
 
 /** Installs Bamboo's adapters before the game starts resolving renderer classes. */
 public final class LauncherAgent {
@@ -14,7 +18,7 @@ public final class LauncherAgent {
         // Resolve the host headless option before mods can request a desktop X11 toolkit.
         java.awt.GraphicsEnvironment.isHeadless();
         instrumentation.addTransformer(new LwjglJniTable());
-        TextWidgetPatch.install(instrumentation, clientPath);
+        installTextWidgets(instrumentation, clientPath);
         ClassLoader loader = ClassLoader.getSystemClassLoader();
         String gameLoader = System.getProperty("bamboo.android.gameLoader", "vanilla");
 
@@ -88,6 +92,36 @@ public final class LauncherAgent {
 
         return name.equals(knot + "KnotClassLoader") ||
                 name.equals(knot + "KnotCompatibilityClassLoader");
+    }
+
+    private static void installTextWidgets(Instrumentation instrumentation, String clientPath) {
+        if (!StartupSignals.available() || clientPath == null) return;
+
+        Module helper = StartupSignals.class.getModule();
+        instrumentation.addTransformer(new ClassFileTransformer() {
+            @Override
+            public byte[] transform(Module module, ClassLoader loader, String name,
+                    Class<?> redefining, ProtectionDomain domain, byte[] bytes) {
+                if (loader == null || name == null || redefining != null
+                        || (name.indexOf('/') != -1 && !name.startsWith("net/minecraft/"))) {
+                    return null;
+                }
+
+                try {
+                    byte[] result = TextWidgetPatch.transform(bytes);
+                    if (result == null) return null;
+
+                    if (module != null && module.isNamed() && !module.canRead(helper)) {
+                        instrumentation.redefineModule(module, Set.of(helper), Map.of(), Map.of(),
+                                Set.of(), Map.of());
+                    }
+
+                    return result;
+                } catch (RuntimeException | LinkageError unsupported) {
+                    return null;
+                }
+            }
+        });
     }
 
     private static void installGpuSampler(Path client, ClassLoader loader,

@@ -51,7 +51,7 @@ public final class TextWidgetPatch implements Opcodes {
         });
     }
 
-    static byte[] transform(byte[] bytes) {
+    public static byte[] transform(byte[] bytes) {
         boolean multiline = contains(bytes, MULTILINE);
         boolean namedEditor = multiline || contains(bytes, SINGLE);
 
