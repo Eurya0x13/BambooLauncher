@@ -25,11 +25,11 @@ def version_code(version):
 
 
 def release_manifest(tag):
-    version = tomllib.loads((ROOT / "core/Cargo.toml").read_text())["package"]["version"]
-    ui_version = tomllib.loads((ROOT / "ui/Cargo.toml").read_text())["package"]["version"]
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
+    version = workspace["package"]["version"]
 
-    if tag != f"v{version}" or version != ui_version:
-        raise ValueError("tag must match both core and UI versions")
+    if tag != f"v{version}":
+        raise ValueError("tag must match the launcher workspace version")
 
     manifest = ET.parse(ROOT / "android/AndroidManifest.xml")
     root = manifest.getroot()

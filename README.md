@@ -128,7 +128,9 @@ Android 的工具链、验证目录和签名配置见 [构建验证 APK](android
 
 Bamboo 的 Microsoft Entra 应用 ID 会随程序分发，定义在 [应用配置](core/assets/microsoft-client-id.txt)。独立发布的派生版本可在构建时用 `BAMBOO_MICROSOFT_CLIENT_ID` 指定自己获批的应用 ID。该注册需要支持个人 Microsoft 账户和公共客户端流程，并通过 Minecraft Java Game Service API 审核。
 
-发布时同步更新 `core/Cargo.toml`、`ui/Cargo.toml` 和 `Cargo.lock` 中的版本，再推送匹配的 `vX.Y.Z` 标签。[发布工作流](.github/workflows/release.yml)会将 Linux 和 Windows x86_64 软件包上传到 GitHub Release 草稿。发布草稿后，桌面端即可检查更新。
+发布时更新根目录 `Cargo.toml` 的 `workspace.package.version` 和 `Cargo.lock`，
+再推送匹配的 `vX.Y.Z` 标签。[发布工作流](.github/workflows/release.yml)
+会将 Linux 和 Windows x86_64 软件包上传到 GitHub Release 草稿。发布草稿后，桌面端即可检查更新。
 
 </details>
 

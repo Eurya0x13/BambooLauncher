@@ -6,8 +6,18 @@ from release_manifest import A, ROOT, release_manifest, version_code
 
 
 class AndroidReleaseTest(unittest.TestCase):
+    def test_launcher_crates_share_the_release_version(self):
+        manifests = [ROOT / "core/Cargo.toml", ROOT / "ui/Cargo.toml"]
+        manifests.extend((ROOT / "crates").glob("*/Cargo.toml"))
+
+        for path in manifests:
+            with self.subTest(crate=path.parent.name):
+                package = tomllib.loads(path.read_text())["package"]
+                self.assertEqual(package["version"], {"workspace": True})
+
     def test_qa_and_release_are_isolated(self):
-        version = tomllib.loads((ROOT / "core/Cargo.toml").read_text())["package"]["version"]
+        workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
+        version = workspace["package"]["version"]
         release = release_manifest(f"v{version}").getroot()
         qa = ET.parse(ROOT / "android/AndroidManifest.xml").getroot()
 

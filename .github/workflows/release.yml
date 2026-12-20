@@ -41,9 +41,9 @@ jobs:
           from pathlib import Path
           tag = os.environ["GITHUB_REF_NAME"]
           assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag), f"Invalid stable release tag {tag}"
-          for path in ("core/Cargo.toml", "ui/Cargo.toml"):
-              version = tomllib.loads(Path(path).read_text())["package"]["version"]
-              assert tag == f"v{version}", f"{tag} does not match {path} version {version}"
+          workspace = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]
+          version = workspace["package"]["version"]
+          assert tag == f"v{version}", f"{tag} does not match workspace version {version}"
           PY
       - name: Build desktop launcher
         shell: bash
