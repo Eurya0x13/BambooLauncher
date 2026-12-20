@@ -647,13 +647,23 @@ Android 宿主 ──┘   └──> bamboo-core
 | --- | --- |
 | `gpui-kit` | GPUI runtime 和上游基础行为、控件、焦点、浮层与主题能力。优先复用已经符合需求的行为。 |
 | `crates/design/src/design_system/` | 语义 token、主题映射、通用组件属性、布局、平台输入和上游控件映射。 |
-| `ui/src/desktop/` | 共享页面、路由、框架和实例、资源、下载、运行时与账户的领域组件。 |
+| `crates/ui-types/` | 路由、页面标签、账户和列表项标识。 |
+| `crates/ui-widgets/` | 通用控件、输入事件、菜单和页面操作分发。 |
+| `crates/ui-model/`、`crates/ui-store/` | 实例库模型、资源记录和持久化。 |
+| `crates/ui-badges/` | 依赖实例模型的图标、加载器和版本标签。 |
+| `crates/ui-*/` 中的页面库 | 页面状态、视图和用户操作。 |
+| `ui/src/desktop/` | 组装页面、路由切换、任务调度和跨页面交互。 |
 | `core/` | 提供业务请求、进度、错误和结果。 |
 
 - 项目组件接口使用类型表达 `ButtonVariant`、`ControlSize`、`ButtonState` 与 `StatusTone`。每个 wrapper 将这些属性翻译成锁定版本的 Kit 配置。先映射实用变体，如将项目 `Outline` 适配为 Kit 的 outline 样式，再补项目边界与焦点规则。
 - 应用入口负责建立宿主、初始化 Kit 和挂载顶层容器。`ui` 采用工作区统一的 GPUI runtime 导入路径，项目只解析一个适用于所选宿主的 GPUI 核心身份。Kit `base` 和 `component` 的直接消费集中在设计系统，应用入口只接触初始化所需部分。
 - 主题角色、尺度和布局预设保持为可独立读取的纯数据。原生 Android UI 可在构建时从同一数据生成平台资源。页面依据可用空间与平台能力选择布局，系统专属分支集中在宿主和适配层。
 - 领域组件接收视图数据并发出用户意图。命令、进度、取消和结果由核心层或调用方持有，在 UI 线程提交视图更新。渲染阶段只消费状态。重复点击、离开页面和过期响应须由任务身份及生命周期处理。
+
+通用控件应避免引入实例库和资源提供方。页面可以通过
+[`Dispatch`](../../crates/ui-widgets/src/lib.rs) 发出操作，由窗口持有者处理。
+例如[账户列表](../../crates/ui-accounts/src/lib.rs)只读取账户和会话状态，
+[账户页](../src/desktop/accounts.rs)负责切换账户、登录和弹窗。
 
 ## 8 组件验证
 
