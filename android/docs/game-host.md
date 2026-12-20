@@ -4,7 +4,7 @@
 
 ## 进程和资源
 
-共用游戏文件和实例分别使用 `minecraft/` 和 `instances/`。应用私有目录保存账户、设置和解包的运行时。创建游戏目录时初始化分辨率、视距、模拟距离和画质，已有实例沿用自己的 `options.txt`。随包 JRE 使用 BambooJDK 8、17、21 和 25，仅打包 ARM64 归档并校验 SHA-256。解包路径含归档摘要，升级后会使用新目录。 [Android 目录](../../core/src/android.rs) · [BambooJDK 发布](https://github.com/Eurya0x13/BambooJDK/releases) · [运行时校验](../../scripts/android/prepare-runtimes.py)
+共用游戏文件和实例分别使用 `minecraft/` 和 `instances/`。应用私有目录保存账户、设置和解包的运行时。创建游戏目录时初始化分辨率、视距、模拟距离和画质，已有实例沿用自己的 `options.txt`。随包 JRE 使用 BambooJDK 8、17、21 和 25，仅打包 ARM64 归档并校验 SHA-256。解包路径含归档摘要，升级后会使用新目录。 [Android 目录](../../crates/platform/src/android.rs) · [BambooJDK 发布](https://github.com/Eurya0x13/BambooJDK/releases) · [运行时校验](../../scripts/android/prepare-runtimes.py)
 
 ## 原生库装载
 
@@ -76,7 +76,7 @@ EGL 和原生 Vulkan 共用 [ADPF](../game/host/adpf.c) 会话。EGL 取可确�
 
 ## 触控
 
-Android 游戏界面使用单层全屏叠加视图 `ControlOverlayView` 统一接管多指触摸，按 `pointerId` 独立维护每根手指的归属角色（虚拟摇杆、普通按键、拖动转视角按键、主/备视角手指、菜单直传），并处理 `ACTION_POINTER_DOWN` 与 Android 13+ 单指 `FLAG_CANCELED` 隔离。游戏内支持固定/浮动虚拟摇杆与上推疾跑锁定、滑切十字键、按住动作键同步拖动转视角（`drag_look`）、左半屏防误抢视角与多指视角无缝接力；菜单界面可叠加 Shift、右键拆分、Esc 等辅助层，其余触点直传菜单路由。失焦、系统取消、鼠标模式切换或 Surface 更换时释放按键和鼠标按钮。Android 返回键映射为 Esc。 [触控模型](../../core/src/touch_controls.rs) - [多指叠加层](../java/dev/bamboo/game/ControlOverlayView.java) - [触控路由](../game/host/touch.c)
+Android 游戏界面使用单层全屏叠加视图 `ControlOverlayView` 统一接管多指触摸，按 `pointerId` 独立维护每根手指的归属角色（虚拟摇杆、普通按键、拖动转视角按键、主/备视角手指、菜单直传），并处理 `ACTION_POINTER_DOWN` 与 Android 13+ 单指 `FLAG_CANCELED` 隔离。游戏内支持固定/浮动虚拟摇杆与上推疾跑锁定、滑切十字键、按住动作键同步拖动转视角（`drag_look`）、左半屏防误抢视角与多指视角无缝接力；菜单界面可叠加 Shift、右键拆分、Esc 等辅助层，其余触点直传菜单路由。失焦、系统取消、鼠标模式切换或 Surface 更换时释放按键和鼠标按钮。Android 返回键映射为 Esc。 [触控模型](../../crates/controls/src/touch_controls.rs) - [多指叠加层](../java/dev/bamboo/game/ControlOverlayView.java) - [触控路由](../game/host/touch.c)
 
 Android 的触点、鼠标、输入法和触控布局事件共用一条先进先出队列。GLFW 在游戏线程按入队顺序发送回调，合并相邻的相对视角与移动采样。同一按键可由多个来源同时按住，最后一个来源松开时才发送释放。进入或离开菜单会作废上一模式的触点和布局按键。 [事件分发](../game/host/input_dispatch.c)
 

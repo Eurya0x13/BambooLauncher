@@ -4,17 +4,24 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bamboo-account = { workspace = true }
+bamboo-controls = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-multiplayer = { workspace = true }
+bamboo-platform = { workspace = true }
+bamboo-storage = { workspace = true }
+bamboo-update = { workspace = true }
 bamboo-download = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-images = { workspace = true }
 anyhow = { workspace = true }
-base64 = "0.22"
+base64 = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-dirs = "7"
-flate2 = "1"
+dirs = { workspace = true }
+flate2 = { workspace = true }
 image = { workspace = true }
-md-5 = "0.11"
-mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
+md-5 = { workspace = true }
+mlua = { workspace = true }
 futures-util = { workspace = true }
 hex = { workspace = true }
 getrandom = "0.4"
@@ -30,27 +37,27 @@ snow = { version = "0.10", default-features = false, features = [
 if-addrs = "0.14"
 reqwest = { workspace = true }
 tokio = { workspace = true }
-regex = "1"
+regex = { workspace = true }
 roxmltree = "0.21"
-semver = "1"
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
-shlex = "2"
+shlex = { workspace = true }
 tempfile = { workspace = true }
-tar = { version = "0.4", default-features = false }
+tar = { workspace = true }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { workspace = true }
 url = { workspace = true }
-uuid = { version = "1", features = ["serde", "v4"] }
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+uuid = { workspace = true }
+zip = { workspace = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+sysinfo = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
@@ -74,7 +81,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-android-activity = { version = "0.6", features = ["native-activity"] }
+android-activity = { workspace = true }
 object = { version = "0.40", default-features = false, features = [
     "read_core",
     "archive",

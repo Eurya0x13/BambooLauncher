@@ -1,56 +1,13 @@
 //! Desktop-only, opt-in programs configured in local launcher settings.
 //! These are never deserialized from a launch request, pack or instance.
 use super::Request;
-use crate::minecraft::{Control, settings::LaunchCommands};
+use crate::minecraft::{Control, settings::command_argv as argv};
 use anyhow::{Context as _, Result, ensure};
 use std::{
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-
-fn argv(line: &str) -> Result<Option<Vec<String>>> {
-    let line = line.trim();
-    if line.is_empty() {
-        return Ok(None);
-    }
-
-    ensure!(
-        line.len() <= 8192 && !line.contains(['\n', '\r', '\0']),
-        tr!("请填写一行有效的命令。")
-    );
-
-    // Accept native Windows paths without requiring double escaping.
-    #[cfg(windows)]
-    let line = &line.replace('\\', "\\\\");
-    let args = shlex::split(line).context(tr!("命令中的引号未闭合。"))?;
-    let path = args
-        .first()
-        .map(Path::new)
-        .context(tr!("请填写可执行文件的绝对路径。"))?;
-
-    ensure!(path.is_absolute(), tr!("请填写可执行文件的绝对路径。"));
-    #[cfg(windows)]
-    ensure!(
-        path.extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-        tr!("请选择 .exe 可执行文件。")
-    );
-
-    Ok(Some(args))
-}
-
-impl LaunchCommands {
-    pub fn validate(&self) -> Result<()> {
-        argv(&self.before).context(tr!("启动前命令"))?;
-        argv(&self.after).context(tr!("退出后命令"))?;
-        Ok(())
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.before.trim().is_empty() && self.after.trim().is_empty()
-    }
-}
 
 pub(super) fn execute(line: &str, request: &Request, game: &Path, control: &Control) -> Result<()> {
     let Some(args) = argv(line)? else {

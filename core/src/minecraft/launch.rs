@@ -298,10 +298,10 @@ fn external_arguments(
     let profile = &account.profile;
     account_arguments(variables, &profile.name, profile.id, None);
     variables.insert("user_type", "mojang".into());
-    variables.insert("auth_access_token", account.token.clone());
+    variables.insert("auth_access_token", account.access_token().to_owned());
     variables.insert(
         "auth_session",
-        format!("token:{}:{}", account.token, profile.id.simple()),
+        format!("token:{}:{}", account.access_token(), profile.id.simple()),
     );
 }
 

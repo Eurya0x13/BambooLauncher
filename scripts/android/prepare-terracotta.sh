@@ -5,7 +5,7 @@ cache=$(realpath -m "${1:?asset directory}/terracotta")
 dest=$(realpath -m "${2:?native library directory}/libterracotta.so")
 ndk=${3:?Android NDK directory}
 inputs=$(cd "$(dirname "$0")/../../android/third_party/terracotta" && pwd)
-invite="$inputs/../../../core/src/minecraft/multiplayer/terracotta/invite.rs"
+invite="$inputs/../../../crates/multiplayer/src/multiplayer/terracotta/invite.rs"
 toolchain=nightly-2026-02-08
 target=aarch64-linux-android
 mkdir -p "$cache" "$(dirname "$dest")"

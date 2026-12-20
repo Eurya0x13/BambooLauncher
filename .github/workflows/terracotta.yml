@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - core/src/minecraft/multiplayer/terracotta*
-      - core/src/minecraft/multiplayer/terracotta/**
+      - crates/multiplayer/src/multiplayer/terracotta*
+      - crates/multiplayer/src/multiplayer/terracotta/**
       - ui/src/desktop/multiplayer*.rs
       - ui/src/desktop/multiplayer/**
       - test/core/minecraft/multiplayer.rs
@@ -13,8 +13,8 @@ on:
       - .github/workflows/terracotta.yml
   pull_request:
     paths:
-      - core/src/minecraft/multiplayer/terracotta*
-      - core/src/minecraft/multiplayer/terracotta/**
+      - crates/multiplayer/src/multiplayer/terracotta*
+      - crates/multiplayer/src/multiplayer/terracotta/**
       - ui/src/desktop/multiplayer*.rs
       - ui/src/desktop/multiplayer/**
       - test/core/minecraft/multiplayer.rs
@@ -37,5 +37,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Download, start, close, and reopen a room
-        run: cargo test --locked -p bamboo-core --lib official_sidecar_transitions_to_lan_scanning
+        run: >-
+          cargo test --locked --profile fast -p bamboo-multiplayer --lib
+          official_sidecar_transitions_to_lan_scanning
           -- --ignored --nocapture

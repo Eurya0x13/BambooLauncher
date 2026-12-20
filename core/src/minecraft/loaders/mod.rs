@@ -30,57 +30,13 @@ const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/";
 const NEO_MAVEN: &str = "https://maven.neoforged.net/releases/";
 pub(super) const MOJANG_MAVEN: &str = "https://libraries.minecraft.net/";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Loader {
-    #[default]
-    Vanilla,
-    Fabric,
-    Forge,
-    NeoForge,
-    Quilt,
-    OptiFine,
-    LiteLoader,
-}
+pub use bamboo_instance::{Loader, LoaderSelection};
 
-impl Loader {
-    pub const ALL: [Self; 7] = [
-        Self::Vanilla,
-        Self::Fabric,
-        Self::Forge,
-        Self::NeoForge,
-        Self::Quilt,
-        Self::OptiFine,
-        Self::LiteLoader,
-    ];
-
-    pub fn installable() -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter().filter(|loader| {
-            !cfg!(target_os = "android") || !matches!(loader, Self::OptiFine | Self::LiteLoader)
-        })
-    }
-
-    pub fn label(self) -> &'static str {
-        tr!(self.source_label())
-    }
-
-    pub fn source_label(self) -> &'static str {
-        match self {
-            Self::Vanilla => "原版",
-            Self::Fabric => "Fabric",
-            Self::Forge => "Forge",
-            Self::NeoForge => "NeoForge",
-            Self::Quilt => "Quilt",
-            Self::OptiFine => "OptiFine",
-            Self::LiteLoader => "LiteLoader",
-        }
-    }
-
-    fn meta(self) -> Option<&'static str> {
-        match self {
-            Self::Fabric => Some(FABRIC),
-            Self::Quilt => Some(QUILT),
-            _ => None,
-        }
+fn meta(loader: Loader) -> Option<&'static str> {
+    match loader {
+        Loader::Fabric => Some(FABRIC),
+        Loader::Quilt => Some(QUILT),
+        _ => None,
     }
 }
 
@@ -89,13 +45,6 @@ pub struct LoaderBuild {
     pub version: String,
     pub stable: bool,
     pub recommended: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-pub struct LoaderSelection {
-    pub loader: Loader,
-    pub build: String,
-    pub java: Option<u8>,
 }
 
 pub struct LoaderCatalog {
@@ -176,7 +125,7 @@ fn fetch_builds(loader: Loader, game: &str, control: &Control) -> Result<Vec<Loa
         return standalone::builds(control, loader, game);
     }
 
-    if let Some(meta) = loader.meta() {
+    if let Some(meta) = meta(loader) {
         #[derive(Deserialize)]
         struct MetaBuild {
             version: String,
@@ -777,7 +726,7 @@ pub(super) fn prepare(
         return standalone::prepare(root, game, selection.loader, build, platform, control);
     }
 
-    if let Some(meta) = selection.loader.meta() {
+    if let Some(meta) = meta(selection.loader) {
         let url = endpoint(meta, &[game, build, "profile", "json"])?;
         let (bytes, profile) = files::game_metadata(&url, control, |bytes| {
             let profile = LaunchProfile::parse(&bytes, game)?;

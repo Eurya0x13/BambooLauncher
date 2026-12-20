@@ -594,15 +594,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-account"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-platform",
+ "base64 0.22.1",
+ "hex",
+ "image",
+ "md-5 0.11.0",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "tempfile",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "bamboo-controls"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mlua",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "bamboo-core"
 version = "0.1.0"
 dependencies = [
  "android-activity",
  "anyhow",
  "ash",
+ "bamboo-account",
+ "bamboo-controls",
  "bamboo-download",
  "bamboo-i18n",
  "bamboo-images",
+ "bamboo-instance",
+ "bamboo-multiplayer",
+ "bamboo-platform",
+ "bamboo-storage",
+ "bamboo-update",
  "base64 0.22.1",
  "chrono",
  "dirs 7.0.0",
@@ -685,6 +726,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-instance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "shlex",
+ "sysinfo 0.40.5",
+ "tempfile",
+]
+
+[[package]]
 name = "bamboo-launcher"
 version = "0.1.0"
 dependencies = [
@@ -716,8 +772,75 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-multiplayer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-platform",
+ "flate2",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tar",
+ "tempfile",
+ "ureq",
+ "url",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "bamboo-platform"
+version = "0.1.0"
+dependencies = [
+ "android-activity",
+ "anyhow",
+ "bamboo-i18n",
+ "bamboo-instance",
+ "dirs 7.0.0",
+]
+
+[[package]]
 name = "bamboo-platform-build"
 version = "0.1.0"
+
+[[package]]
+name = "bamboo-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "bamboo-update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-platform",
+ "flate2",
+ "hex",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tar",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "url",
+ "zip",
+]
 
 [[package]]
 name = "base62"

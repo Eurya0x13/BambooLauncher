@@ -11,12 +11,12 @@ anyhow = { workspace = true }
 async-channel = "2"
 bamboo-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-dirs = "7"
+dirs = { workspace = true }
 futures-util = { workspace = true }
 gpui-kit = "0.11"
 image = { workspace = true }
 log = "0.4"
-mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
+mlua = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
@@ -41,7 +41,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 
 [dev-dependencies]
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+zip = { workspace = true }
 hex = { workspace = true }
 sha1 = { workspace = true }
 

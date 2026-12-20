@@ -8,5 +8,5 @@ pub use bamboo_download as download;
 pub use bamboo_images as images;
 pub mod minecraft;
 pub mod scripting;
-pub mod touch_controls;
-pub mod update;
+pub use bamboo_controls::touch_controls;
+pub use bamboo_update::update;

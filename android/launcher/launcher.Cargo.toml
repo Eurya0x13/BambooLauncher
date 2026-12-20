@@ -57,6 +57,34 @@ debug = "line-tables-only"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-storage]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-update]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-controls]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-multiplayer]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-account]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-platform]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-instance]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-download]
 debug = 2
 split-debuginfo = "unpacked"
