@@ -169,6 +169,10 @@ split-debuginfo = "unpacked"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-ui-badges]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-ui-create]
 debug = 2
 split-debuginfo = "unpacked"
@@ -222,6 +226,10 @@ debug = 2
 split-debuginfo = "unpacked"
 
 [profile.fast.package.bamboo-ui-store]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-types]
 debug = 2
 split-debuginfo = "unpacked"
 

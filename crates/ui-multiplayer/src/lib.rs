@@ -12,7 +12,7 @@ use bamboo_multiplayer::multiplayer::{
     self, ServerAddress, ServerStatus,
     terracotta::{self, RoomState},
 };
-use bamboo_ui_model::model::ItemId;
+use bamboo_ui_types::ItemId;
 use bamboo_ui_widgets::{Dispatch, column, detail_section, input, muted, panel_on, row};
 use gpui_kit::{
     App, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla, ParentElement as _, ScrollHandle,

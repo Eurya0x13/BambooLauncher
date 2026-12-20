@@ -12,13 +12,12 @@ use bamboo_design::{
 };
 use bamboo_install::{Progress, Stage};
 use bamboo_launch::launch::{self, LaunchControl, Phase};
+use bamboo_ui_badges::{instance_mark, instance_meta};
 use bamboo_ui_model::{
     Route,
     model::{AccountKind, Instance, ItemId, Library},
 };
-use bamboo_ui_widgets::{
-    Dispatch, column, configuration_row, empty, instance_mark, instance_meta, muted, panel_on, row,
-};
+use bamboo_ui_widgets::{Dispatch, column, configuration_row, empty, muted, panel_on, row};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,

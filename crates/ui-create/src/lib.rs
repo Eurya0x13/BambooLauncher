@@ -22,14 +22,14 @@ use bamboo_design::{
 };
 use bamboo_instance::{Loader, manifest::Version};
 use bamboo_loaders::{LoaderBuild, LoaderCatalog};
+use bamboo_ui_badges::{version_tag, version_text_tag};
 use bamboo_ui_model::{
     catalog::{VersionKind, loader_icon},
     model::{Instance, InstanceIcon, ItemId},
 };
 use bamboo_ui_settings::game::{AdvancedForm, GameHost, GameSettings};
 use bamboo_ui_widgets::{
-    Dispatch, column, empty, focus_text_on_desktop, input, muted, picture, row, version_tag,
-    version_text_tag,
+    Dispatch, column, empty, focus_text_on_desktop, input, muted, picture, row,
 };
 
 pub struct IconDraft {

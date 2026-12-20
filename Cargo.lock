@@ -879,6 +879,7 @@ dependencies = [
  "bamboo-design",
  "bamboo-ui-accounts",
  "bamboo-ui-assets",
+ "bamboo-ui-badges",
  "bamboo-ui-create",
  "bamboo-ui-downloads",
  "bamboo-ui-home",
@@ -1119,7 +1120,7 @@ dependencies = [
  "bamboo-account",
  "bamboo-design",
  "bamboo-i18n",
- "bamboo-ui-model",
+ "bamboo-ui-types",
  "bamboo-ui-widgets",
  "gpui-kit",
  "uuid",
@@ -1141,6 +1142,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-ui-badges"
+version = "0.1.0"
+dependencies = [
+ "bamboo-design",
+ "bamboo-ui-model",
+ "bamboo-ui-widgets",
+ "gpui-kit",
+]
+
+[[package]]
 name = "bamboo-ui-create"
 version = "0.1.0"
 dependencies = [
@@ -1149,6 +1160,7 @@ dependencies = [
  "bamboo-i18n",
  "bamboo-instance",
  "bamboo-loaders",
+ "bamboo-ui-badges",
  "bamboo-ui-model",
  "bamboo-ui-settings",
  "bamboo-ui-widgets",
@@ -1181,6 +1193,7 @@ dependencies = [
  "bamboo-design",
  "bamboo-i18n",
  "bamboo-ui-assets",
+ "bamboo-ui-badges",
  "bamboo-ui-model",
  "bamboo-ui-widgets",
  "gpui-kit",
@@ -1215,7 +1228,7 @@ dependencies = [
  "bamboo-design",
  "bamboo-i18n",
  "bamboo-java",
- "bamboo-ui-model",
+ "bamboo-ui-types",
  "bamboo-ui-widgets",
  "gpui-kit",
 ]
@@ -1231,6 +1244,7 @@ dependencies = [
  "bamboo-install",
  "bamboo-launch",
  "bamboo-multiplayer",
+ "bamboo-ui-badges",
  "bamboo-ui-model",
  "bamboo-ui-store",
  "bamboo-ui-widgets",
@@ -1268,10 +1282,10 @@ dependencies = [
  "bamboo-install",
  "bamboo-instance",
  "bamboo-modrinth",
+ "bamboo-ui-types",
  "bamboo-world",
  "gpui-kit",
  "serde",
- "uuid",
 ]
 
 [[package]]
@@ -1281,7 +1295,7 @@ dependencies = [
  "bamboo-design",
  "bamboo-i18n",
  "bamboo-multiplayer",
- "bamboo-ui-model",
+ "bamboo-ui-types",
  "bamboo-ui-widgets",
  "gpui-kit",
  "serde",
@@ -1375,6 +1389,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bamboo-ui-types"
+version = "0.1.0"
+dependencies = [
+ "bamboo-i18n",
+ "uuid",
+]
+
+[[package]]
 name = "bamboo-ui-wallpaper"
 version = "0.1.0"
 dependencies = [
@@ -1391,7 +1413,6 @@ version = "0.1.0"
 dependencies = [
  "bamboo-design",
  "bamboo-i18n",
- "bamboo-ui-model",
  "gpui-kit",
 ]
 

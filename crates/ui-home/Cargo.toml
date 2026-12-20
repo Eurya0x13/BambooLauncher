@@ -8,6 +8,7 @@ publish = false
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }
 bamboo-ui-assets = { workspace = true }
+bamboo-ui-badges = { workspace = true }
 bamboo-ui-model = { workspace = true }
 bamboo-ui-widgets = { workspace = true }
 gpui-kit = { workspace = true }

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bamboo-ui-badges = { workspace = true }
 anyhow = { workspace = true }
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }

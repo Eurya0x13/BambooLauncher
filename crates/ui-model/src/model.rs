@@ -5,7 +5,6 @@ use std::{
 };
 
 use gpui_kit::Image;
-use uuid::Uuid;
 
 use bamboo_account::account::store::Accounts;
 use bamboo_instance::settings::InstanceOptions;
@@ -16,7 +15,7 @@ use bamboo_world::world::WorldRecord;
 
 use super::catalog::{Loader, ResourceKind, VersionKind};
 
-pub type ItemId = u64;
+pub use bamboo_ui_types::{Account, AccountKind, ItemId};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum InstanceIcon {
@@ -216,40 +215,6 @@ pub struct InstalledAsset {
 pub struct WorldSave {
     pub id: ItemId,
     pub record: WorldRecord,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AccountKind {
-    Microsoft,
-    Offline,
-    External,
-}
-
-impl AccountKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Microsoft => tr!("微软登录"),
-            Self::Offline => tr!("离线账户"),
-            Self::External => tr!("外置登录"),
-        }
-    }
-}
-
-pub struct Account {
-    pub id: ItemId,
-    pub name: String,
-    pub uuid: Uuid,
-    pub kind: AccountKind,
-    pub server: Option<String>,
-}
-
-impl Account {
-    pub fn description(&self) -> String {
-        match &self.server {
-            Some(host) => format!("{} - {host}", self.kind.label()),
-            None => self.kind.label().to_owned(),
-        }
-    }
 }
 
 pub struct Library {

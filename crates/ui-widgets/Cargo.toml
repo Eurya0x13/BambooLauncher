@@ -7,5 +7,4 @@ publish = false
 [dependencies]
 bamboo-design = { workspace = true }
 bamboo-i18n = { workspace = true }
-bamboo-ui-model = { workspace = true }
 gpui-kit = { workspace = true }

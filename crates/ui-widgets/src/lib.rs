@@ -2,24 +2,18 @@
 extern crate bamboo_i18n;
 
 use bamboo_design::design_system;
-use bamboo_ui_model::{catalog, model};
 
 pub mod menu;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, div, img, point, transparent_black,
+    Window, div, img, point,
 };
 
 use crate::design_system::{
     Button, ButtonVariant, Choice, IconName, InputEvent, InputState, SelectEvent, SelectFieldState,
-    bamboo_mark, icon, localized_placeholder, new_select, palette, tag, tokens::*,
-};
-
-use crate::{
-    catalog::{Loader, VersionKind, loader_icon},
-    model::{Instance, InstanceIcon},
+    icon, localized_placeholder, new_select, palette, tag, tokens::*,
 };
 
 pub fn row() -> Div {
@@ -126,58 +120,6 @@ pub fn mark(path: Option<&'static str>, fallback: IconName, size: Pixels, cx: &A
         })
 }
 
-pub fn instance_mark(
-    instance: &Instance,
-    show_cover: bool,
-    size: Pixels,
-    cx: &App,
-) -> impl IntoElement {
-    instance_icon_mark(instance, &instance.icon, show_cover, size, cx)
-}
-
-pub fn instance_icon_mark(
-    instance: &Instance,
-    selected: &InstanceIcon,
-    show_cover: bool,
-    size: Pixels,
-    cx: &App,
-) -> AnyElement {
-    match selected {
-        InstanceIcon::Bamboo => div()
-            .size(size)
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(bamboo_mark(cx))
-            .into_any_element(),
-        InstanceIcon::Block(kind) => {
-            mark(Some(kind.icon()), IconName::Package, size, cx).into_any_element()
-        }
-        InstanceIcon::Custom(image) => img(image.clone())
-            .size(size)
-            .flex_shrink_0()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-        InstanceIcon::Auto => {
-            if let Some(image) = instance.pack.as_ref().and_then(|pack| pack.icon.as_ref()) {
-                img(image.clone())
-                    .size(size)
-                    .flex_shrink_0()
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element()
-            } else {
-                let source = instance
-                    .cover
-                    .filter(|_| show_cover)
-                    .or(loader_icon(instance.loader))
-                    .or_else(|| instance.kind().map(VersionKind::icon));
-                mark(source, IconName::Package, size, cx).into_any_element()
-            }
-        }
-    }
-}
-
 pub fn labels<'a>(
     labels: impl IntoIterator<Item = &'a str>,
     parent_selected: bool,
@@ -195,58 +137,6 @@ pub fn labels<'a>(
                 .border_color(border)
                 .whitespace_nowrap()
         }))
-}
-
-pub fn loader_tag(loader: Loader, parent_selected: bool, cx: &App) -> impl IntoElement {
-    tag(
-        loader.label(),
-        loader_icon(loader).map(|path| picture(path, SPACE_S3)),
-        parent_selected,
-        cx,
-    )
-    .border(STROKE_DIVIDER)
-    .border_color(palette(cx).accent)
-}
-
-pub fn version_tag(kind: VersionKind, label: &'static str, cx: &App) -> impl IntoElement {
-    version_tag_with_icon(kind, label, true, cx)
-}
-
-pub fn version_text_tag(kind: VersionKind, label: &'static str, cx: &App) -> impl IntoElement {
-    version_tag_with_icon(kind, label, false, cx)
-}
-
-fn version_tag_with_icon(
-    kind: VersionKind,
-    label: &'static str,
-    show_icon: bool,
-    cx: &App,
-) -> impl IntoElement {
-    let colors = palette(cx);
-    let foreground = if kind == VersionKind::Release {
-        colors.accent
-    } else {
-        colors.text_muted
-    };
-
-    tag(
-        label,
-        show_icon.then(|| picture(kind.icon(), ICON_SMALL)),
-        false,
-        cx,
-    )
-    .bg(transparent_black())
-    .text_color(foreground)
-    .border(STROKE_DIVIDER)
-    .border_color(colors.border_control)
-    .whitespace_nowrap()
-}
-
-pub fn instance_meta(instance: &Instance, cx: &App) -> Div {
-    row()
-        .gap(SPACE_S2)
-        .child(TEXT_CAPTION.apply(muted(format!("Minecraft {}", instance.version), cx)))
-        .child(loader_tag(instance.loader, false, cx))
 }
 
 pub fn field_row(label: &'static str, value: impl IntoElement, cx: &App) -> Div {

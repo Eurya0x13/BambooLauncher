@@ -1,0 +1,9 @@
+[package]
+name = "bamboo-ui-types"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[dependencies]
+bamboo-i18n = { workspace = true }
+uuid = { workspace = true }

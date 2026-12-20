@@ -3,11 +3,12 @@ extern crate bamboo_i18n;
 
 use bamboo_design::{i18n, page_scaffold::PageScaffold};
 use bamboo_ui_assets::decode_render_thumbnail;
+use bamboo_ui_badges::{instance_mark, loader_tag};
 use bamboo_ui_model::{
     catalog::loader_icon,
     model::{Instance, ItemId, Library},
 };
-use bamboo_ui_widgets::{column, empty, instance_mark, loader_tag, muted, picture, row};
+use bamboo_ui_widgets::{column, empty, muted, picture, row};
 use gpui_kit::{AnyElement, Div, Entity, FocusHandle, Hsla};
 
 use std::{

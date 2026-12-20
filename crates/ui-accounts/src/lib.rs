@@ -11,7 +11,7 @@ use bamboo_design::{
     },
     page_scaffold::{PageScaffold, WorkspaceLayout},
 };
-use bamboo_ui_model::model::{Account, AccountKind, ItemId};
+use bamboo_ui_types::{Account, AccountKind, ItemId};
 use bamboo_ui_widgets::{Dispatch, column, detail_section, empty, muted, panel_on, row};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{

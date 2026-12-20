@@ -11,7 +11,7 @@ bamboo-i18n = { workspace = true }
 bamboo-install = { workspace = true }
 bamboo-instance = { workspace = true }
 bamboo-modrinth = { workspace = true }
+bamboo-ui-types = { workspace = true }
 bamboo-world = { workspace = true }
 gpui-kit = { workspace = true }
 serde = { workspace = true }
-uuid = { workspace = true }

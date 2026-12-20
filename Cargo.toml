@@ -36,6 +36,7 @@ bamboo-scripting = { path = "crates/scripting" }
 bamboo-storage = { path = "crates/storage" }
 bamboo-ui-accounts = { path = "crates/ui-accounts" }
 bamboo-ui-assets = { path = "crates/ui-assets" }
+bamboo-ui-badges = { path = "crates/ui-badges" }
 bamboo-ui-create = { path = "crates/ui-create" }
 bamboo-ui-downloads = { path = "crates/ui-downloads" }
 bamboo-ui-home = { path = "crates/ui-home" }
@@ -50,6 +51,7 @@ bamboo-ui-resources = { path = "crates/ui-resources" }
 bamboo-ui-settings = { path = "crates/ui-settings" }
 bamboo-ui-storage = { path = "crates/ui-storage" }
 bamboo-ui-store = { path = "crates/ui-store" }
+bamboo-ui-types = { path = "crates/ui-types" }
 bamboo-ui-wallpaper = { path = "crates/ui-wallpaper" }
 bamboo-ui-widgets = { path = "crates/ui-widgets" }
 bamboo-update = { path = "crates/update" }
@@ -251,6 +253,10 @@ split-debuginfo = "unpacked"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-ui-badges]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-ui-create]
 debug = 2
 split-debuginfo = "unpacked"
@@ -304,6 +310,10 @@ debug = 2
 split-debuginfo = "unpacked"
 
 [profile.fast.package.bamboo-ui-store]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-types]
 debug = 2
 split-debuginfo = "unpacked"
 

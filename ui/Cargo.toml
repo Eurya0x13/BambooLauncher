@@ -13,6 +13,7 @@ bamboo-core = { path = "../core" }
 bamboo-design = { workspace = true }
 bamboo-ui-accounts = { workspace = true }
 bamboo-ui-assets = { workspace = true }
+bamboo-ui-badges = { workspace = true }
 bamboo-ui-create = { workspace = true }
 bamboo-ui-downloads = { workspace = true }
 bamboo-ui-home = { workspace = true }

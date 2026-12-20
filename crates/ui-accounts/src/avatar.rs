@@ -1,4 +1,4 @@
-use bamboo_ui_model::model::{Account, AccountKind};
+use bamboo_ui_types::{Account, AccountKind};
 use gpui_kit::{
     AnyElement, App, Asset, Image, ImageFormat, IntoElement, ParentElement as _, Pixels,
     Styled as _, Window, div, img,

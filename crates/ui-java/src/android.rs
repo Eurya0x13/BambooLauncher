@@ -2,7 +2,7 @@ use bamboo_design::design_system::{
     Button, ButtonState, ButtonVariant, ControlSize, StatusTone, palette, status, tokens::*,
 };
 use bamboo_java::java::BundledRuntime;
-use bamboo_ui_model::model::ItemId;
+use bamboo_ui_types::ItemId;
 use bamboo_ui_widgets::{Dispatch, column, muted, row};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
