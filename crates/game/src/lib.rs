@@ -1,13 +1,16 @@
-#[macro_use]
+#[cfg_attr(not(target_os = "android"), macro_use)]
 extern crate bamboo_i18n;
 
 use anyhow::{Context as _, Result, ensure};
 use bamboo_install::{Control, Stage, download, files::FileSpec};
+#[cfg(not(target_os = "android"))]
+use bamboo_instance::settings;
 use bamboo_instance::{
     Loader, LoaderSelection,
     manifest::{self, Platform, Profile, Version, java_requirement, library_path, safe_name},
-    settings::{self, GameDownloadSource},
+    settings::GameDownloadSource,
 };
+#[cfg(not(target_os = "android"))]
 use bamboo_java::java;
 #[cfg(target_os = "android")]
 use bamboo_launch::launch;
