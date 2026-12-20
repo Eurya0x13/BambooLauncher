@@ -880,6 +880,7 @@ dependencies = [
  "bamboo-ui-assets",
  "bamboo-ui-downloads",
  "bamboo-ui-home",
+ "bamboo-ui-launch",
  "bamboo-ui-lua",
  "bamboo-ui-model",
  "bamboo-ui-player",
@@ -1143,6 +1144,26 @@ dependencies = [
  "serde_json",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "bamboo-ui-launch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-minecraft",
+ "bamboo-ui-model",
+ "bamboo-ui-store",
+ "bamboo-ui-widgets",
+ "chrono",
+ "gpui-kit",
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]

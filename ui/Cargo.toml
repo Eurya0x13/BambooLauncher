@@ -7,6 +7,7 @@ edition = "2024"
 name = "bamboo_ui"
 
 [dependencies]
+bamboo-ui-launch = { workspace = true }
 bamboo-ui-downloads = { workspace = true }
 bamboo-ui-home = { workspace = true }
 bamboo-ui-assets = { workspace = true }

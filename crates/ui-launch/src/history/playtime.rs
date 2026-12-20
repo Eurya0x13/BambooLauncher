@@ -5,31 +5,31 @@ use std::time::Instant;
 const FILE: &str = "playtime.json";
 
 #[derive(Default, Serialize, Deserialize)]
-pub(super) struct Stats {
+pub struct Stats {
     launches: u64,
     total_ms: u64,
-    pub(super) last_start: i64,
+    pub last_start: i64,
     last_session: Option<Uuid>,
     last_ms: u64,
 }
 
 #[derive(Default)]
-pub(in crate::desktop::launch) struct Clock {
+pub struct Clock {
     start: std::sync::OnceLock<(Instant, i64)>,
     stop: std::sync::OnceLock<Instant>,
 }
 
 impl Clock {
-    pub(in crate::desktop::launch) fn started(&self) {
+    pub fn started(&self) {
         self.start
             .get_or_init(|| (Instant::now(), Utc::now().timestamp_millis()));
     }
 
-    pub(in crate::desktop::launch) fn stopped(&self) {
+    pub fn stopped(&self) {
         self.stop.get_or_init(Instant::now);
     }
 
-    pub(super) fn save(&self, instance: &Path, id: Uuid) -> anyhow::Result<()> {
+    pub fn save(&self, instance: &Path, id: Uuid) -> anyhow::Result<()> {
         let Some(&(start, stamp)) = self.start.get() else {
             return Ok(());
         };
@@ -65,7 +65,7 @@ impl Clock {
 }
 
 impl Stats {
-    pub(super) fn read(instance: &Path) -> anyhow::Result<Self> {
+    pub fn read(instance: &Path) -> anyhow::Result<Self> {
         match File::open(instance.join(FILE)) {
             Ok(f) => Ok(serde_json::from_reader(io::BufReader::new(f))?),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
@@ -73,7 +73,7 @@ impl Stats {
         }
     }
 
-    pub(super) fn display(&self, cx: &Context<AppShell>) -> Option<Div> {
+    pub fn display(&self, cx: &App) -> Option<Div> {
         if self.launches == 0 {
             return None;
         }
@@ -100,5 +100,5 @@ impl Stats {
 }
 
 #[cfg(test)]
-#[path = "../../../../../test/ui/desktop/playtime.rs"]
+#[path = "../../../../test/ui/desktop/playtime.rs"]
 mod tests;
