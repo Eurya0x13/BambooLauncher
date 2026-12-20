@@ -136,16 +136,30 @@ final class ExternalInput implements InputManager.InputDeviceListener, Choreogra
 
         if (!surface.hasPointerCapture() || (session & 1) == 0) return false;
 
-        int buttons = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0
-                : event.getButtonState();
+        int action = event.getActionMasked();
+        int buttons = (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP)
+                ? 0 : event.getButtonState();
 
         for (int i = 0; i < 3; i++) {
             held.bind(event.getDeviceId(), GameInputKeys.Held.MOUSE_LEFT - i,
                     -1 - i, (buttons & (1 << i)) != 0, 0, 0);
         }
 
-        if (event.getActionMasked() == MotionEvent.ACTION_MOVE)
-            motion(session, event.getX(), event.getY());
+        if (action == MotionEvent.ACTION_MOVE) {
+            double dx = 0;
+            double dy = 0;
+            int history = event.getHistorySize();
+
+            for (int h = 0; h < history; h++) {
+                dx += event.getHistoricalX(0, h);
+                dy += event.getHistoricalY(0, h);
+            }
+
+            dx += event.getX();
+            dy += event.getY();
+
+            if (dx != 0 || dy != 0) motion(session, dx, dy);
+        }
 
         return true;
     }

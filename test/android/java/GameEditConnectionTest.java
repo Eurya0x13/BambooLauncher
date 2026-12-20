@@ -107,10 +107,14 @@ public final class GameEditConnectionTest extends Instrumentation {
         input.setComposingText("测试", 1);
         input.performEditorAction(EditorInfo.IME_ACTION_SEND);
         equal(events, "259/0/1", "你", "测试", "257/0/1");
+        input.setComposingText("左", 1);
+        input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT));
+        checkLocal(input, "");
+        equal(events, "259/0/1", "你", "测试", "257/0/1", "左", "263/0/1");
         input.invalidate();
         input.setComposingText("late", 1);
         input.deleteSurroundingText(1, 0);
-        equal(events, "259/0/1", "你", "测试", "257/0/1");
+        equal(events, "259/0/1", "你", "测试", "257/0/1", "左", "263/0/1");
 
         // Sentinel must never leak into committed output.
         for (String item : events) {

@@ -167,8 +167,16 @@ final class FrameRateHud {
         window.setAnimationStyle(0);
         window.setTouchable(false);
         window.setClippingEnabled(false);
-        window.showAtLocation(decor, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, safe.top);
-        sampleResources();
+
+        try {
+            window.showAtLocation(decor, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, safe.top);
+            sampleResources();
+        } catch (WindowManager.BadTokenException ignored) {
+        }
+    }
+
+    boolean isShowing() {
+        return window.isShowing();
     }
 
     private void addMetric(LinearLayout panel, Metric item, String example, int color,
@@ -250,17 +258,26 @@ final class FrameRateHud {
         if (checkBattery) nextTemperature = now + 10000;
 
         ForkJoinPool.commonPool().execute(() -> {
-            long rss = memory == null ? -1 : residentBytes();
-            int temperature = checkBattery ? batteryTemperature() : Integer.MIN_VALUE;
-            window.getContentView().post(() -> {
-                sampling = false;
-                if (!window.isShowing()) return;
-                if (memory != null) memory.setText(rss <= 0 ? unavailable :
-                        strings.getString(R.string.game_rss_gib, rss / 1073741824.0));
+            long rss = -1;
+            int temperature = Integer.MIN_VALUE;
 
-                if (checkBattery) battery.setText(temperature == Integer.MIN_VALUE ? unavailable :
-                        strings.getString(R.string.game_temperature_celsius, temperature / 10.0));
-            });
+            try {
+                rss = memory == null ? -1 : residentBytes();
+                temperature = checkBattery ? batteryTemperature() : Integer.MIN_VALUE;
+            } finally {
+                long finalRss = rss;
+                int finalTemperature = temperature;
+                window.getContentView().post(() -> {
+                    sampling = false;
+                    if (!window.isShowing()) return;
+                    if (memory != null) memory.setText(finalRss <= 0 ? unavailable :
+                            strings.getString(R.string.game_rss_gib, finalRss / 1073741824.0));
+
+                    if (checkBattery) battery.setText(finalTemperature == Integer.MIN_VALUE
+                            ? unavailable : strings.getString(R.string.game_temperature_celsius,
+                                    finalTemperature / 10.0));
+                });
+            }
         });
     }
 
@@ -291,7 +308,7 @@ final class FrameRateHud {
 
             return state == null ? Integer.MIN_VALUE :
                     state.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
-        } catch (SecurityException unavailable) {
+        } catch (RuntimeException unavailable) {
             return Integer.MIN_VALUE;
         }
     }

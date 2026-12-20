@@ -68,6 +68,7 @@ public final class ControlEditorPanel extends ControlSurface {
     private ControlProfile.Widget inspected;
     private int inspectorScrollY;
     private int safeLeft, safeTop, safeRight, safeBottom;
+    private EditorDialog activeDialog;
 
     public ControlEditorPanel(Context context, ControlProfile.Store store, boolean zh,
             int[] appearance, Callbacks callbacks) {
@@ -944,7 +945,7 @@ public final class ControlEditorPanel extends ControlSurface {
             @Override
             public void afterTextChanged(android.text.Editable s) {}
         });
-        dialog.show();
+        showDialog(dialog);
     }
 
     private void confirm(String title, String message, String cancel, String accept,
@@ -953,7 +954,7 @@ public final class ControlEditorPanel extends ControlSurface {
         dialog.body.addView(labelText(message, 14, false));
         dialog.cancel.setText(cancel);
         dialog.action(accept, true, action);
-        dialog.show();
+        showDialog(dialog);
     }
 
     private void choose(String title, String[] items, int selected, IntConsumer onPick) {
@@ -997,7 +998,47 @@ public final class ControlEditorPanel extends ControlSurface {
                     Math.max(0, row.getTop() - dialog.scroll.getHeight() / 2)));
         }
 
-        dialog.show();
+        showDialog(dialog);
+    }
+
+    private void showDialog(EditorDialog dialog) {
+        dismissActiveDialog();
+
+        Context context = getContext();
+        if (context instanceof android.app.Activity) {
+            android.app.Activity activity = (android.app.Activity) context;
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+        }
+
+        if (!isAttachedToWindow() || getWindowToken() == null) return;
+
+        dialog.setOnDismissListener(d -> {
+            if (activeDialog == dialog) activeDialog = null;
+        });
+
+        try {
+            dialog.show();
+            activeDialog = dialog;
+        } catch (WindowManager.BadTokenException ignored) {
+        }
+    }
+
+    private void dismissActiveDialog() {
+        EditorDialog dialog = activeDialog;
+        activeDialog = null;
+
+        if (dialog != null && dialog.isShowing()) {
+            try {
+                dialog.dismiss();
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        dismissActiveDialog();
+        super.onDetachedFromWindow();
     }
 
     // Both entry points use the same native counterpart to the launcher's FormDialog.

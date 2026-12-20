@@ -46,6 +46,7 @@ final class GameSettingsPanel extends ControlSurface {
     private int currentPage = -1;
     private final ScrollView content;
     private final Context strings;
+    private android.widget.PopupMenu activeMenu;
 
     GameSettingsPanel(Context strings, int[] appearance, ControlProfile.Profile profile,
             FrameRateHud.Options options, Runnable resume, Runnable edit, boolean reduceMotion,
@@ -221,6 +222,8 @@ final class GameSettingsPanel extends ControlSurface {
         Button configure = barButton(strings.getString(R.string.game_edit), false);
 
         configure.setOnClickListener(anchor -> {
+            dismissActiveMenu();
+
             android.widget.PopupMenu menu = new android.widget.PopupMenu(strings, anchor);
             for (int physical : GameInputKeys.BUTTONS) {
                 String name = android.view.KeyEvent.keyCodeToString(physical)
@@ -240,11 +243,33 @@ final class GameSettingsPanel extends ControlSurface {
                 }
             }
 
+            menu.setOnDismissListener(m -> {
+                if (activeMenu == menu) activeMenu = null;
+            });
+            activeMenu = menu;
             menu.show();
         });
         addRow(group, R.string.pad_buttons, R.string.pad_mapping, configure);
         addInputSlider(group, prefs, R.string.pad_deadzone, "deadzone", 18, 0, 50);
         addInputSlider(group, prefs, R.string.pad_speed, "speed", 100, 20, 300);
+    }
+
+    private void dismissActiveMenu() {
+        android.widget.PopupMenu menu = activeMenu;
+        activeMenu = null;
+
+        if (menu != null) {
+            try {
+                menu.dismiss();
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        dismissActiveMenu();
+        super.onDetachedFromWindow();
     }
 
     private void addInputSlider(LinearLayout group, android.content.SharedPreferences prefs,

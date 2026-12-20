@@ -762,6 +762,8 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
 
         if (startupPanel == null) showStartup(decor);
+        if (startupPanel == null) return;
+
         if (stage == StartupPanel.SPLASH || stage == StartupPanel.READY) {
             startupPanel.awaitSurface();
         } else {
@@ -819,8 +821,12 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         cancelFade();
 
         if (startupPanel != null) {
-            getWindowManager().removeViewImmediate(startupPanel);
+            StartupPanel panel = startupPanel;
             startupPanel = null;
+            try {
+                getWindowManager().removeViewImmediate(panel);
+            } catch (IllegalArgumentException ignored) {
+            }
         }
     }
 
@@ -848,6 +854,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             // A replacement Surface has to submit its own game frame.
             cancelFade();
             if (startupPanel == null) showStartup(getWindow().getDecorView());
+            if (startupPanel == null) return;
 
             startupPanel.awaitSurface();
             uiHandler.postDelayed(pollStartup, STARTUP_POLL_MS);
@@ -1276,7 +1283,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
         }
 
         if (frameRateHud == null) {
-            frameRateHud = new FrameRateHud(this, decor, hudOptions, controlProfile);
+            FrameRateHud hud = new FrameRateHud(this, decor, hudOptions, controlProfile);
+            if (!hud.isShowing()) return;
+
+            frameRateHud = hud;
             nativeShowFrameRates(hudOptions.needsFrames());
         } else {
             frameRateHud.update(hudOptions.needsFrames()

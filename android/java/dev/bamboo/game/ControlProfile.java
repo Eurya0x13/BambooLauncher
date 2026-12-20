@@ -568,18 +568,31 @@ public final class ControlProfile {
         if (file == null) return false;
         try {
             boolean exists = file.isFile();
-            JSONObject raw = exists ? readStore(file) : defaultStore(zh).toJson();
-            JSONArray profiles = raw.getJSONArray("profiles");
+            JSONObject raw = null;
+            if (exists) {
+                try {
+                    raw = readStore(file);
+                } catch (JSONException corrupt) {
+                    exists = false;
+                }
+            }
+
+            JSONArray profiles = raw != null ? raw.optJSONArray("profiles") : null;
+            if (profiles == null) {
+                exists = false;
+                raw = defaultStore(zh).toJson();
+                profiles = raw.getJSONArray("profiles");
+            }
 
             for (int i = 0; i < profiles.length(); i++) {
-                JSONObject entry = profiles.getJSONObject(i);
-                if (!live.id.equals(entry.optString("id"))) continue;
+                JSONObject entry = profiles.optJSONObject(i);
+                if (entry == null || !live.id.equals(entry.optString("id"))) continue;
                 if (!exists) {
                     profiles.put(i, live.toJson());
                     raw.put("active_profile_id", live.id);
                 } else {
-                    JSONObject look = entry.has("look") ? entry.getJSONObject("look")
-                            : new JSONObject();
+                    JSONObject look = entry.optJSONObject("look");
+                    if (look == null) look = new JSONObject();
 
                     if (xAxis) {
                         look.put("sensitivity_x", round2(live.look.sensitivityX));

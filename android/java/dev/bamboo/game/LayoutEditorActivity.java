@@ -41,6 +41,7 @@ public final class LayoutEditorActivity extends Activity {
     private Runnable removeBackCallback;
     private static final int IMPORT = 101, EXPORT = 102;
     private static final int MAX_BYTES = 128 * 1024;
+    private static final String STATE_EXPORT_BYTES = "bambooExportBytes";
     private byte[] exportBytes;
     private boolean zh;
 
@@ -69,6 +70,7 @@ public final class LayoutEditorActivity extends Activity {
     }
 
     private void transferError() {
+        if (isDestroyed() || isFinishing()) return;
         Toast.makeText(this, zh ? "无法导入或导出方案，请检查文件、授权及方案数量。"
                 : "Check the profile file, document access and profile limit.", Toast.LENGTH_LONG)
                 .show();
@@ -136,6 +138,10 @@ public final class LayoutEditorActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        if (savedInstanceState != null) {
+            exportBytes = savedInstanceState.getByteArray(STATE_EXPORT_BYTES);
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.layoutInDisplayCutoutMode =
@@ -196,6 +202,12 @@ public final class LayoutEditorActivity extends Activity {
         }
 
         hideSystemBars();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (exportBytes != null) outState.putByteArray(STATE_EXPORT_BYTES, exportBytes);
     }
 
     @Override

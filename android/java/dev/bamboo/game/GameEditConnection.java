@@ -287,6 +287,7 @@ final class GameEditConnection extends BaseInputConnection {
         }
 
         if (key != 0) {
+            if (getEditable().length() > SENTINEL_CURSOR) finishComposingText();
             destination.edit(null, key, mods, 1);
         } else {
             commitText(new String(Character.toChars(event.getUnicodeChar())), 1);
