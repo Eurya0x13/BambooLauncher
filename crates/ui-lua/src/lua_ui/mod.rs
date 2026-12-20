@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use bamboo_core::scripting::LuaRuntime;
+use bamboo_scripting::scripting::LuaRuntime;
 use gpui_kit::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window,
@@ -24,7 +24,7 @@ use crate::design_system::{
     Appearance, palette, register_fonts, resolve_palette,
     tokens::{Palette, TEXT_BODY},
 };
-use crate::desktop::LauncherAssets;
+use bamboo_ui_assets::LauncherAssets;
 
 use self::binding::{Scalar, State};
 use self::widget::{Update, Widget};
@@ -60,7 +60,7 @@ impl WindowCommands {
 pub fn run(path: &Path) -> Result<()> {
     let source = std::fs::read(path).with_context(|| format!("Read {}", path.display()))?;
     let commands = Rc::new(WindowCommands::default());
-    let data_dir = crate::minecraft::data_dir()?;
+    let data_dir = bamboo_platform::data_dir()?;
     let runtime = LuaRuntime::with_host_modules(data_dir, |lua| register(lua, commands.clone()))?;
     let spec = runtime
         .run::<AnyUserData>(&format!("@{}", path.display()), &source)
@@ -330,5 +330,5 @@ impl Render for LuaView {
 }
 
 #[cfg(test)]
-#[path = "../../../test/ui/lua_ui/theme.rs"]
+#[path = "../../../../test/ui/lua_ui/theme.rs"]
 mod tests;

@@ -31,6 +31,8 @@ bamboo-platform = { path = "crates/platform" }
 bamboo-scripting = { path = "crates/scripting" }
 bamboo-storage = { path = "crates/storage" }
 bamboo-ui-assets = { path = "crates/ui-assets" }
+bamboo-ui-home = { path = "crates/ui-home" }
+bamboo-ui-lua = { path = "crates/ui-lua" }
 bamboo-ui-model = { path = "crates/ui-model" }
 bamboo-ui-player = { path = "crates/ui-player" }
 bamboo-ui-store = { path = "crates/ui-store" }
@@ -123,6 +125,14 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-home]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-lua]
 debug = 2
 split-debuginfo = "unpacked"
 

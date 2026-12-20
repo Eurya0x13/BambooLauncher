@@ -1,3 +1,5 @@
+use bamboo_ui_home::News;
+use gpui_kit::{AppContext as _, Entity};
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{GlobalState, Popover, actions::Cancel};
@@ -23,7 +25,6 @@ use super::{
     accounts::{AccountPage, account_head},
     create::{VersionCatalog, Wizard},
     downloads::Download,
-    home::News,
     instance_icons::IconPicker,
     instances::{InstanceDetail, InstanceList, export::InstanceExport},
     model::{ItemId, Library},
@@ -130,7 +131,7 @@ pub(crate) struct AppShell {
     pub(super) repairing: std::collections::HashSet<std::path::PathBuf>,
     pub(super) overlay: Option<Overlay>,
     pub(super) icon_picker: Option<IconPicker>,
-    pub(super) news: News,
+    pub(super) news: Entity<News>,
     pub(super) downloads: Vec<Download>,
     pub(super) download_origin: Route,
     pub(super) create_origin: Route,
@@ -251,7 +252,7 @@ impl AppShell {
             repairing: Default::default(),
             overlay: None,
             icon_picker: None,
-            news: News::Loading,
+            news: cx.new(|_| News::Loading),
             downloads: Vec::new(),
             download_origin: Route::Instances,
             create_origin: Route::Instances,
@@ -279,7 +280,8 @@ impl AppShell {
             sidebar_menu_open: false,
             notice_timer: None,
         };
-        view.load_news(cx);
+        cx.observe(&view.news, |_, _, cx| cx.notify()).detach();
+        view.news.update(cx, |news, cx| news.load(cx));
         view.restore_selected_session(cx);
         let download_error = match view.restore_downloads(window, cx) {
             Ok(0) => None,

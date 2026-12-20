@@ -1,0 +1,17 @@
+[package]
+name = "bamboo-ui-home"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bamboo-design = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-ui-assets = { workspace = true }
+bamboo-ui-model = { workspace = true }
+bamboo-ui-widgets = { workspace = true }
+gpui-kit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { workspace = true }
+url = { workspace = true }

@@ -1,0 +1,18 @@
+[package]
+name = "bamboo-ui-lua"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-design = { workspace = true }
+bamboo-platform = { workspace = true }
+bamboo-scripting = { workspace = true }
+bamboo-ui-assets = { workspace = true }
+gpui-kit = { workspace = true }
+mlua = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

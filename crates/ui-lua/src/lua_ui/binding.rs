@@ -171,5 +171,5 @@ fn read(source: &Value) -> Result<Scalar> {
 }
 
 #[cfg(test)]
-#[path = "../../../test/ui/lua_ui/binding.rs"]
+#[path = "../../../../test/ui/lua_ui/binding.rs"]
 mod tests;

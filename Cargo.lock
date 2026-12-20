@@ -878,6 +878,8 @@ dependencies = [
  "bamboo-core",
  "bamboo-design",
  "bamboo-ui-assets",
+ "bamboo-ui-home",
+ "bamboo-ui-lua",
  "bamboo-ui-model",
  "bamboo-ui-player",
  "bamboo-ui-store",
@@ -1107,6 +1109,37 @@ dependencies = [
  "futures-util",
  "gpui-kit",
  "image",
+]
+
+[[package]]
+name = "bamboo-ui-home"
+version = "0.1.0"
+dependencies = [
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-ui-assets",
+ "bamboo-ui-model",
+ "bamboo-ui-widgets",
+ "gpui-kit",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "bamboo-ui-lua"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-design",
+ "bamboo-platform",
+ "bamboo-scripting",
+ "bamboo-ui-assets",
+ "gpui-kit",
+ "mlua",
+ "serde",
+ "tempfile",
 ]
 
 [[package]]

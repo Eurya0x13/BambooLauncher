@@ -7,11 +7,9 @@ pub mod android;
 use bamboo_design::android_insets;
 use bamboo_design::{design_system, i18n};
 mod desktop;
-#[cfg(not(target_os = "android"))]
-mod lua_ui;
 
 #[cfg(not(target_os = "android"))]
-pub use lua_ui::run as run_lua_ui;
+pub use bamboo_ui_lua::run as run_lua_ui;
 
 pub(crate) use bamboo_core::minecraft;
 
