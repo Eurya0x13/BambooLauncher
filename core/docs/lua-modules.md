@@ -148,7 +148,7 @@ CurseForge 客户端使用宿主进程环境中的 `CURSEFORGE_API_KEY`，也可
 `bamboo.launch.start(request)` 使用 Core 的启动请求。请求提供数据目录、实例目录、
 内容目录、版本、加载器、游戏选项及账户。选项可用 `bamboo.settings.resolve` 生成，
 离线账户可以用 `bamboo.accounts.offline` 取得。完整字段见
-[Core 启动请求](../src/minecraft/launch.rs)。
+[Core 启动请求](../../crates/launch/src/minecraft/launch.rs)。
 
 启动对象通过 `:next_event()` 逐个提供带 `kind` 的事件。事件队列暂无数据时返回 `nil`，
 `finished` 或 `cancelled` 表示流程结束。`:java_progress()` 和 `:loader_processor()`
@@ -163,4 +163,4 @@ CurseForge 客户端使用宿主进程环境中的 `CURSEFORGE_API_KEY`，也可
 
 Core 任务继续在 Rust 工作线程运行。宿主拥有 Lua 状态和窗口生命周期，可独立注册窗口
 打开、关闭等能力供脚本使用。脚本通过模块函数和原生对象组合行为，界面、布局和动画
-由宿主及脚本选用的界面库决定。 [注册入口](../src/scripting.rs)
+由宿主及脚本选用的界面库决定。 [注册入口](../../crates/scripting/src/scripting.rs)

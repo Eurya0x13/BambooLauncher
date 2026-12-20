@@ -3,6 +3,10 @@
 `bamboo-core` 提供 Minecraft 实例准备、版本与加载器查询、下载安装、内容校验、
 Java 运行时选择及游戏启动。业务接口可在桌面主机上独立执行和测试。
 
+实现分布在 [工作区内部库](../../crates/)，`core/src/lib.rs` 保留对外路径。
+修改单个模块时可直接测试对应包，例如 `cargo test --profile fast -p bamboo-loaders`。
+运行 `bash scripts/core/test.sh --locked` 可覆盖核心库及各业务包。
+
 ## API 边界
 
 - [`download`](../../crates/download/src/download/mod.rs) 管理 Tokio 运行时、候选分发、传输、校验和续传。

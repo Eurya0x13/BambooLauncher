@@ -15,14 +15,33 @@
 桌面入口调用 `bamboo_ui`，界面库依赖 `bamboo-core`。Android 启动入口装配同一份
 界面库和核心库，并注册应用目录、资源与游戏启动回调。
 
+## Rust 模块与增量编译
+
+[根清单](../Cargo.toml)统一维护版本、依赖和构建配置。`core` 保留对外接口，
+`ui` 负责入口、窗口和跨页面操作。内部库按功能放在 [crates](../crates/)。
+开发时从改动的包开始检查，合入前再验证完整入口。
+
+| 改动位置 | 局部验证 |
+| --- | --- |
+| 下载器 | `cargo test --profile fast -p bamboo-download` |
+| 加载器 | `cargo test --profile fast -p bamboo-loaders` |
+| 通用控件和布局 | `cargo test --profile fast -p bamboo-design` |
+| 账户页 | `cargo check --profile fast -p bamboo-ui-accounts` |
+| Java 列表 | `cargo check --profile fast -p bamboo-ui-java` |
+
+先构建一次桌面入口，改动后再运行同一条命令。Cargo 会显示重新编译的包。
+用 `cargo tree -i bamboo-ui-model --workspace` 查看共享模型的调用方。
+共享类型、特性组合或构建参数发生变化时，多个下游包可能重新编译。
+最终可执行文件仍需链接。桌面和 Android 使用各自的目标产物。
+
 ## 构建与回归
 
 在仓库根目录执行所需命令。
 
 ```sh
-cargo build-platform desktop --release
-cargo build-platform android PATH_TO_VALIDATION
-cargo test --workspace --locked
+cargo build --profile fast -p bamboo-launcher
+cargo build-platform android target/android-validation
+cargo test --profile fast --workspace --locked
 bash scripts/core/test.sh --locked
 python3 scripts/ui/check_theme.py
 bash scripts/android/check-pacing.sh

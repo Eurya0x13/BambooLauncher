@@ -12,9 +12,9 @@ Measure the launcher process and the affected GPUI route. Android Minecraft runs
 | Symptom | Starting point | Evidence |
 | --- | --- | --- |
 | Slow startup or route entry | [Desktop startup](../../../ui/src/lib.rs), [Android UI startup](../../../ui/src/android.rs), and [AppShell](../../../ui/src/desktop/app_shell.rs) | Report first visible shell and first usable content separately. Attribute time to startup setup, layout, or asynchronous data as observed. |
-| Slow version or loader list | [Instance creation](../../../ui/src/desktop/create.rs) | Check the range handed to each `uniform_list` row builder and work done before that callback, including filtering and format or allocation work. |
+| Slow version or loader list | [Instance creation](../../../crates/ui-create/src/lib.rs) | Check the range handed to each `uniform_list` row builder and work done before that callback, including filtering and format or allocation work. |
 | Slow resource query or scrolling | [Resource browser](../../../ui/src/desktop/resources.rs) | Time request, result delivery, and first rendered result separately. Hold response size, filters, selected item, and scroll input fixed. |
-| Images or covers | [Launcher asset loader](../../../ui/src/desktop/assets.rs) and [Home](../../../ui/src/desktop/home.rs) | Attribute network fetch, local read, decode, and rendered image use separately where observable. Profile cold and warm caches as distinct cases. |
+| Images or covers | [Launcher asset loader](../../../crates/ui-assets/src/lib.rs) and [Home](../../../crates/ui-home/src/lib.rs) | Attribute network fetch, local read, decode, and rendered image use separately where observable. Profile cold and warm caches as distinct cases. |
 | Layout or interactive control | [PageScaffold](../../../crates/design/src/page_scaffold.rs) and [design system](../../../crates/design/src/design_system/) | Use Settings → Appearance → Component Preview to isolate a control, then repeat the normal page workflow with the same input. |
 
 ## Compare builds
