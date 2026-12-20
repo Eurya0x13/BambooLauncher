@@ -9,4 +9,4 @@ use bamboo_platform::android;
 
 mod minecraft;
 
-pub use minecraft::{java_requirement, launch};
+pub use minecraft::launch;

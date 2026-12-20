@@ -1,0 +1,25 @@
+[package]
+name = "bamboo-curseforge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-download = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-install = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-modpack = { workspace = true }
+bamboo-modrinth = { workspace = true }
+bamboo-world = { workspace = true }
+hex = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+url = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+bamboo-download = { workspace = true, features = ["test-support"] }

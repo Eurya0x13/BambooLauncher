@@ -159,7 +159,7 @@ impl PackUpdatePlan {
         self.review.changes(use_pack)
     }
 
-    pub(in crate::minecraft) fn stage(
+    pub fn stage(
         &self,
         root: &Path,
         #[cfg(not(target_os = "android"))] java: crate::minecraft::settings::JavaChoice,
@@ -598,5 +598,5 @@ fn review_files(root: &Path, old: &Manifest, new: &Manifest) -> Result<PackFileR
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/modrinth/pack_update.rs"]
+#[path = "../../../../../test/core/minecraft/modrinth/pack_update.rs"]
 mod tests;

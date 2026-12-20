@@ -9,14 +9,6 @@ use bamboo_multiplayer::multiplayer;
 #[cfg(target_os = "android")]
 use bamboo_platform::private_data_dir;
 use bamboo_storage::snapshots;
-use manifest::Profile;
+use manifest::java_requirement;
 
 pub mod launch;
-
-pub fn java_requirement(profile: &Profile) -> Option<u8> {
-    profile
-        .java_version
-        .as_ref()
-        .map(|java| java.major_version)
-        .or_else(|| (!cfg!(target_os = "android")).then_some(8))
-}

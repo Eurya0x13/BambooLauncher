@@ -1,10 +1,7 @@
 //! Stage a proposed fix outside game/mods. A Modrinth project or a release name
 //! is a discovery hint. Only the loader declarations inside the JAR decide compatibility.
 use super::*;
-use crate::minecraft::{
-    DownloadOptions, Job,
-    diagnostics::{self, RepairTarget},
-};
+use crate::minecraft::diagnostics::{self, RepairTarget};
 
 // Bound speculative downloads for projects with many releases or required dependencies.
 const MAX_CANDIDATES: usize = 8;
@@ -32,16 +29,6 @@ pub struct PreparedRepair {
     // The previous file, the release reported by its hash, and that hash.
     original: Option<(ModRecord, String, String)>,
     requester_sha1: String,
-}
-
-impl Job<PreparedRepair> {
-    pub fn start_repair(request: RepairRequest) -> Result<Self> {
-        Self::spawn(
-            DownloadOptions::default(),
-            "modrinth-repair",
-            move |control| prepare(request, control),
-        )
-    }
 }
 
 impl PreparedRepair {
@@ -157,7 +144,7 @@ fn slugs(id: &str) -> Vec<String> {
     values
 }
 
-fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
+pub fn prepare(req: RepairRequest, control: &Control) -> Result<PreparedRepair> {
     let mods = req.directory.join("game/mods");
     let target = &req.target;
     ensure!(

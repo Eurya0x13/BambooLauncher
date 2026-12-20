@@ -127,10 +127,7 @@ pub struct StagedContent {
     pub record: ContentRecord,
 }
 
-pub(in crate::minecraft) fn stage_content(
-    request: ContentRequest,
-    control: &Control,
-) -> Result<StagedContent> {
+pub fn stage_content(request: ContentRequest, control: &Control) -> Result<StagedContent> {
     control.checkpoint()?;
     let version = &request.version;
     ensure!(
@@ -175,7 +172,7 @@ pub(in crate::minecraft) fn stage_content(
     )
 }
 
-pub(in crate::minecraft) fn stage_content_file(
+pub fn stage_content_file(
     instance: &Path,
     record: ContentRecord,
     cached_file: Option<&Path>,
@@ -217,5 +214,5 @@ pub(in crate::minecraft) fn stage_content_file(
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/modrinth/content.rs"]
+#[path = "../../../../../test/core/minecraft/modrinth/content.rs"]
 mod tests;

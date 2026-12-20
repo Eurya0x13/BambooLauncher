@@ -148,10 +148,7 @@ fn check_dependencies(inputs: &[ModUpdateInput]) -> Result<()> {
     Ok(())
 }
 
-pub(in crate::minecraft) fn stage_mod_updates(
-    request: ModUpdateRequest,
-    control: &Control,
-) -> Result<StagedModUpdates> {
+pub fn stage_mod_updates(request: ModUpdateRequest, control: &Control) -> Result<StagedModUpdates> {
     control.stage(Stage::Metadata, None);
     let mut files = Vec::new();
     let mut plans = Vec::new();
@@ -259,5 +256,5 @@ pub(in crate::minecraft) fn stage_mod_updates(
 }
 
 #[cfg(test)]
-#[path = "../../../../../test/core/minecraft/modrinth/updates/stage.rs"]
+#[path = "../../../../../../test/core/minecraft/modrinth/updates/stage.rs"]
 mod tests;

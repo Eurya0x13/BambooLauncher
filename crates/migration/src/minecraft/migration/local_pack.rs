@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail, ensure};
 
-use crate::minecraft::{self, Control, LoaderSelection, world::WorldSource};
+use crate::minecraft::{self, Control, world::WorldSource};
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 pub enum PackFormat {
@@ -22,15 +22,7 @@ impl PackFormat {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-pub struct PackPreview {
-    pub name: String,
-    pub version: String,
-    pub game: String,
-    pub loader: Option<LoaderSelection>,
-    pub required_files: usize,
-}
-
+pub use bamboo_modpack::PackPreview;
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct LocalPack {
     pub format: PackFormat,
@@ -106,25 +98,7 @@ fn inspect_pack(
     }
 }
 
-pub(in crate::minecraft) fn local_pack_target(
-    preview: PackPreview,
-    title: String,
-) -> minecraft::pack::PackTarget {
-    minecraft::pack::PackTarget {
-        location: minecraft::settings::GameLocation::Isolated,
-        record: minecraft::pack::PackRecord {
-            project_id: "local:".into(),
-            version_id: String::new(),
-            version: preview.version,
-            title,
-        },
-        icon_url: None,
-        #[cfg(not(target_os = "android"))]
-        java: minecraft::settings::JavaChoice::Auto,
-    }
-}
-
-pub(in crate::minecraft) fn stage_local_pack(
+pub fn stage_local_pack(
     request: LocalPack,
     root: &Path,
     control: &Control,

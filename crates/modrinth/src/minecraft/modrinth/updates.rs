@@ -21,7 +21,7 @@ use serde_json::json;
 use super::{API, Loader, Version, checked_id, files, loader_code, valid_mod_filename};
 use crate::minecraft::{Control, transfer};
 
-pub(in crate::minecraft) use stage::stage_mod_updates;
+pub use stage::stage_mod_updates;
 pub use stage::{ModUpdateInput, ModUpdateRequest, StagedModUpdates, verify_replacement};
 
 const CHANNELS: &[&str] = &["release", "beta", "alpha"];
@@ -543,5 +543,5 @@ impl VersionClient {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/modrinth/updates.rs"]
+#[path = "../../../../../test/core/minecraft/modrinth/updates.rs"]
 mod tests;

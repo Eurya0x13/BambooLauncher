@@ -2,6 +2,7 @@ mod content;
 mod pack;
 mod repair;
 mod updates;
+pub use repair::prepare as prepare_repair;
 pub use repair::{PreparedRepair, RepairFile, RepairRequest};
 
 use std::{
@@ -15,16 +16,16 @@ pub use content::{
     ContentKind, ContentRecord, ContentRelease, ContentRequest, PackDirectory, StagedContent,
     shader_loader_name, valid_content_name, valid_zip_name,
 };
-pub(super) use content::{stage_content, stage_content_file};
+pub use content::{stage_content, stage_content_file};
 pub use pack::PackRequest;
 pub use pack::export::{ExportFileKind, ExportOptions, ExportPlan, ExportSource};
-pub(super) use pack::stage_pack;
+pub use pack::stage_pack;
 pub use pack::update::{
     PackConflictKind, PackFileChange, PackUpdateCatalog, PackUpdatePlan, is_modrinth_pack,
     pack_file_hash, pack_update_catalog, safe_pack_update_path,
 };
-pub(super) use pack::{inspect_local as inspect_local_pack, stage_local as stage_local_pack};
-pub(super) use updates::stage_mod_updates;
+pub use pack::{inspect_local as inspect_local_pack, stage_local as stage_local_pack};
+pub use updates::stage_mod_updates;
 pub use updates::{
     ModFingerprints, ModUpdateChecker, ModUpdateInput, ModUpdateRequest, ModVersionCheck,
     StagedModUpdates, identify_mod_file, verify_replacement,
@@ -43,7 +44,7 @@ use super::{
 };
 
 const API: &str = "https://api.modrinth.com/v2";
-pub(super) const MAX_MODS_PER_INSTALL: usize = 64;
+pub const MAX_MODS_PER_INSTALL: usize = 64;
 pub const PAGE_SIZE: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,13 +242,7 @@ impl VersionFile {
 
 pub use bamboo_install::{valid_filename, valid_mod_filename};
 
-fn checked_id(id: &str) -> Result<&str> {
-    ensure!(
-        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()),
-        "Modrinth 返回了无效的标识"
-    );
-    Ok(id)
-}
+use bamboo_modpack::checked_modrinth_id as checked_id;
 
 fn api<T: DeserializeOwned>(url: &Url) -> Result<T> {
     transfer::run(api_get(url, &Control::default()))
@@ -659,44 +654,7 @@ pub fn versions(
     Ok(versions.into_iter().map(Arc::new).collect())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ModRecord {
-    pub project_id: String,
-    pub version_id: String,
-    pub name: String,
-    pub version: String,
-    pub filename: String,
-}
-
-impl ModRecord {
-    /// Resolves an installed file to its platform page without guessing from its name.
-    /// A CurseForge installation retains its original platform for cross-published mods.
-    pub fn project_url(&self, matched_modrinth_id: Option<&str>) -> Option<String> {
-        if let Some(id) = self
-            .project_id
-            .strip_prefix("curseforge:")
-            .and_then(|id| id.parse::<std::num::NonZeroU32>().ok())
-        {
-            return Some(format!("https://www.curseforge.com/projects/{id}"));
-        }
-
-        let id = matched_modrinth_id.unwrap_or(&self.project_id);
-        Some(format!("https://modrinth.com/mod/{}", checked_id(id).ok()?))
-    }
-
-    pub fn local(filename: &str) -> Self {
-        Self {
-            project_id: format!("local:{filename}"),
-            version_id: String::new(),
-            name: filename
-                .rsplit_once('.')
-                .map_or(filename, |(name, _)| name)
-                .to_owned(),
-            version: String::new(),
-            filename: filename.to_owned(),
-        }
-    }
-}
+pub use bamboo_modpack::ModRecord;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct InstalledMod {
@@ -897,7 +855,7 @@ impl InstallPlan<'_> {
     }
 }
 
-pub(super) fn stage_install(request: InstallRequest, control: &Control) -> Result<StagedMods> {
+pub fn stage_install(request: InstallRequest, control: &Control) -> Result<StagedMods> {
     let (records, files) = plan_install(&request, control)?;
     stage_mod_files(&request.directory, &files, records, control)
 }
@@ -937,7 +895,7 @@ fn plan_install(
     Ok((plan.records, plan.files))
 }
 
-pub(super) fn stage_mod_files(
+pub fn stage_mod_files(
     instance: &Path,
     files: &[FileSpec],
     records: Vec<ModRecord>,
@@ -967,7 +925,7 @@ pub(super) fn stage_mod_files(
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/modrinth.rs"]
+#[path = "../../../../test/core/minecraft/modrinth.rs"]
 mod tests;
 
 #[cfg(target_os = "android")]

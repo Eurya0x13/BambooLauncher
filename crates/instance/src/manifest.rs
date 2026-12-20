@@ -365,3 +365,11 @@ pub fn library_path(path: &str) -> Result<PathBuf> {
 #[cfg(test)]
 #[path = "../../../test/core/minecraft/manifest.rs"]
 mod tests;
+
+pub fn java_requirement(profile: &Profile) -> Option<u8> {
+    profile
+        .java_version
+        .as_ref()
+        .map(|java| java.major_version)
+        .or_else(|| (!cfg!(target_os = "android")).then_some(8))
+}

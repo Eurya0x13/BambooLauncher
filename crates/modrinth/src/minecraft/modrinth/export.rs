@@ -18,10 +18,10 @@ use super::{FileHashes, INDEX_LIMIT, INDEX_NAME, Index, IndexFile};
 use crate::minecraft::{
     Control, Loader, files, game_directory,
     manifest::safe_name,
-    migration::{LOCAL_CONTENT, SAVES},
     modrinth::{VersionFile, post},
     pack::OVERRIDES_LIMIT,
 };
+use bamboo_modpack::{LOCAL_CONTENT, SAVES};
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -587,5 +587,5 @@ fn hash_file(file: &mut File, size: u64) -> Result<FileHashes> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/modrinth/export.rs"]
+#[path = "../../../../../test/core/minecraft/modrinth/export.rs"]
 mod tests;

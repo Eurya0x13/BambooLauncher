@@ -15,10 +15,10 @@ use crate::minecraft::{
     Control, Loader, LoaderSelection, Stage,
     files::{self, FileSpec},
     manifest::safe_name,
-    migration::{PackPreview, local_pack_target},
     modrinth::{ModRecord, valid_filename},
     pack::{Overrides, PackRecord, PackTarget, StagedPack, stage_game, staging_dir},
 };
+use bamboo_modpack::{PackPreview, local_pack_target};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct PackRequest {
@@ -234,7 +234,7 @@ impl Manifest {
     }
 }
 
-pub(in crate::minecraft) fn inspect_local(archive: &mut ZipArchive<File>) -> Result<PackPreview> {
+pub fn inspect_local(archive: &mut ZipArchive<File>) -> Result<PackPreview> {
     let manifest = Manifest::read(archive)?;
     let (game, loader) = manifest.runtime()?;
 
@@ -247,7 +247,7 @@ pub(in crate::minecraft) fn inspect_local(archive: &mut ZipArchive<File>) -> Res
     })
 }
 
-pub(in crate::minecraft) fn stage_local(
+pub fn stage_local(
     mut archive: ZipArchive<File>,
     preview: PackPreview,
     title: String,
@@ -274,11 +274,7 @@ pub(in crate::minecraft) fn stage_local(
     )
 }
 
-pub(in crate::minecraft) fn stage_pack(
-    request: PackRequest,
-    root: &Path,
-    control: &Control,
-) -> Result<StagedPack> {
+pub fn stage_pack(request: PackRequest, root: &Path, control: &Control) -> Result<StagedPack> {
     let release = &request.release;
     control.stage(Stage::PackArchive, Some(release.filename.clone()));
     ensure!(
@@ -427,5 +423,5 @@ fn installed_mods(game: &Path, mut known: HashMap<PathBuf, ModRecord>) -> Result
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/curseforge/pack.rs"]
+#[path = "../../../../../test/core/minecraft/curseforge/pack.rs"]
 mod tests;

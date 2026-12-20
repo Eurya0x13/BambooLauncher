@@ -10,14 +10,14 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use zip::ZipArchive;
 
-use super::modrinth::ModRecord;
+use super::ModRecord;
 use super::{
     Control, InstalledVersion, LoaderSelection, Stage, Version,
     files::{self, FileSpec},
     settings::GameLocation,
 };
 
-pub(super) const OVERRIDES_LIMIT: u64 = 8 * 1024 * 1024 * 1024;
+pub const OVERRIDES_LIMIT: u64 = 8 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PackRecord {
@@ -27,7 +27,7 @@ pub struct PackRecord {
     pub version: String,
 }
 
-pub(super) struct PackTarget {
+pub struct PackTarget {
     pub record: PackRecord,
     pub location: GameLocation,
     pub icon_url: Option<String>,
@@ -46,20 +46,20 @@ pub struct StagedPack {
     pub mods: Vec<ModRecord>,
 }
 
-pub(super) struct Overrides {
+pub struct Overrides {
     common: Vec<(usize, PathBuf)>,
     client: Vec<(usize, PathBuf)>,
 }
 
 impl Overrides {
-    pub(super) fn entries(&self) -> impl Iterator<Item = (usize, &Path)> {
+    pub fn entries(&self) -> impl Iterator<Item = (usize, &Path)> {
         self.common
             .iter()
             .chain(&self.client)
             .map(|(index, path)| (*index, path.as_path()))
     }
 
-    pub(super) fn read<R: Read + io::Seek>(
+    pub fn read<R: Read + io::Seek>(
         archive: &mut ZipArchive<R>,
         common: &str,
         client: Option<&str>,
@@ -116,7 +116,7 @@ impl Overrides {
         Ok(overrides)
     }
 
-    pub(super) fn apply<R: Read + io::Seek>(
+    pub fn apply<R: Read + io::Seek>(
         self,
         archive: &mut ZipArchive<R>,
         game: &Path,
@@ -138,7 +138,7 @@ impl Overrides {
     }
 }
 
-pub(super) fn staging_dir(root: &Path) -> Result<TempDir> {
+pub fn staging_dir(root: &Path) -> Result<TempDir> {
     let instances = root.join("instances");
     fs::create_dir_all(&instances).context("建立实例目录")?;
 
@@ -147,7 +147,7 @@ pub(super) fn staging_dir(root: &Path) -> Result<TempDir> {
         .tempdir_in(instances)?)
 }
 
-pub(super) fn stage_game(
+pub fn stage_game(
     root: &Path,
     directory: &Path,
     game: &str,

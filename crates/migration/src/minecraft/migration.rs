@@ -3,13 +3,12 @@ mod files;
 pub mod incoming;
 mod local_pack;
 
-pub(super) use files::stage_local_mods;
+pub use files::stage_local_mods;
 pub use files::{LocalMods, copy_managed_game};
+pub use local_pack::stage_local_pack;
 pub use local_pack::{LocalPack, PackFormat, PackPreview};
-pub(super) use local_pack::{local_pack_target, stage_local_pack};
 
 use files::copy_game;
-pub(super) use files::{LOCAL_CONTENT, SAVES};
 
 use std::{
     collections::BTreeMap,
@@ -19,6 +18,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
+use bamboo_modpack::{LOCAL_CONTENT, SAVES};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -357,7 +357,7 @@ pub struct StagedMigration {
     pub runtime: InstalledVersion,
 }
 
-pub(super) fn stage(profile: &Profile, root: &Path, control: &Control) -> Result<StagedMigration> {
+pub fn stage(profile: &Profile, root: &Path, control: &Control) -> Result<StagedMigration> {
     control.stage(Stage::Metadata, Some(profile.game.clone()));
     let version = version_catalog(control)?
         .into_iter()
@@ -395,5 +395,5 @@ pub(super) fn stage(profile: &Profile, root: &Path, control: &Control) -> Result
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/migration.rs"]
+#[path = "../../../../test/core/minecraft/migration.rs"]
 mod tests;

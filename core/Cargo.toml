@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bamboo-curseforge = { workspace = true }
+bamboo-game = { workspace = true }
+bamboo-migration = { workspace = true }
+bamboo-modrinth = { workspace = true }
 bamboo-diagnostics = { workspace = true }
 bamboo-lan = { workspace = true }
 bamboo-launch = { workspace = true }

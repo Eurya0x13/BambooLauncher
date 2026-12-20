@@ -8,6 +8,7 @@ use reqwest::header::HeaderValue;
 use serde::{Deserialize, de::DeserializeOwned};
 use url::{Host, Url};
 
+pub use super::Resource;
 use super::{
     Control, Loader,
     files::{self, CurseForgeAccess},
@@ -15,9 +16,9 @@ use super::{
     transfer,
 };
 pub use pack::PackRequest;
-pub(super) use pack::stage_pack;
-pub(super) use pack::{inspect_local as inspect_local_pack, stage_local as stage_local_pack};
-pub(super) use resource::stage_resource;
+pub use pack::stage_pack;
+pub use pack::{inspect_local as inspect_local_pack, stage_local as stage_local_pack};
+pub use resource::stage_resource;
 pub use resource::{ResourceRequest, ResourceTarget};
 
 const BASE: &str = "https://api.curseforge.com/v1/";
@@ -562,5 +563,5 @@ struct RequiredProject {
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/curseforge/api.rs"]
+#[path = "../../../../test/core/minecraft/curseforge/api.rs"]
 mod api_tests;

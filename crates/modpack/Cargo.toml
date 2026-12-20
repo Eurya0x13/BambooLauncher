@@ -1,0 +1,14 @@
+[package]
+name = "bamboo-modpack"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-game = { workspace = true }
+bamboo-install = { workspace = true }
+bamboo-instance = { workspace = true }
+serde = { workspace = true }
+tempfile = { workspace = true }
+zip = { workspace = true }

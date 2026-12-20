@@ -8,8 +8,10 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 anyhow = "1"
 bamboo-account = { path = "crates/account" }
 bamboo-controls = { path = "crates/controls" }
+bamboo-curseforge = { path = "crates/curseforge" }
 bamboo-diagnostics = { path = "crates/diagnostics" }
 bamboo-download = { path = "crates/download" }
+bamboo-game = { path = "crates/game" }
 bamboo-i18n = { path = "crates/i18n" }
 bamboo-images = { path = "crates/images" }
 bamboo-install = { path = "crates/install" }
@@ -18,6 +20,9 @@ bamboo-java = { path = "crates/java" }
 bamboo-lan = { path = "crates/lan" }
 bamboo-launch = { path = "crates/launch" }
 bamboo-loaders = { path = "crates/loaders" }
+bamboo-migration = { path = "crates/migration" }
+bamboo-modpack = { path = "crates/modpack" }
+bamboo-modrinth = { path = "crates/modrinth" }
 bamboo-multiplayer = { path = "crates/multiplayer" }
 bamboo-platform = { path = "crates/platform" }
 bamboo-storage = { path = "crates/storage" }
@@ -107,6 +112,26 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-migration]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-curseforge]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-modrinth]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-modpack]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-game]
 debug = 2
 split-debuginfo = "unpacked"
 

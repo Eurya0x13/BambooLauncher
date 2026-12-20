@@ -202,5 +202,5 @@ fn classify(path: &Path, archive: &mut ZipArchive<File>, jar: bool) -> Result<Ki
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/incoming.rs"]
+#[path = "../../../../../test/core/minecraft/incoming.rs"]
 mod tests;

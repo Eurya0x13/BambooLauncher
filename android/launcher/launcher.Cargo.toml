@@ -57,6 +57,26 @@ debug = "line-tables-only"
 debug = 2
 split-debuginfo = "unpacked"
 
+[profile.fast.package.bamboo-migration]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-curseforge]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-modrinth]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-modpack]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-game]
+debug = 2
+split-debuginfo = "unpacked"
+
 [profile.fast.package.bamboo-launch]
 debug = 2
 split-debuginfo = "unpacked"

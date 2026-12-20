@@ -1,5 +1,4 @@
 use super::*;
-use crate::minecraft::{migration::LocalPack, world::WorldSource};
 use tempfile::tempdir;
 use zip::ZipArchive;
 
@@ -72,7 +71,9 @@ fn export_round_trips_modrinth_references_and_explicit_overrides() -> Result<()>
     assert_eq!(index.files[0].path, "mods/off.jar.disabled");
     assert_eq!(index.files[0].hashes.sha512, hashes.sha512);
     assert_eq!(index.files[0].file_size, size);
-    let preview = LocalPack::open(WorldSource::from(defaults.clone()))?.preview;
+    let mut archive = ZipArchive::new(File::open(&defaults)?)?;
+    let (preview, _) = crate::minecraft::modrinth::inspect_local_pack(&mut archive)?;
+    drop(archive);
     assert_eq!(preview.game, "1.20.1");
     assert_eq!(preview.loader.unwrap().build, "0.16.10");
     assert_eq!(preview.required_files, 1);

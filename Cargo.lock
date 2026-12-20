@@ -636,8 +636,10 @@ dependencies = [
  "ash",
  "bamboo-account",
  "bamboo-controls",
+ "bamboo-curseforge",
  "bamboo-diagnostics",
  "bamboo-download",
+ "bamboo-game",
  "bamboo-i18n",
  "bamboo-images",
  "bamboo-install",
@@ -646,6 +648,8 @@ dependencies = [
  "bamboo-lan",
  "bamboo-launch",
  "bamboo-loaders",
+ "bamboo-migration",
+ "bamboo-modrinth",
  "bamboo-multiplayer",
  "bamboo-platform",
  "bamboo-storage",
@@ -683,6 +687,27 @@ dependencies = [
  "windows-sys 0.101.0",
  "x11rb 0.14.0",
  "xz2",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-curseforge"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-modpack",
+ "bamboo-modrinth",
+ "bamboo-world",
+ "hex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
  "zip",
 ]
 
@@ -726,6 +751,21 @@ dependencies = [
  "ureq",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "bamboo-game"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-java",
+ "bamboo-launch",
+ "bamboo-loaders",
+ "bamboo-platform",
+ "serde_json",
 ]
 
 [[package]]
@@ -913,6 +953,67 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1",
+ "tempfile",
+ "tokio",
+ "url",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-migration"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-curseforge",
+ "bamboo-diagnostics",
+ "bamboo-game",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-modpack",
+ "bamboo-modrinth",
+ "bamboo-world",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-modpack"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-game",
+ "bamboo-install",
+ "bamboo-instance",
+ "serde",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-modrinth"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-diagnostics",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-images",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-modpack",
+ "bamboo-platform",
+ "chrono",
+ "futures-util",
+ "hex",
+ "image",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "url",

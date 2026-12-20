@@ -13,21 +13,7 @@ use crate::minecraft::{
     world::WorldSource,
 };
 
-pub(in crate::minecraft) const SAVES: &[&str] = &["saves"];
-pub(in crate::minecraft) const LOCAL_CONTENT: &[&str] = &[
-    "mods",
-    "resourcepacks",
-    "texturepacks",
-    "shaderpacks",
-    "datapacks",
-    "config",
-    "defaultconfigs",
-    "scripts",
-    "kubejs",
-    "options.txt",
-    "optionsof.txt",
-    "servers.dat",
-];
+use bamboo_modpack::{LOCAL_CONTENT, SAVES};
 
 const REGENERATED: &[&str] = &[
     "saves",
@@ -158,10 +144,7 @@ pub struct LocalMods {
     pub loader: Loader,
 }
 
-pub(in crate::minecraft) fn stage_local_mods(
-    request: &LocalMods,
-    control: &Control,
-) -> Result<StagedMods> {
+pub fn stage_local_mods(request: &LocalMods, control: &Control) -> Result<StagedMods> {
     let directory = tempfile::tempdir_in(&request.directory)?;
     let mut names = HashSet::new();
     let mut records = Vec::new();

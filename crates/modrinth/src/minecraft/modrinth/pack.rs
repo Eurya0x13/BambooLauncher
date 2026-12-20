@@ -16,9 +16,9 @@ use crate::minecraft::{
     files::{self, FileSpec},
     local_mods::LocalModFiles,
     manifest::safe_name,
-    migration::{PackPreview, local_pack_target},
     pack::{Overrides, PackRecord, PackTarget, StagedPack, stage_game, staging_dir},
 };
+use bamboo_modpack::{PackPreview, local_pack_target};
 
 const INDEX_NAME: &str = "modrinth.index.json";
 const INDEX_LIMIT: u64 = 16 * 1024 * 1024;
@@ -175,9 +175,7 @@ impl Index {
     }
 }
 
-pub(in crate::minecraft) fn inspect_local(
-    archive: &mut ZipArchive<File>,
-) -> Result<(PackPreview, Vec<String>)> {
+pub fn inspect_local(archive: &mut ZipArchive<File>) -> Result<(PackPreview, Vec<String>)> {
     let index = Index::read(archive)?;
     #[cfg(target_os = "android")]
     let notes = crate::minecraft::diagnostics::android_pack::preview(
@@ -208,7 +206,7 @@ pub(in crate::minecraft) fn inspect_local(
     ))
 }
 
-pub(in crate::minecraft) fn stage_local(
+pub fn stage_local(
     mut archive: ZipArchive<File>,
     preview: PackPreview,
     title: String,
@@ -229,11 +227,7 @@ pub(in crate::minecraft) fn stage_local(
     )
 }
 
-pub(in crate::minecraft) fn stage_pack(
-    request: PackRequest,
-    root: &Path,
-    control: &Control,
-) -> Result<StagedPack> {
+pub fn stage_pack(request: PackRequest, root: &Path, control: &Control) -> Result<StagedPack> {
     let version = &request.version;
     let (directory, mut archive) = fetch_pack_archive(version, root, control)?;
     let index = Index::read(&mut archive)?;
@@ -460,5 +454,5 @@ fn installed_mods(
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/modrinth/pack.rs"]
+#[path = "../../../../../test/core/minecraft/modrinth/pack.rs"]
 mod tests;

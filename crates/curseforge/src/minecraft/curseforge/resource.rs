@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result, ensure};
 
 use super::{Client, Dependency, ProjectType, Release};
 use crate::minecraft::{
-    Control, InstallResult, Loader, Stage,
+    Control, Loader, Resource, Stage,
     modrinth::{
         ContentKind, ContentRecord, ContentRelease, InstalledMod, MAX_MODS_PER_INSTALL, ModRecord,
         StagedMods, stage_content_file, stage_mod_files,
@@ -51,10 +51,7 @@ impl ResourceTarget {
     }
 }
 
-pub(in crate::minecraft) fn stage_resource(
-    request: ResourceRequest,
-    control: &Control,
-) -> Result<InstallResult> {
+pub fn stage_resource(request: ResourceRequest, control: &Control) -> Result<Resource> {
     control.checkpoint()?;
     let file = &request.release;
     ensure!(
@@ -70,7 +67,7 @@ pub(in crate::minecraft) fn stage_resource(
 
     match &request.target {
         ResourceTarget::Mod { loader, installed } => {
-            stage_mods(&request, *loader, installed, control).map(InstallResult::Mods)
+            stage_mods(&request, *loader, installed, control).map(Resource::Mods)
         }
         ResourceTarget::Content {
             kind,
@@ -104,7 +101,7 @@ pub(in crate::minecraft) fn stage_resource(
                 &spec,
                 control,
             )
-            .map(InstallResult::Content)
+            .map(Resource::Content)
         }
         ResourceTarget::World => {
             let directory = tempfile::Builder::new()
@@ -125,7 +122,7 @@ pub(in crate::minecraft) fn stage_resource(
                 },
                 control,
             )
-            .map(InstallResult::World)
+            .map(Resource::World)
         }
     }
 }
