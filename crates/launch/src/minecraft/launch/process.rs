@@ -148,5 +148,5 @@ fn request_exit(_: &Child) -> io::Result<()> {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[path = "../../../../test/core/minecraft/process_control.rs"]
+#[path = "../../../../../test/core/minecraft/process_control.rs"]
 mod tests;

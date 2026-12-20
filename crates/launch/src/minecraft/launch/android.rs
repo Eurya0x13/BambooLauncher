@@ -484,7 +484,7 @@ impl Drop for Session {
     }
 }
 
-pub(crate) fn game_result(id: i64, code: i32) {
+pub fn game_result(id: i64, code: i32) {
     if let Some((_, sender)) = GAME
         .lock()
         .unwrap_or_else(|error| error.into_inner())

@@ -1,0 +1,19 @@
+[package]
+name = "bamboo-diagnostics"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+bamboo-i18n = { workspace = true }
+bamboo-instance = { workspace = true }
+bamboo-platform = { workspace = true }
+chrono = { workspace = true }
+regex = { workspace = true }
+roxmltree = { workspace = true }
+semver = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+toml = { workspace = true }
+zip = { workspace = true }

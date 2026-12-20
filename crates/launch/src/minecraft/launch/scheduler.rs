@@ -369,5 +369,5 @@ impl Drop for Monitor {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/launch/scheduler.rs"]
+#[path = "../../../../../test/core/minecraft/launch/scheduler.rs"]
 mod tests;

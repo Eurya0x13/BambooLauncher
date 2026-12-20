@@ -322,5 +322,5 @@ fn legacy_294_vbo_release(version: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/launch/lwjgl.rs"]
+#[path = "../../../../../test/core/minecraft/launch/lwjgl.rs"]
 mod tests;

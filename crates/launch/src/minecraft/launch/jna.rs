@@ -20,5 +20,5 @@ pub(super) fn dispatch_library<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/launch/jna.rs"]
+#[path = "../../../../../test/core/minecraft/launch/jna.rs"]
 mod tests;

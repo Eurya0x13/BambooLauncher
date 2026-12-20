@@ -165,5 +165,5 @@ pub(super) fn check_directory(args: &mut Vec<String>, game: &Path) -> Result<()>
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/safe_launch.rs"]
+#[path = "../../../../../test/core/minecraft/safe_launch.rs"]
 mod tests;

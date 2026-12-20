@@ -5,12 +5,12 @@ pub(crate) mod artifact_download;
 pub mod curseforge;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod dedup;
-pub mod diagnostics;
+pub use bamboo_diagnostics::diagnostics;
 
 pub use bamboo_instance::game_directory;
 pub use bamboo_java::java;
-pub mod lan;
-pub mod launch;
+pub use bamboo_lan::lan;
+pub use bamboo_launch::launch;
 use bamboo_loaders as loaders;
 
 use bamboo_instance::manifest;
@@ -60,16 +60,9 @@ pub fn required_java_for(version: &Version, source: GameDownloadSource) -> Resul
     Ok(java_requirement(&profile))
 }
 
-fn java_requirement(profile: &Profile) -> Option<u8> {
-    profile
-        .java_version
-        .as_ref()
-        .map(|java| java.major_version)
-        .or_else(|| (!cfg!(target_os = "android")).then_some(8))
-}
-
-use bamboo_install::{Control, asset_files, download, files, local_mods, version_catalog};
+use bamboo_install::{Control, download, files, local_mods, version_catalog};
 pub use bamboo_install::{PackRuntime, Progress, Stage};
+use bamboo_launch::java_requirement;
 
 pub struct InstalledVersion {
     pub required_java: Option<u8>,
@@ -646,3 +639,7 @@ fn libraries(
 #[cfg(test)]
 #[path = "../../../test/core/minecraft/jobs.rs"]
 mod job_tests;
+
+#[cfg(test)]
+#[path = "../../../test/core/minecraft/live_repair.rs"]
+mod live_repair;

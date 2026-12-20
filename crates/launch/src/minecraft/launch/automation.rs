@@ -66,5 +66,5 @@ fn run(program: &mut Command, control: &Control, timeout: Duration) -> Result<()
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/automation.rs"]
+#[path = "../../../../../test/core/minecraft/automation.rs"]
 mod tests;

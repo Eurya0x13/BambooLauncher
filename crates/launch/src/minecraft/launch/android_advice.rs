@@ -102,5 +102,5 @@ pub fn apply_distance(game: &Path, distance: u8) -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/android_advice.rs"]
+#[path = "../../../../../test/core/minecraft/android_advice.rs"]
 mod tests;

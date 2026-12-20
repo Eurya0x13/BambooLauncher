@@ -2,10 +2,10 @@
 use super::Request;
 use crate::minecraft::{
     Loader,
-    modrinth::valid_mod_filename,
     settings::{MemoryInfo, MemoryMode},
     snapshots,
 };
+use bamboo_install::valid_mod_filename;
 use std::{
     fs,
     io::{Read, Write},
@@ -354,5 +354,5 @@ pub(super) fn configure(
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/launch/heap.rs"]
+#[path = "../../../../../test/core/minecraft/launch/heap.rs"]
 mod tests;

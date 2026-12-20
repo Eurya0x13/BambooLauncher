@@ -249,5 +249,5 @@ fn apply(
 }
 
 #[cfg(test)]
-#[path = "../../../../../test/core/minecraft/launch/gpu.rs"]
+#[path = "../../../../../../test/core/minecraft/launch/gpu.rs"]
 mod tests;

@@ -7,7 +7,7 @@ pub mod android_vulkan;
 #[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 mod guest;
 #[cfg(target_os = "android")]
-pub(crate) use android::game_result as android_game_result;
+pub use android::game_result as android_game_result;
 #[cfg(not(target_os = "android"))]
 mod automation;
 #[cfg(not(target_os = "android"))]
@@ -1775,7 +1775,7 @@ fn android_dependencies<'a>(
 }
 
 #[cfg(target_os = "android")]
-pub(super) fn check_android_profile(
+pub fn check_android_profile(
     base: &Profile,
     loader: Option<(&[u8], Loader)>,
 ) -> Result<Vec<files::FileSpec>> {
@@ -2111,5 +2111,5 @@ fn expand(mut template: &str, variables: &HashMap<&str, String>) -> Result<Strin
 }
 
 #[cfg(test)]
-#[path = "../../../test/core/minecraft/launch.rs"]
+#[path = "../../../../test/core/minecraft/launch.rs"]
 mod tests;

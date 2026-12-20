@@ -8,12 +8,15 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 anyhow = "1"
 bamboo-account = { path = "crates/account" }
 bamboo-controls = { path = "crates/controls" }
+bamboo-diagnostics = { path = "crates/diagnostics" }
 bamboo-download = { path = "crates/download" }
 bamboo-i18n = { path = "crates/i18n" }
 bamboo-images = { path = "crates/images" }
 bamboo-install = { path = "crates/install" }
 bamboo-instance = { path = "crates/instance" }
 bamboo-java = { path = "crates/java" }
+bamboo-lan = { path = "crates/lan" }
+bamboo-launch = { path = "crates/launch" }
 bamboo-loaders = { path = "crates/loaders" }
 bamboo-multiplayer = { path = "crates/multiplayer" }
 bamboo-platform = { path = "crates/platform" }
@@ -22,15 +25,20 @@ bamboo-update = { path = "crates/update" }
 bamboo-world = { path = "crates/world" }
 base64 = "0.22"
 bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 dirs = "7"
 flate2 = "1"
 futures-util = "0.3"
+getrandom = "0.4"
 hex = "0.4"
 httpdate = "1"
+if-addrs = "0.14"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2"
 md-5 = "0.11"
 mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
+qrcodegen = "1.8"
+quircs = "0.10"
 rcgen = { version = "0.12.1", default-features = false, features = ["ring"] }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = [
@@ -47,11 +55,19 @@ serde_json = "1"
 sha1 = "0.11"
 sha2 = "0.11"
 shlex = "2"
+snow = { version = "0.10", default-features = false, features = [
+    "std",
+    "use-chacha20poly1305",
+    "use-sha2",
+    "use-getrandom",
+    "use-curve25519",
+] }
 sys-locale = "0.3"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
@@ -91,6 +107,18 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-launch]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-diagnostics]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-lan]
 debug = 2
 split-debuginfo = "unpacked"
 

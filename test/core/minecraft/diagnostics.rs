@@ -1,16 +1,7 @@
 use super::*;
-use std::io::{Cursor, Write};
-use zip::{ZipWriter, write::SimpleFileOptions};
-
-fn jar(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for &(name, data) in entries {
-        zip.start_file(name, SimpleFileOptions::default()).unwrap();
-        zip.write_all(data).unwrap();
-    }
-
-    zip.finish().unwrap().into_inner()
-}
+#[path = "jar.rs"]
+mod fixture;
+use fixture::jar;
 
 #[test]
 fn failure_evidence_is_specific_and_bounded() {
@@ -97,7 +88,7 @@ fn nested_providers_aliases_and_disabled_files() {
     .unwrap();
     let result = audit(
         dir.path(),
-        crate::minecraft::Loader::Fabric,
+        bamboo_instance::Loader::Fabric,
         "1.20.1",
         Some("0.15"),
     )
@@ -141,7 +132,7 @@ versionRange="[1.18,1.20)"
         std::fs::write(dir.path().join(file), &data).unwrap();
     }
 
-    let result = audit(dir.path(), crate::minecraft::Loader::Forge, "1.19.4", None).unwrap();
+    let result = audit(dir.path(), bamboo_instance::Loader::Forge, "1.19.4", None).unwrap();
     assert_eq!(result.findings.len(), 1);
     assert_eq!(result.findings[0].problem, Problem::Duplicate);
     assert_eq!(result.findings[0].file, "a.jar, b.jar");
@@ -176,7 +167,7 @@ fn malformed_invalid_and_server_files_are_distinguished() {
         )]),
     )
     .unwrap();
-    let result = audit(dir.path(), crate::minecraft::Loader::Quilt, "1.20.1", None).unwrap();
+    let result = audit(dir.path(), bamboo_instance::Loader::Quilt, "1.20.1", None).unwrap();
     assert_eq!(
         result
             .findings
@@ -212,7 +203,7 @@ fn quilt_all_conditions_and_loader_bundles() {
 
     std::fs::create_dir_all(&path).unwrap();
     std::fs::write(path.join("quilt-loader-0.24.0.jar"), loader).unwrap();
-    let loader = crate::minecraft::Loader::Quilt;
+    let loader = bamboo_instance::Loader::Quilt;
     let m = mods::loader_metadata(dir.path(), loader, Some("0.24.0")).unwrap();
     assert!(m.aliases.contains(&("mixinextras".into(), "0.3.5".into())));
     let data = jar(&[(
@@ -238,7 +229,7 @@ fn quilt_all_conditions_and_loader_bundles() {
 
 #[test]
 fn repair_preview_checks_actual_providers_and_new_conflicts() -> anyhow::Result<()> {
-    use crate::minecraft::Loader::Fabric;
+    use bamboo_instance::Loader::Fabric;
     let dir = tempfile::tempdir()?;
     let stage = tempfile::tempdir()?;
     let write = |path: &std::path::Path, json: &str| {
@@ -297,7 +288,7 @@ fn repair_preview_checks_actual_providers_and_new_conflicts() -> anyhow::Result<
 
 #[test]
 fn repair_of_wrong_game_targets_requester_and_preserves_its_id() -> anyhow::Result<()> {
-    use crate::minecraft::Loader::Fabric;
+    use bamboo_instance::Loader::Fabric;
     let dir = tempfile::tempdir()?;
     let stage = tempfile::tempdir()?;
     std::fs::write(
@@ -335,64 +326,6 @@ fn repair_of_wrong_game_targets_requester_and_preserves_its_id() -> anyhow::Resu
             ok
         );
     }
-
-    Ok(())
-}
-
-#[test]
-#[ignore = "uses Modrinth and downloads one real client mod into a temporary directory"]
-fn live_modrinth_repair() -> anyhow::Result<()> {
-    use crate::minecraft::{
-        Job,
-        Loader::Fabric,
-        modrinth::{InstalledMod, ModRecord, RepairRequest},
-    };
-    let root = tempfile::tempdir()?;
-    let mods = root.path().join("game/mods");
-    std::fs::create_dir_all(&mods)?;
-    std::fs::write(
-        mods.join("consumer.jar"),
-        jar(&[(
-            "fabric.mod.json",
-            br#"{"id":"consumer","version":"1","depends":{"lithium":"*"}}"#,
-        )]),
-    )?;
-    let installed = vec![InstalledMod {
-        record: ModRecord::local("consumer.jar"),
-        enabled: true,
-    }];
-    let target = audit(&mods, Fabric, "1.21.4", Some("0.17.3"))?
-        .findings
-        .remove(0)
-        .repair
-        .unwrap();
-    let job = Job::start_repair(RepairRequest {
-        directory: root.path().into(),
-        game: "1.21.4".into(),
-        loader: Fabric,
-        build: Some("0.17.3".into()),
-        installed: installed.clone(),
-        target,
-    })?;
-    let plan = job.wait_result()?;
-
-    assert_eq!(plan.files()[0].record.project_id, "gvQqBUqZ");
-    assert_eq!(std::fs::read_dir(&mods)?.count(), 1);
-    let (stage, files, original) = plan.verify(root.path(), installed)?;
-    assert!(original.is_none());
-
-    for f in files {
-        std::fs::rename(
-            stage.path().join(&f.record.filename),
-            mods.join(f.record.filename),
-        )?;
-    }
-
-    assert!(
-        audit(&mods, Fabric, "1.21.4", Some("0.17.3"))?
-            .findings
-            .is_empty()
-    );
 
     Ok(())
 }

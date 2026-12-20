@@ -1,6 +1,6 @@
 # Android 游戏宿主
 
-启动器把运行时、游戏目录、classpath 和 JVM 参数交给 `GameActivity`。它在独立的 `:game` 进程中启动 Android OpenJDK，提供窗口、输入、原生库和音频，游戏退出后将结果交回启动器。 [启动参数](../../core/src/minecraft/launch/android.rs) · [GameActivity](../java/dev/bamboo/game/GameActivity.java) · [原生入口](../game/host/launch.c)
+启动器把运行时、游戏目录、classpath 和 JVM 参数交给 `GameActivity`。它在独立的 `:game` 进程中启动 Android OpenJDK，提供窗口、输入、原生库和音频，游戏退出后将结果交回启动器。 [启动参数](../../crates/launch/src/minecraft/launch/android.rs) · [GameActivity](../java/dev/bamboo/game/GameActivity.java) · [原生入口](../game/host/launch.c)
 
 ## 进程和资源
 
@@ -22,9 +22,9 @@
 
 普通 APK 按 [SDK 清单](../../scripts/android/glibc-worker/stage-sdk.py) 打包 GNU loader、glibc 和 GNU C++ 运行库。LZ4、Snappy 和 Zstd JNI 使用实例 JAR 中的原始库。SQLite JDBC 优先使用自带的 Android 库。缺少对应资源且用户未指定库路径时，启动器将同一 JAR 的 Linux ARM64 库解到本次临时目录，通过驱动的 `lib.path` 加载。
 
-**模组自带库。** 启动器扫描当前类路径选中的 Maven 库、加载器可识别的模组及其嵌套 JAR，登记 Linux ARM64 JNI 库的 SHA-256 和长度。worker 只从本次启动的私有临时目录打开匹配文件，复核文件描述符后直接加载，不另存副本。自定义临时目录不启用此功能。 [实例扫描](../../core/src/minecraft/launch/guest/mod.rs) · [会话交接](../java/dev/bamboo/game/GuestModImages.java)
+**模组自带库。** 启动器扫描当前类路径选中的 Maven 库、加载器可识别的模组及其嵌套 JAR，登记 Linux ARM64 JNI 库的 SHA-256 和长度。worker 只从本次启动的私有临时目录打开匹配文件，复核文件描述符后直接加载，不另存副本。自定义临时目录不启用此功能。 [实例扫描](../../crates/launch/src/minecraft/launch/guest/mod.rs) · [会话交接](../java/dev/bamboo/game/GuestModImages.java)
 
-**外部依赖。** 启动器按 ELF 的 `DT_NEEDED` 和符号版本解析依赖。随包运行库缺失的 SONAME 仅从 [Debian ARM64 锁定清单](../../core/src/minecraft/launch/guest/debian.tsv) 匹配。下载器核对软件包和库文件摘要，只提取指定文件，不执行安装脚本。`glibc-guest/dependencies/<SHA-256>/<SONAME>` 跨实例复用，每次只追加当前实例需要的目录。未知库或版本不匹配会记入启动日志。运行时按名称调用 JNA 或 `dlopen` 的库不在扫描范围。
+**外部依赖。** 启动器按 ELF 的 `DT_NEEDED` 和符号版本解析依赖。随包运行库缺失的 SONAME 仅从 [Debian ARM64 锁定清单](../../crates/launch/src/minecraft/launch/guest/debian.tsv) 匹配。下载器核对软件包和库文件摘要，只提取指定文件，不执行安装脚本。`glibc-guest/dependencies/<SHA-256>/<SONAME>` 跨实例复用，每次只追加当前实例需要的目录。未知库或版本不匹配会记入启动日志。运行时按名称调用 JNA 或 `dlopen` 的库不在扫描范围。
 
 维护者可用 `python3 scripts/android/glibc-worker/debian-index.py <Debian 归档公钥环>` 重新生成清单。脚本核验 trixie 发行签名和归档签名。使用新的索引时先移走 `target/debian-arm64/InRelease`。正常构建和游戏启动均不下载仓库索引。
 
@@ -42,7 +42,7 @@ Oboe 的 OpenSL ES 后端从 Android `AudioManager` 取得内置输出的默认�
 
 ## Surface 生命周期
 
-GLFW 和 SDL3 共用 Android 原生窗口。MobileGL 的 DirectGLES 通过 EGL 提交至 `ANativeWindow`。Zink 通过独立的 [Mesa EGL 平台](../third_party/zink/platform_bamboo.c) 将窗口交给 Kopper，后者管理 Vulkan 交换链。SDL3 的原生 Vulkan 路径通过 `vkCreateAndroidSurfaceKHR` 创建 Surface。驱动可自动选择或手动指定。自动模式在系统能力不足时，根据设备选择 Adreno 的 Turnip 或 Mali 的 PanVK。LWJGL 和 SDL3 共用选定的加载器，窗口和交换链仍由 Android 管理。 [EGL 窗口](../game/host/window.c) · [SDL3 视频后端](../game/sdl3/video.c) · [Vulkan 能力要求](../../core/src/minecraft/launch/graphics.rs) · [随包 Vulkan 驱动](README.md#随包-vulkan-驱动)
+GLFW 和 SDL3 共用 Android 原生窗口。MobileGL 的 DirectGLES 通过 EGL 提交至 `ANativeWindow`。Zink 通过独立的 [Mesa EGL 平台](../third_party/zink/platform_bamboo.c) 将窗口交给 Kopper，后者管理 Vulkan 交换链。SDL3 的原生 Vulkan 路径通过 `vkCreateAndroidSurfaceKHR` 创建 Surface。驱动可自动选择或手动指定。自动模式在系统能力不足时，根据设备选择 Adreno 的 Turnip 或 Mali 的 PanVK。LWJGL 和 SDL3 共用选定的加载器，窗口和交换链仍由 Android 管理。 [EGL 窗口](../game/host/window.c) · [SDL3 视频后端](../game/sdl3/video.c) · [Vulkan 能力要求](../../crates/launch/src/minecraft/launch/graphics.rs) · [随包 Vulkan 驱动](README.md#随包-vulkan-驱动)
 
 Zink 保留 OpenGL 的窗口坐标，由 Android 合成器旋转画面。此时 [Android WSI](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/vulkan/libvulkan/swapchain.cpp#2572) 可能每帧返回 `VK_SUBOPTIMAL_KHR`。Kopper 对照[交换链创建时的方向和尺寸](../third_party/zink/bamboo_wsi.h)，仅在旋转条件未变、尺寸一致且仍支持恒等变换时复用。取图过期和窗口替换仍按原路径处理。
 

@@ -120,7 +120,8 @@ fn debian_payloads() -> Result<()> {
         .collect();
     let mut needs = Versions::new();
 
-    for row in include_str!("../../../core/src/minecraft/launch/guest/debian.tsv").lines() {
+    for row in include_str!("../../../crates/launch/src/minecraft/launch/guest/debian.tsv").lines()
+    {
         let f: Vec<_> = row.split('\t').collect();
         let deb = fs::read(Path::new(&dir).join(Path::new(f[5]).file_name().unwrap()))?;
         assert_eq!(sha(&deb), f[6]);
@@ -176,7 +177,7 @@ fn launch_manifest_is_private_and_minimal() -> Result<()> {
     jar.start_file("fabric.mod.json", options)?;
     jar.write_all(b"{}")?;
     jar.start_file("natives/linux-arm64/libpng.so", options)?;
-    let lock = include_str!("../../../core/src/minecraft/launch/guest/debian.tsv");
+    let lock = include_str!("../../../crates/launch/src/minecraft/launch/guest/debian.tsv");
     let fields = |prefix: &str| {
         lock.lines()
             .find(|l| l.starts_with(prefix))

@@ -9,7 +9,7 @@ use serde_json::Value;
 use zip::ZipArchive;
 
 use super::versions;
-use crate::minecraft::Loader;
+use bamboo_instance::Loader;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -41,14 +41,14 @@ impl Problem {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepairTarget {
-    pub(crate) requester: String,
-    pub(crate) dependency: String,
-    pub(crate) ranges: Vec<String>,
-    pub(crate) replace: Option<String>,
+    pub requester: String,
+    pub dependency: String,
+    pub ranges: Vec<String>,
+    pub replace: Option<String>,
 }
 
 impl RepairTarget {
-    pub(crate) fn accepts(&self, version: &str) -> Option<bool> {
+    pub fn accepts(&self, version: &str) -> Option<bool> {
         versions::any(
             self.ranges
                 .iter()
@@ -363,7 +363,7 @@ pub(super) fn loader_metadata(
         Loader::Quilt => ("org/quiltmc", "quilt-loader"),
         _ => return None,
     };
-    let build = crate::minecraft::manifest::safe_name(build?).ok()?;
+    let build = bamboo_instance::manifest::safe_name(build?).ok()?;
     let file = root
         .join("minecraft/libraries")
         .join(group)
@@ -456,7 +456,7 @@ fn scan(
         }
     }
 
-    let bundled_loader = crate::minecraft::data_dir()
+    let bundled_loader = bamboo_platform::data_dir()
         .ok()
         .and_then(|root| loader_metadata(&root, loader, build));
     let mut providers: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
@@ -576,7 +576,7 @@ fn scan(
 }
 
 /// Assess only the reviewed files, never arbitrary extra files in the staging directory.
-pub(in crate::minecraft) fn verify_repair(
+pub fn verify_repair(
     directory: &Path,
     loader: Loader,
     minecraft: &str,

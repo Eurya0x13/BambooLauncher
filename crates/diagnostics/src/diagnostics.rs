@@ -5,7 +5,7 @@ pub mod bundle;
 pub mod log;
 mod mods;
 mod versions;
-pub(super) use mods::verify_repair;
+pub use mods::verify_repair;
 pub use mods::{Audit, Finding, Problem, RepairTarget, audit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

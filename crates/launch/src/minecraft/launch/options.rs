@@ -122,5 +122,5 @@ fn option_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/launch/options.rs"]
+#[path = "../../../../../test/core/minecraft/launch/options.rs"]
 mod tests;

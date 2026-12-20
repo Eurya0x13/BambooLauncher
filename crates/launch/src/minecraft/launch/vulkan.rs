@@ -384,5 +384,5 @@ fn configure_from_catalog(
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/launch_vulkan.rs"]
+#[path = "../../../../../test/core/minecraft/launch_vulkan.rs"]
 mod tests;

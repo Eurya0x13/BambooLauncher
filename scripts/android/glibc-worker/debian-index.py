@@ -109,7 +109,7 @@ def main():
     if PACKAGES != found:
         raise ValueError(PACKAGES - found)
 
-    lock = root / "core/src/minecraft/launch/guest/debian.tsv"
+    lock = root / "crates/launch/src/minecraft/launch/guest/debian.tsv"
     lock.write_text("\n".join(sorted(rows.values())) + "\n")
 
 

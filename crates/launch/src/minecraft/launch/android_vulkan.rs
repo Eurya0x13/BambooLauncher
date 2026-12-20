@@ -414,5 +414,5 @@ pub(super) fn runtime_details(route: Route, bytes: &[u8]) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "../../../../test/core/minecraft/android_vulkan.rs"]
+#[path = "../../../../../test/core/minecraft/android_vulkan.rs"]
 mod tests;

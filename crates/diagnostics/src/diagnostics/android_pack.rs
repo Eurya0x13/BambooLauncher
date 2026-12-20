@@ -87,7 +87,7 @@ fn inspect(path: &Path) -> anyhow::Result<Option<&'static str>> {
     Ok((foreign && !matching).then(|| tr!("含其他平台原生库，未找到 ARM64 库")))
 }
 
-pub(crate) fn installed(mods: &Path) -> Vec<String> {
+pub fn installed(mods: &Path) -> Vec<String> {
     let entries = match fs::read_dir(mods) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],

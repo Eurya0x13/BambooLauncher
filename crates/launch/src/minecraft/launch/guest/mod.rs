@@ -315,7 +315,7 @@ fn resolve(
 }
 
 #[cfg(test)]
-#[path = "../../../../../test/core/minecraft/guest.rs"]
+#[path = "../../../../../../test/core/minecraft/guest.rs"]
 mod tests;
 
 pub(super) fn prepare(

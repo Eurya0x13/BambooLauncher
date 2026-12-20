@@ -636,12 +636,15 @@ dependencies = [
  "ash",
  "bamboo-account",
  "bamboo-controls",
+ "bamboo-diagnostics",
  "bamboo-download",
  "bamboo-i18n",
  "bamboo-images",
  "bamboo-install",
  "bamboo-instance",
  "bamboo-java",
+ "bamboo-lan",
+ "bamboo-launch",
  "bamboo-loaders",
  "bamboo-multiplayer",
  "bamboo-platform",
@@ -653,16 +656,12 @@ dependencies = [
  "dirs 7.0.0",
  "flate2",
  "futures-util",
- "getrandom 0.4.4",
  "hex",
- "if-addrs",
  "image",
  "libc",
  "md-5 0.11.0",
  "mlua",
  "object",
- "qrcodegen",
- "quircs",
  "regex",
  "reqwest",
  "roxmltree 0.21.2",
@@ -673,7 +672,6 @@ dependencies = [
  "sha1",
  "sha2 0.11.3",
  "shlex",
- "snow",
  "sysinfo 0.40.5",
  "tar",
  "tempfile",
@@ -685,6 +683,24 @@ dependencies = [
  "windows-sys 0.101.0",
  "x11rb 0.14.0",
  "xz2",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "bamboo-instance",
+ "bamboo-platform",
+ "chrono",
+ "regex",
+ "roxmltree 0.21.2",
+ "semver",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
  "zip",
 ]
 
@@ -784,6 +800,64 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "xz2",
+ "zip",
+]
+
+[[package]]
+name = "bamboo-lan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-storage",
+ "bamboo-world",
+ "flate2",
+ "getrandom 0.4.4",
+ "hex",
+ "if-addrs",
+ "image",
+ "qrcodegen",
+ "quircs",
+ "serde",
+ "serde_json",
+ "snow",
+ "tempfile",
+]
+
+[[package]]
+name = "bamboo-launch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ash",
+ "bamboo-account",
+ "bamboo-diagnostics",
+ "bamboo-download",
+ "bamboo-i18n",
+ "bamboo-install",
+ "bamboo-instance",
+ "bamboo-java",
+ "bamboo-loaders",
+ "bamboo-multiplayer",
+ "bamboo-platform",
+ "bamboo-storage",
+ "dirs 7.0.0",
+ "hex",
+ "libc",
+ "object",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "sysinfo 0.40.5",
+ "tar",
+ "tempfile",
+ "uuid",
+ "windows-sys 0.101.0",
+ "x11rb 0.14.0",
  "xz2",
  "zip",
 ]
