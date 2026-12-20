@@ -4,7 +4,6 @@ default-members = ["core", "ui", "crates/*"]
 resolver = "3"
 
 [workspace.dependencies]
-bamboo-ui-create = { path = "crates/ui-create" }
 android-activity = { version = "0.6", features = ["native-activity"] }
 anyhow = "1"
 async-channel = "2"
@@ -32,9 +31,11 @@ bamboo-platform = { path = "crates/platform" }
 bamboo-scripting = { path = "crates/scripting" }
 bamboo-storage = { path = "crates/storage" }
 bamboo-ui-assets = { path = "crates/ui-assets" }
+bamboo-ui-create = { path = "crates/ui-create" }
 bamboo-ui-downloads = { path = "crates/ui-downloads" }
 bamboo-ui-home = { path = "crates/ui-home" }
 bamboo-ui-instances = { path = "crates/ui-instances" }
+bamboo-ui-java = { path = "crates/ui-java" }
 bamboo-ui-launch = { path = "crates/ui-launch" }
 bamboo-ui-lua = { path = "crates/ui-lua" }
 bamboo-ui-model = { path = "crates/ui-model" }
@@ -133,6 +134,10 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-java]
 debug = 2
 split-debuginfo = "unpacked"
 

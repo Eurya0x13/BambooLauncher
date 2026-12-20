@@ -883,6 +883,7 @@ dependencies = [
  "bamboo-ui-downloads",
  "bamboo-ui-home",
  "bamboo-ui-instances",
+ "bamboo-ui-java",
  "bamboo-ui-launch",
  "bamboo-ui-lua",
  "bamboo-ui-model",
@@ -1185,6 +1186,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "bamboo-ui-java"
+version = "0.1.0"
+dependencies = [
+ "bamboo-design",
+ "bamboo-i18n",
+ "bamboo-java",
+ "bamboo-ui-model",
+ "bamboo-ui-widgets",
+ "gpui-kit",
 ]
 
 [[package]]

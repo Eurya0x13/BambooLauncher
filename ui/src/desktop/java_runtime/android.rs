@@ -1,21 +1,13 @@
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-};
+use bamboo_ui_java::{Action, Panel};
+use bamboo_ui_widgets::Dispatch;
+use gpui_kit::{Context, IntoElement, ScrollHandle, Task, Window};
 
 use crate::{
-    design_system::{
-        Button, ButtonState, ButtonVariant, ControlSize, IconName, StatusTone, palette, status,
-        tokens::*,
-    },
+    design_system::{Button, ButtonState, ButtonVariant, ControlSize, IconName},
     minecraft::java::{self, BundledRuntime},
 };
 
-use super::{
-    app_shell::AppShell,
-    widgets::{column, muted, row},
-};
+use super::app_shell::AppShell;
 
 pub(super) struct JavaSettings {
     pub(super) scroll: ScrollHandle,
@@ -144,76 +136,24 @@ impl AppShell {
 
     pub(super) fn java_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let settings = &self.java_settings;
-        let colors = palette(cx);
-        let busy = settings.work.is_some() || self.game_launch.is_active();
 
-        self.workspace_panel(cx)
-            .gap_0()
-            .py(SPACE_S2)
-            .child(self.detail_section("01", tr!("Java 运行时"), cx))
-            .children(settings.error.as_ref().map(|error| {
-                status(error.clone(), StatusTone::Danger, cx)
-                    .id("java-operation-error")
-                    .role(Role::Alert)
-            }))
-            .child(
-                column()
-                    .id("java-runtimes")
-                    .role(Role::Table)
-                    .aria_label(tr!("Java 运行时列表"))
-                    .gap_0()
-                    .children(
-                        settings
-                            .runtimes
-                            .iter()
-                            .enumerate()
-                            .map(|(index, runtime)| {
-                                let major = runtime.major;
-                                let installed = runtime.version.is_some();
-                                let queued = self.android_java_download(major);
+        Panel {
+            runtimes: &settings.runtimes,
+            busy: settings.work.is_some(),
+            error: settings.error.as_ref(),
+            actions: Dispatch::new(cx, Self::java_action),
+            game_active: self.game_launch.is_active(),
+            download: &|major| self.android_java_download(major),
+        }
+        .render(
+            self.workspace_panel(cx),
+            self.detail_section("01", tr!("Java 运行时"), cx),
+            cx,
+        )
+    }
 
-                                let (label, tone, action) = if let Some((_, label, tone)) = queued {
-                                    (label, tone, tr!("查看进度"))
-                                } else if installed {
-                                    (tr!("已解包"), StatusTone::Success, tr!("清理解包文件"))
-                                } else {
-                                    (tr!("待解包"), StatusTone::Neutral, tr!("解包"))
-                                };
-
-                                row()
-                                    .id(("bundled-java", major as usize))
-                                    .role(Role::Row)
-                                    .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
-                                    .px(SPACE_S3)
-                                    .border_color(colors.border)
-                                    .when(index > 0, |row| row.border_t(STROKE_DIVIDER))
-                                    .child(
-                                        column()
-                                            .flex_1()
-                                            .gap_0()
-                                            .child(TEXT_BODY.apply(div().child(tr_format!(
-                                                "内置 Java {major}",
-                                                major = major
-                                            ))))
-                                            .children(runtime.version.as_ref().map(|version| {
-                                                TEXT_CAPTION.apply(muted(version.clone(), cx))
-                                            })),
-                                    )
-                                    .child(status(label, tone, cx))
-                                    .child(
-                                        Button::new(("edit-bundled-java", major as usize), action)
-                                            .tile()
-                                            .size(ControlSize::Small)
-                                            .variant(ButtonVariant::Outline)
-                                            .state(ButtonState::disabled_if(
-                                                queued.is_none() && busy,
-                                            ))
-                                            .on_click(cx.listener(move |view, _, window, cx| {
-                                                view.edit_android_java(major, installed, window, cx)
-                                            })),
-                                    )
-                            }),
-                    ),
-            )
+    fn java_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Action::Edit(major, installed) = action;
+        self.edit_android_java(major, installed, window, cx);
     }
 }
