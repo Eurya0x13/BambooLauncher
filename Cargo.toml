@@ -30,6 +30,7 @@ bamboo-multiplayer = { path = "crates/multiplayer" }
 bamboo-platform = { path = "crates/platform" }
 bamboo-scripting = { path = "crates/scripting" }
 bamboo-storage = { path = "crates/storage" }
+bamboo-ui-accounts = { path = "crates/ui-accounts" }
 bamboo-ui-assets = { path = "crates/ui-assets" }
 bamboo-ui-create = { path = "crates/ui-create" }
 bamboo-ui-downloads = { path = "crates/ui-downloads" }
@@ -134,6 +135,10 @@ strip = "none"
 debug = "line-tables-only"
 
 [profile.fast.package.bamboo-core]
+debug = 2
+split-debuginfo = "unpacked"
+
+[profile.fast.package.bamboo-ui-accounts]
 debug = 2
 split-debuginfo = "unpacked"
 

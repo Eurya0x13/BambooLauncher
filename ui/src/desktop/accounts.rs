@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bamboo_ui_accounts::{AccountList, Action, SessionState};
+use bamboo_ui_widgets::Dispatch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -18,8 +20,7 @@ use uuid::Uuid;
 use crate::{
     design_system::{
         Button, ButtonVariant, ControlSize, FormDialog, IconName, InputState, StatusTone,
-        loading_spinner, palette, panel_selection_fill, selection_amount, status, status_text,
-        text_field, tokens::*,
+        loading_spinner, palette, status, status_text, text_field, tokens::*,
     },
     minecraft::account::{
         microsoft, offline_name_error,
@@ -31,7 +32,7 @@ use super::{
     app_shell::AppShell,
     model::{Account, AccountKind, ItemId},
     page_scaffold::{PageScaffold, WorkspaceLayout},
-    widgets::{column, dialog_item, empty, focus_text_on_desktop, input, muted, row},
+    widgets::{column, dialog_item, focus_text_on_desktop, input, muted, row},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -149,25 +150,6 @@ enum SignInEvent {
     Finished(anyhow::Result<microsoft::Account>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SessionState {
-    Checking,
-    Ready,
-    Unavailable,
-    Reauthorize,
-}
-
-impl SessionState {
-    fn label(self) -> (&'static str, StatusTone) {
-        match self {
-            Self::Checking => (tr!("正在恢复登录…"), StatusTone::Active),
-            Self::Ready => (tr!("已登录"), StatusTone::Success),
-            Self::Unavailable => (tr!("暂时无法验证登录"), StatusTone::Warning),
-            Self::Reauthorize => (tr!("登录已失效"), StatusTone::Warning),
-        }
-    }
-}
-
 pub(super) struct AccountPage {
     appearance: Option<appearance::Form>,
     editor: Option<AccountEditor>,
@@ -198,221 +180,44 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageScaffold {
-        let colors = palette(cx);
-        let page = PageScaffold::new("accounts-page", tr!("账户管理"), DESKTOP_MAIN_PADDING)
-            .actions(
-                Button::labeled_icon("add-account", tr!("添加账户"), IconName::Plus)
-                    .tile()
-                    .variant(ButtonVariant::Primary)
-                    .track_focus(&self.accounts.add_focus)
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.open_account_editor(window, cx)),
-                    ),
-            );
-
-        if self.library.accounts.is_empty() {
-            return page.body(empty(tr!("暂无账户，点击「添加账户」选择登录方式。"), cx));
+        AccountList {
+            items: &self.library.accounts,
+            active: self.library.active_account,
+            add_focus: &self.accounts.add_focus,
+            row_focus: &self.accounts.row_focus,
+            sessions: &self.accounts.sessions,
+            surface: self.appearance.workspace_surface(cx),
+            backdrop: self.appearance.has_backdrop(),
+            scale: self.appearance.ui_scale(),
+            head: appearance::head,
+            actions: Dispatch::new(cx, Self::account_action),
         }
-
-        let surface = self.appearance.workspace_surface(cx);
-        let selected_fill = panel_selection_fill(surface, colors);
-        let items = self
-            .library
-            .accounts
-            .iter()
-            .enumerate()
-            .map(|(index, account)| {
-                let id = account.id;
-                let current = self.library.active_account == Some(id);
-                let session = self.accounts.sessions.get(&id).copied();
-                let compact = layout.stack_account(self.appearance.ui_scale())
-                    || (layout.compact && session == Some(SessionState::Unavailable));
-                let selected = selection_amount(("account-row", id).into(), current, window, cx);
-                let identity = row()
-                    .w_full()
-                    .min_w_0()
-                    .child(appearance::head(account, SPACE_S12, window, cx))
-                    .child(
-                        column()
-                            .gap(SPACE_S1)
-                            .flex_1()
-                            .child(
-                                row()
-                                    .min_w_0()
-                                    .gap(SPACE_S2)
-                                    .child(TEXT_H3.apply(
-                                        div().min_w_0().truncate().child(account.name.clone()),
-                                    ))
-                                    .when(current, |name| {
-                                        name.child(
-                                            status(tr!("使用中"), StatusTone::Success, cx)
-                                                .flex_shrink_0(),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                row()
-                                    .flex_wrap()
-                                    .gap(SPACE_S2)
-                                    .child(TEXT_CAPTION.apply(
-                                        muted(account.description(), cx).min_w_0().truncate(),
-                                    ))
-                                    .children(session.map(|state| {
-                                        let (label, tone) = state.label();
-                                        if current && state == SessionState::Ready {
-                                            status_text(label, tone, cx)
-                                        } else {
-                                            status(label, tone, cx)
-                                        }
-                                    })),
-                            ),
-                    );
-                let choose = Button::with_content(
-                    ("choose-account", id),
-                    tr_format!("切换到{}，{}", account.name, account.description()),
-                    identity,
-                )
-                .tile()
-                .full_width()
-                .variant(ButtonVariant::Ghost)
-                .selected_in_content(current)
-                .padding(SPACE_S3, SPACE_S2)
-                .track_focus(&self.accounts.row_focus[&id])
-                .on_click(cx.listener(move |view, _, _, cx| view.select_account(id, cx)));
-
-                row()
-                    .id(("account-row", id))
-                    .role(Role::ListItem)
-                    .aria_selected(current)
-                    .relative()
-                    .gap_0()
-                    .when(index > 0, |item| {
-                        item.border_t(STROKE_DIVIDER).border_color(colors.border)
-                    })
-                    .when(compact, |item| item.flex_col().items_end())
-                    .bg(selected_fill.opacity(selected))
-                    .when(current, |item| {
-                        item.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top_0()
-                                .bottom_0()
-                                .w(STROKE_SELECTION)
-                                .bg(colors.accent),
-                        )
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .when(compact, |area| area.w_full())
-                            .when(!compact, |area| area.flex_1())
-                            .child(choose),
-                    )
-                    .child(Self::account_actions(account, session, compact, cx))
-            });
-        let accounts = column()
-            .gap_0()
-            .id("account-list")
-            .role(Role::List)
-            .aria_label(tr!("账户列表"))
-            .children(items);
-        let count = self.library.accounts.len();
-        let title = self
-            .detail_section("01", tr!("账户列表"), cx)
-            .child(TEXT_CAPTION.apply(muted(tr_format!("共 {total} 项", total = count), cx)));
-
-        page.body(
-            self.detail_tile(layout.compact, cx)
-                .child(title)
-                .child(accounts),
-        )
+        .render(layout, window, cx)
     }
 
-    fn account_actions(
-        account: &Account,
-        session: Option<SessionState>,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Div {
-        let id = account.id;
-        let colors = palette(cx);
+    fn account_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            Action::Add => self.open_account_editor(window, cx),
+            Action::Select(id) => self.select_account(id, cx),
+            Action::Appearance(id) => self.open_appearance(id, window, cx),
+            Action::Rename(id) => self.rename_account(id, window, cx),
+            Action::Retry(id) => self.restore_account_session(id, cx),
+            Action::Remove(id) => self.remove_account(id, window, cx),
+            Action::Login(id, uuid, server) => {
+                self.open_account_editor(window, cx);
 
-        let action = |key: &'static str, label: &'static str, glyph| {
-            Button::labeled_icon((key, id), label, glyph)
-                .tile()
-                .variant(ButtonVariant::Ghost)
-                .padding(SPACE_S2, SPACE_S1)
-                .min_width(if compact || key == "remove-account" {
-                    gpui_kit::px(0.)
+                if let Some(editor) = &mut self.accounts.editor {
+                    editor.return_focus = self.accounts.row_focus[&id].clone();
+                    editor.reauth = Some(uuid);
+                }
+
+                if let Some(server) = &server {
+                    self.open_external(Some(server), window, cx);
                 } else {
-                    BUTTON_MEDIUM * 3.
-                })
-                .size(ControlSize::Small)
-        };
-
-        row()
-            .gap(SPACE_S1)
-            .min_w_0()
-            .flex_wrap()
-            .justify_end()
-            .when(compact, |actions| actions.px(SPACE_S3).pb(SPACE_S3))
-            .when(!compact, |actions| actions.pr(SPACE_S2))
-            .children((account.kind != AccountKind::External).then(|| {
-                let label = tr!("皮肤与披风");
-
-                action("account-skin", label, IconName::Shirt).on_click(
-                    cx.listener(move |view, _, window, cx| view.open_appearance(id, window, cx)),
-                )
-            }))
-            .children((account.kind == AccountKind::Offline).then(|| {
-                action("rename-account", tr!("重命名"), IconName::Pencil).on_click(
-                    cx.listener(move |view, _, window, cx| view.rename_account(id, window, cx)),
-                )
-            }))
-            .children((session == Some(SessionState::Unavailable)).then(|| {
-                action(
-                    "retry-account-session",
-                    tr!("重试验证"),
-                    IconName::RefreshCw,
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.restore_account_session(id, cx);
-                }))
-            }))
-            .children((account.kind != AccountKind::Offline).then(|| {
-                let uuid = account.uuid;
-                let server = account.server.clone();
-
-                action("sign-in-again", tr!("重新登录"), IconName::LogIn).on_click(cx.listener(
-                    move |view, _, window, cx| {
-                        view.open_account_editor(window, cx);
-
-                        if let Some(editor) = &mut view.accounts.editor {
-                            editor.return_focus = view.accounts.row_focus[&id].clone();
-                            editor.reauth = Some(uuid);
-                        }
-
-                        if let Some(server) = &server {
-                            view.open_external(Some(server), window, cx);
-                        } else {
-                            view.go_account_step(AccountStep::Microsoft, window, cx);
-                        }
-                    },
-                ))
-            }))
-            .child(
-                row()
-                    .gap(SPACE_S2)
-                    .child(div().w(STROKE_DIVIDER).h(ICON_MEDIUM).bg(colors.border))
-                    .child(
-                        action("remove-account", tr!("移除"), IconName::Trash).on_click(
-                            cx.listener(move |view, _, window, cx| {
-                                view.remove_account(id, window, cx)
-                            }),
-                        ),
-                    ),
-            )
+                    self.go_account_step(AccountStep::Microsoft, window, cx);
+                }
+            }
+        }
     }
 
     fn open_account_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
