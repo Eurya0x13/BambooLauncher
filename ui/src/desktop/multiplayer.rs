@@ -70,6 +70,9 @@ impl AppShell {
     }
 
     pub(super) fn prepare_multiplayer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        self.restore_room(window, cx);
+
         let selected = self.multiplayer_instance(cx);
         let instances: Vec<_> = self
             .library

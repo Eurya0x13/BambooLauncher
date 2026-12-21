@@ -26,6 +26,10 @@ public final class RoomService extends Service {
                 switch (operation) {
                     case "host":
                     case "guest":
+                        if (roomStarted) {
+                            return "{\"error\":\"java.lang.IllegalStateException: "
+                                    + "Room already active\"}";
+                        }
                         NativeRoom.initialize(RoomService.this);
                         roomStarted = true;
                         if (operation.equals("host")) {
@@ -105,7 +109,7 @@ public final class RoomService extends Service {
     }
 
     @Override
-    public boolean onUnbind(Intent intent) {
+    public synchronized boolean onUnbind(Intent intent) {
         if (!roomStarted) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();

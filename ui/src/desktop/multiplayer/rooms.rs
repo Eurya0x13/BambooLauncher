@@ -30,18 +30,48 @@ impl AppShell {
 
         let player = account.name.clone();
         let host_account = account.uuid;
-        let mut host_instance = match mode {
+        let host_instance = match mode {
             Mode::Host => self.multiplayer_instance(cx),
             Mode::Guest(_) => None,
         };
+        self.watch_room(
+            move || {
+                let cache = minecraft::private_data_dir()?.join("multiplayer");
+                Room::start(&cache, mode, &player).map(Some)
+            },
+            host_instance,
+            Some(host_account),
+            window,
+            cx,
+        );
+    }
+
+    #[cfg(target_os = "android")]
+    pub(in crate::desktop) fn restore_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.multiplayer.room.stop.is_some() || self.multiplayer.room.worker.is_some() {
+            return;
+        }
+
+        self.watch_room(Room::recover, None, None, window, cx);
+    }
+
+    fn watch_room(
+        &mut self,
+        start: impl FnOnce() -> anyhow::Result<Option<Room>> + Send + 'static,
+        mut host_instance: Option<ItemId>,
+        host_account: Option<uuid::Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (stop, stopped) = mpsc::channel();
         let (send, updates) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("bamboo-terracotta".into())
             .spawn(move || {
                 let run = || -> anyhow::Result<()> {
-                    let cache = minecraft::private_data_dir()?.join("multiplayer");
-                    let mut room = Room::start(&cache, mode, &player)?;
+                    let Some(mut room) = start()? else {
+                        return Ok(());
+                    };
                     let mut previous = None;
 
                     loop {
@@ -50,6 +80,10 @@ impl AppShell {
                         }
 
                         let state = room.state()?;
+                        #[cfg(target_os = "android")]
+                        if state == RoomState::Waiting {
+                            return Ok(());
+                        }
                         if previous.as_ref() != Some(&state) {
                             if send.send(Ok(state.clone())).is_err() {
                                 return Ok(());
@@ -104,8 +138,9 @@ impl AppShell {
                                     && !room.leaving
                                     && room.stop.is_some()
                                     && let Some(id) = host_instance.take()
+                                    && let Some(account) = host_account
                                 {
-                                    view.launch_room_host(id, host_account, window, cx);
+                                    view.launch_room_host(id, account, window, cx);
                                 }
 
                                 cx.notify();

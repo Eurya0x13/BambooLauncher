@@ -12,62 +12,90 @@ import java.util.concurrent.TimeUnit;
 /** Called only from the room worker. Android delivers binding callbacks on the main thread. */
 final class RoomConnection {
     private static final class Binding implements ServiceConnection {
-        final CountDownLatch ready = new CountDownLatch(1);
+        volatile CountDownLatch ready = new CountDownLatch(1);
         volatile ITerracottaRoom service;
         volatile boolean dead;
 
-        public void onServiceConnected(ComponentName name, IBinder binder) {
+        public synchronized void onServiceConnected(ComponentName name, IBinder binder) {
             if (!dead) service = ITerracottaRoom.Stub.asInterface(binder);
             ready.countDown();
         }
 
-        public void onServiceDisconnected(ComponentName name) {
+        public synchronized void onServiceDisconnected(ComponentName name) {
+            ready.countDown();
+            ready = new CountDownLatch(1);
+            service = null;
+        }
+
+        public synchronized void onBindingDied(ComponentName name) {
             dead = true;
             service = null;
             ready.countDown();
         }
 
-        public void onBindingDied(ComponentName name) {
-            onServiceDisconnected(name);
-        }
-
         public void onNullBinding(ComponentName name) {
-            onServiceDisconnected(name);
+            onBindingDied(name);
         }
     }
     private Binding binding;
 
     synchronized String execute(Context context, String operation, String code, String player) {
         boolean closing = operation.equals("stop");
-        if (closing && binding == null) return "{\"state\":\"waiting\"}";
-
         boolean starting = operation.equals("host") || operation.equals("guest");
-        if (starting && binding != null) {
-            return "{\"error\":" + JSONObject.quote("java.lang.IllegalStateException: "
-                    + "Room already active") + "}";
-        }
-
         boolean startedService = false;
         try {
-            if (starting) {
+            if (binding != null && binding.dead) {
+                Binding old = binding;
+                binding = null;
+                try {
+                    context.unbindService(old);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+
+            if (starting && binding != null) {
+                return "{\"error\":" + JSONObject.quote("java.lang.IllegalStateException: "
+                        + "Room already active") + "}";
+            }
+
+            if (starting || binding == null) {
                 Intent intent = new Intent(context, RoomService.class);
-                context.startForegroundService(intent);
-                startedService = true;
+                if (starting) {
+                    context.startForegroundService(intent);
+                    startedService = true;
+                }
 
-                Binding next = new Binding();
-                if (!context.bindService(intent, next, Context.BIND_AUTO_CREATE))
+                // Keep the connection for unbind even if Android rejects the binding.
+                binding = new Binding();
+                int flags = starting ? Context.BIND_AUTO_CREATE : 0;
+                if (!context.bindService(intent, binding, flags)) {
+                    closing = true;
+                    if (!starting) return "{\"state\":\"waiting\"}";
                     throw new IllegalStateException("Cannot bind room service");
+                }
+            }
 
-                binding = next;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (true) {
+                CountDownLatch ready;
+                synchronized (binding) {
+                    if (binding.service != null || binding.dead) break;
+                    ready = binding.ready;
+                }
 
-                if (!next.ready.await(8, TimeUnit.SECONDS))
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0 || !ready.await(remaining, TimeUnit.NANOSECONDS))
                     throw new IllegalStateException("Room service timed out");
             }
 
             ITerracottaRoom service = binding == null ? null : binding.service;
             if (service == null) throw new IllegalStateException("Room service disconnected");
 
-            return service.command(operation, code, player);
+            String result = service.command(operation, code, player);
+            if (operation.equals("state") && result.equals("{\"state\":\"waiting\"}")) {
+                closing = true;
+            }
+            return result;
         } catch (Exception e) {
             closing = true;
             return "{\"error\":" + JSONObject.quote(e.toString()) + "}";

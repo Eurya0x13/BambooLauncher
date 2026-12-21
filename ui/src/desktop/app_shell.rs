@@ -257,6 +257,7 @@ impl AppShell {
         view.refresh_wallpaper(window, cx);
         #[cfg(target_os = "android")]
         {
+            view.restore_room(window, cx);
             let (pending, resolve) = crate::android::pending_shortcuts(cx);
             cx.spawn_in(window, async move |view, cx| {
                 while let Ok(token) = pending.recv().await {

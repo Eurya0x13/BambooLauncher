@@ -26,6 +26,13 @@ fn request(operation: &str, code: &str, player: &str) -> Result<RoomState> {
 }
 
 impl Room {
+    pub fn recover() -> Result<Option<Self>> {
+        match request("state", "", "")? {
+            RoomState::Waiting => Ok(None),
+            _ => Ok(Some(Self)),
+        }
+    }
+
     pub fn start(_: &Path, mode: Mode, player: &str) -> Result<Self> {
         match mode {
             Mode::Host => request("host", "", player)?,
