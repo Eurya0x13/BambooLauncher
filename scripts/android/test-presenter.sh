@@ -60,6 +60,7 @@ rates_source="$game/present/frame_rates.c"
 "$scratch/adpf_test"
 "$scratch/adpf_test" modern
 "$scratch/adpf_test" graphics
+"$scratch/adpf_test" graphics-retry
 "$scratch/adpf_test" partial
 "$scratch/adpf_test" legacy
 "$scratch/adpf_test" nohal

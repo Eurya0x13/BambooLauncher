@@ -87,6 +87,7 @@ static struct {
     int64_t retry_threads_ns;
     bool foreground;
     bool session_attempted;
+    bool retry_after_loss;
     int64_t target_ns;
     int64_t frame_start_ns;
     int64_t sleep_ns;
@@ -244,6 +245,7 @@ static void close_session_locked(void) {
 
     adpf.session = NULL;
     adpf.session_attempted = false;
+    adpf.retry_after_loss = false;
     adpf.graphics_pipeline = false;
     adpf.render_tid = 0;
     adpf.target_ns = 0;
@@ -303,6 +305,7 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
         // Graphics-pipeline thread counts are cumulative across open sessions on API 36+.
         // Close the previous graphics session before creating its replacement to avoid EBUSY.
         if (closed_graphics) {
+            adpf.retry_after_loss = true;
             adpf.close_session(adpf.session);
             adpf.session = NULL;
             adpf.graphics_pipeline = false;
@@ -321,7 +324,8 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
         if (!replacement) {
             // Keep a working session on transient failure. Unsupported devices
             // only retry when the thread set or window changes.
-            if (adpf.session || closed_graphics) adpf.retry_threads_ns = now + INT64_C(2000000000);
+            if (adpf.session || adpf.retry_after_loss)
+                adpf.retry_threads_ns = now + INT64_C(2000000000);
 
             __android_log_print(ANDROID_LOG_INFO, TAG,
                                 "BAMBOO_ADPF_UNAVAILABLE render_tid=%d requested_threads=%zu "
@@ -335,6 +339,7 @@ static void apply_hint_threads_locked(pid_t tid, int64_t target_ns, int64_t now)
 
         release_work_locked();
         adpf.session = replacement;
+        adpf.retry_after_loss = false;
         adpf.graphics_pipeline = graphics;
         adpf.preference = -1;
         adpf.reported = false;

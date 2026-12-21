@@ -116,7 +116,7 @@ static int create_using_config(void *owner, Config *c, struct APerformanceHintSe
     assert(open_gfx == 0);
     ++gfx_creates;
 
-    if (reject_gfx) {
+    if (reject_gfx || deny_session) {
         // Simulate EBUSY returning a session handle that caller must close before fallback.
         *out = &sessions[7];
         ++open_gfx;
@@ -189,7 +189,11 @@ static void check_threads(const pid_t *tids, size_t count) {
 static struct APerformanceHintSession *create(struct APerformanceHintManager *owner,
                                               const pid_t *tids, size_t count, int64_t target) {
     assert(owner == &manager && target == 8333333);
-    check_threads(tids, count);
+    if (count == 1 && submit_tid) {
+        assert(tids[0] == render_tid);
+    } else {
+        check_threads(tids, count);
+    }
     assert(creates < 8);
     ++creates;
 
@@ -323,6 +327,32 @@ int main(int argc, char **argv) {
         bamboo_adpf_set_foreground(false, 2);
         assert(!bamboo_adpf_frame_pressure());
 
+        return 0;
+    }
+
+    if (argc > 1 && !strcmp(argv[1], "graphics-retry")) {
+        modern = true;
+        graphics_api = true;
+        submit_tid = gettid() + 1;
+        bamboo_adpf_set_foreground(true, 1);
+        present();
+        assert(open_gfx == 1);
+
+        refuse_update = deny_session = true;
+        ++revision;
+        present();
+        assert(open_gfx == 0);
+        unsigned previous = gfx_creates;
+        now_ns += 2000000000;
+        present();
+        assert(gfx_creates > previous && open_gfx == 0);
+
+        previous = gfx_creates;
+        deny_session = false;
+        now_ns += 2000000000;
+        present();
+        assert(gfx_creates > previous && open_gfx == 1);
+        bamboo_adpf_reset_session();
         return 0;
     }
 
