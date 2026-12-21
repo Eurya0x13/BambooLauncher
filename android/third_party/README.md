@@ -1,3 +1,5 @@
+<!-- Copyright (c) 2026 eurya0x13 -->
+
 # Android 第三方构建输入
 
 此目录维护 Android 构建消费的上游补丁、许可、预编译二进制和校验值。
@@ -12,7 +14,7 @@ Bamboo 的 C/C++ 宿主适配位于 [android/game/](../game/)。
 | `openal/` | OpenAL Soft 1.24.3 的按需录音授权与 Oboe 1.11.2 播放适配 |
 | `lwjgl2/` | 兼容 Java 源、生成器补丁与运行时许可 |
 | `zink/` | Mesa 26.3.1 的 Android EGL 平台和 Kopper 窗口补丁 |
-| `mobilegl/`、`swappy/` | MobileGL 与 AGDK Frame Pacing 源树的补丁 |
+| `swappy/` | AGDK Frame Pacing 源树的补丁 |
 
 来源、版本和下载校验由 [scripts/android/](../../scripts/android/) 维护。
 更新依赖时，按锁定的上游输入复查补丁，并核对 APK 内的库与许可。

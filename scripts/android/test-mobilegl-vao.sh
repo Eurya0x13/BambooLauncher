@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 eurya0x13
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root"
@@ -11,12 +12,12 @@ if [[ ! -f "$spirv_headers/spirv-headers/CMakeLists.txt" ]]; then
     (cd "$source" && bash scripts/ci/checkout_submodules.sh library)
     (cd "$source/3rdparty/glslang" && python3 update_glslang_sources.py)
 fi
-bash scripts/android/mobilegl/prepare-mobilegl.sh "$source" 0
-cmake -S "$source" -B "$cache/build" -G Ninja \
+build="$cache/build-${source##*/}"
+cmake -S "$source" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DMOBILEGL_BACKEND=GLES -DMOBILEGL_BUILD_TEST=OFF \
     -DMOBILEGL_BUILD_BENCHMARK=OFF -DMOBILEGL_ENABLE_LTO=OFF
-cmake --build "$cache/build" --parallel "${BAMBOO_MOBILEGL_TEST_JOBS:-2}" --target MobileGL
+cmake --build "$build" --parallel "${BAMBOO_MOBILEGL_TEST_JOBS:-2}" --target MobileGL
 c++ -std=c++17 -O2 -Wall -Wextra -Werror test/android/native/cpp/mobilegl_vao_memo_test.cpp \
-    -L "$cache/build" -Wl,-rpath,"$cache/build" -lMobileGL \
+    -L "$build" -Wl,-rpath,"$build" -lMobileGL \
     -o "$cache/mobilegl-vao-test"
 EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 "$cache/mobilegl-vao-test"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 eurya0x13
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -467,9 +468,15 @@ elif [[ "$variant" != sdl3-vulkan && "$hooked_mobilegl" == 1 ]]; then
     build_mobilegl() {
         timed probe.mobilegl bash "$script_dir/mobilegl/build-mobilegl.sh" "$mg" "$ndk" "$products"
     }
-    cached_stage mobilegl build_mobilegl "${native_inputs[@]}" \
-        "$script_dir/mobilegl" "$third_party/mobilegl" \
-        "$script_dir/runtime-release.sh" "$script_dir/runtime-releases.sha256"
+    if [[ -n ${BAMBOO_MGL_ARCHIVE:-}${BAMBOO_MGL_SHA256:-} ]]; then
+        # A local candidate must be verified on every invocation.
+        products="$staging/products-mobilegl"
+        build_mobilegl
+    else
+        cached_stage "mobilegl-$frame_timeline" build_mobilegl "${native_inputs[@]}" \
+            "$script_dir/mobilegl" "$script_dir/runtime-release.sh" \
+            "$script_dir/runtime-releases.sha256"
+    fi
     rmdir "$native/mobilegl-notices"
     stage_files "$products" "$native"
 elif [[ "$variant" != sdl3-vulkan ]]; then

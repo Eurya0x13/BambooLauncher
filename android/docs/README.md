@@ -1,3 +1,5 @@
+<!-- Copyright (c) 2026 eurya0x13 -->
+
 # Android 开发文档
 
 本目录说明 APK 构建、Android 平台接口和游戏呈现的验证方法。
@@ -42,7 +44,14 @@ Android 游戏仅支持 ARM64。生产包和 [LZ4 探针](game-host-tests.md#gli
 | BambooJDK 8、17、21、25 | `BAMBOO_JDK_RELEASE` | `BAMBOO_JDK_SUMS_SHA256` 校验发布清单 `SHA256SUMS` |
 | glibc-worker | `BAMBOO_GLIBC_WORKER_RELEASE` | `BAMBOO_GLIBC_WORKER_SHA256` 校验 `glibc-worker-android-arm64-v8a.tar.gz`，只解包 `borrowed/` |
 
-MobileGL 默认使用同一清单固定的 BambooMGL ARM64 预编译库。只有启用 `BAMBOO_ANDROID_FRAME_TIMELINE=1` 的帧诊断构建需要从[固定源码](../../scripts/android/mobilegl/revision.sh)编译带追踪接口的库。
+MobileGL 使用 BambooMGL 的 ARM64 预编译库。清单的 `BambooMGL` 行依次填写版本、
+正式包 SHA-256 和可选的同版本诊断包 SHA-256。默认使用
+`BambooMGL-android-arm64-v8a.tar.gz`。开启 `BAMBOO_ANDROID_FRAME_TIMELINE=1` 时
+使用 `BambooMGL-android-arm64-v8a-diagnostics.tar.gz`，缺少诊断摘要时停止构建。
+
+验证尚未发布的包时，同时指定 `BAMBOO_MGL_ARCHIVE` 和 `BAMBOO_MGL_SHA256`。
+构建会验证归档摘要、包内校验表和所选模式的导出接口。正式签名发布禁止本地覆盖。
+主机测试从[固定源码](../../scripts/android/mobilegl/revision.sh)读取头文件。
 
 开发时可显式指定本地 JRE 和 JNI SDK，优先于发布包。
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 eurya0x13
 set -euo pipefail
 
 profile=
@@ -86,6 +87,7 @@ manifest="$android_dir/AndroidManifest.xml"
 if [[ -n "$release_tag" ]]; then
     publish_flags="$glibc_worker_source$frame_baseline${BAMBOO_VULKAN_PROBE_DRIVER_DIR:-}"
     publish_flags+="${BAMBOO_ANDROID_SWAPPY:-}"
+    publish_flags+="${BAMBOO_MGL_ARCHIVE:-}${BAMBOO_MGL_SHA256:-}"
     if [[ -n "$publish_flags" || "$variant_flags" != 00000 ]]; then
         echo 'Cannot publish a probe variant.' >&2
         exit 2

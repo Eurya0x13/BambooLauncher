@@ -1,3 +1,4 @@
+// Copyright (c) 2026 eurya0x13
 #include "AndroidWindowSwap.h"
 extern "C" {
 #include "present/presenter.h"
@@ -11,7 +12,7 @@ int __android_log_print(int, const char*, const char*, ...) {
 #include <initializer_list>
 #include <thread>
 
-using MobileGL::MG_Backend::AndroidWindowSwap;
+using BambooMGL_Backend::AndroidWindowSwap;
 
 // Match MobileGL's thread-local EGL error semantics, including sticky errors on success.
 struct VirtualErrors {
@@ -46,31 +47,31 @@ int main() {
            eglMakeCurrent(display, surface, surface, context));
 
     const auto swap = [](EGLDisplay dpy, EGLSurface drawable) {
-        return AndroidWindowSwap::attempt([&] { return eglSwapBuffers(dpy, drawable); },
+        return AndroidWindowSwap::Attempt([&] { return eglSwapBuffers(dpy, drawable); },
                                           eglGetError);
     };
     const auto damage = reinterpret_cast<PFNEGLSWAPBUFFERSWITHDAMAGEEXTPROC>(
         eglGetProcAddress("eglSwapBuffersWithDamageEXT"));
     assert(damage);
     const auto refused_damage = [&] {
-        return AndroidWindowSwap::attempt([&] { return damage(EGL_NO_DISPLAY, EGL_NO_SURFACE,
+        return AndroidWindowSwap::Attempt([&] { return damage(EGL_NO_DISPLAY, EGL_NO_SURFACE,
                                                               nullptr, 0); }, eglGetError);
     };
     VirtualErrors state;
 
     // The first attempt is refused. A successful plain fallback supersedes it.
-    assert(AndroidWindowSwap::submit([&] {
-        assert(refused_damage().error == EGL_BAD_DISPLAY);
-        assert(swap(display, surface).ok == EGL_TRUE);
+    assert(AndroidWindowSwap::Submit([&] {
+        assert(refused_damage() == EGL_FALSE);
+        assert(swap(display, surface) == EGL_TRUE);
         return true;
     }, state));
     assert(state.ConsumeError() == EGL_SUCCESS);
 
     // Exercise the system-EGL Presenter with the same outer result GLFW supplies.
     bamboo_present_begin_frame(1, {}, {}, BAMBOO_PRESENT_EGL, "game_owns_limiter");
-    const bool outer_ok = AndroidWindowSwap::submit([&] {
-        assert(refused_damage().error == EGL_BAD_DISPLAY);
-        assert(swap(display, EGL_NO_SURFACE).error == EGL_BAD_SURFACE);
+    const bool outer_ok = AndroidWindowSwap::Submit([&] {
+        assert(refused_damage() == EGL_FALSE);
+        assert(swap(display, EGL_NO_SURFACE) == EGL_FALSE);
         assert(eglGetError() == EGL_SUCCESS);
 
         // A trace observer or post-swap EGL cleanup can touch the native error slot.
@@ -84,19 +85,19 @@ int main() {
     // Keep a driver failure visible even when it supplied no error code.
     for (const EGLint driver_error : {EGL_BAD_NATIVE_WINDOW, EGL_CONTEXT_LOST, EGL_SUCCESS}) {
         state.SetError(EGL_BAD_PARAMETER);
-        assert(!AndroidWindowSwap::submit([&] {
-            AndroidWindowSwap::attempt([] { return EGL_FALSE; }, [&] { return driver_error; });
+        assert(!AndroidWindowSwap::Submit([&] {
+            AndroidWindowSwap::Attempt([] { return EGL_FALSE; }, [&] { return driver_error; });
             return true;
         }, state));
         assert(state.ConsumeError() == driver_error);
     }
 
     // Other threads and nested virtual swaps have independent results.
-    assert(AndroidWindowSwap::submit([&] {
+    assert(AndroidWindowSwap::Submit([&] {
         std::thread other([&] { swap(EGL_NO_DISPLAY, EGL_NO_SURFACE); });
         other.join();
         VirtualErrors nested;
-        assert(!AndroidWindowSwap::submit([&] {
+        assert(!AndroidWindowSwap::Submit([&] {
             swap(EGL_NO_DISPLAY, EGL_NO_SURFACE);
             return true;
         }, nested));
@@ -105,7 +106,7 @@ int main() {
         return true;
     }, state));
     assert(state.ConsumeError() == EGL_SUCCESS);
-    assert(!AndroidWindowSwap::submit([] { return false; }, state));
+    assert(!AndroidWindowSwap::Submit([] { return false; }, state));
     assert(state.ConsumeError() == EGL_BAD_SURFACE);
 
     assert(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));

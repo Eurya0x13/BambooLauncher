@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 eurya0x13
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "$0")/../.." && pwd)"
@@ -6,7 +7,6 @@ game="$root/android/game"
 tests="$root/test/android"
 c_tests="$tests/native/c"
 cpp_tests="$tests/native/cpp"
-mobilegl="$root/android/third_party/mobilegl"
 source "$root/scripts/android/mobilegl/revision.sh"
 scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
@@ -98,15 +98,14 @@ rates_source="$game/present/frame_rates.c"
 "${CC:-cc}" "${cc_flags[@]}" -pthread "$rates_source" "$c_tests/frame_rates_test.c" \
     -Wl,--wrap=clock_gettime,--wrap=pthread_cond_wait,--wrap=pthread_cond_signal \
     -o "$scratch/frame_rates_test"
-# Exercise the same result propagation used by the patched virtual and native EGL entries.
-(cd -- "$scratch" && GIT_CEILING_DIRECTORIES="$(dirname -- "$scratch")" git apply \
-    --include='*/AndroidWindowSwap.h' "$mobilegl/mobilegl-swap-result.patch")
+tar -xzf "$archive" -C "$scratch" --strip-components=3 \
+    "$archive_root/MobileGL/MG_Backend/AndroidWindowSwap.h"
 "${CC:-cc}" "${cc_flags[@]}" -DBAMBOO_ANDROID_SWAPPY=0 -I "$tests/native/support" \
     -I "$game/probe/frame-context" -I "$game/performance-tuner" -c "$game/present/presenter.c" \
     -o "$scratch/system_presenter.o"
 "${CC:-cc}" "${cc_flags[@]}" -pthread -c "$rates_source" -o "$scratch/frame_rates.o"
 "${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -pthread \
-    -I "$game" -I "$scratch/MobileGL/MG_Backend/DirectGLES" \
+    -I "$game" -I "$scratch" \
     "$cpp_tests/mobilegl_swap_result_test.cpp" \
     "$scratch/renderer.o" "$scratch/system_presenter.o" "$scratch/frame_rates.o" -lEGL -ldl \
     -o "$scratch/mobilegl_swap_result_test"
