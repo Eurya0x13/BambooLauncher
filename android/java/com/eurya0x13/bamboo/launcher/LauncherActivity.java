@@ -1,8 +1,12 @@
 package com.eurya0x13.bamboo.launcher;
 
+import android.app.ActivityManager;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -19,6 +23,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.util.AtomicFile;
 import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.Gravity;
@@ -31,6 +36,7 @@ import android.view.WindowManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -43,7 +49,6 @@ import dev.bamboo.game.LayoutEditorActivity;
 public final class LauncherActivity extends GpuiInputActivity {
     private static final int EDITOR_CLOSED = 6;
     private static final int EDITOR_CHANGED = 7;
-    private static final int GAME_REQUEST = 0xba6;
     // Native completion can arrive after an Activity is recreated in the same process.
     private static long nextLauncherSurface;
     private long launcherSurface;
@@ -55,6 +60,13 @@ public final class LauncherActivity extends GpuiInputActivity {
     private Typeface editorFont;
     private long lastKeyboardSession;
     private volatile long gameId;
+    private final BroadcastReceiver gameFinished = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            completeGame(intent.getLongExtra(GameActivity.GAME_ID, 0),
+                    intent.getIntExtra(GameActivity.GAME_RESULT, RESULT_CANCELED));
+        }
+    };
     private int[] editorColors = {0xff282828, 0xffe3e3e3, 0xffc6c6c6, 0xff8bd6b6};
     private int[] startupColors;
     private boolean reduceMotion;
@@ -84,6 +96,15 @@ public final class LauncherActivity extends GpuiInputActivity {
 
         if (state != null) {
             gameId = state.getLong("bambooGameId");
+        }
+
+        IntentFilter finished = new IntentFilter(GameActivity.GAME_FINISHED);
+        String permission = "com.eurya0x13.bamboo.launcher.INTERNAL";
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(gameFinished, finished, permission, null,
+                    Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(gameFinished, finished, permission, null);
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -186,6 +207,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     @Override
     protected void onDestroy() {
+        unregisterReceiver(gameFinished);
         closeEditor(false);
         hideLauncherCover();
 
@@ -224,6 +246,7 @@ public final class LauncherActivity extends GpuiInputActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        recoverGameResult();
         DownloadService.onVisible(this);
         showLauncherCover();
     }
@@ -521,10 +544,24 @@ public final class LauncherActivity extends GpuiInputActivity {
                 return;
             }
 
+            ActivityManager.AppTask existing = gameTask();
+            if (existing != null) {
+                try {
+                    existing.moveToFront();
+                } catch (RuntimeException error) {
+                    Log.w("BambooLauncher", "Cannot reopen the game task", error);
+                }
+                nativeGameResult(id, RESULT_FIRST_USER + 1);
+                return;
+            }
+
             gameId = id;
 
             try {
                 Intent intent = new Intent(this, GameActivity.class);
+                new AtomicFile(new File(getFilesDir(), GameActivity.RESULT_FILE)).delete();
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+                intent.putExtra(GameActivity.GAME_ID, id);
                 intent.putExtra(GameActivity.LAUNCH_REQUEST, request);
                 intent.putExtra(GameActivity.STARTUP_READY_FILE, ready);
                 intent.putExtra(GameActivity.STARTUP_LANGUAGE, language);
@@ -544,7 +581,7 @@ public final class LauncherActivity extends GpuiInputActivity {
                     intent.putExtra(GameActivity.STARTUP_TRACK_HEIGHT, startupTrackHeight);
                 }
 
-                startActivityForResult(intent, GAME_REQUEST);
+                startActivity(intent);
             } catch (RuntimeException error) {
                 Log.e("BambooLauncher", "Unable to open the game activity", error);
                 gameId = 0;
@@ -574,15 +611,47 @@ public final class LauncherActivity extends GpuiInputActivity {
         state.putLong("bambooGameId", gameId);
     }
 
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-
-        if (request == GAME_REQUEST && gameId != 0) {
-            long id = gameId;
+    private void completeGame(long id, int result) {
+        if (id != 0 && id == gameId) {
             gameId = 0;
+            new AtomicFile(new File(getFilesDir(), GameActivity.RESULT_FILE)).delete();
             nativeGameResult(id, result);
         }
+    }
+
+    private void recoverGameResult() {
+        if (gameId == 0) return;
+
+        AtomicFile file = new AtomicFile(new File(getFilesDir(), GameActivity.RESULT_FILE));
+        try (DataInputStream input = new DataInputStream(file.openRead())) {
+            long id = input.readLong();
+            int result = input.readInt();
+            if (id == gameId) {
+                completeGame(id, result);
+                return;
+            }
+        } catch (IOException ignored) {
+        }
+
+        if (gameTask() == null) completeGame(gameId, RESULT_CANCELED);
+    }
+
+    private ActivityManager.AppTask gameTask() {
+        ActivityManager manager = getSystemService(ActivityManager.class);
+        if (manager == null) return null;
+        for (ActivityManager.AppTask task : manager.getAppTasks()) {
+            ActivityManager.RecentTaskInfo info;
+            try {
+                info = task.getTaskInfo();
+            } catch (IllegalArgumentException ignored) {
+                continue;
+            }
+            if (info != null && info.numActivities > 0 && info.baseIntent != null
+                    && info.baseIntent.getComponent() != null
+                    && GameActivity.class.getName().equals(
+                            info.baseIntent.getComponent().getClassName())) return task;
+        }
+        return null;
     }
 
     public boolean gpuiShowNativeEditor(long session, String text, String hint,

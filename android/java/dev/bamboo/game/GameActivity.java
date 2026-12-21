@@ -5,6 +5,7 @@ import android.app.GameManager;
 import android.app.GameState;
 import android.app.NativeActivity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -17,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.AtomicFile;
 import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
@@ -34,6 +36,7 @@ import android.window.OnBackInvokedDispatcher;
 
 import com.eurya0x13.bamboo.launcher.R;
 
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -52,6 +55,10 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     public static final String STARTUP_COLORS = "dev.bamboo.game.STARTUP_COLORS";
     public static final String STARTUP_PADDING = "dev.bamboo.game.STARTUP_PADDING";
     public static final String STARTUP_TRACK_HEIGHT = "dev.bamboo.game.STARTUP_TRACK_HEIGHT";
+    public static final String GAME_ID = "dev.bamboo.game.GAME_ID";
+    public static final String GAME_RESULT = "dev.bamboo.game.GAME_RESULT";
+    public static final String GAME_FINISHED = "dev.bamboo.game.GAME_FINISHED";
+    public static final String RESULT_FILE = "bamboo-game-result";
     private static final int MICROPHONE_REQUEST = 0xba7;
     private static volatile CapturePermission activeMicrophone;
     private static final long STARTUP_POLL_MS = 80;
@@ -124,6 +131,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     private GamePerformanceManager performance;
     private ThermalMonitor thermal;
     private boolean resumed, surfaceLive, startupFinished;
+    private boolean resultSent;
     private View fadingPanel;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final CapturePermission microphone = new CapturePermission(() -> checkSelfPermission(
@@ -152,9 +160,35 @@ public final class GameActivity extends NativeActivity implements DisplayManager
             if (performance != null) performance.pause();
 
             clearOverlays();
-            setResult(result == 0 ? RESULT_OK : RESULT_FIRST_USER);
+            reportResult(result == 0 ? RESULT_OK : RESULT_FIRST_USER);
             finish();
         });
+    }
+
+    private void reportResult(int result) {
+        if (resultSent) return;
+        resultSent = true;
+        long id = getIntent().getLongExtra(GAME_ID, 0);
+        if (id == 0) return;
+
+        AtomicFile file = new AtomicFile(new File(getFilesDir(), RESULT_FILE));
+        FileOutputStream output = null;
+        try {
+            output = file.startWrite();
+            DataOutputStream data = new DataOutputStream(output);
+            data.writeLong(id);
+            data.writeInt(result);
+            data.flush();
+            file.finishWrite(output);
+        } catch (IOException error) {
+            if (output != null) file.failWrite(output);
+            Log.w("BambooGame", "Cannot save game result", error);
+        }
+
+        Intent finished = new Intent(GAME_FINISHED).setPackage(getPackageName());
+        finished.putExtra(GAME_ID, id);
+        finished.putExtra(GAME_RESULT, result);
+        sendBroadcast(finished, "com.eurya0x13.bamboo.launcher.INTERNAL");
     }
 
     // Called by the bundled OpenAL Soft at alcCaptureOpenDevice, before its device lock.
@@ -426,6 +460,7 @@ public final class GameActivity extends NativeActivity implements DisplayManager
 
     @Override
     protected void onDestroy() {
+        if (isFinishing()) reportResult(RESULT_CANCELED);
         if (thermal != null) thermal.stop();
         if (performance != null) performance.pause();
         if (activeMicrophone == microphone) activeMicrophone = null;
