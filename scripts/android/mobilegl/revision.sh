@@ -1,5 +1,5 @@
 # Copyright (c) 2026 eurya0x13
 # Shared pin for MobileGL checkouts and the source archive used by host tests.
 MOBILEGL_REPOSITORY=Eurya0x13/BambooMGL
-MOBILEGL_COMMIT=a852b2c62dbcda41ae601ef14d4d028bc361664b
-MOBILEGL_ARCHIVE_SHA256=658a2ca12a6e876c7ca695f3ec3df227cc1a2639ec1657bee660bf0a6adce145
+MOBILEGL_COMMIT=deedfcae199b2dba50eb7d108488ba01f5ad2f8a
+MOBILEGL_ARCHIVE_SHA256=9cf03f4418905202dc2f57f3eec4f252b7f9e3b5a8e377a30f9d08572a94eb1d
