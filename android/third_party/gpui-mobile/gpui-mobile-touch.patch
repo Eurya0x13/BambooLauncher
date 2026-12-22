@@ -1,0 +1,27 @@
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -307,4 +307,13 @@
+     pub left: f32,
+     /// Right inset in device pixels (e.g. display cutout on landscape).
+     pub right: f32,
++}
++
++// Raw contact lifetimes include unclaimed releases and platform cancellations.
++// Forward pinch events before the primary drag, without taking over GPUI's tap recognizer.
++type TouchObserver = fn(&gpui::TouchEvent) -> Option<gpui::PinchEvent>;
++static TOUCH_OBSERVER: OnceLock<TouchObserver> = OnceLock::new();
++
++pub fn set_touch_observer(observer: TouchObserver) {
++    let _ = TOUCH_OBSERVER.set(observer);
+ }
+@@ -1822,6 +1831,10 @@
+                     force: None,
+                 };
+                 let mut cb = cb.lock();
++                if let Some(pinch) = TOUCH_OBSERVER.get().and_then(|observe| observe(&event)) {
++                    cb(gpui::PlatformInput::Pinch(pinch));
++                }
++
+                 fling_guard.relay(event, &mut next_touch_id, |event| {
+                     cb(gpui::PlatformInput::Touch(event));
+                 });

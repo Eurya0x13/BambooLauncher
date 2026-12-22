@@ -42,6 +42,7 @@ fn android_main(app: AndroidApp) {
         log::info!("Android game files: {}", path.display());
     }
 
+    window::set_touch_observer(bamboo_ui::android::observe_touch);
     window::set_first_present_callback(bind_launcher_first_present);
     activity::init_platform(&app);
     let platform = activity::shared_platform().expect("Android GPUI platform");
