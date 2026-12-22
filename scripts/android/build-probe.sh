@@ -641,6 +641,7 @@ javac --release 8 -cp "$android_jar" -d "$staging/classes" \
     "$java_dir/dev/bamboo/game/GameInputKeys.java" \
     "$java_dir/dev/bamboo/game/ControlProfile.java" \
     "$java_dir/dev/bamboo/game/ControlOverlayView.java" \
+    "$java_dir/dev/bamboo/game/Motion.java" \
     "$java_dir/dev/bamboo/game/ControlSurface.java" \
     "$java_dir/dev/bamboo/game/GameSettingsPanel.java" \
     "$java_dir/dev/bamboo/game/ControlEditorPanel.java" \

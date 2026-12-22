@@ -27,7 +27,6 @@ import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
@@ -136,7 +135,7 @@ final class StartupPanel extends FrameLayout {
         footer.addView(bamboo, mark);
         addView(footer);
 
-        Interpolator ease = new AccelerateDecelerateInterpolator();
+        Interpolator ease = Motion.PHASE;
         Keyframe right = Keyframe.ofFloat(.32f, 6);
         Keyframe left = Keyframe.ofFloat(.68f, -4);
         Keyframe center = Keyframe.ofFloat(1, 0);
@@ -357,6 +356,7 @@ final class StartupPanel extends FrameLayout {
             fill = palette[TRACK];
             accent = palette[ACCENT];
             sweep.setDuration(1800);
+            sweep.setInterpolator(Motion.PHASE);
             sweep.setRepeatCount(ValueAnimator.INFINITE);
             sweep.addUpdateListener(animation -> {
                 offset = (float)animation.getAnimatedValue();

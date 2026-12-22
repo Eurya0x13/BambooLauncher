@@ -288,6 +288,7 @@ java_inputs=(
     "$java_sources/dev/bamboo/game/GameInputKeys.java"
     "$java_sources/dev/bamboo/game/ControlProfile.java"
     "$java_sources/dev/bamboo/game/ControlOverlayView.java"
+    "$java_sources/dev/bamboo/game/Motion.java"
     "$java_sources/dev/bamboo/game/ControlSurface.java"
     "$java_sources/dev/bamboo/game/GameSettingsPanel.java"
     "$java_sources/dev/bamboo/game/ControlEditorPanel.java"

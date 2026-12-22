@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 
 use super::{
-    control_glyph,
-    motion::{Transition, motion_progress, selection_amount},
+    Spring, control_glyph,
+    motion::{Transition, selection_amount},
     palette,
     tokens::*,
 };
@@ -119,23 +119,48 @@ struct UnderlinedTabs {
 #[derive(Clone, Copy)]
 struct TabUnderline {
     selected: usize,
-    from: (Pixels, Pixels),
-    to: (Pixels, Pixels),
-    started: Instant,
+    left: Spring,
+    width: Spring,
 }
 
 impl TabUnderline {
     fn position(self, now: Instant) -> (Pixels, Pixels) {
-        if self.from == self.to {
-            return self.to;
+        (
+            gpui_kit::px(self.left.position(now)),
+            gpui_kit::px(self.width.position(now)),
+        )
+    }
+
+    fn retarget(
+        previous: Option<Self>,
+        selected: usize,
+        target: (Pixels, Pixels),
+        now: Instant,
+        reduced: bool,
+    ) -> Self {
+        let (x, w) = (f32::from(target.0), f32::from(target.1));
+        if let Some(old) = previous
+            && !reduced
+        {
+            if old.selected != selected {
+                return Self {
+                    selected,
+                    left: old.left.aim(x, now, MOTION_NORMAL),
+                    width: old.width.aim(w, now, MOTION_NORMAL),
+                };
+            }
+
+            // A resize, font or language change should follow layout immediately.
+            if old.left.target() == x && old.width.target() == w {
+                return old;
+            }
         }
 
-        let remaining = 1. - motion_progress(self.started, now, MOTION_NORMAL);
-
-        (
-            self.to.0 + (self.from.0 - self.to.0) * remaining,
-            self.to.1 + (self.from.1 - self.to.1) * remaining,
-        )
+        Self {
+            selected,
+            left: Spring::rest(x, now),
+            width: Spring::rest(w, now),
+        }
     }
 }
 
@@ -214,31 +239,16 @@ impl RenderOnce for UnderlinedTabs {
                                 }
                             }
                         }
-                        let underline = match state.get() {
-                            Some(previous)
-                                if !cx.reduce_motion() && previous.selected != selected =>
-                            {
-                                TabUnderline {
-                                    selected,
-                                    from: previous.position(now),
-                                    to,
-                                    started: now,
-                                }
-                            }
-                            Some(previous) if !cx.reduce_motion() && previous.to == to => previous,
-                            _ => TabUnderline {
-                                selected,
-                                from: to,
-                                to,
-                                started: now,
-                            },
-                        };
-
+                        let underline = TabUnderline::retarget(
+                            state.get(),
+                            selected,
+                            to,
+                            now,
+                            cx.reduce_motion(),
+                        );
                         state.set(Some(underline));
 
-                        if underline.from != underline.to
-                            && now.duration_since(underline.started) < MOTION_NORMAL
-                        {
+                        if underline.left.moving(now) || underline.width.moving(now) {
                             window.request_animation_frame();
                         }
 
@@ -358,16 +368,22 @@ impl RenderOnce for Toggle {
             .clone();
         let show_focus = focus.is_focused(window)
             && (window.last_input_was_keyboard() || window.is_a11y_active());
-        let (surface, border, thumb) = match (self.disabled, self.checked) {
-            (true, _) => (
+        let amount = selection_amount(self.id.clone(), self.checked, window, cx);
+        let (surface, border, thumb) = if self.disabled {
+            (
                 colors.surface_disabled,
                 colors.border_control,
                 colors.text_disabled,
-            ),
-            (false, true) => (colors.accent, colors.accent, colors.on_accent),
-            (false, false) => (colors.surface, colors.border_control, colors.border_control),
+            )
+        } else {
+            (
+                colors.surface.blend(colors.accent.opacity(amount)),
+                colors.border_control.blend(colors.accent.opacity(amount)),
+                colors
+                    .border_control
+                    .blend(colors.on_accent.opacity(amount)),
+            )
         };
-        let amount = selection_amount(self.id.clone(), self.checked, window, cx);
         let stretch = SPACE_S1 * (4. * amount * (1. - amount));
         let track = div()
             .flex()

@@ -39,7 +39,10 @@ fn page_entries_start_on_render_and_do_not_replay_after_reducing_motion() {
     assert_eq!(entry.remaining(now), 1.);
     let later = now + MOTION_NORMAL / 2;
     let redraw = PageEntry::update(Some(entry), motion, later, false);
-    assert_eq!(redraw.remaining(later), 0.125);
+    assert_eq!(
+        redraw.remaining(later),
+        1. - crate::design_system::spring_progress(0.5)
+    );
     let reduced = PageEntry::update(Some(redraw), motion, later, true);
     assert_eq!(reduced.remaining(later), 0.);
     assert_eq!(
@@ -49,9 +52,15 @@ fn page_entries_start_on_render_and_do_not_replay_after_reducing_motion() {
 
     let main = PageEntry::update(None, PageMotion::MainPage, now, false);
     assert_eq!(main.offset, Pixels::ZERO);
-    assert_eq!(main.remaining(now + MOTION_PAGE_FADE / 4), 0.84375);
+    assert_eq!(
+        main.remaining(now + MOTION_PAGE_FADE / 4),
+        1. - spring_phase(0.25)
+    );
     assert_eq!(main.remaining(now + MOTION_PAGE_FADE / 2), 0.5);
-    assert_eq!(main.remaining(now + MOTION_PAGE_FADE * 3 / 4), 0.15625);
+    assert_eq!(
+        main.remaining(now + MOTION_PAGE_FADE * 3 / 4),
+        1. - spring_phase(0.75)
+    );
     assert_eq!(main.remaining(now + MOTION_PAGE_FADE), 0.);
 }
 
@@ -130,7 +139,8 @@ fn late_tab_switch_gets_its_own_motion_without_a_position_jump() {
     let next = PageEntry::update(Some(first), PageMotion::between_tabs(1, 0), at, false);
     let slide = next.interrupted.unwrap();
 
-    assert_eq!(slide.sample(at), Some(first.offset * first.remaining(at)));
+    let displacement = slide.sample(at).unwrap() - first.offset * first.remaining(at);
+    assert!(displacement.abs() < gpui_kit::px(0.00001));
     assert!(next.remaining(start + MOTION_NORMAL) > 0.);
     assert_eq!(next.remaining(at + MOTION_NORMAL), 0.);
 }

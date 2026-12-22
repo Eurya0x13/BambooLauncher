@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 
 use super::{column, palette, row};
-use crate::design_system::tokens::*;
+use crate::design_system::{spring_phase, tokens::*};
 
 // Animate each region once, never each bar or list item.
 fn pulse(id: &'static str, content: Div, cx: &App) -> AnyElement {
@@ -19,7 +19,7 @@ fn pulse(id: &'static str, content: Div, cx: &App) -> AnyElement {
         .with_animation(
             id,
             Animation::new(Duration::from_millis(1500)).repeat(),
-            |group, t| group.opacity(0.8 + 0.2 * (std::f32::consts::TAU * t).cos()),
+            |group, t| group.opacity(0.6 + 0.4 * spring_phase((2. * t - 1.).abs())),
         )
         .into_any_element()
 }

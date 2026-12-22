@@ -11,45 +11,25 @@ use gpui_kit::{
 };
 
 use super::tokens::{MOTION_FAST, MOTION_NORMAL, SPACE_S1};
+use super::{Spring, spring::damped, spring_progress};
 
 #[derive(Clone, Copy)]
-pub(super) struct Transition {
-    from: f32,
-    to: f32,
-    started: Instant,
-    duration: Duration,
-}
+pub(super) struct Transition(Spring);
 
 impl Transition {
     pub(super) fn settled(value: f32, now: Instant) -> Self {
-        Self {
-            from: value,
-            to: value,
-            started: now,
-            duration: Duration::ZERO,
-        }
+        Self(Spring::rest(value, now))
     }
 
     fn value(self, now: Instant) -> f32 {
-        if now.duration_since(self.started) >= self.duration {
-            return self.to;
-        }
-
-        self.from + (self.to - self.from) * motion_progress(self.started, now, self.duration)
+        self.0.position(now)
     }
 
     fn retarget(self, target: f32, now: Instant, duration: Duration, reduce_motion: bool) -> Self {
-        if reduce_motion || duration.is_zero() {
+        if reduce_motion {
             Self::settled(target, now)
-        } else if self.to == target {
-            self
         } else {
-            Self {
-                from: self.value(now),
-                to: target,
-                started: now,
-                duration,
-            }
+            Self(self.0.aim(target, now, duration))
         }
     }
 
@@ -59,29 +39,24 @@ impl Transition {
             target,
             now,
             MOTION_NORMAL,
-            reduce_motion || target < self.to,
+            reduce_motion || target < self.0.target(),
         )
     }
 
     pub(super) fn sample(self, now: Instant, window: &Window) -> (f32, bool) {
-        if self.from == self.to || now.duration_since(self.started) >= self.duration {
-            return (self.to, false);
+        let moving = self.0.moving(now);
+        if moving {
+            window.request_animation_frame();
         }
 
-        window.request_animation_frame();
-        (self.value(now), true)
+        (self.value(now), moving)
     }
 }
 
-pub(super) fn ease_out(t: f32) -> f32 {
-    1. - (1. - t).powi(3)
-}
-
-// Signed translation: cross the resting position once, then settle without
-// moving the hit target again. Opacity always uses a monotonic curve.
+// Signed translation may cross the baseline once. Alpha and progress never do.
 pub fn settle_offset(t: f32) -> f32 {
-    let remaining = 1. - t;
-    remaining * remaining * (2.5 * remaining - 1.5)
+    let pulse = 4. * t * (1. - t);
+    1. - spring_progress(t) - 0.095 * pulse * pulse
 }
 
 pub fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f32 {
@@ -90,7 +65,7 @@ pub fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f3
         return 1.;
     }
 
-    ease_out(elapsed.as_secs_f32() / duration.as_secs_f32())
+    spring_progress(elapsed.as_secs_f32() / duration.as_secs_f32())
 }
 
 // Keep the currently painted displacement on interruption. The new content
@@ -99,33 +74,46 @@ pub fn motion_progress(started: Instant, now: Instant, duration: Duration) -> f3
 pub struct Slide {
     started: Instant,
     from: Pixels,
+    speed: f32,
     cue: Pixels,
 }
 
 impl Slide {
     pub fn start(previous: Option<Self>, offset: Pixels, now: Instant) -> Self {
-        match previous.and_then(|s| s.sample(now)) {
-            Some(from) => Self {
+        match previous.and_then(|s| s.pose(now)) {
+            Some((from, speed)) => Self {
                 started: now,
                 from,
+                speed,
                 cue: offset * 0.35,
             },
             None => Self {
                 started: now,
                 from: offset,
+                speed: 0.,
                 cue: Pixels::ZERO,
             },
         }
     }
 
-    pub fn sample(self, now: Instant) -> Option<Pixels> {
+    fn pose(self, now: Instant) -> Option<(Pixels, f32)> {
         let t = now.duration_since(self.started).as_secs_f32() / MOTION_NORMAL.as_secs_f32();
         if t >= 1. {
             return None;
         }
 
         let pulse = 16. * t * t * (1. - t) * (1. - t);
-        Some(self.from * (1. - ease_out(t)) + self.cue * pulse)
+        let slope = 32. * t * (1. - t) * (1. - 2. * t);
+        let (x, speed) = damped(t, self.from.into(), self.speed);
+
+        Some((
+            gpui_kit::px(x) + self.cue * pulse,
+            speed + f32::from(self.cue) * slope,
+        ))
+    }
+
+    pub fn sample(self, now: Instant) -> Option<Pixels> {
+        self.pose(now).map(|(x, _)| x)
     }
 }
 
@@ -213,7 +201,7 @@ pub fn menu_open_up(
 ) -> impl IntoElement {
     menu.with_animation(
         id,
-        Animation::new(MOTION_FAST).with_easing(ease_out),
+        Animation::new(MOTION_FAST).with_easing(spring_progress),
         popup_entry,
     )
 }

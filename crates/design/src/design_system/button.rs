@@ -145,6 +145,10 @@ impl ButtonColors {
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 enum ButtonContent {
+    Animated {
+        duration: std::time::Duration,
+        paint: Box<dyn FnOnce(super::press::ButtonMotion) -> AnyElement>,
+    },
     Text,
     Icon(IconName),
     Labeled {
@@ -302,6 +306,25 @@ impl Button {
             label.into(),
             ButtonContent::Custom(content.into_any_element()),
         )
+    }
+
+    /// The child owns all visual feedback. The button owns the fixed hit area,
+    /// focus, accessibility and action, even while the child is moving.
+    pub fn animated<E: IntoElement>(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        millis: u64,
+        paint: impl FnOnce(super::press::ButtonMotion) -> E + 'static,
+    ) -> Self {
+        let content = ButtonContent::Animated {
+            duration: std::time::Duration::from_millis(millis),
+            paint: Box::new(move |motion| paint(motion).into_any_element()),
+        };
+
+        Self::from_parts(id.into(), label.into(), content)
+            .tile()
+            .padding(gpui_kit::px(0.), gpui_kit::px(0.))
+            .variant(ButtonVariant::Ghost)
     }
 
     pub fn labeled_icon(
@@ -479,12 +502,20 @@ impl RenderOnce for Button {
         let ready = self.state == ButtonState::Ready;
         let loading = self.state == ButtonState::Loading;
 
-        let (depth, observer) = if ready && !cx.reduce_motion() {
-            let (depth, listener) = super::press::feedback(self.id.clone(), window, cx);
-            (depth, Some(listener))
-        } else {
-            (0., None)
+        let duration = match &self.content {
+            ButtonContent::Animated { duration, .. } => *duration,
+            _ => std::time::Duration::ZERO,
         };
+        let custom = !duration.is_zero();
+        let reduce = cx.reduce_motion();
+        let (motion, observer) = if ready && (!reduce || custom) {
+            let (sample, listener) =
+                super::press::feedback(self.id.clone(), duration, reduce, window, cx);
+            (sample, Some(listener))
+        } else {
+            (Default::default(), None)
+        };
+        let depth = if custom { 0. } else { motion.depth };
 
         let compression = depth.max(0.);
         let ring_outset = STROKE_FOCUS + STROKE_FOCUS_OFFSET;
@@ -602,6 +633,7 @@ impl RenderOnce for Button {
                 })
                 .into_any_element(),
             ButtonContent::Custom(content) => content,
+            ButtonContent::Animated { paint, .. } => paint(motion),
         };
 
         let content = if compact_topbar {
@@ -681,9 +713,10 @@ impl RenderOnce for Button {
                     .py(ui_length(padding.1 * scale))
             })
             .rounded(radius)
-            .when(!row && !compact_topbar && !content_selection, |button| {
-                button.border(STROKE_CONTROL)
-            })
+            .when(
+                !row && !compact_topbar && !content_selection && !custom,
+                |button| button.border(STROKE_CONTROL),
+            )
             .bg(if compact_topbar {
                 style.background
             } else {
@@ -733,7 +766,7 @@ impl RenderOnce for Button {
                 |button| button.hover(preview).focus_visible(preview),
             )
             .when(
-                ready && !inset_face && (!selected || content_selection),
+                ready && !inset_face && !custom && (!selected || content_selection),
                 |button| {
                     let feedback = |style: StyleRefinement, background: Hsla| {
                         let style = style.bg(background.opacity(self.surface_opacity));

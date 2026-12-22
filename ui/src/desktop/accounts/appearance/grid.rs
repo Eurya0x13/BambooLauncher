@@ -421,7 +421,7 @@ impl AppShell {
             image
                 .with_animation(
                     ("texture-lift", index),
-                    Animation::new(MOTION_NORMAL),
+                    Animation::new(MOTION_NORMAL).with_easing(crate::design_system::spring_phase),
                     |image, t| {
                         image
                             .relative()

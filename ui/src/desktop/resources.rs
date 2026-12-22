@@ -670,11 +670,7 @@ impl AppShell {
                         .map_or(from, |slide| slide.to);
                     let to = (base + delta)
                         .clamp(px(0.), list_state.max_offset_for_scrollbar().y.max(px(0.)));
-                    wheel.set(Some(WheelSlide {
-                        from,
-                        to,
-                        started: Instant::now(),
-                    }));
+                    wheel.set(Some(WheelSlide::new(wheel.get(), from, to, Instant::now())));
                     window.refresh();
                     cx.stop_propagation();
                 })

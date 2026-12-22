@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, IconName, Slide, inline_icon, motion_progress, palette, scrollable,
+    Button, IconName, Slide, inline_icon, motion_progress, palette, scrollable, spring_phase,
     tokens::{
         ACCOUNT_INLINE_WIDTH, BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH,
         DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE,
@@ -187,7 +187,11 @@ impl PageEntry {
                     | (PageMotion::Body { .. }, PageMotion::Body { .. })
             ) && entry.remaining(now) > 0.
             {
-                if entry.remaining(now) < 0.125 || entry.interrupted.is_some() {
+                if entry.interrupted.is_some()
+                    || entry
+                        .started
+                        .is_some_and(|start| now.duration_since(start) > MOTION_NORMAL / 2)
+                {
                     let from = entry.interrupted.or_else(|| {
                         entry
                             .started
@@ -233,10 +237,8 @@ impl PageEntry {
             _ => return 1. - motion_progress(start, now, MOTION_NORMAL),
         };
 
-        // Smoothstep keeps velocity at zero on both ends of a route transition.
-        let t = (now.duration_since(start).as_secs_f32() / duration.as_secs_f32()).min(1.);
-
-        1. - t * t * (3. - 2. * t)
+        let t = now.duration_since(start).as_secs_f32() / duration.as_secs_f32();
+        1. - spring_phase(t)
     }
 }
 

@@ -16,7 +16,7 @@ use bamboo_design::{
     design_system::{
         self, Button, ButtonState, ButtonVariant, ControlSize, IconName, InputState, choice_mark,
         icon, inline_icon, list_scrollbar, loading_indicator, loading_spinner, palette,
-        search_field_on, settle_offset, tokens::*,
+        search_field_on, settle_offset, spring_progress, tokens::*,
     },
     page_scaffold::PageScaffold,
 };
@@ -733,7 +733,7 @@ impl VersionPicker<'_> {
                                 content
                                     .relative()
                                     .top(SPACE_S3 * settle_offset(progress))
-                                    .opacity(0.56 + 0.44 * progress)
+                                    .opacity(0.56 + 0.44 * spring_progress(progress))
                             },
                         );
                         let button = Button::with_content(

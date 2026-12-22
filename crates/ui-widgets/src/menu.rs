@@ -1,6 +1,6 @@
 //! Item actions share a surface. Only explicit overflow buttons anchor to a control.
 use super::*;
-use crate::design_system::menu_open_up;
+use crate::design_system::{menu_open_up, spring_progress};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, Bounds, ElementId, HitboxBehavior, LongPressEvent,
@@ -235,8 +235,7 @@ pub fn entry(
             Animation::new(MOTION_NORMAL),
             move |content, t| {
                 let delay = (id.min(5) as f32) * 0.055;
-                let remaining = 1. - ((t - delay) / (1. - delay)).clamp(0., 1.);
-                let offset = remaining * remaining * remaining;
+                let offset = 1. - spring_progress((t - delay) / (1. - delay));
 
                 content
                     .relative()

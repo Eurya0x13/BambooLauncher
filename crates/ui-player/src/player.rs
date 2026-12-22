@@ -2,7 +2,7 @@ use super::{
     model::{self, Pose},
     skin::{self, Model},
 };
-use bamboo_design::design_system::{Button, ButtonVariant, ControlSize, tokens::*};
+use bamboo_design::design_system::{Button, ButtonVariant, ControlSize, spring_phase, tokens::*};
 use bamboo_ui_widgets::{column, muted, row};
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Styled as _, Window,
@@ -58,10 +58,6 @@ impl Turn {
     }
 }
 
-fn smooth(t: f32) -> f32 {
-    t * t * (3. - 2. * t)
-}
-
 fn shortest(angle: f32) -> f32 {
     if angle.abs() <= PI {
         angle
@@ -87,10 +83,10 @@ fn skin_arc(from: f32, target: f32) -> (f32, f32) {
 }
 
 fn blink_at(seconds: f32) -> f32 {
-    (seconds / 0.065)
-        .min(1.)
-        .min((0.18 - seconds) / 0.09)
-        .max(0.)
+    let close = seconds / 0.065;
+    let open = (0.18 - seconds) / 0.09;
+
+    spring_phase(close.min(open))
 }
 
 pub struct Player {
@@ -204,7 +200,7 @@ impl Player {
             && !cx.reduce_motion()
             && let Some(turn) = self.turn.as_mut().filter(|t| t.skin)
         {
-            let progress = smooth(turn.elapsed(Instant::now()));
+            let progress = spring_phase(turn.elapsed(Instant::now()));
             turn.swap_at = next_crossing(progress, turn.swap_at, turn.delta.0);
             turn.previous = previous;
             self.blink = None;
@@ -309,7 +305,7 @@ impl Player {
 
         if let Some(turn) = &mut self.turn {
             let t = turn.elapsed(now);
-            let p = smooth(t);
+            let p = spring_phase(t);
             self.view = (
                 turn.from.0 + turn.delta.0 * p,
                 turn.from.1 + turn.delta.1 * p,

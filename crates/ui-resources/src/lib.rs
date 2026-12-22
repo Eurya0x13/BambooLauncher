@@ -10,7 +10,7 @@ pub use modrinth_browser::ModrinthBrowser;
 
 use bamboo_design::design_system;
 use bamboo_design::design_system::{
-    Choice, InputState, SelectFieldState, motion_progress, palette, tokens::*,
+    Choice, InputState, SelectFieldState, Spring, palette, tokens::*,
 };
 use bamboo_instance::Loader;
 use bamboo_ui_model::{
@@ -31,9 +31,20 @@ use std::{
 
 #[derive(Clone, Copy)]
 pub struct WheelSlide {
-    pub from: Pixels,
+    position: Spring,
     pub to: Pixels,
-    pub started: Instant,
+}
+
+impl WheelSlide {
+    pub fn new(previous: Option<Self>, from: Pixels, to: Pixels, now: Instant) -> Self {
+        let position =
+            previous.map_or_else(|| Spring::rest(from.into(), now), |slide| slide.position);
+
+        Self {
+            position: position.aim(to.into(), now, MOTION_NORMAL),
+            to,
+        }
+    }
 }
 
 impl ResourceBrowser {
@@ -53,14 +64,16 @@ impl ResourceBrowser {
             self.wheel.set(None);
             return;
         }
-        let t = if cx.reduce_motion() {
-            1.
+        let now = Instant::now();
+        let moving = !cx.reduce_motion() && slide.position.moving(now);
+        let offset = if moving {
+            px(slide.position.position(now))
         } else {
-            motion_progress(slide.started, Instant::now(), MOTION_NORMAL)
+            slide.to
         };
-        let offset = slide.from + (slide.to - slide.from) * t;
+
         list.set_offset_from_scrollbar(gpui_kit::point(px(0.), -offset));
-        if t < 1. {
+        if moving {
             window.request_animation_frame();
         } else {
             self.wheel.set(None);

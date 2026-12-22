@@ -7,7 +7,7 @@ fn repeated_state_keeps_timing_and_reversal_starts_at_visible_value() {
     let halfway = start + MOTION_NORMAL / 2;
     let unchanged = opening.retarget(1., halfway, MOTION_NORMAL, false);
 
-    assert_eq!(unchanged.started, start);
+    assert_eq!(unchanged.0.elapsed(halfway), MOTION_NORMAL / 2);
     assert_eq!(unchanged.value(start + MOTION_NORMAL), 1.);
 
     let reversed = unchanged.retarget(0., halfway, MOTION_FAST, false);

@@ -15,7 +15,6 @@ import android.os.Build;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
@@ -428,8 +427,10 @@ final class GameSettingsPanel extends ControlSurface {
         target.setTranslationX(animate ? direction * dp(12) : 0);
         target.setTranslationY(0);
 
-        if (animate) target.animate().alpha(1f).translationX(0).setDuration(160)
-                .setInterpolator(new DecelerateInterpolator()).start();
+        if (animate) {
+            target.animate().alpha(1f).translationX(0).setDuration(260)
+                    .setInterpolator(Motion.RESPONSE).start();
+        }
     }
 
     private void select(int index) {
@@ -467,8 +468,8 @@ final class GameSettingsPanel extends ControlSurface {
         if (previous >= 0 && !reduceMotion && ValueAnimator.areAnimatorsEnabled()) {
             page.setAlpha(0.6f);
             page.setTranslationY(index > previous ? dp(24) : -dp(24));
-            page.animate().translationY(0).alpha(1f).setDuration(220)
-                    .setInterpolator(new DecelerateInterpolator()).start();
+            page.animate().translationY(0).alpha(1f).setDuration(300)
+                    .setInterpolator(Motion.RESPONSE).start();
         } else {
             page.setAlpha(1f);
             page.setTranslationY(0);

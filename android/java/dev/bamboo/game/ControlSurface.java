@@ -140,7 +140,8 @@ abstract class ControlSurface extends FrameLayout {
             }
 
             slide = ValueAnimator.ofInt(offset, target);
-            slide.setDuration(100);
+            slide.setDuration(220);
+            slide.setInterpolator(Motion.RESPONSE);
             slide.addUpdateListener(anim -> {
                 offset = (Integer) anim.getAnimatedValue();
                 invalidateSelf();

@@ -8,6 +8,7 @@ mod form_dialog;
 mod motion;
 mod press;
 mod slider;
+mod spring;
 mod theme;
 pub mod tokens;
 
@@ -37,5 +38,7 @@ pub use motion::{
     Slide, disclosure_body, menu_open_up, motion_progress, popup_entry, selection_amount,
     settle_offset, state_feedback,
 };
+pub use press::{ButtonMotion, motion_zone};
 pub use slider::square_slider;
+pub use spring::{Spring, spring_phase, spring_progress, spring_step};
 pub use theme::{Appearance, palette, panel_selection_fill, register_fonts};

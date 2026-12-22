@@ -789,8 +789,9 @@ public final class GameActivity extends NativeActivity implements DisplayManager
                 StartupPanel panel = startupPanel;
                 panel.update(stage, 100, 100, snapshot[3], snapshot[4]);
                 fadingPanel = panel;
-                panel.animate().alpha(0f).setDuration(180).withEndAction(() ->
-                        confirmGameFrame(panel, stage));
+                panel.animate().alpha(0f).setDuration(180)
+                        .setInterpolator(Motion.PHASE)
+                        .withEndAction(() -> confirmGameFrame(panel, stage));
             }
 
             return;

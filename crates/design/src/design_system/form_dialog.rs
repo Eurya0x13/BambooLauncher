@@ -98,7 +98,7 @@ impl<'a> FormDialog<'a> {
             .on_close(move |_, window, cx| on_cancel(window, cx))
             .backdrop(div().size_full().occlude().bg(colors.scrim).with_animation(
                 "form-dialog-scrim",
-                Animation::new(MOTION_FAST).with_easing(super::motion::ease_out),
+                Animation::new(MOTION_FAST).with_easing(super::spring_progress),
                 move |scrim, t| scrim.opacity(t * (1. - exit)),
             ))
             .popup(
@@ -145,7 +145,7 @@ impl<'a> FormDialog<'a> {
                     )
                     .with_animation(
                         "form-dialog-enter",
-                        Animation::new(MOTION_NORMAL).with_easing(super::motion::ease_out),
+                        Animation::new(MOTION_NORMAL).with_easing(super::spring_progress),
                         move |panel, t| {
                             panel
                                 .relative()
