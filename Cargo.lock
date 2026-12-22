@@ -1192,17 +1192,25 @@ dependencies = [
 name = "bamboo-ui-home"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "async-channel",
  "bamboo-design",
  "bamboo-i18n",
  "bamboo-ui-assets",
  "bamboo-ui-badges",
  "bamboo-ui-model",
  "bamboo-ui-widgets",
+ "bytemuck",
+ "flate2",
  "gpui-kit",
+ "image",
+ "log",
+ "pollster",
  "serde",
  "serde_json",
  "ureq",
  "url",
+ "wgpu",
 ]
 
 [[package]]

@@ -1,6 +1,12 @@
 #[macro_use]
 extern crate bamboo_i18n;
 
+pub mod layout;
+pub mod motion;
+pub mod stage;
+pub mod terrain;
+pub mod thumbnail;
+
 use bamboo_design::{i18n, page_scaffold::PageScaffold};
 use bamboo_ui_assets::decode_render_thumbnail;
 use bamboo_ui_badges::{instance_mark, loader_tag};

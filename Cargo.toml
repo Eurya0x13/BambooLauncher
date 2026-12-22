@@ -58,6 +58,7 @@ bamboo-ui-widgets = { path = "crates/ui-widgets" }
 bamboo-update = { path = "crates/update" }
 bamboo-world = { path = "crates/world" }
 base64 = "0.22"
+bytemuck = "1"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dirs = "7"
@@ -73,6 +74,7 @@ libc = "0.2"
 log = "0.4"
 md-5 = "0.11"
 mlua = { version = "=0.12.3", features = ["lua55", "vendored", "error-send", "serde"] }
+pollster = "0.4"
 qrcodegen = "1.8"
 quircs = "0.10"
 rcgen = { version = "0.12.1", default-features = false, features = ["ring"] }
@@ -109,6 +111,7 @@ url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 webpki-roots = "1"
 xz2 = { version = "0.1", features = ["static"] }
+wgpu = { version = "30.0.1", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [patch.crates-io]
