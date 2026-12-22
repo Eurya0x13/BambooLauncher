@@ -9,7 +9,7 @@ use gpui_kit::{
     canvas, deferred, px,
 };
 
-type Body = Box<dyn FnOnce(WeakEntity<PopoverState>, &Window, &App) -> Div>;
+type Body = Box<dyn FnOnce(WeakEntity<PopoverState>, &mut Window, &mut App) -> AnyElement>;
 
 #[derive(IntoElement)]
 struct PointerMenu {
@@ -104,10 +104,7 @@ impl RenderOnce for PointerMenu {
             .track_focus(&state.read(cx).focus_handle(cx))
             .key_context("PopoverContent")
             .on_action(window.listener_for(&state, PopoverState::on_action_cancel))
-            .child(menu_open_up(
-                "pointer-menu-enter",
-                (self.body)(state.downgrade(), window, cx),
-            ))
+            .child((self.body)(state.downgrade(), window, cx))
             .on_mouse_down_out(move |_, window, cx| {
                 state.update(cx, |s, cx| s.dismiss(window, cx))
             });
@@ -130,6 +127,21 @@ impl RenderOnce for PointerMenu {
             .with_priority(POPUP_PRIORITY),
         )
     }
+}
+
+/// Share pointer anchoring, dismissal and Android's long-press arbitration
+/// with surfaces that have their own presentation and entrance transition.
+pub fn pointer(
+    id: impl Into<ElementId>,
+    trigger: impl IntoElement + 'static,
+    body: impl FnOnce(WeakEntity<PopoverState>, &mut Window, &mut App) -> AnyElement + 'static,
+) -> AnyElement {
+    PointerMenu {
+        id: id.into(),
+        trigger: trigger.into_any_element(),
+        body: Box::new(body),
+    }
+    .into_any_element()
 }
 
 pub fn attach(
@@ -197,12 +209,9 @@ pub fn attach(
             })
             .into_any_element()
     } else {
-        PointerMenu {
-            id: id.into(),
-            trigger: trigger.into_any_element(),
-            body: Box::new(body),
-        }
-        .into_any_element()
+        pointer(id, trigger, move |popup, window, cx| {
+            menu_open_up("pointer-menu-enter", body(popup, window, cx)).into_any_element()
+        })
     }
 }
 

@@ -50,6 +50,10 @@ pub fn save_home_instance(instance: &Instance) -> Result<()> {
         .directory
         .as_deref()
         .context(tr!("实例还未安装完成"))?;
+    save_home_directory(directory)
+}
+
+pub fn save_home_directory(directory: &Path) -> Result<()> {
     let private = minecraft::private_data_dir()?;
     fs::create_dir_all(&private)?;
     write(&private.join(HOME_INSTANCE_FILE), &directory)
@@ -109,6 +113,8 @@ pub struct Record {
     options: Option<InstanceOptions>,
     #[serde(default)]
     game_location: GameLocation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    home_scene: Option<String>,
     icon: SavedIcon,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pack: Option<SavedPack>,
@@ -172,6 +178,7 @@ impl Record {
             } else {
                 GameLocation::Isolated
             },
+            home_scene: instance.home_scene.clone(),
             icon: SavedIcon::from(&instance.icon),
             pack: instance.pack.as_ref().map(|pack| SavedPack {
                 record: pack.record.clone(),
@@ -195,6 +202,7 @@ impl Record {
             instance.shared_directory = Some(shared_directory()?);
         }
 
+        instance.home_scene = self.home_scene;
         instance.icon = self.icon.into();
         instance.pack = self.pack.map(|pack| InstalledPack {
             record: pack.record,
@@ -467,6 +475,20 @@ pub fn save_new_instance(
     fs::rename(directory.path(), destination).context(tr!("保存实例目录"))?;
 
     Ok(destination.to_owned())
+}
+
+/// Change only the landscape. A settings draft may be open for the same record.
+pub fn save_home_scene(instance: &Instance, key: &str) -> Result<()> {
+    let directory = instance
+        .directory
+        .as_deref()
+        .context(tr!("实例还未安装完成"))?;
+    let _lock = minecraft::game_directory::lock(directory)?;
+    let file = directory.join(CONFIG_FILE);
+    let mut config = load_matching_config(&file, instance)?;
+
+    config["home_scene"] = key.into();
+    write(&file, &config)
 }
 
 pub fn save_settings(

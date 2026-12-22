@@ -257,6 +257,8 @@ pub struct LoaderChange {
 }
 
 pub struct Wizard {
+    pub draft_name: Option<String>,
+    pub home_scene: Option<String>,
     pub step: Step,
     pub query: Entity<InputState>,
     pub kind: Option<VersionKind>,
@@ -369,6 +371,7 @@ impl Wizard {
             self.loader,
             self.build.clone(),
         );
+        instance.home_scene = self.home_scene.clone();
         instance.version_kind = Some(version_kind(game));
         instance.java_requirement = self.java_requirement;
 
@@ -398,7 +401,11 @@ impl Wizard {
             suggested.push_str(instance.loader.label());
         }
 
-        if self.form.is_none() || instance.name == self.suggested_name {
+        // Entering the advanced flow before the version catalog is ready
+        // can defer the first form until after the quick sheet has closed.
+        if let Some(name) = self.draft_name.take() {
+            instance.name = name;
+        } else if self.form.is_none() || instance.name == self.suggested_name {
             instance.name.clone_from(&suggested);
         }
 

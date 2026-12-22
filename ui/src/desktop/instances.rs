@@ -1372,7 +1372,12 @@ impl AppShell {
         }
     }
 
-    fn confirm_remove_instance(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_remove_instance(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(instance) = self.library.instance(id) else {
             return;
         };
@@ -1442,14 +1447,15 @@ impl AppShell {
         );
     }
 
-    pub(super) fn instance_status(&self, instance: &Instance, cx: &App) -> Div {
-        if let Some((label, tone)) = self.game_launch.status(instance.id) {
-            return status(label, tone, cx);
-        }
+    pub(super) fn instance_status_info(&self, instance: &Instance) -> (&'static str, StatusTone) {
+        self.game_launch
+            .status(instance.id)
+            .or_else(|| self.instance_install_state(instance.id))
+            .unwrap_or((tr!("已安装"), StatusTone::Success))
+    }
 
-        let (label, tone) = self
-            .instance_install_state(instance.id)
-            .unwrap_or((tr!("已安装"), StatusTone::Success));
+    pub(super) fn instance_status(&self, instance: &Instance, cx: &App) -> Div {
+        let (label, tone) = self.instance_status_info(instance);
         status(label, tone, cx)
     }
 }

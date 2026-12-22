@@ -73,7 +73,7 @@ impl Stats {
         }
     }
 
-    pub fn display(&self, cx: &App) -> Option<Div> {
+    pub fn summary(&self) -> Option<(String, String)> {
         if self.launches == 0 {
             return None;
         }
@@ -84,6 +84,12 @@ impl Stats {
             .to_string();
         let sec = self.total_ms / 1000;
         let duration = format!("{}:{:02}:{:02}", sec / 3600, (sec / 60) % 60, sec % 60);
+
+        Some((last, duration))
+    }
+
+    pub fn display(&self, cx: &App) -> Option<Div> {
+        let (last, duration) = self.summary()?;
 
         Some(
             row().flex_wrap().gap(SPACE_S4).children(

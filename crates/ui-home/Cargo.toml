@@ -8,21 +8,13 @@ publish = false
 anyhow = { workspace = true }
 async-channel = { workspace = true }
 bamboo-design = { workspace = true }
-bamboo-i18n = { workspace = true }
-bamboo-ui-assets = { workspace = true }
-bamboo-ui-badges = { workspace = true }
 bamboo-ui-model = { workspace = true }
-bamboo-ui-widgets = { workspace = true }
 bytemuck = { workspace = true }
 flate2 = { workspace = true }
 gpui-kit = { workspace = true }
 image = { workspace = true }
 log = { workspace = true }
 pollster = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-ureq = { workspace = true }
-url = { workspace = true }
 wgpu = { workspace = true, features = ["std", "vulkan", "metal", "wgsl"] }
 
 [target.'cfg(windows)'.dependencies]

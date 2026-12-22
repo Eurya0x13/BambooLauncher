@@ -1,3 +1,6 @@
+mod quick;
+pub(super) use quick::Composer;
+
 use bamboo_core::download::catalog_request;
 use std::{collections::HashMap, sync::Arc};
 
@@ -34,6 +37,8 @@ fn new_wizard(window: &mut Window, cx: &mut Context<AppShell>) -> Wizard {
     });
 
     Wizard {
+        draft_name: None,
+        home_scene: None,
         step: Step::Game,
         query,
         kind: Some(VersionKind::Release),
@@ -588,12 +593,10 @@ impl AppShell {
                                             track.child(
                                                 div().h_full().bg(colors.accent).with_animation(
                                                     ("wizard-line", index),
-                                                    Animation::new(MOTION_NORMAL),
-                                                    |line, t| {
-                                                        line.w(gpui_kit::relative(
-                                                            t * t * (3. - 2. * t),
-                                                        ))
-                                                    },
+                                                    Animation::new(MOTION_NORMAL).with_easing(
+                                                        crate::design_system::spring_progress,
+                                                    ),
+                                                    |line, t| line.w(gpui_kit::relative(t)),
                                                 ),
                                             )
                                         }),

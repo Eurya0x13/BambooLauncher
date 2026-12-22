@@ -1,0 +1,298 @@
+//! The landscape palette stays local to the home chrome. A user-supplied
+//! accent and custom themes take precedence over the blueprint's green inks.
+use crate::design_system::{self, Appearance, tokens::Palette};
+use gpui_kit::{App, Hsla, rgb};
+
+pub(in crate::desktop) fn palette(cx: &App) -> Palette {
+    let mut c = design_system::palette(cx);
+    let mode = Appearance::current(cx);
+    let stock = mode.default_palette();
+
+    if c.canvas != stock.canvas || c.text != stock.text {
+        return c;
+    }
+
+    let night = matches!(mode, Appearance::Dark);
+    let tone = |day, dusk| rgb(if night { dusk } else { day }).into();
+    c.canvas = tone(0xf8f9f6, 0x111617);
+    c.text = tone(0x141c1b, 0xf1f6f5);
+    c.text_muted = tone(0x596662, 0xaebeba);
+    c.surface = tone(0xffffff, 0x1d2425);
+    c.surface_raised = c.surface;
+    c.surface_hover = tone(0xeaece9, 0x1c2423);
+    c.border = tone(0xd7dfda, 0x2e3939);
+    c.border_control = tone(0xbec8c1, 0x4d5e5e);
+
+    if c.accent == stock.accent {
+        c.accent = tone(0x006b4f, 0x8be7c4);
+        c.accent_pressed = tone(0x00523f, 0xb9f4df);
+        c.on_accent = c.canvas;
+        c.surface_selected = tone(0xe5f0ea, 0x1b332f);
+    }
+
+    c
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ActionInk {
+    pub start: Hsla,
+    pub end: Hsla,
+    pub edge: Hsla,
+    pub split: Hsla,
+    pub shadow: Hsla,
+    pub deep: Hsla,
+    pub angle: f32,
+}
+
+impl ActionInk {
+    pub fn new(c: Palette) -> Self {
+        let night = c.canvas.l < 0.5;
+        let (start, end, edge) = if night {
+            (0x93f0cd, 0x74dbb4, 0x4a957e)
+        } else {
+            (0x04775a, 0x00684b, 0x004c39)
+        };
+        let stock = if night { 0x8be7c4 } else { 0x006b4f };
+        let custom = c.accent != Hsla::from(rgb(stock));
+        let surface = if custom {
+            let mut base = c.accent;
+            let mut shade = c.accent;
+            base.l = (base.l + 0.018).min(1.);
+            shade.l *= if night { 0.71 } else { 0.72 };
+            (base, c.accent, shade)
+        } else {
+            (rgb(start).into(), rgb(end).into(), rgb(edge).into())
+        };
+
+        Self {
+            start: surface.0,
+            end: surface.1,
+            edge: surface.2,
+            split: if custom {
+                surface.2
+            } else {
+                rgb(if night { 0x125b42 } else { 0x084934 }).into()
+            },
+            shadow: if custom {
+                surface.2
+            } else {
+                rgb(if night { 0x030b0b } else { 0x0c482c }).into()
+            },
+            deep: if custom {
+                surface.2
+            } else {
+                rgb(if night { 0 } else { 0x022916 }).into()
+            },
+            angle: if night { 110. } else { 120. },
+        }
+    }
+}
+
+fn luminance(color: Hsla) -> f32 {
+    let rgb = color.to_rgb();
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+
+    linear(rgb.r) * 0.2126 + linear(rgb.g) * 0.7152 + linear(rgb.b) * 0.0722
+}
+
+/// Ink and paper change polarity at different times. Keep their interpolated
+/// colors unless the label would disappear on a middle frame.
+fn readable(color: Hsla, paper: f32) -> Hsla {
+    let paper = paper + 0.05;
+    let passes = |ink| {
+        let level = luminance(ink) + 0.05;
+        level.max(paper) >= 4.5 * level.min(paper)
+    };
+    if passes(color) {
+        return color;
+    }
+
+    let end = if paper * paper > 0.0525 {
+        gpui_kit::black()
+    } else {
+        gpui_kit::white()
+    };
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..7 {
+        let t = (high + low) * 0.5;
+        if passes(color.blend(end.opacity(t))) {
+            high = t;
+        } else {
+            low = t;
+        }
+    }
+
+    color.blend(end.opacity(high))
+}
+
+/// All controls in a frame sample the same clock. Capture displayed colors on
+/// reversal so a second click never flashes the far end of either palette.
+#[derive(Clone, Copy)]
+pub(super) struct LightFrame {
+    pub colors: Palette,
+    pub ink: ActionInk,
+    pub thumbnail: f32,
+    pub turn: f32,
+    pub amount: f32,
+}
+
+impl LightFrame {
+    pub(super) fn new(colors: Palette, night: bool) -> Self {
+        Self {
+            colors,
+            ink: ActionInk::new(colors),
+            thumbnail: f32::from(night),
+            turn: 1.,
+            amount: f32::from(night),
+        }
+    }
+
+    fn transition(self, to: Self, ms: f32) -> Self {
+        use crate::design_system::spring_phase;
+        use bamboo_ui_home::motion::rise;
+
+        let paper = spring_phase(ms / 550.);
+        let text = spring_phase(ms / 350.);
+        let control = spring_phase(ms / 320.);
+        let mut colors = to.colors;
+
+        macro_rules! blend {
+            ($t:expr, $($field:ident),+) => {$(
+                colors.$field = self.colors.$field.blend(to.colors.$field.opacity($t));
+            )+};
+        }
+
+        blend!(
+            paper,
+            canvas,
+            border,
+            border_control,
+            surface,
+            surface_raised
+        );
+        blend!(
+            text,
+            text,
+            text_muted,
+            text_disabled,
+            on_accent,
+            on_selected
+        );
+        blend!(
+            control,
+            accent,
+            accent_pressed,
+            accent_hover,
+            warning,
+            danger,
+            surface_hover,
+            surface_pressed
+        );
+        blend!(control, surface_selected);
+
+        let mix = |a: Hsla, b: Hsla| a.blend(b.opacity(control));
+        let a = self.ink;
+        let b = to.ink;
+        let ink = ActionInk {
+            start: mix(a.start, b.start),
+            end: mix(a.end, b.end),
+            edge: mix(a.edge, b.edge),
+            split: mix(a.split, b.split),
+            shadow: mix(a.shadow, b.shadow),
+            deep: mix(a.deep, b.deep),
+            angle: a.angle + (b.angle - a.angle) * control,
+        };
+
+        if ms > 0. && ms < 550. {
+            let paper = luminance(colors.canvas);
+            colors.text = readable(colors.text, paper);
+            colors.text_muted = readable(colors.text_muted, paper);
+            colors.accent = readable(colors.accent, paper);
+            colors.warning = readable(colors.warning, paper);
+            colors.danger = readable(colors.danger, paper);
+            colors.on_accent = readable(colors.on_accent, luminance(ink.end));
+        }
+
+        Self {
+            colors,
+            ink,
+            amount: self.amount + (to.amount - self.amount) * control,
+            thumbnail: self.thumbnail + (to.thumbnail - self.thumbnail) * spring_phase(ms / 440.),
+            turn: rise(ms / 510.),
+        }
+    }
+}
+
+pub(super) struct Lighting {
+    dark: bool,
+    pub frame: LightFrame,
+    change: Option<(std::time::Instant, LightFrame)>,
+}
+
+impl Lighting {
+    pub fn new(cx: &App) -> Self {
+        let dark = super::night(cx);
+        Self {
+            dark,
+            frame: LightFrame::new(palette(cx), dark),
+            change: None,
+        }
+    }
+
+    pub fn update(&mut self, window: &gpui_kit::Window, cx: &App) {
+        let dark = super::night(cx);
+        let now = std::time::Instant::now();
+        if self.dark != dark {
+            self.dark = dark;
+            self.change = Some((now, self.frame));
+        }
+
+        let target = LightFrame::new(palette(cx), dark);
+        if let Some((start, from)) = self.change {
+            let ms = now.duration_since(start).as_secs_f32() * 1000.;
+            if ms < 550. && !cx.reduce_motion() {
+                self.frame = from.transition(target, ms);
+                window.request_animation_frame();
+                return;
+            }
+        }
+
+        self.change = None;
+        self.frame = target;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_day_and_night_keeps_labels_readable_even_on_reversal() {
+        let light = LightFrame::new(Appearance::Light.default_palette(), false);
+        let dark = LightFrame::new(Appearance::Dark.default_palette(), true);
+        let interrupted = light.transition(dark, 170.);
+
+        for (from, to) in [(light, dark), (dark, light), (interrupted, light)] {
+            for ms in (0..=550).step_by(5) {
+                let frame = from.transition(to, ms as f32);
+                let c = frame.colors;
+                for (ink, bg) in [
+                    (c.text, c.canvas),
+                    (c.text_muted, c.canvas),
+                    (c.accent, c.canvas),
+                    (c.on_accent, frame.ink.end),
+                ] {
+                    let a = luminance(ink) + 0.05;
+                    let b = luminance(bg) + 0.05;
+                    assert!(a.max(b) / a.min(b) >= 4.49, "low contrast at {ms}ms");
+                }
+            }
+        }
+    }
+}

@@ -1,5 +1,3 @@
-use bamboo_ui_home::News;
-use gpui_kit::{AppContext as _, Entity};
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{GlobalState, Popover, actions::Cancel};
@@ -31,7 +29,7 @@ use super::{
     multiplayer::Multiplayer,
     overlay::Overlay,
     pack_update::PackUpdatePage,
-    page_scaffold::{PageMotion, WorkspaceLayout},
+    page_scaffold::{PageMotion, PageScaffold, WorkspaceLayout},
     resources::ResourceBrowser,
     settings::{
         SettingsTab, appearance::AppearanceSettings, controls::ControlSettings, game::GameSettings,
@@ -82,7 +80,7 @@ pub(crate) struct AppShell {
     pub(super) repairing: std::collections::HashSet<std::path::PathBuf>,
     pub(super) overlay: Option<Overlay>,
     pub(super) icon_picker: Option<IconPicker>,
-    pub(super) news: Entity<News>,
+    pub(super) home: super::home::Home,
     pub(super) downloads: Vec<Download>,
     pub(super) download_origin: Route,
     pub(super) create_origin: Route,
@@ -100,8 +98,6 @@ pub(crate) struct AppShell {
     pub(super) game_launch: super::launch::GameLaunch,
     pub(super) home_create_focus: FocusHandle,
     pub(super) home_details_focus: FocusHandle,
-    pub(super) home_tile_pressed: Option<(ItemId, Instant)>,
-    pub(super) home_selection_changed: Option<Instant>,
     pub(super) appearance: AppearanceSettings,
     notice: Option<Notice>,
     pub(super) page_motion: Option<PageMotion>,
@@ -111,7 +107,7 @@ pub(crate) struct AppShell {
     sidebar_slide: Option<Slide>,
     sidebar_menu_open: bool,
     notice_timer: Option<Task<()>>,
-    page_focus: FocusHandle,
+    pub(super) page_focus: FocusHandle,
 }
 
 impl AppShell {
@@ -203,7 +199,7 @@ impl AppShell {
             repairing: Default::default(),
             overlay: None,
             icon_picker: None,
-            news: cx.new(|_| News::Loading),
+            home: super::home::Home::new(window, cx),
             downloads: Vec::new(),
             download_origin: Route::Instances,
             create_origin: Route::Instances,
@@ -220,8 +216,6 @@ impl AppShell {
             multiplayer: super::multiplayer::new(window, cx),
             updates: Default::default(),
             home_create_focus: cx.focus_handle(),
-            home_tile_pressed: None,
-            home_selection_changed: None,
             notice: None,
             page_motion: None,
             sidebar_card: SidebarCard::Account,
@@ -231,8 +225,6 @@ impl AppShell {
             sidebar_menu_open: false,
             notice_timer: None,
         };
-        cx.observe(&view.news, |_, _, cx| cx.notify()).detach();
-        view.news.update(cx, |news, cx| news.load(cx));
         view.restore_selected_session(cx);
         let download_error = match view.restore_downloads(window, cx) {
             Ok(0) => None,
@@ -301,6 +293,7 @@ impl AppShell {
             || self.has_server_form()
             || self.has_instance_multi_select()
             || self.route != Route::Home
+            || self.home.can_go_back(cx)
     }
 
     #[allow(dead_code)]
@@ -339,7 +332,7 @@ impl AppShell {
         }
 
         match self.route {
-            Route::Home => false,
+            Route::Home => self.home_back(window, cx),
             Route::Detail(_) => {
                 self.step_back_detail(window, cx);
                 true
@@ -427,6 +420,12 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.route != route {
+            if self.route == Route::Home {
+                self.leave_home(window, cx);
+            }
+            if route == Route::Home {
+                self.home.enter();
+            }
             if self.route == Route::Skins {
                 self.close_skins();
             }
@@ -964,6 +963,14 @@ impl AppShell {
 
     #[cfg(not(target_os = "android"))]
     fn topbar_controls(&self, window: &Window, _cx: &Context<Self>) -> [Button; 3] {
+        Self::window_controls(window, Button::topbar_icon)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn window_controls(
+        window: &Window,
+        icon: impl Fn(&'static str, &'static str, IconName) -> Button,
+    ) -> [Button; 3] {
         let fullscreen = window.is_fullscreen();
         let (screen_label, screen_icon) = if fullscreen {
             (tr!("退出全屏"), IconName::Minimize)
@@ -972,11 +979,11 @@ impl AppShell {
         };
 
         [
-            Button::topbar_icon("window-minimize", tr!("最小化"), IconName::Minus)
+            icon("window-minimize", tr!("最小化"), IconName::Minus)
                 .on_click(|_, window, _| window.minimize_window()),
-            Button::topbar_icon("window-fullscreen", screen_label, screen_icon)
+            icon("window-fullscreen", screen_label, screen_icon)
                 .on_click(|_, window, _| window.toggle_fullscreen()),
-            Button::topbar_icon("window-close", tr!("关闭"), IconName::Close)
+            icon("window-close", tr!("关闭"), IconName::Close)
                 .on_click(|_, window, _| window.remove_window()),
         ]
     }
@@ -996,14 +1003,11 @@ impl AppShell {
         ]
     }
 
-    fn topbar(
+    pub(super) fn header_filters(
         &self,
-        window: &Window,
-        safe: Edges<Pixels>,
         show_filters: bool,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let colors = palette(cx);
+    ) -> impl IntoElement + use<> {
         let clear_filters = match self.route {
             Route::Instances => self.instance_list.filters_active(cx),
             Route::Resources if !self.resources.showing_detail() => {
@@ -1012,6 +1016,59 @@ impl AppShell {
             _ => false,
         };
 
+        row()
+            .gap_0()
+            .children(show_filters.then(|| {
+                let instances = self.route == Route::Instances;
+                let expanded = if instances {
+                    self.instance_list.filters_expanded
+                } else {
+                    self.resources.filters_expanded
+                };
+
+                let label = if expanded {
+                    tr!("收起筛选")
+                } else {
+                    tr!("展开筛选")
+                };
+
+                Button::topbar_icon(
+                    if instances {
+                        "instance-filter-disclosure"
+                    } else {
+                        "resource-filter-disclosure"
+                    },
+                    label,
+                    IconName::Funnel,
+                )
+                .selected(expanded)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if instances {
+                        view.instance_list.filters_expanded = !expanded;
+                    } else {
+                        view.resources.filters_expanded = !expanded;
+                    }
+
+                    cx.notify();
+                }))
+            }))
+            .children(clear_filters.then(|| {
+                Button::topbar_icon("clear-page-filters", tr!("清除筛选"), IconName::FunnelX)
+                    .tile()
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.page_focus.focus(window, cx);
+
+                        match view.route {
+                            Route::Instances => view.clear_instance_filters(window, cx),
+                            Route::Resources => view.clear_resource_filters(window, cx),
+                            _ => {}
+                        }
+                    }))
+            }))
+    }
+
+    fn topbar(&self, window: &Window, safe: Edges<Pixels>, cx: &Context<Self>) -> impl IntoElement {
+        let colors = palette(cx);
         row()
             .id("app-topbar")
             .justify_between()
@@ -1040,57 +1097,6 @@ impl AppShell {
                     .flex_shrink_0()
                     .gap(SPACE_S2 * SHELL_SCALE)
                     .when(cfg!(target_os = "android"), |actions| actions.gap_0())
-                    .children(show_filters.then(|| {
-                        let instances = self.route == Route::Instances;
-                        let expanded = if instances {
-                            self.instance_list.filters_expanded
-                        } else {
-                            self.resources.filters_expanded
-                        };
-
-                        let label = if expanded {
-                            tr!("收起筛选")
-                        } else {
-                            tr!("展开筛选")
-                        };
-
-                        Button::topbar_icon(
-                            if instances {
-                                "instance-filter-disclosure"
-                            } else {
-                                "resource-filter-disclosure"
-                            },
-                            label,
-                            IconName::Funnel,
-                        )
-                        .selected(expanded)
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            if instances {
-                                view.instance_list.filters_expanded = !expanded;
-                            } else {
-                                view.resources.filters_expanded = !expanded;
-                            }
-
-                            cx.notify();
-                        }))
-                    }))
-                    .children(clear_filters.then(|| {
-                        Button::topbar_icon(
-                            "clear-page-filters",
-                            tr!("清除筛选"),
-                            IconName::FunnelX,
-                        )
-                        .tile()
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.page_focus.focus(window, cx);
-
-                            match view.route {
-                                Route::Instances => view.clear_instance_filters(window, cx),
-                                Route::Resources => view.clear_resource_filters(window, cx),
-                                _ => {}
-                            }
-                        }))
-                    }))
                     .children(self.topbar_controls(window, cx)),
             )
     }
@@ -1127,13 +1133,23 @@ impl Render for AppShell {
         let (safe, topbar_safe) = (Edges::default(), Edges::default());
         let viewport_size = window.viewport_size();
         let safe_height = viewport_size.height - safe.top - safe.bottom;
-        let layout = WorkspaceLayout::new(
+        let primary = matches!(
+            self.route,
+            Route::Instances | Route::Resources | Route::Multiplayer
+        );
+        let mut layout = WorkspaceLayout::new(
             viewport_size.width,
             safe_height,
             safe.left,
             safe.right,
             cfg!(target_os = "android"),
         );
+        let inset = safe.left.max(topbar_safe.left);
+        let right = safe.right.max(topbar_safe.right);
+        if primary {
+            layout.sidebar = inset;
+            layout.width = (viewport_size.width - inset - right).max(px(1.));
+        }
         let compact_header = layout.compact;
         let workspace_width = layout.width;
         self.resources
@@ -1165,7 +1181,7 @@ impl Render for AppShell {
         }
 
         let mut page = match self.route {
-            Route::Home => self.home_page(window, workspace_width, cx),
+            Route::Home => PageScaffold::new("home-page", "", px(0.)),
             Route::Instances => {
                 self.instances_page(workspace_width, compact_header, show_filters, cx)
             }
@@ -1202,12 +1218,30 @@ impl Render for AppShell {
             self.appearance.has_backdrop(),
             safe.bottom,
         );
+        self.home.update_lighting(window, cx);
+        let home =
+            (self.route == Route::Home).then(|| self.home_page(window, safe, topbar_safe, cx));
+        let header = primary.then(|| {
+            let top = safe.top.max(topbar_safe.top);
+            let m = bamboo_ui_home::layout::Layout::new(
+                layout.width.into(),
+                f32::from(viewport_size.height - top - safe.bottom).max(1.),
+                self.appearance.ui_scale(),
+                cfg!(target_os = "android"),
+            );
+            div()
+                .pl(inset)
+                .pr(right)
+                .pt(top)
+                .flex_none()
+                .child(self.home_bar(m, show_filters, window, cx))
+        });
         let shell = div()
             .id("app-shell")
             .tab_group()
             .track_focus(&self.page_focus)
             .size_full()
-            .when(!cfg!(target_os = "android"), |shell| {
+            .when(!cfg!(target_os = "android") && home.is_none(), |shell| {
                 shell.min_w(DESKTOP_MIN_CLIENT.width)
             })
             .flex()
@@ -1223,26 +1257,40 @@ impl Render for AppShell {
                         .opacity(opacity),
                 )
             }))
-            .child(self.topbar(window, topbar_safe, show_filters, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.sidebar(safe, layout, window, cx))
+            .when(home.is_some(), |el| {
+                el.on_key_down(cx.listener(Self::home_keys))
+            })
+            .children(home)
+            .children(header)
+            .when(self.route != Route::Home, |shell| {
+                shell
+                    .when(!primary, |el| {
+                        el.child(self.topbar(window, topbar_safe, cx))
+                    })
                     .child(
-                        TEXT_BODY.apply(
-                            div()
-                                .id("workspace")
-                                .role(Role::Main)
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .pr(safe.right)
-                                .child(page),
-                        ),
-                    ),
-            )
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .when_else(
+                                primary,
+                                |el| el.pl(inset),
+                                |el| el.child(self.sidebar(safe, layout, window, cx)),
+                            )
+                            .child(
+                                TEXT_BODY.apply(
+                                    div()
+                                        .id("workspace")
+                                        .role(Role::Main)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .pr(if primary { right } else { safe.right })
+                                        .child(page),
+                                ),
+                            ),
+                    )
+            })
             .when(!activities.is_empty() || self.notice.is_some(), |shell| {
                 let panel = || {
                     TEXT_BODY.apply(
@@ -1353,6 +1401,7 @@ impl Render for AppShell {
         let viewport = div()
             .size_full()
             .child(viewport)
+            .children(self.home_dialog(window, safe, cx))
             .children(self.tool_dialog(window, cx))
             .children(self.overlay_view(window, cx))
             .children(self.loader_dialog(window, cx))

@@ -1,104 +1,430 @@
+mod bar;
+pub(super) mod effects;
+mod material;
+mod navigation;
+mod popup;
+mod shelf;
+pub(super) use material::palette;
+mod viewer;
+
 use super::{
     app_shell::{AppShell, Route},
+    create::Composer,
     model::{Instance, ItemId},
-    page_scaffold::PageScaffold,
-    widgets::row,
+    widgets::{column, input, menu, row},
 };
-use crate::design_system::{Button, ButtonVariant, IconName};
-use bamboo_ui_home::{HomeActions, HomePage, active_tile_press};
-use gpui_kit::{AnyElement, Context, Div, ParentElement as _, Window};
-use std::time::Instant;
+use crate::design_system::Spring;
+use crate::design_system::{
+    Appearance, Button, ButtonState, ButtonVariant, IconName, InputState, scaled_icon,
+};
+use bamboo_ui_home::{
+    active_tile_press,
+    layout::Layout,
+    motion::rise,
+    stage::{Command, Placement, Signal, Stage},
+    terrain::{Shot, World},
+};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, BoxShadow, Context, Div, Edges, Entity, Focusable as _,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Role, StatefulInteractiveElement as _, Styled as _, Window, base::GlobalState, div,
+    point, prelude::FluentBuilder as _, px,
+};
+use std::time::{Duration, Instant};
 
-struct Actions<'a, 'b>(&'a AppShell, &'a Context<'b, AppShell>);
+pub(super) struct Home {
+    scene: Entity<Stage>,
+    zoom: Entity<gpui_kit::base::slider::SliderState>,
+    zoom_focus: gpui_kit::FocusHandle,
+    query: Entity<InputState>,
+    pub(super) composer: Option<Composer>,
+    full: bool,
+    list: bool,
+    views: Option<Spring>,
+    nav: Option<navigation::Ink>,
+    lens: Option<viewer::Highlight>,
+    scroll: gpui_kit::ScrollHandle,
+    grid_size: Option<(f32, usize)>,
+    rows: gpui_kit::UniformListScrollHandle,
+    row_focus: Option<(ItemId, usize)>,
+    pub(super) stats: std::collections::HashMap<ItemId, (String, String)>,
+    stats_task: Option<gpui_kit::Task<()>>,
+    save: Option<gpui_kit::Task<()>>,
+    saved: Option<ItemId>,
 
-impl HomeActions for Actions<'_, '_> {
-    fn status(&self, instance: &Instance) -> Div {
-        self.0.instance_status(instance, self.1)
-    }
+    pressed: Option<(ItemId, Instant)>,
+    identity: Instant,
+    shelf: Instant,
+    switched: Option<Instant>,
+    mark: Option<Spring>,
+    pan: Option<Spring>,
+    lighting: material::Lighting,
+}
 
-    fn launch(&self, id: ItemId) -> Button {
-        self.0.launch_button("home-launch", id, self.1)
-    }
-
-    fn details(&self, id: ItemId, button: Button) -> Button {
-        button.on_click(
-            self.1
-                .listener(move |view, _, window, cx| view.open_detail(id, window, cx)),
-        )
-    }
-
-    fn recent(&self, instance: &Instance, selected: bool, button: Button) -> AnyElement {
-        let id = instance.id;
-        let cx = self.1;
-        self.0.instance_menu(
-            instance,
-            button.on_click(cx.listener(move |view, _, _, cx| {
-                let now = Instant::now();
-                if active_tile_press(view.home_tile_pressed, id, now).is_some() {
-                    return;
+impl Home {
+    pub fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Self {
+        let zoom = viewer::zoom_slider(cx);
+        let dark = night(cx);
+        cx.background_executor()
+            .spawn(async move {
+                bamboo_ui_home::thumbnail::warm(dark);
+                bamboo_ui_home::thumbnail::warm(!dark);
+            })
+            .detach();
+        cx.on_app_quit(|view, _| {
+            let last = view.home.save.take();
+            async move {
+                if let Some(task) = last {
+                    task.await;
                 }
+            }
+        })
+        .detach();
 
-                view.home_tile_pressed = Some((id, now));
+        let scene = cx.new(|cx| Stage::new(window, cx));
+        cx.subscribe_in(&scene, window, |view, _, signal, window, cx| {
+            if matches!(signal, Signal::Expand) {
+                view.expand_home(true, window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let query = input("搜索实例", window, cx, |view, _| {
+            view.home.scroll.set_offset(Default::default());
+            view.home
+                .rows
+                .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+            view.home.row_focus = None;
+            view.home.mark = None;
+            view.home.pan = None;
+            view.home.shelf = Instant::now();
+        });
 
-                if selected {
-                    cx.notify();
-                } else {
-                    view.select_home_instance(id, cx);
-                }
-            })),
-            cx.weak_entity(),
-        )
+        Self {
+            zoom,
+            zoom_focus: cx.focus_handle(),
+            scene,
+            query,
+            composer: None,
+            full: false,
+            list: false,
+            views: None,
+            nav: None,
+            lens: None,
+            scroll: gpui_kit::ScrollHandle::new(),
+            grid_size: None,
+            rows: gpui_kit::UniformListScrollHandle::new(),
+            row_focus: None,
+            stats: Default::default(),
+            stats_task: None,
+            save: None,
+            saved: None,
+            pressed: None,
+            identity: Instant::now(),
+            shelf: Instant::now(),
+            switched: None,
+            mark: None,
+            pan: None,
+            lighting: material::Lighting::new(cx),
+        }
+    }
+
+    pub fn enter(&mut self) {
+        self.identity = Instant::now();
+        self.shelf = self.identity;
+        self.switched = None;
+        self.pressed = None;
+        self.mark = None;
+        self.pan = None;
+        self.scroll.set_offset(Default::default());
+        self.row_focus = None;
+    }
+
+    pub fn can_go_back(&self, cx: &App) -> bool {
+        self.composer.is_some() || self.full || !self.query.read(cx).value().is_empty()
+    }
+
+    pub(super) fn update_lighting(&mut self, window: &Window, cx: &App) {
+        self.lighting.update(window, cx);
     }
 }
 
+pub(super) fn landscape(item: &Instance) -> World {
+    World::for_instance(item.home_scene.as_deref(), item.directory.as_deref())
+}
+
+pub(super) fn night(cx: &App) -> bool {
+    matches!(Appearance::current(cx), Appearance::Dark)
+}
+
+/// Only request frames for the lifetime of a transition. Delays share one clock.
+pub(super) fn progress(
+    start: Option<Instant>,
+    delay: f32,
+    duration: f32,
+    window: &Window,
+    cx: &App,
+) -> f32 {
+    let Some(start) = start else { return 1. };
+    let t = (start.elapsed().as_secs_f32() * 1000. - delay) / duration;
+    if t >= 1. || cx.reduce_motion() {
+        return 1.;
+    }
+
+    window.request_animation_frame();
+    rise(t)
+}
+
+pub(super) fn lift(t: f32) -> Div {
+    div().relative().top(px((1. - t) * 11.)).opacity(t)
+}
+
+pub(super) fn shadow(color: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
+    BoxShadow {
+        color,
+        offset: point(px(0.), px(y)),
+        // CSS specifies the blur diameter. GPUI's shadow shader takes sigma.
+        blur_radius: px(blur * 0.5),
+        spread_radius: px(spread),
+        inset: false,
+    }
+}
+
+fn tool(
+    light: material::LightFrame,
+    id: &'static str,
+    label: &'static str,
+    glyph: IconName,
+    side: f32,
+    active: bool,
+) -> Button {
+    let c = light.colors;
+    let rotation = match id {
+        "home-settings" => 50.,
+        "home-mode" => -16.,
+        "home-reset" => -45.,
+        _ => 0.,
+    };
+    let glyph_size = if id.starts_with("scene-") {
+        16.
+    } else if id == "home-orbit" || id == "home-reset" {
+        17.
+    } else {
+        19.
+    };
+    let ms = if id == "home-mode" { 550 } else { 400 };
+
+    Button::animated(id, label, ms, move |f| {
+        let t = f.hover;
+        let turn = if id == "home-mode" { light.turn } else { 1. };
+        let depth = f.depth;
+        let color = if active { c.accent } else { c.text };
+        let base = if active {
+            c.surface_selected
+        } else {
+            c.surface_hover.opacity(t)
+        };
+
+        div()
+            .flex()
+            .relative()
+            .justify_center()
+            .items_center()
+            .size(px(side))
+            .text_color(color.blend(c.accent.opacity(t)))
+            .bg(base.blend(c.surface_pressed.opacity(depth.max(0.))))
+            .child(div().relative().top(px(depth)).child(effects::glyph(
+                glyph,
+                glyph_size,
+                rotation * t * turn - 68. * (1. - turn),
+                (0.5 + 0.5 * turn) * (1. - 0.14 * depth),
+            )))
+    })
+    .selected_in_content(active)
+    .layout_scale((side / 38.).min(1.))
+}
+
+fn divider(height: f32, color: Hsla) -> Div {
+    div().flex_none().w(px(1.)).h(px(height)).bg(color)
+}
+
 impl AppShell {
-    pub(super) fn home_page(
-        &self,
-        window: &Window,
-        width: gpui_kit::Pixels,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let header = row()
-            .child(
-                Button::forward_link("home-all-instances", tr!("全部实例")).on_click(
-                    cx.listener(|view, _, window, cx| view.navigate(Route::Instances, window, cx)),
-                ),
-            )
-            .child(
-                self.new_instance_button("home-new-instance", ButtonVariant::Outline, cx)
-                    .track_focus(&self.home_create_focus),
-            );
-        HomePage {
-            library: &self.library,
-            news: &self.news,
-            home_tile_pressed: self.home_tile_pressed,
-            home_selection_changed: self.home_selection_changed,
-            home_details_focus: &self.home_details_focus,
-            divider: self.appearance.workspace_divider(cx),
-            actions: &Actions(self, cx),
+    fn playable(&self) -> impl Iterator<Item = &Instance> {
+        self.library.instances.iter().filter(|entry| {
+            entry.directory.is_some() && self.library.local_game_versions.contains(&entry.version)
+        })
+    }
+
+    fn home_current(&self) -> Option<&Instance> {
+        self.playable()
+            .find(|i| Some(i.id) == self.library.home)
+            .or_else(|| self.playable().next())
+    }
+
+    fn matched(&self, cx: &App) -> Vec<&Instance> {
+        let search = self.home.query.read(cx).value();
+        let query = search.trim().to_lowercase();
+        self.playable()
+            .filter(|item| {
+                query.is_empty()
+                    || item.name.to_lowercase().contains(&query)
+                    || item.version.to_lowercase().contains(&query)
+                    || item.loader.label().to_lowercase().contains(&query)
+            })
+            .collect()
+    }
+
+    pub(super) fn leave_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.home.full = false;
+        self.home.lens = None;
+        self.home
+            .scene
+            .update(cx, |stage, cx| stage.hide(window, cx));
+        self.dismiss_composer(window, cx);
+    }
+
+    pub(super) fn home_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.dismiss_composer(window, cx) {
+            return true;
         }
-        .render(header, window, width, cx)
+        if self.home.full {
+            self.expand_home(false, window, cx);
+            return true;
+        }
+        if !self.home.query.read(cx).value().is_empty()
+            || self.home.query.focus_handle(cx).is_focused(window)
+        {
+            self.home
+                .query
+                .update(cx, |q, cx| q.set_value("", window, cx));
+            self.page_focus.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn home_keys(
+        &mut self,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.route != Route::Home
+            || self.home.composer.is_some()
+            || self.overlay.is_some()
+            || GlobalState::is_in_deferred_context(cx)
+        {
+            return;
+        }
+        let key = e.keystroke.key.as_str();
+        if key == "escape" && self.home_back(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let mods = e.keystroke.modifiers;
+        if mods.control
+            || mods.alt
+            || mods.platform
+            || self.home.query.focus_handle(cx).is_focused(window)
+        {
+            return;
+        }
+
+        match key {
+            "left" => self.home_next(-1, cx),
+            "right" => self.home_next(1, cx),
+            "/" if !self.home.full => self.home.query.focus_handle(cx).focus(window, cx),
+            "enter" if self.page_focus.is_focused(window) && !self.home.full => {
+                if let Some(item) = self.home_current() {
+                    self.launch_from(item.id, Route::Home, None, window, cx);
+                }
+            }
+            "0" if self.home.full => self.camera(Command::View(Shot::Panorama), cx),
+            "+" | "=" if self.home.full => self.camera(Command::Zoom(1.2), cx),
+            "-" if self.home.full => self.camera(Command::Zoom(1. / 1.2), cx),
+            "space" if self.home.full && self.page_focus.is_focused(window) => {
+                self.camera(Command::Freeze, cx)
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn home_next(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let items = self.matched(cx);
+        if items.is_empty() {
+            return;
+        }
+        let current = self.home_current().map(|entry| entry.id);
+        let chosen = items.iter().position(|item| Some(item.id) == current);
+        let i = chosen.map_or(0, |i| {
+            (i as isize + delta).rem_euclid(items.len() as isize) as usize
+        });
+        self.select_home_instance(items[i].id, cx);
     }
 
     pub(super) fn select_home_instance(&mut self, id: ItemId, cx: &mut Context<Self>) {
         if self.library.home == Some(id) {
             return;
         }
-
         let Some(instance) = self.library.instance(id) else {
             return;
         };
 
-        match super::store::save_home_instance(instance) {
-            Ok(()) => {
-                self.library.home = Some(id);
-                self.home_selection_changed = (self.route == Route::Home).then(Instant::now);
-                self.notify_success(tr!("已设为首页实例"), cx);
-            }
-            Err(error) => {
-                self.notify_error(tr_format!("保存首页实例失败：{error:#}", error = error), cx)
-            }
+        let Some(path) = instance.directory.clone() else {
+            self.notify_error(tr!("实例还未安装完成"), cx);
+            return;
+        };
+
+        // Persist in click order, outside the animation frame. When several keys
+        // arrive during a disk flush, only the last pending choice needs writing.
+        let previous = self.home.save.take();
+        if previous.is_none() {
+            self.home.saved = self.library.home;
         }
+
+        self.library.home = Some(id);
+        let on_page = self.route == Route::Home;
+        if on_page {
+            self.home.identity = Instant::now();
+            self.home.pressed = Some((id, self.home.identity));
+        }
+        cx.notify();
+
+        self.home.save = Some(cx.spawn(async move |view, cx| {
+            if let Some(task) = previous {
+                task.await;
+            }
+            let current = view.read_with(cx, |view, _| view.library.home == Some(id));
+            if matches!(current, Ok(false)) {
+                return;
+            }
+
+            let result = cx
+                .background_executor()
+                .spawn(async move { super::store::save_home_directory(&path) })
+                .await;
+
+            let _ = view.update(cx, |view, cx| {
+                if result.is_ok() {
+                    view.home.saved = Some(id);
+                }
+                if view.library.home != Some(id) {
+                    return;
+                }
+
+                if let Err(error) = result {
+                    view.library.home = view
+                        .home
+                        .saved
+                        .filter(|last| view.library.instance(*last).is_some());
+                    view.notify_error(tr_format!("保存首页实例失败：{error:#}", error = error), cx);
+                } else if !on_page {
+                    view.notify_success(tr!("已设为首页实例"), cx);
+                }
+            });
+        }));
     }
 
     pub(super) fn new_instance_button(
@@ -110,6 +436,111 @@ impl AppShell {
         Button::labeled_icon(id, tr!("新建实例"), IconName::Plus)
             .tile()
             .variant(variant)
-            .on_click(cx.listener(|view, _, window: &mut Window, cx| view.open_create(window, cx)))
+            .on_click(cx.listener(|view, _, window: &mut Window, cx| {
+                if view.route == Route::Home {
+                    view.compose_home(None, window, cx);
+                } else {
+                    view.open_create(window, cx);
+                }
+            }))
+    }
+
+    pub(super) fn home_page(
+        &mut self,
+        window: &mut Window,
+        safe: Edges<Pixels>,
+        bar: Edges<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.sync_composer(window, cx);
+        let size = window.viewport_size();
+        let left = safe.left.max(bar.left);
+        let right = safe.right.max(bar.right);
+        let top = safe.top.max(bar.top);
+        let m = Layout::new(
+            f32::from(size.width - left - right).max(1.),
+            f32::from(size.height - top - safe.bottom).max(1.),
+            self.appearance.ui_scale(),
+            cfg!(target_os = "android"),
+        );
+        let world = self.home_current().map(landscape).unwrap_or_default();
+        let full = self.home.full;
+        let placement = Placement {
+            home: m.stage,
+            wide: m.wide,
+            full,
+            night: self.home.lighting.frame.thumbnail,
+            world,
+            paused: self.home.composer.is_some() || self.overlay.is_some(),
+        };
+        self.home
+            .scene
+            .update(cx, |scene, cx| scene.place(placement, cx));
+
+        let mut body = div()
+            .relative()
+            .w(px(m.width))
+            .h(px(m.height - m.header))
+            .overflow_hidden()
+            .child(self.home.scene.clone());
+        if !full {
+            let summary_in = progress(self.home.switched, 240., 420., window, cx);
+            let library_in = progress(self.home.switched, 300., 420., window, cx);
+            let summary = self.home_summary(m, window, cx);
+            let shelf = self.home_shelf(m, window, cx);
+            body = body
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(m.inset))
+                        .top(px(
+                            if m.stacked { m.stage.height } else { 0. } + (1. - summary_in) * 11.
+                        ))
+                        .w(px(m.summary_width()))
+                        .h(px(if m.stacked {
+                            m.hero - m.stage.height
+                        } else {
+                            m.hero
+                        }))
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .opacity(summary_in)
+                        .child(summary),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(m.inset))
+                        .top(px(m.hero + (1. - library_in) * 11.))
+                        .w(px(m.inner()))
+                        .opacity(library_in)
+                        .child(shelf),
+                );
+        }
+        if self.home.scene.read(cx).available() {
+            body = body.child(self.scene_controls(m, world, window, cx));
+        }
+
+        div()
+            .size_full()
+            .relative()
+            .when(!self.appearance.has_backdrop(), |d| {
+                d.bg(self.home.lighting.frame.colors.canvas)
+            })
+            .text_color(self.home.lighting.frame.colors.text)
+            .child(
+                column()
+                    .gap_0()
+                    .absolute()
+                    .top(top)
+                    .left(left)
+                    .w(px(m.width))
+                    .h(px(m.height))
+                    .id("landscape-home")
+                    .role(Role::Main)
+                    .child(self.home_bar(m, false, window, cx))
+                    .child(body),
+            )
     }
 }
