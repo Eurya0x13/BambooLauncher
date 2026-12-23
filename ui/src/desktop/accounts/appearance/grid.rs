@@ -38,6 +38,22 @@ impl Grid {
             }))
     }
 
+    /// Three tiles span the scene panel. Its height decides the rows.
+    fn stage(width: f32, height: f32) -> Self {
+        let budget = height - 96.;
+        let rows = (budget / 148.).floor().clamp(2., 5.) as usize;
+
+        Self {
+            columns: 3,
+            width: ((width - 16.) / 3.).floor(),
+            height: (budget / rows as f32 - 8.).floor().clamp(100., 176.),
+            skin_rows: rows.div_ceil(2),
+            cape_rows: rows / 2,
+            compact: false,
+            short: false,
+        }
+    }
+
     fn image_height(self) -> f32 {
         self.height - if self.short { 44. } else { 56. }
     }
@@ -275,6 +291,7 @@ fn add_frame(grid: Grid, cx: &App) -> Div {
     div()
         .w_full()
         .h(ui_length(px(grid.height)))
+        .rounded(RADIUS_CONTROL)
         .border_1()
         .border_dashed()
         .border_color(palette(cx).border_control)
@@ -461,18 +478,34 @@ impl AppShell {
         stacked: bool,
         cx: &Context<Self>,
     ) -> Div {
-        let grid = Grid::new(width, height);
+        let staged = self.appearance.staged;
+        let grid = if staged {
+            Grid::stage(width, height)
+        } else {
+            Grid::new(width, height)
+        };
         form.columns.set(grid.columns);
         let panel = || {
+            if staged {
+                return column().gap(SPACE_S2);
+            }
+
             self.workspace_panel(cx)
                 .when(grid.compact, |d| d.p(SPACE_S2).pb(SPACE_S1).gap(SPACE_S1))
                 .when(grid.short, |d| d.pt(SPACE_S1).pb_0())
         };
-        let heading = |number, title| {
-            self.detail_section(number, title, cx)
-                .when(grid.short, |h| {
-                    h.min_h(BUTTON_SMALL + SPACE_S1).pb(SPACE_S1)
-                })
+        let heading = |glyph, title| {
+            if staged {
+                return row().justify_between().h(ui_length(px(36.))).child(
+                    TEXT_LABEL
+                        .apply(div().child(title))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD),
+                );
+            }
+
+            self.detail_section(glyph, title, cx).when(grid.short, |h| {
+                h.min_h(BUTTON_SMALL + SPACE_S1).pb(SPACE_S1)
+            })
         };
         let waiting = form.gallery_pending();
         let equipped = form.equipped_skin();
@@ -481,13 +514,13 @@ impl AppShell {
         let skin = form.pending.or(equipped).map(Item::Skin);
         let skins = panel()
             .child(
-                heading("02", tr!("皮肤库")).flex_nowrap().child(
+                heading(IconName::Shirt, tr!("皮肤库")).flex_nowrap().child(
                     row()
                         .min_w_0()
                         .gap(SPACE_S1)
-                        .child(
-                            TEXT_LABEL.apply(div().min_w_0().truncate().child(form.name.clone())),
-                        )
+                        .children((!staged).then(|| {
+                            TEXT_LABEL.apply(div().min_w_0().truncate().child(form.name.clone()))
+                        }))
                         .children(
                             (!waiting && count + 1 > grid.columns * grid.skin_rows)
                                 .then(|| jump("skin-end", count, &form.skin_scroll)),
@@ -519,13 +552,22 @@ impl AppShell {
             Some(Data::Online(w)) => w.capes.len(),
             Some(Data::Offline(_)) if !form.loading_local_capes => form.local_capes.len(),
             _ => {
-                return right.child(panel().child(heading("03", tr!("披风库"))).children(
-                    (form.refreshing || form.loading_local_capes).then(|| grid.placeholder(4, cx)),
-                ));
+                return right.child(
+                    panel()
+                        .child(heading(IconName::Flag, tr!("披风库")))
+                        .children(
+                            (form.refreshing || form.loading_local_capes)
+                                .then(|| grid.placeholder(4, cx)),
+                        ),
+                );
             }
         };
-        let choice = form.saving_cape.or(form.selected_cape());
-        let heading = heading("03", tr!("披风库")).child(
+        // The scene panel saves a tried cape together with the skin.
+        let choice = form
+            .saving_cape
+            .or(form.selected_cape())
+            .filter(|id| !staged || form.cape == Some(*id));
+        let heading = heading(IconName::Flag, tr!("披风库")).child(
             row()
                 .gap(SPACE_S1)
                 .children(

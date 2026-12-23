@@ -5,14 +5,14 @@ use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Hsla, IntoElement,
-    ParentElement as _, Styled as _, Window, div, px, relative,
+    ParentElement as _, Pixels, Styled as _, Window, div, px, relative,
 };
 
 use crate::{
     design_system::{
         Button, ButtonVariant, Choice, ControlSize, IconName, InputEvent, SelectEvent,
         SelectFieldState, TextareaState, disclosure_body, inline_icon, menu_field, new_select,
-        palette, square_slider, technical_field, tokens::*,
+        palette, segmented, square_slider, technical_field, tokens::*,
     },
     i18n::{LanguageChanged, LanguagePreference},
 };
@@ -23,6 +23,8 @@ use bamboo_instance::settings::{
 };
 
 use bamboo_ui_widgets::{column, muted, panel_on, row, select};
+
+const SETTING_ROW_HEIGHT: Pixels = px(60.);
 
 pub trait GameHost: Sized + 'static {
     fn game_settings_mut(&mut self) -> &mut GameSettings;
@@ -791,22 +793,20 @@ impl AdvancedForm {
         column()
             .gap(SPACE_S1)
             .child(TEXT_LABEL.apply(div().child(tr!("实例游戏设置"))))
-            .child(self.instance_game_rows(settings, surface, card(surface, cx), cx))
+            .child(self.instance_game_rows(settings, card(surface, cx), cx))
     }
 
     pub fn detail_panel(
         &self,
         settings: &GameSettings,
-        surface: Hsla,
         cx: &Context<impl GameHost>,
     ) -> impl IntoElement {
-        self.instance_game_rows(settings, surface, column().w_full().gap_0(), cx)
+        self.instance_game_rows(settings, column().w_full().gap_0(), cx)
     }
 
     fn instance_game_rows(
         &self,
         settings: &GameSettings,
-        surface: Hsla,
         container: Div,
         cx: &Context<impl GameHost>,
     ) -> Div {
@@ -857,19 +857,22 @@ impl AdvancedForm {
         }));
 
         container
-            .child(setting_row(
-                tr!("高级游戏设置"),
-                tr!("按项覆盖全局游戏设置。"),
-                row().gap(SPACE_S1).children(restore).child(collapse),
-                cx,
-            ))
+            .child(
+                setting_row(
+                    tr!("高级游戏设置"),
+                    tr!("按项覆盖全局游戏设置。"),
+                    row().gap(SPACE_S1).children(restore).child(collapse),
+                    cx,
+                )
+                .border_t(px(0.)),
+            )
             .child(disclosure_body(
                 "instance-game-body",
-                ui.expanded.then(|| self.rows(settings, surface, cx)),
+                ui.expanded.then(|| self.rows(settings, cx)),
             ))
     }
 
-    pub fn rows(&self, settings: &GameSettings, surface: Hsla, cx: &Context<impl GameHost>) -> Div {
+    pub fn rows(&self, settings: &GameSettings, cx: &Context<impl GameHost>) -> Div {
         let ui = self.ui.read(cx);
         let values = self.values(cx);
         let game = values.resolve(&settings.saved.game);
@@ -909,7 +912,7 @@ impl AdvancedForm {
                 ui.java_open,
                 |state| &mut state.java_open,
                 cx,
-            ).when(!self.local, |row| row.border_t(px(0.))))
+            ))
             .child(disclosure_body(
                 "game-java-body",
                 ui.java_open.then(|| {
@@ -945,9 +948,7 @@ impl AdvancedForm {
                                 .size(ControlSize::Medium)
                                 .variant(ButtonVariant::Outline)
                                 .on_click(cx.listener(
-                                    |view, _, window, cx| {
-                                        view.open_java_settings(window, cx)
-                                    },
+                                    |view, _, window, cx| view.open_java_settings(window, cx),
                                 ))
                             })),
                         cx,
@@ -961,44 +962,44 @@ impl AdvancedForm {
                 } else {
                     tr!("设置 Minecraft 可用的最大内存。")
                 },
-                row().gap(SPACE_S2).children(
-                    [
-                        (MemoryMode::Auto, tr!("自动分配")),
-                        (MemoryMode::Manual, tr!("手动分配")),
-                    ]
-                    .map(|(mode, label)| {
-                        let local = self.local;
-                        let state = self.ui.clone();
-                        let slider = self.slider.clone();
+                {
+                    let local = self.local;
+                    let state = self.ui.clone();
+                    let slider = self.slider.clone();
 
-                        Button::new(("memory-mode", mode as u32), label)
-                            .tile()
-                            .size(ControlSize::Small)
-                            .min_width(RADIO_GROUP_MINIMUM_BUTTON_WIDTH)
-                            .variant(ButtonVariant::Outline)
-                            .selected_on_panel(game.memory.mode == mode, surface)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                let value = state.read(cx).memory.unwrap_or(game.memory);
-                                if mode == value.mode {
-                                    return;
-                                }
+                    segmented(
+                        "memory-mode",
+                        tr!("内存分配"),
+                        &[(None, tr!("自动分配")), (None, tr!("手动分配"))],
+                        usize::from(game.memory.mode == MemoryMode::Manual),
+                        cx.listener(move |view, index: &usize, window, cx| {
+                            let mode = if *index == 0 {
+                                MemoryMode::Auto
+                            } else {
+                                MemoryMode::Manual
+                            };
+                            let value = state.read(cx).memory.unwrap_or(game.memory);
+                            if mode == value.mode {
+                                return;
+                            }
 
-                                state.update(cx, |state, _| {
-                                    state.memory = Some(MemorySetting { mode, ..value })
-                                });
-                                let slider_state = slider.read(cx);
-                                let limit = (value.limit_mib as f32)
-                                    .clamp(slider_state.min_value(), slider_state.max_value());
-                                slider.update(cx, |slider, cx| slider.set_value(limit, window, cx));
+                            state.update(cx, |state, _| {
+                                state.memory = Some(MemorySetting { mode, ..value })
+                            });
+                            let slider_state = slider.read(cx);
+                            let limit = (value.limit_mib as f32)
+                                .clamp(slider_state.min_value(), slider_state.max_value());
+                            slider.update(cx, |slider, cx| slider.set_value(limit, window, cx));
 
-                                if !local {
-                                    view.save_global_game(window, cx);
-                                }
+                            if !local {
+                                view.save_global_game(window, cx);
+                            }
 
-                                cx.notify();
-                            }))
-                    }),
-                ),
+                            cx.notify();
+                        }),
+                        cx,
+                    )
+                },
                 cx,
             ))
             .children(
@@ -1023,7 +1024,7 @@ impl AdvancedForm {
             .children(cfg!(any(windows, target_os = "linux")).then(|| {
                 setting_row(
                     tr!("Java 线程调度"),
-                    tr!("核心亲和性在游戏优先的基础上，按共享缓存或核心类型分配线程。下次启动时生效。"),
+                    tr!("控制线程在处理器核心上的分配，下次启动时生效。"),
                     menu(
                         "game-java-scheduling",
                         tr!("Java 线程调度"),
@@ -1214,7 +1215,7 @@ impl AdvancedForm {
         let percent = |value| relative(value as f32 / host.total_mib as f32);
 
         inset(cx)
-            .px(SPACE_S4 + SLIDER_THUMB_SIZE / 2.)
+            .px(SLIDER_THUMB_SIZE / 2.)
             .gap_0()
             .child(
                 row()
@@ -1254,14 +1255,21 @@ impl AdvancedForm {
                             .flex()
                             .w_full()
                             .h(LINEAR_TRACK_HEIGHT)
-                            .bg(colors.surface_hover)
-                            .border(STROKE_CONTROL)
-                            .border_color(colors.border_control)
-                            .child(div().h_full().w(percent(used)).bg(colors.memory_used))
+                            .rounded_full()
+                            .overflow_hidden()
+                            .bg(colors.surface_pressed)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(percent(used))
+                                    .rounded_l_full()
+                                    .bg(colors.memory_used),
+                            )
                             .child(
                                 div()
                                     .h_full()
                                     .w(percent(allocation))
+                                    .rounded_r_full()
                                     .bg(colors.memory_allocated),
                             ),
                     ),
@@ -1375,13 +1383,12 @@ pub fn card(surface: Hsla, cx: &App) -> Div {
     panel_on(surface, cx)
         .w_full()
         .gap_0()
-        .p_0()
-        .border_t(px(0.))
+        .px(SPACE_S4)
+        .py(SPACE_S2)
 }
 
 fn inset(cx: &App) -> Div {
     column()
-        .px(SPACE_S4)
         .py(SPACE_S2)
         .border_t(STROKE_DIVIDER)
         .border_color(palette(cx).border)
@@ -1401,7 +1408,8 @@ fn legend(label: &'static str, value: String, fill: Option<gpui_kit::Hsla>, cx: 
             .gap(SPACE_S1)
             .child(
                 div()
-                    .size(ICON_SMALL)
+                    .size(SPACE_S3)
+                    .rounded_full()
                     .border(STROKE_CONTROL)
                     .border_color(palette(cx).border_control)
                     .when_some(fill, |mark, fill| mark.bg(fill)),
@@ -1431,8 +1439,7 @@ fn setting_labels(title: &'static str, description: &str, cx: &App) -> Div {
 pub fn setting_group(title: &'static str, description: &str, buttons: Div, cx: &App) -> Div {
     column()
         .w_full()
-        .px(SPACE_S4)
-        .py(SPACE_S2)
+        .py(SPACE_S3)
         .gap(SPACE_S2)
         .border_t(STROKE_DIVIDER)
         .border_color(palette(cx).border)
@@ -1449,12 +1456,12 @@ pub fn setting_row(
     let content = row()
         .justify_between()
         .w_full()
-        .px(SPACE_S4)
         .when_else(
             cfg!(target_os = "android"),
             |row| row.min_h(CONTROL_ANDROID_MIN_TARGET_DP),
-            |row| row.py(SPACE_S2),
+            |row| row.min_h(ui_length(SETTING_ROW_HEIGHT)),
         )
+        .py(SPACE_S1)
         .child(
             setting_labels(title, description, cx)
                 .flex_1()
@@ -1488,7 +1495,9 @@ fn disclosure(
                 row()
                     .w_full()
                     .justify_between()
-                    .py(SPACE_S1)
+                    .when(!cfg!(target_os = "android"), |row| {
+                        row.min_h(ui_length(SETTING_ROW_HEIGHT - SPACE_S3))
+                    })
                     .child(
                         column()
                             .flex_1()
@@ -1500,7 +1509,10 @@ fn disclosure(
                                         .child(title),
                                 ),
                             )
-                            .child(TEXT_CAPTION.apply(muted(description, cx))),
+                            .children(
+                                (!description.is_empty())
+                                    .then(|| TEXT_CAPTION.apply(muted(description, cx))),
+                            ),
                     )
                     .child(
                         row()
@@ -1519,6 +1531,7 @@ fn disclosure(
             )
             .full_width()
             .tile()
+            .padding(-STROKE_CONTROL, SPACE_S1)
             .variant(ButtonVariant::Ghost)
             .on_click(click),
         )

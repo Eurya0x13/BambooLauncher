@@ -7,7 +7,7 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, Choice, ControlSize, StatusTone, palette, scrollable,
+        Button, ButtonVariant, Choice, ControlSize, IconName, StatusTone, palette, scrollable,
         select_field_on, status, tokens::*,
     },
     minecraft::{
@@ -176,6 +176,12 @@ impl AppShell {
         }
     }
 
+    /// The scene panel reports only a failed read of the pack versions.
+    pub(super) fn pack_game_retry(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let mut page = PageScaffold::new("pack-games", "", SPACE_S1);
+        self.pack_game_feedback(&mut page, cx)
+    }
+
     pub(super) fn refresh_modrinth_search(
         &mut self,
         action: SearchAction,
@@ -288,6 +294,7 @@ impl AppShell {
         state.expanded_versions = None;
         state.version_labels.get_mut().take();
         state.versions = Remote::Loading;
+        self.resources.shown_versions = super::VERSION_STEP;
         reset_scroll(&self.resources.inspector_scroll);
         self.resources.release.update(cx, |field, cx| {
             field.set_items(Vec::new(), window, cx);
@@ -350,6 +357,7 @@ impl AppShell {
                     }
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
+                view.finish_quick_install(window, cx);
                 cx.notify();
             });
         }));
@@ -359,6 +367,7 @@ impl AppShell {
     pub(super) fn modrinth_results(
         &self,
         compact: bool,
+        edge: gpui_kit::Pixels,
         cx: &Context<Self>,
     ) -> (Option<super::ResourcePager>, Div) {
         let resource = self.resources.kind;
@@ -411,6 +420,7 @@ impl AppShell {
             "resource-results",
             tr_format!("{label}列表", label = label),
             &header,
+            edge,
             move |index, _, cx| {
                 let row = owner.upgrade().and_then(|view| {
                     let state = &view.read(cx).resources.remote;
@@ -431,6 +441,12 @@ impl AppShell {
                             labels: project_labels(project, kind),
                             selected: view.read(cx).resources.pane == super::Pane::Split
                                 && state.project.as_deref() == Some(id.as_str()),
+                            stage: view.read(cx).stage_row_state(
+                                &id,
+                                project.downloads,
+                                state.project.as_deref() == Some(id.as_str()),
+                                cx,
+                            ),
                         },
                         compact,
                         surface_opacity,
@@ -461,7 +477,7 @@ impl AppShell {
             return inspector.child(
                 column()
                     .p(DESKTOP_INSPECTOR_PADDING)
-                    .child(self.detail_section("02", tr!("资源详情"), cx))
+                    .child(self.detail_section(IconName::Info, tr!("资源详情"), cx))
                     .child(empty(
                         tr_format!("选择{label}查看可用版本。", label = label),
                         cx,
@@ -471,7 +487,7 @@ impl AppShell {
         let mut body = column()
             .children(
                 (!self.resources.showing_detail())
-                    .then(|| self.detail_section("02", tr!("资源详情"), cx)),
+                    .then(|| self.detail_section(IconName::Info, tr!("资源详情"), cx)),
             )
             .child(
                 row()
@@ -614,7 +630,7 @@ impl AppShell {
             }))
     }
 
-    fn modrinth_issue(
+    pub(super) fn modrinth_issue(
         &self,
         kind: ProjectType,
         version: &modrinth::Version,
@@ -657,7 +673,7 @@ impl AppShell {
         }
     }
 
-    fn picked_modrinth_version(&self, cx: &App) -> Option<&Arc<modrinth::Version>> {
+    pub(super) fn picked_modrinth_version(&self, cx: &App) -> Option<&Arc<modrinth::Version>> {
         let id = self
             .resources
             .release

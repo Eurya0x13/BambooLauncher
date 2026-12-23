@@ -1,32 +1,26 @@
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{GlobalState, Popover, actions::Cancel};
+use gpui_kit::base::{GlobalState, actions::Cancel};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, ClickEvent, Context, Edges, FocusHandle, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement as _, Pixels, Render, Role, ScrollDelta, ScrollEvent,
-    ScrollHandle, ScrollSource, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Task, TouchPhase, Window, div, img, px,
+    Context, FocusHandle, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
+    Render, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Task, Window, div, img, px,
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, Continuous, Curve, IconName, Slide, StatusTone, loading_spinner,
-    menu_open_up, motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon,
-    tokens::*,
+    Button, Continuous, Curve, IconName, StatusTone, loading_spinner, motion_progress, palette,
+    popup_entry, progress, scaled_icon, tokens::*,
 };
 
-#[cfg(target_os = "android")]
-use super::settings::ThemePreference;
-#[cfg(target_os = "android")]
-use crate::design_system::Appearance;
-
 use super::{
-    accounts::{AccountPage, account_head},
+    accounts::AccountPage,
     create::{VersionCatalog, Wizard},
     downloads::Download,
+    home::Wings,
     instance_icons::IconPicker,
     instances::{InstanceDetail, InstanceList, export::InstanceExport},
-    model::{ItemId, Library},
+    model::Library,
     multiplayer::Multiplayer,
     overlay::Overlay,
     pack_update::PackUpdatePage,
@@ -36,19 +30,8 @@ use super::{
         SettingsTab, appearance::AppearanceSettings, controls::ControlSettings, game::GameSettings,
     },
     store,
-    widgets::{column, muted, row},
+    widgets::{column, row},
 };
-
-pub(super) use bamboo_ui_widgets::{SIDEBAR_CARD_HEIGHT, SIDEBAR_SWITCH_WIDTH};
-const SIDEBAR_LAUNCH_HEIGHT: Pixels = px(64.);
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum SidebarCard {
-    Launch(ItemId),
-    Download(ItemId),
-    #[default]
-    Account,
-}
 
 struct Notice {
     message: String,
@@ -57,19 +40,6 @@ struct Notice {
 }
 
 pub(super) use bamboo_ui_model::Route;
-const NAV: [(Route, &'static str, &'static str, IconName); 5] = [
-    (Route::Home, "nav-home", "首页", IconName::House),
-    (Route::Instances, "nav-instances", "实例", IconName::Package),
-    (Route::Resources, "nav-resources", "资源", IconName::Search),
-    (
-        Route::Multiplayer,
-        "nav-multiplayer",
-        "多人联机",
-        IconName::Server,
-    ),
-    (Route::Settings, "nav-settings", "设置", IconName::Settings),
-];
-
 pub(crate) struct AppShell {
     pub(super) route: Route,
     pub(super) library: Library,
@@ -102,11 +72,6 @@ pub(crate) struct AppShell {
     pub(super) appearance: AppearanceSettings,
     notice: Option<Notice>,
     pub(super) page_motion: Option<PageMotion>,
-    sidebar_card: SidebarCard,
-    sidebar_primary: SidebarCard,
-    sidebar_swipe: Option<Pixels>,
-    sidebar_slide: Option<Slide>,
-    sidebar_menu_open: bool,
     notice_timer: Option<Task<()>>,
     pub(super) page_focus: FocusHandle,
 }
@@ -142,7 +107,7 @@ impl AppShell {
             }
             Err(error) => Some(tr_format!("读取账户失败 - {error:#}", error = error)),
         };
-        let accounts = AccountPage::new(&library.accounts, cx);
+        let accounts = AccountPage::new(&library.accounts, window, cx);
         let instance_list = super::instances::new_list(&library.instances, window, cx);
         let detail = InstanceDetail::new(window, cx);
         let (appearance, theme_error) = AppearanceSettings::new(window, cx);
@@ -219,11 +184,6 @@ impl AppShell {
             home_create_focus: cx.focus_handle(),
             notice: None,
             page_motion: None,
-            sidebar_card: SidebarCard::Account,
-            sidebar_primary: SidebarCard::Account,
-            sidebar_swipe: None,
-            sidebar_slide: None,
-            sidebar_menu_open: false,
             notice_timer: None,
         };
         view.restore_selected_session(cx);
@@ -428,9 +388,14 @@ impl AppShell {
                 self.dismiss_composer(window, cx);
             }
             if route == Route::Home {
+                self.return_scene(cx);
                 self.home.enter();
             }
-            if self.route == Route::Skins {
+            let accounts = |route| matches!(route, Route::Accounts | Route::Skins);
+            if accounts(self.route)
+                && !(accounts(route) && self.appearance.staged)
+                && !(route == Route::Skins)
+            {
                 self.close_skins();
             }
 
@@ -504,470 +469,16 @@ impl AppShell {
         cx.notify();
     }
 
-    fn sidebar(
-        &mut self,
-        safe: Edges<Pixels>,
-        layout: WorkspaceLayout,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let colors = palette(cx);
-        let compact = layout.compact;
-        let inset = if compact { SPACE_S2 } else { SPACE_S4 } * SIDEBAR_SCALE;
-
-        let padding = if compact {
-            DESKTOP_MAIN_PADDING
-        } else {
-            SHELL_SIDEBAR_PADDING
-        };
-
-        let sidebar = div()
-            .id("app-navigation")
-            .role(Role::Navigation)
-            .aria_label(tr!("主导航"))
-            .w(layout.sidebar)
-            .h_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(SPACE_S2 * SIDEBAR_SCALE)
-            .px(inset)
-            .pl(inset + safe.left)
-            .pt(padding)
-            .pb(padding.max(safe.bottom))
-            .when(!self.appearance.has_backdrop(), |sidebar| {
-                sidebar.bg(colors.surface)
-            })
-            .border_r(STROKE_DIVIDER)
-            .border_color(self.appearance.workspace_divider(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .id("navigation-routes")
-                    .when(compact, |routes| {
-                        routes.flex_1().min_h_0().overflow_y_scroll()
-                    })
-                    .when(!compact, |routes| routes.flex_shrink_0())
-                    .gap(if cfg!(target_os = "android") && !compact {
-                        SPACE_S2 * SIDEBAR_SCALE
-                    } else {
-                        SPACE_S1 * SIDEBAR_SCALE
-                    })
-                    .children(self.navigation_buttons(compact, cx)),
-            )
-            .when(!compact, |sidebar| sidebar.child(div().flex_1()))
-            .child(div().flex_shrink_0().h(STROKE_DIVIDER).bg(colors.border));
-
-        if compact {
-            let width = layout.sidebar - inset * 2. - safe.left - STROKE_DIVIDER;
-            sidebar.child(self.sidebar_pager(width, window, cx))
-        } else {
-            self.sidebar_swipe = None;
-            self.sidebar_slide = None;
-            self.sidebar_menu_open = false;
-
-            sidebar
-                .children(self.download_tile(SIDEBAR_SCALE, cx))
-                .children(self.launch_tile(SIDEBAR_SCALE, cx))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(self.sidebar_account(false, false, window, cx)),
-                )
-        }
-    }
-
-    fn current_navigation(&self) -> Route {
+    pub(super) fn current_navigation(&self) -> Route {
         match self.route {
             Route::Detail(_)
             | Route::Create
             | Route::Launch(_)
             | Route::ExportInstances
             | Route::PackUpdate(_) => Route::Instances,
+            Route::Skins => Route::Accounts,
             route => route,
         }
-    }
-
-    fn navigation_buttons(&self, compact: bool, cx: &Context<Self>) -> [Button; NAV.len()] {
-        let current = self.current_navigation();
-        let surface_opacity = self.appearance.workspace_surface_opacity();
-
-        NAV.map(|(route, id, label, glyph)| {
-            Button::labeled_icon_scaled(id, tr!(label), glyph, SIDEBAR_SCALE)
-                .tile()
-                .full_width()
-                .variant(ButtonVariant::Ghost)
-                .selected_row(current == route)
-                .padding(SPACE_S3, if compact { SPACE_S3 } else { SPACE_S1 })
-                .surface_opacity(surface_opacity)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if route == Route::Resources {
-                        view.open_resources(window, cx);
-                    } else {
-                        view.navigate(route, window, cx);
-                    }
-                }))
-        })
-    }
-
-    fn sidebar_account(
-        &self,
-        compact: bool,
-        with_switch: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        let selected = self.library.selected_account();
-        let (title, subtitle) = selected
-            .map_or((tr!("账户管理"), tr!("未选择账户")), |account| {
-                (account.name.as_str(), account.kind.label())
-            });
-        let portrait = selected.map(|account| {
-            let size = if with_switch {
-                SPACE_S6
-            } else if compact {
-                BUTTON_SMALL
-            } else {
-                SPACE_S6 + SPACE_S4
-            };
-
-            account_head(account, size * SIDEBAR_SCALE, window, cx)
-        });
-        let content = row()
-            .w_full()
-            .gap(SPACE_S2 * SIDEBAR_SCALE)
-            .children(portrait)
-            .children((selected.is_none() && !with_switch).then(|| {
-                div()
-                    .flex_shrink_0()
-                    .text_color(palette(cx).accent)
-                    .child(scaled_icon(IconName::UserRound, SIDEBAR_SCALE))
-            }))
-            .child(
-                column()
-                    .flex_1()
-                    .gap(SPACE_S1 * SIDEBAR_SCALE / 2.)
-                    .child(div().truncate().child(title.to_owned()))
-                    .child(
-                        TEXT_CAPTION
-                            .apply_scaled(muted(subtitle, cx), SIDEBAR_SCALE)
-                            .text_ellipsis(),
-                    )
-                    .when(with_switch, |labels| labels.pr(SIDEBAR_SWITCH_WIDTH)),
-            )
-            .when(!compact, |content| {
-                content.child(scaled_icon(IconName::ChevronRight, SIDEBAR_SCALE))
-            });
-
-        Button::with_content(
-            "manage-accounts",
-            tr_format!(
-                "账户管理，{account}",
-                account = if selected.is_some() { title } else { subtitle }
-            ),
-            content,
-        )
-        .layout_scale(SIDEBAR_SCALE)
-        .fill_height(SIDEBAR_CARD_HEIGHT / SIDEBAR_SCALE)
-        .tile()
-        .full_width()
-        .variant(ButtonVariant::Outline)
-        .selected(matches!(self.route, Route::Accounts | Route::Skins))
-        .on_click(cx.listener(|view, _, window, cx| view.navigate(Route::Accounts, window, cx)))
-    }
-
-    fn sidebar_pager(
-        &mut self,
-        width: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut launches: Vec<_> = self
-            .game_launch
-            .preparing_ids()
-            .filter(|&id| self.library.instance(id).is_some())
-            .collect();
-        launches.sort_unstable();
-        let mut downloads: Vec<_> = self.downloads.iter().rev().collect();
-        downloads.sort_by_key(|job| job.sidebar_priority());
-        let cards: Vec<_> = launches
-            .into_iter()
-            .map(SidebarCard::Launch)
-            .chain(downloads.iter().map(|job| SidebarCard::Download(job.id)))
-            .chain([SidebarCard::Account])
-            .collect();
-
-        if self.sidebar_primary != cards[0] || !cards.contains(&self.sidebar_card) {
-            self.sidebar_primary = cards[0];
-            self.sidebar_card = cards[0];
-            self.sidebar_swipe = None;
-            self.sidebar_slide = None;
-        }
-
-        let with_switch = cards.len() > 1;
-        if !with_switch {
-            self.sidebar_menu_open = false;
-        }
-
-        let index = cards
-            .iter()
-            .position(|card| *card == self.sidebar_card)
-            .unwrap_or(0);
-        let previous = index.checked_sub(1).map(|index| cards[index]);
-        let next = cards.get(index + 1).copied();
-        let card: Option<AnyElement> = match self.sidebar_card {
-            SidebarCard::Launch(id) => self.launch_card(id, SIDEBAR_SCALE, true, cx).map(|card| {
-                card.fill_height(SIDEBAR_LAUNCH_HEIGHT / SIDEBAR_SCALE)
-                    .into_any_element()
-            }),
-            SidebarCard::Download(id) => downloads.iter().find(|job| job.id == id).map(|job| {
-                self.download_card(job, SIDEBAR_SCALE, true, cx)
-                    .into_any_element()
-            }),
-            SidebarCard::Account => Some(
-                self.sidebar_account(true, with_switch, window, cx)
-                    .into_any_element(),
-            ),
-        };
-
-        let mut offset = Pixels::ZERO;
-
-        if let Some(slide) = self.sidebar_slide {
-            if let Some(current) = slide.sample(Instant::now()).filter(|_| !cx.reduce_motion()) {
-                offset = current;
-                window.request_animation_frame();
-            } else {
-                self.sidebar_slide = None;
-            }
-        }
-
-        div()
-            .id("sidebar-card-pager")
-            .relative()
-            .flex_shrink_0()
-            .child(
-                div()
-                    .overflow_hidden()
-                    .child(div().relative().left(offset).children(card)),
-            )
-            .when(with_switch, |pager| {
-                pager
-                    .on_scroll(cx.listener(move |view, event: &ScrollEvent, _, cx| {
-                        if event.source != ScrollSource::Touch {
-                            return;
-                        }
-
-                        let ScrollDelta::Pixels(delta) = event.delta else {
-                            return;
-                        };
-
-                        match event.touch_phase {
-                            TouchPhase::Started => {
-                                view.sidebar_swipe = (delta.x != Pixels::ZERO).then_some(delta.x);
-                            }
-                            TouchPhase::Moved | TouchPhase::Ended => {
-                                view.sidebar_swipe =
-                                    view.sidebar_swipe.map(|total| total + delta.x);
-                            }
-                            TouchPhase::Cancelled => view.sidebar_swipe = None,
-                        }
-
-                        if let Some(total) = view.sidebar_swipe
-                            && (total >= SPACE_S6 || total <= -SPACE_S6)
-                        {
-                            if let Some(card) = if total < Pixels::ZERO { next } else { previous } {
-                                view.select_sidebar_card(card, total < Pixels::ZERO, cx);
-                            }
-
-                            view.sidebar_swipe = None;
-                        }
-
-                        if event.touch_phase == TouchPhase::Ended {
-                            view.sidebar_swipe = None;
-                        }
-                    }))
-                    .child(self.sidebar_menu(cards, index, width, window, cx))
-            })
-    }
-
-    fn select_sidebar_card(&mut self, card: SidebarCard, forward: bool, cx: &mut Context<Self>) {
-        if self.sidebar_card != card {
-            self.sidebar_card = card;
-            self.sidebar_slide = (!cx.reduce_motion()).then(|| {
-                let offset = if forward { SPACE_S6 } else { -SPACE_S6 };
-                Slide::start(self.sidebar_slide, offset, Instant::now())
-            });
-        }
-
-        self.sidebar_menu_open = false;
-        cx.notify();
-    }
-
-    fn sidebar_menu(
-        &self,
-        cards: Vec<SidebarCard>,
-        index: usize,
-        width: Pixels,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Popover {
-        let label = tr!("切换侧栏卡片");
-        let colors = palette(cx);
-        let height = window.viewport_size().height / 2.;
-        let target = CONTROL_ANDROID_MIN_TARGET_DP / SIDEBAR_SCALE;
-        let shell = cx.weak_entity();
-        let trigger = cx.listener(|view, event: &ClickEvent, _, cx| {
-            // Pointer presses are handled by Popover. A click handler also
-            // exposes activation to assistive technology.
-            if matches!(event, ClickEvent::Keyboard(_)) && !view.sidebar_menu_open {
-                view.sidebar_menu_open = true;
-                cx.notify();
-            }
-        });
-
-        Popover::new("sidebar-card-menu")
-            .absolute()
-            .top(STROKE_DIVIDER)
-            .right(STROKE_DIVIDER)
-            .anchor(Anchor::BottomRight)
-            .offset(SPACE_S1)
-            .open(self.sidebar_menu_open)
-            .on_open_change(cx.listener(|view, open: &bool, _, cx| {
-                view.sidebar_menu_open = *open;
-                cx.notify();
-            }))
-            .trigger_with(move |open, _, _| {
-                Button::with_content(
-                    "sidebar-card-switch",
-                    label,
-                    div()
-                        .absolute()
-                        .top(SPACE_S1)
-                        .right(SPACE_S1)
-                        .size(ICON_MEDIUM * SIDEBAR_SCALE + SPACE_S2)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(open, |face| face.bg(colors.surface_selected))
-                        .child(scaled_icon(IconName::Layers2, SIDEBAR_SCALE)),
-                )
-                .tile()
-                .min_width(target)
-                .fill_height(target)
-                .layout_scale(SIDEBAR_SCALE)
-                .variant(ButtonVariant::AccentGhost)
-                .on_click(trigger)
-                .into_any_element()
-            })
-            .content(move |_, _, cx| {
-                let popup = cx.weak_entity();
-                let rows = shell.upgrade().map(|view| {
-                    let view = view.read(cx);
-
-                    cards
-                        .into_iter()
-                        .enumerate()
-                        .filter_map(|(position, card)| {
-                            let (id, title, detail) = view.sidebar_card_summary(card)?;
-                            let shell = shell.clone();
-                            let popup = popup.clone();
-                            let selected = position == index;
-                            let content = row()
-                                .w_full()
-                                .child(
-                                    column()
-                                        .flex_1()
-                                        .gap_0()
-                                        .child(
-                                            TEXT_LABEL.apply_scaled(
-                                                div()
-                                                    .text_ellipsis()
-                                                    .whitespace_nowrap()
-                                                    .child(title.clone()),
-                                                SIDEBAR_SCALE,
-                                            ),
-                                        )
-                                        .child(
-                                            TEXT_CAPTION.apply_scaled(
-                                                muted(detail.clone(), cx)
-                                                    .text_ellipsis()
-                                                    .whitespace_nowrap(),
-                                                SIDEBAR_SCALE,
-                                            ),
-                                        ),
-                                )
-                                .when(selected, |row| {
-                                    row.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_color(colors.accent)
-                                            .child(scaled_icon(IconName::Check, SIDEBAR_SCALE)),
-                                    )
-                                });
-
-                            Some(
-                                Button::with_content(id, format!("{title} - {detail}"), content)
-                                    .tile()
-                                    .fill_height(target)
-                                    .layout_scale(SIDEBAR_SCALE)
-                                    .selected_row(selected)
-                                    .full_width()
-                                    .variant(ButtonVariant::Ghost)
-                                    .on_click(move |_, window, cx| {
-                                        let _ = shell.update(cx, |view, cx| {
-                                            view.select_sidebar_card(card, position > index, cx)
-                                        });
-                                        let _ =
-                                            popup.update(cx, |state, cx| state.dismiss(window, cx));
-                                    }),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                });
-                let menu = div()
-                    .id("sidebar-card-options")
-                    .w(width - STROKE_DIVIDER)
-                    .max_h(height)
-                    .overflow_y_scroll()
-                    .bg(colors.surface)
-                    .border(STROKE_CONTROL)
-                    .border_color(colors.border_control)
-                    .children(rows.into_iter().flatten());
-
-                menu_open_up("sidebar-card-menu-motion", menu)
-            })
-    }
-
-    fn sidebar_card_summary(
-        &self,
-        card: SidebarCard,
-    ) -> Option<((&'static str, ItemId), String, String)> {
-        match card {
-            SidebarCard::Launch(id) => Some((
-                ("sidebar-option-launch", id),
-                self.library.instance(id)?.name.clone(),
-                self.game_launch.status(id)?.0.to_owned(),
-            )),
-            SidebarCard::Download(id) => {
-                let job = self.downloads.iter().find(|job| job.id == id)?;
-                let (title, detail) = job.sidebar_summary();
-                Some((("sidebar-option-download", id), title.to_owned(), detail))
-            }
-            SidebarCard::Account => Some((
-                ("sidebar-option-account", 0),
-                tr!("账户管理").to_owned(),
-                self.library
-                    .selected_account()
-                    .map_or(tr!("未选择账户"), |account| account.name.as_str())
-                    .to_owned(),
-            )),
-        }
-    }
-
-    #[cfg(not(target_os = "android"))]
-    fn topbar_controls(&self, window: &Window, _cx: &Context<Self>) -> [Button; 3] {
-        Self::window_controls(window, Button::topbar_icon)
     }
 
     #[cfg(not(target_os = "android"))]
@@ -989,21 +500,6 @@ impl AppShell {
                 .on_click(|_, window, _| window.toggle_fullscreen()),
             icon("window-close", tr!("关闭"), IconName::Close)
                 .on_click(|_, window, _| window.remove_window()),
-        ]
-    }
-
-    #[cfg(target_os = "android")]
-    fn topbar_controls(&self, _window: &Window, cx: &Context<Self>) -> [Button; 2] {
-        let (next_theme, theme_label, glyph) = match Appearance::current(cx) {
-            Appearance::Dark => (ThemePreference::Light, tr!("切换至浅色主题"), IconName::Sun),
-            Appearance::Light => (ThemePreference::Dark, tr!("切换至深色主题"), IconName::Moon),
-        };
-
-        [
-            self.layout_button(cx),
-            Button::topbar_icon("toggle-theme", theme_label, glyph).on_click(
-                cx.listener(move |view, _, window, cx| view.set_theme(next_theme, window, cx)),
-            ),
         ]
     }
 
@@ -1051,40 +547,6 @@ impl AppShell {
                     }))
             }))
     }
-
-    fn topbar(&self, window: &Window, safe: Edges<Pixels>, cx: &Context<Self>) -> impl IntoElement {
-        let colors = palette(cx);
-        row()
-            .id("app-topbar")
-            .justify_between()
-            .flex_shrink_0()
-            .min_h(SHELL_TOPBAR_HEIGHT + safe.top)
-            .pl(SHELL_TOPBAR_PADDING + safe.left)
-            .pr(SHELL_TOPBAR_PADDING + safe.right)
-            .pt(safe.top)
-            .when(!self.appearance.has_backdrop(), |bar| {
-                bar.bg(colors.surface)
-            })
-            .border_b(STROKE_DIVIDER)
-            .border_color(self.appearance.workspace_divider(cx))
-            .child(
-                row()
-                    .min_w_0()
-                    .gap(SPACE_S3 * SHELL_SCALE)
-                    .child(scaled_bamboo_mark(cx, SHELL_SCALE))
-                    .child(TEXT_H3.apply_scaled(
-                        div().min_w_0().truncate().child("Bamboo Launcher"),
-                        SHELL_SCALE,
-                    )),
-            )
-            .child(
-                row()
-                    .flex_shrink_0()
-                    .gap(SPACE_S2 * SHELL_SCALE)
-                    .when(cfg!(target_os = "android"), |actions| actions.gap_0())
-                    .children(self.topbar_controls(window, cx)),
-            )
-    }
 }
 
 impl Render for AppShell {
@@ -1106,7 +568,9 @@ impl Render for AppShell {
                 .child(TEXT_LABEL.apply(div().child(tr!("正在安装并等待新版窗口就绪"))));
         }
 
-        let backdrop = self.appearance.backdrop();
+        let scenery = self.update_stage(window, cx);
+        let staged = scenery.is_some();
+        let backdrop = self.appearance.backdrop().filter(|_| !staged);
         let colors = palette(cx);
         #[cfg(target_os = "android")]
         let (safe, topbar_safe) = {
@@ -1115,42 +579,49 @@ impl Render for AppShell {
             crate::android_insets::logical(window)
         };
         #[cfg(not(target_os = "android"))]
-        let (safe, topbar_safe) = (Edges::default(), Edges::default());
+        let (safe, topbar_safe) = (gpui_kit::Edges::default(), gpui_kit::Edges::default());
         let viewport_size = window.viewport_size();
         let safe_height = viewport_size.height - safe.top - safe.bottom;
-        let primary = matches!(
-            self.route,
-            Route::Instances | Route::Resources | Route::Multiplayer
-        );
-        let mut layout = WorkspaceLayout::new(
-            viewport_size.width,
-            safe_height,
-            safe.left,
-            safe.right,
-            cfg!(target_os = "android"),
-        );
         let inset = safe.left.max(topbar_safe.left);
         let right = safe.right.max(topbar_safe.right);
-        if primary {
-            layout.sidebar = inset;
-            layout.width = (viewport_size.width - inset - right).max(px(1.));
-        }
+        let top = safe.top.max(topbar_safe.top);
+        let layout = WorkspaceLayout::new(
+            viewport_size.width,
+            safe_height,
+            inset,
+            right,
+            cfg!(target_os = "android"),
+        );
+        let chrome = bamboo_ui_home::layout::Layout::new(
+            layout.width.into(),
+            f32::from(viewport_size.height - top - safe.bottom).max(1.),
+            self.appearance.ui_scale(),
+            cfg!(target_os = "android"),
+        );
+        let gutter = px(chrome.inset / self.appearance.ui_scale());
+        let wings = scenery.map_or_else(
+            || Wings::new(chrome.width, chrome.scale),
+            |scenery| scenery.wings,
+        );
         let compact_header = layout.compact;
         let workspace_width = layout.width;
         self.resources
-            .adapt_panes(layout.single_pane_resources(self.appearance.ui_scale()));
+            .adapt_panes(!staged && layout.single_pane_resources(self.appearance.ui_scale()));
         let show_filters = self.route == Route::Resources
             && cfg!(target_os = "android")
             && !self.resources.showing_detail()
             && (safe_height < COMPACT_RESOURCES_HEIGHT
                 || workspace_width
-                    < RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4.
-                        + SPACE_S4 * 3.
-                        + DESKTOP_MAIN_PADDING * 2.);
+                    < RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4. + SPACE_S4 * 3. + gutter * 2.);
 
         // The instance page owns its disclosure at every width.
         if self.route == Route::Resources && !show_filters {
             self.resources.filters_expanded = false;
+        }
+
+        if staged {
+            self.sync_character(window, cx);
+            self.sync_company(cx);
         }
 
         let mut page = match self.route {
@@ -1161,16 +632,27 @@ impl Render for AppShell {
             }
             Route::ExportInstances => self.instance_export_page(cx),
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
+            Route::Detail(id) if staged => self.instance_panel(id, wings, cx),
             Route::Detail(id) => self.instance_detail(id, layout, safe_height, cx),
             Route::Create => self.create_page(window, compact_header, cx),
-            Route::Resources => {
-                self.resources_page(workspace_width, show_filters, compact_header, window, cx)
-            }
+            Route::Resources if staged => PageScaffold::new("resources-page", "", px(0.)),
+            Route::Resources => self.resources_page(
+                workspace_width,
+                show_filters,
+                compact_header,
+                gutter,
+                window,
+                cx,
+            ),
+            Route::Multiplayer if staged => PageScaffold::new("multiplayer", "", px(0.)),
             Route::Multiplayer => self.multiplayer_page(cx),
             Route::Download(id) => self.download_page(id, cx),
             Route::Launch(id) => self.launch_page(id, cx),
-            Route::Settings => self.settings_page(workspace_width, cx),
-            Route::Skins => self.skins_page(layout, safe_height, cx),
+            Route::Settings => self.settings_page(workspace_width - gutter * 2., cx),
+            Route::Skins | Route::Accounts if staged => {
+                PageScaffold::new("accounts-page", "", px(0.))
+            }
+            Route::Skins => self.skins_page(layout, gutter, safe_height, cx),
             Route::Accounts => self.accounts_page(layout, window, cx),
         };
 
@@ -1185,30 +667,62 @@ impl Render for AppShell {
             page = page.large_title(!compact_header);
         }
 
+        // The library sizes its own cards. Resources lay out panes within the gutter.
+        if !staged
+            && !matches!(
+                self.route,
+                Route::Home | Route::Instances | Route::Resources
+            )
+        {
+            page = page.gutter(gutter);
+        }
+
         let activities = page.take_activities();
+        // A new scene brings its own panels in. Only tabs move inside them.
+        let motion = self.page_motion.filter(|motion| {
+            !staged
+                || !matches!(
+                    motion,
+                    PageMotion::MainPage | PageMotion::Forward | PageMotion::Back
+                )
+        });
         let page = page.in_workspace(
             layout,
-            self.page_motion,
-            self.appearance.has_backdrop(),
+            motion,
+            staged || self.appearance.has_backdrop(),
             safe.bottom,
         );
-        self.home.update_lighting(window, cx);
+        let night = self.appearance.night(window);
+        self.home.update_lighting(night, window, cx);
+        let departing = self
+            .departing_scene(cx)
+            .filter(|_| self.route != Route::Home);
+        let scene = scenery.map(|scenery| self.page_scene(scenery, chrome, window, cx));
+
+        let page = match self.route {
+            Route::Detail(id) if staged => self
+                .instance_stage(id, wings, chrome, page, window, cx)
+                .into_any_element(),
+            Route::Multiplayer if staged => {
+                self.multiplayer_stage(wings, chrome, cx).into_any_element()
+            }
+            Route::Skins | Route::Accounts if staged => self
+                .accounts_stage(wings, chrome, window, cx)
+                .into_any_element(),
+            Route::Resources if staged => self
+                .resources_stage(wings, chrome, window, cx)
+                .into_any_element(),
+            _ => page.into_any_element(),
+        };
         let home =
             (self.route == Route::Home).then(|| self.home_page(window, safe, topbar_safe, cx));
-        let header = primary.then(|| {
-            let top = safe.top.max(topbar_safe.top);
-            let m = bamboo_ui_home::layout::Layout::new(
-                layout.width.into(),
-                f32::from(viewport_size.height - top - safe.bottom).max(1.),
-                self.appearance.ui_scale(),
-                cfg!(target_os = "android"),
-            );
+        let header = (self.route != Route::Home).then(|| {
             div()
                 .pl(inset)
                 .pr(right)
                 .pt(top)
                 .flex_none()
-                .child(self.home_bar(m, show_filters, window, cx))
+                .child(self.home_bar(chrome, show_filters, window, cx))
         });
         let shell = div()
             .id("app-shell")
@@ -1221,7 +735,7 @@ impl Render for AppShell {
             .flex()
             .flex_col()
             .relative()
-            .bg(colors.canvas)
+            .bg(self.tide_canvas(cx))
             .text_color(colors.text)
             .children(backdrop.map(|(image, opacity)| {
                 div().absolute().inset_0().overflow_hidden().child(
@@ -1238,35 +752,25 @@ impl Render for AppShell {
                 el.on_key_down(cx.listener(Self::instance_keys))
             })
             .children(home)
+            .children(departing)
+            .children(scene)
             .children(header)
             .when(self.route != Route::Home, |shell| {
-                shell
-                    .when(!primary, |el| {
-                        el.child(self.topbar(window, topbar_safe, cx))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h_0()
-                            .when_else(
-                                primary,
-                                |el| el.pl(inset),
-                                |el| el.child(self.sidebar(safe, layout, window, cx)),
-                            )
-                            .child(
-                                TEXT_BODY.apply(
-                                    div()
-                                        .id("workspace")
-                                        .role(Role::Main)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .min_h_0()
-                                        .pr(if primary { right } else { safe.right })
-                                        .child(page),
-                                ),
-                            ),
-                    )
+                shell.child(
+                    div().flex().flex_1().min_h_0().pl(inset).child(
+                        TEXT_BODY.apply(
+                            div()
+                                .id("workspace")
+                                .role(Role::Main)
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .pr(right)
+                                .opacity(self.surfacing(cx))
+                                .child(page),
+                        ),
+                    ),
+                )
             })
             .when(!activities.is_empty() || self.notice.is_some(), |shell| {
                 let panel = || {

@@ -6,7 +6,7 @@ mod desktop;
 use bamboo_core::update::{self, Update};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _};
 
-use crate::design_system::{Button, ButtonState, ButtonVariant, StatusTone, status};
+use crate::design_system::{Button, ButtonState, ButtonVariant, IconName, StatusTone, status};
 
 use super::{
     super::widgets::{muted, row},
@@ -105,9 +105,8 @@ impl AppShell {
             _ => None,
         };
         let panel = self
-            .workspace_panel(cx)
-            .w_full()
-            .child(self.detail_section("01", tr!("启动器更新"), cx))
+            .settings_panel(cx)
+            .child(self.detail_section(IconName::RefreshCw, tr!("启动器更新"), cx))
             .child(muted(
                 format!("Bamboo Launcher {}", update::current_version()),
                 cx,

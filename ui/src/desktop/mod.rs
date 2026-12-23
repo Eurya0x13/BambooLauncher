@@ -20,6 +20,7 @@ mod pack_update;
 use bamboo_design::page_scaffold;
 mod resources;
 mod settings;
+mod staging;
 use bamboo_ui_store::store;
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;

@@ -181,24 +181,22 @@ pub fn attach(
         let items = entries(state, cx);
 
         #[cfg(target_os = "android")]
-        {
+        let height = {
             let (safe, _) = bamboo_design::android_insets::logical(window);
-            let height = window.viewport_size().height - safe.top - safe.bottom;
-
-            menu.max_h((height - SPACE_S4).max(px(48.))).child(
-                column()
-                    .id("menu-items")
-                    .min_h_0()
-                    .gap_0()
-                    .overflow_y_scroll()
-                    .children(items),
-            )
-        }
+            window.viewport_size().height - safe.top - safe.bottom - SPACE_S4
+        };
+        // Leave room for a long list on either side of its trigger.
         #[cfg(not(target_os = "android"))]
-        {
-            let _ = window;
-            menu.children(items)
-        }
+        let height = window.viewport_size().height * 0.56;
+
+        menu.max_h(height.max(px(48.))).child(
+            column()
+                .id("menu-items")
+                .min_h_0()
+                .gap_0()
+                .overflow_y_scroll()
+                .children(items),
+        )
     };
 
     if button == MouseButton::Left {
@@ -215,6 +213,40 @@ pub fn attach(
             menu_open_up("pointer-menu-enter", body(popup, window, cx)).into_any_element()
         })
     }
+}
+
+/// One value of a filter. The current value carries a check mark.
+pub fn option(
+    id: usize,
+    label: impl Into<SharedString>,
+    selected: bool,
+    popup: WeakEntity<PopoverState>,
+    cx: &App,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let colors = palette(cx);
+    let label = label.into();
+    let content = row()
+        .w_full()
+        .gap(SPACE_S2)
+        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+        .children(selected.then(|| {
+            div()
+                .flex_shrink_0()
+                .text_color(colors.accent)
+                .child(icon(IconName::Check))
+        }));
+
+    column().flex_shrink_0().gap_0().child(
+        Button::with_content(("menu-value", id), label, content)
+            .full_width()
+            .padding(SPACE_S2, SPACE_S1)
+            .variant(ButtonVariant::Ghost)
+            .on_click(move |_, window, cx| {
+                let _ = popup.update(cx, |s, cx| s.dismiss(window, cx));
+                run(window, cx);
+            }),
+    )
 }
 
 pub fn entry(

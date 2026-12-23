@@ -5,13 +5,13 @@ use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{input::InputState, select::SelectEvent};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Hsla, PathPromptOptions, RenderImage, Task,
-    Window, hsla, rgb,
+    Window,
 };
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use super::{ThemePreference, preference_path, wallpaper};
-use crate::design_system::{Appearance, Choice, SelectFieldState, new_select, tokens::Palette};
+use crate::design_system::{Appearance, Choice, SelectFieldState, accent_palette, new_select};
 use crate::desktop::{app_shell::AppShell, store};
 
 mod page;
@@ -198,6 +198,8 @@ struct CachedWallpaper {
 }
 
 pub(crate) struct AppearanceSettings {
+    /// The current page floats panels on a scene.
+    pub(crate) staged: bool,
     saved: Preferences,
     #[cfg(not(target_os = "android"))]
     after_launch: Entity<SelectFieldState<LaunchAction>>,
@@ -322,6 +324,7 @@ impl AppearanceSettings {
 
         (
             Self {
+                staged: false,
                 saved,
                 #[cfg(not(target_os = "android"))]
                 after_launch,
@@ -388,7 +391,7 @@ impl AppearanceSettings {
     }
 
     pub(crate) fn has_backdrop(&self) -> bool {
-        self.backdrop_image().is_some()
+        !self.staged && self.backdrop_image().is_some()
     }
 
     // Keep the divider's space so loading a wallpaper never shifts the layout.
@@ -422,6 +425,10 @@ impl AppearanceSettings {
             .map(|(blur, _)| *blur)
     }
 
+    pub(crate) fn night(&self, window: &Window) -> bool {
+        matches!(self.saved.mode.resolve(window), Appearance::Dark)
+    }
+
     pub(crate) fn apply_theme(&self, window: &Window, cx: &mut App) {
         let appearance = self.saved.mode.resolve(window);
         let mut colors = appearance.default_palette();
@@ -441,27 +448,6 @@ impl AppearanceSettings {
 
         Ok(())
     }
-}
-
-fn accent_palette(appearance: Appearance, mut colors: Palette, accent: u32) -> Palette {
-    let seed: Hsla = rgb(accent).into();
-    let dark = matches!(appearance, Appearance::Dark);
-    let tone = |lightness, saturation: f32| hsla(seed.h, seed.s.min(saturation), lightness, 1.);
-
-    colors.accent = tone(if dark { 0.75 } else { 0.29 }, 0.63);
-    colors.on_accent = if dark {
-        tone(0.12, 0.30)
-    } else {
-        rgb(0xffffff).into()
-    };
-    colors.accent_hover = tone(if dark { 0.80 } else { 0.24 }, 0.63);
-    colors.accent_pressed = tone(if dark { 0.83 } else { 0.21 }, 0.63);
-    colors.surface_selected = tone(if dark { 0.25 } else { 0.91 }, 0.24);
-    colors.on_selected = tone(if dark { 0.87 } else { 0.25 }, 0.52);
-    colors.focus_ring = tone(if dark { 0.78 } else { 0.31 }, 0.67);
-    colors.memory_used = colors.accent;
-    colors.memory_allocated = tone(if dark { 0.87 } else { 0.62 }, 0.37);
-    colors
 }
 
 impl AppShell {

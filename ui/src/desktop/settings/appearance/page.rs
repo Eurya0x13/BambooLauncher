@@ -6,7 +6,7 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, ControlSize, FormDialog, IconName, control_glyph, icon,
-    menu_field, palette, square_slider, text_field, toggle, tokens::*,
+    menu_field, palette, segmented, square_slider, text_field, toggle, tokens::*,
 };
 use crate::desktop::widgets::{column, focus_text_on_desktop, mark, muted, row};
 
@@ -29,27 +29,23 @@ impl AppShell {
         let surface = state.workspace_surface(cx);
         let narrow = width < px(760.) * state.ui_scale();
 
-        let modes = row().flex_wrap().children(
-            [
-                ThemePreference::Light,
-                ThemePreference::Dark,
-                ThemePreference::System,
-            ]
-            .map(|mode| {
-                let (id, label, glyph) = match mode {
-                    ThemePreference::Light => ("light", tr!("浅色"), IconName::Sun),
-                    ThemePreference::Dark => ("dark", tr!("深色"), IconName::Moon),
-                    ThemePreference::System => ("system", tr!("跟随系统"), IconName::Monitor),
-                };
-
-                Button::labeled_icon(id, label, glyph)
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .selected_on_panel(mode == saved.mode, surface)
-                    .on_click(
-                        cx.listener(move |view, _, window, cx| view.set_theme(mode, window, cx)),
-                    )
+        let choices = [
+            (ThemePreference::Light, tr!("浅色"), IconName::Sun),
+            (ThemePreference::Dark, tr!("深色"), IconName::Moon),
+            (ThemePreference::System, tr!("跟随系统"), IconName::Monitor),
+        ];
+        let modes = segmented(
+            "appearance-mode",
+            tr!("显示模式"),
+            &choices.map(|(_, label, glyph)| (Some(glyph), label)),
+            choices
+                .iter()
+                .position(|(mode, ..)| *mode == saved.mode)
+                .unwrap_or(0),
+            cx.listener(move |view, index: &usize, window, cx| {
+                view.set_theme(choices[*index].0, window, cx)
             }),
+            cx,
         );
         let swatches =
             row()
@@ -104,15 +100,12 @@ impl AppShell {
         .on_click(cx.listener(|view, _, window, cx| view.open_accent_dialog(window, cx)));
         let theme = column()
             .gap_0()
-            .child(
-                setting_row(
-                    tr!("显示模式"),
-                    tr!("跟随系统时，界面随设备外观自动切换。"),
-                    modes,
-                    cx,
-                )
-                .border_t(px(0.)),
-            )
+            .child(setting_row(
+                tr!("显示模式"),
+                tr!("跟随系统时，界面随设备外观自动切换。"),
+                modes,
+                cx,
+            ))
             .child(setting_row(
                 tr!("主题配色"),
                 tr!("8 款预设颜色"),
@@ -138,36 +131,37 @@ impl AppShell {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        setting_row(
-                            tr!("界面缩放"),
-                            "",
-                            range_control(
-                                &state.scale,
-                                "界面缩放",
-                                format!("{:.0}%", state.scale.state.read(cx).value().end()),
-                                true,
-                            ),
-                            cx,
-                        )
-                        .border_t(px(0.)),
-                    )
+                    .child(setting_row(
+                        tr!("界面缩放"),
+                        "",
+                        range_control(
+                            &state.scale,
+                            "界面缩放",
+                            format!("{:.0}%", state.scale.state.read(cx).value().end()),
+                            true,
+                        ),
+                        cx,
+                    ))
                     .child(setting_row(
                         tr!("实例默认视图"),
                         "",
-                        row().gap(SPACE_S2).children(
-                            [(InstanceView::Grid, "网格"), (InstanceView::List, "列表")].map(
-                                |(value, label)| {
-                                    Button::new(label, tr!(label))
-                                        .tile()
-                                        .variant(ButtonVariant::Outline)
-                                        .selected_on_panel(value == saved.instance_view, surface)
-                                        .on_click(cx.listener(move |view, _, _, cx| {
-                                            view.appearance.saved.instance_view = value;
-                                            view.save_appearance(cx);
-                                        }))
-                                },
-                            ),
+                        segmented(
+                            "appearance-instance-view",
+                            tr!("实例默认视图"),
+                            &[
+                                (Some(IconName::LayoutGrid), tr!("网格")),
+                                (Some(IconName::List), tr!("列表")),
+                            ],
+                            usize::from(saved.instance_view == InstanceView::List),
+                            cx.listener(|view, index: &usize, _, cx| {
+                                view.appearance.saved.instance_view = if *index == 0 {
+                                    InstanceView::Grid
+                                } else {
+                                    InstanceView::List
+                                };
+                                view.save_appearance(cx);
+                            }),
+                            cx,
                         ),
                         cx,
                     ))
@@ -190,31 +184,31 @@ impl AppShell {
             .child(
                 column()
                     .gap(SPACE_S2)
-                    .p(SPACE_S4)
+                    .py(SPACE_S4)
                     .border_color(colors.border)
-                    .when_else(
-                        narrow,
-                        |panel| panel.border_t(STROKE_DIVIDER),
-                        |panel| panel.w(px(310.)).border_l(STROKE_DIVIDER),
-                    )
+                    .border_t(STROKE_DIVIDER)
+                    .when(!narrow, |panel| {
+                        panel
+                            .w(px(334.))
+                            .pl(SPACE_S6)
+                            .ml(SPACE_S6)
+                            .border_l(STROKE_DIVIDER)
+                    })
                     .child(TEXT_LABEL.apply(div().child(tr!("实例预览"))))
                     .child(self.instance_view_preview(cx)),
             );
 
         let font_motion = column()
             .gap_0()
-            .child(
-                setting_row(
-                    tr!("自定义字体"),
-                    tr!("Google Sans - TTF 和 OTF 支持待接入。"),
-                    Button::new("appearance-font", tr!("选择字体"))
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .state(ButtonState::disabled_if(true)),
-                    cx,
-                )
-                .border_t(px(0.)),
-            )
+            .child(setting_row(
+                tr!("自定义字体"),
+                tr!("Google Sans - TTF 和 OTF 支持待接入。"),
+                Button::new("appearance-font", tr!("选择字体"))
+                    .tile()
+                    .variant(ButtonVariant::Outline)
+                    .state(ButtonState::disabled_if(true)),
+                cx,
+            ))
             .child(setting_row(
                 tr!("减弱动画"),
                 tr!("即时切换页面和控件，保留进度提示。首次使用时跟随系统。"),
@@ -233,27 +227,24 @@ impl AppShell {
                 ),
                 cx,
             ));
-        let material = column().gap_0().child(
-            setting_row(
+        let material = column().gap_0().child(setting_row(
+            tr!("窗口材质"),
+            tr!("当前使用默认材质。亚克力和云母待接入，需系统支持。"),
+            Button::with_content(
+                "appearance-window-material",
                 tr!("窗口材质"),
-                tr!("当前使用默认材质。亚克力和云母待接入，需系统支持。"),
-                Button::with_content(
-                    "appearance-window-material",
-                    tr!("窗口材质"),
-                    row()
-                        .w_full()
-                        .justify_between()
-                        .child(tr!("默认"))
-                        .child(icon(IconName::ChevronDown)),
-                )
-                .tile()
-                .min_width(px(150.))
-                .variant(ButtonVariant::Outline)
-                .state(ButtonState::disabled_if(true)),
-                cx,
+                row()
+                    .w_full()
+                    .justify_between()
+                    .child(tr!("默认"))
+                    .child(icon(IconName::ChevronDown)),
             )
-            .border_t(px(0.)),
-        );
+            .tile()
+            .min_width(px(150.))
+            .variant(ButtonVariant::Outline)
+            .state(ButtonState::disabled_if(true)),
+            cx,
+        ));
         #[cfg(not(target_os = "android"))]
         let material = {
             use super::LaunchAction;
@@ -300,27 +291,34 @@ impl AppShell {
         column()
             .w_full()
             .gap(SPACE_S4)
-            .child(self.settings_group("01", tr!("界面主题"), cx).child(theme))
+            .child(
+                self.settings_group(IconName::Sun, tr!("界面主题"), cx)
+                    .child(theme),
+            )
             .child(self.wallpaper_section(cx))
             .child(
-                self.settings_group("03", tr!("布局与显示"), cx)
+                self.settings_group(IconName::PanelsTopLeft, tr!("布局与显示"), cx)
                     .child(display),
             )
             .child(
-                self.settings_group("04", tr!("字体与动效"), cx)
-                    .child(font_motion),
+                self.settings_columns(
+                    width,
+                    self.settings_group(IconName::ScrollText, tr!("字体与动效"), cx)
+                        .child(font_motion),
+                    self.settings_group(IconName::Monitor, tr!("窗口"), cx)
+                        .child(material),
+                ),
             )
-            .child(self.settings_group("05", tr!("窗口"), cx).child(material))
     }
 
     fn wallpaper_section(&self, cx: &Context<Self>) -> Div {
         let state = &self.appearance;
         let saved = state.saved;
         let enabled = saved.background != Background::Solid;
-        let content = column()
-            .gap_0()
-            .child(
-                setting_row(
+        let content =
+            column()
+                .gap_0()
+                .child(setting_row(
                     tr!("背景来源"),
                     match saved.background {
                         Background::Solid => tr!("使用当前主题的背景色。"),
@@ -347,33 +345,31 @@ impl AppShell {
                             cx,
                         ))),
                     cx,
-                )
-                .border_t(px(0.)),
-            )
-            .child(setting_row(
-                tr!("背景不透明度"),
-                "",
-                range_control(
-                    &state.opacity,
-                    "背景不透明度",
-                    format!("{}%", saved.opacity),
-                    enabled,
-                ),
-                cx,
-            ))
-            .child(setting_row(
-                tr!("背景模糊"),
-                "",
-                range_control(
-                    &state.blur,
-                    "背景模糊",
-                    format!("{} px", saved.blur),
-                    enabled,
-                ),
-                cx,
-            ));
+                ))
+                .child(setting_row(
+                    tr!("背景不透明度"),
+                    "",
+                    range_control(
+                        &state.opacity,
+                        "背景不透明度",
+                        format!("{}%", saved.opacity),
+                        enabled,
+                    ),
+                    cx,
+                ))
+                .child(setting_row(
+                    tr!("背景模糊"),
+                    "",
+                    range_control(
+                        &state.blur,
+                        "背景模糊",
+                        format!("{} px", saved.blur),
+                        enabled,
+                    ),
+                    cx,
+                ));
 
-        self.settings_group("02", tr!("背景与壁纸"), cx)
+        self.settings_group(IconName::Image, tr!("背景与壁纸"), cx)
             .child(content)
     }
 
@@ -389,6 +385,7 @@ impl AppShell {
                         .flex_1()
                         .min_w_0()
                         .p(SPACE_S2)
+                        .rounded(RADIUS_CONTROL)
                         .border(STROKE_DIVIDER)
                         .border_color(palette(cx).border)
                         .child(instance_sample(index, compact, true, cx))
@@ -402,6 +399,7 @@ impl AppShell {
 
         column()
             .gap_0()
+            .rounded(RADIUS_CONTROL)
             .border(STROKE_CONTROL)
             .border_color(colors.border_control)
             .children((0..PREVIEW_INSTANCES.len()).map(|index| {
@@ -496,6 +494,7 @@ impl AppShell {
         let current = row()
             .min_h(px(52.))
             .px(SPACE_S3)
+            .rounded(RADIUS_CONTROL)
             .border(STROKE_CONTROL)
             .border_color(colors.accent)
             .bg(colors.surface_selected)
@@ -627,7 +626,7 @@ impl AppShell {
 }
 
 fn color_chip(seed: u32) -> Div {
-    div().size(ui_length(px(24.))).bg(rgb(seed))
+    div().size(ui_length(px(24.))).rounded_full().bg(rgb(seed))
 }
 
 fn swatch(seed: u32, selected: bool, cx: &App) -> Div {
@@ -650,6 +649,7 @@ fn swatch(seed: u32, selected: bool, cx: &App) -> Div {
 
     div()
         .size(ui_length(px(32.)))
+        .rounded_full()
         .flex()
         .items_center()
         .justify_center()

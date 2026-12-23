@@ -86,30 +86,29 @@ fn landscape_reserves_the_cutout_once_on_either_edge() {
     let left = WorkspaceLayout::new(px(800.), px(360.), px(28.), px(0.), true);
     let right = WorkspaceLayout::new(px(800.), px(360.), px(0.), px(28.), true);
     assert!(left.compact && left.short);
-    assert_eq!(left.sidebar, px(172.));
-    assert_eq!(left.width, px(628.));
+    assert_eq!(left.width, px(772.));
     assert_eq!(right.width, left.width);
     assert!(!left.stack_overview(1.));
     assert!(!left.stack_account(1.));
-    assert!(left.stack_overview(1.1));
-    assert!(left.stack_account(1.25));
+    assert!(left.stack_overview(1.3));
+    assert!(left.stack_account(1.4));
 }
 
 #[test]
 fn small_landscape_can_stack_independently_of_header_height() {
     use gpui_kit::px;
-    let phone = WorkspaceLayout::new(px(640.), px(360.), px(0.), px(0.), true);
+    let phone = WorkspaceLayout::new(px(540.), px(360.), px(0.), px(0.), true);
     assert!(phone.stack_overview(1.) && phone.stack_account(1.));
-    let split = WorkspaceLayout::new(px(720.), px(440.), px(0.), px(0.), true);
+    let split = WorkspaceLayout::new(px(590.), px(440.), px(0.), px(0.), true);
     assert!(split.compact && !split.short);
     assert!(split.stack_overview(1.));
     assert!(!split.stack_account(1.));
     let tablet = WorkspaceLayout::new(px(840.), px(420.), px(0.), px(0.), true);
     assert!(!tablet.compact && !tablet.short);
-    assert_eq!(tablet.sidebar, SHELL_SIDEBAR_WIDTH);
+    assert_eq!(tablet.width, px(840.));
     let desktop = WorkspaceLayout::new(px(1280.), px(360.), px(0.), px(0.), false);
     assert!(!desktop.short && !desktop.compact);
-    assert_eq!(desktop.sidebar, SHELL_SIDEBAR_WIDTH);
+    assert_eq!(desktop.width, px(1280.));
 }
 
 #[test]
@@ -150,12 +149,12 @@ fn resource_panes_use_available_width_and_ui_scale_on_android() {
     use gpui_kit::px;
 
     for (left, right) in [(28., 0.), (0., 28.)] {
-        let layout = WorkspaceLayout::new(px(800.), px(360.), px(left), px(right), true);
+        let layout = WorkspaceLayout::new(px(740.), px(360.), px(left), px(right), true);
         assert!(layout.single_pane_resources(1.));
     }
     let wide = WorkspaceLayout::new(px(900.), px(360.), px(0.), px(0.), true);
     assert!(!wide.single_pane_resources(1.));
-    assert!(wide.single_pane_resources(1.1));
+    assert!(wide.single_pane_resources(1.3));
     let desktop = WorkspaceLayout::new(px(1280.), px(480.), px(0.), px(0.), false);
     assert!(!desktop.single_pane_resources(1.5));
 }

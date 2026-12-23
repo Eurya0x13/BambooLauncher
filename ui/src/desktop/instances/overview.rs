@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     design_system::inline_icon,
-    desktop::{settings::game::graphics_api_label, widgets::configuration_row},
+    desktop::{
+        settings::game::graphics_api_label,
+        widgets::{configuration_row, kind_icon},
+    },
     minecraft::settings::{MemoryMode, Priority},
 };
 
@@ -14,10 +17,15 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Div {
         let colors = palette(cx);
+        let heading = if self.appearance.staged {
+            tr!("版本与加载器")
+        } else {
+            tr!("运行配置")
+        };
         let configuration = self
             .detail_tile(!spacious, cx)
             .child(
-                self.detail_section("01", tr!("运行配置"), cx).child(
+                self.detail_section(IconName::Cpu, heading, cx).child(
                     self.instance_configuration_actions(instance, cx)
                         .flex_wrap(),
                 ),
@@ -32,6 +40,11 @@ impl AppShell {
         } else {
             configuration
         };
+
+        // Tiles beside the panel already list the installed content.
+        if self.appearance.staged {
+            return configuration;
+        }
 
         let enabled = instance.mods.iter().filter(|item| item.enabled).count();
         let count = instance.available_mod_updates();
@@ -81,13 +94,7 @@ impl AppShell {
                     .border_t(STROKE_DIVIDER)
                     .border_color(self.appearance.workspace_divider(cx))
                     .children(pair.iter().enumerate().map(|(index, &kind)| {
-                        let glyph = match kind {
-                            ResourceKind::Texture => IconName::Image,
-                            ResourceKind::Shader => IconName::Sun,
-                            ResourceKind::Data => IconName::Database,
-                            ResourceKind::World => IconName::Globe,
-                            _ => unreachable!("only installed content is shown"),
-                        };
+                        let glyph = kind_icon(kind);
                         let (count, names) = instance.content_summary(kind);
 
                         let label = if spacious {
@@ -139,7 +146,7 @@ impl AppShell {
             }));
         let installed = self
             .detail_tile(!spacious, cx)
-            .child(self.detail_section(if spacious { "03" } else { "02" }, tr!("内容管理"), cx))
+            .child(self.detail_section(IconName::Boxes, tr!("内容管理"), cx))
             .child(mods)
             .child(content);
 
@@ -170,15 +177,16 @@ impl AppShell {
 
         self.detail_tile(false, cx)
             .child(
-                self.detail_section("02", tr!("启动设置"), cx).child(
-                    Button::new("overview-settings", tr!("编辑设置"))
-                        .tile()
-                        .size(ControlSize::Small)
-                        .variant(ButtonVariant::Outline)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.set_detail_tab(DetailTab::Settings, window, cx)
-                        })),
-                ),
+                self.detail_section(IconName::Play, tr!("启动设置"), cx)
+                    .child(
+                        Button::new("overview-settings", tr!("编辑设置"))
+                            .tile()
+                            .size(ControlSize::Small)
+                            .variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.set_detail_tab(DetailTab::Settings, window, cx)
+                            })),
+                    ),
             )
             .child(
                 column()

@@ -5,10 +5,6 @@ use crate::desktop::home::{effects::glyph, palette};
 use gpui_kit::component::{input::Input, select::Select};
 use gpui_kit::{KeyDownEvent, base::GlobalState};
 
-use crate::design_system::Spring;
-use gpui_kit::{Bounds, Hsla, Pixels, RenderOnce, canvas, fill, point, size};
-use std::{cell::Cell, rc::Rc, time::Duration, time::Instant};
-
 impl AppShell {
     pub(in crate::desktop) fn instance_keys(
         &mut self,
@@ -149,93 +145,5 @@ impl AppShell {
         })
         .track_focus(&self.instance_list.create_focus)
         .on_click(cx.listener(|view, _, window, cx| view.compose_home(None, window, cx)))
-    }
-}
-
-/// The marker is painted behind the buttons, using the active button's actual
-/// prepaint bounds. Labels and update counts can change size in any language.
-#[derive(IntoElement, Clone)]
-pub(super) struct Indicator {
-    selection: usize,
-    underline: bool,
-    color: Hsla,
-    measured: Rc<Cell<Option<Bounds<Pixels>>>>,
-}
-
-impl Indicator {
-    pub(super) fn new(selection: usize, underline: bool, color: Hsla) -> Self {
-        Self {
-            selection,
-            underline,
-            color,
-            measured: Rc::default(),
-        }
-    }
-
-    pub(super) fn target(self) -> impl IntoElement {
-        canvas(
-            move |bounds, _, _| self.measured.set(Some(bounds)),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
-    }
-}
-
-impl RenderOnce for Indicator {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = if self.underline {
-            "scope-bar"
-        } else {
-            "view-slide"
-        };
-        let position = window.use_keyed_state(id, cx, |_, _| {
-            Cell::<Option<(usize, [Spring; 2])>>::default()
-        });
-
-        canvas(
-            |_, _, _| (),
-            move |bounds, _, window, cx| {
-                let Some(tab) = self.measured.get() else {
-                    return;
-                };
-                let now = Instant::now();
-                let state = position.read(cx);
-                let target = [
-                    f32::from(tab.left() - bounds.left()),
-                    f32::from(tab.size.width),
-                ];
-                let tracks = std::array::from_fn(|i| {
-                    if let Some((old, prev)) = state.get()
-                        && !cx.reduce_motion()
-                        && (old != self.selection || prev[i].target() == target[i])
-                    {
-                        let ms = if self.underline { [360, 300][i] } else { 260 };
-                        return prev[i].aim(target[i], now, Duration::from_millis(ms));
-                    }
-                    Spring::rest(target[i], now)
-                });
-                state.set(Some((self.selection, tracks)));
-                if tracks.iter().any(|track| track.moving(now)) {
-                    window.request_animation_frame();
-                }
-
-                let [left, width] = tracks.map(|s| px(s.position(now)));
-                let height = if self.underline {
-                    px(2.5)
-                } else {
-                    tab.size.height
-                };
-                let at = point(bounds.left() + left, tab.bottom() - height);
-                let rect = Bounds::new(at, size(width, height));
-                if self.underline {
-                    window.paint_quad(fill(rect, self.color));
-                } else {
-                    Curve::Chip.paint(rect, self.color, window);
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
     }
 }

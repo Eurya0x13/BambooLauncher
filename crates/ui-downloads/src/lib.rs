@@ -5,8 +5,8 @@ pub mod persistence;
 
 use bamboo_design::{
     design_system::{
-        Button, ButtonState, ButtonVariant, ControlSize, IconName, StatusTone, loading_indicator,
-        palette, progress, scaled_icon, state_feedback, status, tokens::*,
+        Button, ButtonState, ButtonVariant, ControlSize, StatusTone, loading_indicator, palette,
+        progress, state_feedback, status, tokens::*,
     },
     page_scaffold::PageScaffold,
 };
@@ -20,13 +20,11 @@ use bamboo_ui_model::{
     model::{ItemId, Library},
 };
 use bamboo_ui_store::store;
-use bamboo_ui_widgets::{
-    Dispatch, SIDEBAR_CARD_HEIGHT, SIDEBAR_SWITCH_WIDTH, column, empty, muted, panel_on, row,
-};
+use bamboo_ui_widgets::{Dispatch, column, empty, muted, panel_on, row};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Div, Hsla, InteractiveElement as _, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, div,
+    App, Hsla, InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
+    Styled as _, div,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Instant};
@@ -81,11 +79,11 @@ impl Download {
         }
     }
 
-    pub fn sidebar_summary(&self) -> (&str, String) {
+    pub fn task_summary(&self) -> (&str, String) {
         (&self.title, self.feedback())
     }
 
-    pub fn sidebar_priority(&self) -> u8 {
+    pub fn task_priority(&self) -> u8 {
         match self.state {
             DownloadState::Running {
                 cancelling: true, ..
@@ -534,113 +532,6 @@ pub struct DownloadPage<'a> {
 }
 
 impl DownloadPage<'_> {
-    pub fn download_card(&self, job: &Download, scale: f32, compact: bool, cx: &App) -> Div {
-        let colors = palette(cx);
-        let id = job.id;
-        let extra = self.downloads.len() - 1;
-        let feedback = job.feedback();
-        let failed = matches!(job.state, DownloadState::Failed(_));
-        let fraction = job.fraction().filter(|_| !failed);
-        let accent = match job.tone() {
-            StatusTone::Danger => colors.danger,
-            StatusTone::Warning => colors.warning,
-            _ => colors.accent,
-        };
-
-        let subtitle = if !compact && extra > 0 {
-            tr_format!(
-                "{feedback} - 另有 {extra} 项",
-                feedback = feedback,
-                extra = extra
-            )
-        } else if !failed && let Some(file) = &job.progress.file {
-            format!("{feedback} - {file}")
-        } else {
-            feedback
-        };
-
-        let title = match &job.kind {
-            DownloadKind::Instance { version, .. } | DownloadKind::LoaderChange { version, .. } => {
-                &version.id
-            }
-            _ => &job.title,
-        };
-        let detail = match (&job.state, fraction) {
-            (
-                DownloadState::Running {
-                    paused: false,
-                    cancelling: false,
-                    ..
-                },
-                Some(_),
-            ) => job.percent(),
-            _ => job.stage().to_owned(),
-        };
-        let content = row()
-            .w_full()
-            .gap(SPACE_S2 * scale)
-            .child(state_feedback(
-                job.pause_changed_at,
-                div()
-                    .flex_shrink_0()
-                    .text_color(accent)
-                    .child(scaled_icon(IconName::Download, scale)),
-            ))
-            .child(
-                column()
-                    .flex_1()
-                    .gap(SPACE_S1 * scale / 2.)
-                    .child(div().truncate().child(title.clone()))
-                    .child(
-                        TEXT_CAPTION
-                            .apply_scaled(div().truncate().text_color(accent).child(detail), scale),
-                    )
-                    .when(compact, |labels| {
-                        labels.pr(SIDEBAR_SWITCH_WIDTH - SPACE_S3 * scale)
-                    }),
-            )
-            .when(!compact && extra > 0, |content| {
-                content.child(TEXT_CAPTION.apply_scaled(muted(format!("+{extra}"), cx), scale))
-            });
-
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .child(
-                Button::with_content(
-                    "active-downloads",
-                    tr_format!(
-                        "下载任务，{}，{subtitle}{}",
-                        job.title,
-                        fraction.map_or_else(String::new, |_| format!("，{}", job.percent())),
-                        subtitle = subtitle
-                    ),
-                    content,
-                )
-                .layout_scale(scale)
-                .fill_height(SIDEBAR_CARD_HEIGHT / scale)
-                .tile()
-                .full_width()
-                .variant(ButtonVariant::Outline)
-                .on_click(self.actions.click(Action::Open(id))),
-            )
-            .when_some(fraction, |tile, fraction| {
-                tile.child(
-                    div()
-                        .absolute()
-                        .bottom(STROKE_DIVIDER)
-                        .left(STROKE_DIVIDER)
-                        .right(STROKE_DIVIDER)
-                        .child(
-                            progress(("tile-progress", id), tr!("活动下载文件进度"), fraction, cx)
-                                .h(INSTALL_TILE_METER_HEIGHT * scale)
-                                .border(gpui_kit::Pixels::ZERO),
-                        ),
-                )
-            })
-    }
-
     pub fn download_page(&self, id: ItemId, cx: &App) -> PageScaffold {
         let back = Button::back("back-from-download", self.parent.title())
             .on_click(self.actions.click(Action::Back));
@@ -1077,20 +968,23 @@ impl DownloadPage<'_> {
                                 .border_t(STROKE_DIVIDER)
                                 .border_color(colors.border)
                                 .when(current, |row| {
-                                    row.bg(selection_fill).child(state_feedback(
-                                        job.pause_changed_at,
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .top_0()
-                                            .bottom_0()
-                                            .w(STROKE_SELECTION)
-                                            .bg(if paused && !cancelling {
-                                                colors.warning
-                                            } else {
-                                                colors.accent
-                                            }),
-                                    ))
+                                    row.rounded(RADIUS_CONTROL).bg(selection_fill).child(
+                                        state_feedback(
+                                            job.pause_changed_at,
+                                            div()
+                                                .absolute()
+                                                .left(STROKE_SELECTION)
+                                                .top(gpui_kit::relative(0.3))
+                                                .bottom(gpui_kit::relative(0.3))
+                                                .w(STROKE_SELECTION)
+                                                .rounded_full()
+                                                .bg(if paused && !cancelling {
+                                                    colors.warning
+                                                } else {
+                                                    colors.accent
+                                                }),
+                                        ),
+                                    )
                                 })
                                 .child(TEXT_BODY.apply(
                                     div().min_w_0().flex_1().child(job.kind.queue_label(stage)),

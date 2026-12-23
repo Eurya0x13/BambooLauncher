@@ -288,14 +288,7 @@ impl AppShell {
                 None => (StatusTone::Neutral, tr!("等待检查")),
             };
 
-            let mark = div()
-                .size(BUTTON_SMALL)
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(colors.surface_selected)
-                .text_color(colors.accent);
+            let mark = crate::desktop::widgets::icon_tile(BUTTON_SMALL, cx);
 
             let mark = if active {
                 mark.child(crate::design_system::loading_spinner(ICON_MEDIUM, cx))
@@ -305,6 +298,7 @@ impl AppShell {
 
             let mut item = row()
                 .w_full()
+                .rounded(RADIUS_CONTROL)
                 .border(STROKE_CONTROL)
                 .border_color(colors.border)
                 .p(SPACE_S3)

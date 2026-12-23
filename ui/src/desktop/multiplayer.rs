@@ -16,6 +16,7 @@ use gpui_kit::{Context, Focusable as _, ScrollHandle, Window};
 use uuid::Uuid;
 
 mod rooms;
+mod stage;
 
 pub(super) use bamboo_ui_multiplayer::Multiplayer;
 use bamboo_ui_multiplayer::{Action, MultiplayerTab, Page, Ping, SavedServer};
@@ -48,6 +49,7 @@ pub(super) fn new(window: &mut Window, cx: &mut Context<AppShell>) -> Multiplaye
         pings: HashMap::new(),
         read_error: None,
         room: bamboo_ui_multiplayer::RoomPage::new(window, cx),
+        figures: HashMap::new(),
     }
 }
 
@@ -72,6 +74,9 @@ impl AppShell {
     pub(super) fn prepare_multiplayer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "android")]
         self.restore_room(window, cx);
+
+        // The skins may have changed since the last visit.
+        self.multiplayer.figures.clear();
 
         let selected = self.multiplayer_instance(cx);
         let instances: Vec<_> = self

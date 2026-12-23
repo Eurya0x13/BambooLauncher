@@ -87,6 +87,11 @@ impl AppShell {
                 options.insert(0, Action::Landscape);
             }
 
+            // The page itself already shows both.
+            if view.appearance.staged {
+                options.retain(|action| !matches!(action, Action::Launch | Action::Details));
+            }
+
             options
                 .into_iter()
                 .enumerate()

@@ -1,6 +1,7 @@
 mod appearance;
 pub(super) use bamboo_ui_accounts::head as account_head;
 mod external;
+mod stage;
 
 use std::{
     collections::HashMap,
@@ -156,11 +157,25 @@ pub(super) struct AccountPage {
     add_focus: FocusHandle,
     row_focus: HashMap<ItemId, FocusHandle>,
     sessions: HashMap<ItemId, SessionState>,
+    query: Entity<InputState>,
+    filter: Option<AccountKind>,
+    /// The scene panel shows every account instead of the wardrobe.
+    listing: bool,
+    /// The account on the scene. The active account stands there by default.
+    subject: Option<ItemId>,
 }
 
 impl AccountPage {
-    pub(super) fn new(accounts: &[Account], cx: &mut Context<AppShell>) -> Self {
+    pub(super) fn new(
+        accounts: &[Account],
+        window: &mut Window,
+        cx: &mut Context<AppShell>,
+    ) -> Self {
         Self {
+            query: input("搜索玩家名称", window, cx, |_, _| {}),
+            filter: None,
+            listing: false,
+            subject: None,
             editor: None,
             appearance: None,
             add_focus: cx.focus_handle(),
@@ -197,7 +212,15 @@ impl AppShell {
     fn account_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Add => self.open_account_editor(window, cx),
-            Action::Select(id) => self.select_account(id, cx),
+            Action::Select(id) => {
+                self.accounts.subject = None;
+                self.select_account(id, cx);
+            }
+            Action::Appearance(id) if self.appearance.staged => {
+                self.accounts.subject = Some(id);
+                self.accounts.listing = false;
+                cx.notify();
+            }
             Action::Appearance(id) => self.open_appearance(id, window, cx),
             Action::Rename(id) => self.rename_account(id, window, cx),
             Action::Retry(id) => self.restore_account_session(id, cx),
@@ -488,6 +511,7 @@ impl AppShell {
                         .flex_wrap()
                         .justify_between()
                         .p(SPACE_S2)
+                        .rounded(RADIUS_CONTROL)
                         .bg(colors.surface_selected)
                         .child(
                             column()

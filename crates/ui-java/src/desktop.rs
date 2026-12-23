@@ -88,7 +88,6 @@ impl Panel<'_> {
 
         panel
             .gap_0()
-            .py(SPACE_S2)
             .child(heading_section.child(counter))
             .children(settings.error.map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
@@ -123,7 +122,6 @@ impl Panel<'_> {
                                     tr!("暂无 Java 运行时。可添加自定义路径或下载 JRE。"),
                                     cx,
                                 ))
-                                .px(SPACE_S4)
                                 .py(SPACE_S4)
                                 .border_t(STROKE_DIVIDER)
                                 .border_color(colors.border)

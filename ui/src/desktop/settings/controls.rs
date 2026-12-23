@@ -10,12 +10,12 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, SelectEvent,
-    SelectFieldState, icon, new_select, palette, square_slider, tabs, toggle, tokens::*,
+    SelectFieldState, icon, new_select, palette, segmented, square_slider, tabs, toggle, tokens::*,
 };
 use crate::desktop::app_shell::AppShell;
 use crate::desktop::widgets::{column, muted, row};
 
-use super::game::{card, menu, setting_group, setting_row};
+use super::game::{menu, setting_group, setting_row};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum ControlSubTab {
@@ -320,7 +320,6 @@ impl AppShell {
     }
 
     pub(super) fn controls_page(&self, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
-        let surface = self.appearance.workspace_surface(cx);
         let narrow = width < px(440.) * self.appearance.ui_scale();
         let sub_tabs = [
             (ControlSubTab::Mode, tr!("操作模式")),
@@ -353,10 +352,10 @@ impl AppShell {
                 col.child(self.controls_mode_section(narrow, cx))
             })
             .when(self.controls.sub_tab == ControlSubTab::Sensitivity, |col| {
-                col.child(self.controls_sensitivity_section(surface, cx))
+                col.child(self.controls_sensitivity_section(cx))
             })
             .when(self.controls.sub_tab == ControlSubTab::Interaction, |col| {
-                col.child(self.controls_interaction_section(surface, cx))
+                col.child(self.controls_interaction_section(cx))
             })
     }
 
@@ -381,65 +380,69 @@ impl AppShell {
             ),
         ];
 
-        let modes = self.settings_group("01", tr!("操作模式"), cx).children(
-            presets
-                .into_iter()
-                .enumerate()
-                .map(|(index, (kind, title, desc))| {
-                    let selected = active.preset == kind;
-                    let id = match kind {
-                        PresetKind::TwoFinger => "preset-two-finger",
-                        PresetKind::FourFinger => "preset-four-finger",
-                        PresetKind::ClassicDpad => "preset-classic-dpad",
-                        PresetKind::Custom => "preset-custom",
-                    };
-                    let content = row()
-                        .w_full()
-                        .when(!narrow, |r| {
-                            r.child(
-                                div()
-                                    .w(px(96.))
-                                    .flex_shrink_0()
-                                    .child(preset_schematic(kind, selected, cx)),
+        let modes = self
+            .settings_group(IconName::Hand, tr!("操作模式"), cx)
+            .children(
+                presets
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (kind, title, desc))| {
+                        let selected = active.preset == kind;
+                        let id = match kind {
+                            PresetKind::TwoFinger => "preset-two-finger",
+                            PresetKind::FourFinger => "preset-four-finger",
+                            PresetKind::ClassicDpad => "preset-classic-dpad",
+                            PresetKind::Custom => "preset-custom",
+                        };
+                        let content = row()
+                            .w_full()
+                            .when(!narrow, |r| {
+                                r.child(
+                                    div()
+                                        .w(px(96.))
+                                        .flex_shrink_0()
+                                        .child(preset_schematic(kind, selected, cx)),
+                                )
+                            })
+                            .child(
+                                column()
+                                    .flex_1()
+                                    .gap(SPACE_S1)
+                                    .child(TEXT_LABEL.apply(div().child(title)))
+                                    .child(TEXT_CAPTION.apply(muted(desc, cx).whitespace_normal())),
                             )
-                        })
-                        .child(
-                            column()
-                                .flex_1()
-                                .gap(SPACE_S1)
-                                .child(TEXT_LABEL.apply(div().child(title)))
-                                .child(TEXT_CAPTION.apply(muted(desc, cx).whitespace_normal())),
-                        )
-                        .child(
-                            div()
-                                .w(SPACE_S4)
-                                .flex_shrink_0()
-                                .text_color(colors.accent)
-                                .children(selected.then(|| icon(IconName::Check))),
-                        );
+                            .child(
+                                div()
+                                    .w(SPACE_S4)
+                                    .flex_shrink_0()
+                                    .text_color(colors.accent)
+                                    .children(selected.then(|| icon(IconName::Check))),
+                            );
 
-                    div()
-                        .when(index > 0, |d| {
-                            d.border_t(STROKE_DIVIDER)
-                                .border_color(self.appearance.workspace_divider(cx))
-                        })
-                        .child(
-                            Button::with_content(id, format!("{title} - {desc}"), content)
-                                .tile()
-                                .full_width()
-                                .variant(ButtonVariant::Ghost)
-                                .padding(SPACE_S2, SPACE_S2)
-                                .selected_row(selected)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    if view.controls.store.active().preset != kind {
-                                        view.controls.store.select_preset(kind, current_language());
-                                        view.controls.sync_profiles(window, cx);
-                                        view.save_touch_controls(cx);
-                                    }
-                                })),
-                        )
-                }),
-        );
+                        div()
+                            .when(index > 0, |d| {
+                                d.border_t(STROKE_DIVIDER)
+                                    .border_color(self.appearance.workspace_divider(cx))
+                            })
+                            .child(
+                                Button::with_content(id, format!("{title} - {desc}"), content)
+                                    .tile()
+                                    .full_width()
+                                    .variant(ButtonVariant::Ghost)
+                                    .padding(SPACE_S2, SPACE_S2)
+                                    .selected_row(selected)
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        if view.controls.store.active().preset != kind {
+                                            view.controls
+                                                .store
+                                                .select_preset(kind, current_language());
+                                            view.controls.sync_profiles(window, cx);
+                                            view.save_touch_controls(cx);
+                                        }
+                                    })),
+                            )
+                    }),
+            );
 
         let profile_actions = row()
             .child(
@@ -496,51 +499,45 @@ impl AppShell {
         );
 
         column().gap(SPACE_S4).child(modes).child(
-            self.settings_group("02", tr!("布局方案"), cx)
-                .child(
-                    setting_row(
-                        tr!("当前"),
-                        &widget_summary,
-                        menu(
-                            "controls-profile",
-                            tr!("布局方案"),
-                            &self.controls.profile,
-                            cx,
-                        ),
+            self.settings_group(IconName::Layers2, tr!("布局方案"), cx)
+                .child(setting_row(
+                    tr!("当前"),
+                    &widget_summary,
+                    menu(
+                        "controls-profile",
+                        tr!("布局方案"),
+                        &self.controls.profile,
                         cx,
-                    )
-                    .border_t(px(0.))
-                    .px_0(),
-                )
-                .child(setting_group(tr!("方案管理"), "", profile_actions, cx).px_0()),
+                    ),
+                    cx,
+                ))
+                .child(setting_group(tr!("方案管理"), "", profile_actions, cx)),
         )
     }
 
-    fn controls_sensitivity_section(
-        &self,
-        surface: gpui_kit::Hsla,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    fn controls_sensitivity_section(&self, cx: &Context<Self>) -> impl IntoElement {
         let look = &self.controls.store.active().look;
-        let accel_modes = row().children(
-            [
-                (LookAccelMode::Fixed, "accel-fixed", tr!("固定速度")),
-                (LookAccelMode::Distance, "accel-distance", tr!("距离加速")),
-                (LookAccelMode::Speed, "accel-speed", tr!("速度加速")),
-            ]
-            .map(|(mode, id, label)| {
-                Button::new(id, label)
-                    .tile()
-                    .variant(ButtonVariant::Outline)
-                    .selected_on_panel(look.accel_mode == mode, surface)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.controls.store.active_mut().look.accel_mode = mode;
-                        view.save_touch_controls(cx);
-                    }))
+        let modes = [
+            (LookAccelMode::Fixed, tr!("固定速度")),
+            (LookAccelMode::Distance, tr!("距离加速")),
+            (LookAccelMode::Speed, tr!("速度加速")),
+        ];
+        let accel_modes = row().child(segmented(
+            "controls-acceleration",
+            tr!("转向加速模式"),
+            &modes.map(|(_, label)| (None, label)),
+            modes
+                .iter()
+                .position(|(mode, _)| *mode == look.accel_mode)
+                .unwrap_or(0),
+            cx.listener(move |view, index: &usize, _, cx| {
+                view.controls.store.active_mut().look.accel_mode = modes[*index].0;
+                view.save_touch_controls(cx);
             }),
-        );
+            cx,
+        ));
 
-        card(surface, cx)
+        self.settings_group(IconName::Eye, tr!("视角灵敏度"), cx)
             .child(setting_row(
                 tr!("水平灵敏度（X 轴）"),
                 tr!("按屏幕物理 dp 归一化，换不同分辨率设备手感保持一致。"),
@@ -624,11 +621,7 @@ impl AppShell {
             ))
     }
 
-    fn controls_interaction_section(
-        &self,
-        surface: gpui_kit::Hsla,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    fn controls_interaction_section(&self, cx: &Context<Self>) -> impl IntoElement {
         let active = self.controls.store.active();
         let look = &active.look;
         let joystick = active.joystick();
@@ -637,7 +630,7 @@ impl AppShell {
             .iter()
             .any(|w| w.kind == WidgetKind::Button && w.drag_look);
 
-        let mut panel = card(surface, cx);
+        let mut panel = self.settings_group(IconName::Hand, tr!("按键与交互"), cx);
 
         if let Some(joy) = joystick {
             let floating = joy.floating;
@@ -648,36 +641,20 @@ impl AppShell {
                 .child(setting_row(
                     tr!("摇杆定位方式"),
                     tr!("浮动模式在左半屏任意落点生成圆心，几乎不会按空。"),
-                    row()
-                        .gap(SPACE_S2)
-                        .child(
-                            Button::new("joy-floating", tr!("浮动跟随"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .selected_on_panel(floating, surface)
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    if let Some(j) = view.controls.store.active_mut().joystick_mut()
-                                    {
-                                        j.floating = true;
-                                    }
+                    segmented(
+                        "controls-joystick",
+                        tr!("摇杆定位方式"),
+                        &[(None, tr!("浮动跟随")), (None, tr!("固定圆心"))],
+                        usize::from(!floating),
+                        cx.listener(|view, index: &usize, _, cx| {
+                            if let Some(j) = view.controls.store.active_mut().joystick_mut() {
+                                j.floating = *index == 0;
+                            }
 
-                                    view.save_touch_controls(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("joy-fixed", tr!("固定圆心"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .selected_on_panel(!floating, surface)
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    if let Some(j) = view.controls.store.active_mut().joystick_mut()
-                                    {
-                                        j.floating = false;
-                                    }
-
-                                    view.save_touch_controls(cx);
-                                })),
-                        ),
+                            view.save_touch_controls(cx);
+                        }),
+                        cx,
+                    ),
                     cx,
                 ))
                 .child(setting_row(

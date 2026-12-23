@@ -223,9 +223,8 @@ selected_surface = "surface_selected"
 selected_border = "accent"
 
 [components.linear_track]
-height = 10
-radius = "none"
-border = "border_control"
+height = 6
+radius = "full"
 
 [components.slider]
 track = "components.linear_track"
@@ -441,8 +440,7 @@ login_methods = ["microsoft", "offline", "external"]
 [desktop]
 target_os = ["windows", "macos", "linux"]
 minimum_client_area = [1280, 480]
-navigation = "sidebar"
-nav_sidebar_width = 232
+navigation = "topbar"
 topbar_min_height = 56
 control_radius = "none"
 main_padding = "s8"
@@ -464,11 +462,8 @@ portrait_fallback = "compact_single_pane"
 portrait_fallback_status = "pending_validation"
 fallback_below_width_dp = 600
 layout_uses_safe_viewport = true
-compact_sidebar_width_dp = 208
-narrow_sidebar_content_width_dp = 144
 overview_split_workspace_dp = 600
 account_inline_workspace_dp = 552
-compact_sidebar_scale = 0.9
 compact_workspace_scale = 0.8
 field_stroke_dp = 1.5
 topbar_min_height_dp = 38

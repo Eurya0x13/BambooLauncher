@@ -64,6 +64,14 @@ impl CurseForgeBrowser {
         }
     }
 
+    /// Installed files keep the project under this identifier.
+    pub fn record_id(&self, id: u32) -> String {
+        match &self.client {
+            Ok(Some(client)) => client.record_id(id),
+            _ => String::new(),
+        }
+    }
+
     pub fn games(
         &self,
         kind: ProjectType,
@@ -100,19 +108,24 @@ impl CurseForgeBrowser {
             .update(cx, |field, cx| field.set_selected_value(&None, window, cx));
     }
 
-    pub fn refresh_categories(&self, kind: ProjectType, window: &mut Window, cx: &mut App) {
+    pub fn choices(&self, kind: ProjectType) -> Vec<Choice<Option<u32>>> {
         let categories = match self.categories.get(&kind) {
             Some(Remote::Ready(categories)) => categories.as_slice(),
             _ => &[],
         };
+
+        std::iter::once(Choice::localized(None, "全部分类"))
+            .chain(
+                categories
+                    .iter()
+                    .map(|category| Choice::new(Some(category.id), category.name.clone())),
+            )
+            .collect()
+    }
+
+    pub fn refresh_categories(&self, kind: ProjectType, window: &mut Window, cx: &mut App) {
+        let items = self.choices(kind);
         self.category.update(cx, |field, cx| {
-            let items = std::iter::once(Choice::localized(None, "全部分类"))
-                .chain(
-                    categories
-                        .iter()
-                        .map(|category| Choice::new(Some(category.id), category.name.clone())),
-                )
-                .collect();
             field.set_items(items, window, cx);
             if field.selected_value().is_none() {
                 field.set_selected_value(&None, window, cx);

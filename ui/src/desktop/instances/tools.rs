@@ -106,10 +106,10 @@ impl AppShell {
             sharing.strip_suffix(&[Tool::MoveGame]).unwrap_or(sharing)
         };
 
-        let group = |title: &'static str, entries: &[Tool], start: usize| {
+        let group = |glyph: IconName, title: &'static str, entries: &[Tool], start: usize| {
             self.detail_tile(!spacious, cx)
                 .flex_shrink_0()
-                .child(self.detail_section(if start == 0 { "01" } else { "02" }, title, cx))
+                .child(self.detail_section(glyph, title, cx))
                 .child(column().gap_0().children(entries.iter().enumerate().map(
                     |(position, &tool)| {
                         let index = start + position;
@@ -210,8 +210,18 @@ impl AppShell {
         let list = column()
             .gap(SPACE_S6)
             .flex_shrink_0()
-            .child(group(tr!("实例维护"), Tool::MAINTENANCE, 0))
-            .child(group(tr!("管理与共享"), sharing, Tool::MAINTENANCE.len()));
+            .child(group(
+                IconName::Wrench,
+                tr!("实例维护"),
+                Tool::MAINTENANCE,
+                0,
+            ))
+            .child(group(
+                IconName::Share2,
+                tr!("管理与共享"),
+                sharing,
+                Tool::MAINTENANCE.len(),
+            ));
 
         page.track_scroll(&self.detail.tool_list_scroll).body(list)
     }

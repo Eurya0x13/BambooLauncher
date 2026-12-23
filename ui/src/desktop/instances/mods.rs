@@ -1,3 +1,4 @@
+mod panel;
 mod repair;
 
 use std::collections::HashSet;
@@ -93,6 +94,8 @@ pub(super) struct ModPage {
     query: Entity<InputState>,
     filter: ModFilter,
     selected: HashSet<ItemId>,
+    /// The panel shows check boxes only while several mods are being chosen.
+    picking: bool,
     audit: Option<AuditPage>,
     repair: Option<Task<()>>,
     source_lookup: Option<(ItemId, Task<()>)>,
@@ -110,6 +113,7 @@ impl ModPage {
             query,
             filter: ModFilter::All,
             selected: HashSet::new(),
+            picking: false,
             audit: None,
             repair: None,
             source_lookup: None,
@@ -124,6 +128,7 @@ impl ModPage {
         self.repair = None;
         self.filter = ModFilter::All;
         self.selected.clear();
+        self.picking = false;
     }
 
     fn visible<'a>(&self, instance: &'a Instance, cx: &App) -> Vec<&'a InstalledMod> {
@@ -299,12 +304,13 @@ impl AppShell {
     }
 
     pub(super) fn clear_mod_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let selected = &mut self.detail.mods.selected;
-        if selected.is_empty() {
+        let state = &mut self.detail.mods;
+        if state.selected.is_empty() && !state.picking {
             return false;
         }
 
-        selected.clear();
+        state.selected.clear();
+        state.picking = false;
         cx.notify();
         true
     }
@@ -610,7 +616,8 @@ impl AppShell {
             let header = row()
                 .min_h(BUTTON_MEDIUM)
                 .when(!chosen.is_empty(), |row| {
-                    row.bg(colors.surface_selected.opacity(field_surface.a))
+                    row.rounded(RADIUS_CONTROL)
+                        .bg(colors.surface_selected.opacity(field_surface.a))
                 })
                 .px(SPACE_S3)
                 .border_b(STROKE_DIVIDER)
@@ -832,7 +839,8 @@ impl AppShell {
                         .min_h(MODS_ROW_MIN_HEIGHT)
                         .px(SPACE_S3)
                         .when(selected, |row| {
-                            row.bg(colors.surface_selected.opacity(field_surface.a))
+                            row.rounded(RADIUS_CONTROL)
+                                .bg(colors.surface_selected.opacity(field_surface.a))
                         })
                         .border_b(STROKE_DIVIDER)
                         .border_color(self.appearance.workspace_divider(cx))

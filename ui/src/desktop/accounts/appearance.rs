@@ -1,5 +1,6 @@
 mod grid;
 mod menu;
+mod stage;
 use super::*;
 use crate::design_system::ButtonState;
 use crate::desktop::app_shell::Route;
@@ -42,6 +43,8 @@ pub(super) struct Form {
     cape_previews: HashMap<Uuid, Option<CapePreview>>,
     saving_cape: Option<Uuid>,
     trying_cape: Option<Uuid>,
+    /// Wear the tried cape once the skin has been saved.
+    cape_next: bool,
     columns: std::cell::Cell<usize>,
     skin_gesture: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     cape_gesture: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
@@ -214,13 +217,26 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.prepare_appearance(id, window, cx) {
+            self.accounts.subject = Some(id);
+            self.navigate(Route::Skins, window, cx);
+            self.prime_appearance(cx);
+        }
+    }
+
+    fn prepare_appearance(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(account) = self
             .library
             .accounts
             .iter()
             .find(|a| a.id == id && a.kind != AccountKind::External)
         else {
-            return;
+            return false;
         };
 
         let form = Form {
@@ -236,6 +252,7 @@ impl AppShell {
             cape_previews: HashMap::new(),
             saving_cape: None,
             trying_cape: None,
+            cape_next: false,
             columns: std::cell::Cell::new(1),
             skin_gesture: Default::default(),
             cape_gesture: Default::default(),
@@ -253,12 +270,13 @@ impl AppShell {
             error: None,
         };
         self.accounts.appearance = Some(form);
-        self.navigate(Route::Skins, window, cx);
-        self.prime_appearance(cx);
+        true
     }
 
     pub(in crate::desktop) fn close_skins(&mut self) {
         self.accounts.appearance = None;
+        self.accounts.subject = None;
+        self.accounts.listing = false;
     }
 
     pub(in crate::desktop) fn leave_skins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -583,6 +601,7 @@ impl AppShell {
 
                 form.busy = false;
                 form.refreshing = false;
+                let cape_next = std::mem::take(&mut form.cape_next) && result.is_ok();
 
                 match result {
                     Err(e) => {
@@ -656,6 +675,12 @@ impl AppShell {
                             } else {
                                 view.notify_success(tr!("已更新角色外观"), cx);
                             }
+                        }
+
+                        if cape_next
+                            && let Some(id) = view.skin_form().and_then(|form| form.trying_cape)
+                        {
+                            view.toggle_cape(id, cx);
                         }
                     }
                 }
@@ -1043,6 +1068,7 @@ impl AppShell {
     pub(in crate::desktop) fn skins_page(
         &self,
         layout: WorkspaceLayout,
+        gutter: Pixels,
         safe_height: Pixels,
         cx: &Context<Self>,
     ) -> PageScaffold {
@@ -1114,7 +1140,7 @@ impl AppShell {
                 |d| d.w(ui_length(px(left_width))).flex_shrink_0(),
             )
             .child(
-                self.detail_section("01", tr!("角色预览"), cx)
+                self.detail_section(IconName::User, tr!("角色预览"), cx)
                     .flex_nowrap()
                     .child(
                         TEXT_LABEL.apply(
@@ -1201,9 +1227,8 @@ impl AppShell {
             );
         }
 
-        let available = width
-            - 2. * f32::from(DESKTOP_MAIN_PADDING)
-            - if stacked { 0. } else { left_width + 16. };
+        let available =
+            width - 2. * f32::from(gutter) - if stacked { 0. } else { left_width + 16. };
 
         let right = self.libraries(form, available, height, stacked, cx);
         body = body.child(

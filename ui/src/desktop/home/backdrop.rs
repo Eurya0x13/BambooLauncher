@@ -1,0 +1,500 @@
+//! The home landscape continues behind the pages that stand on a scene.
+//! Moving between them moves the camera. Plain pages fade in over the scene.
+use super::*;
+use crate::design_system::{Curve, sized_icon, tokens::*};
+use crate::desktop::widgets::menu;
+use bamboo_ui_home::motion::Slot;
+use gpui_kit::{MouseButton, linear_color_stop, linear_gradient, rgb};
+
+const MIN_WIDTH: f32 = 1180.;
+const MIN_HEIGHT: f32 = 640.;
+const TIDE: Duration = Duration::from_millis(440);
+const ENTRY: Duration = Duration::from_millis(460);
+
+/// The page that a scene carries. Tabs and dialogs do not change it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Set {
+    Instance(ItemId),
+    Resources,
+    Accounts,
+    Multiplayer,
+}
+
+/// A landscape, the subject the camera watches, and the panels beside it.
+#[derive(Clone, Copy)]
+pub(in crate::desktop) struct Scenery {
+    set: Set,
+    world: World,
+    shot: Shot,
+    pub wings: Wings,
+}
+
+struct Wash {
+    sky: Div,
+    shade: Div,
+}
+
+/// The light workspace and the dark scene take turns through one shared fade.
+#[derive(Default)]
+pub(in crate::desktop) struct Tide {
+    current: Option<Scenery>,
+    last: Option<Scenery>,
+    turned: Option<Instant>,
+    entered: Option<Instant>,
+    from: Option<Hsla>,
+}
+
+fn phase(since: Option<Instant>, length: Duration, cx: &App) -> f32 {
+    match since {
+        Some(at) if !cx.reduce_motion() => {
+            rise((at.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.))
+        }
+        _ => 1.,
+    }
+}
+
+/// Panels stand on both sides. The window between them belongs to the subject.
+#[derive(Clone, Copy)]
+pub(in crate::desktop) struct Wings {
+    pub inset: f32,
+    pub left: f32,
+    pub right: f32,
+    pub scale: f32,
+}
+
+impl Wings {
+    pub fn new(width: f32, scale: f32) -> Self {
+        Self::split(width, scale, |free| {
+            (340., (free - 340. - 280.).clamp(480., 640.))
+        })
+    }
+
+    fn split(width: f32, scale: f32, sides: impl FnOnce(f32) -> (f32, f32)) -> Self {
+        let w = width / scale;
+        let inset = desktop_gutter(w);
+        let (left, right) = sides(w - inset * 2.);
+
+        Self {
+            inset: inset * scale,
+            left: left * scale,
+            right: right * scale,
+            scale,
+        }
+    }
+
+    fn resources(width: f32, scale: f32) -> Self {
+        Self::split(width, scale, |free| {
+            (
+                (free * 0.456).clamp(540., 700.),
+                (free * 0.265).clamp(320., 420.),
+            )
+        })
+    }
+
+    fn accounts(width: f32, scale: f32) -> Self {
+        Self::split(width, scale, |free| {
+            (340., (free * 0.324).clamp(380., 480.))
+        })
+    }
+
+    fn multiplayer(width: f32, scale: f32) -> Self {
+        Self::split(width, scale, |free| {
+            let side = (free * 0.324).clamp(380., 480.);
+            (side, side)
+        })
+    }
+
+    /// The width that stays open for the subject.
+    pub fn gap(self, width: f32) -> f32 {
+        width - self.inset * 2. - self.left - self.right
+    }
+
+    /// Center the subject between the panels. Overscan one side of the viewport
+    /// instead of shifting the projection, so zooming keeps the same anchor.
+    fn slot(self, width: f32, height: f32) -> Slot {
+        let start = self.inset + self.left;
+        let end = width - self.inset - self.right;
+        let center = (start + end) * 0.5;
+        let half = center.max(width - center);
+
+        Slot {
+            x: center - half,
+            y: 0.,
+            width: half * 2.,
+            height,
+        }
+    }
+}
+
+impl AppShell {
+    pub(in crate::desktop) fn fits_stage(&self, window: &Window) -> bool {
+        let size = window.viewport_size();
+        let scale = self.appearance.ui_scale();
+
+        !cfg!(target_os = "android")
+            && f32::from(size.width) >= MIN_WIDTH * scale
+            && f32::from(size.height) >= MIN_HEIGHT * scale
+    }
+
+    fn scenery(&self, window: &Window) -> Option<Scenery> {
+        if !self.fits_stage(window) {
+            return None;
+        }
+
+        let width = f32::from(window.viewport_size().width);
+        let scale = self.appearance.ui_scale();
+        let (set, world, shot, wings) = match self.route {
+            Route::Detail(id) => {
+                let world = landscape(self.library.instance(id)?);
+                // The first animal of a generated island may be a bird in an empty sky.
+                let shot = match world {
+                    World::Island { .. } => Shot::Cabin,
+                    _ => Shot::Fox,
+                };
+                (Set::Instance(id), world, shot, Wings::new(width, scale))
+            }
+            Route::Resources => (
+                Set::Resources,
+                World::Spruce,
+                Shot::Pond,
+                Wings::resources(width, scale),
+            ),
+            Route::Multiplayer => (
+                Set::Multiplayer,
+                World::Sakura,
+                Shot::Cabin,
+                Wings::multiplayer(width, scale),
+            ),
+            Route::Accounts | Route::Skins => (
+                Set::Accounts,
+                World::Frost,
+                Shot::Cabin,
+                Wings::accounts(width, scale),
+            ),
+            _ => return None,
+        };
+
+        Some(Scenery {
+            set,
+            world,
+            shot,
+            wings,
+        })
+    }
+
+    /// Match the chrome to the page before any of its colors are read.
+    pub(in crate::desktop) fn update_stage(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Scenery> {
+        let next = self.scenery(window);
+        let staged = next.is_some();
+        let changed = next.map(|s| s.set) != self.home.tide.current.map(|s| s.set);
+
+        if self.appearance.staged != staged {
+            self.home.tide.from = Some(crate::design_system::palette(cx).canvas);
+            self.home.tide.turned = Some(Instant::now());
+            self.appearance.staged = staged;
+            self.apply_theme(window, cx);
+        }
+
+        if changed {
+            self.home.tide.entered = Some(Instant::now());
+        }
+
+        if let Some(scenery) = next {
+            self.home.tide.last = Some(scenery);
+        }
+
+        self.home.tide.current = next;
+        let turning = phase(self.home.tide.turned, TIDE, cx) < 1.;
+        if turning || staged && self.entry(cx) < 1. {
+            window.request_animation_frame();
+        }
+
+        if !staged && !turning && self.route != Route::Home {
+            self.release_scene(window, cx);
+        }
+
+        next
+    }
+
+    /// Progress of the panels that arrive beside a new scene.
+    pub(in crate::desktop) fn entry(&self, cx: &App) -> f32 {
+        phase(self.home.tide.entered, ENTRY, cx)
+    }
+
+    /// The color that the previous page leaves below the incoming scene.
+    pub(in crate::desktop) fn tide_canvas(&self, cx: &App) -> Hsla {
+        let canvas = crate::design_system::palette(cx).canvas;
+        let turning = phase(self.home.tide.turned, TIDE, cx) < 1.;
+
+        match self.home.tide.from {
+            Some(from) if turning && self.appearance.staged => from,
+            _ => canvas,
+        }
+    }
+
+    /// A plain page that follows a scene surfaces while the scene sinks.
+    pub(in crate::desktop) fn surfacing(&self, cx: &App) -> f32 {
+        if self.appearance.staged {
+            return 1.;
+        }
+
+        let t = phase(self.home.tide.turned, TIDE, cx);
+        t * t
+    }
+
+    /// Panels slide in from their own side. The subject keeps its place.
+    pub(in crate::desktop) fn enter_from(&self, panel: Div, side: f32, cx: &App) -> Div {
+        let t = self.entry(cx);
+
+        div()
+            .absolute()
+            .inset_0()
+            .left(px(side * 30. * (1. - t)))
+            .right(px(-side * 30. * (1. - t)))
+            .opacity(t)
+            .child(panel)
+    }
+
+    /// Keep the old scene below a plain page until that page has faded in.
+    pub(in crate::desktop) fn departing_scene(&self, cx: &App) -> Option<Div> {
+        let scenery = self.home.tide.last?;
+        let rest = 1. - phase(self.home.tide.turned, TIDE, cx);
+        if self.appearance.staged || rest <= 0. {
+            return None;
+        }
+
+        let wash = self.scene_wash(scenery.wings);
+        let layer = div().absolute().inset_0().overflow_hidden().opacity(rest);
+        if self.route == Route::Home {
+            return Some(layer.child(wash.sky));
+        }
+
+        Some(
+            layer
+                .child(wash.sky)
+                .child(self.home.scene.clone())
+                .child(wash.shade),
+        )
+    }
+
+    pub(in crate::desktop) fn release_scene(&mut self, window: &mut Window, cx: &mut App) {
+        self.home.framed = None;
+
+        if self.home.scene.read(cx).visible() {
+            self.home
+                .scene
+                .update(cx, |stage, cx| stage.hide(window, cx));
+        }
+    }
+
+    /// Return the camera to the island that the home page shows.
+    pub(in crate::desktop) fn return_scene(&mut self, cx: &mut Context<Self>) {
+        self.home.framed = None;
+
+        if self.home.scene.read(cx).visible() {
+            self.camera(Command::View(Shot::Panorama), cx);
+        }
+    }
+
+    pub(in crate::desktop) fn page_scene(
+        &mut self,
+        scenery: Scenery,
+        home: Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Scenery {
+            world, shot, wings, ..
+        } = scenery;
+        let size = window.viewport_size();
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
+        let placement = Placement {
+            home: Slot {
+                y: home.stage.y + home.header,
+                ..home.stage
+            },
+            wide: wings.slot(width, height),
+            full: true,
+            night: self.home.lighting.frame.thumbnail,
+            world,
+            paused: self.overlay.is_some() || self.has_tool_dialog(),
+        };
+        let scene = self.home.scene.read(cx);
+        let same = scene.visible() && scene.world() == world;
+        let ready = scene.ready(world);
+
+        if self.home.framed != Some((world, shot)) && (!same || ready) {
+            self.home.framed = Some((world, shot));
+            if same {
+                self.camera(Command::View(shot), cx);
+            } else {
+                self.home
+                    .scene
+                    .update(cx, |scene, cx| scene.open(shot, window, cx));
+            }
+        }
+
+        self.home
+            .scene
+            .update(cx, |scene, cx| scene.place(placement, cx));
+
+        let t = phase(self.home.tide.turned, TIDE, cx);
+        let wash = self.scene_wash(wings);
+
+        div()
+            .absolute()
+            .inset_0()
+            .overflow_hidden()
+            .child(wash.sky.opacity(t))
+            .child(self.home.scene.clone())
+            .child(wash.shade.opacity(t))
+    }
+
+    fn scene_wash(&self, wings: Wings) -> Wash {
+        let night = self.home.lighting.frame.thumbnail;
+        let sky = Hsla::from(rgb(0xd5e4de)).blend(Hsla::from(rgb(0x0a1114)).opacity(night));
+        let shade = self.home.lighting.frame.colors.canvas;
+        let edge = wings.inset + wings.left;
+        let layer = || div().absolute().inset_0();
+        let shade = layer()
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .h_full()
+                    .w(px(edge))
+                    .bg(linear_gradient(
+                        90.,
+                        linear_color_stop(shade.opacity(0.9), 0.),
+                        linear_color_stop(shade.opacity(0.68), 1.),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(edge))
+                    .top_0()
+                    .h_full()
+                    .w(px(170. * wings.scale))
+                    .bg(linear_gradient(
+                        90.,
+                        linear_color_stop(shade.opacity(0.68), 0.),
+                        linear_color_stop(shade.opacity(0.), 1.),
+                    )),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(120. * wings.scale))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(shade.opacity(0.72), 0.26),
+                        linear_color_stop(shade.opacity(0.), 1.),
+                    )),
+            );
+
+        Wash {
+            sky: layer().bg(sky),
+            shade,
+        }
+    }
+
+    /// Names the current shot and offers the others, below the subject.
+    pub(in crate::desktop) fn scene_lens(&self, id: ItemId, cx: &Context<Self>) -> AnyElement {
+        let world = self.library.instance(id).map(landscape).unwrap_or_default();
+        let labels = self.shot_labels(world, cx);
+        let shot = self.home.scene.read(cx).rig().shot;
+        let label = labels[shot as usize];
+        let c = self.home.lighting.frame.colors;
+        let owner = cx.weak_entity();
+        let trigger = Button::animated("scene-lens", label, 240, move |f| {
+            TEXT_LABEL
+                .apply(row())
+                .relative()
+                .top(px(f.depth))
+                .gap(SPACE_S2)
+                .h(ui_length(px(38.)))
+                .px(SPACE_S3)
+                .bg(c.surface.blend(c.surface_hover.opacity(f.hover)))
+                .g2(Curve::Control)
+                .text_color(c.text)
+                .child(sized_icon(IconName::Camera, ICON_INLINE))
+                .child(label)
+                .child(sized_icon(IconName::ChevronDown, ICON_INLINE))
+        });
+
+        menu::attach(
+            "scene-lens-menu",
+            trigger,
+            MouseButton::Left,
+            tr!("切换镜头").to_owned(),
+            move |popup, cx| {
+                Shot::ALL
+                    .into_iter()
+                    .zip(labels)
+                    .enumerate()
+                    .map(|(index, (target, label))| {
+                        let owner = owner.clone();
+                        let glyph = if target == shot {
+                            IconName::Check
+                        } else {
+                            IconName::Camera
+                        };
+
+                        menu::entry(
+                            index,
+                            label,
+                            glyph,
+                            false,
+                            popup.clone(),
+                            cx,
+                            move |_, cx| {
+                                let _ = owner.update(cx, |view, cx| {
+                                    view.camera(Command::View(target), cx);
+                                });
+                            },
+                        )
+                    })
+                    .collect()
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subject_stays_centered_between_panels() {
+        type Split = fn(f32, f32) -> Wings;
+        let pages: [Split; 4] = [
+            Wings::new,
+            Wings::resources,
+            Wings::accounts,
+            Wings::multiplayer,
+        ];
+
+        for (w, h) in [(1180., 640.), (1280., 720.), (1440., 900.), (2560., 1440.)] {
+            for (scale, page) in [1., 1.25].into_iter().flat_map(|s| pages.map(|p| (s, p))) {
+                let (w, h) = (w * scale, h * scale);
+                let wings = page(w, scale);
+                let slot = wings.slot(w, h);
+                let start = wings.inset + wings.left;
+                let end = w - wings.inset - wings.right;
+
+                assert!(end - start >= 199. * scale);
+                assert!((slot.center()[0] - (start + end) * 0.5).abs() < 0.1);
+                assert!(slot.x <= 0.1 && slot.x + slot.width >= w - 0.1);
+            }
+        }
+    }
+}

@@ -17,6 +17,7 @@ mod rows;
 mod safe;
 #[cfg(not(target_os = "android"))]
 mod shortcut;
+mod stage;
 pub(super) mod storage;
 mod tools;
 mod transfer;
@@ -34,8 +35,8 @@ use gpui_kit::{
 #[cfg(any(target_os = "linux", windows))]
 use crate::design_system::select_field_on;
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState, StatusTone,
-    checkbox, checkbox_mark, icon, palette, status, tabs, tokens::*,
+    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, Indicator, InputState,
+    StatusTone, checkbox, checkbox_mark, icon, palette, status, tabs, tokens::*,
 };
 
 use super::{
@@ -384,6 +385,7 @@ impl AppShell {
                     .w(px(180.))
                     .gap_0()
                     .bg(colors.surface)
+                    .rounded(RADIUS_CONTROL)
                     .border(STROKE_CONTROL)
                     .border_color(colors.border_control)
                     .children(
@@ -511,7 +513,12 @@ impl AppShell {
                     && instance.available_mod_updates() > 0
             })
             .count();
-        let underline = desk::Indicator::new(list.scope as usize, true, colors.accent);
+        let underline = Indicator::new(
+            "instance-scope-marker",
+            list.scope as usize,
+            true,
+            colors.accent,
+        );
         let scopes = row()
             .relative()
             .gap(if snug { SPACE_S3 } else { px(28.) })
@@ -559,7 +566,12 @@ impl AppShell {
                     }))
                 }),
             );
-        let slider = desk::Indicator::new(usize::from(grid), false, colors.surface);
+        let slider = Indicator::new(
+            "instance-view-marker",
+            usize::from(grid),
+            false,
+            colors.surface,
+        );
         let views = row()
             .relative()
             .gap_0()
@@ -811,7 +823,17 @@ impl AppShell {
             Route::Instances => self.instance_list.row_focus.get(&id).cloned(),
             _ => None,
         };
-        self.show_detail(id, origin, DetailTab::Overview, window, cx);
+        // The overview lives beside the panel when both fit.
+        let moddable = self
+            .library
+            .instance(id)
+            .is_some_and(|item| item.loader != Loader::Vanilla || !item.mods.is_empty());
+        let tab = if moddable && self.fits_stage(window) {
+            DetailTab::Mods
+        } else {
+            DetailTab::Overview
+        };
+        self.show_detail(id, origin, tab, window, cx);
         self.detail.origin_focus = source;
     }
 
@@ -1064,28 +1086,10 @@ impl AppShell {
                         )
                     },
                 )
-                .children((detail.tab == DetailTab::Settings).then(|| {
-                    let can_save = settings.is_some_and(|form| {
-                        let name = form.name.read(cx).value();
-                        let name = name.trim();
-
-                        !busy
-                            && instance.directory.is_some()
-                            && !name.is_empty()
-                            && form.game.error(&self.game_settings, cx).is_none()
-                            && (name != instance.name
-                                || form.game.values(cx) != instance.options
-                                || form.icon.selected != instance.icon)
-                    });
-
-                    Button::labeled_icon("save-instance-settings", tr!("保存设置"), IconName::Save)
-                        .footer_action()
-                        .variant(ButtonVariant::Outline)
-                        .state(ButtonState::disabled_if(!can_save))
-                        .on_click(
-                            cx.listener(move |view, _, _, cx| view.save_instance_settings(id, cx)),
-                        )
-                }));
+                .children(
+                    (detail.tab == DetailTab::Settings)
+                        .then(|| self.save_settings_button(instance, cx)),
+                );
         let launch = row().children(self.instance_download_button(id, cx));
         let launch = launch.children(self.launch_error_button(id, cx));
         let footer = row()
@@ -1147,37 +1151,65 @@ impl AppShell {
             DetailTab::Content => self.content_page(page, instance, short, cx),
             DetailTab::Tools => self.tools_page(page, id, layout, spacious, cx),
             DetailTab::Logs => self.instance_logs(page, id, compact_header, short, cx),
-            DetailTab::Settings => page.body(div().w_full().children(settings.map(|form| {
-                let no_name = form.name.read(cx).value().trim().is_empty();
-                let surface = self.appearance.workspace_surface(cx);
-                let icon =
-                    self.instance_icon_entry(instance, &form.icon, IconTarget::Instance(id), cx);
-                let name = form.name_field(no_name.then_some(tr!("请输入实例名称。")), surface, cx);
-
-                let identity = if compact_header {
-                    column().child(icon).child(name)
-                } else {
-                    row()
-                        .gap(SPACE_S4)
-                        .child(div().flex_1().min_w_0().child(name))
-                        .child(div().w(DESKTOP_INSPECTOR_WIDTH + SPACE_S12).child(icon))
-                };
-
-                column()
-                    .gap(if compact_header { SPACE_S3 } else { SPACE_S6 })
-                    .child(
-                        self.detail_tile(compact_header, cx)
-                            .gap(SPACE_S3)
-                            .child(self.detail_section("01", tr!("基本设置"), cx))
-                            .child(identity),
-                    )
-                    .child(
-                        self.detail_tile(compact_header, cx)
-                            .child(self.detail_section("02", tr!("实例游戏设置"), cx))
-                            .child(form.game.detail_panel(&self.game_settings, surface, cx)),
-                    )
-            }))),
+            DetailTab::Settings => page.body(self.instance_settings(instance, compact_header, cx)),
         }
+    }
+
+    fn save_settings_button(&self, instance: &Instance, cx: &Context<Self>) -> Button {
+        let id = instance.id;
+        let can_save = self.detail.settings.get(&id).is_some_and(|form| {
+            let name = form.name.read(cx).value();
+            let name = name.trim();
+
+            !self.instance_busy(id)
+                && instance.directory.is_some()
+                && !name.is_empty()
+                && form.game.error(&self.game_settings, cx).is_none()
+                && (name != instance.name
+                    || form.game.values(cx) != instance.options
+                    || form.icon.selected != instance.icon)
+        });
+
+        Button::labeled_icon("save-instance-settings", tr!("保存设置"), IconName::Save)
+            .footer_action()
+            .variant(ButtonVariant::Outline)
+            .state(ButtonState::disabled_if(!can_save))
+            .on_click(cx.listener(move |view, _, _, cx| view.save_instance_settings(id, cx)))
+    }
+
+    fn instance_settings(&self, instance: &Instance, compact: bool, cx: &Context<Self>) -> Div {
+        let id = instance.id;
+        let form = self.detail.settings.get(&id);
+
+        div().w_full().children(form.map(|form| {
+            let no_name = form.name.read(cx).value().trim().is_empty();
+            let surface = self.appearance.workspace_surface(cx);
+            let icon = self.instance_icon_entry(instance, &form.icon, IconTarget::Instance(id), cx);
+            let name = form.name_field(no_name.then_some(tr!("请输入实例名称。")), surface, cx);
+
+            let identity = if compact {
+                column().child(icon).child(name)
+            } else {
+                row()
+                    .gap(SPACE_S4)
+                    .child(div().flex_1().min_w_0().child(name))
+                    .child(div().w(DESKTOP_INSPECTOR_WIDTH + SPACE_S12).child(icon))
+            };
+
+            column()
+                .gap(if compact { SPACE_S3 } else { SPACE_S6 })
+                .child(
+                    self.detail_tile(compact, cx)
+                        .gap(SPACE_S3)
+                        .child(self.detail_section(IconName::Settings, tr!("基本设置"), cx))
+                        .child(identity),
+                )
+                .child(
+                    self.detail_tile(compact, cx)
+                        .child(self.detail_section(IconName::Cpu, tr!("实例游戏设置"), cx))
+                        .child(form.game.detail_panel(&self.game_settings, cx)),
+                )
+        }))
     }
 
     fn instance_configuration_actions(&self, instance: &Instance, cx: &Context<Self>) -> Div {

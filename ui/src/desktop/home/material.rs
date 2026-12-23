@@ -1,6 +1,6 @@
 //! The landscape palette stays local to the home chrome. A user-supplied
 //! accent and custom themes take precedence over the blueprint's green inks.
-use crate::design_system::{self, Appearance, tokens::Palette};
+use crate::design_system::{self, Appearance, Spring, tokens::Palette};
 use gpui_kit::{App, Hsla, rgb};
 
 pub(in crate::desktop) fn palette(cx: &App) -> Palette {
@@ -234,19 +234,36 @@ pub(super) struct Lighting {
     dark: bool,
     pub frame: LightFrame,
     change: Option<(std::time::Instant, LightFrame)>,
+    /// The sky blends independently of the shorter text transition.
+    sky: Spring,
 }
 
 impl Lighting {
     pub fn new(cx: &App) -> Self {
         let dark = super::night(cx);
         Self {
+            sky: Spring::rest(f32::from(dark), std::time::Instant::now()),
             dark,
             frame: LightFrame::new(palette(cx), dark),
             change: None,
         }
     }
 
-    pub fn update(&mut self, window: &gpui_kit::Window, cx: &App) {
+    pub fn update(&mut self, night: bool, window: &gpui_kit::Window, cx: &App) {
+        self.blend(window, cx);
+
+        let now = std::time::Instant::now();
+        let duration = if cx.reduce_motion() { 0 } else { 440 };
+        let duration = std::time::Duration::from_millis(duration);
+        self.sky = self.sky.aim(f32::from(night), now, duration);
+        self.frame.thumbnail = self.sky.position(now);
+
+        if self.sky.moving(now) {
+            window.request_animation_frame();
+        }
+    }
+
+    fn blend(&mut self, window: &gpui_kit::Window, cx: &App) {
         let dark = super::night(cx);
         let now = std::time::Instant::now();
         if self.dark != dark {

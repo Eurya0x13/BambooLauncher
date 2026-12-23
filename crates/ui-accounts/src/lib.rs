@@ -30,7 +30,7 @@ pub enum SessionState {
 }
 
 impl SessionState {
-    fn label(self) -> (&'static str, StatusTone) {
+    pub fn label(self) -> (&'static str, StatusTone) {
         match self {
             Self::Checking => (tr!("正在恢复登录…"), StatusTone::Active),
             Self::Ready => (tr!("已登录"), StatusTone::Success),
@@ -156,15 +156,17 @@ impl AccountList<'_> {
                     item.border_t(STROKE_DIVIDER).border_color(colors.border)
                 })
                 .when(compact, |item| item.flex_col().items_end())
+                .rounded(RADIUS_CONTROL)
                 .bg(selected_fill.opacity(selected))
                 .when(current, |item| {
                     item.child(
                         div()
                             .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
+                            .left(STROKE_SELECTION)
+                            .top(gpui_kit::relative(0.3))
+                            .bottom(gpui_kit::relative(0.3))
                             .w(STROKE_SELECTION)
+                            .rounded_full()
                             .bg(colors.accent),
                     )
                 })
@@ -184,7 +186,7 @@ impl AccountList<'_> {
             .aria_label(tr!("账户列表"))
             .children(items);
         let count = self.items.len();
-        let title = detail_section(self.backdrop, "01", tr!("账户列表"), cx)
+        let title = detail_section(self.backdrop, IconName::User, tr!("账户列表"), cx)
             .child(TEXT_CAPTION.apply(muted(tr_format!("共 {total} 项", total = count), cx)));
 
         page.body(

@@ -63,7 +63,7 @@ impl AppShell {
 
     pub(super) fn directories_page(&self, page: PageScaffold, cx: &Context<Self>) -> PageScaffold {
         let state = &self.game_settings.directories;
-        let header = self.detail_section("01", tr!("存储概览"), cx);
+        let header = self.detail_section(IconName::HardDrive, tr!("存储概览"), cx);
         let mut actions = row().gap(SPACE_S2);
 
         if state.working {
@@ -81,7 +81,7 @@ impl AppShell {
                 .state(ButtonState::disabled_if(state.working))
                 .on_click(cx.listener(|v, _, _, cx| v.scan_directories(None, cx))),
         );
-        let mut storage = self.workspace_panel(cx).child(header.child(actions));
+        let mut storage = self.settings_panel(cx).child(header.child(actions));
         let mut body = column().gap(SPACE_S4);
 
         let Some(summary) = &state.result else {
@@ -151,13 +151,12 @@ impl AppShell {
 
         body = body.child(storage);
 
-        for (index, (location, r)) in summary.reports.iter().enumerate() {
+        for (location, r) in &summary.reports {
             let id = location.id();
-            let heading =
-                self.detail_section(if index == 0 { "02" } else { "03" }, tr!("目录明细"), cx);
+            let heading = self.detail_section(IconName::Folder, tr!("目录明细"), cx);
             #[cfg(target_os = "android")]
             let heading = heading.child(muted(location.title(), cx));
-            let mut group = self.workspace_panel(cx).gap_0().py(SPACE_S2).child(heading);
+            let mut group = self.settings_panel(cx).gap_0().child(heading);
             let mut has_rows = false;
 
             for key in storage::CATEGORIES {
@@ -194,11 +193,8 @@ impl AppShell {
                             gpui_kit::px(0.)
                         })
                         .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
-                        // Reserve the same inset and chevron slot as the ghost buttons.
-                        .pl(ui_length(SPACE_S4 + STROKE_CONTROL))
-                        .pr(ui_length(
-                            SPACE_S4 + SPACE_S2 + ICON_INLINE + STROKE_CONTROL,
-                        ))
+                        // Reserve the chevron slot of the rows above.
+                        .pr(ui_length(SPACE_S2 + ICON_INLINE))
                         .child(TEXT_BODY.apply(div().child(tr!("其他启动器数据"))))
                         .child(amount(r.other, cx)),
                 );
@@ -252,7 +248,7 @@ impl AppShell {
                 );
             }));
 
-        self.workspace_panel(cx)
+        self.settings_panel(cx)
             .child(row().justify_between().child(label).child(review))
     }
 
@@ -311,11 +307,12 @@ impl AppShell {
             cx.notify();
         }));
         let detail = page.map(|page| {
-            let mut details = column()
-                .gap(SPACE_S2)
-                .px(SPACE_S4)
-                .pb(SPACE_S3)
-                .child(path_row(&id, &path, entry.is_some(), cx));
+            let mut details = column().gap(SPACE_S2).pb(SPACE_S3).child(path_row(
+                &id,
+                &path,
+                entry.is_some(),
+                cx,
+            ));
 
             let Some(entry) = entry else {
                 return details.child(TEXT_CAPTION.apply(muted(tr!("该目录尚未创建。"), cx)));
@@ -362,7 +359,12 @@ impl AppShell {
 
         column()
             .gap_0()
-            .child(toggle)
+            // Hover and focus reach past the text, which stays under the heading.
+            .child(
+                div()
+                    .mx(ui_length(-(SPACE_S4 + STROKE_CONTROL)))
+                    .child(toggle),
+            )
             .child(disclosure_body(format!("{id}-detail"), detail))
     }
 
@@ -467,7 +469,6 @@ fn line(cx: &App) -> Div {
         .w_full()
         .min_w_0()
         .justify_between()
-        .px(SPACE_S4)
         .py(SPACE_S2)
         .border_t(STROKE_DIVIDER)
         .border_color(palette(cx).border)

@@ -3,13 +3,16 @@ pub(super) use bamboo_ui_widgets::*;
 
 use gpui_kit::{
     App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::{
-    app_shell::AppShell, catalog::loader_icon, model::Instance, settings::game::GameSettings,
+    app_shell::AppShell,
+    catalog::{ResourceKind, loader_icon},
+    model::Instance,
+    settings::game::GameSettings,
 };
-use crate::design_system::{IconName, icon, palette, tokens::*};
+use crate::design_system::{IconName, icon, sized_icon, tokens::*};
 
 impl AppShell {
     pub(super) fn detail_tile(&self, compact: bool, cx: &App) -> Div {
@@ -19,33 +22,36 @@ impl AppShell {
     }
 
     pub(super) fn tile_icon(&self, glyph: IconName, compact: bool, cx: &App) -> Div {
-        let colors = palette(cx);
+        let size = if compact { SPACE_S6 } else { BUTTON_MEDIUM };
 
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .size(ui_length(if compact { SPACE_S6 } else { BUTTON_MEDIUM }))
-            .bg(colors.surface_selected)
-            .text_color(colors.accent)
-            .child(if compact {
-                crate::design_system::inline_icon(glyph).into_any_element()
-            } else {
-                icon(glyph).into_any_element()
-            })
+        icon_tile(ui_length(size), cx).child(if compact {
+            crate::design_system::inline_icon(glyph).into_any_element()
+        } else {
+            icon(glyph).into_any_element()
+        })
     }
 
     pub(super) fn detail_section(
         &self,
-        number: &'static str,
+        glyph: IconName,
         label: impl Into<SharedString>,
         cx: &App,
     ) -> Div {
-        detail_section(self.appearance.has_backdrop(), number, label, cx)
+        detail_section(self.appearance.has_backdrop(), glyph, label, cx)
     }
 
     pub(super) fn detail_empty(&self, glyph: IconName, message: &'static str, cx: &App) -> Div {
+        // A panel on the landscape has height to spare.
+        if self.appearance.staged {
+            return column()
+                .w_full()
+                .items_center()
+                .gap(SPACE_S3)
+                .pt(ui_length(px(120.)))
+                .child(muted("", cx).child(sized_icon(glyph, px(40.))))
+                .child(TEXT_BODY.apply(muted(message, cx).id("detail-empty").role(Role::Status)));
+        }
+
         row()
             .border_b(STROKE_DIVIDER)
             .border_color(self.appearance.workspace_divider(cx))
@@ -57,6 +63,17 @@ impl AppShell {
 
     pub(super) fn workspace_panel(&self, cx: &App) -> Div {
         panel_on(self.appearance.workspace_surface(cx), cx)
+    }
+}
+
+pub(super) fn kind_icon(kind: ResourceKind) -> IconName {
+    match kind {
+        ResourceKind::Pack => IconName::Package,
+        ResourceKind::Mod => IconName::Puzzle,
+        ResourceKind::Texture => IconName::Image,
+        ResourceKind::Shader => IconName::Sun,
+        ResourceKind::Data => IconName::Database,
+        ResourceKind::World => IconName::Globe,
     }
 }
 

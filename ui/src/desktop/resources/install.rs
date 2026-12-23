@@ -7,6 +7,8 @@ use crate::{
     minecraft::modrinth::{ContentKind, PackDirectory},
 };
 
+use crate::desktop::staging::stage_action;
+
 use super::{AppShell, Instance, ItemId, Route, WorldSave, column, row};
 
 pub(super) enum InstallIssue {
@@ -133,6 +135,16 @@ impl AppShell {
                 );
         }
 
+        let staged = self.appearance.staged;
+        let ready = issue.is_none();
+        let button = if staged {
+            stage_action("resource-install", action, installed, ready, cx)
+        } else {
+            Button::new("resource-install", action)
+                .tile()
+                .variant(ButtonVariant::Primary)
+        };
+
         footer
             .children(issue.map(|issue| {
                 status(
@@ -147,9 +159,7 @@ impl AppShell {
             }))
             .child(
                 row().justify_end().child(
-                    Button::new("resource-install", action)
-                        .tile()
-                        .variant(ButtonVariant::Primary)
+                    button
                         .state(ButtonState::disabled_if(issue.is_some()))
                         .on_click(
                             cx.listener(move |view, _, window, cx| install(view, window, cx)),

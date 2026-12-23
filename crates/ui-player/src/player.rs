@@ -103,6 +103,8 @@ pub struct Player {
     drag: Option<Point<Pixels>>,
     frame: Option<Arc<RenderImage>>,
     dirty: bool,
+    /// The side of a large figure without its caption row.
+    portrait: Option<f32>,
 }
 
 impl Player {
@@ -139,7 +141,22 @@ impl Player {
             drag: None,
             frame: None,
             dirty: true,
+            portrait: None,
         }
+    }
+
+    pub fn set_portrait(&mut self, side: Option<f32>, cx: &mut Context<Self>) {
+        if self.portrait == side {
+            return;
+        }
+
+        self.dirty |= self.portrait.is_some() != side.is_some();
+        self.portrait = side;
+        cx.notify();
+    }
+
+    pub fn reset_view(&mut self, cx: &mut Context<Self>) {
+        self.turn_to(DEFAULT_VIEW, false, MOTION_NORMAL.as_secs_f32(), cx);
     }
 
     pub fn select(
@@ -365,7 +382,12 @@ impl Player {
             .as_ref()
             .and_then(|turn| turn.previous.as_ref())
             .map_or((&self.atlas, self.model), |(atlas, model)| (atlas, *model));
-        let image = model::render(
+        let render = if self.portrait.is_some() {
+            model::portrait
+        } else {
+            model::render
+        };
+        let image = render(
             atlas,
             model,
             self.cape.as_deref().map(skin::CapeTexture::rgba),
@@ -407,7 +429,7 @@ impl Render for Player {
         self.update_frame(window, cx);
         let player = cx.weak_entity();
         let height = f32::from(window.viewport_size().height) * 16. / f32::from(window.rem_size());
-        let side = ui_length(px(stage_height(height)));
+        let side = ui_length(px(self.portrait.unwrap_or_else(|| stage_height(height))));
         let stage = div()
             .id("player-stage")
             .w_full()
@@ -516,6 +538,10 @@ impl Render for Player {
                 }
             }));
 
+        if self.portrait.is_some() {
+            return column().w_full().child(stage);
+        }
+
         column().w_full().gap(SPACE_S1).child(stage).child(
             row()
                 .justify_between()
@@ -525,9 +551,7 @@ impl Render for Player {
                         .tile()
                         .size(ControlSize::Small)
                         .variant(ButtonVariant::Ghost)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.turn_to(DEFAULT_VIEW, false, MOTION_NORMAL.as_secs_f32(), cx);
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
                 ),
         )
     }

@@ -168,6 +168,13 @@ impl Sort {
         (Self::Updated, "最近更新"),
     ];
 
+    pub fn label(self) -> &'static str {
+        Self::MODRINTH
+            .iter()
+            .find(|(sort, _)| *sort == self)
+            .map_or("相关度", |(_, label)| label)
+    }
+
     pub fn choices(values: &[(Self, &'static str)]) -> Vec<Choice<Self>> {
         values
             .iter()
@@ -183,6 +190,7 @@ pub enum SearchAction {
     Retry,
 }
 
+pub const VERSION_STEP: usize = 20;
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
@@ -269,6 +277,10 @@ pub struct ResourceBrowser {
     pub inspector_scroll: ScrollHandle,
     pub results_shown: Option<Instant>,
     pub detail_changed: Option<Instant>,
+    /// A row asked to install before its versions were known.
+    pub quick: bool,
+    /// Every newly selected project starts with one short page of versions.
+    pub shown_versions: usize,
 }
 
 impl ResourceBrowser {

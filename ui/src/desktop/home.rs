@@ -1,9 +1,12 @@
+mod backdrop;
 mod bar;
 pub(super) mod effects;
 mod material;
 mod navigation;
 mod popup;
 mod shelf;
+mod tasks;
+pub(super) use backdrop::Wings;
 pub(super) use material::palette;
 mod viewer;
 
@@ -15,7 +18,8 @@ use super::{
 };
 use crate::design_system::Spring;
 use crate::design_system::{
-    Appearance, Button, ButtonState, ButtonVariant, IconName, InputState, scaled_icon,
+    Appearance, Button, ButtonState, ButtonVariant, Continuous as _, IconName, InputState,
+    StatusTone, scaled_icon,
 };
 use bamboo_ui_home::{
     active_tile_press,
@@ -27,8 +31,8 @@ use bamboo_ui_home::{
 use gpui_kit::{
     AnyElement, App, AppContext as _, BoxShadow, Context, Div, Edges, Entity, Focusable as _,
     FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Role, StatefulInteractiveElement as _, Styled as _, Window, base::GlobalState, div,
-    point, prelude::FluentBuilder as _, px,
+    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    base::GlobalState, div, point, prelude::FluentBuilder as _, px,
 };
 use std::time::{Duration, Instant};
 
@@ -59,6 +63,9 @@ pub(super) struct Home {
     mark: Option<Spring>,
     pan: Option<Spring>,
     lighting: material::Lighting,
+    /// The landscape and subject already framed behind a page.
+    framed: Option<(World, Shot)>,
+    tide: backdrop::Tide,
 }
 
 impl Home {
@@ -126,6 +133,8 @@ impl Home {
             mark: None,
             pan: None,
             lighting: material::Lighting::new(cx),
+            framed: None,
+            tide: Default::default(),
         }
     }
 
@@ -145,8 +154,8 @@ impl Home {
         self.composer.is_some() || self.full || !self.query.read(cx).value().is_empty()
     }
 
-    pub(super) fn update_lighting(&mut self, window: &Window, cx: &App) {
-        self.lighting.update(window, cx);
+    pub(super) fn update_lighting(&mut self, night: bool, window: &Window, cx: &App) {
+        self.lighting.update(night, window, cx);
     }
 }
 
@@ -302,6 +311,7 @@ fn tool(
             .size(px(side))
             .text_color(color.blend(c.accent.opacity(t)))
             .bg(base.blend(c.surface_pressed.opacity(depth.max(0.))))
+            .g2(crate::design_system::Curve::Control)
             .child(div().relative().top(px(depth)).child(effects::glyph(
                 glyph,
                 glyph_size,
@@ -358,9 +368,6 @@ impl AppShell {
     pub(super) fn leave_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.home.full = false;
         self.home.lens = None;
-        self.home
-            .scene
-            .update(cx, |stage, cx| stage.hide(window, cx));
         self.dismiss_composer(window, cx);
     }
 
@@ -611,6 +618,7 @@ impl AppShell {
                 d.bg(self.home.lighting.frame.colors.canvas)
             })
             .text_color(self.home.lighting.frame.colors.text)
+            .children(self.departing_scene(cx))
             .child(
                 column()
                     .gap_0()

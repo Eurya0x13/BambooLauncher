@@ -12,17 +12,19 @@ use crate::design_system::{
     tokens::{
         ACCOUNT_INLINE_WIDTH, BUTTON_MEDIUM, COMPACT_HEADER_HEIGHT, COMPACT_HEADER_WIDTH,
         DESKTOP_PAGE_TOP_PADDING, MOTION_NORMAL, MOTION_PAGE_FADE, MOTION_PAGE_SLIDE,
-        NARROW_SIDEBAR_WIDTH, OVERVIEW_SPLIT_WIDTH, SHELL_SIDEBAR_WIDTH, SPACE_S1, SPACE_S2,
-        SPACE_S3, SPACE_S4, STROKE_DIVIDER, TEXT_CAPTION, TEXT_H1, TEXT_H3, ui_length,
+        OVERVIEW_SPLIT_WIDTH, SPACE_S1, SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER,
+        TEXT_CAPTION, TEXT_H1, TEXT_H3, ui_length,
     },
 };
 
-// The left cutout lives inside the sidebar. Subtract each inset only once.
+/// Space between a page body and its inspector.
+pub const PANE_GAP: Pixels = SPACE_S6;
+
+// Side insets are outside the workspace, so subtract each only once.
 #[derive(Clone, Copy)]
 pub struct WorkspaceLayout {
     pub compact: bool,
     pub short: bool,
-    pub sidebar: Pixels,
     pub width: Pixels,
 }
 
@@ -37,17 +39,10 @@ impl WorkspaceLayout {
         let short = android && safe_height < COMPACT_HEADER_HEIGHT;
         let compact = short || (android && width - left - right < COMPACT_HEADER_WIDTH);
 
-        let sidebar = if compact {
-            NARROW_SIDEBAR_WIDTH + left
-        } else {
-            SHELL_SIDEBAR_WIDTH
-        };
-
         Self {
             compact,
             short,
-            sidebar,
-            width: (width - sidebar - right).max(Pixels::ZERO),
+            width: (width - left - right).max(gpui_kit::px(1.)),
         }
     }
 
@@ -70,7 +65,6 @@ pub struct PageScaffold {
     id: ElementId,
     title: SharedString,
     large_title: bool,
-    section_number: Option<&'static str>,
     padding: Pixels,
     frame_width: Option<Pixels>,
     header_top: Pixels,
@@ -247,7 +241,6 @@ impl PageScaffold {
         Self {
             id: id.into(),
             title: title.into(),
-            section_number: None,
             large_title: false,
             padding,
             frame_width: None,
@@ -280,6 +273,12 @@ impl PageScaffold {
         self
     }
 
+    /// Align the page with the shell's navigation bar.
+    pub fn gutter(mut self, width: Pixels) -> Self {
+        self.padding = width;
+        self
+    }
+
     pub fn header_padding(mut self, top: Pixels, bottom: Pixels) -> Self {
         self.header_top = top;
         self.header_bottom = bottom;
@@ -293,11 +292,6 @@ impl PageScaffold {
 
     pub fn large_title(mut self, enabled: bool) -> Self {
         self.large_title = enabled;
-        self
-    }
-
-    pub fn section_number(mut self, number: &'static str) -> Self {
-        self.section_number = Some(number);
         self
     }
 
@@ -450,15 +444,7 @@ impl RenderOnce for PageScaffold {
             })
             .child(self.title);
 
-        let heading = if let Some(number) = self.section_number {
-            div()
-                .flex()
-                .items_center()
-                .gap(SPACE_S2)
-                .child(div().text_color(colors.accent).child(number))
-                .child(div().text_color(colors.text_muted).child("/"))
-                .child(title)
-        } else if child_page && self.short {
+        let heading = if child_page && self.short {
             div().child(TEXT_H3.apply(title))
         } else {
             div().child(TEXT_H1.apply(title).when(self.large_title, |title| {
@@ -506,8 +492,11 @@ impl RenderOnce for PageScaffold {
         .child(heading)
         .children(self.toolbar);
 
+        // An inspector sits beside the body, inside the page gutter.
+        let edge = self.inspector.as_ref().map(|_| ui_length(PANE_GAP));
         let body_header = self.body_header.map(|content| {
             frame(div().flex_shrink_0(), self.padding, self.frame_width)
+                .when_some(edge, |header, edge| header.pr(edge))
                 .when(self.separated, |header| header.pt(section_gap))
                 .pb(SPACE_S2)
                 .child(content)
@@ -518,6 +507,7 @@ impl RenderOnce for PageScaffold {
         // owns this space, otherwise both the body and inspector need it.
         let reserve = bottom_inset > Pixels::ZERO && self.footer.is_none();
         let frame_body = frame(div(), self.padding, self.frame_width)
+            .when_some(edge, |body, edge| body.pr(edge))
             .when(self.separated && body_header.is_none(), |body| {
                 body.pt(section_gap)
             })
@@ -592,7 +582,17 @@ impl RenderOnce for PageScaffold {
             .min_w_0()
             .when(reserve, |area| area.pb(bottom_inset))
             .child(body)
-            .children(self.inspector);
+            .children(self.inspector.map(|inspector| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .min_h_0()
+                    .pt(section_gap)
+                    .pb(section_gap)
+                    .pr(ui_length(self.padding))
+                    .child(inspector)
+            }));
         let entry = self.motion.and_then(|motion| {
             let state = window.with_element_namespace(self.id.clone(), |window| {
                 window.use_keyed_state("page-entry", cx, |_, _| Cell::new(None))

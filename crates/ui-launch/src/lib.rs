@@ -769,12 +769,12 @@ fn launch_step(
         .when(
             matches!(tone, StatusTone::Active | StatusTone::Danger),
             |step| {
-                step.bg(selection_fill)
-                    .border_l(STROKE_SELECTION)
-                    .border_color(if matches!(tone, StatusTone::Danger) {
-                        colors.danger
+                step.rounded(RADIUS_CONTROL)
+                    .border_color(gpui_kit::transparent_black())
+                    .bg(if matches!(tone, StatusTone::Danger) {
+                        colors.danger.opacity(0.1)
                     } else {
-                        colors.accent
+                        selection_fill
                     })
             },
         )

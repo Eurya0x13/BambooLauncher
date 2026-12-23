@@ -6,7 +6,8 @@ use gpui_kit::{
 
 use crate::{
     design_system::{
-        Button, ButtonVariant, Choice, StatusTone, scrollable, select_field_on, status, tokens::*,
+        Button, ButtonVariant, Choice, IconName, StatusTone, scrollable, select_field_on, status,
+        tokens::*,
     },
     minecraft::{
         curseforge::{
@@ -265,6 +266,7 @@ impl AppShell {
         self.resources.detail_changed = (state.project.is_some() && !retry).then(Instant::now);
         state.project = Some(id);
         state.versions = Remote::Loading;
+        self.resources.shown_versions = super::VERSION_STEP;
         reset_scroll(&self.resources.inspector_scroll);
         self.resources.release.update(cx, |field, cx| {
             field.set_items(Vec::new(), window, cx);
@@ -323,6 +325,7 @@ impl AppShell {
                     }
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
+                view.finish_quick_install(window, cx);
                 cx.notify();
             });
         }));
@@ -332,6 +335,7 @@ impl AppShell {
     pub(super) fn curseforge_results(
         &self,
         compact: bool,
+        edge: gpui_kit::Pixels,
         cx: &Context<Self>,
     ) -> (Option<super::ResourcePager>, Div) {
         let state = &self.resources.curseforge;
@@ -396,6 +400,7 @@ impl AppShell {
             "curseforge-results",
             format!("CurseForge {label}"),
             &header,
+            edge,
             move |index, _, cx| {
                 let row = owner.upgrade().and_then(|view| {
                     let state = &view.read(cx).resources.curseforge;
@@ -420,6 +425,12 @@ impl AppShell {
                                 .collect(),
                             selected: view.read(cx).resources.pane == super::Pane::Split
                                 && state.project == Some(id),
+                            stage: view.read(cx).stage_row_state(
+                                &state.record_id(id),
+                                project.download_count,
+                                state.project == Some(id),
+                                cx,
+                            ),
                         },
                         compact,
                         surface_opacity,
@@ -448,7 +459,7 @@ impl AppShell {
             return inspector.child(
                 column()
                     .p(DESKTOP_INSPECTOR_PADDING)
-                    .child(self.detail_section("02", tr!("资源详情"), cx))
+                    .child(self.detail_section(IconName::Info, tr!("资源详情"), cx))
                     .child(empty(
                         tr_format!("选择{label}查看可用版本。", label = label),
                         cx,
@@ -458,7 +469,7 @@ impl AppShell {
         let mut body = column()
             .children(
                 (!self.resources.showing_detail())
-                    .then(|| self.detail_section("02", tr!("资源详情"), cx)),
+                    .then(|| self.detail_section(IconName::Info, tr!("资源详情"), cx)),
             )
             .child(TEXT_H2.apply(div().child(project.name.clone())))
             .child(labels(
@@ -573,7 +584,7 @@ impl AppShell {
             }))
     }
 
-    fn curseforge_issue(
+    pub(super) fn curseforge_issue(
         &self,
         project: &Project,
         file: &Release,
@@ -614,7 +625,7 @@ impl AppShell {
         }
     }
 
-    fn curseforge_release(&self, cx: &App) -> Option<&Arc<Release>> {
+    pub(super) fn curseforge_release(&self, cx: &App) -> Option<&Arc<Release>> {
         let id = self
             .resources
             .release
@@ -857,7 +868,7 @@ fn compatible_with_target(file: &Release, kind: ProjectType, target: &Instance) 
         && (kind != ProjectType::Mod || file.supports_loader(target.loader))
 }
 
-fn shader_requirement(file: &Release) -> String {
+pub(super) fn shader_requirement(file: &Release) -> String {
     let loaders = file.shader_loaders();
     if loaders.is_empty() {
         tr!("请查看作者说明并启用兼容的光影加载器").into()

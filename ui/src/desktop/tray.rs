@@ -78,7 +78,7 @@ impl AppShell {
         }
 
         for job in &self.downloads {
-            let (title, status) = job.sidebar_summary();
+            let (title, status) = job.task_summary();
             let percent = job
                 .fraction()
                 .map_or(String::new(), |n| format!(" {:.0}%", n * 100.));

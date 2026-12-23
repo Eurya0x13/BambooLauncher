@@ -150,7 +150,7 @@ impl AppShell {
             ));
 
         if self.settings_tab == SettingsTab::Game {
-            return self.game_settings_page(page.track_scroll(&self.settings_scroll), cx);
+            return self.game_settings_page(page.track_scroll(&self.settings_scroll), width, cx);
         }
 
         if self.settings_tab == SettingsTab::Directories {
@@ -184,10 +184,14 @@ impl AppShell {
                 ));
             }
 
-            let page = page.body(self.update_panel(cx));
             #[cfg(any(windows, target_os = "linux"))]
-            let page = page.body(self.file_association_panel(cx));
-            return page;
+            return page.body(self.settings_columns(
+                width,
+                self.update_panel(cx),
+                self.file_association_panel(cx),
+            ));
+            #[cfg(not(any(windows, target_os = "linux")))]
+            return page.body(self.update_panel(cx));
         }
 
         page.body(self.appearance_page(width, cx))

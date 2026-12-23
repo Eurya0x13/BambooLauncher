@@ -3,8 +3,8 @@ extern crate bamboo_i18n;
 
 use bamboo_design::{
     design_system::{
-        Button, ButtonState, ButtonVariant, InputState, SelectFieldState, StatusTone, menu_field,
-        palette, status, tabs, text_field_on, tokens::*,
+        Button, ButtonState, ButtonVariant, IconName, InputState, SelectFieldState, StatusTone,
+        menu_field, palette, status, tabs, text_field_on, tokens::*,
     },
     page_scaffold::PageScaffold,
 };
@@ -15,12 +15,22 @@ use bamboo_multiplayer::multiplayer::{
 use bamboo_ui_types::ItemId;
 use bamboo_ui_widgets::{Dispatch, column, detail_section, input, muted, panel_on, row};
 use gpui_kit::{
-    App, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla, ParentElement as _, ScrollHandle,
-    Styled as _, Window, div, transparent_black,
+    App, ClipboardItem, Context, Div, Entity, FocusHandle, Hsla, ParentElement as _, RenderImage,
+    ScrollHandle, Styled as _, Window, div, transparent_black,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::mpsc::Sender, thread::JoinHandle};
+use std::{
+    collections::HashMap,
+    sync::{Arc, mpsc::Sender},
+    thread::JoinHandle,
+};
 use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct Character {
+    pub body: Arc<RenderImage>,
+    pub face: Arc<RenderImage>,
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SavedServer {
@@ -63,6 +73,8 @@ pub struct Multiplayer {
     pub pings: HashMap<Uuid, Ping>,
     pub read_error: Option<String>,
     pub room: RoomPage,
+    /// Characters that stand on the scene, by player name.
+    pub figures: HashMap<String, Option<Character>>,
 }
 
 impl Multiplayer {
@@ -88,6 +100,32 @@ impl RoomPage {
             leaving: false,
             state: None,
             error: None,
+        }
+    }
+
+    pub fn status(&self) -> &'static str {
+        if self.leaving {
+            tr!("正在关闭房间")
+        } else {
+            match &self.state {
+                None | Some(RoomState::Waiting) => tr!("正在准备陶瓦联机组件"),
+                Some(RoomState::HostScanning) => tr!("等待房主将游戏对局域网开放"),
+                Some(RoomState::HostStarting { .. }) => tr!("正在创建房间"),
+                Some(RoomState::GuestConnecting | RoomState::GuestStarting) => tr!("正在连接房间"),
+                Some(RoomState::HostOk {
+                    invitation: None, ..
+                }) => tr!("正在连接公共节点，连通后可复制邀请。"),
+                Some(RoomState::HostOk { .. } | RoomState::GuestOk { .. }) => tr!("联机房间已就绪"),
+                Some(RoomState::Exception { kind }) => match kind {
+                    0 => tr!("未能连接到房主，请确认房间仍开放且双方网络可用。"),
+                    1 => tr!("与房主的连接已中断。"),
+                    2 => tr!("访客端的联机服务已停止。"),
+                    3 => tr!("房主端的联机服务已停止。"),
+                    4 => tr!("游戏已停止响应，请确认世界仍对局域网开放。"),
+                    5 => tr!("房主返回的联机协议响应无效。"),
+                    _ => tr!("房间连接失败，请退出后重试。"),
+                },
+            }
         }
     }
 
@@ -156,15 +194,14 @@ impl Page<'_> {
         let list = panel_on(self.surface, cx)
             .w_full()
             .child(
-                detail_section(self.backdrop, "01", tr!("已保存的服务器"), cx).children(
-                    (ready && !adding).then(|| {
+                detail_section(self.backdrop, IconName::Server, tr!("已保存的服务器"), cx)
+                    .children((ready && !adding).then(|| {
                         Button::new("server-add", tr!("添加服务器"))
                             .track_focus(&self.multiplayer.add_focus)
                             .tile()
                             .variant(ButtonVariant::Outline)
                             .on_click(self.actions.click(Action::Add))
-                    }),
-                ),
+                    })),
             )
             .children(
                 (selected.is_none()).then(|| muted(tr!("安装实例后即可保存和直连服务器。"), cx)),
@@ -358,7 +395,12 @@ impl Page<'_> {
             };
             let selected = self.selected;
             let host = tile()
-                .child(detail_section(self.backdrop, "01", tr!("邀请朋友"), cx))
+                .child(detail_section(
+                    self.backdrop,
+                    IconName::UserPlus,
+                    tr!("邀请朋友"),
+                    cx,
+                ))
                 .child(muted(
                     match selected {
                         Some(_) if self.running => {
@@ -382,7 +424,7 @@ impl Page<'_> {
             let join = tile()
                 .child(detail_section(
                     self.backdrop,
-                    "02",
+                    IconName::LogIn,
                     tr!("加入朋友的房间"),
                     cx,
                 ))
@@ -420,34 +462,12 @@ impl Page<'_> {
 
         let mut card = panel_on(self.surface, cx).w_full().child(detail_section(
             self.backdrop,
-            "01",
+            IconName::Users,
             tr!("当前房间"),
             cx,
         ));
 
-        let status = if room.leaving {
-            tr!("正在关闭房间")
-        } else {
-            match &room.state {
-                None | Some(RoomState::Waiting) => tr!("正在准备陶瓦联机组件"),
-                Some(RoomState::HostScanning) => tr!("等待房主将游戏对局域网开放"),
-                Some(RoomState::HostStarting { .. }) => tr!("正在创建房间"),
-                Some(RoomState::GuestConnecting | RoomState::GuestStarting) => tr!("正在连接房间"),
-                Some(RoomState::HostOk {
-                    invitation: None, ..
-                }) => tr!("正在连接公共节点，连通后可复制邀请。"),
-                Some(RoomState::HostOk { .. } | RoomState::GuestOk { .. }) => tr!("联机房间已就绪"),
-                Some(RoomState::Exception { kind }) => match kind {
-                    0 => tr!("未能连接到房主，请确认房间仍开放且双方网络可用。"),
-                    1 => tr!("与房主的连接已中断。"),
-                    2 => tr!("访客端的联机服务已停止。"),
-                    3 => tr!("房主端的联机服务已停止。"),
-                    4 => tr!("游戏已停止响应，请确认世界仍对局域网开放。"),
-                    5 => tr!("房主返回的联机协议响应无效。"),
-                    _ => tr!("房间连接失败，请退出后重试。"),
-                },
-            }
-        };
+        let status = room.status();
 
         card = card.child(TEXT_BODY.apply(div().child(status)));
 

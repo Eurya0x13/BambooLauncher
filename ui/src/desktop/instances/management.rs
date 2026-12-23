@@ -77,53 +77,71 @@ impl Target {
         row: impl IntoElement + 'static,
         cx: &Context<AppShell>,
     ) -> AnyElement {
+        self.attach(instance, name, row, MouseButton::Right, cx)
+    }
+
+    /// The same commands behind a visible button.
+    pub(super) fn overflow(
+        self,
+        instance: ItemId,
+        name: &str,
+        trigger: Button,
+        cx: &Context<AppShell>,
+    ) -> AnyElement {
+        self.attach(instance, name, trigger, MouseButton::Left, cx)
+    }
+
+    fn attach(
+        self,
+        instance: ItemId,
+        name: &str,
+        trigger: impl IntoElement + 'static,
+        button: MouseButton,
+        cx: &Context<AppShell>,
+    ) -> AnyElement {
+        let left = button == MouseButton::Left;
         let key = match self {
+            Self::Mod(id) if left => ("mod-overflow", id),
             Self::Mod(id) => ("mod-menu", id),
             Self::Asset(id) => ("asset-menu", id),
             Self::World(id) => ("world-menu", id),
         };
         let owner = cx.weak_entity();
 
-        menu::attach(
-            key,
-            row,
-            MouseButton::Right,
-            name.to_owned(),
-            move |popup, cx| {
-                let Some(shell) = owner.upgrade() else {
-                    return vec![];
-                };
+        menu::attach(key, trigger, button, name.to_owned(), move |popup, cx| {
+            let Some(shell) = owner.upgrade() else {
+                return vec![];
+            };
 
-                let view = shell.read(cx);
+            let view = shell.read(cx);
 
-                let Some(item) = view.library.instance(instance) else {
-                    return vec![];
-                };
+            let Some(item) = view.library.instance(instance) else {
+                return vec![];
+            };
 
-                self.commands(item, view.instance_busy(instance))
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, action)| {
-                        let (label, icon) = action.label();
-                        let owner = owner.clone();
+            self.commands(item, view.instance_busy(instance))
+                .into_iter()
+                .enumerate()
+                .map(|(i, action)| {
+                    let (label, icon) = action.label();
+                    let owner = owner.clone();
 
-                        menu::entry(
-                            i,
-                            label,
-                            icon,
-                            action == Command::Remove,
-                            popup.clone(),
-                            cx,
-                            move |window, cx| {
-                                let _ = owner.update(cx, |view, cx| {
-                                    self.run(instance, action, view, window, cx)
-                                });
-                            },
-                        )
-                    })
-                    .collect()
-            },
-        )
+                    menu::entry(
+                        i,
+                        label,
+                        icon,
+                        action == Command::Remove,
+                        popup.clone(),
+                        cx,
+                        move |window, cx| {
+                            let _ = owner.update(cx, |view, cx| {
+                                self.run(instance, action, view, window, cx)
+                            });
+                        },
+                    )
+                })
+                .collect()
+        })
     }
 
     fn commands(self, instance: &Instance, busy: bool) -> Vec<Command> {

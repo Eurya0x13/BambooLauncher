@@ -2,6 +2,7 @@ mod actions;
 mod curseforge_browser;
 mod install;
 mod modrinth_browser;
+mod stage;
 pub(super) use bamboo_ui_resources::ResourceBrowser;
 use bamboo_ui_resources::*;
 mod worlds;
@@ -18,9 +19,9 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputEvent, InputState,
-    SelectEvent, SelectFieldState, icon, new_select, palette, search_field_on, select_field_on,
-    state_feedback, tokens::*,
+    Button, ButtonState, ButtonVariant, Choice, Continuous as _, ControlSize, Curve, IconName,
+    InputEvent, InputState, SelectEvent, SelectFieldState, icon, new_select, palette,
+    search_field_on, select_field_on, state_feedback, tokens::*,
 };
 use crate::minecraft::Loader;
 
@@ -30,8 +31,8 @@ use super::{
     catalog::ResourceKind,
     instances::DetailTab,
     model::{Instance, ItemId, WorldSave},
-    page_scaffold::{PageMotion, PageScaffold},
-    widgets::{column, labels, muted, row},
+    page_scaffold::{PANE_GAP, PageMotion, PageScaffold},
+    widgets::{column, group_label, kind_icon, labels, muted, row},
 };
 
 struct ResourcePager {
@@ -72,15 +73,7 @@ impl ResourcePager {
                 .surface_opacity(1. - 0.16 * amount)
                 .state(ButtonState::disabled_if(disabled))
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.resources.source() == ResourceSource::CurseForge {
-                        view.resources.curseforge.offset = target;
-                    } else {
-                        view.resources.remote.offset = target;
-                    }
-                    view.resources
-                        .results_scroll
-                        .scroll_to(ListOffset::default());
-                    view.refresh_resource_selection(SearchAction::Browse, window, cx);
+                    view.turn_resource_page(target, window, cx);
                 }))
         };
         row()
@@ -110,6 +103,8 @@ struct ResourceRow<'a> {
     remote_icon: Option<&'a str>,
     labels: Vec<&'a str>,
     selected: bool,
+    /// Present when the row stands in a scene panel.
+    stage: Option<stage::RowState>,
 }
 
 pub(super) fn new_browser(window: &mut Window, cx: &mut Context<AppShell>) -> ResourceBrowser {
@@ -202,6 +197,8 @@ pub(super) fn new_browser(window: &mut Window, cx: &mut Context<AppShell>) -> Re
         inspector_scroll: ScrollHandle::new(),
         results_shown: None,
         detail_changed: None,
+        quick: false,
+        shown_versions: VERSION_STEP,
     }
 }
 
@@ -322,6 +319,19 @@ impl AppShell {
         self.refresh_resource_selection(action, window, cx);
     }
 
+    fn turn_resource_page(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.resources.source() == ResourceSource::CurseForge {
+            self.resources.curseforge.offset = offset;
+        } else {
+            self.resources.remote.offset = offset;
+        }
+
+        self.resources
+            .results_scroll
+            .scroll_to(ListOffset::default());
+        self.refresh_resource_selection(SearchAction::Browse, window, cx);
+    }
+
     fn refresh_resource_selection(
         &mut self,
         action: SearchAction,
@@ -383,14 +393,14 @@ impl AppShell {
         workspace_width: Pixels,
         compact: bool,
         compact_header: bool,
+        gutter: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageScaffold {
         let field_surface = self.appearance.workspace_surface(cx);
         let state = &self.resources;
         if state.showing_detail() {
-            let mut page =
-                PageScaffold::new("resources-page", tr!("资源详情"), DESKTOP_MAIN_PADDING);
+            let mut page = PageScaffold::new("resources-page", tr!("资源详情"), gutter);
             let back = Button::back("resource-results-back", tr!("列表")).on_click(cx.listener(
                 |view, _, _, cx| {
                     view.return_to_results(cx);
@@ -404,7 +414,7 @@ impl AppShell {
 
         let curseforge = state.source() == ResourceSource::CurseForge;
         let filter_width = RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4. + SPACE_S4 * 3.;
-        let available_width = workspace_width - DESKTOP_MAIN_PADDING * 2.;
+        let available_width = workspace_width - gutter * 2.;
         let columns = if available_width >= filter_width {
             4
         } else if available_width >= RESOURCE_FILTER_MIN_COLUMN_WIDTH * 2. + SPACE_S4 {
@@ -479,7 +489,7 @@ impl AppShell {
             }),
             cx,
         );
-        let mut page = PageScaffold::new("resources-page", tr!("资源"), DESKTOP_MAIN_PADDING);
+        let mut page = PageScaffold::new("resources-page", tr!("资源"), gutter);
         if let Some(origin) = state.origin {
             let parent = if origin.tab == DetailTab::Mods {
                 tr!("模组管理")
@@ -544,10 +554,16 @@ impl AppShell {
                 self.pack_game_feedback(&mut page, cx)
             });
         state.animate_wheel(window, cx);
-        let (pager, body) = if curseforge {
-            self.curseforge_results(compact, cx)
+        // Rows and their scrollbar end at this edge of the results pane.
+        let edge = if state.pane == Pane::Split {
+            PANE_GAP
         } else {
-            self.modrinth_results(compact, cx)
+            gutter
+        };
+        let (pager, body) = if curseforge {
+            self.curseforge_results(compact, edge, cx)
+        } else {
+            self.modrinth_results(compact, edge, cx)
         };
         let (header, body) = if let Some(pager) = pager {
             let total = pager.total;
@@ -560,7 +576,7 @@ impl AppShell {
                 let panel = div()
                     .absolute()
                     .top_0()
-                    .right(DESKTOP_MAIN_PADDING)
+                    .right(ui_length(edge))
                     .p(SPACE_S1 * amount)
                     .border(STROKE_DIVIDER * amount)
                     .border_color(colors.border.opacity(0.7 * amount))
@@ -582,8 +598,7 @@ impl AppShell {
         } else {
             px(112.)
         } * self.appearance.ui_scale();
-        let category_width =
-            (workspace_width - 2. * DESKTOP_MAIN_PADDING - title_width).max(px(48.));
+        let category_width = (workspace_width - 2. * gutter - title_width).max(px(48.));
         let category_strip = div()
             .id("resource-category-strip")
             .flex_shrink_0()
@@ -621,10 +636,11 @@ impl AppShell {
             .gap(SPACE_S2)
             .h(ui_length(BUTTON_SMALL))
             .when(!cfg!(target_os = "android"), |line| {
-                line.child(TEXT_H3.apply(div().text_color(palette(cx).accent).child("01")))
-                    .child(
-                        TEXT_H3.apply(div().child(tr_format!("{label}列表", label = kind.label()))),
-                    )
+                line.child(group_label(
+                    kind_icon(kind),
+                    tr_format!("{label}列表", label = kind.label()),
+                    cx,
+                ))
             })
             .child(TEXT_CAPTION.apply(muted(tr_format!("共 {total} 项", total = total), cx)))
     }
@@ -634,6 +650,7 @@ impl AppShell {
         id: &'static str,
         label: impl Into<SharedString>,
         pager: &ResourcePager,
+        edge: Pixels,
         mut render_row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Div {
         let scroll = &self.resources.results_scroll;
@@ -641,7 +658,8 @@ impl AppShell {
         let list_state = scroll.clone();
         let kind = self.resources.kind;
         let total = pager.total;
-        let paged = total > pager.page_size;
+        // The scene panel counts its results in the footer.
+        let paged = total > pager.page_size && !self.appearance.staged;
         let render_row = move |index, window: &mut Window, cx: &mut App| {
             let wheel = wheel.clone();
             let list_state = list_state.clone();
@@ -683,7 +701,7 @@ impl AppShell {
             .min_h_0()
             .relative()
             // Leave the shared page gutter between the rows and the scrollbar.
-            .mr(-DESKTOP_MAIN_PADDING)
+            .mr(ui_length(-edge))
             .child(
                 div()
                     .id(id)
@@ -697,8 +715,8 @@ impl AppShell {
                         list(scroll.clone(), render_row)
                             .flex_1()
                             .min_h_0()
-                            .pr(DESKTOP_MAIN_PADDING)
-                            .pb(DESKTOP_MAIN_PADDING),
+                            .pr(ui_length(edge))
+                            .pb(SPACE_S6),
                     ),
             )
             .child(Scrollbar::vertical(scroll).id("resource-results-scrollbar"))
@@ -712,6 +730,10 @@ impl AppShell {
         owner: gpui_kit::WeakEntity<AppShell>,
         project: actions::Project,
     ) -> gpui_kit::Stateful<Div> {
+        if let Some(state) = item.stage.take() {
+            return stage::result_row(item, state, cx, owner, project);
+        }
+
         let colors = palette(cx);
         let content = row()
             .w_full()
@@ -763,7 +785,7 @@ impl AppShell {
             .role(Role::ListItem)
             .border_b(STROKE_DIVIDER)
             .border_color(colors.border)
-            .child(project.wrap(owner, &item, content, surface_opacity))
+            .child(project.wrap(owner, &item, content, surface_opacity, None))
     }
 
     fn resource_inspector(&self, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
@@ -774,26 +796,25 @@ impl AppShell {
             .aria_label(tr!("资源详情"))
             .flex()
             .flex_col()
-            .h_full()
-            .flex_shrink_0()
             .when_else(
                 self.resources.showing_detail(),
-                |detail| detail.w_full(),
+                |detail| detail.w_full().h_full().flex_shrink_0(),
                 |panel| {
                     panel
                         .w(width)
-                        .when(!self.appearance.has_backdrop(), |inspector| {
-                            inspector.bg(colors.surface)
-                        })
-                        .border_l(STROKE_DIVIDER)
-                        .border_color(self.appearance.workspace_divider(cx))
+                        .flex_1()
+                        .min_h_0()
+                        .bg(self.appearance.workspace_surface(cx))
+                        .border(STROKE_DIVIDER)
+                        .border_color(colors.border)
+                        .g2(Curve::Panel)
                 },
             );
         if self.resources.searching() {
             return inspector.overflow_hidden().child(
                 column()
                     .p(DESKTOP_INSPECTOR_PADDING)
-                    .child(self.detail_section("02", tr!("资源详情"), cx))
+                    .child(self.detail_section(IconName::Info, tr!("资源详情"), cx))
                     .child(skeleton::detail(cx)),
             );
         }

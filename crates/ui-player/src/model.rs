@@ -514,6 +514,27 @@ pub(super) fn render(
     render_at::<384>(atlas, model, cape, pose)
 }
 
+/// A still figure seen from slightly above, turned to one side.
+pub fn figure(atlas: &RgbaImage, model: Model, yaw: f32) -> RgbaImage {
+    let pose = Pose {
+        yaw,
+        pitch: 0.32,
+        ..Pose::default()
+    };
+
+    render_at::<384>(atlas, model, None, pose)
+}
+
+/// The same figure for a scene, where it stands almost as tall as the window.
+pub(crate) fn portrait(
+    atlas: &RgbaImage,
+    model: Model,
+    cape: Option<&RgbaImage>,
+    pose: Pose,
+) -> RgbaImage {
+    render_at::<768>(atlas, model, cape, pose)
+}
+
 pub fn thumbnail(atlas: &RgbaImage, model: Model) -> RgbaImage {
     let (yaw, pitch) = super::player::DEFAULT_VIEW;
 

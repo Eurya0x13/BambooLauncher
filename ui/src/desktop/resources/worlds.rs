@@ -1,7 +1,8 @@
 use gpui_kit::{Context, ParentElement as _, PathPromptOptions, Styled as _, Window};
 
 use crate::{
-    design_system::{Button, ButtonState, ButtonVariant, ControlSize, tokens::*},
+    design_system::{Button, ButtonState, ButtonVariant, ControlSize, IconName, tokens::*},
+    desktop::{staging::chip_face, widgets::menu},
     minecraft::world::{WorldRequest, WorldSource},
 };
 
@@ -33,6 +34,48 @@ impl AppShell {
                     .state(ButtonState::disabled_if(disabled))
                     .on_click(cx.listener(|view, _, window, cx| view.pick_world(true, window, cx))),
             )
+    }
+
+    pub(super) fn world_import_menu(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
+        let target = self.resources.target(&self.library, cx);
+        let ready =
+            target.is_some_and(|item| item.directory.is_some() && !self.instance_busy(item.id));
+        let owner = cx.weak_entity();
+        let trigger = chip_face("world-import-chip", tr!("导入本地存档"), false, cx)
+            .state(ButtonState::disabled_if(!ready));
+
+        menu::attach(
+            "world-import",
+            trigger,
+            gpui_kit::MouseButton::Left,
+            tr!("导入本地存档").to_owned(),
+            move |popup, cx| {
+                [
+                    (false, tr!("导入 ZIP"), IconName::Package),
+                    (true, tr!("导入存档文件夹"), IconName::FolderOpen),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (folder, label, glyph))| {
+                    let owner = owner.clone();
+
+                    menu::entry(
+                        index,
+                        label,
+                        glyph,
+                        false,
+                        popup.clone(),
+                        cx,
+                        move |window, cx| {
+                            let _ = owner.update(cx, |view, cx| {
+                                view.pick_world(folder, window, cx);
+                            });
+                        },
+                    )
+                })
+                .collect()
+            },
+        )
     }
 
     fn pick_world(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {

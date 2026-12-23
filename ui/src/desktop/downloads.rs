@@ -9,7 +9,7 @@ use std::{
 pub(super) use bamboo_ui_downloads::Download;
 use bamboo_ui_downloads::{Action, DownloadKind, DownloadPage, DownloadState};
 use bamboo_ui_widgets::Dispatch;
-use gpui_kit::{ClipboardItem, Context, Div, Image, ImageFormat, IntoElement, Window};
+use gpui_kit::{ClipboardItem, Context, Image, ImageFormat, Window};
 
 use crate::{
     design_system::{Button, ButtonVariant, StatusTone},
@@ -1383,16 +1383,6 @@ impl AppShell {
         }
     }
 
-    pub(super) fn download_tile(&self, scale: f32, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let job = self
-            .downloads
-            .iter()
-            .rev()
-            .find(|job| matches!(job.state, DownloadState::Running { .. }))
-            .or_else(|| self.downloads.last())?;
-        Some(self.download_card(job, scale, false, cx))
-    }
-
     fn download_view(&self, cx: &Context<Self>) -> DownloadPage<'_> {
         DownloadPage {
             downloads: &self.downloads,
@@ -1412,17 +1402,6 @@ impl AppShell {
                 }
             }),
         }
-    }
-
-    pub(super) fn download_card(
-        &self,
-        job: &Download,
-        scale: f32,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        self.download_view(cx)
-            .download_card(job, scale, compact, cx)
     }
 
     pub(super) fn download_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {

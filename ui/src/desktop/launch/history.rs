@@ -404,7 +404,7 @@ impl AppShell {
             .is_none_or(|instance| instance.directory.is_none())
         {
             return column()
-                .child(self.detail_section("01", tr!("启动记录"), cx))
+                .child(self.detail_section(IconName::Clock, tr!("启动记录"), cx))
                 .child(self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx));
         }
 
@@ -435,7 +435,7 @@ impl AppShell {
             }
             Some(Ok(entries)) if entries.is_empty() => {
                 return column()
-                    .child(self.detail_section("01", tr!("启动记录"), cx))
+                    .child(self.detail_section(IconName::Clock, tr!("启动记录"), cx))
                     .child(self.detail_empty(IconName::ScrollText, tr!("暂无启动记录。"), cx));
             }
             Some(Ok(entries)) => entries,
@@ -459,16 +459,17 @@ impl AppShell {
                 })
                 .gap(SPACE_S2)
                 .child(
-                    self.detail_section("01", tr!("启动记录"), cx).child(
-                        Button::new("clear-history", tr!("清空历史"))
-                            .tile()
-                            .size(ControlSize::Small)
-                            .variant(ButtonVariant::DangerOutline)
-                            .state(ButtonState::disabled_if(locked))
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.confirm_log_removal(id, None, window, cx)
-                            })),
-                    ),
+                    self.detail_section(IconName::Clock, tr!("启动记录"), cx)
+                        .child(
+                            Button::new("clear-history", tr!("清空历史"))
+                                .tile()
+                                .size(ControlSize::Small)
+                                .variant(ButtonVariant::DangerOutline)
+                                .state(ButtonState::disabled_if(locked))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.confirm_log_removal(id, None, window, cx)
+                                })),
+                        ),
                 )
                 .children(entries.iter().take(history.visible).map(|entry| {
                     let key = entry.report.id;
@@ -606,7 +607,7 @@ impl AppShell {
             .when(!compact, |panel| panel.flex_1())
             .min_h_0()
             .child(
-                self.detail_section("02", entry.time(), cx)
+                self.detail_section(IconName::ScrollText, entry.time(), cx)
                     .flex_shrink_0()
                     .child(
                         row()

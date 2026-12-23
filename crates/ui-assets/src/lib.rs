@@ -358,9 +358,11 @@ fn asset_mark(
             },
             move |bounds, image, window, _| {
                 if let Some(image) = image {
-                    window.paint_quad(fill(bounds, background));
+                    let corners = Corners::all(bounds.size.width * 0.2);
                     let fitted = ObjectFit::Contain.get_bounds(bounds, image.size(0));
-                    let _ = window.paint_image(bounds, fitted, Corners::default(), image, 0, false);
+
+                    window.paint_quad(fill(bounds, background).corner_radii(corners));
+                    let _ = window.paint_image(bounds, fitted, corners, image, 0, false);
                 }
             },
         )

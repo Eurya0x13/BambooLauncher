@@ -10,14 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{ClipboardItem, Context, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::{ClipboardItem, Context, Window};
 
 use crate::{
-    design_system::{
-        Button, ButtonState, ButtonVariant, IconName, StatusTone, palette, play_icon, scaled_icon,
-        status, tokens::*,
-    },
+    design_system::{Button, ButtonState, ButtonVariant, StatusTone, play_icon, tokens::*},
     minecraft::{
         self,
         launch::{self, Event, LaunchControl, Phase, Request},
@@ -25,11 +21,10 @@ use crate::{
 };
 
 use super::{
-    app_shell::{AppShell, Route, SIDEBAR_SWITCH_WIDTH},
+    app_shell::{AppShell, Route},
     model::{AccountKind, Instance, ItemId},
     page_scaffold::PageScaffold,
     store,
-    widgets::{column, row},
 };
 
 pub(super) use bamboo_ui_launch::Overrides;
@@ -79,79 +74,6 @@ impl GameLaunch {
 }
 
 impl AppShell {
-    pub(super) fn launch_tile(&self, scale: f32, cx: &Context<Self>) -> Option<Button> {
-        self.launch_card(self.game_launch.preparing_ids().min()?, scale, false, cx)
-    }
-
-    pub(super) fn launch_card(
-        &self,
-        id: ItemId,
-        scale: f32,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> Option<Button> {
-        let session = self.game_launch.sessions.get(&id)?;
-        let instance = self.library.instance(id)?;
-        let colors = palette(cx);
-        let content = row()
-            .gap(SPACE_S2 * scale)
-            .w_full()
-            .py(SPACE_S1 * scale)
-            .children((!compact).then(|| {
-                div()
-                    .size(BUTTON_SMALL * scale)
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(colors.surface_selected)
-                    .text_color(colors.accent)
-                    .child(scaled_icon(IconName::Play, scale))
-            }))
-            .child(
-                column()
-                    .min_w_0()
-                    .gap_0()
-                    .when(compact, |labels| labels.pr(SIDEBAR_SWITCH_WIDTH))
-                    .child(
-                        TEXT_LABEL.apply_scaled(
-                            div()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .child(instance.name.clone()),
-                            scale,
-                        ),
-                    )
-                    .child(
-                        TEXT_CAPTION.apply_scaled(
-                            status(session.label(), StatusTone::Active, cx)
-                                .text_ellipsis()
-                                .whitespace_nowrap(),
-                            scale,
-                        ),
-                    ),
-            );
-
-        Some(
-            Button::with_content(
-                ("launch-task", id),
-                tr_format!("查看启动进度 - {}", instance.name),
-                content,
-            )
-            .layout_scale(scale)
-            .tile()
-            .full_width()
-            .variant(ButtonVariant::Outline)
-            .surface_opacity(self.appearance.workspace_surface_opacity())
-            .selected(self.route == Route::Launch(id))
-            .on_click(
-                cx.listener(move |view, _, window, cx| {
-                    view.navigate(Route::Launch(id), window, cx)
-                }),
-            ),
-        )
-    }
-
     pub(super) fn launch_error_button(&self, id: ItemId, cx: &Context<Self>) -> Option<Button> {
         self.game_launch.sessions.get(&id)?.error.as_ref()?;
 
@@ -165,12 +87,7 @@ impl AppShell {
         )
     }
 
-    pub(super) fn launch_button(
-        &self,
-        button: &'static str,
-        id: ItemId,
-        cx: &Context<Self>,
-    ) -> Button {
+    pub(super) fn launch_state(&self, id: ItemId) -> (&'static str, bool) {
         let session = self.game_launch.sessions.get(&id);
         let blocked = self.launch_blocked(id)
             || self
@@ -178,21 +95,28 @@ impl AppShell {
                 .instance(id)
                 .and_then(Instance::content_directory)
                 .is_none();
+        let label = match session.map(|session| session.state) {
+            Some(LaunchState::Running) => tr!("游戏运行中"),
+            Some(LaunchState::Preparing | LaunchState::Cancelling) => tr!("正在启动"),
+            _ => tr!("启动游戏"),
+        };
 
-        Button::labeled_glyph(
-            button,
-            match session.map(|session| session.state) {
-                Some(LaunchState::Running) => tr!("游戏运行中"),
-                Some(LaunchState::Preparing | LaunchState::Cancelling) => tr!("正在启动"),
-                _ => tr!("启动游戏"),
-            },
-            play_icon(),
-            ICON_LAUNCH,
-        )
-        .footer_action()
-        .variant(ButtonVariant::Primary)
-        .state(ButtonState::disabled_if(blocked))
-        .on_click(cx.listener(move |view, _, window, cx| view.launch_game(id, window, cx)))
+        (label, blocked)
+    }
+
+    pub(super) fn launch_button(
+        &self,
+        button: &'static str,
+        id: ItemId,
+        cx: &Context<Self>,
+    ) -> Button {
+        let (label, blocked) = self.launch_state(id);
+
+        Button::labeled_glyph(button, label, play_icon(), ICON_LAUNCH)
+            .footer_action()
+            .variant(ButtonVariant::Primary)
+            .state(ButtonState::disabled_if(blocked))
+            .on_click(cx.listener(move |view, _, window, cx| view.launch_game(id, window, cx)))
     }
 
     pub(super) fn launch_blocked(&self, id: ItemId) -> bool {
@@ -204,7 +128,7 @@ impl AppShell {
         self.instance_busy(id)
     }
 
-    fn launch_game(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn launch_game(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
         let origin = match self.route {
             Route::Home | Route::Detail(_) | Route::Multiplayer => self.route,
             _ => Route::Detail(id),

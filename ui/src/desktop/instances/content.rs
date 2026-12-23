@@ -19,7 +19,7 @@ use crate::desktop::{
 pub(super) struct ContentPage {
     pub(super) browse_focus: FocusHandle,
     query: Entity<InputState>,
-    kind: ResourceKind,
+    pub(super) kind: ResourceKind,
     backups: Option<backups::Page>,
     world: Entity<SelectFieldState<Option<ItemId>>>,
 }
@@ -316,11 +316,11 @@ impl AppShell {
             }),
             cx,
         );
-        let actions = row()
+        let fields = row()
             .child(div().flex_1().min_w_0().child(search_field_on(
                 "installed-content-query",
                 tr!("搜索内容"),
-                !short,
+                !short && !self.appearance.staged,
                 &state.query,
                 field_surface,
                 cx,
@@ -338,7 +338,8 @@ impl AppShell {
                         field_surface,
                         cx,
                     ))
-            }))
+            }));
+        let actions = row()
             .children((kind == ResourceKind::World).then(|| {
                 Button::new("world-backups", tr!("备份管理"))
                     .tile()
@@ -376,15 +377,27 @@ impl AppShell {
                         view.browse_resources(kind, Some(id), window, cx)
                     })),
             );
-        let toolbar = super::management_toolbar(
-            actions,
-            categories,
-            self.appearance.workspace_divider(cx),
-            None,
-            tr_format!("共 {} 项", rows.len()),
-            short,
-            cx,
-        );
+        let count = tr_format!("共 {} 项", rows.len());
+        // The tiles beside the panel choose the category.
+        let staged = self.appearance.staged;
+        let (page, toolbar) = if staged {
+            let count = TEXT_DETAIL.apply(muted(count, cx));
+            let page = page.title_companion(Some(count)).actions(actions);
+
+            (page, fields.items_end())
+        } else {
+            let toolbar = super::management_toolbar(
+                row().child(fields.flex_1()).child(actions),
+                categories,
+                self.appearance.workspace_divider(cx),
+                None,
+                count,
+                short,
+                cx,
+            );
+
+            (page, toolbar)
+        };
         let results = column()
             .children((!rows.is_empty()).then(|| {
                 TEXT_CAPTION.apply(muted(
@@ -413,7 +426,7 @@ impl AppShell {
             .child(
                 div()
                     .when(
-                        !rows.is_empty() && !self.appearance.has_backdrop(),
+                        !rows.is_empty() && !staged && !self.appearance.has_backdrop(),
                         |list| list.border_t(STROKE_DIVIDER).border_color(colors.text),
                     )
                     .children(rows),

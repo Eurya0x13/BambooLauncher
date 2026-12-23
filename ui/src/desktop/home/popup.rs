@@ -1,5 +1,6 @@
 //! Home menus keep the full destination box for hit testing and positioning.
 //! Only the paper and ink inside that box move, including when opening upwards.
+use super::tasks::{Target, Task};
 use super::*;
 use crate::design_system::{Continuous, Curve};
 use crate::desktop::{launch::Overrides, settings::SettingsTab};
@@ -15,6 +16,7 @@ pub(super) enum Menu {
     Instance(ItemId),
     Account,
     Import,
+    Tasks,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -28,6 +30,8 @@ enum Action {
     Account,
     Appearance,
     Import(bool),
+    Launch(ItemId),
+    Download(ItemId),
 }
 
 impl Action {
@@ -56,9 +60,11 @@ impl Action {
             }
             Self::Account => view.navigate(Route::Accounts, window, cx),
             Self::Appearance => {
-                view.settings_tab = SettingsTab::Appearance;
+                view.select_settings_tab(SettingsTab::Appearance, window, cx);
                 view.navigate(Route::Settings, window, cx);
             }
+            Self::Launch(id) => view.navigate(Route::Launch(id), window, cx),
+            Self::Download(id) => view.open_download(id, window, cx),
             Self::Import(directory) => view.pick_instance_source(directory, window, cx),
             _ => {}
         }
@@ -80,7 +86,8 @@ impl RenderOnce for Arrow {
 }
 
 struct Entry {
-    label: &'static str,
+    label: SharedString,
+    detail: Option<String>,
     glyph: IconName,
     action: Action,
     divider: bool,
@@ -97,10 +104,24 @@ struct Panel {
 impl Panel {
     fn add(&mut self, label: &'static str, glyph: IconName, action: Action, divider: bool) {
         self.entries.push(Entry {
-            label,
+            label: label.into(),
+            detail: None,
             glyph,
             action,
             divider,
+        });
+    }
+
+    fn add_task(&mut self, task: Task) {
+        self.entries.push(Entry {
+            label: task.title.into(),
+            detail: Some(task.state),
+            glyph: task.glyph,
+            action: match task.target {
+                Target::Launch(id) => Action::Launch(id),
+                Target::Download(id) => Action::Download(id),
+            },
+            divider: false,
         });
     }
 
@@ -185,6 +206,12 @@ impl Panel {
                 );
                 panel.add(tr!("外观与动效"), IconName::Settings, Appearance, false);
             }
+            Menu::Tasks => {
+                panel.width = 316.;
+                for task in view.tasks() {
+                    panel.add_task(task);
+                }
+            }
             Menu::Import => {
                 panel.add(tr!("导入实例"), IconName::Package, Import(true), false);
                 panel.add(tr!("导入整合包"), IconName::Layers2, Import(false), false);
@@ -256,8 +283,13 @@ impl Panel {
             let danger = matches!(action, Action::Remove(_));
             let glyph = item.glyph;
             let label = item.label;
+            let detail = item.detail;
+            let spoken = detail.as_ref().map_or_else(
+                || label.clone(),
+                |state| format!("{label} - {state}").into(),
+            );
             let amount = progress(started, i as f32 * 18., 420., window, cx);
-            let button = Button::animated(("home-menu-item", i), label, 290, move |f| {
+            let button = Button::animated(("home-menu-item", i), spoken, 290, move |f| {
                 let fg = if danger {
                     c.danger
                 } else {
@@ -284,7 +316,14 @@ impl Panel {
                         0.,
                         1. - f.depth * 0.14,
                     )))
-                    .child(div().truncate().child(label));
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .children(detail.map(|state| {
+                        div()
+                            .flex_none()
+                            .text_size(px(13.))
+                            .text_color(c.text_muted)
+                            .child(state)
+                    }));
 
                 lift(amount)
                     .w_full()

@@ -129,7 +129,7 @@ impl AppShell {
                 if total > 0 {
                     panel = panel.child(
                         row()
-                            .gap_0()
+                            .gap(STROKE_FOCUS)
                             .h(LINEAR_TRACK_HEIGHT)
                             .overflow_hidden()
                             .children(
@@ -142,6 +142,7 @@ impl AppShell {
                                         div()
                                             .h_full()
                                             .w(relative(*bytes as f32 / total as f32))
+                                            .rounded_full()
                                             .bg(tones[index % tones.len()])
                                     }),
                             ),
@@ -152,7 +153,12 @@ impl AppShell {
                     panel = panel.child(
                         row()
                             .gap(SPACE_S2)
-                            .child(div().size(SPACE_S2).bg(tones[index % tones.len()]))
+                            .child(
+                                div()
+                                    .size(SPACE_S2)
+                                    .rounded_full()
+                                    .bg(tones[index % tones.len()]),
+                            )
                             .child(div().flex_1().child(field_row(tr!(label), size(bytes), cx))),
                     );
                 }

@@ -6,14 +6,15 @@ use bamboo_design::design_system;
 pub mod menu;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, Hsla,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels, Role,
+    InteractiveElement as _, IntoElement, Length, ObjectFit, ParentElement as _, Pixels, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     Window, div, img, point,
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, Choice, IconName, InputEvent, InputState, SelectEvent, SelectFieldState,
-    icon, localized_placeholder, new_select, palette, tag, tokens::*,
+    Button, ButtonVariant, Choice, Continuous as _, Curve, IconName, InputEvent, InputState,
+    SelectEvent, SelectFieldState, icon, localized_placeholder, new_select, palette, tag,
+    tokens::*,
 };
 
 pub fn row() -> Div {
@@ -32,21 +33,10 @@ pub fn dialog_item(
     detail: &'static str,
     cx: &App,
 ) -> Button {
-    let colors = palette(cx);
     let content = row()
         .w_full()
         .py(SPACE_S2)
-        .child(
-            div()
-                .size(BUTTON_SMALL)
-                .flex_shrink_0()
-                .bg(colors.surface_selected)
-                .text_color(colors.accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(glyph)),
-        )
+        .child(icon_tile(BUTTON_SMALL, cx).child(icon(glyph)))
         .child(
             column()
                 .flex_1()
@@ -81,6 +71,8 @@ pub fn panel_on(surface: Hsla, cx: &App) -> Div {
         .p(SPACE_S4)
         .border(STROKE_DIVIDER)
         .border_color(palette(cx).border)
+        .rounded(RADIUS_PANEL)
+        .g2(Curve::Panel)
 }
 
 pub fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -114,6 +106,7 @@ pub fn mark(path: Option<&'static str>, fallback: IconName, size: Pixels, cx: &A
         .child(match path {
             Some(path) => img(path)
                 .size(size)
+                .rounded(size * 0.2)
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => icon(fallback).into_any_element(),
@@ -125,17 +118,12 @@ pub fn labels<'a>(
     parent_selected: bool,
     cx: &App,
 ) -> impl IntoElement {
-    let border = palette(cx).accent;
-
     div()
         .flex()
         .flex_wrap()
         .gap(SPACE_S1)
         .children(labels.into_iter().map(|label| {
-            tag(label.to_owned(), None::<AnyElement>, parent_selected, cx)
-                .border(STROKE_DIVIDER)
-                .border_color(border)
-                .whitespace_nowrap()
+            tag(label.to_owned(), None::<AnyElement>, parent_selected, cx).whitespace_nowrap()
         }))
 }
 
@@ -219,10 +207,6 @@ pub fn select<V: 'static, T: Clone + PartialEq + 'static>(
     field
 }
 
-pub const SIDEBAR_SWITCH_WIDTH: Pixels = CONTROL_ANDROID_MIN_TARGET_DP;
-
-pub const SIDEBAR_CARD_HEIGHT: Pixels = gpui_kit::px(52.);
-
 /// Route a page action to its owner without keeping the window alive.
 pub struct Dispatch<A>(std::rc::Rc<dyn Fn(A, &mut Window, &mut App)>);
 
@@ -260,30 +244,57 @@ impl<A: 'static> Dispatch<A> {
     }
 }
 
-pub fn detail_section(
-    backdrop: bool,
-    number: &'static str,
-    label: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
+/// A rounded backing for the glyph that leads a row.
+pub fn icon_tile(size: impl Clone + Into<Length>, cx: &App) -> Div {
     let colors = palette(cx);
 
+    div()
+        .size(size)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(colors.surface_selected)
+        .text_color(colors.accent)
+        .g2(Curve::Control)
+}
+
+/// Names a group by purpose. Groups have no sequence numbers.
+pub fn group_label(glyph: IconName, label: impl Into<SharedString>, cx: &App) -> Div {
     row()
-        .min_h(ui_length(BUTTON_SMALL + SPACE_S2 + STROKE_DIVIDER))
+        .gap(SPACE_S2)
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(palette(cx).accent)
+                .child(icon(glyph)),
+        )
+        .child(TEXT_H3.apply(div().child(label.into())))
+}
+
+pub fn group_heading(glyph: IconName, label: impl Into<SharedString>, cx: &App) -> Div {
+    row()
+        .min_h(ui_length(BUTTON_MEDIUM))
         .flex_wrap()
         .justify_between()
         .gap(SPACE_S2)
+        .child(group_label(glyph, label, cx))
+}
+
+/// A group heading underlined for the rows below it.
+pub fn detail_section(
+    backdrop: bool,
+    glyph: IconName,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    group_heading(glyph, label, cx)
+        .min_h(ui_length(BUTTON_SMALL + SPACE_S2 + STROKE_DIVIDER))
         .pb(SPACE_S2)
         .border_b(STROKE_DIVIDER)
         .border_color(if backdrop {
             gpui_kit::transparent_black()
         } else {
-            colors.text
+            palette(cx).border
         })
-        .child(
-            row()
-                .gap(SPACE_S3)
-                .child(TEXT_H3.apply(div().text_color(colors.accent).child(number)))
-                .child(TEXT_H3.apply(div().child(label.into()))),
-        )
 }

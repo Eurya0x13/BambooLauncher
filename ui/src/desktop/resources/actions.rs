@@ -31,6 +31,18 @@ impl Project {
         }
     }
 
+    /// Install the best version. Read the versions first when they are unknown.
+    pub(super) fn install(
+        &self,
+        view: &mut AppShell,
+        window: &mut Window,
+        cx: &mut Context<AppShell>,
+    ) {
+        self.select(view, false, window, cx);
+        view.resources.quick = true;
+        view.finish_quick_install(window, cx);
+    }
+
     fn select(
         &self,
         view: &mut AppShell,
@@ -38,6 +50,8 @@ impl Project {
         window: &mut Window,
         cx: &mut Context<AppShell>,
     ) {
+        view.resources.quick = false;
+
         if view.resources.pane == Pane::Results {
             view.resources.pane = Pane::Detail;
             view.resources.filters_expanded = false;
@@ -65,6 +79,7 @@ impl Project {
         item: &ResourceRow<'_>,
         row: impl IntoElement + 'static,
         opacity: f32,
+        inset: Option<Pixels>,
     ) -> AnyElement {
         let selected = item.selected;
         let name = item.title.to_owned();
@@ -76,6 +91,7 @@ impl Project {
             .variant(ButtonVariant::Ghost)
             .surface_opacity(opacity)
             .selected_row(selected)
+            .when_some(inset, |button, inset| button.padding(inset, px(0.)))
             .on_click(move |_, window, cx| {
                 let _ = click_owner.update(cx, |view, cx| project.select(view, false, window, cx));
             });

@@ -2,7 +2,7 @@ use super::{
     app_shell::AppShell,
     widgets::{muted, row},
 };
-use crate::design_system::{Button, ButtonVariant, tokens::*};
+use crate::design_system::{Button, ButtonVariant, IconName};
 use anyhow::{Context as _, Result, ensure};
 use gpui_kit::{Context, Div, ParentElement as _, Styled as _};
 use std::{path::Path, process::Command};
@@ -57,9 +57,8 @@ impl AppShell {
             );
         }
 
-        self.workspace_panel(cx)
-            .mt(SPACE_S4)
-            .child(self.detail_section("02",tr!("整合包文件关联"),cx))
+        self.settings_panel(cx)
+            .child(self.detail_section(IconName::Package, tr!("整合包文件关联"), cx))
             .child(muted(tr!("在 .mrpack 的打开方式中添加 Bamboo Launcher。仅当前用户生效，不更改已有的默认应用。"),cx))
             .child(controls)
     }

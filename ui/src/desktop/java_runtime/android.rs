@@ -146,8 +146,8 @@ impl AppShell {
             download: &|major| self.android_java_download(major),
         }
         .render(
-            self.workspace_panel(cx),
-            self.detail_section("01", tr!("Java 运行时"), cx),
+            self.settings_panel(cx),
+            self.detail_section(IconName::Cpu, tr!("Java 运行时"), cx),
             cx,
         )
     }

@@ -131,7 +131,7 @@ impl AppShell {
             });
 
         let (nav, nav_width) = self.navigation_strip(m, icons, compact, window, cx);
-        let (mode, label, glyph) = if night(cx) {
+        let (mode, label, glyph) = if self.appearance.night(window) {
             (ThemePreference::Light, tr!("切换至浅色主题"), IconName::Sun)
         } else {
             (ThemePreference::Dark, tr!("切换至深色主题"), IconName::Moon)
@@ -160,6 +160,7 @@ impl AppShell {
                             .child(name.clone()),
                     )
                 });
+        let account_open = self.current_navigation() == Route::Accounts;
         let account_menu = self.dropdown(
             "profile-picker",
             popup::Menu::Account,
@@ -169,7 +170,12 @@ impl AppShell {
                     div()
                         .relative()
                         .top(px(f.depth))
-                        .bg(colors.surface_hover.opacity(fill))
+                        .bg(if account_open {
+                            colors.surface_selected
+                        } else {
+                            colors.surface_hover.opacity(fill)
+                        })
+                        .when(account_open, |el| el.text_color(colors.accent))
                         .g2(Curve::Control)
                         .child(account.when(!compact, |el| {
                             el.child(popup::Arrow {
@@ -182,44 +188,15 @@ impl AppShell {
             },
             cx,
         );
-        let jobs = self.downloads.last().map(|job| job.id);
-        let preparing = self.game_launch.preparing_ids().min();
         let side = if compact { 34. } else { 36. };
+        let tasks = self.task_button(side, cx);
+        let busy = tasks.is_some();
         let tools = row()
             .gap(px(if tight { 0. } else { 2. }))
             .when(self.route != Route::Home, |el| {
                 el.child(self.header_filters(show_filters, cx))
             })
-            .when_some(preparing, |el, id| {
-                el.child(
-                    tool(
-                        self.home.lighting.frame,
-                        "home-session",
-                        tr!("正在启动"),
-                        IconName::Activity,
-                        side,
-                        true,
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.navigate(Route::Launch(id), window, cx);
-                    })),
-                )
-            })
-            .when_some(jobs, |el, id| {
-                el.child(
-                    tool(
-                        self.home.lighting.frame,
-                        "home-download",
-                        tr!("下载管理"),
-                        IconName::Download,
-                        side,
-                        false,
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.open_download(id, window, cx);
-                    })),
-                )
-            })
+            .children(tasks)
             .when(!tight, |el| {
                 el.child(
                     tool(
@@ -242,7 +219,7 @@ impl AppShell {
                     tr!("设置"),
                     IconName::Settings,
                     side,
-                    false,
+                    self.route == Route::Settings,
                 )
                 .on_click(
                     cx.listener(|view, _, window, cx| view.navigate(Route::Settings, window, cx)),
@@ -268,9 +245,8 @@ impl AppShell {
         // widths first on narrow screens, especially with a filter or a job.
         let pad = if tight { 5. } else { m.inset };
         let room = (m.width - 2. * pad - nav_width - 8.) * 0.5;
-        let min_side = if compact { 228. } else { 425. };
-        let jobs = usize::from(preparing.is_some()) + usize::from(jobs.is_some());
-        let actions = (jobs as f32 + f32::from(show_filters)) * (side + 2.);
+        let min_side = if compact { 228. } else { 370. };
+        let actions = (f32::from(busy) + f32::from(show_filters)) * (side + 2.);
         let center = !tight && room >= (min_side + actions).max(210. * m.scale);
         let brand = brand.when(center, |el| el.w(px(room)));
         let tools = tools.when(center, |el| el.w(px(room)).justify_end());
@@ -283,7 +259,7 @@ impl AppShell {
             .pr(px(pad))
             .gap(px(4.))
             .justify_between()
-            .border_b(px(1.))
+            .when(!self.appearance.staged, |el| el.border_b(px(1.)))
             .border_color(if self.appearance.has_backdrop() {
                 self.appearance.workspace_divider(cx)
             } else {

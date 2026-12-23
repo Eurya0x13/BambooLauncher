@@ -60,7 +60,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let workspace_scale = android_scale("compact_workspace_scale")?;
-    let sidebar_scale = android_scale("compact_sidebar_scale")?;
     let mut generated = String::new();
     let wallpaper_control_opacity = spec["theme"]["wallpaper_control_opacity"]
         .as_float()
@@ -74,10 +73,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     writeln!(
         generated,
         "pub const SHELL_SCALE: f32 = 1.0 / {workspace_scale}f32;"
-    )?;
-    writeln!(
-        generated,
-        "pub const SIDEBAR_SCALE: f32 = {sidebar_scale}f32 / {workspace_scale}f32;"
     )?;
 
     // Generate every specified color role, including roles without a caller yet.
@@ -337,18 +332,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let inspector_padding = desktop_padding("inspector_padding")?;
     let top_padding = desktop_padding("page_padding_top")?;
 
-    for (name, desktop_value, android_key) in [
-        (
-            "SIDEBAR_WIDTH",
-            desktop_length("nav_sidebar_width")?,
-            "compact_sidebar_width_dp",
-        ),
-        (
-            "TOPBAR_HEIGHT",
-            desktop_length("topbar_min_height")?,
-            "topbar_min_height_dp",
-        ),
-    ] {
+    for (name, desktop_value, android_key) in [(
+        "TOPBAR_HEIGHT",
+        desktop_length("topbar_min_height")?,
+        "topbar_min_height_dp",
+    )] {
         let value = if is_android {
             android[android_key]
                 .as_integer()
@@ -388,7 +376,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("invalid Android compact header height")?;
 
     for (name, key) in [
-        ("NARROW_SIDEBAR_WIDTH", "narrow_sidebar_content_width_dp"),
         ("OVERVIEW_SPLIT_WIDTH", "overview_split_workspace_dp"),
         ("ACCOUNT_INLINE_WIDTH", "account_inline_workspace_dp"),
     ] {
@@ -399,7 +386,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(generated, "pub const {name}: Pixels = px({value}f32);")?;
     }
 
-    let sidebar_padding = top_padding as f64 * sidebar_scale;
     let compact_height = android["compact_resources_height_dp"]
         .as_integer()
         .ok_or("invalid compact resource height")?;
@@ -418,20 +404,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                px({topbar_icon_target_width}f32);\n\
         pub const COMPACT_HEADER_WIDTH: Pixels = px({compact_header_width}f32);\n\
         pub const COMPACT_HEADER_HEIGHT: Pixels = px({compact_header_height}f32);\n\
-        pub const SHELL_SIDEBAR_PADDING: Pixels = px({sidebar_padding}f32);\n\
         pub const COMPACT_RESOURCES_HEIGHT: Pixels = px({compact_height}f32);\n\
         pub const COMPACT_RESOURCES_LINES: usize = {compact_lines};\n\
         pub const COMPACT_RESOURCES_INSPECTOR_FRACTION: f32 = {compact_fraction}f32;"
     )?;
-    let required_width = desktop_length("nav_sidebar_width")?
-        + desktop_length("inspector_width")?
+    let required_width = desktop_length("inspector_width")?
         + desktop_length("inspector_main_min_width")?
         + 2 * main_padding;
 
     if width < required_width {
         return Err(format!(
             "desktop.minimum_client_area width {width} is below the \
-                {required_width} px needed for the sidebar, main content and inspector"
+                {required_width} px needed for the main content and inspector"
         )
         .into());
     }
