@@ -26,7 +26,9 @@ impl Shelf {
     pub fn new(width: Pixels, height: Pixels, scale: f32, compact: bool) -> Self {
         let short = compact || height <= px(580.);
         let narrow = width < px(700.) * scale;
-        let padding = if narrow {
+        let padding = if !cfg!(target_os = "android") {
+            px(desktop_gutter(f32::from(width) / scale))
+        } else if narrow {
             px(12.)
         } else if short {
             (width * 0.033).clamp(px(16.), px(38.))
@@ -44,7 +46,8 @@ impl Shelf {
         let min = px(if short { 228. } else { 277. }) * scale;
         let max = px(if short { 360. } else { 376. }) * scale;
         let count = ((body + gap) / (min + gap)).floor().max(1.);
-        let card = ((body + gap) / count - gap).min(max).floor();
+        // Round only at paint time so fractional gaps do not accumulate at the right edge.
+        let card = ((body + gap) / count - gap).min(max);
         let scene = if short {
             (height * 0.22).clamp(px(78.), px(120.))
         } else {

@@ -7,6 +7,12 @@ pub fn ui_length(length: Pixels) -> Rems {
     rems(f32::from(length) / 16.)
 }
 
+/// Desktop content edges in unscaled layout units, measured inside the safe area.
+pub fn desktop_gutter(width: f32) -> f32 {
+    let minimum = (width * 0.04).clamp(12., 40.);
+    minimum.max((width - 1760.) * 0.5)
+}
+
 pub struct TextStyle {
     pub(super) size: Pixels,
     pub line_height: Pixels,

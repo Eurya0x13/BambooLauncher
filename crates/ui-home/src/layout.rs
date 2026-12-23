@@ -25,7 +25,9 @@ impl Layout {
         let h = height / scale;
         let pocket = h <= 560. || touch && h < 660. && w / h > 1.6;
         let stacked = !pocket && w < 715.;
-        let inset = if pocket || stacked {
+        let inset = if !touch {
+            bamboo_design::design_system::tokens::desktop_gutter(w)
+        } else if pocket || stacked {
             (w * 0.033).clamp(14., 38.)
         } else {
             (w * 0.06).clamp(28., 104.).max((w - 1600.) * 0.5)
@@ -92,7 +94,7 @@ impl Layout {
         };
 
         let stage = Slot {
-            x: (w - inset - right - if pocket { 11. } else { 0. }) * scale,
+            x: (w - inset - right - if touch && pocket { 11. } else { 0. }) * scale,
             y: 0.,
             width: (right * scale).max(1.),
             height: if stacked { (hero * 0.55).max(1.) } else { hero } * scale,
@@ -158,6 +160,24 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_scene_and_shelf_share_the_page_edges() {
+        for (width, scale, edge) in [
+            (1280., 1., 40.),
+            (1301., 1., 40.),
+            (1600., 1.25, 50.),
+            (1920., 1., 80.),
+        ] {
+            for height in [480., 1030.] {
+                let m = Layout::new(width, height, scale, false);
+                assert_eq!(m.inset, edge);
+                assert_eq!(m.inner(), width - edge * 2.);
+                let right = m.stage.x + m.stage.width;
+                assert!((right - (width - edge)).abs() < 0.01);
+            }
+        }
+    }
 
     #[test]
     fn scene_and_shelf_fit_after_system_insets() {

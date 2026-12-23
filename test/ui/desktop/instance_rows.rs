@@ -58,6 +58,27 @@ fn filtering_resets_position_even_when_the_result_count_is_unchanged() {
     assert_eq!(rows.scroll.logical_scroll_top(), ListOffset::default());
 }
 
+#[cfg(not(target_os = "android"))]
+#[test]
+fn library_uses_the_same_gutter_on_both_sides_of_the_old_breakpoint() {
+    for (width, scale, edge) in [
+        (1280., 1., 40.),
+        (1300., 1., 40.),
+        (1301., 1., 40.),
+        (1600., 1.25, 50.),
+        (1920., 1., 80.),
+    ] {
+        for height in [480., 1030.] {
+            let shelf = Shelf::new(px(width), px(height), scale, false);
+            assert_eq!(shelf.padding * scale, px(edge));
+
+            let cols = shelf.columns as f32;
+            let used = shelf.card * cols + shelf.gap * (cols - 1.);
+            assert!((f32::from(used) - (width - 2. * edge)).abs() < 0.01);
+        }
+    }
+}
+
 #[test]
 fn cards_fit_the_safe_area_and_never_expand_to_fill_sparse_rows() {
     for (w, h, scale, cols) in [
