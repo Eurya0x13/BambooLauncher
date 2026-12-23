@@ -1,6 +1,7 @@
 mod brand;
 mod button;
 mod controls;
+mod curve;
 #[cfg(any(test, not(target_os = "android")))]
 mod custom_theme;
 mod fields;
@@ -24,11 +25,13 @@ pub use controls::{
     loading_indicator, loading_spinner, progress, scrollable, status, status_text, tabs, tag,
     toggle,
 };
+pub use curve::{Continuous, Curve};
 #[cfg(not(target_os = "android"))]
 pub use custom_theme::resolve_palette;
 pub use fields::{
-    Choice, SelectFieldState, localized_placeholder, menu_field, new_select, search_field,
-    search_field_on, select_field, select_field_on, technical_field, text_field, text_field_on,
+    Choice, SelectFieldState, SheetFields, localized_placeholder, menu_field, new_select,
+    search_field, search_field_on, select_field, select_field_on, technical_field, text_field,
+    text_field_on,
 };
 pub use form_dialog::{FormDialog, form_dialog};
 pub use gpui_kit::assets::IconName;

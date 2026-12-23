@@ -7,14 +7,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, Window, div, transparent_black,
+    SharedString, StatefulInteractiveElement as _, Styled, Window, div, px, transparent_black,
 };
 
-use super::controls::focus_outline;
 use super::tokens::{
     BUTTON_LARGE, BUTTON_MEDIUM, ICON_SMALL, RADIUS_NONE, SPACE_S1, STROKE_FIELD, TEXT_BODY,
     TEXT_LABEL, TEXT_MONO, ui_length,
 };
+use super::tokens::{STROKE_FOCUS, STROKE_FOCUS_OFFSET};
+use super::{Continuous, Curve};
 use super::{IconName, StatusTone, control_glyph, palette, status};
 use crate::i18n::LanguageChanged;
 
@@ -282,15 +283,86 @@ fn accessible_label(label: &'static str, error: Option<&'static str>) -> SharedS
     }
 }
 
+/// Illustrated forms use a roomier input and a flush focus halo.
+pub struct SheetFields {
+    pub compact: bool,
+    pub background: Hsla,
+}
+
+impl SheetFields {
+    fn frame(
+        &self,
+        control: impl IntoElement + Styled,
+        state: &impl Focusable,
+        error: bool,
+        cx: &App,
+    ) -> FieldFrame {
+        let height = px(if self.compact { 35. } else { 41. });
+        let control = control
+            .h(height)
+            .min_h(height)
+            .px(px(12.))
+            .bg(self.background);
+        let mut frame = FieldFrame::new(control, state, cx);
+        let colors = palette(cx);
+        frame.halo = Some(if error { colors.danger } else { colors.accent });
+        frame
+    }
+
+    pub fn text(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        state: &Entity<InputState>,
+        error: Option<&'static str>,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let input = standard_input(id, accessible_label(label, error), state, cx)
+            .when(error.is_some(), |input| {
+                input.border_color(palette(cx).danger)
+            });
+        field(
+            id,
+            label,
+            self.frame(input, state, error.is_some(), cx),
+            error,
+            cx,
+        )
+    }
+
+    pub fn select<T: Clone + PartialEq + 'static>(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        placeholder: &'static str,
+        state: &Entity<SelectFieldState<T>>,
+        cx: &App,
+    ) -> impl IntoElement + use<T> {
+        let select = menu_control(id, label, state, placeholder, None, cx);
+        field(id, label, self.frame(select, state, false, cx), None, cx)
+    }
+}
+
 #[derive(IntoElement)]
 struct FieldFrame {
+    halo: Option<Hsla>,
     content: AnyElement,
     focus: FocusHandle,
 }
 
 impl FieldFrame {
-    fn new(content: impl IntoElement, state: &impl Focusable, cx: &App) -> Self {
+    fn new(mut content: impl IntoElement + Styled, state: &impl Focusable, cx: &App) -> Self {
+        let mut surface = div().absolute().inset_0().border(STROKE_FIELD);
+        surface.style().background = content.style().background.take();
+        surface.style().border_color = content.style().border_color.take();
+        let content = div()
+            .relative()
+            .min_w_0()
+            .child(surface.g2_stroke(Curve::Control, STROKE_FIELD))
+            .child(content);
+
         Self {
+            halo: None,
             content: content.into_any_element(),
             focus: state.focus_handle(cx),
         }
@@ -299,13 +371,39 @@ impl FieldFrame {
 
 impl RenderOnce for FieldFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        div()
-            .relative()
-            .min_w_0()
-            .child(self.content)
-            .when(self.focus.is_focused(window), |frame| {
-                frame.child(focus_outline(palette(cx).focus_ring))
-            })
+        div().relative().min_w_0().child(self.content).when(
+            self.focus.is_focused(window),
+            |frame| {
+                if let Some(color) = self.halo {
+                    return frame
+                        .child(
+                            div()
+                                .absolute()
+                                .inset(-px(3.))
+                                .border(px(3.))
+                                .border_color(color.opacity(0.10))
+                                .g2_stroke(Curve::Focus, px(3.)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .border_1()
+                                .border_color(color)
+                                .g2(Curve::Control),
+                        );
+                }
+
+                frame.child(
+                    div()
+                        .absolute()
+                        .inset(-(STROKE_FOCUS + STROKE_FOCUS_OFFSET))
+                        .border(STROKE_FOCUS)
+                        .border_color(palette(cx).focus_ring)
+                        .g2_stroke(Curve::Focus, STROKE_FOCUS),
+                )
+            },
+        )
     }
 }
 
@@ -315,7 +413,7 @@ fn field(
     control: impl IntoElement,
     error: Option<&'static str>,
     cx: &App,
-) -> impl IntoElement {
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
         .min_w_0()

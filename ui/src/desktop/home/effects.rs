@@ -1,5 +1,6 @@
 //! Motion lives inside fixed rectangles so hit testing never depends on a transform.
 use super::*;
+use crate::design_system::{Continuous, Curve};
 use crate::design_system::{control_glyph, settle_offset, spring_phase, spring_progress};
 use gpui_kit::{PathBuilder, Transformation, canvas, radians, size};
 
@@ -66,13 +67,23 @@ pub(super) fn primary(f: crate::design_system::ButtonMotion, light: material::Li
     div()
         .relative()
         .top(px(offset(f)))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .top(px(edge))
+                .bottom(px(-edge))
+                .bg(ink.edge)
+                .g2(Curve::Control),
+        )
         .bg(linear_gradient(
             ink.angle,
             linear_color_stop(ink.start, 0.05),
             linear_color_stop(ink.end, 0.8),
         ))
+        .g2(Curve::Control)
+        .rounded(px(8.))
         .shadow(vec![
-            shadow(ink.edge, edge, 0., 0.),
             shadow(
                 ink.shadow
                     .blend(hover.opacity(over))
@@ -92,8 +103,8 @@ pub(super) fn primary(f: crate::design_system::ButtonMotion, light: material::Li
             div()
                 .absolute()
                 .top_0()
-                .left_0()
-                .right_0()
+                .left(px(8.))
+                .right(px(8.))
                 .h(px(1.))
                 .bg(gpui_kit::white().opacity(0.22 + 0.09 * night)),
         )
@@ -218,7 +229,7 @@ pub(in crate::desktop) fn action(
         let surface = if enabled {
             primary(f, frame)
         } else {
-            div().bg(c.surface_disabled)
+            div().bg(c.surface_disabled).g2(Curve::Control)
         };
         let color = if enabled {
             c.on_accent

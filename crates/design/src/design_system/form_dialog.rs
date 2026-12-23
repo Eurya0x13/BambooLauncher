@@ -5,11 +5,11 @@ use gpui_kit::{
     Window, div,
 };
 
-use super::palette;
 use super::tokens::{
-    COMPACT_HEADER_HEIGHT, LAYOUT_DIALOG_WIDTH, MOTION_FAST, MOTION_NORMAL, RADIUS_NONE, SPACE_S2,
-    SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_BODY, TEXT_H2, modal_shadow,
+    COMPACT_HEADER_HEIGHT, LAYOUT_DIALOG_WIDTH, MOTION_FAST, MOTION_NORMAL, SPACE_S2, SPACE_S3,
+    SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_BODY, TEXT_H2, modal_shadow,
 };
+use super::{Continuous, Curve, palette};
 
 pub fn form_dialog(
     title: &'static str,
@@ -110,38 +110,46 @@ impl<'a> FormDialog<'a> {
                             .w(LAYOUT_DIALOG_WIDTH)
                             .max_w((viewport.width - 2. * horizontal).max(Pixels::ZERO))
                             .max_h((viewport.height - 2. * vertical).max(Pixels::ZERO))
-                            .overflow_y_scroll()
                             .flex()
                             .flex_col()
-                            .gap(inset)
-                            .p(inset)
                             .border(STROKE_DIVIDER)
                             .border_color(colors.border)
-                            .rounded(RADIUS_NONE)
+                            .rounded(gpui_kit::px(17.))
                             .bg(colors.surface_raised)
                             .text_color(colors.text)
                             .shadow(vec![modal_shadow(colors.shadow)])
+                            .g2(Curve::Floating)
                             .child(
                                 div()
+                                    .id("form-dialog-body")
+                                    .min_h_0()
+                                    .overflow_y_scroll()
                                     .flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap(SPACE_S3)
-                                    .children(self.before)
+                                    .flex_col()
+                                    .gap(inset)
+                                    .p(inset)
                                     .child(
-                                        TEXT_H2.apply(
-                                            div()
-                                                .id("form-dialog-title")
-                                                .role(Role::Heading)
-                                                .aria_level(2)
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(self.title),
-                                        ),
+                                        div()
+                                            .flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap(SPACE_S3)
+                                            .children(self.before)
+                                            .child(
+                                                TEXT_H2.apply(
+                                                    div()
+                                                        .id("form-dialog-title")
+                                                        .role(Role::Heading)
+                                                        .aria_level(2)
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .child(self.title),
+                                                ),
+                                            )
+                                            .children(self.after),
                                     )
-                                    .children(self.after),
-                            )
-                            .child(content),
+                                    .child(content),
+                            ),
                     )
                     .with_animation(
                         "form-dialog-enter",

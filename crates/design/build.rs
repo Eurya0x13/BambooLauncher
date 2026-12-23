@@ -132,7 +132,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &spec["space"],
             &["s1", "s2", "s3", "s4", "s6", "s8", "s12"][..],
         ),
-        ("RADIUS", &spec["radius"], &["none", "md"]),
+        (
+            "RADIUS",
+            &spec["radius"],
+            &["none", "md", "sm", "chip", "control", "panel", "floating"],
+        ),
         (
             "STROKE",
             &spec["stroke"],

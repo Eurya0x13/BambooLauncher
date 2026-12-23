@@ -111,6 +111,10 @@ s8 = 32
 s12 = 48
 
 [radius]
+chip = 7
+control = 10
+panel = 18
+floating = 21
 none = 0
 sm = 6
 md = 8
@@ -184,14 +188,14 @@ min_width = 104
 desktop_height = "medium"
 
 [components.icon_button]
-radius = "none"
+radius = "control"
 default_size = "medium"
 icon_size = "medium"
 accessible_name_required = true
 desktop_tooltip_on = ["hover", "keyboard_focus"]
 
 [components.field]
-radius = "none"
+radius = "control"
 surface = "surface"
 border = "border_control"
 focus = "focus_ring"
@@ -205,10 +209,10 @@ desktop_technical_min_height = "large"
 tones = ["neutral", "info", "success", "warning", "danger"]
 
 [components.switch]
-track_width = 32
-track_height = 18
-thumb_size = 10
-radius = "none"
+track_width = 40
+track_height = 22
+thumb_size = 14
+radius = "control"
 
 [components.radio_group]
 two_choice_presentation = "outlined_buttons"

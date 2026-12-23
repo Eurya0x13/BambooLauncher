@@ -1,6 +1,6 @@
 //! Item actions share a surface. Only explicit overflow buttons anchor to a control.
 use super::*;
-use crate::design_system::{menu_open_up, spring_progress};
+use crate::design_system::{Continuous, Curve, menu_open_up, spring_progress};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, Bounds, ElementId, HitboxBehavior, LongPressEvent,
@@ -162,6 +162,8 @@ pub fn attach(
             .shadow(vec![popover_shadow(colors.shadow)])
             .border(STROKE_CONTROL)
             .border_color(colors.border)
+            .rounded(px(17.))
+            .g2(Curve::Floating)
             .child(
                 TEXT_LABEL.apply(
                     div()
@@ -261,7 +263,6 @@ pub fn entry(
         })
         .child(
             Button::with_content(("item-action", id), label, content)
-                .tile()
                 .full_width()
                 .padding(SPACE_S2, SPACE_S1)
                 .when(cfg!(target_os = "android"), |b| {

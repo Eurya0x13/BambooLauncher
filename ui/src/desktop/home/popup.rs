@@ -1,6 +1,7 @@
 //! Home menus keep the full destination box for hit testing and positioning.
 //! Only the paper and ink inside that box move, including when opening upwards.
 use super::*;
+use crate::design_system::{Continuous, Curve};
 use crate::desktop::{launch::Overrides, settings::SettingsTab};
 use gpui_kit::{
     Anchor, ElementId, RenderOnce, WeakEntity,
@@ -276,6 +277,7 @@ impl Panel {
                     .text_color(fg)
                     .font_weight(FontWeight::MEDIUM)
                     .bg(c.surface_selected.opacity(f.tint))
+                    .g2(Curve::Control)
                     .child(div().text_color(icon).child(effects::glyph(
                         glyph,
                         17.,
@@ -319,6 +321,8 @@ impl Panel {
                     .bg(c.surface_raised)
                     .border_1()
                     .border_color(c.surface_raised.blend(ink.opacity(0.14)))
+                    .g2(Curve::Floating)
+                    .rounded(px(17.))
                     .shadow(effects::panel_shadow(cx))
                     .p(px(6.))
                     .child(body),

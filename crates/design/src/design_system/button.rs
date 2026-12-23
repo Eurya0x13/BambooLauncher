@@ -24,6 +24,7 @@ use super::tokens::{
     SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER, STROKE_FOCUS,
     STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_H3, TEXT_LABEL, ui_length,
 };
+use super::{Continuous, Curve};
 use gpui_kit::assets::IconName;
 
 #[derive(Clone, Copy, Default)]
@@ -507,8 +508,14 @@ impl RenderOnce for Button {
             _ => std::time::Duration::ZERO,
         };
         let custom = !duration.is_zero();
+        let curved = !custom && !self.tile && !self.compact_topbar && self.selection.is_none();
+        let duration = if curved {
+            super::tokens::MOTION_FAST
+        } else {
+            duration
+        };
         let reduce = cx.reduce_motion();
-        let (motion, observer) = if ready && (!reduce || custom) {
+        let (motion, observer) = if ready && (!reduce || custom || curved) {
             let (sample, listener) =
                 super::press::feedback(self.id.clone(), duration, reduce, window, cx);
             (sample, Some(listener))
@@ -672,7 +679,7 @@ impl RenderOnce for Button {
             content
         };
 
-        let inset_face = depth != 0. && !compact_topbar && !list_row;
+        let inset_face = curved || (depth != 0. && !compact_topbar && !list_row);
 
         let painted = |color| {
             if inset_face {
@@ -749,7 +756,9 @@ impl RenderOnce for Button {
                     .disabled(|disabled| {
                         disabled.when(!loading, |disabled| {
                             disabled
-                                .bg(colors.surface_disabled.opacity(self.surface_opacity))
+                                .bg(painted(
+                                    colors.surface_disabled.opacity(self.surface_opacity),
+                                ))
                                 .text_color(colors.text_disabled)
                                 .border_color(transparent_black())
                         })
@@ -814,7 +823,18 @@ impl RenderOnce for Button {
                 let x = SPACE_S1 * (if icon_only { 0.45 } else { 0.75 } * depth) - stroke;
                 let y = SPACE_S1 * 0.4 * depth - stroke;
 
-                let fill = if selected && !content_selection {
+                let fill = if curved && !ready && !loading {
+                    colors.surface_disabled.opacity(self.surface_opacity)
+                } else if curved {
+                    let amount = motion.tint.clamp(0., 1.);
+                    let over = if style.background.a == 0. {
+                        style.hover.opacity(amount)
+                    } else {
+                        style.background.blend(style.hover.opacity(amount))
+                    };
+                    over.blend(style.pressed.opacity(compression))
+                        .opacity(self.surface_opacity)
+                } else if selected && !content_selection {
                     selected_background.blend(colors.accent.opacity(0.12 * compression))
                 } else if selected_background.a == 0. {
                     style.pressed.opacity(self.surface_opacity * compression)
@@ -834,12 +854,15 @@ impl RenderOnce for Button {
                         .bottom(y)
                         .rounded(radius)
                         .border(stroke)
-                        .border_color(if selected && bordered {
+                        .border_color(if curved && !ready && !loading {
+                            transparent_black()
+                        } else if selected && bordered {
                             colors.accent
                         } else {
                             style.border
                         })
-                        .bg(fill),
+                        .bg(fill)
+                        .when(curved, |face| face.g2(Curve::Control)),
                 )
             })
             .child(content)
@@ -869,7 +892,8 @@ impl RenderOnce for Button {
                             radius + ring_outset
                         })
                         .border(STROKE_FOCUS)
-                        .border_color(colors.focus_ring),
+                        .border_color(colors.focus_ring)
+                        .when(curved, |ring| ring.g2_stroke(Curve::Focus, STROKE_FOCUS)),
                 )
             });
 

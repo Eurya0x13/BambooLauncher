@@ -2,6 +2,7 @@ mod table;
 
 use super::*;
 use crate::design_system::motion_zone;
+use crate::design_system::{Continuous, Curve};
 use bamboo_ui_home::thumbnail::Thumbnail;
 use bamboo_ui_launch::history::playtime::Stats;
 use gpui_kit::component::input::Input;
@@ -19,6 +20,7 @@ impl AppShell {
                 .h(px(38.))
                 .px(px(12.))
                 .bg(c.surface_hover.opacity(f.hover))
+                .g2(Curve::Control)
                 .text_color(c.text)
                 .child(div().relative().top(px(2. * f.hover)).child(effects::glyph(
                     IconName::Download,
@@ -126,16 +128,24 @@ impl AppShell {
             .rounded_none()
             .h(px(38.))
             .w_full()
-            .bg(bg)
             .text_color(c.text)
             .text_size(px(14. * m.scale))
             .border_1()
-            .border_color(border);
+            .border_color(gpui_kit::transparent_black());
 
         div()
             .relative()
             .w(px(192. * m.scale))
             .min_w_0()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(bg)
+                    .border_1()
+                    .border_color(border)
+                    .g2(Curve::Control),
+            )
             .child(input)
             .child(sensor)
             .when(!open && !m.stacked && !cfg!(target_os = "android"), |el| {
@@ -153,6 +163,7 @@ impl AppShell {
                         .border_1()
                         .border_color(c.border)
                         .bg(c.canvas)
+                        .g2(Curve::Chip)
                         .child("/"),
                 )
             })
@@ -201,6 +212,7 @@ impl AppShell {
             .border_1()
             .border_color(c.border)
             .bg(c.surface_hover.opacity(0.55))
+            .g2(Curve::Control)
             .child(
                 div()
                     .absolute()
@@ -209,6 +221,8 @@ impl AppShell {
                     .w(px(35.))
                     .h(px(32.))
                     .bg(c.surface_raised)
+                    .g2(Curve::Chip)
+                    .rounded(px(6.))
                     .shadow(vec![
                         shadow(c.shadow.opacity(0.17), 2., 4., 0.),
                         shadow(c.border.opacity(0.7), 0., 0., 1.),
@@ -262,6 +276,8 @@ impl AppShell {
                         .border_1()
                         .border_color(c.text.blend(c.accent.opacity(fill)))
                         .bg(c.text.opacity(fill))
+                        .g2(Curve::Control)
+                        .rounded(px(8.))
                         .shadow(vec![shadow(c.text.opacity(0.38 * fill), 4., 13., -7.)]),
                 )
                 .child(effects::glyph(
@@ -321,6 +337,7 @@ impl AppShell {
                 .text_size(px(12.))
                 .line_height(px(16.))
                 .bg(c.surface_selected.opacity(f.hover))
+                .g2(Curve::Control)
                 .text_color(if add { c.accent } else { c.text_muted })
                 .child(effects::glyph(glyph, 21., rotation, scale))
                 .child(label)
@@ -484,13 +501,14 @@ impl AppShell {
                         .top_0()
                         .w(px(cell))
                         .h(px(h))
-                        .border_b(px(3.))
-                        .border_color(c.accent)
                         .bg(linear_gradient(
                             180.,
                             linear_color_stop(c.accent.opacity(0.), 0.),
                             linear_color_stop(c.accent.opacity(0.105), 1.),
-                        )),
+                        ))
+                        .g2(Curve::Top)
+                        .border_b(px(3.))
+                        .border_color(c.accent),
                 );
             } else {
                 self.home.mark = None;
@@ -576,6 +594,7 @@ impl AppShell {
                 .items_center()
                 .border_1()
                 .border_color(colors.border)
+                .g2(Curve::Chip)
                 .child(effects::glyph(glyph, 13., 0., 1.))
         };
         row()
@@ -683,7 +702,9 @@ impl AppShell {
                 .overflow_hidden()
                 .gap_0()
                 .px(px(if mini { 3. } else { 10. }))
-                .when(!selected, |el| el.bg(c.surface_hover.opacity(f.tint)))
+                .when(!selected, |el| {
+                    el.bg(c.surface_hover.opacity(f.tint)).g2(Curve::Top)
+                })
                 .child(art)
                 .child(
                     div()
@@ -719,7 +740,7 @@ impl AppShell {
                             .when_else(
                                 mini,
                                 |d| d.text_color(c.accent),
-                                |d| d.bg(c.accent).text_color(c.on_accent),
+                                |d| d.bg(c.accent).g2(Curve::Chip).text_color(c.on_accent),
                             )
                             .child(effects::check(side * 0.7, tick)),
                     )
@@ -755,6 +776,7 @@ impl AppShell {
                     .size(px(30.))
                     .justify_center()
                     .bg(c.surface_raised.opacity(f.hover))
+                    .g2(Curve::Control)
                     .text_color(c.text_muted.blend(c.accent.opacity(f.hover)))
                     .child(effects::glyph(
                         IconName::Ellipsis,

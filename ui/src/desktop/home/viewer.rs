@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::square_slider;
+use crate::design_system::{Continuous, Curve, square_slider};
 use bamboo_ui_home::motion::{MAX_ZOOM, MIN_ZOOM};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::{linear_color_stop, linear_gradient};
@@ -137,6 +137,7 @@ impl AppShell {
                 .min_w(px(size))
                 .text_color(c.text.blend(c.accent.opacity(opacity)))
                 .bg(base.opacity(opacity))
+                .g2(Curve::Control)
                 .child(effects::glyph(
                     glyph,
                     if full { 20. } else { 17. },
@@ -165,7 +166,12 @@ impl AppShell {
                     .opacity(t)
                     .child(orbit)
                     .child(reset)
-                    .child(div().bg(c.surface_selected).child(toggle));
+                    .child(
+                        div()
+                            .bg(c.surface_selected)
+                            .g2(Curve::Control)
+                            .child(toggle),
+                    );
             }
             return row()
                 .absolute()

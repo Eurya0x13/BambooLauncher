@@ -10,8 +10,9 @@ use gpui_kit::{
 };
 
 use crate::design_system::{
-    Button, ButtonVariant, IconName, Slide, StatusTone, loading_spinner, menu_open_up,
-    motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon, tokens::*,
+    Button, ButtonVariant, Continuous, Curve, IconName, Slide, StatusTone, loading_spinner,
+    menu_open_up, motion_progress, palette, popup_entry, progress, scaled_bamboo_mark, scaled_icon,
+    tokens::*,
 };
 
 #[cfg(target_os = "android")]
@@ -1300,6 +1301,8 @@ impl Render for AppShell {
                             .bg(colors.surface_raised)
                             .border(STROKE_DIVIDER)
                             .border_color(colors.border)
+                            .g2_stroke(Curve::Floating, STROKE_DIVIDER)
+                            .rounded(RADIUS_PANEL)
                             .shadow(vec![popover_shadow(colors.shadow)]),
                     )
                 };
@@ -1344,6 +1347,7 @@ impl Render for AppShell {
                                                 .flex_shrink_0()
                                                 .size(ui_length(SPACE_S6 + SPACE_S1))
                                                 .bg(tone.opacity(0.12))
+                                                .g2(Curve::Chip)
                                                 .text_color(tone)
                                                 .child(scaled_icon(
                                                     notice.tone.marker().unwrap_or(IconName::Info),

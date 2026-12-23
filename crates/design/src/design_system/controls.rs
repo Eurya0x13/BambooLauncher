@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use super::{
-    Spring, control_glyph,
+    Continuous, Curve, Spring, control_glyph,
     motion::{Transition, selection_amount},
     palette,
     tokens::*,
@@ -394,16 +394,18 @@ impl RenderOnce for Toggle {
             .border(STROKE_CONTROL)
             .border_color(border)
             .bg(surface)
+            .g2_stroke(Curve::Control, STROKE_CONTROL)
             .child(
                 div()
                     .h(SWITCH_THUMB_SIZE)
                     .w(SWITCH_THUMB_SIZE + stretch)
                     .relative()
                     .left((SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * amount - stretch * 0.5)
-                    .bg(thumb),
+                    .bg(thumb)
+                    .g2(Curve::Thumb),
             );
         let track = div().relative().child(track).when(show_focus, |track| {
-            track.child(focus_outline(colors.focus_ring))
+            track.child(focus_outline(colors.focus_ring).g2_stroke(Curve::Focus, STROKE_FOCUS))
         });
 
         Switch::new(self.id)
@@ -417,7 +419,7 @@ impl RenderOnce for Toggle {
             .when_else(
                 cfg!(target_os = "android"),
                 |switch| switch.size(CONTROL_ANDROID_MIN_TARGET_DP),
-                |switch| switch.size(CONTROL_DESKTOP_MIN_TARGET),
+                |switch| switch.w(SWITCH_TRACK_WIDTH).h(CONTROL_DESKTOP_MIN_TARGET),
             )
             .flex_shrink_0()
             .when(!self.disabled, |switch| switch.cursor_pointer())

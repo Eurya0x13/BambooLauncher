@@ -1,4 +1,5 @@
 use super::*;
+use crate::design_system::{Continuous, Curve};
 use crate::{
     design_system::{motion_zone, scaled_bamboo_mark, status},
     desktop::{accounts::account_head, settings::ThemePreference},
@@ -165,17 +166,18 @@ impl AppShell {
             move |open| {
                 Button::animated("manage-accounts", name, 280, move |f| {
                     let fill = if open { 1. } else { f.hover.max(f.depth) };
-                    account
-                        .when(!compact, |el| {
+                    div()
+                        .relative()
+                        .top(px(f.depth))
+                        .bg(colors.surface_hover.opacity(fill))
+                        .g2(Curve::Control)
+                        .child(account.when(!compact, |el| {
                             el.child(popup::Arrow {
                                 id: "user-arrow",
                                 open,
                                 depth: f.depth,
                             })
-                        })
-                        .bg(colors.surface_hover.opacity(fill))
-                        .relative()
-                        .top(px(f.depth))
+                        }))
                 })
             },
             cx,
@@ -465,7 +467,8 @@ impl AppShell {
                         .left_0()
                         .h_full()
                         .w(px(main * (1.02 * cover - 0.02).max(0.)))
-                        .bg(colors.accent_pressed.opacity(0.58)),
+                        .bg(colors.accent_pressed.opacity(0.58))
+                        .g2(Curve::Left),
                 )
                 .child(effects::play(f, colors.accent))
                 .when_else(
@@ -498,11 +501,13 @@ impl AppShell {
                         .relative()
                         .top(px(top))
                         .bg(tint)
+                        .g2(Curve::Right)
                         .child(
                             div()
                                 .absolute()
                                 .inset_0()
-                                .bg(colors.accent_pressed.opacity(fill)),
+                                .bg(colors.accent_pressed.opacity(fill))
+                                .g2(Curve::Right),
                         )
                         .text_color(colors.on_accent)
                         .w(px(side))
