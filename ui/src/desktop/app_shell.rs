@@ -676,6 +676,7 @@ impl Render for AppShell {
             Route::Download(id) => self.download_page(id, cx),
             Route::Launch(_) if staged => PageScaffold::new("launch-stage", "", px(0.)),
             Route::Launch(id) => self.launch_page(id, cx),
+            Route::Settings if staged => PageScaffold::new("settings-page", "", px(0.)),
             Route::Settings => self.settings_page(workspace_width - gutter * 2., cx),
             Route::Skins | Route::Accounts if staged => {
                 PageScaffold::new("accounts-page", "", px(0.))
@@ -742,6 +743,9 @@ impl Render for AppShell {
                 .into_any_element(),
             Route::Resources if staged => self
                 .resources_stage(wings, chrome, window, cx)
+                .into_any_element(),
+            Route::Settings if staged => self
+                .settings_stage(wings, chrome, window, cx)
                 .into_any_element(),
             _ => page.into_any_element(),
         };

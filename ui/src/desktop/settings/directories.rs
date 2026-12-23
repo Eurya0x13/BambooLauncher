@@ -61,9 +61,8 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn directories_page(&self, page: PageScaffold, cx: &Context<Self>) -> PageScaffold {
+    pub(super) fn directories_scan_actions(&self, cx: &Context<Self>) -> Div {
         let state = &self.game_settings.directories;
-        let header = self.detail_section(IconName::HardDrive, tr!("存储概览"), cx);
         let mut actions = row().gap(SPACE_S2);
 
         if state.working {
@@ -74,13 +73,165 @@ impl AppShell {
             ));
         }
 
-        actions = actions.child(
+        actions.child(
             Button::labeled_icon("directories-scan", tr!("重新扫描"), IconName::RefreshCw)
                 .tile()
                 .variant(ButtonVariant::Outline)
                 .state(ButtonState::disabled_if(state.working))
                 .on_click(cx.listener(|v, _, _, cx| v.scan_directories(None, cx))),
-        );
+        )
+    }
+
+    pub(super) fn directories_stage_body(&self, cx: &Context<Self>) -> Div {
+        let state = &self.game_settings.directories;
+        let colors = palette(cx);
+        let mut body = column().gap(SPACE_S4).w_full();
+
+        let Some(summary) = &state.result else {
+            return body.child(TEXT_DETAIL.apply(muted(tr!("正在检查存储空间…"), cx)));
+        };
+
+        for error in &summary.errors {
+            body = body.child(status(error.clone(), StatusTone::Danger, cx));
+        }
+
+        for (location, r) in &summary.reports {
+            let id = location.id();
+            let mut overview = column().gap(SPACE_S2).child(
+                row()
+                    .justify_between()
+                    .child(
+                        TEXT_LABEL
+                            .apply(div().child(tr_format!("启动器占用 {}", size(r.usage.bytes)))),
+                    )
+                    .child(TEXT_DETAIL.apply(muted(tr_format!("共 {} 个文件", r.usage.files), cx))),
+            );
+
+            if let Some(disk) = &r.capacity {
+                let used = disk.total.saturating_sub(disk.available);
+                overview =
+                    overview
+                        .child(progress(
+                            id,
+                            tr!("磁盘已用空间"),
+                            used as f32 / disk.total as f32,
+                            cx,
+                        ))
+                        .child(
+                            row()
+                                .justify_between()
+                                .flex_wrap()
+                                .child(TEXT_CAPTION.apply(muted(
+                                    tr_format!("磁盘已用 {} / {}", size(used), size(disk.total)),
+                                    cx,
+                                )))
+                                .child(TEXT_CAPTION.apply(muted(
+                                    tr_format!("磁盘可用 {}", size(disk.available)),
+                                    cx,
+                                ))),
+                        );
+            }
+
+            overview = overview.child(path_row(id, &r.root, r.exists, cx));
+
+            if r.usage.skipped != 0 {
+                overview = overview.child(status(
+                    tr_format!(
+                        "已跳过 {} 个链接、特殊文件或不可读取的条目。",
+                        r.usage.skipped
+                    ),
+                    StatusTone::Warning,
+                    cx,
+                ));
+            }
+
+            body = body.child(overview);
+        }
+
+        for (location, r) in &summary.reports {
+            let id = location.id();
+            let mut group = column()
+                .gap_0()
+                .w_full()
+                .pt(SPACE_S3)
+                .border_t(STROKE_DIVIDER)
+                .border_color(colors.border)
+                .child(TEXT_LABEL.apply(muted(tr!("目录明细"), cx)).pb(SPACE_S2));
+            let mut has_rows = false;
+
+            for key in storage::CATEGORIES {
+                let path = r.root.join(key);
+                let entry = r.folders.iter().find(|f| f.path == path);
+
+                if entry.is_none()
+                    && (cfg!(target_os = "android")
+                        || !matches!(key, "instances" | "minecraft" | "shared-game"))
+                {
+                    continue;
+                }
+
+                if has_rows {
+                    group = group.child(div().h(STROKE_DIVIDER).bg(colors.border));
+                }
+
+                has_rows = true;
+                group = group.child(self.directory_group(
+                    format!("{id}-{key}"),
+                    label(key),
+                    path,
+                    entry,
+                    cx,
+                ));
+            }
+
+            if r.other.files > 0 {
+                group = group.child(
+                    line(cx)
+                        .border_t(if has_rows {
+                            STROKE_DIVIDER
+                        } else {
+                            gpui_kit::px(0.)
+                        })
+                        .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
+                        .pr(ui_length(SPACE_S2 + ICON_INLINE))
+                        .child(TEXT_BODY.apply(div().child(tr!("其他启动器数据"))))
+                        .child(amount(r.other, cx)),
+                );
+            }
+
+            if has_rows || r.other.files > 0 {
+                body = body.child(group);
+            }
+        }
+
+        body = body.child(TEXT_CAPTION.apply(muted(
+            tr!("按文件大小统计。共享目录只计一次，已用空间包含磁盘上的其他文件。"),
+            cx,
+        )));
+
+        if summary.busy {
+            body = body.child(status(
+                tr!("尚有下载任务，已保留全部下载缓存和断点。"),
+                StatusTone::Warning,
+                cx,
+            ));
+        } else if let Some(plan) = &summary.cleanup {
+            body = body.child(
+                div()
+                    .pt(SPACE_S3)
+                    .border_t(STROKE_DIVIDER)
+                    .border_color(colors.border)
+                    .child(self.cleanup_row(plan.clone(), cx)),
+            );
+        }
+
+        body
+    }
+
+    pub(super) fn directories_page(&self, page: PageScaffold, cx: &Context<Self>) -> PageScaffold {
+        let state = &self.game_settings.directories;
+        let header = self.detail_section(IconName::HardDrive, tr!("存储概览"), cx);
+        let actions = self.directories_scan_actions(cx);
         let mut storage = self.settings_panel(cx).child(header.child(actions));
         let mut body = column().gap(SPACE_S4);
 
@@ -223,18 +374,24 @@ impl AppShell {
         page.body(body)
     }
 
-    fn cleanup_panel(&self, plan: Arc<Cleanup>, cx: &Context<Self>) -> Div {
+    fn cleanup_row(&self, plan: Arc<Cleanup>, cx: &Context<Self>) -> Div {
         let bytes = size(plan.bytes);
         let label = TEXT_BODY.apply(div().child(tr_format!("可清理下载缓存 {}", bytes)));
         let review = Button::new("directories-review", tr!("预览清理"))
             .tile()
             .variant(ButtonVariant::Outline)
-            .state(ButtonState::disabled_if(self.game_settings.directories.working))
+            .state(ButtonState::disabled_if(
+                self.game_settings.directories.working,
+            ))
             .on_click(cx.listener(move |view, _, window, cx| {
                 let approved = plan.clone();
                 let lines = vec![
                     tr_format!("将清理 {} 个文件，合计 {}", approved.files.len(), bytes),
-                    approved.data.join("download-objects/v1").display().to_string(),
+                    approved
+                        .data
+                        .join("download-objects/v1")
+                        .display()
+                        .to_string(),
                 ];
                 view.confirm(
                     tr!("清理缓存"),
@@ -248,8 +405,11 @@ impl AppShell {
                 );
             }));
 
-        self.settings_panel(cx)
-            .child(row().justify_between().child(label).child(review))
+        row().justify_between().child(label).child(review)
+    }
+
+    fn cleanup_panel(&self, plan: Arc<Cleanup>, cx: &Context<Self>) -> Div {
+        self.settings_panel(cx).child(self.cleanup_row(plan, cx))
     }
 
     fn directory_group(

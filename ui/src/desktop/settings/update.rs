@@ -63,7 +63,15 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn update_stage_body(&self, cx: &Context<Self>) -> Div {
+        self.update_content(super::super::widgets::column().w_full(), false, cx)
+    }
+
     pub(super) fn update_panel(&self, cx: &Context<Self>) -> Div {
+        self.update_content(self.settings_panel(cx), true, cx)
+    }
+
+    fn update_content(&self, container: Div, heading: bool, cx: &Context<Self>) -> Div {
         let feedback = match &self.updates {
             State::Idle | State::Checking => None,
             #[cfg(any(windows, target_os = "linux"))]
@@ -104,9 +112,10 @@ impl AppShell {
             }),
             _ => None,
         };
-        let panel = self
-            .settings_panel(cx)
-            .child(self.detail_section(IconName::RefreshCw, tr!("启动器更新"), cx))
+        let panel = container
+            .children(
+                heading.then(|| self.detail_section(IconName::RefreshCw, tr!("启动器更新"), cx)),
+            )
             .child(muted(
                 format!("Bamboo Launcher {}", update::current_version()),
                 cx,

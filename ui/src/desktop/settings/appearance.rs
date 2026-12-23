@@ -15,6 +15,7 @@ use crate::design_system::{Appearance, Choice, SelectFieldState, accent_palette,
 use crate::desktop::{app_shell::AppShell, store};
 
 mod page;
+mod stage;
 
 #[cfg(not(target_os = "android"))]
 use crate::desktop::launch::behavior::Action as LaunchAction;
@@ -365,6 +366,24 @@ impl AppearanceSettings {
         f32::from(self.saved.scale) / 100.
     }
 
+    pub(super) fn theme_summary(&self) -> String {
+        let mode = match self.saved.mode {
+            ThemePreference::Dark => tr!("深色"),
+            ThemePreference::Light => tr!("浅色"),
+            ThemePreference::System => tr!("跟随系统"),
+        };
+        let accent = match self.saved.accent {
+            None => tr!(PALETTES[0].1),
+            Some(seed) => PALETTES
+                .iter()
+                .find(|(preset, _)| *preset == seed)
+                .map(|(_, name)| tr!(*name))
+                .unwrap_or_else(|| tr!("自定义")),
+        };
+
+        format!("{mode} · {accent}")
+    }
+
     fn backdrop_image(&self) -> Option<&Arc<RenderImage>> {
         if self.saved.opacity == 0 {
             return None;
@@ -467,6 +486,39 @@ impl AppShell {
     ) {
         self.appearance.saved.mode = mode;
         self.apply_theme(window, cx);
+        self.save_appearance(cx);
+    }
+
+    fn set_background(&mut self, source: Background, window: &mut Window, cx: &mut Context<Self>) {
+        if source == Background::Custom
+            && !Background::Custom.path().is_some_and(|path| path.is_file())
+        {
+            self.choose_wallpaper(window, cx);
+            return;
+        }
+
+        if self.appearance.saved.background == source {
+            return;
+        }
+
+        self.appearance.saved.background = source;
+        self.appearance.source.update(cx, |field, cx| {
+            field.set_selected_value(&source, window, cx);
+        });
+        self.refresh_wallpaper(window, cx);
+        self.save_appearance(cx);
+    }
+
+    fn set_scale(&mut self, scale: u8, window: &mut Window, cx: &mut Context<Self>) {
+        let scale = scale.clamp(80, 150);
+        if self.appearance.saved.scale == scale {
+            return;
+        }
+
+        self.appearance.saved.scale = scale;
+        self.appearance.scale.state.update(cx, |slider, cx| {
+            slider.set_value(f32::from(scale), window, cx);
+        });
         self.save_appearance(cx);
     }
 

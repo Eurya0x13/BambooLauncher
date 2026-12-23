@@ -580,7 +580,7 @@ impl AppShell {
         cx.notify();
     }
 
-    fn open_accent_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_accent_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let seed = self.appearance.saved.accent.unwrap_or(PALETTES[0].0);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(format!("#{seed:06X}")));
         let focus = cx.focus_handle();
@@ -625,7 +625,7 @@ impl AppShell {
     }
 }
 
-fn color_chip(seed: u32) -> Div {
+pub(super) fn color_chip(seed: u32) -> Div {
     div().size(ui_length(px(24.))).rounded_full().bg(rgb(seed))
 }
 

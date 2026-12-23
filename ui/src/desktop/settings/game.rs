@@ -350,25 +350,11 @@ impl AppShell {
             .child(half().child(second))
     }
 
-    pub(super) fn game_settings_page(
-        &self,
-        page: PageScaffold,
-        width: Pixels,
-        cx: &Context<Self>,
-    ) -> PageScaffold {
-        let Some(form) = &self.game_settings.form else {
-            return page;
-        };
-
+    pub(super) fn general_settings_rows(&self, cx: &Context<Self>) -> Option<Div> {
+        let form = self.game_settings.form.as_ref()?;
         let settings = &self.game_settings;
         let integrity = form.integrity.clone();
         let sync_game_language = form.sync_game_language.clone();
-        let advanced = self
-            .settings_group(IconName::Cpu, tr!("全局游戏设置"), cx)
-            .child(form.game.rows(settings, cx));
-        #[cfg(not(target_os = "android"))]
-        let advanced = advanced.child(form.commands.render(&settings.saved.commands, cx));
-
         let window: AnyElement = if cfg!(target_os = "android") {
             TEXT_LABEL.apply(muted(tr!("全屏"), cx)).into_any_element()
         } else {
@@ -380,81 +366,124 @@ impl AppShell {
             )
         };
 
-        page.body(
-            self.settings_columns(
-                width,
-                self.settings_group(IconName::Settings, tr!("基本设置"), cx)
-                    .child(setting_row(
-                        tr!("语言"),
-                        "",
-                        menu("launcher-language", tr!("语言"), &form.language, cx),
-                        cx,
-                    ))
-                    .child(setting_row(
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .child(setting_row(
+                    tr!("语言"),
+                    "",
+                    menu("launcher-language", tr!("语言"), &form.language, cx),
+                    cx,
+                ))
+                .child(setting_row(
+                    tr!("游戏语言跟随启动器"),
+                    tr!("下次启动 Minecraft 时应用同一语言。"),
+                    toggle(
+                        "sync-game-language",
                         tr!("游戏语言跟随启动器"),
-                        tr!("下次启动 Minecraft 时应用同一语言。"),
-                        toggle(
-                            "sync-game-language",
-                            tr!("游戏语言跟随启动器"),
-                            *sync_game_language.read(cx),
-                            false,
-                            cx.listener(move |view, enabled, window, cx| {
-                                sync_game_language.update(cx, |value, _| *value = *enabled);
-                                view.save_global_game(window, cx);
-                            }),
-                        ),
-                        cx,
-                    ))
-                    .child(setting_row(
-                        tr!("全局版本隔离"),
-                        tr!("只影响新建实例。"),
-                        menu("isolation", tr!("全局版本隔离"), &form.isolation, cx),
-                        cx,
-                    ))
-                    .child(setting_row(
+                        *sync_game_language.read(cx),
+                        false,
+                        cx.listener(move |view, enabled, window, cx| {
+                            sync_game_language.update(cx, |value, _| *value = *enabled);
+                            view.save_global_game(window, cx);
+                        }),
+                    ),
+                    cx,
+                ))
+                .child(setting_row(
+                    tr!("全局版本隔离"),
+                    tr!("只影响新建实例。"),
+                    menu("isolation", tr!("全局版本隔离"), &form.isolation, cx),
+                    cx,
+                ))
+                .child(setting_row(
+                    tr!("检查游戏完整性"),
+                    tr!("启动前校验必要的游戏文件。"),
+                    toggle(
+                        "game-integrity",
                         tr!("检查游戏完整性"),
-                        tr!("启动前校验必要的游戏文件。"),
-                        toggle(
-                            "game-integrity",
-                            tr!("检查游戏完整性"),
-                            *integrity.read(cx),
-                            false,
-                            cx.listener(move |view, enabled, window, cx| {
-                                integrity.update(cx, |value, _| *value = *enabled);
-                                view.save_global_game(window, cx);
-                            }),
-                        ),
-                        cx,
-                    ))
-                    .child(setting_row(
+                        *integrity.read(cx),
+                        false,
+                        cx.listener(move |view, enabled, window, cx| {
+                            integrity.update(cx, |value, _| *value = *enabled);
+                            view.save_global_game(window, cx);
+                        }),
+                    ),
+                    cx,
+                ))
+                .child(setting_row(
+                    tr!("游戏文件下载源"),
+                    "",
+                    menu(
+                        "game-download-source",
                         tr!("游戏文件下载源"),
-                        "",
-                        menu(
-                            "game-download-source",
-                            tr!("游戏文件下载源"),
-                            &form.download_source,
-                            cx,
-                        ),
+                        &form.download_source,
                         cx,
-                    ))
-                    .child(setting_row(
-                        tr!("游戏窗口大小"),
-                        if cfg!(target_os = "android") {
-                            tr!("Android 上的游戏固定全屏运行。")
-                        } else if settings
-                            .platform
-                            .as_ref()
-                            .is_some_and(|host| host.borderless)
-                        {
-                            ""
-                        } else {
-                            tr!("当前窗口系统不提供全屏窗口模式。")
-                        },
-                        window,
-                        cx,
-                    )),
-                advanced,
-            ),
+                    ),
+                    cx,
+                ))
+                .child(setting_row(
+                    tr!("游戏窗口大小"),
+                    if cfg!(target_os = "android") {
+                        tr!("Android 上的游戏固定全屏运行。")
+                    } else if settings
+                        .platform
+                        .as_ref()
+                        .is_some_and(|host| host.borderless)
+                    {
+                        ""
+                    } else {
+                        tr!("当前窗口系统不提供全屏窗口模式。")
+                    },
+                    window,
+                    cx,
+                )),
+        )
+    }
+
+    pub(super) fn performance_settings_rows(&self, cx: &Context<Self>) -> Option<Div> {
+        let form = self.game_settings.form.as_ref()?;
+        let settings = &self.game_settings;
+        let body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(form.game.rows(settings, cx));
+        #[cfg(not(target_os = "android"))]
+        let body = body.child(form.commands.render(&settings.saved.commands, cx));
+
+        Some(body)
+    }
+
+    pub(super) fn general_settings_page(
+        &self,
+        page: PageScaffold,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
+        let Some(rows) = self.general_settings_rows(cx) else {
+            return page;
+        };
+
+        page.body(
+            self.settings_group(IconName::Settings, tr!("基本设置"), cx)
+                .child(rows),
+        )
+    }
+
+    pub(super) fn performance_settings_page(
+        &self,
+        page: PageScaffold,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
+        let Some(rows) = self.performance_settings_rows(cx) else {
+            return page;
+        };
+
+        page.body(
+            self.settings_group(IconName::Cpu, tr!("全局游戏设置"), cx)
+                .child(rows),
         )
     }
 

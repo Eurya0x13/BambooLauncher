@@ -21,6 +21,7 @@ enum Set {
     Resources,
     Accounts,
     Multiplayer,
+    Settings,
 }
 
 /// A landscape, the subject the camera watches, and the panels beside it.
@@ -102,6 +103,15 @@ impl Wings {
         Self::split(width, scale, |free| {
             let side = (free * 0.324).clamp(380., 480.);
             (side, side)
+        })
+    }
+
+    fn settings(width: f32, scale: f32) -> Self {
+        Self::split(width, scale, |free| {
+            (
+                (free * 0.215).clamp(248., 280.),
+                (free * 0.44).clamp(520., 612.),
+            )
         })
     }
 
@@ -204,6 +214,12 @@ impl AppShell {
                 backdrop(None, World::Frost),
                 Shot::Cabin,
                 Wings::accounts(width, scale),
+            ),
+            Route::Settings => (
+                Set::Settings,
+                backdrop(None, World::Spruce),
+                Shot::Cabin,
+                Wings::settings(width, scale),
             ),
             _ => return None,
         };
@@ -366,7 +382,10 @@ impl AppShell {
                 width: (w - 2. * inset) / width,
                 height: (height - top - BOTTOM * wings.scale - inset) / height,
             };
-            let right = matches!(scenery.set, Set::Instance(_) | Set::Resources);
+            let right = matches!(
+                scenery.set,
+                Set::Instance(_) | Set::Resources | Set::Settings
+            );
 
             [
                 resources.then(|| panel(wings.inset, wings.left)),
@@ -605,11 +624,12 @@ mod tests {
     #[test]
     fn subject_stays_centered_between_panels() {
         type Split = fn(f32, f32) -> Wings;
-        let pages: [Split; 4] = [
+        let pages: [Split; 5] = [
             Wings::new,
             Wings::resources,
             Wings::accounts,
             Wings::multiplayer,
+            Wings::settings,
         ];
 
         for (w, h) in [(1180., 640.), (1280., 720.), (1440., 900.), (2560., 1440.)] {

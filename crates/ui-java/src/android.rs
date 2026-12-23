@@ -31,7 +31,6 @@ impl Panel<'_> {
 
         panel
             .gap_0()
-            .py(SPACE_S2)
             .child(heading_section)
             .children(settings.error.map(|error| {
                 status(error.clone(), StatusTone::Danger, cx)
@@ -66,7 +65,6 @@ impl Panel<'_> {
                                     .id(("bundled-java", major as usize))
                                     .role(Role::Row)
                                     .min_h(ui_length(SETTINGS_RECORD_MIN_HEIGHT))
-                                    .px(SPACE_S3)
                                     .border_color(colors.border)
                                     .when(index > 0, |row| row.border_t(STROKE_DIVIDER))
                                     .child(

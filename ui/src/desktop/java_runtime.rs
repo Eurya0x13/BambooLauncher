@@ -147,6 +147,20 @@ impl AppShell {
             )
     }
 
+    pub(super) fn java_stage_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        let settings = &self.java_settings;
+
+        Panel {
+            runtimes: &settings.runtimes,
+            busy: settings.work.is_some(),
+            error: settings.error.as_ref(),
+            actions: Dispatch::new(cx, Self::java_action),
+            scanned: settings.scanned,
+            downloads: self.java_downloads().collect(),
+        }
+        .render(column().w_full(), row().w_full().justify_between(), cx)
+    }
+
     pub(super) fn java_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let settings = &self.java_settings;
 

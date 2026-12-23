@@ -364,6 +364,10 @@ impl AppShell {
             .or_else(|| self.playable().next())
     }
 
+    pub(super) fn home_world(&self) -> World {
+        self.home_current().map(landscape).unwrap_or(World::Spruce)
+    }
+
     fn matched(&self, cx: &App) -> Vec<&Instance> {
         let search = self.home.query.read(cx).value();
         let query = search.trim().to_lowercase();

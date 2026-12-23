@@ -43,7 +43,15 @@ pub(super) fn command(exe: &Path, args: &[String]) -> Result<String> {
 }
 
 impl AppShell {
+    pub(super) fn file_association_stage_body(&self, cx: &Context<Self>) -> Div {
+        self.file_association_content(super::widgets::column().w_full(), cx)
+    }
+
     pub(super) fn file_association_panel(&self, cx: &Context<Self>) -> Div {
+        self.file_association_content(self.settings_panel(cx), cx)
+    }
+
+    fn file_association_content(&self, container: Div, cx: &Context<Self>) -> Div {
         let mut controls = row().flex_wrap();
         for (enable, id, label) in [
             (true, "add-mrpack", tr!("添加打开方式")),
@@ -57,9 +65,12 @@ impl AppShell {
             );
         }
 
-        self.settings_panel(cx)
+        container
             .child(self.detail_section(IconName::Package, tr!("整合包文件关联"), cx))
-            .child(muted(tr!("在 .mrpack 的打开方式中添加 Bamboo Launcher。仅当前用户生效，不更改已有的默认应用。"),cx))
+            .child(muted(
+                tr!("在 .mrpack 的打开方式中添加 Bamboo Launcher。仅当前用户生效，不更改已有的默认应用。"),
+                cx,
+            ))
             .child(controls)
     }
 

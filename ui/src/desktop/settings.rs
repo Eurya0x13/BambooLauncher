@@ -15,13 +15,15 @@ pub(super) mod appearance;
 pub(super) mod controls;
 mod directories;
 pub(super) mod game;
+mod stage;
 pub(super) mod update;
 use bamboo_ui_wallpaper as wallpaper;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum SettingsTab {
     #[default]
-    Game,
+    General,
+    Performance,
     Directories,
     Controls,
     Java,
@@ -105,24 +107,30 @@ impl AppShell {
     }
 
     pub(super) fn open_settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Keep summaries fresh for the staged navigation rail while staying lightweight.
+        self.prepare_game_settings(window, cx);
+
         match self.settings_tab {
-            SettingsTab::Game => self.prepare_game_settings(window, cx),
+            SettingsTab::General | SettingsTab::Performance => {}
             SettingsTab::Directories => self.scan_directories(None, cx),
             SettingsTab::Controls => self.reload_touch_controls(window, cx),
             SettingsTab::Java => self.refresh_java(window, cx),
-            _ => {}
+            SettingsTab::Appearance | SettingsTab::About => {}
         }
     }
 
     pub(super) fn settings_page(&self, width: Pixels, cx: &Context<Self>) -> PageScaffold {
-        let mut tabs_vec = vec![(SettingsTab::Game, tr!("游戏管理"))];
-        tabs_vec.push((SettingsTab::Directories, tr!("游戏目录")));
+        let mut tabs_vec = vec![
+            (SettingsTab::General, tr!("常规")),
+            (SettingsTab::Performance, tr!("性能")),
+            (SettingsTab::Directories, tr!("存储")),
+        ];
 
         if controls::show_controls_tab() {
             tabs_vec.push((SettingsTab::Controls, tr!("操作与布局")));
         }
 
-        tabs_vec.push((SettingsTab::Java, tr!("Java 运行时")));
+        tabs_vec.push((SettingsTab::Java, tr!("Java")));
         tabs_vec.push((SettingsTab::Appearance, tr!("外观")));
         tabs_vec.push((SettingsTab::About, tr!("关于")));
         let active = tabs_vec
@@ -149,8 +157,12 @@ impl AppShell {
                 cx,
             ));
 
-        if self.settings_tab == SettingsTab::Game {
-            return self.game_settings_page(page.track_scroll(&self.settings_scroll), width, cx);
+        if self.settings_tab == SettingsTab::General {
+            return self.general_settings_page(page.track_scroll(&self.settings_scroll), cx);
+        }
+
+        if self.settings_tab == SettingsTab::Performance {
+            return self.performance_settings_page(page.track_scroll(&self.settings_scroll), cx);
         }
 
         if self.settings_tab == SettingsTab::Directories {
