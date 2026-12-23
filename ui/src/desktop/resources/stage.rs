@@ -4,7 +4,8 @@ use super::*;
 use crate::design_system::{Continuous as _, StatusTone, loading_spinner, scrollable, sized_icon};
 use crate::design_system::{search_field_on, status};
 use crate::desktop::staging::{
-    BOTTOM, TOP, chip, chip_face, choose, filter_face, filter_menu, stage_panel, stage_title, units,
+    BOTTOM, RESOURCE_HEAD as HEAD, TOP, chip, chip_face, choose, filter_face, filter_menu,
+    stage_panel, stage_title, units,
 };
 use crate::desktop::{home::Wings, widgets::empty};
 use crate::i18n::Locale;
@@ -13,7 +14,6 @@ use bamboo_ui_resources::modrinth_browser::Remote;
 use gpui_kit::WeakEntity;
 use gpui_kit::component::tooltip::Tooltip;
 
-const HEAD: f32 = 48.;
 const PAD: f32 = 22.;
 const ROW: f32 = 69.;
 

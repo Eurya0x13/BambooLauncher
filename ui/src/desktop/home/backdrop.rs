@@ -65,9 +65,7 @@ pub(in crate::desktop) struct Wings {
 
 impl Wings {
     pub fn new(width: f32, scale: f32) -> Self {
-        Self::split(width, scale, |free| {
-            (340., (free - 340. - 280.).clamp(480., 640.))
-        })
+        Self::split(width, scale, |free| (340., (free * 0.47).clamp(480., 640.)))
     }
 
     fn split(width: f32, scale: f32, sides: impl FnOnce(f32) -> (f32, f32)) -> Self {
@@ -152,15 +150,12 @@ impl AppShell {
         };
 
         let (set, world, shot, wings) = match self.route {
-            Route::Detail(id) => {
-                let world = landscape(self.library.instance(id)?);
-                // The first animal of a generated island may be a bird in an empty sky.
-                let shot = match world {
-                    World::Island { .. } => Shot::Cabin,
-                    _ => Shot::Fox,
-                };
-                (Set::Instance(id), world, shot, Wings::new(width, scale))
-            }
+            Route::Detail(id) => (
+                Set::Instance(id),
+                landscape(self.library.instance(id)?),
+                Shot::Fox,
+                Wings::new(width, scale),
+            ),
             Route::Resources => (
                 Set::Resources,
                 backdrop(
@@ -221,6 +216,11 @@ impl AppShell {
 
         if changed {
             self.home.tide.entered = Some(Instant::now());
+
+            // A quick return can reuse the outgoing scene and its manually chosen shot.
+            if matches!(next.map(|s| s.set), Some(Set::Instance(_))) {
+                self.home.framed = None;
+            }
         }
 
         if let Some(scenery) = next {
@@ -332,6 +332,30 @@ impl AppShell {
         } = scenery;
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
+        let panels = if self.entry(cx) >= 1. {
+            use crate::desktop::staging::{BOTTOM, RESOURCE_HEAD, TOP};
+
+            let resources = scenery.set == Set::Resources;
+            let head = if resources { RESOURCE_HEAD } else { 0. };
+            // Stay inside the rounded corners and the antialiased panel stroke.
+            let inset = 20. * wings.scale;
+            let top = home.header + (TOP + head) * wings.scale + inset;
+            let panel = |x: f32, w: f32| Slot {
+                x: (x + inset) / width,
+                y: top / height,
+                width: (w - 2. * inset) / width,
+                height: (height - top - BOTTOM * wings.scale - inset) / height,
+            };
+            let right = matches!(scenery.set, Set::Instance(_) | Set::Resources);
+
+            [
+                resources.then(|| panel(wings.inset, wings.left)),
+                right.then(|| panel(width - wings.inset - wings.right, wings.right)),
+            ]
+        } else {
+            [None; 2]
+        };
+
         let placement = Placement {
             home: Slot {
                 y: home.stage.y + home.header,
@@ -339,9 +363,14 @@ impl AppShell {
             },
             wide: wings.slot(width, height),
             full: true,
+            backdrop: true,
+            panels,
+            viewport: Some([width, height]),
             night: self.home.lighting.frame.thumbnail,
             world,
-            paused: self.overlay.is_some() || self.has_tool_dialog(),
+            paused: self.overlay.is_some()
+                || self.has_tool_dialog()
+                || self.has_appearance_dialog(),
         };
         let scene = self.home.scene.read(cx);
         let same = scene.visible() && scene.world() == world;

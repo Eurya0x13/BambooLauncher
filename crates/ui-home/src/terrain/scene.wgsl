@@ -429,31 +429,36 @@ fn lamp(v: Vertex) -> vec3f {
 }
 
 @fragment
-fn shade(v: Vertex) -> @location(0) vec4f {
+fn shade_foliage(v: Vertex) -> @location(0) vec4f {
+    let petal = textureSampleLevel(plants, point_filter, v.uv, v.material - 24, 0.);
+    if petal.a < .34 {
+        discard;
+    }
+    let p = v.pos;
+    let glint = falloff(p, scene.west.xyz, .048) + falloff(p, scene.east.xyz, .048);
+    let tint = v.color.rgb + vec3f(1., .48, .145) * scene.clock.z * glint;
+    return vec4f(petal.rgb * tint, 1.);
+}
+
+@fragment
+fn shade_particle(v: Vertex) -> @location(0) vec4f {
+    if v.material == 20 {
+        let g = max(0., 1. - 2. * length(v.uv - .5));
+        let glow = (1. - smoothstep(.25, .97, 1. - g)) * (1. - smoothstep(.57, .89, g));
+        return vec4f(v.color.rgb, .147 * glow * v.color.a);
+    }
+    return v.color;
+}
+
+@fragment
+fn shade_opaque(v: Vertex) -> @location(0) vec4f {
     let mat = v.material;
     let p = v.pos;
     let night = scene.clock.z;
     let detail = scene.effects.y;
-    if mat >= 24 {
-        let petal = textureSampleLevel(plants, point_filter, v.uv, mat - 24, 0.);
-        if petal.a < .34 {
-            discard;
-        }
-        let glint = falloff(p, scene.west.xyz, .048) + falloff(p, scene.east.xyz, .048);
-        let tint = v.color.rgb + vec3f(1., .48, .145) * night * glint;
-        return vec4f(petal.rgb * tint, 1.);
-    }
-    if mat == 4 {
-        return v.color;
-    }
     if mat == -1 {
         let life = sin(scene.clock.x * 2.7 + p.z * .46 + p.x * .43 - p.y * .33);
-        return vec4f(v.color.rgb * (1. + life * .086),1.);
-    }
-    if mat == 20 {
-        let g = max(0., 1. - 2. * length(v.uv - .5));
-        let glow = (1. - smoothstep(.25, .97, 1. - g)) * (1. - smoothstep(.57, .89, g));
-        return vec4f(v.color.rgb, .147 * glow * v.color.a);
+        return vec4f(v.color.rgb * (1. + life * .086), 1.);
     }
     var rgb = v.color.rgb;
     if mat == 1 {
@@ -511,4 +516,16 @@ fn shade(v: Vertex) -> @location(0) vec4f {
         rgb += vec3f(1.,.36,.045) * source * flicker * (.37 + night * .24);
     }
     return vec4f(rgb, 1.);
+}
+
+// A near-plane strip, scissored to a covered panel, rejects hidden fragments
+// in the depth test before the scene's lighting and texture work.
+@vertex
+fn panel_mask(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(vec2f(f32(i & 1u), f32(i >> 1u)) * 2. - 1., 0., 1.);
+}
+
+@fragment
+fn panel_clear() -> @location(0) vec4f {
+    return vec4f(0.);
 }

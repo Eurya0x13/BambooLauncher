@@ -3,6 +3,7 @@ mod animals;
 mod dress;
 pub(crate) mod generator;
 mod gpu;
+mod regions;
 
 use animals::Pose;
 pub use gpu::Renderer;
@@ -214,6 +215,9 @@ pub struct Camera {
 pub struct Request {
     pub size: [u32; 2],
     pub logical: [f32; 2],
+    pub clip: [f32; 4],
+    pub interactive: bool,
+    pub panels: [Option<crate::motion::Slot>; 2],
     pub world: World,
     pub camera: Camera,
     pub time: f32,
@@ -229,22 +233,39 @@ pub struct Projection {
     pub(crate) world: World,
     pub(crate) names: Option<[&'static str; 3]>,
     pub(crate) views: Option<[V3; 4]>,
-    composition: [f32; 12],
+    composition: [f32; 16],
     targets: [[f32; 2]; 8],
 }
 
 impl Request {
-    /// Hold the sample grid still while the camera moves. Taper oversampling
-    /// between the compact home diorama and the immersive view.
+    /// Hold the sample grid still while the camera moves. 4x MSAA already smooths
+    /// large viewports and gestures. Small settled views share the home SSAA budget.
     fn samples(&self) -> [u32; 2] {
-        let [w, h] = self.logical;
         let [out_w, out_h] = self.size;
+        if self.interactive {
+            return self.size;
+        }
+
+        let pixels = f32::from(out_w.min(4096) as u16) * f32::from(out_h.min(4096) as u16);
+        if !cfg!(target_os = "android") && pixels >= 700_000. {
+            return self.size;
+        }
+
+        let [w, h] = [
+            self.logical[0] * self.clip[2],
+            self.logical[1] * self.clip[3],
+        ];
         let density = (out_w as f32 / w).max(out_h as f32 / h);
-        let target = (1.75 * (350_000. / (w * h)).sqrt()).clamp(1.25, 1.75);
-        let budget = if cfg!(target_os = "android") {
-            2_600_000.
+        let (target, budget) = if cfg!(target_os = "android") {
+            (
+                (1.75 * (350_000. / (w * h)).sqrt()).clamp(1.25, 1.75),
+                2_600_000.,
+            )
         } else {
-            8_400_000.
+            (
+                (1.35 * (350_000. / (w * h)).sqrt()).clamp(1.0, 1.35),
+                1_200_000.,
+            )
         };
         let ratio = (budget / (w * h)).sqrt().min(4096. / w.max(h)).min(target);
 
@@ -320,6 +341,16 @@ impl Request {
         let detail = ((scale - 1.75) * 0.175).clamp(0., 1.);
         let floor = (1. - close * 1.5).max(0.) * (1. - (1. - self.gain).abs() * 1.65).max(0.);
 
+        let [u0, v0, du, dv] = self.clip;
+        let du = du.max(1e-4);
+        let dv = dv.max(1e-4);
+        let lens = [
+            2. * scale / (width * du),
+            2. * scale / (height * dv),
+            (2. * dx + 1. - 2. * u0) / du - 1.,
+            1. - (1. + 2. * dy - 2. * v0) / dv,
+        ];
+
         let mut projection = Projection {
             world: self.world,
             views: island.map(|i| i.colony.views),
@@ -329,7 +360,7 @@ impl Request {
                 with(up, 0.),
                 with(look, 0.),
                 with(focus, height_shift),
-                [2. * scale / width, 2. * scale / height, 2. * dx, -2. * dy],
+                lens,
                 [self.time, self.time, self.night, self.enter],
                 [self.world.index() as f32, detail, 0., 0.],
                 [bridge - 18.5, 72.5, 37.5, 0.],
@@ -357,6 +388,10 @@ impl Request {
                 self.size[1] as f32,
                 0.,
                 0.,
+                u0,
+                v0,
+                du,
+                dv,
             ],
             targets: [
                 pose.fox,

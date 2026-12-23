@@ -1,5 +1,6 @@
 //! Isolated, offscreen wgpu pass. The device and all staging resources live on the
 //! scene worker. GPUI only sees a completed RenderImage, never a GPU queue wait.
+use super::regions::{Rect, Regions};
 use super::{Projection, Quad, Request, World, animals::Animals};
 use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
@@ -28,8 +29,55 @@ fn buffer(device: &gpu::Device, size: u64, usage: gpu::BufferUsages) -> gpu::Buf
     })
 }
 
+fn scene_bind_layout(device: &gpu::Device) -> gpu::BindGroupLayout {
+    let all = gpu::ShaderStages::VERTEX_FRAGMENT;
+    let frag = gpu::ShaderStages::FRAGMENT;
+    device.create_bind_group_layout(&gpu::BindGroupLayoutDescriptor {
+        label: Some("Landscape bindings"),
+        entries: &[
+            gpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: all,
+                ty: gpu::BindingType::Buffer {
+                    ty: gpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            gpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: frag,
+                ty: gpu::BindingType::Texture {
+                    sample_type: gpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: gpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            gpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: frag,
+                ty: gpu::BindingType::Texture {
+                    sample_type: gpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: gpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            gpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: frag,
+                ty: gpu::BindingType::Sampler(gpu::SamplerBindingType::NonFiltering),
+                count: None,
+            },
+        ],
+    })
+}
+
 fn pipeline(
     device: &gpu::Device,
+    pipeline_layout: Option<&gpu::PipelineLayout>,
     shader: &gpu::ShaderModule,
     vertex: &str,
     fragment: &str,
@@ -47,8 +95,8 @@ fn pipeline(
     })];
 
     device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
-        label: Some(vertex),
-        layout: None,
+        label: Some(fragment),
+        layout: pipeline_layout,
         vertex: gpu::VertexState {
             module: shader,
             entry_point: Some(vertex),
@@ -85,9 +133,9 @@ fn pipeline(
     })
 }
 
-fn group(
+fn group_with_layout(
     device: &gpu::Device,
-    pipeline: &gpu::RenderPipeline,
+    layout: &gpu::BindGroupLayout,
     bindings: [gpu::BindingResource<'_>; 4],
 ) -> gpu::BindGroup {
     let mut index = 0;
@@ -98,18 +146,27 @@ fn group(
     });
     device.create_bind_group(&gpu::BindGroupDescriptor {
         label: None,
-        layout: &pipeline.get_bind_group_layout(0),
+        layout,
         entries: &entries,
     })
+}
+
+fn group(
+    device: &gpu::Device,
+    pipeline: &gpu::RenderPipeline,
+    bindings: [gpu::BindingResource<'_>; 4],
+) -> gpu::BindGroup {
+    group_with_layout(device, &pipeline.get_bind_group_layout(0), bindings)
 }
 
 struct Mesh {
     island: Option<super::generator::Island>,
     heights: Box<[u8]>,
     quads: gpu::Buffer,
-    faces: u32,
-    terrain: gpu::BindGroup,
-    particles: gpu::BindGroup,
+    /// Opaque axis-aligned face ranges for faces 0..6, plus unculled opaque at 6.
+    opaque_buckets: [std::ops::Range<u32>; 7],
+    foliage: std::ops::Range<u32>,
+    bindings: gpu::BindGroup,
 }
 
 struct Targets {
@@ -121,16 +178,26 @@ struct Targets {
     resolved: gpu::TextureView,
     depth: gpu::TextureView,
     output: gpu::Texture,
+    output_view: gpu::TextureView,
     previous: gpu::Texture,
     blit: gpu::BindGroup,
     staging: gpu::Buffer,
+}
+
+pub(crate) struct Output {
+    pub images: Vec<(Rect, Vec<u8>)>,
+    pub hidden: Vec<Rect>,
+    pub projection: Projection,
 }
 
 pub struct Renderer {
     device: gpu::Device,
     queue: gpu::Queue,
     failed: Arc<AtomicBool>,
+    scene_layout: gpu::BindGroupLayout,
+    mask: gpu::RenderPipeline,
     terrain: gpu::RenderPipeline,
+    foliage: gpu::RenderPipeline,
     particles: gpu::RenderPipeline,
     composite: gpu::RenderPipeline,
     plants: gpu::TextureView,
@@ -142,7 +209,7 @@ pub struct Renderer {
     joints: Vec<Quad>,
     meshes: Vec<(World, Mesh)>,
     world: Option<World>,
-    targets: Option<Targets>,
+    targets: Vec<Targets>,
 }
 
 impl Renderer {
@@ -176,11 +243,40 @@ impl Renderer {
         }));
 
         let scope = device.push_error_scope(gpu::ErrorFilter::Validation);
+        let scene_layout = scene_bind_layout(&device);
+        let shared = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
+            label: Some("Landscape layout"),
+            bind_group_layouts: &[Some(&scene_layout)],
+            immediate_size: 0,
+        });
         let main = device.create_shader_module(gpu::include_wgsl!("scene.wgsl"));
         let post = device.create_shader_module(gpu::include_wgsl!("composite.wgsl"));
-        let terrain = pipeline(&device, &main, "terrain", "shade", false);
-        let particles = pipeline(&device, &main, "particles", "shade", false);
-        let composite = pipeline(&device, &post, "fullscreen", "resolve", true);
+        let terrain = pipeline(
+            &device,
+            Some(&shared),
+            &main,
+            "terrain",
+            "shade_opaque",
+            false,
+        );
+        let foliage = pipeline(
+            &device,
+            Some(&shared),
+            &main,
+            "terrain",
+            "shade_foliage",
+            false,
+        );
+        let particles = pipeline(
+            &device,
+            Some(&shared),
+            &main,
+            "particles",
+            "shade_particle",
+            false,
+        );
+        let mask = pipeline(&device, None, &main, "panel_mask", "panel_clear", false);
+        let composite = pipeline(&device, None, &post, "fullscreen", "resolve", true);
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(error.into());
         }
@@ -215,7 +311,7 @@ impl Renderer {
 
         let usage = gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST;
         let uniforms = buffer(&device, super::PARAMS as u64 * 16, usage);
-        let composition = buffer(&device, 3 * 16, usage);
+        let composition = buffer(&device, 4 * 16, usage);
         let animals = buffer(
             &device,
             MAX_BOX_FACES as u64 * STRIDE,
@@ -227,7 +323,10 @@ impl Renderer {
             device,
             queue,
             failed,
+            scene_layout,
+            mask,
             terrain,
+            foliage,
             particles,
             composite,
             plants,
@@ -239,7 +338,7 @@ impl Renderer {
             joints: Vec::with_capacity(MAX_BOX_FACES),
             meshes: Vec::new(),
             world: None,
-            targets: None,
+            targets: Vec::with_capacity(2),
         })
     }
 
@@ -271,6 +370,45 @@ impl Renderer {
     ) -> Result<Mesh> {
         let faces = data.len() as u32 / STRIDE as u32;
         ensure!(faces > 0 && data.len().is_multiple_of(STRIDE as usize));
+        let mut buckets: [Vec<u8>; 8] = std::array::from_fn(|_| Vec::new());
+        let stride = STRIDE as usize;
+        for chunk in data.chunks_exact(stride) {
+            let quad: Quad = *bytemuck::from_bytes(chunk);
+            let code = quad[3] as i32;
+            let mat = code / 8;
+            let bucket = if mat >= 24 {
+                7
+            } else {
+                let face = code % 8;
+                let u = [quad[4], quad[5], quad[6]];
+                let v = [quad[7], quad[8], quad[9]];
+                let cross = [
+                    u[1] * v[2] - u[2] * v[1],
+                    u[2] * v[0] - u[0] * v[2],
+                    u[0] * v[1] - u[1] * v[0],
+                ];
+                let axis = (face / 2) as usize;
+                let aligned = (0..6).contains(&face)
+                    && cross[axis] > 0.
+                    && (cross[0].abs() + cross[1].abs() + cross[2].abs() - cross[axis]).abs()
+                        < 1e-3;
+                if aligned { face as usize } else { 6 }
+            };
+            buckets[bucket].extend_from_slice(chunk);
+        }
+
+        let mut ordered = Vec::with_capacity(data.len());
+        let mut ranges: [std::ops::Range<u32>; 8] = std::array::from_fn(|_| 0..0);
+        let mut cursor = 0u32;
+        for (i, group_bytes) in buckets.into_iter().enumerate() {
+            let count = (group_bytes.len() / stride) as u32;
+            ordered.extend_from_slice(&group_bytes);
+            ranges[i] = cursor..cursor + count;
+            cursor += count;
+        }
+        let opaque_buckets = std::array::from_fn(|i| ranges[i].clone());
+        let foliage = ranges[7].clone();
+
         let roots = self
             .device
             .create_texture_with_data(
@@ -297,24 +435,22 @@ impl Renderer {
                 shadow,
             )
             .create_view(&Default::default());
-        let bind = |pipeline: &gpu::RenderPipeline| {
-            group(
-                &self.device,
-                pipeline,
-                [
-                    self.uniforms.as_entire_binding(),
-                    gpu::BindingResource::TextureView(&self.plants),
-                    gpu::BindingResource::TextureView(&roots),
-                    gpu::BindingResource::Sampler(&self.nearest),
-                ],
-            )
-        };
+        let bindings = group_with_layout(
+            &self.device,
+            &self.scene_layout,
+            [
+                self.uniforms.as_entire_binding(),
+                gpu::BindingResource::TextureView(&self.plants),
+                gpu::BindingResource::TextureView(&roots),
+                gpu::BindingResource::Sampler(&self.nearest),
+            ],
+        );
 
         let quads = self
             .device
             .create_buffer_init(&gpu::util::BufferInitDescriptor {
                 label: Some("Baked voxel faces"),
-                contents: data,
+                contents: &ordered,
                 usage: gpu::BufferUsages::VERTEX,
             });
 
@@ -322,9 +458,9 @@ impl Renderer {
             heights,
             island,
             quads,
-            faces,
-            terrain: bind(&self.terrain),
-            particles: bind(&self.particles),
+            opaque_buckets,
+            foliage,
+            bindings,
         })
     }
 
@@ -363,6 +499,7 @@ impl Renderer {
             U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
         ));
         let output = make(size, FORMAT, 1, U::RENDER_ATTACHMENT | U::COPY_SRC);
+        let output_view = output.create_view(&Default::default());
         let previous = make(size, FORMAT, 1, U::TEXTURE_BINDING | U::COPY_DST);
         let blit = group(
             device,
@@ -390,23 +527,39 @@ impl Renderer {
             depth,
             resolved,
             output,
+            output_view,
             previous,
             blit,
             staging,
         }
     }
 
-    pub fn render(&mut self, request: Request) -> Result<(Vec<u8>, Projection)> {
+    pub(crate) fn render(&mut self, request: Request) -> Result<Output> {
         ensure!(!self.failed.load(Ordering::Relaxed), "Scene device lost");
         let samples = request.samples();
-        let resized = self
+        // Supersampled views need neighboring pixels across each edge.
+        let panels = if samples == request.size {
+            request.panels
+        } else {
+            [None; 2]
+        };
+        let regions = Regions::new(request.size, panels);
+        let existing = self
             .targets
-            .as_ref()
-            .is_none_or(|t| t.size != request.size || t.samples != samples);
+            .iter()
+            .position(|t| t.size == request.size && t.samples == samples);
+        let resized = existing != Some(0);
         let changed = self.world.is_some_and(|world| world != request.world);
 
-        if resized {
-            self.targets = Some(self.resize(request.size, samples));
+        if let Some(index) = existing {
+            if index != 0 {
+                let target = self.targets.remove(index);
+                self.targets.insert(0, target);
+            }
+        } else {
+            let target = self.resize(request.size, samples);
+            self.targets.insert(0, target);
+            self.targets.truncate(2);
         }
         if self.world != Some(request.world) {
             let mesh = if let Some(i) = self.meshes.iter().position(|(w, _)| *w == request.world) {
@@ -420,7 +573,7 @@ impl Renderer {
         }
         self.world = Some(request.world);
 
-        let t = self.targets.as_mut().unwrap();
+        let t = &mut self.targets[0];
         if changed {
             t.snapshot = !resized && request.enter < 0.7;
         }
@@ -489,14 +642,54 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
+            let look = projection.params[2];
+            let face_visible = |face: usize| -> bool {
+                const EPS: f32 = 1e-4;
+                match face {
+                    0 => look[0] <= EPS,
+                    1 => look[0] >= -EPS,
+                    2 => look[1] <= EPS,
+                    3 => look[1] >= -EPS,
+                    4 => look[2] <= EPS,
+                    5 => look[2] >= -EPS,
+                    _ => true,
+                }
+            };
+            // Draw top faces first to maximize hardware Early-Z rejection on sides.
+            let order: [usize; 7] = if look[0].abs() >= look[1].abs() {
+                [5, 0, 1, 2, 3, 4, 6]
+            } else {
+                [5, 2, 3, 0, 1, 4, 6]
+            };
+
+            if !regions.hidden.is_empty() {
+                pass.set_pipeline(&self.mask);
+                for &[x, y, w, h] in &regions.hidden {
+                    pass.set_scissor_rect(x, y, w, h);
+                    pass.draw(0..4, 0..1);
+                }
+                pass.set_scissor_rect(0, 0, samples[0], samples[1]);
+            }
+
             pass.set_pipeline(&self.terrain);
-            pass.set_bind_group(0, &mesh.terrain, &[]);
+            pass.set_bind_group(0, &mesh.bindings, &[]);
             pass.set_vertex_buffer(0, mesh.quads.slice(..));
-            pass.draw(0..4, 0..mesh.faces);
-            pass.set_vertex_buffer(0, self.animals.slice(..));
-            pass.draw(0..4, 0..self.joints.len() as u32);
+            for face in order {
+                let range = &mesh.opaque_buckets[face];
+                if !range.is_empty() && face_visible(face) {
+                    pass.draw(0..4, range.clone());
+                }
+            }
+            if !self.joints.is_empty() {
+                pass.set_vertex_buffer(0, self.animals.slice(..));
+                pass.draw(0..4, 0..self.joints.len() as u32);
+            }
+            if !mesh.foliage.is_empty() {
+                pass.set_pipeline(&self.foliage);
+                pass.set_vertex_buffer(0, mesh.quads.slice(..));
+                pass.draw(0..4, mesh.foliage.clone());
+            }
             pass.set_pipeline(&self.particles);
-            pass.set_bind_group(0, &mesh.particles, &[]);
             let count = match request.world {
                 World::Island { biome, .. } => {
                     [150, 228, 126, 179, 164, 142][usize::from(biome % 6)]
@@ -506,11 +699,10 @@ impl Renderer {
             pass.draw(0..4, 0..count);
         }
         {
-            let output = t.output.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&gpu::RenderPassDescriptor {
                 label: Some("Landscape composite"),
                 color_attachments: &[Some(gpu::RenderPassColorAttachment {
-                    view: &output,
+                    view: &t.output_view,
                     resolve_target: None,
                     ops: gpu::Operations {
                         load: gpu::LoadOp::Clear(gpu::Color::TRANSPARENT),
@@ -522,20 +714,33 @@ impl Renderer {
             });
             pass.set_pipeline(&self.composite);
             pass.set_bind_group(0, &t.blit, &[]);
-            pass.draw(0..3, 0..1);
+            for &[x, y, w, h] in &regions.visible {
+                pass.set_scissor_rect(x, y, w, h);
+                pass.draw(0..3, 0..1);
+            }
         }
-        encoder.copy_texture_to_buffer(
-            t.output.as_image_copy(),
-            gpu::TexelCopyBufferInfo {
-                buffer: &t.staging,
-                layout: gpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(t.row),
-                    rows_per_image: None,
+
+        // Keep the original pitch, but transfer only the visible rectangles.
+        for &[x, y, width, height] in &regions.visible {
+            let mut source = t.output.as_image_copy();
+            source.origin = gpu::Origin3d { x, y, z: 0 };
+            encoder.copy_texture_to_buffer(
+                source,
+                gpu::TexelCopyBufferInfo {
+                    buffer: &t.staging,
+                    layout: gpu::TexelCopyBufferLayout {
+                        offset: u64::from(y * t.row + x * 4),
+                        bytes_per_row: Some(t.row),
+                        rows_per_image: None,
+                    },
                 },
-            },
-            size,
-        );
+                gpu::Extent3d {
+                    width,
+                    height,
+                    ..size
+                },
+            );
+        }
         let submission = self.queue.submit([encoder.finish()]);
         let slice = t.staging.slice(..);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -548,14 +753,86 @@ impl Renderer {
         })?;
         rx.try_recv()??;
         let pixels = slice.get_mapped_range()?;
-        let stride = size.width as usize * 4;
-        let mut bytes = Vec::with_capacity(stride * size.height as usize);
-
-        for row in pixels.chunks_exact(t.row as usize) {
-            bytes.extend_from_slice(&row[..stride]);
+        let mut images = Vec::with_capacity(regions.visible.len());
+        for rect @ [x, y, w, h] in regions.visible {
+            let stride = w as usize * 4;
+            let start = (y * t.row + x * 4) as usize;
+            let mut bytes = Vec::with_capacity(stride * h as usize);
+            if stride == t.row as usize {
+                bytes.extend_from_slice(&pixels[start..start + stride * h as usize]);
+            } else {
+                for row in pixels[start..].chunks(t.row as usize).take(h as usize) {
+                    bytes.extend_from_slice(&row[..stride]);
+                }
+            }
+            images.push((rect, bytes));
         }
         drop(pixels);
         t.staging.unmap();
-        Ok((bytes, projection))
+        Ok(Output {
+            images,
+            hidden: regions.hidden,
+            projection,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{motion::Slot, terrain::Shot};
+
+    #[test]
+    #[ignore = "requires a desktop GPU"]
+    fn panel_mask_matches_full_frame_in_every_visible_strip() -> Result<()> {
+        let mut renderer = Renderer::new()?;
+        let mut request = Request {
+            size: [1280, 1030],
+            logical: [1280., 1030.],
+            clip: [0., 0., 1., 1.],
+            interactive: false,
+            panels: [None; 2],
+            world: World::Spruce,
+            camera: Shot::Pond.camera(),
+            time: 5.,
+            night: 0.,
+            enter: 1.,
+            gain: 1.,
+            offset: [0.; 2],
+        };
+        let full = renderer.render(request)?;
+        let (_, original) = &full.images[0];
+        let panel = |x, width| {
+            Some(Slot {
+                x,
+                y: 0.15,
+                width,
+                height: 0.79,
+            })
+        };
+
+        for left in [None, panel(0.05, 0.37)] {
+            request.panels = [left, panel(0.74, 0.21)];
+            let frame = renderer.render(request)?;
+            let mut bytes = 0;
+
+            assert_eq!(frame.hidden.len(), 1 + usize::from(left.is_some()));
+            for ([x, y, w, h], pixels) in frame.images {
+                let stride = w as usize * 4;
+                assert_eq!(pixels.len(), stride * h as usize);
+                bytes += pixels.len();
+
+                for (i, row) in pixels.chunks_exact(stride).enumerate() {
+                    let offset = ((y as usize + i) * 1280 + x as usize) * 4;
+                    assert!(
+                        row == &original[offset..offset + stride],
+                        "strip {x},{y}, row {i}"
+                    );
+                }
+            }
+
+            assert!(bytes < original.len());
+        }
+        Ok(())
     }
 }

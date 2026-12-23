@@ -89,11 +89,17 @@ impl Home {
         .detach();
 
         let scene = cx.new(|cx| Stage::new(window, cx));
-        cx.subscribe_in(&scene, window, |view, _, signal, window, cx| {
-            if matches!(signal, Signal::Expand) {
+        cx.subscribe_in(&scene, window, |view, _, signal, window, cx| match signal {
+            Signal::Expand => {
                 view.expand_home(true, window, cx);
+                cx.notify();
             }
-            cx.notify();
+            Signal::Camera => {
+                if view.route == Route::Home && view.home.full {
+                    cx.notify();
+                }
+            }
+            Signal::Changed => cx.notify(),
         })
         .detach();
         let query = input("搜索最近游玩", window, cx, |view, _| {
@@ -558,6 +564,9 @@ impl AppShell {
             home: m.stage,
             wide: m.wide,
             full,
+            backdrop: false,
+            panels: [None; 2],
+            viewport: None,
             night: self.home.lighting.frame.thumbnail,
             world,
             paused: self.home.composer.is_some() || self.overlay.is_some(),

@@ -216,3 +216,39 @@ fn generated_geometry_matches_the_demo_and_survives_poster_requests() {
         assert_eq!(checksum(&replay.routes), routes);
     }
 }
+
+#[test]
+fn slot_clip_and_capped_buffer_stay_aligned_within_budget() {
+    let overscanned = motion::Slot {
+        x: 0.,
+        y: 0.,
+        width: 2200.,
+        height: 1080.,
+    };
+    let clipped = overscanned.clip([1920., 1080.]);
+    assert_eq!(clipped.x, 0.);
+    assert_eq!(clipped.y, 0.);
+    assert_eq!(clipped.width, 1920.);
+    assert_eq!(clipped.height, 1080.);
+
+    let shifted = motion::Slot {
+        x: -240.,
+        y: 0.,
+        width: 2160.,
+        height: 1080.,
+    }
+    .clip([1920., 1080.]);
+    assert_eq!(shifted.x, 0.);
+    assert_eq!(shifted.width, 1920.);
+
+    assert_eq!(clipped.buffer(1.), [1920, 1080]);
+    assert_eq!(shifted.buffer(1.), clipped.buffer(1.));
+    let [w, h] = clipped.buffer(2.);
+    assert!(w * h <= 2_602_000);
+
+    for scale in [1.0, 1.5, 2.0] {
+        let [w, h] = clipped.buffer_pingpong(scale);
+        assert!(w <= 1024 && h <= 512);
+        assert_eq!(w % 64, 0);
+    }
+}

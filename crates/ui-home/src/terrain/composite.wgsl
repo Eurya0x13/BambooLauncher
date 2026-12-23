@@ -8,6 +8,8 @@ struct Composition {
     viewport: vec2f,
     offset: vec2f,
     output: vec2f,
+    pad: vec2f,
+    clip: vec4f,
 }
 
 @group(0) @binding(0) var terrain: texture_2d<f32>;
@@ -77,7 +79,11 @@ fn filtered(uv: vec2f, at: vec2i) -> vec4f {
 fn resolve(@builtin(position) point: vec4f) -> @location(0) vec4f {
     let uv = point.xy / c.output;
     let layer = filtered(uv, vec2i(point.xy));
-    var color = layer + ground(uv) * (1. - layer.a);
+    var color = layer;
+    if layer.a < .999 {
+        let slot_uv = c.clip.xy + uv * c.clip.zw;
+        color += ground(slot_uv) * (1. - layer.a);
+    }
 
     if c.reveal < 1. {
         let t = c.reveal;

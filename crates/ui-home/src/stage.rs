@@ -34,6 +34,9 @@ pub struct Placement {
     pub home: Slot,
     pub wide: Slot,
     pub full: bool,
+    pub backdrop: bool,
+    pub panels: [Option<Slot>; 2],
+    pub viewport: Option<[f32; 2]>,
     pub night: f32,
     pub world: World,
     pub paused: bool,
@@ -50,6 +53,7 @@ pub enum Command {
 
 pub enum Signal {
     Expand,
+    Camera,
     Changed,
 }
 
@@ -62,13 +66,33 @@ struct Drag {
     shot: Option<Shot>,
 }
 
+type Piece = (Slot, Arc<RenderImage>);
+
 struct Frame {
     image: Arc<RenderImage>,
+    live: Vec<Piece>,
+    hidden: Vec<Slot>,
     projection: Projection,
     slot: Slot,
 }
 
-type Output = anyhow::Result<(Arc<RenderImage>, Projection)>;
+impl Frame {
+    fn clear_live(&mut self, window: &mut Window, cx: &mut App) {
+        for (_, image) in self.live.drain(..) {
+            cx.drop_image(image, Some(window));
+        }
+    }
+}
+
+struct Rendered {
+    images: Vec<Piece>,
+    hidden: Vec<Slot>,
+    projection: Projection,
+}
+
+type Output = anyhow::Result<Rendered>;
+
+const GESTURE_TAIL: Duration = Duration::from_millis(100);
 
 struct Worker {
     requests: Sender<Request>,
@@ -95,11 +119,29 @@ impl Worker {
 
                 while let Ok(request) = rx.recv_blocking() {
                     let [width, height] = request.size;
-                    let result = renderer.render(request).map(|(pixels, projection)| {
-                        let rgba = image::RgbaImage::from_raw(width, height, pixels)
-                            .expect("terrain buffer dimensions");
-                        let image = RenderImage::new(vec![image::Frame::new(rgba)]);
-                        (Arc::new(image), projection)
+                    let result = renderer.render(request).map(|output| {
+                        let slot = |[x, y, w, h]: [u32; 4]| Slot {
+                            x: x as f32 / width as f32,
+                            y: y as f32 / height as f32,
+                            width: w as f32 / width as f32,
+                            height: h as f32 / height as f32,
+                        };
+                        let images = output
+                            .images
+                            .into_iter()
+                            .map(|(rect, pixels)| {
+                                let rgba = image::RgbaImage::from_raw(rect[2], rect[3], pixels)
+                                    .expect("terrain buffer dimensions");
+                                let image = RenderImage::new(vec![image::Frame::new(rgba)]);
+                                (slot(rect), Arc::new(image))
+                            })
+                            .collect();
+
+                        Rendered {
+                            images,
+                            hidden: output.hidden.into_iter().map(slot).collect(),
+                            projection: output.projection,
+                        }
                     });
 
                     let failed = result.is_err();
@@ -116,6 +158,7 @@ pub struct Stage {
     placement: Placement,
     worker: Option<Worker>,
     retire: Option<Task<()>>,
+    cooldown: Option<Task<()>>,
     blur: Option<Task<()>>,
     blurred: Option<Arc<RenderImage>>,
     arrived: Option<Instant>,
@@ -126,7 +169,9 @@ pub struct Stage {
     visible: bool,
     failed: bool,
     dirty: bool,
+    interactive_res: bool,
     last: Option<Instant>,
+    last_gesture: Option<Instant>,
     clock: f32,
     intro: f32,
     transition: Reveal,
@@ -135,6 +180,7 @@ pub struct Stage {
     drag: Option<Drag>,
     pinch: Option<Point<Pixels>>,
     hot: Option<Shot>,
+    hot_at: Option<Instant>,
     cue: Option<Cue>,
     /// The scene opened on a subject, so its panorama poster would not match.
     bare: bool,
@@ -165,6 +211,7 @@ impl Stage {
             placement: Placement::default(),
             worker: None,
             retire: None,
+            cooldown: None,
             blur: None,
             blurred: None,
             arrived: None,
@@ -174,7 +221,9 @@ impl Stage {
             visible: false,
             failed: false,
             dirty: true,
+            interactive_res: false,
             last: None,
+            last_gesture: None,
             clock: 0.,
             intro: 1.,
             transition: Reveal::default(),
@@ -183,27 +232,37 @@ impl Stage {
             drag: None,
             pinch: None,
             hot: None,
+            hot_at: None,
             cue: None,
             bare: false,
+        }
+    }
+
+    fn interrupt(&mut self) {
+        if self.cooldown.take().is_some() {
+            self.last = Some(Instant::now());
         }
     }
 
     fn wake(&mut self, cx: &mut Context<Self>) {
         self.drag = None;
         self.pinch = None;
+        self.cooldown = None;
         self.last = None;
         self.dirty = true;
         cx.notify();
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut App) {
-        if let Some(old) = self.frame.take() {
+        if let Some(mut old) = self.frame.take() {
+            old.clear_live(window, cx);
             cx.drop_image(old.image, Some(window));
         }
     }
 
     fn clear_ghost(&mut self, window: &mut Window, cx: &mut App) {
-        if let Some(old) = self.ghost.take() {
+        if let Some(mut old) = self.ghost.take() {
+            old.clear_live(window, cx);
             cx.drop_image(old.image, Some(window));
         }
     }
@@ -283,11 +342,15 @@ impl Stage {
         }
         self.rig = Rig::default();
         self.transition = Reveal::default();
+        self.cooldown = None;
         self.last = None;
+        self.last_gesture = None;
         self.drag = None;
         self.hot = None;
+        self.hot_at = None;
         self.cue = None;
         self.bare = false;
+        self.interactive_res = false;
     }
 
     /// Open directly on a subject. Call before placing a hidden scene or another world.
@@ -362,14 +425,22 @@ impl Stage {
         self.transition.change(next.full);
         self.visible = true;
         self.placement = next;
+        self.interrupt();
         self.dirty = true;
         cx.notify();
     }
 
     pub fn command(&mut self, command: Command, cx: &mut Context<Self>) {
-        match command {
-            Command::Spin => self.rig.spin = !self.rig.spin,
-            Command::Freeze => self.rig.frozen = !self.rig.frozen,
+        self.interrupt();
+        let signal = match command {
+            Command::Spin => {
+                self.rig.spin = !self.rig.spin;
+                Signal::Camera
+            }
+            Command::Freeze => {
+                self.rig.frozen = !self.rig.frozen;
+                Signal::Camera
+            }
             Command::View(shot) => {
                 let view = self
                     .frame
@@ -379,15 +450,20 @@ impl Stage {
                     .map(|v| v[shot as usize]);
                 self.rig.view_with(shot, view);
                 self.hot = None;
+                Signal::Changed
             }
             Command::Zoom(factor) => {
                 self.rig
                     .magnify(self.rig.zoom() * factor, [0.; 2], [0.; 2], false);
+                Signal::Camera
             }
-            Command::Scale(level) => self.rig.magnify(level, [0.; 2], [0.; 2], true),
-        }
+            Command::Scale(level) => {
+                self.rig.magnify(level, [0.; 2], [0.; 2], true);
+                Signal::Camera
+            }
+        };
         self.dirty = true;
-        cx.emit(Signal::Changed);
+        cx.emit(signal);
         cx.notify();
     }
 
@@ -417,7 +493,31 @@ impl Stage {
             || self.rig.moving(layout.full || reduced)
             || self.intro < 1.
             || (layout.night > 0. && layout.night < 1.);
-        if !self.dirty && (reduced || self.rig.frozen && !moving) {
+        let manipulating = self.drag.is_some() || self.pinch.is_some();
+        let active = moving || manipulating;
+        let now = Instant::now();
+        if active {
+            self.cooldown = None;
+        }
+
+        if manipulating {
+            self.last_gesture = Some(now);
+        }
+
+        // A preset zoom is a close-up, just like the home viewer. Only a live
+        // gesture may trade resolution for latency, including a brief release tail.
+        let interactive = layout.backdrop
+            && !cfg!(target_os = "android")
+            && !reduced
+            && (manipulating
+                || self
+                    .last_gesture
+                    .is_some_and(|t| now.duration_since(t) < GESTURE_TAIL));
+        let needs_settle = self.interactive_res && !interactive;
+        if self.cooldown.is_some() && !self.dirty && !active && !needs_settle {
+            return;
+        }
+        if !self.dirty && !needs_settle && (reduced || self.rig.frozen && !moving) {
             return;
         }
         if self.worker.is_none() {
@@ -426,14 +526,13 @@ impl Stage {
                 Err(error) => return self.error(error, cx),
             }
         }
-        let now = Instant::now();
-        let dt = now
+        let elapsed = now
             .duration_since(self.last.replace(now).unwrap_or(now))
-            .as_secs_f32()
-            .min(0.066);
+            .as_secs_f32();
+        let dt = elapsed.min(0.066);
         let step = if reduced { 2. } else { dt };
         if !self.rig.frozen && !reduced {
-            self.clock += dt;
+            self.clock += elapsed.min(0.1);
         }
         self.intro = (self.intro + step / 0.76).min(1.);
 
@@ -445,10 +544,41 @@ impl Stage {
             reduced,
             self.drag.is_some() || self.pinch.is_some(),
         );
-        let size = slot.buffer(window.scale_factor());
+        let visible = layout.viewport.map_or(slot, |vp| slot.clip(vp));
+        let clip = [
+            (visible.x - slot.x) / slot.width.max(1.),
+            (visible.y - slot.y) / slot.height.max(1.),
+            visible.width / slot.width.max(1.),
+            visible.height / slot.height.max(1.),
+        ];
+        let scale = window.scale_factor();
+        let size = if interactive {
+            visible.buffer_pingpong(scale)
+        } else {
+            visible.buffer(scale)
+        };
+        // Capture a complete backing image before reusing covered pixels.
+        // Moving cameras, page fades and changes in layout always start fresh.
+        let partial = !active
+            && !interactive
+            && !self.interactive_res
+            && !self.dirty
+            && self.cue.is_none()
+            && self
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.slot == visible)
+            && self
+                .arrived
+                .is_none_or(|at| at.elapsed() >= Duration::from_millis(520))
+            && layout.panels.iter().any(Option::is_some);
+        let panels = if partial { layout.panels } else { [None; 2] };
         let request = Request {
+            panels,
             size,
             logical: [slot.width, slot.height],
+            clip,
+            interactive,
             world: layout.world,
             camera,
             time: self.clock,
@@ -463,22 +593,14 @@ impl Stage {
         }
         self.pending = true;
         self.dirty = false;
+        self.interactive_res = interactive;
         let frames = worker.frames.clone();
-        // Capping at 32ms after the result is ready can miss the second 60Hz
-        // refresh. Leave time for GPUI to prepare the frame ahead of vblank.
-        let period = if moving || self.drag.is_some() || self.pinch.is_some() {
-            0
-        } else if cfg!(target_os = "android") {
-            29
-        } else {
-            26
-        };
+        // Close-ups amplify animal and water motion. Keep the home cadence even
+        // after the camera settles. The budget includes time spent on the worker.
+        let idle_period = if cfg!(target_os = "android") { 29 } else { 26 };
+
         cx.spawn_in(window, async move |stage, cx| {
             let result = frames.recv().await;
-            let wait = Duration::from_millis(period).saturating_sub(now.elapsed());
-            if !wait.is_zero() {
-                cx.background_executor().timer(wait).await;
-            }
 
             let _ = stage.update_in(cx, |stage, window, cx| {
                 if stage
@@ -489,10 +611,14 @@ impl Stage {
                     return;
                 }
                 stage.pending = false;
-                if let Ok(Ok((image, projection))) = &result
-                    && projection.world != stage.placement.world
+                if let Ok(Ok(rendered)) = &result
+                    && (rendered.projection.world != stage.placement.world
+                        || (!rendered.hidden.is_empty()
+                            && (stage.placement != layout
+                                || stage.frame.is_none()
+                                || stage.cue.is_some())))
                 {
-                    let _ = window.drop_image(image.clone());
+                    stage.cooldown = None;
                     stage.dirty = true;
                     cx.notify();
                     return;
@@ -502,7 +628,11 @@ impl Stage {
                 }
 
                 match result {
-                    Ok(Ok((image, projection))) => {
+                    Ok(Ok(Rendered {
+                        mut images,
+                        hidden,
+                        projection,
+                    })) => {
                         let opening = stage.cue.take();
                         if let Some(Cue::Wait(shot)) = opening {
                             let view = projection.views.map(|v| v[shot as usize]);
@@ -518,14 +648,55 @@ impl Stage {
                         let subject = |p: &Projection| (p.world, p.names);
                         let switched = stage.frame.as_ref().map(|f| subject(&f.projection))
                             != Some(subject(&projection));
-                        stage.clear(window, cx);
-                        stage.frame = Some(Frame {
-                            image,
-                            projection,
-                            slot,
-                        });
+                        if hidden.is_empty() {
+                            stage.clear(window, cx);
+                            let (_, image) = images.pop().expect("complete frame");
+                            stage.frame = Some(Frame {
+                                image,
+                                projection,
+                                slot: visible,
+                                live: Vec::new(),
+                                hidden,
+                            });
+                        } else if let Some(frame) = &mut stage.frame {
+                            if frame.live.is_empty() {
+                                log::debug!("Landscape {size:?}, cached panels {hidden:?}");
+                            }
+                            frame.clear_live(window, cx);
+                            frame.live = images;
+                            frame.hidden = hidden;
+                            frame.projection = projection;
+                        }
+
                         if switched {
                             cx.emit(Signal::Changed);
+                        }
+
+                        let reduced = !window.is_window_active() || cx.reduce_motion();
+                        let still_moving = stage.transition.moving()
+                            || stage.rig.moving(stage.placement.full || reduced)
+                            || stage.intro < 1.
+                            || (stage.placement.night > 0. && stage.placement.night < 1.);
+                        let still_active =
+                            still_moving || stage.drag.is_some() || stage.pinch.is_some();
+                        if !still_active && !stage.dirty {
+                            let delay = if stage.interactive_res && (reduced || stage.rig.frozen) {
+                                GESTURE_TAIL
+                            } else {
+                                Duration::from_millis(idle_period)
+                            };
+                            let wait = delay.saturating_sub(now.elapsed());
+                            if !wait.is_zero() {
+                                stage.cooldown = Some(cx.spawn(async move |stage, cx| {
+                                    cx.background_executor().timer(wait).await;
+                                    let _ = stage.update(cx, |stage, cx| {
+                                        stage.cooldown = None;
+                                        cx.notify();
+                                    });
+                                }));
+                            }
+                        } else {
+                            stage.cooldown = None;
                         }
                         cx.notify();
                     }
@@ -556,6 +727,7 @@ impl Stage {
         let shot = self.hit(position);
         self.rig.stop();
         self.hot = if pan { None } else { shot };
+        self.interrupt();
         self.drag = Some(Drag {
             shot,
             start: position,
@@ -564,7 +736,7 @@ impl Stage {
             pan,
             moved: false,
         });
-        cx.emit(Signal::Changed);
+        cx.emit(Signal::Camera);
         cx.notify();
     }
 
@@ -586,6 +758,7 @@ impl Stage {
         );
         drag.last = p;
         drag.stamp = Instant::now();
+        self.interrupt();
         self.dirty = true;
         self.hot = None;
         cx.notify();
@@ -646,19 +819,21 @@ impl Stage {
             anchor[1] -= shift[1];
         }
 
+        let prev_zoom = self.rig.zoom();
         self.drag = None;
         self.rig.stop();
-        self.rig
-            .magnify(self.rig.zoom() * scale, anchor, shift, direct);
+        self.rig.magnify(prev_zoom * scale, anchor, shift, direct);
+        if self.rig.zoom() == prev_zoom && shift == [0.; 2] {
+            return;
+        }
+        self.interrupt();
         self.dirty = true;
-        cx.emit(Signal::Changed);
+        cx.emit(Signal::Camera);
         cx.notify();
     }
 }
 
-fn picture(frame: &Frame, image: Arc<RenderImage>, opacity: f32) -> gpui_kit::Img {
-    let dest = frame.slot;
-
+fn picture(dest: Slot, image: Arc<RenderImage>, opacity: f32) -> gpui_kit::Img {
     img(image)
         .absolute()
         .left(px(dest.x))
@@ -691,7 +866,7 @@ impl Render for Stage {
 
         if let Some(ghost) = &self.ghost {
             let rest = if self.cue.is_some() { 1. } else { 1. - fade };
-            layer = layer.child(picture(ghost, ghost.image.clone(), rest));
+            layer = layer.child(picture(ghost.slot, ghost.image.clone(), rest));
         }
 
         if self.cue.is_some() && !self.failed {
@@ -736,8 +911,42 @@ impl Render for Stage {
             }
         }
         if let Some(frame) = &self.frame {
-            let image = self.blurred.as_ref().unwrap_or(&frame.image);
-            layer = layer.child(picture(frame, image.clone(), fade));
+            if frame.live.is_empty() || self.blurred.is_some() {
+                let image = self.blurred.as_ref().unwrap_or(&frame.image);
+                layer = layer.child(picture(frame.slot, image.clone(), fade));
+            } else {
+                let dest = frame.slot;
+                let region = |r: Slot| Slot {
+                    x: dest.x + r.x * dest.width,
+                    y: dest.y + r.y * dest.height,
+                    width: r.width * dest.width,
+                    height: r.height * dest.height,
+                };
+
+                // Clip the backing image to panel interiors. Drawing it under
+                // live transparent pixels would leave trails in the sky.
+                for rect in &frame.hidden {
+                    let r = region(*rect);
+                    let local = Slot {
+                        x: dest.x - r.x,
+                        y: dest.y - r.y,
+                        ..dest
+                    };
+                    layer = layer.child(
+                        div()
+                            .absolute()
+                            .overflow_hidden()
+                            .left(px(r.x))
+                            .top(px(r.y))
+                            .w(px(r.width))
+                            .h(px(r.height))
+                            .child(picture(local, frame.image.clone(), fade)),
+                    );
+                }
+                for (rect, image) in &frame.live {
+                    layer = layer.child(picture(region(*rect), image.clone(), fade));
+                }
+            }
         }
 
         if self.failed || self.placement.paused {
@@ -746,7 +955,10 @@ impl Render for Stage {
         if let (Some(shot), Some(frame)) = (self.hot, &self.frame)
             && let Some([x, y]) = frame.projection.anchor(shot)
         {
-            use bamboo_design::{design_system::palette, i18n::text};
+            use bamboo_design::{
+                design_system::{Continuous as _, Curve, palette},
+                i18n::text,
+            };
             let tone = palette(cx);
             let label = match shot {
                 Shot::Fox => text("近看小狐"),
@@ -761,7 +973,17 @@ impl Render for Stage {
             } else {
                 label
             };
-            let width = if label.is_ascii() { 124. } else { 72. };
+            let width = if label.is_ascii() { 124. } else { 76. };
+            let appear = match self.hot_at {
+                Some(at) if !cx.reduce_motion() => {
+                    let t = (at.elapsed().as_secs_f32() / 0.18).min(1.);
+                    if t < 1. {
+                        window.request_animation_frame();
+                    }
+                    crate::motion::rise(t)
+                }
+                _ => 1.,
+            };
 
             layer = layer.child(
                 div()
@@ -769,13 +991,15 @@ impl Render for Stage {
                     .left(px(
                         slot.x + (x - width * 0.5).clamp(0., (slot.width - width).max(0.))
                     ))
-                    .top(px(slot.y + (y - 51.).max(0.)))
+                    .top(px(slot.y + (y - 51.).max(0.) + (1. - appear) * 6.))
                     .w(px(width))
                     .text_center()
                     .py(px(5.))
                     .line_height(px(17.))
                     .text_size(px(12.))
+                    .opacity(appear)
                     .bg(tone.text)
+                    .g2(Curve::Chip)
                     .text_color(tone.canvas)
                     .shadow_md()
                     .child(label),
@@ -846,6 +1070,7 @@ impl Render for Stage {
                                     .flatten();
                                 if this.hot != hot {
                                     this.hot = hot;
+                                    this.hot_at = hot.map(|_| Instant::now());
                                     cx.notify();
                                 }
                                 if !cx.reduce_motion() && !this.placement.full {

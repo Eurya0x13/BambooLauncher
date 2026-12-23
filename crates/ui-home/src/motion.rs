@@ -32,20 +32,46 @@ impl Slot {
         [point[0] / self.width - 0.5, point[1] / self.height - 0.5]
     }
 
+    pub fn clip(self, [vw, vh]: [f32; 2]) -> Self {
+        let x0 = self.x.clamp(0., vw);
+        let y0 = self.y.clamp(0., vh);
+        let x1 = (self.x + self.width).clamp(x0, vw);
+        let y1 = (self.y + self.height).clamp(y0, vh);
+
+        Self {
+            x: x0,
+            y: y0,
+            width: (x1 - x0).max(1.),
+            height: (y1 - y0).max(1.),
+        }
+    }
+
     pub fn buffer(self, scale: f32) -> [u32; 2] {
         // GPUI snaps the two corners independently. Keep the output grid aligned
         // with the actual destination to avoid a second resample by its atlas.
         let extent = |a: f32, length: f32| ((a + length) * scale).round() - (a * scale).round();
         let w = extent(self.x, self.width).max(1.);
         let h = extent(self.y, self.height).max(1.);
-        let limit = if cfg!(target_os = "android") {
-            2_600_000.
-        } else {
-            8_400_000.
-        };
-        let shrink = (limit / (w * h)).sqrt().min(4096. / w.max(h)).min(1.);
+        let shrink = (2_600_000. / (w * h)).sqrt().min(4096. / w.max(h)).min(1.);
 
-        [w, h].map(|x| (x * shrink).round().max(1.) as u32)
+        [w, h].map(|extent| (extent * shrink).round().max(1.) as u32)
+    }
+
+    /// Fit within half of GPUI's default 1024x1024 atlas so consecutive frames
+    /// ping-pong in one texture without per-frame GPU image allocation.
+    pub fn buffer_pingpong(self, scale: f32) -> [u32; 2] {
+        let extent = |a: f32, length: f32| ((a + length) * scale).round() - (a * scale).round();
+        let w = extent(self.x, self.width).max(1.);
+        let h = extent(self.y, self.height).max(1.);
+        let shrink = (1024. / w).min(512. / h).min(1.);
+        let mut out_w = (w * shrink).floor().max(1.) as u32;
+        let out_h = (h * shrink).floor().clamp(1., 512.) as u32;
+
+        if out_w >= 64 {
+            out_w = (out_w / 64) * 64;
+        }
+
+        [out_w.min(1024), out_h]
     }
 }
 
