@@ -2,7 +2,6 @@
 //! Only the paper and ink inside that box move, including when opening upwards.
 use super::tasks::{Target, Task};
 use super::*;
-use crate::design_system::{Continuous, Curve};
 use crate::desktop::{launch::Overrides, settings::SettingsTab};
 use gpui_kit::{
     Anchor, ElementId, RenderOnce, WeakEntity,
@@ -144,26 +143,9 @@ impl Panel {
                 panel.add(tr!("实例详情"), IconName::ArrowUpRight, Inspect(id), true);
             }
             Menu::Instance(id) => {
-                let Some(item) = view.library.instance(id) else {
+                if view.library.instance(id).is_none() {
                     return panel;
-                };
-                panel.header_height = 43.;
-                panel.header = Some(
-                    div()
-                        .mx(px(3.))
-                        .mb(px(4.))
-                        .px(px(10.))
-                        .pt(px(9.))
-                        .h(px(39.))
-                        .flex_none()
-                        .truncate()
-                        .text_size(px(13.))
-                        .line_height(px(17.))
-                        .text_color(colors.text_muted)
-                        .border_b_1()
-                        .border_color(colors.border)
-                        .child(item.name.clone()),
-                );
+                }
                 let ready = !view.instance_busy(id);
                 if ready && !view.launch_blocked(id) {
                     panel.add(tr!("启动游戏"), IconName::Play, Start(id), false);
@@ -228,144 +210,40 @@ impl Panel {
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        let c = palette(cx);
-        let started = window.use_keyed_state("paper-arrival", cx, |_, _| Instant::now());
-        let started = Some(*started.read(cx));
-        let t = progress(started, 0., 250., window, cx);
-        let row = if cfg!(target_os = "android") {
-            44.
-        } else {
-            39.
-        };
-        let lines = self.entries.iter().filter(|e| e.divider).count() as f32;
-        let natural = 14. + self.header_height + row * self.entries.len() as f32 + 11. * lines;
-        let viewport = window.viewport_size();
-        #[cfg(target_os = "android")]
-        let edge = {
-            let safe = bamboo_design::android_insets::logical(window).0;
-            f32::from(safe.top + safe.bottom)
-        };
-        #[cfg(not(target_os = "android"))]
-        let edge = 0.;
+        let entries = self
+            .entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let owner = self.owner.clone();
+                let action = item.action;
+                let danger = matches!(action, Action::Remove(_));
 
-        let width = self.width.min(f32::from(viewport.width) - 18.);
-        let height = natural.min((f32::from(viewport.height) - 20. - edge).max(58.));
-        let delta = (1. - t) * 6.;
-        let offset = if up.get() {
-            delta + height * 0.07 * (1. - t)
-        } else {
-            -delta
-        };
-        let ink = if night(cx) { 0xe7efee } else { 0x24312e };
-        let ink = Hsla::from(gpui_kit::rgb(ink));
-        let mut body = column()
-            .id("home-menu-items")
-            .min_h_0()
-            .gap_0()
-            .overflow_y_scroll()
-            .children(self.header);
-
-        for (i, item) in self.entries.into_iter().enumerate() {
-            if item.divider {
-                body = body.child(
-                    div()
-                        .flex_none()
-                        .h(px(1.))
-                        .my(px(5.))
-                        .mx(px(7.))
-                        .bg(c.border),
-                );
-            }
-
-            let owner = self.owner.clone();
-            let popup = state.clone();
-            let action = item.action;
-            let danger = matches!(action, Action::Remove(_));
-            let glyph = item.glyph;
-            let label = item.label;
-            let detail = item.detail;
-            let spoken = detail.as_ref().map_or_else(
-                || label.clone(),
-                |state| format!("{label} - {state}").into(),
-            );
-            let amount = progress(started, i as f32 * 18., 420., window, cx);
-            let button = Button::animated(("home-menu-item", i), spoken, 290, move |f| {
-                let fg = if danger {
-                    c.danger
-                } else {
-                    ink.blend(c.accent.opacity(f.tint))
-                };
-                let icon = if danger {
-                    fg
-                } else {
-                    c.text_muted.blend(c.accent.opacity(f.tint))
-                };
-                let content = super::row()
-                    .w_full()
-                    .h(px(row))
-                    .gap(px(12.))
-                    .px(px(12.))
-                    .text_size(px(14.))
-                    .text_color(fg)
-                    .font_weight(FontWeight::MEDIUM)
-                    .bg(c.surface_selected.opacity(f.tint))
-                    .g2(Curve::Control)
-                    .child(div().text_color(icon).child(effects::glyph(
-                        glyph,
-                        17.,
-                        0.,
-                        1. - f.depth * 0.14,
-                    )))
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .children(detail.map(|state| {
-                        div()
-                            .flex_none()
-                            .text_size(px(13.))
-                            .text_color(c.text_muted)
-                            .child(state)
-                    }));
-
-                lift(amount)
-                    .w_full()
-                    .child(content.relative().top(px(f.depth)))
+                menu::item(
+                    i,
+                    item.label,
+                    menu::Kind::Action {
+                        glyph: item.glyph,
+                        detail: item.detail,
+                        danger,
+                        divider: item.divider,
+                    },
+                    state.clone(),
+                    cx,
+                    move |window, cx| {
+                        let _ = owner.update(cx, |view, cx| action.run(view, window, cx));
+                    },
+                )
             })
-            .full_width()
-            .on_click(move |_, window, cx| {
-                let _ = popup.update(cx, |state, cx| state.dismiss(window, cx));
-                let _ = owner.update(cx, |view, cx| action.run(view, window, cx));
-            });
+            .collect();
 
-            body = body.child(div().h(px(row)).flex_none().child(button));
+        menu::Panel {
+            width: self.width,
+            header: self.header,
+            header_height: self.header_height,
+            entries,
         }
-
-        div()
-            .relative()
-            .w(px(width))
-            .h(px(height))
-            .on_key_down(|e, window, cx| {
-                match e.keystroke.key.as_str() {
-                    "up" => window.focus_prev(cx),
-                    "down" => window.focus_next(cx),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            })
-            .child(
-                column()
-                    .absolute()
-                    .top(px(offset))
-                    .w_full()
-                    .h(px(height * (0.93 + 0.07 * t)))
-                    .opacity(t)
-                    .bg(c.surface_raised)
-                    .border_1()
-                    .border_color(c.surface_raised.blend(ink.opacity(0.14)))
-                    .g2(Curve::Floating)
-                    .rounded(px(17.))
-                    .shadow(effects::panel_shadow(cx))
-                    .p(px(6.))
-                    .child(body),
-            )
+        .render(&state, up.get(), window, cx)
     }
 }
 

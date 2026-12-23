@@ -1,0 +1,327 @@
+//! Shared presentation for launch, context, overflow and value menus.
+use super::{column, row};
+use crate::design_system::{Button, Continuous, Curve, IconName};
+use crate::desktop::home::{effects, lift, night, palette, progress};
+pub(in crate::desktop) use bamboo_ui_widgets::menu::pointer;
+use gpui_kit::{
+    Anchor, AnyElement, App, Div, ElementId, Focusable as _, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
+    base::{Popover, PopoverState},
+    div, px,
+};
+use std::{cell::Cell, rc::Rc, time::Instant};
+
+pub(in crate::desktop) enum Kind {
+    Action {
+        glyph: IconName,
+        detail: Option<String>,
+        danger: bool,
+        divider: bool,
+    },
+    Value {
+        selected: bool,
+    },
+}
+
+pub(in crate::desktop) struct Item {
+    selected: bool,
+    divider: bool,
+    button: Box<dyn FnOnce(f32, f32, Hsla) -> Button>,
+}
+
+pub(in crate::desktop) struct Panel {
+    pub width: f32,
+    pub entries: Vec<Item>,
+    pub header: Option<Div>,
+    pub header_height: f32,
+}
+
+pub(in crate::desktop) fn attach(
+    id: impl Into<ElementId>,
+    trigger: impl IntoElement + 'static,
+    button: MouseButton,
+    title: String,
+    entries: impl FnOnce(WeakEntity<PopoverState>, &App) -> Vec<Item> + 'static,
+) -> AnyElement {
+    let body = move |state: WeakEntity<PopoverState>, above, window: &mut Window, cx: &mut App| {
+        let entries = entries(state.clone(), cx);
+        Panel {
+            width: 214.,
+            entries,
+            header: None,
+            header_height: 0.,
+        }
+        .render(&state, above, window, cx)
+        .id("menu-panel")
+        .role(gpui_kit::Role::Group)
+        .aria_label(title)
+    };
+
+    if button == MouseButton::Left {
+        let above = Rc::new(Cell::new(false));
+        let side = above.clone();
+        Popover::new(id)
+            .anchor(Anchor::TopRight)
+            .offset(px(6.))
+            .on_position(move |pos, target| side.set(pos.bounds.origin.y < target.origin.y))
+            .trigger_with(move |_, _, _| trigger.into_any_element())
+            .content(move |_, window, cx| body(cx.weak_entity(), above.get(), window, cx))
+            .into_any_element()
+    } else {
+        pointer(id, trigger, move |popup, window, cx| {
+            let above = window.mouse_position().y > window.viewport_size().height * 0.5;
+            body(popup, above, window, cx).into_any_element()
+        })
+    }
+}
+
+/// One value of a filter. The current value carries a check mark.
+pub(in crate::desktop) fn option(
+    id: usize,
+    label: impl Into<SharedString>,
+    selected: bool,
+    popup: WeakEntity<PopoverState>,
+    cx: &App,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Item {
+    item(id, label.into(), Kind::Value { selected }, popup, cx, run)
+}
+
+pub(in crate::desktop) fn entry(
+    id: usize,
+    label: &'static str,
+    glyph: IconName,
+    destructive: bool,
+    popup: WeakEntity<PopoverState>,
+    cx: &App,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Item {
+    let kind = Kind::Action {
+        glyph,
+        detail: None,
+        danger: destructive,
+        divider: destructive,
+    };
+
+    item(id, label.into(), kind, popup, cx, run)
+}
+
+pub(in crate::desktop) fn item(
+    id: usize,
+    label: SharedString,
+    kind: Kind,
+    popup: WeakEntity<PopoverState>,
+    cx: &App,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Item {
+    let (glyph, detail, danger, selected, divider) = match kind {
+        Kind::Action {
+            glyph,
+            detail,
+            danger,
+            divider,
+        } => (Some(glyph), detail, danger, false, divider),
+        Kind::Value { selected } => (None, None, false, selected, false),
+    };
+
+    let c = palette(cx);
+    let button = move |amount, height, ink: Hsla| {
+        let spoken = detail.as_ref().map_or_else(
+            || label.clone(),
+            |state| format!("{label} - {state}").into(),
+        );
+        Button::animated(("menu-item", id), spoken, 290, move |f| {
+            let tint = if selected { 1. } else { f.tint };
+            let fg = if danger {
+                c.danger
+            } else {
+                ink.blend(c.accent.opacity(tint))
+            };
+            let icon = if danger {
+                fg
+            } else {
+                c.text_muted.blend(c.accent.opacity(f.tint))
+            };
+            let content = row()
+                .w_full()
+                .h(px(height))
+                .gap(px(12.))
+                .px(px(12.))
+                .text_size(px(14.))
+                .text_color(fg)
+                .font_weight(FontWeight::MEDIUM)
+                .bg(if danger {
+                    c.danger.opacity(0.12 * tint)
+                } else {
+                    c.surface_selected.opacity(tint)
+                })
+                .g2(Curve::Control)
+                .children(glyph.map(|glyph| {
+                    div().flex_none().text_color(icon).child(effects::glyph(
+                        glyph,
+                        17.,
+                        0.,
+                        1. - f.depth * 0.14,
+                    ))
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .children(selected.then(|| {
+                    div().flex_none().text_color(c.accent).child(effects::glyph(
+                        IconName::Check,
+                        17.,
+                        0.,
+                        1.,
+                    ))
+                }))
+                .children(detail.map(|state| {
+                    div()
+                        .flex_none()
+                        .text_size(px(13.))
+                        .text_color(c.text_muted)
+                        .child(state)
+                }));
+
+            lift(amount)
+                .w_full()
+                .child(content.relative().top(px(f.depth)))
+        })
+        .full_width()
+        .on_click(move |_, window, cx| {
+            let _ = popup.update(cx, |state, cx| state.dismiss(window, cx));
+            run(window, cx);
+        })
+    };
+
+    Item {
+        selected,
+        divider,
+        button: Box::new(button),
+    }
+}
+
+impl Panel {
+    pub(in crate::desktop) fn render(
+        self,
+        popup: &WeakEntity<PopoverState>,
+        up: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
+        let c = palette(cx);
+        let started = window.use_keyed_state(("paper-arrival", popup.entity_id()), cx, |_, _| {
+            Instant::now()
+        });
+        let started = Some(*started.read(cx));
+        let t = progress(started, 0., 250., window, cx);
+        let row = if cfg!(target_os = "android") {
+            44.
+        } else {
+            39.
+        };
+        let lines = self.entries.iter().filter(|e| e.divider).count() as f32;
+        let natural = 14. + self.header_height + row * self.entries.len() as f32 + 11. * lines;
+        let viewport = window.viewport_size();
+        #[cfg(target_os = "android")]
+        let edge = {
+            let safe = bamboo_design::android_insets::logical(window).0;
+            f32::from(safe.top + safe.bottom)
+        };
+        #[cfg(not(target_os = "android"))]
+        let edge = 0.;
+
+        let width = self.width.min(f32::from(viewport.width) - 18.);
+        let height = natural.min((f32::from(viewport.height) - 20. - edge).max(58.));
+        let delta = (1. - t) * 6.;
+        let offset = if up {
+            delta + height * 0.07 * (1. - t)
+        } else {
+            -delta
+        };
+        let ink = if night(cx) { 0xe7efee } else { 0x24312e };
+        let ink = Hsla::from(gpui_kit::rgb(ink));
+        let mut body = column()
+            .id("menu-items")
+            .min_h_0()
+            .gap_0()
+            .overflow_y_scroll()
+            .children(self.header);
+
+        let selected = self.entries.iter().position(|item| item.selected);
+        let handles = window.use_keyed_state(("menu-keys", popup.entity_id()), cx, |window, cx| {
+            let handles: Vec<_> = self
+                .entries
+                .iter()
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect();
+
+            if let Some(handle) = selected.and_then(|i| handles.get(i)).cloned() {
+                let popup = popup.clone();
+                window.on_next_frame(move |window, cx| {
+                    if let Some(popup) = popup.upgrade()
+                        && popup.read(cx).focus_handle(cx).is_focused(window)
+                    {
+                        handle.focus(window, cx);
+                    }
+                });
+            }
+            handles
+        });
+        let handles = handles.read(cx).clone();
+
+        for (i, item) in self.entries.into_iter().enumerate() {
+            if item.divider {
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .h(px(1.))
+                        .my(px(5.))
+                        .mx(px(7.))
+                        .bg(c.border),
+                );
+            }
+
+            let amount = progress(started, i.min(6) as f32 * 18., 420., window, cx);
+            let mut button = (item.button)(amount, row, ink);
+            if let Some(handle) = handles.get(i) {
+                button = button.track_focus(handle);
+            }
+
+            body = body.child(div().h(px(row)).flex_none().child(button));
+        }
+
+        div()
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .on_key_down(move |e, window, cx| {
+                let count = handles.len();
+                let Some(index) = handles.iter().position(|h| h.is_focused(window)) else {
+                    return;
+                };
+                let next = match e.keystroke.key.as_str() {
+                    "up" => (index + count - 1) % count,
+                    "down" => (index + 1) % count,
+                    _ => return,
+                };
+                handles[next].focus(window, cx);
+                cx.stop_propagation();
+            })
+            .child(
+                column()
+                    .absolute()
+                    .top(px(offset))
+                    .w_full()
+                    .h(px(height * (0.93 + 0.07 * t)))
+                    .opacity(t)
+                    .bg(c.surface_raised)
+                    .border_1()
+                    .border_color(c.surface_raised.blend(ink.opacity(0.14)))
+                    .g2(Curve::Floating)
+                    .rounded(px(17.))
+                    .shadow(effects::panel_shadow(cx))
+                    .p(px(6.))
+                    .child(body),
+            )
+    }
+}

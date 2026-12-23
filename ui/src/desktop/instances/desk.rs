@@ -2,7 +2,7 @@
 use super::*;
 use crate::design_system::{Continuous, Curve};
 use crate::desktop::home::{effects::glyph, palette};
-use gpui_kit::component::{input::Input, select::Select};
+use gpui_kit::component::input::Input;
 use gpui_kit::{KeyDownEvent, base::GlobalState};
 
 impl AppShell {
@@ -98,31 +98,51 @@ impl AppShell {
             })
     }
 
-    pub(super) fn instance_group(&self, window: &Window, cx: &App) -> Div {
-        let c = palette(cx);
-        let filter = &self.instance_list.organizer.filter;
-        let focus = filter.focus_handle(cx).is_focused(window);
-        let group = matches!(
-            filter.read(cx).selected_value(),
-            Some(organize::Filter::Group(_))
-        );
+    pub(super) fn instance_group(list: &InstanceList, cx: &App) -> Div {
+        use crate::desktop::{home::effects, staging::filter_menu};
 
-        div()
-            .w(ui_length(px(if group { 158. } else { 114. })))
-            .child(
-                Select::new(filter)
-                    .id("instance-group-filter")
-                    .accessibility_label(tr!("实例分组"))
-                    .placeholder(tr!("全部分组"))
-                    .appearance(false)
-                    .menu_width(px(220.))
-                    .h(ui_length(BUTTON_MEDIUM))
-                    .text_size(ui_length(px(15.)))
-                    .text_color(c.text)
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(c.accent.opacity(if focus { 1. } else { 0. })),
-            )
+        let colors = palette(cx);
+        let organizer = &list.organizer;
+        let filter = &organizer.filter;
+        let current = filter
+            .read(cx)
+            .selected_value()
+            .cloned()
+            .unwrap_or_default();
+        let options = organizer.groups.clone();
+        let label = options
+            .iter()
+            .find(|item| item.value == current)
+            .map_or_else(|| tr!("全部分组").into(), Choice::text);
+        let width = if matches!(current, organize::Filter::Group(_)) {
+            158.
+        } else {
+            136.
+        };
+        let face = Button::animated(
+            "instance-group-trigger",
+            label.clone(),
+            effects::LINK_MS,
+            move |f| {
+                div().flex().px(ui_length(px(10.))).child(
+                    effects::link_face(f, colors, Some(label), true, px(4.))
+                        .max_w(ui_length(px(width - 20.)))
+                        .h(ui_length(BUTTON_MEDIUM))
+                        .text_size(ui_length(px(15.))),
+                )
+            },
+        )
+        .track_focus(&filter.focus_handle(cx));
+
+        filter_menu(
+            "instance-group-filter",
+            tr!("实例分组"),
+            face,
+            options,
+            current,
+            filter,
+        )
+        .w(ui_length(px(width)))
     }
 
     pub(super) fn create_instance_action(&self, short: bool, cx: &Context<Self>) -> Button {

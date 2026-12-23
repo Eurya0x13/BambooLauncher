@@ -93,6 +93,7 @@ pub fn choices(entries: &HashMap<ItemId, Entry>) -> Vec<Choice<Filter>> {
 pub struct Organizer {
     pub entries: HashMap<ItemId, Entry>,
     pub filter: Entity<SelectFieldState<Filter>>,
+    pub groups: std::rc::Rc<[Choice<Filter>]>,
     pub group: Entity<InputState>,
     pub draft: Tags,
     pub saving: Option<ItemId>,
@@ -124,8 +125,10 @@ impl Organizer {
         self.refresh_choices(window, cx);
     }
 
-    pub fn refresh_choices(&self, window: &mut Window, cx: &mut App) {
+    pub fn refresh_choices(&mut self, window: &mut Window, cx: &mut App) {
         let items = choices(&self.entries);
+        self.groups = items.clone().into();
+
         let value = self
             .filter
             .read(cx)

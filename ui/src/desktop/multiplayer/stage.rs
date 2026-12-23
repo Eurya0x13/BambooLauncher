@@ -23,6 +23,11 @@ use gpui_kit::{
 };
 use std::sync::Arc;
 
+enum InstancePicker {
+    Room,
+    Server,
+}
+
 const PAD: f32 = 22.;
 const FIGURE: f32 = 330.;
 /// Sideways and upward steps, in figure heights. The first player stands in front.
@@ -244,7 +249,15 @@ impl AppShell {
             }))
     }
 
-    fn room_instance(&self, label: &'static str, cx: &Context<Self>) -> Div {
+    fn instance_picker(&self, picker: InstancePicker, cx: &Context<Self>) -> Div {
+        // Share the selected instance, but keep each popup and its trigger independent.
+        let (label, menu_id, chip_id) = match picker {
+            InstancePicker::Room => (tr!("使用实例"), "room-instance", "room-instance-chip"),
+            InstancePicker::Server => {
+                (tr!("保存在实例"), "server-instance", "server-instance-chip")
+            }
+        };
+
         let current = self.multiplayer_instance(cx);
         let options: Vec<_> = self
             .library
@@ -257,8 +270,7 @@ impl AppShell {
             .and_then(|id| self.library.instance(id))
             .map_or_else(|| tr!("选择目标实例").to_owned(), |item| item.name.clone());
         let enabled = !options.is_empty();
-        let face = chip_face("room-instance-chip", name, false, cx)
-            .state(ButtonState::disabled_if(!enabled));
+        let face = chip_face(chip_id, name, false, cx).state(ButtonState::disabled_if(!enabled));
 
         row()
             .flex_shrink_0()
@@ -270,7 +282,7 @@ impl AppShell {
             .g2(Curve::Control)
             .child(TEXT_LABEL.apply(muted(label, cx)).flex_shrink_0())
             .child(filter_menu(
-                "room-instance",
+                menu_id,
                 tr!("目标实例"),
                 face,
                 options,
@@ -358,7 +370,7 @@ impl AppShell {
                             .child(div().flex_1().min_w_0().child(step))
                     }),
                 ))
-                .child(self.room_instance(tr!("使用实例"), cx))
+                .child(self.instance_picker(InstancePicker::Room, cx))
                 .child(
                     stage_action("terracotta-host", tr!("创建房间"), false, true, cx)
                         .on_click(self.room_action(Action::Host, cx)),
@@ -421,7 +433,7 @@ impl AppShell {
             .child(muted(room.status(), cx))
             .child(card)
             .child(list)
-            .child(self.room_instance(tr!("使用实例"), cx))
+            .child(self.instance_picker(InstancePicker::Room, cx))
             .child(
                 stage_button(
                     "leave-terracotta",
@@ -665,7 +677,7 @@ impl AppShell {
                     .child(div().flex_1())
                     .children(refresh),
             )
-            .child(self.room_instance(tr!("保存在实例"), cx))
+            .child(self.instance_picker(InstancePicker::Server, cx))
             .children(error)
             .child(
                 column()

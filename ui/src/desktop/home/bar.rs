@@ -8,8 +8,20 @@ use crate::{
 /// The display face in the prototype tracks Latin glyphs at −0.048 em. Keep
 /// shaped clusters intact and never mutate a layout held by GPUI's text cache.
 fn headline(title: String, m: Layout, window: &Window, color: Hsla) -> impl IntoElement {
-    use gpui_kit::{LineLayout, TextAlign, canvas};
-    use std::sync::Arc;
+    use gpui_kit::{LineLayout, ShapedLine, TextAlign, canvas};
+    use std::{cell::RefCell, sync::Arc};
+
+    #[derive(Clone, PartialEq, Eq)]
+    struct HeadlineKey {
+        title: String,
+        size: u32,
+        track: u32,
+        color: [u32; 4],
+    }
+
+    thread_local! {
+        static TRACKED: RefCell<Option<(HeadlineKey, ShapedLine)>> = const { RefCell::new(None) };
+    }
 
     let cjk = title.chars().any(|c| matches!(c, '\u{3040}'..='\u{9fff}'));
     let base = m.headline() * if cjk { 0.84 } else { 1. };
@@ -18,13 +30,10 @@ fn headline(title: String, m: Layout, window: &Window, color: Hsla) -> impl Into
     style.font_weight = FontWeight::SEMIBOLD;
     style.color = color;
     style.font_family = "Google Sans".into();
-    let run = [style.to_run(title.len())];
-    let line = window
-        .text_system()
-        .layout_line(title.clone(), px(base), &run, None);
+    let measured = crate::desktop::staging::line_width(&title, px(base), &style, window);
     let tracked = title.is_ascii() && base >= 30.;
     let track = if tracked { base * 0.048 } else { 0. };
-    let advance = f32::from(line.width) - track * title.len().saturating_sub(1) as f32;
+    let advance = measured - track * title.len().saturating_sub(1) as f32;
     let fit = (limit / advance.max(1.)).clamp(0.67, 1.);
     let size = base * fit;
     let label = div()
@@ -42,36 +51,59 @@ fn headline(title: String, m: Layout, window: &Window, color: Hsla) -> impl Into
         return label.child(title);
     }
 
-    let mut line = window
-        .text_system()
-        .shape_line(title.into(), px(size), &run, None);
-    let mut width = line.width;
-    let mut runs = line.runs.clone();
-    let mut last = None;
-    let mut offset = px(0.);
-    for run in &mut runs {
-        run.glyphs = run
-            .glyphs
-            .iter()
-            .cloned()
-            .map(|mut glyph| {
-                if last.is_some_and(|index| index != glyph.index) {
-                    width -= px(track * fit);
-                    offset += px(track * fit);
-                }
-                last = Some(glyph.index);
-                glyph.position.x -= offset;
-                glyph
-            })
-            .collect();
-    }
-    *line = Arc::new(LineLayout {
-        font_size: line.font_size,
-        width,
-        ascent: line.ascent,
-        descent: line.descent,
-        len: line.len,
-        runs,
+    let step = track * fit;
+    let key = HeadlineKey {
+        title: title.clone(),
+        size: size.to_bits(),
+        track: step.to_bits(),
+        color: [
+            color.h.to_bits(),
+            color.s.to_bits(),
+            color.l.to_bits(),
+            color.a.to_bits(),
+        ],
+    };
+    let line = TRACKED.with_borrow_mut(|slot| {
+        if let Some((cached_key, cached_line)) = slot.as_ref()
+            && *cached_key == key
+        {
+            return cached_line.clone();
+        }
+
+        let run = [style.to_run(title.len())];
+        let mut shaped = window
+            .text_system()
+            .shape_line(title.into(), px(size), &run, None);
+        let mut width = shaped.width;
+        let mut runs = shaped.runs.clone();
+        let mut last = None;
+        let mut offset = px(0.);
+        for run in &mut runs {
+            run.glyphs = run
+                .glyphs
+                .iter()
+                .cloned()
+                .map(|mut glyph| {
+                    if last.is_some_and(|index| index != glyph.index) {
+                        width -= px(step);
+                        offset += px(step);
+                    }
+                    last = Some(glyph.index);
+                    glyph.position.x -= offset;
+                    glyph
+                })
+                .collect();
+        }
+        *shaped = Arc::new(LineLayout {
+            font_size: shaped.font_size,
+            width,
+            ascent: shaped.ascent,
+            descent: shaped.descent,
+            len: shaped.len,
+            runs,
+        });
+        *slot = Some((key, shaped.clone()));
+        shaped
     });
 
     label.h(px(m.headline() * 1.15)).child(
@@ -518,38 +550,20 @@ impl AppShell {
             .child(start)
             .child(menu);
 
-        let detail = Button::animated("home-instance-detail", tr!("实例详情"), 340, move |f| {
-            let t = f.hover;
-            let icon = effects::glyph(IconName::ArrowUpRight, 19., 0., 1. - f.depth * 0.12);
+        let detail = Button::animated(
+            "home-instance-detail",
+            tr!("实例详情"),
+            effects::LINK_MS,
+            move |f| {
+                let label = (!narrow).then(|| tr!("实例详情").into());
 
-            div().flex().px(px(if narrow { 4. } else { 11. })).child(
-                row()
-                    .relative()
-                    .top(px(f.depth))
-                    .h(px(if small { 40. } else { 48. }))
-                    .gap(px(10.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colors.text.blend(colors.accent.opacity(f.tint)))
-                    .text_size(px(if small { 14. } else { 15. } * s))
-                    .when(!narrow, |e| e.child(tr!("实例详情")))
-                    .child(
-                        div()
-                            .relative()
-                            .left(px(2. * t))
-                            .top(px(-2. * t))
-                            .child(icon),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .bottom(px(8.))
-                            .h(px(1.))
-                            .w(gpui_kit::relative(t))
-                            .bg(colors.accent),
-                    ),
-            )
-        })
+                div().flex().px(px(if narrow { 4. } else { 11. })).child(
+                    effects::link_face(f, colors, label, false, px(8.))
+                        .h(px(if small { 40. } else { 48. }))
+                        .text_size(px(if small { 14. } else { 15. } * s)),
+                )
+            },
+        )
         .track_focus(&self.home_details_focus)
         .on_click(cx.listener(move |view, _, window, cx| view.inspect_home(id, window, cx)));
 

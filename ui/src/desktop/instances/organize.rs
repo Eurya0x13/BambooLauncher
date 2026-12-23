@@ -8,13 +8,15 @@ pub(super) fn new_organizer(
     cx: &mut Context<AppShell>,
 ) -> Organizer {
     let entries = instances.iter().map(|i| (i.id, load(i))).collect();
-    let filter = select(choices(&entries), Filter::All, window, cx, |view, _, cx| {
+    let groups = choices(&entries);
+    let filter = select(groups.clone(), Filter::All, window, cx, |view, _, cx| {
         view.instance_filter_changed(cx)
     });
     let group = input("留空取消分组", window, cx, |_, _| {});
 
     Organizer {
         entries,
+        groups: groups.into(),
         filter,
         group,
         draft: Default::default(),

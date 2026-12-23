@@ -1,3 +1,4 @@
+pub(super) mod menu;
 pub(super) use bamboo_ui_badges::*;
 pub(super) use bamboo_ui_widgets::*;
 

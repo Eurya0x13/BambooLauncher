@@ -298,18 +298,10 @@ impl AppShell {
     fn instance_filters(list: &InstanceList, narrow: bool, cx: &App) -> Div {
         use crate::design_system::menu_field;
         let field = || div().min_w_0().flex_1();
-        let group = field().child(menu_field(
-            "instance-group-filter",
-            tr!("实例分组"),
-            &list.organizer.filter,
-            tr!("全部分组"),
-            Some(px(200.)),
-            cx,
-        ));
 
         row()
             .gap(SPACE_S2)
-            .children(narrow.then_some(group))
+            .children(narrow.then(|| field().child(Self::instance_group(list, cx))))
             .child(field().child(menu_field(
                 "instance-version-filter",
                 tr!("游戏版本"),
@@ -501,7 +493,7 @@ impl AppShell {
             )
             .when(!narrow, |row| {
                 row.child(div().ml(SPACE_S2).h(px(18.)).w(px(1.)).bg(colors.border))
-                    .child(self.instance_group(window, cx))
+                    .child(Self::instance_group(list, cx))
             });
         let updates = self
             .library

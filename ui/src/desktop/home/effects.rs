@@ -7,6 +7,47 @@ use gpui_kit::{PathBuilder, Transformation, canvas, radians, size};
 mod glyph;
 pub(in crate::desktop) use glyph::glyph;
 
+pub(in crate::desktop) const LINK_MS: u64 = 340;
+
+pub(in crate::desktop) fn link_face(
+    f: crate::design_system::ButtonMotion,
+    colors: crate::design_system::tokens::Palette,
+    label: Option<SharedString>,
+    dropdown: bool,
+    inset: Pixels,
+) -> Div {
+    let (icon, side, dx, dy) = if dropdown {
+        (IconName::ChevronDown, 16., 0., 2.)
+    } else {
+        (IconName::ArrowUpRight, 19., 2., -2.)
+    };
+
+    row()
+        .relative()
+        .top(px(f.depth))
+        .gap(px(10.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors.text.blend(colors.accent.opacity(f.tint)))
+        .children(label.map(|text| div().min_w_0().truncate().child(text)))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .left(px(dx * f.hover))
+                .top(px(dy * f.hover))
+                .child(glyph(icon, side, 0., 1. - f.depth * 0.12)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .bottom(inset)
+                .h(px(1.))
+                .w(gpui_kit::relative(f.hover))
+                .bg(colors.accent),
+        )
+}
+
 pub(super) fn spring(t: f32) -> f32 {
     1. - settle_offset(t.clamp(0., 1.))
 }
