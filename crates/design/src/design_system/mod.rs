@@ -8,6 +8,7 @@ mod fields;
 mod form_dialog;
 mod motion;
 mod press;
+mod segmented;
 mod slider;
 mod spring;
 mod theme;
@@ -16,7 +17,7 @@ pub mod tokens;
 pub use brand::{bamboo_mark, scaled_bamboo_mark};
 pub use button::{
     Button, ButtonState, ButtonVariant, ControlSize, control_glyph, icon, inline_icon, play_icon,
-    scaled_icon,
+    scaled_icon, sized_icon,
 };
 #[cfg(not(target_os = "android"))]
 pub use controls::progress_fill;
@@ -42,6 +43,7 @@ pub use motion::{
     settle_offset, state_feedback,
 };
 pub use press::{ButtonMotion, motion_zone};
+pub use segmented::{Indicator, segmented};
 pub use slider::square_slider;
 pub use spring::{Spring, spring_phase, spring_progress, spring_step};
-pub use theme::{Appearance, palette, panel_selection_fill, register_fonts};
+pub use theme::{Appearance, accent_palette, palette, panel_selection_fill, register_fonts};

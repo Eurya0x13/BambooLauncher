@@ -9,8 +9,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, UniformList,
-    UniformListScrollHandle, Window, canvas, div, fill, point, relative, size, transparent_black,
+    StatefulInteractiveElement as _, Styled as _, UniformList, UniformListScrollHandle, Window,
+    canvas, div, fill, point, relative, size, transparent_black,
 };
 
 use super::{
@@ -29,73 +29,64 @@ pub fn tabs(
     cx: &App,
 ) -> impl IntoElement {
     let colors = palette(cx);
-    let fill = colors.surface_selected.opacity(surface_opacity);
-    let preview = move |style: StyleRefinement| style.bg(fill).text_color(colors.on_selected);
+    let hover = colors.surface_hover.opacity(surface_opacity);
+    let android = cfg!(target_os = "android");
     let on_select = Rc::new(on_select);
     let measured = Rc::new(Cell::new(None));
     let tabs = Tabs::new(id)
         .flex()
         .flex_row()
-        .gap(SPACE_S1)
-        .when(cfg!(target_os = "android"), |tabs| tabs.flex_shrink_0())
+        .gap(if android { SPACE_S1 } else { SPACE_S6 })
+        .when(android, |tabs| tabs.flex_shrink_0())
         .children(labels.iter().enumerate().map(|(index, &label)| {
             let on_select = Rc::clone(&on_select);
             let is_selected = index == selected;
             let measured = Rc::clone(&measured);
 
-            TEXT_LABEL.apply(
-                Tab::new(index)
-                    .accessibility_label(label)
-                    .set_position(index + 1, labels.len())
-                    .selected(is_selected)
-                    .min_h(if cfg!(target_os = "android") {
-                        BUTTON_LARGE
-                    } else {
-                        BUTTON_MEDIUM
-                    })
-                    .px(if cfg!(target_os = "android") {
-                        SPACE_S3
-                    } else {
-                        SPACE_S4
-                    })
-                    .when(cfg!(target_os = "android"), |tab| {
-                        tab.flex_shrink_0().whitespace_nowrap()
-                    })
-                    .border_b(STROKE_FOCUS)
-                    .border_color(transparent_black())
-                    .text_color(colors.text_muted)
-                    .cursor_pointer()
-                    .when(cfg!(target_os = "android"), |tab| tab.hover(preview))
-                    .when(!cfg!(target_os = "android") && !is_selected, |tab| {
-                        tab.hover(move |style| {
-                            style.bg(colors.surface_hover.opacity(surface_opacity))
-                        })
-                    })
-                    .focus_visible(move |style| {
-                        let style = if cfg!(target_os = "android") {
-                            preview(style)
+            TEXT_LABEL
+                .apply(
+                    Tab::new(index)
+                        .accessibility_label(label)
+                        .set_position(index + 1, labels.len())
+                        .selected(is_selected)
+                        .min_h(if cfg!(target_os = "android") {
+                            BUTTON_LARGE
                         } else {
-                            style
-                        };
-
-                        style.shadow(vec![BoxShadow {
-                            color: colors.focus_ring,
-                            offset: point(Pixels::ZERO, Pixels::ZERO),
-                            blur_radius: Pixels::ZERO,
-                            spread_radius: STROKE_FOCUS,
-                            inset: true,
-                        }])
-                    })
-                    .styles(|styles| {
-                        styles.selected(|style| style.bg(fill).text_color(colors.on_selected))
-                    })
-                    .when(is_selected, |tab| {
-                        tab.relative()
-                            .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
-                    })
-                    .on_click(move |_, window, cx| on_select(&index, window, cx))
-                    .child(label),
-            )
+                            BUTTON_MEDIUM
+                        })
+                        // Desktop labels share the page's left edge with its title.
+                        .px(if android { SPACE_S3 } else { Pixels::ZERO })
+                        .when(cfg!(target_os = "android"), |tab| {
+                            tab.flex_shrink_0().whitespace_nowrap()
+                        })
+                        .border_b(STROKE_FOCUS)
+                        .border_color(transparent_black())
+                        .text_color(colors.text_muted)
+                        .cursor_pointer()
+                        .when(!is_selected, |tab| {
+                            tab.hover(move |style| {
+                                let style = style.text_color(colors.accent);
+                                if android { style.bg(hover) } else { style }
+                            })
+                        })
+                        .focus_visible(move |style| {
+                            style.shadow(vec![BoxShadow {
+                                color: colors.focus_ring,
+                                offset: point(Pixels::ZERO, Pixels::ZERO),
+                                blur_radius: Pixels::ZERO,
+                                spread_radius: STROKE_FOCUS,
+                                inset: android,
+                            }])
+                        })
+                        .styles(|styles| styles.selected(|style| style.text_color(colors.accent)))
+                        .when(is_selected, |tab| {
+                            tab.relative()
+                                .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
+                        })
+                        .on_click(move |_, window, cx| on_select(&index, window, cx))
+                        .child(label),
+                )
+                .when(!android, |tab| tab.text_size(ui_length(gpui_kit::px(15.))))
         }));
 
     UnderlinedTabs {
@@ -314,6 +305,7 @@ pub fn choice_mark(selected: bool, cx: &App) -> Div {
 
     div()
         .size(ICON_SMALL)
+        .rounded(RADIUS_SM)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -461,9 +453,9 @@ pub fn progress(
         .aria_numeric_value(f64::from(fraction) * 100.)
         .h(LINEAR_TRACK_HEIGHT)
         .w_full()
+        .rounded_full()
+        .overflow_hidden()
         .bg(colors.surface_pressed)
-        .border(STROKE_CONTROL)
-        .border_color(colors.border_control)
         .child(progress_fill(id, fraction, colors.accent))
 }
 
@@ -494,7 +486,11 @@ impl RenderOnce for ProgressFill {
         state.set(transition);
         let (fraction, _) = transition.sample(now, window);
 
-        div().h_full().w(relative(fraction)).bg(self.color)
+        div()
+            .h_full()
+            .w(relative(fraction))
+            .rounded_full()
+            .bg(self.color)
     }
 }
 
@@ -603,7 +599,8 @@ pub fn tag(
             .flex()
             .items_center()
             .gap(SPACE_S1)
-            .px(SPACE_S1)
+            .px(SPACE_S2)
+            .rounded(RADIUS_CHIP)
             .bg(background)
             .text_color(foreground)
             .children(glyph)

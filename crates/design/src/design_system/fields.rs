@@ -56,6 +56,12 @@ impl<T> Choice<T> {
     }
 }
 
+impl<T: Clone + PartialEq> Choice<T> {
+    pub fn text(&self) -> SharedString {
+        self.title()
+    }
+}
+
 impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {
     type Value = T;
 

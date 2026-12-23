@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Global, Hsla, transparent_black};
+use gpui_kit::{App, Global, Hsla, hsla, rgb, transparent_black};
 
 #[cfg(target_os = "android")]
 use super::tokens::{
@@ -178,6 +178,27 @@ impl Global for Palette {}
 #[cfg(target_os = "android")]
 fn android_argb(color: gpui_kit::Hsla) -> i32 {
     u32::from(gpui_kit::Rgba::from(color)).rotate_right(8) as i32
+}
+
+pub fn accent_palette(appearance: Appearance, mut colors: Palette, accent: u32) -> Palette {
+    let seed: Hsla = rgb(accent).into();
+    let dark = matches!(appearance, Appearance::Dark);
+    let tone = |lightness, saturation: f32| hsla(seed.h, seed.s.min(saturation), lightness, 1.);
+
+    colors.accent = tone(if dark { 0.75 } else { 0.29 }, 0.63);
+    colors.on_accent = if dark {
+        tone(0.12, 0.30)
+    } else {
+        rgb(0xffffff).into()
+    };
+    colors.accent_hover = tone(if dark { 0.80 } else { 0.24 }, 0.63);
+    colors.accent_pressed = tone(if dark { 0.83 } else { 0.21 }, 0.63);
+    colors.surface_selected = tone(if dark { 0.25 } else { 0.91 }, 0.24);
+    colors.on_selected = tone(if dark { 0.87 } else { 0.25 }, 0.52);
+    colors.focus_ring = tone(if dark { 0.78 } else { 0.31 }, 0.67);
+    colors.memory_used = colors.accent;
+    colors.memory_allocated = tone(if dark { 0.87 } else { 0.62 }, 0.37);
+    colors
 }
 
 pub fn panel_selection_fill(surface: Hsla, colors: Palette) -> Hsla {

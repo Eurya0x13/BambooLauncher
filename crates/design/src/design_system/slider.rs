@@ -55,12 +55,9 @@ impl RenderOnce for SquareSlider {
         };
 
         let fill = colors.memory_used;
-        let (track_color, border_color) = match Appearance::current(cx) {
-            Appearance::Light => (colors.surface_pressed, colors.border_control),
-            Appearance::Dark => (
-                colors.surface.blend(colors.surface_selected.opacity(0.8)),
-                colors.border_control.blend(fill.opacity(0.45)),
-            ),
+        let track_color = match Appearance::current(cx) {
+            Appearance::Light => colors.surface_pressed,
+            Appearance::Dark => colors.surface.blend(colors.surface_selected.opacity(0.8)),
         };
         let focused = !disabled
             && focus.is_focused(window)
@@ -79,17 +76,19 @@ impl RenderOnce for SquareSlider {
             .ml(-(SLIDER_THUMB_SIZE / 2.))
             .top((LINEAR_TRACK_HEIGHT - SLIDER_THUMB_SIZE) / 2.)
             .size(SLIDER_THUMB_SIZE)
+            .rounded_full()
+            .border(STROKE_FOCUS)
+            .border_color(colors.surface)
             .bg(paint(fill))
             .when(focused, |thumb| {
-                thumb.child(focus_outline(colors.focus_ring))
+                thumb.child(focus_outline(colors.focus_ring).rounded_full())
             });
         let track = div()
             .absolute()
             .inset_0()
+            .rounded_full()
             .bg(paint(track_color))
-            .border(STROKE_CONTROL)
-            .border_color(paint(border_color))
-            .child(div().h_full().w(position).bg(paint(fill)));
+            .child(div().h_full().w(position).rounded_full().bg(paint(fill)));
         let indicator = SliderIndicator::new(&self.state)
             .relative()
             .w_full()

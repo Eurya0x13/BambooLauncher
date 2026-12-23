@@ -19,10 +19,10 @@ use super::motion::selection_amount;
 use super::theme::palette;
 use super::tokens::{
     BUTTON_MEDIUM, BUTTON_SMALL, CONTROL_DESKTOP_MIN_TARGET, FOOTER_ACTION_MIN_WIDTH, ICON_INLINE,
-    ICON_LAUNCH, ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_MD, RADIUS_NONE,
-    SHELL_SCALE, SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT, SHELL_TOPBAR_ICON_TARGET_WIDTH,
-    SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER, STROKE_FOCUS,
-    STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_H3, TEXT_LABEL, ui_length,
+    ICON_LAUNCH, ICON_MEDIUM, ICON_SMALL, LIST_ACTION_PADDING, Palette, RADIUS_CONTROL,
+    RADIUS_NONE, SHELL_SCALE, SHELL_TOPBAR_BUTTON, SHELL_TOPBAR_HEIGHT,
+    SHELL_TOPBAR_ICON_TARGET_WIDTH, SPACE_S1, SPACE_S2, SPACE_S3, STROKE_CONTROL, STROKE_DIVIDER,
+    STROKE_FOCUS, STROKE_FOCUS_OFFSET, STROKE_SELECTION, TEXT_H3, TEXT_LABEL, ui_length,
 };
 use super::{Continuous, Curve};
 use gpui_kit::assets::IconName;
@@ -190,11 +190,15 @@ pub fn icon(name: IconName) -> impl IntoElement {
 }
 
 pub fn scaled_icon(name: IconName, scale: f32) -> impl IntoElement {
-    control_glyph(name, ICON_MEDIUM * scale).size(ui_length(ICON_MEDIUM * scale))
+    sized_icon(name, ICON_MEDIUM * scale)
+}
+
+pub fn sized_icon(name: IconName, size: Pixels) -> impl IntoElement {
+    control_glyph(name, size).size(ui_length(size))
 }
 
 pub fn inline_icon(name: IconName) -> impl IntoElement {
-    control_glyph(name, ICON_INLINE).size(ui_length(ICON_INLINE))
+    sized_icon(name, ICON_INLINE)
 }
 
 pub fn play_icon() -> impl IntoElement {
@@ -508,7 +512,16 @@ impl RenderOnce for Button {
             _ => std::time::Duration::ZERO,
         };
         let custom = !duration.is_zero();
-        let curved = !custom && !self.tile && !self.compact_topbar && self.selection.is_none();
+        // Quiet inline actions and list rows stay still while pressed.
+        let flush = self.tile
+            && matches!(
+                self.variant,
+                ButtonVariant::Ghost | ButtonVariant::AccentGhost
+            );
+        let curved = !custom
+            && !flush
+            && !self.compact_topbar
+            && matches!(self.selection, None | Some((_, SelectionStyle::Outline)));
         let duration = if curved {
             super::tokens::MOTION_FAST
         } else {
@@ -600,10 +613,10 @@ impl RenderOnce for Button {
             (SPACE_S3, SPACE_S1)
         });
 
-        let radius = if icon_only || self.tile {
+        let radius = if compact_topbar || custom {
             RADIUS_NONE
         } else {
-            RADIUS_MD
+            RADIUS_CONTROL
         };
 
         let glyph_scale = scale * (1. - 0.08 * depth);
@@ -825,6 +838,11 @@ impl RenderOnce for Button {
 
                 let fill = if curved && !ready && !loading {
                     colors.surface_disabled.opacity(self.surface_opacity)
+                } else if curved && selection > 0. {
+                    let state = colors.accent.opacity(0.08 * motion.tint.clamp(0., 1.));
+                    selected_background
+                        .blend(state)
+                        .blend(colors.accent.opacity(0.12 * compression))
                 } else if curved {
                     let amount = motion.tint.clamp(0., 1.);
                     let over = if style.background.a == 0. {
@@ -870,10 +888,11 @@ impl RenderOnce for Button {
                 button.child(
                     div()
                         .absolute()
-                        .left_0()
-                        .top(gpui_kit::relative(0.5 * (1. - selection)))
-                        .bottom(gpui_kit::relative(0.5 * (1. - selection)))
+                        .left(STROKE_SELECTION)
+                        .top(gpui_kit::relative(0.5 - 0.2 * selection))
+                        .bottom(gpui_kit::relative(0.5 - 0.2 * selection))
                         .w(STROKE_SELECTION)
+                        .rounded_full()
                         .bg(colors.accent),
                 )
             })
