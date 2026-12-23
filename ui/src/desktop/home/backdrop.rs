@@ -378,6 +378,13 @@ impl AppShell {
         let night = self.home.lighting.frame.thumbnail;
         let sky = Hsla::from(rgb(0xd5e4de)).blend(Hsla::from(rgb(0x0a1114)).opacity(night));
         let shade = self.home.lighting.frame.colors.canvas;
+        // Keep the category strip readable over both sunlit water and night scenery.
+        let categories = self.home.tide.last.is_some_and(|s| s.set == Set::Resources);
+        let (height, fade) = if categories {
+            (195., 0.53)
+        } else {
+            (120., 0.26)
+        };
         let edge = wings.inset + wings.left;
         let layer = || div().absolute().inset_0();
         let shade = layer()
@@ -413,10 +420,10 @@ impl AppShell {
                     .top_0()
                     .left_0()
                     .w_full()
-                    .h(px(120. * wings.scale))
+                    .h(px(height * wings.scale))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(shade.opacity(0.72), 0.26),
+                        linear_color_stop(shade.opacity(0.72), fade),
                         linear_color_stop(shade.opacity(0.), 1.),
                     )),
             );

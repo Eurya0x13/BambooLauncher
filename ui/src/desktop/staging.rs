@@ -66,9 +66,10 @@ pub(super) fn figure(value: String, size: f32) -> Div {
 /// A dark sheet beside the subject. It keeps drags away from the camera.
 pub(super) fn stage_panel(cx: &App) -> Div {
     let colors = palette(cx);
+    let opacity = if colors.canvas.l < 0.5 { 1. } else { 0.95 };
 
     div()
-        .bg(colors.surface.opacity(0.95))
+        .bg(colors.surface.opacity(opacity))
         .border(STROKE_DIVIDER)
         .border_color(colors.border)
         .g2_stroke(Curve::Floating, STROKE_DIVIDER)

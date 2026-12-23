@@ -431,7 +431,11 @@ impl AppearanceSettings {
 
     pub(crate) fn apply_theme(&self, window: &Window, cx: &mut App) {
         let appearance = self.saved.mode.resolve(window);
-        let mut colors = appearance.default_palette();
+        let mut colors = if self.staged {
+            crate::desktop::home::stage_palette(appearance)
+        } else {
+            appearance.default_palette()
+        };
 
         if let Some(accent) = self.saved.accent {
             colors = accent_palette(appearance, colors, accent);

@@ -4,7 +4,7 @@ use crate::design_system::{self, Appearance, Spring, tokens::Palette};
 use gpui_kit::{App, Hsla, rgb};
 
 pub(in crate::desktop) fn palette(cx: &App) -> Palette {
-    let mut c = design_system::palette(cx);
+    let c = design_system::palette(cx);
     let mode = Appearance::current(cx);
     let stock = mode.default_palette();
 
@@ -12,25 +12,52 @@ pub(in crate::desktop) fn palette(cx: &App) -> Palette {
         return c;
     }
 
+    landscape_palette(mode, c)
+}
+
+fn landscape_palette(mode: Appearance, mut c: Palette) -> Palette {
     let night = matches!(mode, Appearance::Dark);
     let tone = |day, dusk| rgb(if night { dusk } else { day }).into();
-    c.canvas = tone(0xf8f9f6, 0x111617);
-    c.text = tone(0x141c1b, 0xf1f6f5);
-    c.text_muted = tone(0x596662, 0xaebeba);
-    c.surface = tone(0xffffff, 0x1d2425);
-    c.surface_raised = c.surface;
-    c.scrim = Hsla::from(rgb(0x0c1916)).opacity(1. / 3.);
-    c.surface_hover = tone(0xeaece9, 0x1c2423);
-    c.border = tone(0xd7dfda, 0x2e3939);
-    c.border_control = tone(0xbec8c1, 0x4d5e5e);
+    if !night {
+        c.canvas = rgb(0xf8f9f6).into();
+        c.text = rgb(0x141c1b).into();
+        c.text_muted = rgb(0x596662).into();
+        c.surface = rgb(0xffffff).into();
+        c.surface_raised = c.surface;
+        c.scrim = Hsla::from(rgb(0x0c1916)).opacity(1. / 3.);
+        c.surface_hover = rgb(0xeaece9).into();
+        c.border = rgb(0xd7dfda).into();
+        c.border_control = rgb(0xbec8c1).into();
+    }
 
-    if c.accent == stock.accent {
+    if c.accent == mode.default_palette().accent {
         c.accent = tone(0x006b4f, 0x8be7c4);
         c.accent_pressed = tone(0x00523f, 0xb9f4df);
         c.on_accent = c.canvas;
         c.surface_selected = tone(0xe5f0ea, 0x1b332f);
     }
 
+    c
+}
+
+/// Scene surfaces follow the selected mode. The user accent is applied afterwards.
+pub(in crate::desktop) fn stage_palette(mode: Appearance) -> Palette {
+    let mut c = mode.default_palette();
+    if matches!(mode, Appearance::Light) {
+        c = landscape_palette(mode, c);
+        c.surface_raised = rgb(0xeff4f0).into();
+        c.surface_pressed = rgb(0xdde9e1).into();
+        return c;
+    }
+
+    // Keep the neutral dark scale shared with regular pages.
+    let tone = |value| Hsla::from(rgb(value));
+    c.accent = tone(0x7fdcaf);
+    c.accent_hover = tone(0x94e6bf);
+    c.accent_pressed = tone(0xa8efcd);
+    c.on_accent = tone(0x05281a);
+    c.surface_selected = tone(0x1f4837);
+    c.on_selected = tone(0xc4f5dd);
     c
 }
 
@@ -289,6 +316,50 @@ impl Lighting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_scene_and_home_keep_neutral_surfaces() {
+        let mode = Appearance::Dark;
+        for c in [
+            stage_palette(mode),
+            landscape_palette(mode, mode.default_palette()),
+        ] {
+            for color in [
+                c.canvas,
+                c.surface,
+                c.surface_raised,
+                c.surface_hover,
+                c.surface_pressed,
+                c.surface_disabled,
+                c.border,
+                c.border_control,
+                c.text,
+                c.text_muted,
+            ] {
+                assert_eq!(color.s, 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn scene_panels_follow_the_theme_and_keep_text_readable() {
+        for mode in [Appearance::Light, Appearance::Dark] {
+            let c = stage_palette(mode);
+            assert_eq!(c.canvas.l < 0.5, matches!(mode, Appearance::Dark));
+
+            for (ink, bg) in [
+                (c.text, c.surface),
+                (c.text_muted, c.surface_raised),
+                (c.accent, c.canvas),
+                (c.on_accent, c.accent),
+                (c.on_selected, c.surface_selected),
+            ] {
+                let a = luminance(ink) + 0.05;
+                let b = luminance(bg) + 0.05;
+                assert!(a.max(b) / a.min(b) >= 4.5);
+            }
+        }
+    }
 
     #[test]
     fn switching_day_and_night_keeps_labels_readable_even_on_reversal() {

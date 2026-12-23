@@ -7,7 +7,7 @@ mod popup;
 mod shelf;
 mod tasks;
 pub(super) use backdrop::Wings;
-pub(super) use material::palette;
+pub(super) use material::{palette, stage_palette};
 mod viewer;
 
 use super::{
