@@ -928,6 +928,7 @@ impl AppShell {
                     profile.loader.as_ref().map(|loader| loader.build.clone()),
                 );
 
+                instance.home_scene = Some(self.draft_island().key());
                 instance.version_kind = Some(version_kind(&staged.version));
                 instance.java_requirement = staged.runtime.required_java;
                 instance.launch_version = Some(staged.runtime.launch_version);
@@ -1163,6 +1164,7 @@ impl AppShell {
                         .map_or(Loader::Vanilla, |loader| loader.loader),
                     staged.loader.map(|loader| loader.build),
                 );
+                instance.home_scene = Some(self.draft_island().key());
                 instance.version_kind = Some(version_kind(&staged.game));
                 instance.java_requirement = staged.runtime.required_java;
                 instance.launch_version = Some(staged.runtime.launch_version.clone());

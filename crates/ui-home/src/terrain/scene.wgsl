@@ -15,6 +15,10 @@ struct Frame {
     fox: vec4f,
     duck: vec4f,
     chick: vec4f,
+    neighbor: vec4f,
+    lower_falls: vec4f,
+    upper_falls: vec4f,
+    vent: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> scene: Frame;
@@ -38,6 +42,7 @@ struct Vertex {
     @location(2) @interpolate(perspective, centroid) uv: vec2f,
     @location(3) @interpolate(flat) material: i32,
     @location(4) @interpolate(flat) face: i32,
+    @location(5) @interpolate(flat) contact: u32,
 }
 
 fn random(x: f32) -> f32 {
@@ -78,6 +83,11 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
     var out: Vertex;
     out.material = i32(q.base.w) / 8;
     out.face = i32(q.base.w) % 8;
+    out.contact = u32(fract(q.base.w) * 2.);
+    // The caldera material and the lantern sprites share a palette slot.
+    if scene.effects.z > 0. && out.material == 20 {
+        out.material = -1;
+    }
     let mat = out.material;
     // Use the less occluded diagonal when interpolating baked vertex light.
     let flip = q.sky.x + q.sky.w > q.sky.y + q.sky.z;
@@ -85,6 +95,10 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
     let uv = vec2f(f32(corner & 1u), f32(corner >> 1u));
     out.uv = uv;
     out.pos = q.base.xyz + q.u * uv.x + q.v * uv.y;
+
+    if scene.effects.z > 0. && (mat == 3 || mat == 14) {
+        out.pos.x += .14 * sin(wind * 1.64 + out.pos.y * .08 + out.pos.z * .07);
+    }
 
     if mat >= 24 {
         let bend = sin(wind * 1.72 + q.paint.x) + .32 * sin(wind * 2.7 + q.paint.x * 1.21);
@@ -113,6 +127,10 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
             day = base * vec3f(1., 1., 1.1) + vec3f(.045, .013, .012);
             blue = vec3f(1., .732, .283) + (1. - base.g) * vec3f(0., .18, .19);
         }
+        if mat == -1 {
+            day = base + vec3f(.052,.023,.015);
+            blue = base * 1.09 + vec3f(.055,.042,.062);
+        }
         if mat == 15 {
             day = mix(day, base, .49);
         }
@@ -128,7 +146,11 @@ fn particles(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> 
     let night = scene.clock.z;
     let mode = scene.effects.x;
     let detail = scene.effects.y;
-    let id = f32(n);
+    let generated = scene.effects.z > 0.;
+    let falls = scene.effects.w == 3.;
+    let vent = scene.vent.z > 0.;
+    let extra = generated && n >= 10u && n < 50u && !falls && !vent;
+    let id = f32(n) + select(0.,210.,extra);
     let a = random(id + 1.);
     let b = random(id + 378.);
     let c = random(id + 448.);
@@ -144,15 +166,28 @@ fn particles(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> 
         size = 1.4 + life * 4.9;
         let tint = mix(vec3f(.53, .57, .59), vec3f(.86, .89, .96), night);
         out.color = vec4f(tint, select(0., (1. - life) * .32, scene.chimney.z > 0.));
-    } else if n < 50u {
+    } else if n < 50u && vent {
+        life = fract(b + time * (.51 + .55 * c));
+        let az = a * 6.283;
+        let span = 3. + b * 5. + life * life * 9.;
+        let lift = (9. + 21. * c) * life * (1. - life) * 4.;
+        out.pos = scene.vent.xyz + vec3f(cos(az) * span, sin(az) * span, lift);
+        size = (1. - life * .57) * (.41 + b * .81);
+        out.color = vec4f(1., .37 + .54 * (1. - life), .086, sin(3.14159 * life));
+    } else if id < 50. {
         let y = select(42., 94., n < 30u);
         let z = select(15., 23., n < 30u);
         life = fract(a + time * (1.28 + .6 * b));
         let crest = z + 1. + (2. + b * 4.) * life * (1. - life) * 4.;
         out.pos = vec3f(river(y, mode) + (c - .5) * 12., y - 1. - life * 4., crest);
+        if generated {
+            let foot = select(scene.upper_falls.xyz, scene.lower_falls.xyz, n < 30u);
+            let rise = (2.5 + 6. * b) * life * (1. - life) * 4.;
+            out.pos = foot + vec3f((c - .5) * 13., (a - .5) * 3., rise);
+        }
         size = .13 + b * .44;
         out.color = vec4f(.93, 1., 1., .73 * sin(3.14159 * life) * (1. - .53 * night));
-    } else if n < 52u {
+    } else if id < 52. {
         out.pos = select(scene.west.xyz, scene.east.xyz, n == 51u) + scene.look.xyz * 3.25;
         size = 13.;
         out.material = 20;
@@ -199,7 +234,17 @@ fn stream(base: vec3f, p: vec3f, face: i32) -> vec3f {
     let night = scene.clock.z;
     let mode = scene.effects.x;
     if face != 5 {
-        let stripe = floor(p.x * 2.);
+        let u = select(p.x, p.y, face <= 1);
+        if scene.effects.z > 0. && scene.effects.w == 2. {
+            let w = sin(u * .38 + wind * .92) * .29 + cos(u * .61 - wind * 1.63) * .11;
+            let lip = 1. - smoothstep(0., .38, abs(p.z - 14.57 + w));
+            let depth = smoothstep(0., 15., p.z);
+            var sea = mix(vec3f(.051, .21, .32), base, .48 + depth * .5);
+            sea += vec3f(.045, .22, .26) * depth * depth;
+            sea += vec3f(.33, .52, .57) * lip * .54;
+            return sea * (1. - night * .35);
+        }
+        let stripe = floor(u * 2.);
         let x = hash(vec2f(stripe, 3.5));
         let z = p.z + (8. + x * 4.) * wind;
         let fleck = smoothstep(.48, .99, sin(z * .75 + x * 23.));
@@ -217,7 +262,10 @@ fn stream(base: vec3f, p: vec3f, face: i32) -> vec3f {
     if y < 37. {
         w = max(11., w);
     }
-    let bank = smoothstep(.28, 1., abs(x - river(y, mode)) / w);
+    var bank = smoothstep(.28, 1., abs(x - river(y, mode)) / w);
+    if scene.effects.z > 0. {
+        bank = textureSampleLevel(roots, point_filter, p.xy / 144., 0.).g;
+    }
     let r = sin(x * .96 + y * .57 + wind * 2.) + cos(y * 1.52 + wind * 1.66);
     let s = sin(x * 1.43 - y * .94 - wind * 2.7) + sin(y * 2.05 + wind * 2.7 + x * .49);
     let gleam = pow(max(0., (r + s) * .25), 6.);
@@ -225,7 +273,17 @@ fn stream(base: vec3f, p: vec3f, face: i32) -> vec3f {
     let sparkle = .56 * gleam + .041 * caustic + .028 * (1. - bank);
     var rgb = base * (vec3f(.8, .94, .96) + .073 * bank);
     rgb += vec3f(.036, .044, .047) * (r * .42 + s * .22) * (1. - night * .32);
-    rgb += vec3f(.154, .082, .016) * bank * (1. - .76 * night);
+    if scene.effects.z > 0. {
+        let surf = 1. - smoothstep(0.,.079,abs(bank - .83 + .032*sin(wind*1.85+x*.21+y*.27)));
+        let tide = .48 + .52 * sin(wind * 2. + x * .36 - y * .18 + r * .21);
+        let lip = select(vec3f(.66,1.,.91),vec3f(.75,.98,1.),mode == 1.);
+        let coast = scene.effects.w == 2.;
+        let d = bank * bank * select(.19,.38,coast);
+        rgb = mix(rgb,lip,d * (1. - .58 * night));
+        rgb += lip * surf * tide * select(.14,.31,coast) * (1. - .55 * night);
+    } else {
+        rgb += vec3f(.154, .082, .016) * bank * (1. - .76 * night);
+    }
     rgb += vec3f(.57, .94, .98) * sparkle * (1. - night * .42);
     if p.z < 15.1 {
         let a = p.xy - scene.duck.xy;
@@ -239,7 +297,11 @@ fn stream(base: vec3f, p: vec3f, face: i32) -> vec3f {
         rgb += vec3f(.7, .91, 1.) * wake;
         rgb += vec3f(.02, .09, .10) * (1. - smoothstep(1., 3.8, d)) * .5;
     }
-    let foam = min(abs(y - 40.), abs(y - 92.));
+    var foam = min(abs(y - 40.), abs(y - 92.));
+    if scene.effects.z > 0. {
+        let d = min(distance(p,scene.lower_falls.xyz),distance(p,scene.upper_falls.xyz));
+        foam = select(99.,d,scene.effects.w == 3.);
+    }
     let bright = 1. - smoothstep(.2, 6.1, foam);
     return rgb + vec3f(.54, .75, .77) * bright * (.19 + .086 * r + .29 * gleam);
 }
@@ -336,7 +398,15 @@ fn lamp(v: Vertex) -> vec3f {
     let p = v.pos;
     var rgb = v.color.rgb;
     var lattice = 0.;
-    if v.material == 2 && p.z > 54. && scene.effects.x != 3. {
+    if scene.effects.z > 0. {
+        let pane = select(p.xz,p.yz,v.face <= 1);
+        let grid = fract(pane * .43) - .5;
+        rgb = mix(rgb,vec3f(1.,.72,.22),scene.clock.z * .46);
+        rgb += .09 * (1. - length(grid)) * vec3f(1.,.73,.22);
+        if v.material == 2 && p.z > 52. {
+            lattice = .38 * max(line(pane.x * .22,.06),line(pane.y * .22,.06));
+        }
+    } else if v.material == 2 && p.z > 54. && scene.effects.x != 3. {
         let pane = select(p.xz, p.yz, v.face <= 1);
         var x = select(p.x - 101., p.y - 92., v.face <= 1);
         if x > 9. && v.face > 1 {
@@ -376,6 +446,10 @@ fn shade(v: Vertex) -> @location(0) vec4f {
     if mat == 4 {
         return v.color;
     }
+    if mat == -1 {
+        let life = sin(scene.clock.x * 2.7 + p.z * .46 + p.x * .43 - p.y * .33);
+        return vec4f(v.color.rgb * (1. + life * .086),1.);
+    }
     if mat == 20 {
         let g = max(0., 1. - 2. * length(v.uv - .5));
         let glow = (1. - smoothstep(.25, .97, 1. - g)) * (1. - smoothstep(.57, .89, g));
@@ -397,7 +471,16 @@ fn shade(v: Vertex) -> @location(0) vec4f {
     if (mat == 6 || mat == 11 || mat == 12) && v.face == 5 {
         rgb *= 1. - textureSampleLevel(roots, point_filter, p.xy / 144., 0.).r * (1. - .38 * night);
     }
-    if mat == 18 || mat == 7 {
+    if scene.effects.z > 0. {
+        if v.contact != 0u && mat != 5 && mat != 1 {
+            let d = distance(p.xy,scene.fox.xy);
+            let k = distance(p.xy,scene.neighbor.xy);
+            let h = 1. - smoothstep(.1,1.2,abs(p.z - scene.fox.z));
+            let g = 1. - smoothstep(.1,1.2,abs(p.z - scene.neighbor.z));
+            let ao = (1. - smoothstep(.23,6.8,d))*h + (1. - smoothstep(.14,5.3,k))*g;
+            rgb *= 1. - ao * .44;
+        }
+    } else if mat == 18 || mat == 7 {
         let d = p.xy - scene.fox.xy;
         let gait = vec2f(scene.fox.w, scene.duck.w);
         let q = vec2f(dot(d, gait), dot(d, vec2f(-gait.y, gait.x)));
@@ -418,5 +501,14 @@ fn shade(v: Vertex) -> @location(0) vec4f {
     }
     let pulse = (.98 + .02 * sin(scene.clock.x * 4.));
     rgb += vec3f(1., .51, .136) * warmth * (night * .779 + .024) * pulse;
+    if scene.vent.z > 0. {
+        let heat = .91 + .08 * sin(scene.clock.x * 4.4) + .08 * sin(scene.clock.x * 7.2 + p.z);
+        rgb += vec3f(.93,.27,.032) * falloff(p,scene.vent.xyz,.027) * heat * (.52+night*.23);
+    }
+    if scene.effects.w == 4. || scene.effects.w == 6. {
+        let source = falloff(p, scene.porch.xyz, select(.065,.032,scene.effects.w == 4.));
+        let flicker = .84 + .09 * sin(scene.clock.x * 7.) + .07 * cos(scene.clock.x * 11.);
+        rgb += vec3f(1.,.36,.045) * source * flicker * (.37 + night * .24);
+    }
     return vec4f(rgb, 1.);
 }

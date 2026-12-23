@@ -16,7 +16,7 @@ use wgpu::{self as gpu, util::DeviceExt as _};
 const FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba8Unorm;
 const DEPTH: gpu::TextureFormat = gpu::TextureFormat::Depth24Plus;
 const SAMPLES: u32 = 4;
-const MAX_BOX_FACES: usize = 768;
+const MAX_BOX_FACES: usize = 1536;
 const STRIDE: u64 = size_of::<Quad>() as u64;
 
 fn buffer(device: &gpu::Device, size: u64, usage: gpu::BufferUsages) -> gpu::Buffer {
@@ -104,6 +104,7 @@ fn group(
 }
 
 struct Mesh {
+    island: Option<super::generator::Island>,
     heights: Box<[u8]>,
     quads: gpu::Buffer,
     faces: u32,
@@ -139,7 +140,7 @@ pub struct Renderer {
     composition: gpu::Buffer,
     animals: gpu::Buffer,
     joints: Vec<Quad>,
-    meshes: [Option<Mesh>; 5],
+    meshes: Vec<(World, Mesh)>,
     world: Option<World>,
     targets: Option<Targets>,
 }
@@ -213,7 +214,7 @@ impl Renderer {
             .create_view(&Default::default());
 
         let usage = gpu::BufferUsages::UNIFORM | gpu::BufferUsages::COPY_DST;
-        let uniforms = buffer(&device, 14 * 16, usage);
+        let uniforms = buffer(&device, super::PARAMS as u64 * 16, usage);
         let composition = buffer(&device, 3 * 16, usage);
         let animals = buffer(
             &device,
@@ -236,13 +237,20 @@ impl Renderer {
             composition,
             animals,
             joints: Vec::with_capacity(MAX_BOX_FACES),
-            meshes: std::array::from_fn(|_| None),
+            meshes: Vec::new(),
             world: None,
             targets: None,
         })
     }
 
     fn load(&self, world: World) -> Result<Mesh> {
+        if let World::Island { seed, biome } = world {
+            let field = super::generator::field(seed, biome);
+            ensure!(!field.faces.is_empty(), "Island face budget exceeded");
+            let (island, quads, roots, heights) = field.geometry(seed, biome);
+            return self.upload(heights, &roots, bytemuck::cast_slice(&quads), Some(island));
+        }
+
         let mut bytes = Vec::with_capacity(1_400_000);
         GzDecoder::new(world.mesh())
             .take(2 << 20)
@@ -250,9 +258,19 @@ impl Renderer {
         let data = bytes
             .get(36 * 36 + 288 * 288..)
             .context("Missing terrain")?;
+        let (heights, rest) = bytes.split_at(36 * 36);
+        self.upload(heights.into(), &rest[..288 * 288], data, None)
+    }
+
+    fn upload(
+        &self,
+        heights: Box<[u8]>,
+        shadow: &[u8],
+        data: &[u8],
+        island: Option<super::generator::Island>,
+    ) -> Result<Mesh> {
         let faces = data.len() as u32 / STRIDE as u32;
         ensure!(faces > 0 && data.len().is_multiple_of(STRIDE as usize));
-        let (heights, rest) = bytes.split_at(36 * 36);
         let roots = self
             .device
             .create_texture_with_data(
@@ -267,12 +285,16 @@ impl Renderer {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: gpu::TextureDimension::D2,
-                    format: gpu::TextureFormat::R8Unorm,
+                    format: if island.is_some() {
+                        gpu::TextureFormat::Rg8Unorm
+                    } else {
+                        gpu::TextureFormat::R8Unorm
+                    },
                     usage: gpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 },
                 gpu::util::TextureDataOrder::LayerMajor,
-                &rest[..288 * 288],
+                shadow,
             )
             .create_view(&Default::default());
         let bind = |pipeline: &gpu::RenderPipeline| {
@@ -297,7 +319,8 @@ impl Renderer {
             });
 
         Ok(Mesh {
-            heights: heights.into(),
+            heights,
+            island,
             quads,
             faces,
             terrain: bind(&self.terrain),
@@ -381,13 +404,19 @@ impl Renderer {
             .as_ref()
             .is_none_or(|t| t.size != request.size || t.samples != samples);
         let changed = self.world.is_some_and(|world| world != request.world);
-        let index = request.world.index();
 
         if resized {
             self.targets = Some(self.resize(request.size, samples));
         }
-        if self.meshes[index].is_none() {
-            self.meshes[index] = Some(self.load(request.world)?);
+        if self.world != Some(request.world) {
+            let mesh = if let Some(i) = self.meshes.iter().position(|(w, _)| *w == request.world) {
+                self.meshes.remove(i).1
+            } else {
+                self.load(request.world)?
+            };
+
+            self.meshes.insert(0, (request.world, mesh));
+            self.meshes.truncate(3);
         }
         self.world = Some(request.world);
 
@@ -396,14 +425,25 @@ impl Renderer {
             t.snapshot = !resized && request.enter < 0.7;
         }
 
-        let mesh = self.meshes[index].as_ref().unwrap();
-        let pose = Animals {
-            quads: &mut self.joints,
-            world: request.world,
-            time: request.time,
-        }
-        .pose(request.camera.weights.iter().sum());
-        let mut projection = request.project(pose, &mesh.heights);
+        let mesh = &self.meshes[0].1;
+        let pose = if let Some(island) = &mesh.island {
+            let phase = 1. - request.enter;
+            island.colony.draw(
+                request.time,
+                request.camera.yaw + 0.62 * phase,
+                request.camera.tilt + 0.09 * phase,
+                &mut self.joints,
+            )
+        } else {
+            Animals {
+                quads: &mut self.joints,
+                world: request.world,
+                time: request.time,
+            }
+            .pose(request.camera.weights.iter().sum())
+        };
+        ensure!(self.joints.len() <= MAX_BOX_FACES);
+        let mut projection = request.project(pose, &mesh.heights, mesh.island.as_ref());
         if !t.snapshot {
             projection.composition[0] = 1.;
         }
@@ -457,7 +497,13 @@ impl Renderer {
             pass.draw(0..4, 0..self.joints.len() as u32);
             pass.set_pipeline(&self.particles);
             pass.set_bind_group(0, &mesh.particles, &[]);
-            pass.draw(0..4, 0..[105, 196, 77, 130, 122][index]);
+            let count = match request.world {
+                World::Island { biome, .. } => {
+                    [150, 228, 126, 179, 164, 142][usize::from(biome % 6)]
+                }
+                world => [105, 196, 77, 130, 122][world.index()],
+            };
+            pass.draw(0..4, 0..count);
         }
         {
             let output = t.output.create_view(&Default::default());

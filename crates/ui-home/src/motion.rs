@@ -137,10 +137,19 @@ impl Default for Rig {
 
 impl Rig {
     pub fn view(&mut self, shot: Shot) {
+        self.view_with(shot, None);
+    }
+
+    pub(crate) fn view_with(&mut self, shot: Shot, preset: Option<[f32; 3]>) {
         self.shot = shot;
         self.spin = false;
         self.manual = shot != Shot::Panorama;
         self.goal = shot.camera();
+        if let Some([yaw, tilt, zoom]) = preset {
+            self.goal.yaw = yaw;
+            self.goal.tilt = tilt;
+            self.goal.zoom = zoom;
+        }
         self.goal.yaw = nearest(self.current.yaw, self.goal.yaw);
         self.velocity = 0.;
         self.flight = 0.;

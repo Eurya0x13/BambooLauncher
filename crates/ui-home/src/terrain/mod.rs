@@ -1,9 +1,13 @@
 //! The launcher diorama. Rendering is independent of GPUI and never opens a surface.
 mod animals;
+mod dress;
+pub(crate) mod generator;
 mod gpu;
 
 use animals::Pose;
 pub use gpu::Renderer;
+
+const PARAMS: usize = 18;
 
 type V3 = [f32; 3];
 type Quad = [f32; 21];
@@ -24,6 +28,10 @@ pub enum World {
     Mesa,
     Sakura,
     Autumn,
+    Island {
+        seed: u32,
+        biome: u8,
+    },
 }
 
 impl World {
@@ -36,16 +44,63 @@ impl World {
     ];
 
     pub fn index(self) -> usize {
-        self as usize
+        Self::ALL.iter().position(|w| *w == self).unwrap_or(0)
     }
 
-    pub fn key(self) -> &'static str {
-        ["spruce", "frost", "mesa", "sakura", "autumn"][self.index()]
+    pub fn key(self) -> String {
+        if let Self::Island { seed, biome } = self {
+            return format!("island-1-{seed}-{biome}");
+        }
+
+        Self::KEYS[self.index()].to_owned()
+    }
+
+    const KEYS: [&'static str; 5] = ["spruce", "frost", "mesa", "sakura", "autumn"];
+
+    pub fn random() -> Self {
+        use std::hash::{BuildHasher, RandomState};
+        use std::sync::Mutex;
+
+        static PREVIOUS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+        let mut previous = PREVIOUS.lock().unwrap_or_else(|e| e.into_inner());
+        let hash = RandomState::new();
+
+        let mut sequence = 0u64;
+        loop {
+            let seed = hash.hash_one(sequence) as u32;
+            sequence = sequence.wrapping_add(1);
+            if previous
+                .iter()
+                .any(|old| old % 6 == seed % 6 || ((old ^ seed) >> 21) & 7 == 0)
+            {
+                continue;
+            }
+
+            if previous.len() >= 2 {
+                previous.remove(0);
+            }
+
+            previous.push(seed);
+            return Self::Island {
+                seed,
+                biome: (seed % 6) as u8,
+            };
+        }
     }
 
     pub fn for_instance(key: Option<&str>, folder: Option<&std::path::Path>) -> Self {
-        if let Some(scene) = Self::ALL.into_iter().find(|w| Some(w.key()) == key) {
-            return scene;
+        if let Some(value) = key {
+            if let Some(idx) = Self::KEYS.iter().position(|k| *k == value) {
+                return Self::ALL[idx];
+            }
+
+            if let Some((a, b)) = value
+                .strip_prefix("island-1-")
+                .and_then(|s| s.split_once('-'))
+                && let (Ok(seed), Ok(biome @ 0..=5)) = (a.parse(), b.parse())
+            {
+                return Self::Island { seed, biome };
+            }
         }
 
         // Old records have no artwork preference. Use the persistent folder instead
@@ -58,7 +113,13 @@ impl World {
             .as_encoded_bytes()
             .iter()
             .fold(0u32, |n, &b| n.wrapping_mul(31).wrapping_add(u32::from(b)));
-        Self::ALL[slot as usize % Self::ALL.len()]
+        // Sequential folder names must change the upper bits that select a landform.
+        let mixed = (slot ^ (slot >> 16)).wrapping_mul(0x85eb_ca6b);
+        let seed = mixed ^ (mixed >> 13);
+        Self::Island {
+            seed,
+            biome: (seed % 6) as u8,
+        }
     }
 
     pub fn step(self, delta: isize) -> Self {
@@ -81,7 +142,7 @@ impl World {
 
     pub fn mesh(self) -> &'static [u8] {
         match self {
-            Self::Spruce => include_bytes!("../../assets/spruce.mesh.gz"),
+            Self::Spruce | Self::Island { .. } => include_bytes!("../../assets/spruce.mesh.gz"),
             Self::Frost => include_bytes!("../../assets/frost.mesh.gz"),
             Self::Mesa => include_bytes!("../../assets/mesa.mesh.gz"),
             Self::Sakura => include_bytes!("../../assets/sakura.mesh.gz"),
@@ -107,7 +168,7 @@ impl World {
             };
         }
         match self {
-            Self::Spruce => plate!("spruce"),
+            Self::Spruce | Self::Island { .. } => plate!("spruce"),
             Self::Frost => plate!("frost"),
             Self::Mesa => plate!("mesa"),
             Self::Sakura => plate!("sakura"),
@@ -164,7 +225,10 @@ pub struct Request {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Projection {
-    params: [[f32; 4]; 14],
+    params: [[f32; 4]; PARAMS],
+    pub(crate) world: World,
+    pub(crate) names: Option<[&'static str; 3]>,
+    pub(crate) views: Option<[V3; 4]>,
     composition: [f32; 12],
     targets: [[f32; 2]; 8],
 }
@@ -191,7 +255,12 @@ impl Request {
         [w, h].map(|x| (x * ratio).round().max(1.) as u32)
     }
 
-    fn project(&self, pose: Pose, heights: &[u8]) -> Projection {
+    fn project(
+        &self,
+        pose: Pose,
+        heights: &[u8],
+        island: Option<&generator::Island>,
+    ) -> Projection {
         let cam = self.camera;
         let [width, height] = self.logical;
         let phase = 1. - self.enter;
@@ -216,6 +285,7 @@ impl Request {
         let altitude = self.world.elevation();
         let gate = self.world == World::Sakura;
         let house = v(109., 99., altitude + if gate { 18. } else { 12. });
+        let house = island.map_or(house, |i| i.colony.near);
         let [x, y, z] = pose.duck;
         let pond_center = v(x, y, z + 2.);
         let focus = std::array::from_fn(|k| {
@@ -250,7 +320,10 @@ impl Request {
         let detail = ((scale - 1.75) * 0.175).clamp(0., 1.);
         let floor = (1. - close * 1.5).max(0.) * (1. - (1. - self.gain).abs() * 1.65).max(0.);
 
-        Projection {
+        let mut projection = Projection {
+            world: self.world,
+            views: island.map(|i| i.colony.views),
+            names: island.map(|i| i.colony.names),
             params: [
                 with(right, 0.),
                 with(up, 0.),
@@ -266,6 +339,10 @@ impl Request {
                 with(pose.fox, pose.gait[0]),
                 with(pose.duck, pose.gait[1]),
                 with(pose.chick, 0.),
+                [0.; 4],
+                [0.; 4],
+                [0.; 4],
+                [0.; 4],
             ],
             composition: [
                 (self.enter / 0.70).min(1.),
@@ -292,7 +369,35 @@ impl Request {
                 v(self.world.river(26.), 26., 17.3),
             ]
             .map(pixel),
+        };
+
+        if let Some(island) = island
+            && let World::Island { biome, .. } = self.world
+        {
+            let field = &island.colony;
+            let p = &mut projection.params;
+            p[6] = [f32::from(biome % 6), detail, 1., field.scene as f32];
+            for (i, light) in island.lights.iter().enumerate() {
+                p[7 + i] = with(*light, 0.);
+            }
+
+            p[10] = with(field.chimney, 0.);
+            for (i, anchor) in pose.shadows.iter().enumerate() {
+                p[11 + i] = with(*anchor, 0.);
+            }
+
+            p[15] = with(field.falls[0], 0.);
+            p[16] = with(field.falls[1], 0.);
+            p[17] = with(field.vent, 0.);
+            projection.targets[4..].fill([-1e5; 2]);
+            if field.species == 6 {
+                projection.targets[4] = projection.targets[3];
+                projection.targets[5] = projection.targets[3];
+            }
+            projection.targets[3] = projection.targets[1];
         }
+
+        projection
     }
 }
 

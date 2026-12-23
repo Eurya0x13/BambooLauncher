@@ -3,51 +3,110 @@
 //! Keep the destination fixed and move the sampling window in subpixels instead.
 use std::{
     cell::RefCell,
-    sync::{Arc, OnceLock},
+    collections::VecDeque,
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use gpui_kit::{
     App, Bounds, ElementId, IntoElement, RenderImage, RenderOnce, Styled, Window, canvas, point,
     px, size,
 };
-use image::{RgbaImage, imageops::FilterType};
+use image::{GrayImage, Luma, RgbaImage, imageops::FilterType};
 
 use crate::terrain::World;
 
 struct Levels(Vec<RgbaImage>);
 
+type Key = (World, bool);
+struct Posters {
+    ready: VecDeque<(Key, Arc<Levels>)>,
+    pending: Vec<Key>,
+}
+
+static CACHE: Mutex<Posters> = Mutex::new(Posters {
+    ready: VecDeque::new(),
+    pending: Vec::new(),
+});
+
 impl Levels {
-    fn get(world: World, night: bool) -> &'static Self {
-        static ASSETS: [OnceLock<Levels>; 10] = [const { OnceLock::new() }; 10];
-        ASSETS[world.index() * 2 + usize::from(night)].get_or_init(|| {
-            let mut image = image::load_from_memory_with_format(
-                world.still(night, true),
-                image::ImageFormat::WebP,
-            )
-            .expect("bundled landscape")
-            .into_rgba8();
-
-            // Filter straight-alpha WebP in premultiplied space. GPUI expects BGRA.
-            for pixel in image.pixels_mut() {
-                let a = u16::from(pixel[3]);
-                pixel.0.swap(0, 2);
-                for channel in &mut pixel.0[..3] {
-                    *channel = ((u16::from(*channel) * a + 127) / 255) as u8;
-                }
+    fn get(world: World, night: bool, cx: &App) -> Option<Arc<Self>> {
+        if let World::Island { seed, biome } = world {
+            let key = (world, night);
+            let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = cache.ready.iter().position(|(k, _)| *k == key) {
+                let item = cache.ready.remove(i)?;
+                let levels = item.1.clone();
+                cache.ready.push_front(item);
+                return Some(levels);
             }
 
-            let mut levels = vec![image];
-            for (w, h) in [(240, 225), (160, 150), (112, 105), (80, 75)] {
-                levels.push(image::imageops::resize(
-                    &levels[0],
-                    w,
-                    h,
-                    FilterType::Triangle,
-                ));
+            // A fast scroll must not enqueue every island in a large library.
+            if cache.pending.len() < 3 && !cache.pending.contains(&key) {
+                cache.pending.push(key);
+                cx.background_executor()
+                    .spawn(async move {
+                        let image = crate::terrain::generator::poster(seed, biome, night);
+                        let levels = Arc::new(Self::from_image(image));
+                        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+                        cache.pending.retain(|k| *k != key);
+                        cache.ready.push_front((key, levels));
+                        cache.ready.truncate(24);
+                    })
+                    .detach();
             }
 
-            Self(levels)
-        })
+            return None;
+        }
+
+        Some(Self::classic(world, night))
+    }
+
+    fn cached(world: World, night: bool) -> Option<Arc<Self>> {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .ready
+            .iter()
+            .find(|(key, _)| *key == (world, night))
+            .map(|(_, levels)| levels.clone())
+    }
+
+    fn classic(world: World, night: bool) -> Arc<Self> {
+        static ASSETS: [OnceLock<Arc<Levels>>; 10] = [const { OnceLock::new() }; 10];
+        ASSETS[world.index() * 2 + usize::from(night)]
+            .get_or_init(|| {
+                let image = image::load_from_memory_with_format(
+                    world.still(night, true),
+                    image::ImageFormat::WebP,
+                )
+                .expect("bundled landscape")
+                .into_rgba8();
+
+                Arc::new(Self::from_image(image))
+            })
+            .clone()
+    }
+
+    fn from_image(mut image: RgbaImage) -> Self {
+        // Filter straight-alpha WebP in premultiplied space. GPUI expects BGRA.
+        for pixel in image.pixels_mut() {
+            let a = u16::from(pixel[3]);
+            pixel.0.swap(0, 2);
+            for channel in &mut pixel.0[..3] {
+                *channel = ((u16::from(*channel) * a + 127) / 255) as u8;
+            }
+        }
+
+        let mut levels = vec![image];
+        for (w, h) in [(240, 225), (160, 150), (112, 105), (80, 75)] {
+            levels.push(image::imageops::resize(
+                &levels[0],
+                w,
+                h,
+                FilterType::Triangle,
+            ));
+        }
+
+        Self(levels)
     }
 
     fn level(&self, width: f32) -> &RgbaImage {
@@ -60,9 +119,44 @@ impl Levels {
     }
 }
 
+/// Called on the background executor only for an explicit inspection.
+pub fn closeup(world: World, night: bool) -> Arc<RenderImage> {
+    let mut image = match world {
+        World::Island { seed, biome } => crate::terrain::generator::paint(seed, biome, night, true),
+        _ => {
+            image::load_from_memory_with_format(world.still(night, false), image::ImageFormat::WebP)
+                .expect("bundled landscape")
+                .into_rgba8()
+        }
+    };
+    for pixel in image.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+
+    Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
+}
+
+/// Letterbox the full plate inside the available area. Intrinsic asset
+/// dimensions must not expand the sheet on a short window.
+pub fn fitted(image: Arc<RenderImage>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let pixels = image.size(0);
+            let aspect = pixels.width.0 as f32 / pixels.height.0 as f32;
+            let w = bounds.size.width.min(bounds.size.height * aspect);
+            let h = w / aspect;
+            let dest = Bounds::new(bounds.center() - point(w * 0.5, h * 0.5), size(w, h));
+            let _ = window.paint_image(dest, dest, Default::default(), image, 0, false);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 pub fn warm(night: bool) {
     for world in World::ALL {
-        Levels::get(world, night);
+        Levels::classic(world, night);
     }
 }
 
@@ -74,11 +168,12 @@ struct Pose {
     span: f32,
     scale: f32,
     shift: f32,
+    shadow: f32,
 }
 
 impl Pose {
-    fn draw(self) -> Arc<RenderImage> {
-        let source = Levels::get(self.world, self.night).level(self.span);
+    fn draw(self, levels: &Levels) -> Arc<RenderImage> {
+        let source = levels.level(self.span);
         let step = source.width() as f32 / (self.span * self.scale);
         let center = (self.side as f32 - 1.) * 0.5;
         let sample = |i: u32, offset: f32, half: f32| {
@@ -131,7 +226,42 @@ impl Pose {
             }
         }
 
+        if self.shadow > 0. {
+            card_shadow(&mut rgba, self.shadow, self.night);
+        }
+
         Arc::new(RenderImage::new(vec![image::Frame::new(rgba)]))
+    }
+}
+
+// Match the silhouette of the still, including holes between trees. Only
+// management cards request this pass, once per cached size and lighting.
+fn card_shadow(image: &mut RgbaImage, density: f32, night: bool) {
+    let (width, height) = image.dimensions();
+    let shift = (density * 7.).round() as u32;
+    let mask = GrayImage::from_fn(width, height, |x, y| {
+        let alpha = y.checked_sub(shift).map_or(0, |row| image[(x, row)][3]);
+        Luma([alpha])
+    });
+    let (sigma, tint, opacity) = if night {
+        (6., [0, 0, 0], 136)
+    } else {
+        (5., [40, 44, 25], 51)
+    };
+    let soft = image::imageops::fast_blur(&mask, sigma * density);
+
+    for (pixel, &coverage) in image.pixels_mut().zip(soft.as_raw()) {
+        let front = u32::from(pixel[3]);
+        let back = (u32::from(coverage) * opacity * (255 - front) + 32512) / 65025;
+        if back == 0 {
+            continue;
+        }
+
+        let total = front + back;
+        for (channel, color) in pixel.0[..3].iter_mut().zip(tint) {
+            *channel = ((u32::from(*channel) * front + color * back + total / 2) / total) as u8;
+        }
+        pixel[3] = total as u8;
     }
 }
 
@@ -144,6 +274,7 @@ pub struct Thumbnail {
     pub night: bool,
     pub scale: f32,
     pub shift: f32,
+    pub card_shadow: bool,
 }
 
 impl RenderOnce for Thumbnail {
@@ -164,25 +295,43 @@ impl RenderOnce for Thumbnail {
             move |bounds, _, window, cx| {
                 let density = window.scale_factor();
                 let width = bounds.size.width.min(bounds.size.height * (16. / 15.));
-                let span = (f32::from(width) * density).clamp(1., 400.);
+                let desired = (f32::from(width) * density).max(1.);
+                let span = desired.min(400.);
                 let side = (span * 1.08 + 10. * density).ceil() as u32;
-                let pose = Pose {
+                let mut pose = Pose {
                     world: self.world,
                     night: self.night,
                     side,
                     span,
                     scale: self.scale,
                     shift: self.shift * density,
+                    shadow: if self.card_shadow { density } else { 0. },
                 };
                 let mut slot = cache.read(cx).borrow_mut();
 
                 if slot.as_ref().is_none_or(|(last, _)| *last != pose) {
-                    if let Some((_, old)) = slot.replace((pose, pose.draw())) {
+                    let mut levels = Levels::get(pose.world, pose.night, cx);
+                    if levels.is_none() {
+                        // Keep the same island visible during a lighting change. Never
+                        // borrow a different seed, even if a list item reused this slot.
+                        window.request_animation_frame();
+                        pose.night = !pose.night;
+                        if slot.as_ref().is_none_or(|(last, _)| *last != pose) {
+                            levels = Levels::cached(pose.world, pose.night);
+                            if levels.is_none() {
+                                return;
+                            }
+                        }
+                    }
+
+                    if let Some(levels) = levels
+                        && let Some((_, old)) = slot.replace((pose, pose.draw(&levels)))
+                    {
                         let _ = window.drop_image(old);
                     }
                 }
 
-                let edge = px(side as f32 / density);
+                let edge = px(side as f32 / density * (desired / span));
                 let origin = bounds.center() - point(edge * 0.5, edge * 0.5);
                 let dest = Bounds::new(origin, size(edge, edge));
                 let image = slot.as_ref().unwrap().1.clone();

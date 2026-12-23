@@ -19,3 +19,6 @@ wgpu = { workspace = true, features = ["std", "vulkan", "metal", "wgsl"] }
 
 [target.'cfg(windows)'.dependencies]
 wgpu = { workspace = true, features = ["dx12"] }
+
+[build-dependencies]
+cc = "1"

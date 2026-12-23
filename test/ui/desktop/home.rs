@@ -82,7 +82,10 @@ fn scene_keys_and_posters_survive_old_and_new_instance_records() {
     );
 
     for world in terrain::World::ALL {
-        assert_eq!(terrain::World::for_instance(Some(world.key()), None), world);
+        assert_eq!(
+            terrain::World::for_instance(Some(&world.key()), None),
+            world
+        );
         assert_eq!(world.step(-1).step(1), world);
         assert!(world.mesh().starts_with(&[0x1f, 0x8b]));
         for dark in [true, false] {
@@ -133,5 +136,83 @@ fn scene_output_matches_snapped_destination_edges_at_fractional_scale() {
         let edge = |value: f32| (value * scale).round() as u32;
         assert_eq!(w, edge(slot.x + slot.width) - edge(slot.x));
         assert_eq!(h, edge(slot.y + slot.height) - edge(slot.y));
+    }
+}
+
+#[test]
+fn seeded_islands_are_stable_across_reloads_and_legacy_folders_are_distinct() {
+    use std::path::Path;
+    use terrain::World;
+
+    for key in [
+        "island-1-0-0",
+        "island-1-4294967295-5",
+        "island-1-1080021196-4",
+    ] {
+        let world = World::for_instance(Some(key), None);
+        assert_eq!(world.key(), key);
+        assert_eq!(
+            World::for_instance(Some(key), Some(Path::new("renamed"))),
+            world
+        );
+    }
+
+    for invalid in [
+        "island-1-4-6",
+        "island-2-1-1",
+        "island-1-9",
+        "island-1-0-1-extra",
+    ] {
+        assert_eq!(World::for_instance(Some(invalid), None), World::default());
+    }
+
+    let mut forms = std::collections::HashSet::new();
+    for i in 1..=32 {
+        let name = format!("instance-{i:05}");
+        let world = World::for_instance(None, Some(Path::new(&name)));
+        let World::Island { seed, .. } = world else {
+            panic!("missing generated island")
+        };
+        forms.insert((seed >> 21) & 7);
+        assert_eq!(
+            World::for_instance(None, Some(&Path::new("other").join(name))),
+            world
+        );
+    }
+
+    assert!(forms.len() >= 6);
+}
+
+#[test]
+fn generated_geometry_matches_the_demo_and_survives_poster_requests() {
+    use terrain::generator::{field, paint, poster};
+
+    let checksum = |bytes: &[u8]| {
+        bytes.iter().fold(2166136261u32, |n, b| {
+            (n ^ u32::from(*b)).wrapping_mul(16777619)
+        })
+    };
+
+    // Reference values from the WebAssembly generator. Sequential random draws
+    // must stay in the same order when the host C++ compiler changes.
+    for (seed, biome, faces, routes, closeup) in [
+        (0, 0, 1144581231, 2965992422, 2942101193),
+        (134295341, 1, 140893628, 1722259042, 3643369327),
+        (268590682, 2, 4033218468, 2970229291, 2979416257),
+    ] {
+        let sample = field(seed, biome);
+        assert_eq!(checksum(&sample.faces), faces);
+        assert_eq!(checksum(&sample.routes), routes);
+        let large = paint(seed, biome, true, true);
+        assert_eq!(large.dimensions(), (768, 720));
+        assert_eq!(checksum(&large), closeup);
+
+        let night = poster(seed, biome, true);
+        let day = poster(seed, biome, false);
+        assert_ne!(day, night);
+        assert_eq!(day.dimensions(), (384, 360));
+        let replay = field(seed, biome);
+        assert_eq!(checksum(&replay.faces), faces);
+        assert_eq!(checksum(&replay.routes), routes);
     }
 }

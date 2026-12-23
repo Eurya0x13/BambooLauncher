@@ -270,6 +270,11 @@ impl Stage {
         !self.failed
     }
 
+    pub fn shot_names(&self, world: World) -> Option<[&'static str; 3]> {
+        let p = &self.frame.as_ref()?.projection;
+        p.names.filter(|_| p.world == world)
+    }
+
     pub fn rig(&self) -> &Rig {
         &self.rig
     }
@@ -285,6 +290,8 @@ impl Stage {
         } else if self.placement.world != next.world {
             self.intro = 0.;
             self.rig.view(Shot::Panorama);
+            self.drag = None;
+            self.pinch = None;
             self.hot = None;
         }
         if self.placement.paused != next.paused {
@@ -305,7 +312,13 @@ impl Stage {
             Command::Spin => self.rig.spin = !self.rig.spin,
             Command::Freeze => self.rig.frozen = !self.rig.frozen,
             Command::View(shot) => {
-                self.rig.view(shot);
+                let view = self
+                    .frame
+                    .as_ref()
+                    .filter(|f| f.projection.world == self.placement.world)
+                    .and_then(|f| f.projection.views)
+                    .map(|v| v[shot as usize]);
+                self.rig.view_with(shot, view);
                 self.hot = None;
             }
             Command::Zoom(factor) => {
@@ -329,17 +342,18 @@ impl Stage {
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.placement;
-        if !self.visible
-            || layout.paused
-            || self.pending
-            || self.failed
-            || !window.is_visible()
-            || !window.is_window_active()
-        {
+        if !self.visible || layout.paused || self.pending || self.failed || !window.is_visible() {
             return;
         }
 
-        let reduced = cx.reduce_motion();
+        // Losing focus mid-switch must not leave the outgoing island under
+        // the new name. Settle once, without starting a background render loop.
+        let inactive = !window.is_window_active();
+        if inactive && (self.worker.is_none() || self.intro >= 1. && !self.transition.moving()) {
+            return;
+        }
+
+        let reduced = inactive || cx.reduce_motion();
         let moving = self.transition.moving()
             || self.rig.moving(layout.full || reduced)
             || self.intro < 1.
@@ -416,6 +430,14 @@ impl Stage {
                     return;
                 }
                 stage.pending = false;
+                if let Ok(Ok((image, projection))) = &result
+                    && projection.world != stage.placement.world
+                {
+                    let _ = window.drop_image(image.clone());
+                    stage.dirty = true;
+                    cx.notify();
+                    return;
+                }
                 if !stage.visible || stage.placement.paused && stage.frame.is_some() {
                     return;
                 }
@@ -425,12 +447,17 @@ impl Stage {
                         if stage.frame.is_none() && !cx.reduce_motion() {
                             stage.arrived = Some(Instant::now());
                         }
+                        let switched = stage.frame.as_ref().map(|f| f.projection.names)
+                            != Some(projection.names);
                         stage.clear(window, cx);
                         stage.frame = Some(Frame {
                             image,
                             projection,
                             slot,
                         });
+                        if switched {
+                            cx.emit(Signal::Changed);
+                        }
                         cx.notify();
                     }
                     Ok(Err(error)) => stage.error(error, cx),
@@ -499,7 +526,11 @@ impl Stage {
         if self.transition.moving() || self.rig.shot != Shot::Panorama || self.intro < 0.7 {
             return None;
         }
-        self.frame.as_ref()?.projection.hit(self.local(p))
+        let projection = &self.frame.as_ref()?.projection;
+        if projection.world != self.placement.world {
+            return None;
+        }
+        projection.hit(self.local(p))
     }
 
     fn end(&mut self, p: Option<Point<Pixels>>, cx: &mut Context<Self>) {
@@ -559,6 +590,10 @@ impl Stage {
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tick(window, cx);
+        if self.failed && self.frame.is_some() {
+            self.clear(window, cx);
+            self.clear_blur(window, cx);
+        }
 
         self.defocus(window, cx);
         let slot = self.slot();
@@ -567,18 +602,33 @@ impl Render for Stage {
             crate::motion::rise(time.elapsed().as_secs_f32() / 0.34)
         });
         if self.frame.is_none() || fade < 1. {
-            let art = img(still(
-                self.placement.world,
-                self.placement.night >= 0.5,
-                false,
-            ))
-            .absolute()
-            .left(px(slot.x))
-            .top(px(slot.y))
-            .w(px(slot.width))
-            .h(px(slot.height))
-            .opacity(1. - fade * fade * f32::from(self.frame.is_some()))
-            .object_fit(ObjectFit::Contain);
+            let world = self.placement.world;
+            let night = self.placement.night >= 0.5;
+            let art = div()
+                .relative()
+                .size_full()
+                .child(if matches!(world, World::Island { .. }) {
+                    crate::thumbnail::Thumbnail {
+                        card_shadow: false,
+                        id: "stage-poster".into(),
+                        world,
+                        night,
+                        scale: 1.,
+                        shift: 0.,
+                    }
+                    .into_any_element()
+                } else {
+                    img(still(world, night, false))
+                        .size_full()
+                        .object_fit(ObjectFit::Contain)
+                        .into_any_element()
+                })
+                .absolute()
+                .left(px(slot.x))
+                .top(px(slot.y))
+                .w(px(slot.width))
+                .h(px(slot.height))
+                .opacity(1. - fade * fade * f32::from(self.frame.is_some()));
             layer = layer.child(art);
             if self.frame.is_some() {
                 window.request_animation_frame();
@@ -612,6 +662,13 @@ impl Render for Stage {
                 Shot::Pond => text("近看野鸭"),
                 Shot::Cabin => text("走近山顶"),
                 Shot::Panorama => "",
+            };
+            let label = if let Some(names) = frame.projection.names
+                && shot != Shot::Panorama
+            {
+                text(names[shot as usize - 1])
+            } else {
+                label
             };
             let width = if label.is_ascii() { 124. } else { 72. };
 

@@ -162,6 +162,7 @@ PY
 target=aarch64-linux-android
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project_dir/target}"
 export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android29-clang"
+export CXX_aarch64_linux_android="$ndk_bin/aarch64-linux-android29-clang++"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
 mkdir -p "$staging/classes" "$staging/lib/arm64-v8a"

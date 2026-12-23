@@ -21,11 +21,20 @@ pub(in crate::desktop) struct Composer {
 
 enum Content {
     Create(Fields),
-    Scene(ItemId),
+    Edit {
+        id: ItemId,
+        name: Entity<InputState>,
+        error: Option<&'static str>,
+    },
     Inspect(ItemId),
+    Landscape {
+        id: ItemId,
+        image: Option<Arc<gpui_kit::RenderImage>>,
+    },
 }
 
 struct Fields {
+    island: World,
     name: Entity<InputState>,
     version: Entity<SelectFieldState<String>>,
     loader: Entity<SelectFieldState<Loader>>,
@@ -38,18 +47,18 @@ impl Composer {
     fn fields(&mut self) -> Option<&mut Fields> {
         match &mut self.content {
             Content::Create(fields) => Some(fields),
-            Content::Scene(_) | Content::Inspect(_) => None,
+            Content::Edit { .. } | Content::Inspect(_) | Content::Landscape { .. } => None,
         }
     }
 }
 
-fn name_error(name: &str, instances: &[Instance]) -> Option<&'static str> {
+fn name_error(name: &str, instances: &[Instance], except: Option<ItemId>) -> Option<&'static str> {
     let name = name.trim().to_lowercase();
     if name.is_empty() {
         Some(tr!("请输入实例名称。"))
     } else if instances
         .iter()
-        .any(|i| i.name.trim().to_lowercase() == name)
+        .any(|i| Some(i.id) != except && i.name.trim().to_lowercase() == name)
     {
         Some(tr!("已有同名实例，请换一个名称。"))
     } else {
@@ -84,13 +93,58 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(in crate::desktop) fn inspect_landscape(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.home.composer.is_some() || self.route != Route::Instances {
+            return;
+        }
+        let Some(item) = self.library.instance(id) else {
+            return;
+        };
+
+        let world = landscape(item);
+        let opened = Instant::now();
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        self.home.composer = Some(Composer {
+            content: Content::Landscape { id, image: None },
+            world,
+            previous: None,
+            opened,
+            focus,
+        });
+        cx.notify();
+
+        let night = crate::desktop::home::night(cx);
+        let job = cx
+            .background_executor()
+            .spawn(async move { bamboo_ui_home::thumbnail::closeup(world, night) });
+        cx.spawn(async move |shell, cx| {
+            let result = job.await;
+            let _ = shell.update(cx, |view, cx| {
+                if let Some(sheet) = &mut view.home.composer
+                    && sheet.opened == opened
+                    && let Content::Landscape { image, .. } = &mut sheet.content
+                {
+                    *image = Some(result);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::desktop) fn compose_home(
         &mut self,
         target: Option<ItemId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.home.composer.is_some() || self.route != Route::Home {
+        if self.home.composer.is_some() || !matches!(self.route, Route::Home | Route::Instances) {
             return;
         }
 
@@ -100,8 +154,19 @@ impl AppShell {
                 return;
             };
 
-            focus.focus(window, cx);
-            (Content::Scene(id), landscape(item))
+            let name = Self::quick_name(window, cx);
+            name.update(cx, |field, cx| {
+                field.set_value(item.name.clone(), window, cx)
+            });
+            focus_text_on_desktop(&name, &focus, window, cx);
+            (
+                Content::Edit {
+                    id,
+                    name,
+                    error: None,
+                },
+                landscape(item),
+            )
         } else {
             // Never discard a draft that was left in the full editor.
             if self
@@ -113,13 +178,14 @@ impl AppShell {
                 return;
             }
 
-            self.create_origin = Route::Home;
+            self.create_origin = self.route;
             self.wizard = Some(new_wizard(window, cx));
             self.load_game_versions(cx);
 
-            let fields = self.quick_fields(window, cx);
+            let island = self.draft_island();
+            let fields = self.quick_fields(island, window, cx);
             focus_text_on_desktop(&fields.name, &focus, window, cx);
-            (Content::Create(fields), World::default())
+            (Content::Create(fields), island)
         };
 
         self.home.composer = Some(Composer {
@@ -132,10 +198,14 @@ impl AppShell {
         cx.notify();
     }
 
-    fn quick_fields(&self, window: &mut Window, cx: &mut Context<Self>) -> Fields {
+    fn quick_name(window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let name = input("为新世界取个名字", window, cx, |view, _| {
-            if let Some(fields) = view.home.composer.as_mut().and_then(Composer::fields) {
-                fields.error = None;
+            if let Some(sheet) = &mut view.home.composer {
+                match &mut sheet.content {
+                    Content::Edit { error, .. } => *error = None,
+                    Content::Create(fields) => fields.error = None,
+                    Content::Inspect(_) | Content::Landscape { .. } => {}
+                }
             }
         });
         cx.subscribe_in(&name, window, |view, _, event, window, cx| {
@@ -145,6 +215,11 @@ impl AppShell {
         })
         .detach();
 
+        name
+    }
+
+    fn quick_fields(&self, island: World, window: &mut Window, cx: &mut Context<Self>) -> Fields {
+        let name = Self::quick_name(window, cx);
         let version = cx.new(|cx| {
             SelectFieldState::new(Vec::<Choice<String>>::new(), None, window, cx).searchable(true)
         });
@@ -168,6 +243,7 @@ impl AppShell {
         .detach();
 
         Fields {
+            island,
             name,
             version,
             loader,
@@ -275,6 +351,7 @@ impl AppShell {
 
     fn choose_world(&mut self, world: World, cx: &mut Context<Self>) {
         if let Some(sheet) = &mut self.home.composer
+            && matches!(sheet.content, Content::Create(_))
             && sheet.world != world
         {
             sheet.previous = Some((sheet.world, Instant::now()));
@@ -289,19 +366,35 @@ impl AppShell {
         };
         let world = sheet.world;
         let fields = match &mut sheet.content {
-            Content::Inspect(_) => return,
-            Content::Scene(id) => {
+            Content::Inspect(_) | Content::Landscape { .. } => return,
+            Content::Edit { id, name, error } => {
+                let value = name.read(cx).value().trim().to_owned();
+                *error = name_error(&value, &self.library.instances, Some(*id));
+                if error.is_some() {
+                    name.focus_handle(cx).focus(window, cx);
+                    cx.notify();
+                    return;
+                }
                 let Some(instance) = self.library.instance_mut(*id) else {
                     self.dismiss_composer(window, cx);
                     return;
                 };
-
-                if landscape(instance) != world {
-                    if let Err(error) = store::save_home_scene(instance, world.key()) {
-                        self.notify_error(tr_format!("保存地景失败：{error:#}", error = error), cx);
+                if instance.name != value {
+                    if let Err(error) = store::save_instance_name(instance, &value) {
+                        self.notify_error(
+                            tr_format!("保存实例设置失败：{error:#}", error = error),
+                            cx,
+                        );
                         return;
                     }
-                    instance.home_scene = Some(world.key().to_owned());
+                    if let Some(form) = self.detail.settings.get(id)
+                        && form.name.read(cx).value().as_ref() == instance.name
+                    {
+                        form.name.update(cx, |field, cx| {
+                            field.set_value(value.clone(), window, cx);
+                        });
+                    }
+                    instance.name = value;
                 }
 
                 self.dismiss_composer(window, cx);
@@ -311,7 +404,7 @@ impl AppShell {
         };
 
         let name = fields.name.read(cx).value().trim().to_string();
-        if !advanced && let Some(error) = name_error(&name, &self.library.instances) {
+        if !advanced && let Some(error) = name_error(&name, &self.library.instances, None) {
             fields.error = Some(error);
             fields.name.focus_handle(cx).focus(window, cx);
             cx.notify();
@@ -327,7 +420,7 @@ impl AppShell {
         }
 
         wizard.draft_name = (!name.is_empty()).then_some(name);
-        wizard.home_scene = Some(world.key().to_owned());
+        wizard.home_scene = Some(world.key());
         self.home.composer = None;
         if ready {
             self.change_wizard_step(Step::Loader, StepAction::Select, window, cx);
@@ -355,12 +448,33 @@ impl AppShell {
             return false;
         };
 
+        if let Content::Landscape {
+            image: Some(image), ..
+        } = &sheet.content
+        {
+            let _ = window.drop_image(image.clone());
+        }
         match sheet.content {
             Content::Create(_) => {
                 self.wizard = None;
-                self.home_create_focus.focus(window, cx);
+                let focus = if self.route == Route::Instances {
+                    &self.instance_list.create_focus
+                } else {
+                    &self.home_create_focus
+                };
+                focus.focus(window, cx);
             }
-            Content::Scene(_) => self.page_focus.focus(window, cx),
+            Content::Edit { id, .. } | Content::Landscape { id, .. }
+                if self.route == Route::Instances =>
+            {
+                let focus = self
+                    .instance_list
+                    .row_focus
+                    .get(&id)
+                    .unwrap_or(&self.page_focus);
+                focus.focus(window, cx);
+            }
+            Content::Edit { .. } | Content::Landscape { .. } => self.page_focus.focus(window, cx),
             Content::Inspect(_) => self.home_details_focus.focus(window, cx),
         }
         cx.notify();

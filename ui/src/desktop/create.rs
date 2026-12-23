@@ -250,9 +250,14 @@ impl AppShell {
             self.wizard = None;
         }
 
-        self.wizard
-            .get_or_insert_with(|| new_wizard(window, cx))
-            .source_focus = source_focus;
+        if self.wizard.is_none() {
+            let mut wizard = new_wizard(window, cx);
+            wizard.home_scene = Some(self.draft_island().key());
+            self.wizard = Some(wizard);
+        }
+        if let Some(wizard) = &mut self.wizard {
+            wizard.source_focus = source_focus;
+        }
         self.create_origin = origin;
         self.navigate(Route::Create, window, cx);
         self.load_game_versions(cx);

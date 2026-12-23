@@ -477,8 +477,8 @@ pub fn save_new_instance(
     Ok(destination.to_owned())
 }
 
-/// Change only the landscape. A settings draft may be open for the same record.
-pub fn save_home_scene(instance: &Instance, key: &str) -> Result<()> {
+/// Change only the name. A settings draft may be open for the same record.
+pub fn save_instance_name(instance: &Instance, name: &str) -> Result<()> {
     let directory = instance
         .directory
         .as_deref()
@@ -487,7 +487,7 @@ pub fn save_home_scene(instance: &Instance, key: &str) -> Result<()> {
     let file = directory.join(CONFIG_FILE);
     let mut config = load_matching_config(&file, instance)?;
 
-    config["home_scene"] = key.into();
+    config["name"] = name.into();
     write(&file, &config)
 }
 

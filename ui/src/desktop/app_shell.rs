@@ -316,6 +316,7 @@ impl AppShell {
             || self.dismiss_overlay(window, cx)
             || self.close_tool_dialog(window, cx)
             || self.dismiss_server_form(window, cx)
+            || self.dismiss_composer(window, cx)
             || self.exit_instance_multi_select(cx)
         {
             return true;
@@ -423,6 +424,8 @@ impl AppShell {
         if self.route != route {
             if self.route == Route::Home {
                 self.leave_home(window, cx);
+            } else if self.route == Route::Instances {
+                self.dismiss_composer(window, cx);
             }
             if route == Route::Home {
                 self.home.enter();

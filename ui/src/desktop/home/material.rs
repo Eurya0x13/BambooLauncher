@@ -19,6 +19,7 @@ pub(in crate::desktop) fn palette(cx: &App) -> Palette {
     c.text_muted = tone(0x596662, 0xaebeba);
     c.surface = tone(0xffffff, 0x1d2425);
     c.surface_raised = c.surface;
+    c.scrim = Hsla::from(rgb(0x0c1916)).opacity(1. / 3.);
     c.surface_hover = tone(0xeaece9, 0x1c2423);
     c.border = tone(0xd7dfda, 0x2e3939);
     c.border_control = tone(0xbec8c1, 0x4d5e5e);

@@ -318,6 +318,7 @@ impl AppShell {
             });
         }
 
+        copy.home_scene = Some(self.draft_island().key());
         self.notify_message(tr!("正在复制实例…"), cx);
         cx.spawn_in(window, async move |view, cx| {
             let result = cx

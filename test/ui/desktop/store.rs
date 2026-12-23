@@ -180,3 +180,24 @@ fn metadata_lock_ends_at_scope_exit_even_with_an_inherited_descriptor() -> anyho
 
     Ok(())
 }
+
+#[test]
+fn scene_survives_rename_and_reload() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join(CONFIG_FILE);
+    for scene in ["island-1-4294967295-3", "sakura"] {
+        let mut instance =
+            Instance::new(1, "Original".into(), "1.21".into(), Loader::Vanilla, None);
+        instance.home_scene = Some(scene.to_owned());
+        instance.directory = Some(root.path().to_owned());
+        write(&path, &Record::new(&instance))?;
+
+        save_instance_name(&instance, "Renamed")?;
+        let saved: Record = serde_json::from_reader(File::open(&path)?)?;
+        let loaded = saved.into_instance(2)?;
+        assert_eq!(loaded.name, "Renamed");
+        assert_eq!(loaded.home_scene.as_deref(), Some(scene));
+    }
+
+    Ok(())
+}

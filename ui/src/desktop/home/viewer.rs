@@ -244,10 +244,21 @@ impl AppShell {
             World::Mesa => tr!("赤砂哨站"),
             World::Sakura => tr!("山顶鸟居"),
             World::Autumn => tr!("秋山木屋"),
+            World::Island { .. } => tr!("地景"),
+        };
+        let shots = match world {
+            World::Island { .. } => self
+                .home
+                .scene
+                .read(cx)
+                .shot_names(world)
+                .unwrap_or(["动物", "伙伴", "地景"])
+                .map(crate::i18n::text),
+            _ => [tr!("桥上小狐"), tr!("溪中野鸭"), cabin],
         };
         let presets = row().gap(px(1.)).children(
-            [tr!("全景"), tr!("桥上小狐"), tr!("溪中野鸭"), cabin]
-                .into_iter()
+            std::iter::once(tr!("全景"))
+                .chain(shots)
                 .zip(Shot::ALL)
                 .enumerate()
                 .map(|(i, (label, target))| {

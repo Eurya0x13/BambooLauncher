@@ -89,7 +89,7 @@ impl Home {
             cx.notify();
         })
         .detach();
-        let query = input("搜索实例", window, cx, |view, _| {
+        let query = input("搜索最近游玩", window, cx, |view, _| {
             view.home.scroll.set_offset(Default::default());
             view.home
                 .rows
@@ -138,6 +138,7 @@ impl Home {
         self.pan = None;
         self.scroll.set_offset(Default::default());
         self.row_focus = None;
+        self.stats_task = None;
     }
 
     pub fn can_go_back(&self, cx: &App) -> bool {
@@ -151,6 +152,74 @@ impl Home {
 
 pub(super) fn landscape(item: &Instance) -> World {
     World::for_instance(item.home_scene.as_deref(), item.directory.as_deref())
+}
+
+fn form(seed: u32) -> u32 {
+    (seed >> 21) & 7
+}
+
+pub(super) fn scene_name(world: World) -> String {
+    match world {
+        World::Spruce => tr!("云杉山谷"),
+        World::Frost => tr!("冰封山巅"),
+        World::Mesa => tr!("赤砂峡谷"),
+        World::Sakura => tr!("樱花溪谷"),
+        World::Autumn => tr!("金秋山林"),
+        World::Island { seed, biome } => {
+            let region = match biome {
+                0 => tr!("青野"),
+                1 => tr!("雪岭"),
+                2 => tr!("沙海"),
+                3 => tr!("樱谷"),
+                4 => tr!("秋林"),
+                _ => tr!("玄岩"),
+            };
+            let place = match form(seed) {
+                0 => tr!("梯田"),
+                1 => tr!("庭院"),
+                2 => tr!("海岬"),
+                3 => tr!("瀑谷"),
+                4 => tr!("遗迹"),
+                5 => tr!("湖畔"),
+                6 if biome == 5 && seed & (1 << 24) != 0 => tr!("火山"),
+                6 => tr!("营地"),
+                _ => tr!("石拱"),
+            };
+            return format!("{region} · {place}");
+        }
+    }
+    .to_owned()
+}
+
+fn recent<'a>(
+    items: impl Iterator<Item = &'a Instance>,
+    played: impl Fn(ItemId) -> Option<i64>,
+    query: &str,
+) -> Vec<&'a Instance> {
+    // Keep the shelf bounded even when a library has thousands of entries.
+    let mut latest = Vec::with_capacity(5);
+    for item in items {
+        let Some(time) = played(item.id) else {
+            continue;
+        };
+        let index = latest.partition_point(|(other, _)| *other >= time);
+        if index < 5 {
+            if latest.len() == 5 {
+                latest.pop();
+            }
+            latest.insert(index, (time, item));
+        }
+    }
+    latest
+        .into_iter()
+        .map(|(_, item)| item)
+        .filter(|item| {
+            query.is_empty()
+                || item.name.to_lowercase().contains(query)
+                || item.version.to_lowercase().contains(query)
+                || item.loader.label().to_lowercase().contains(query)
+        })
+        .collect()
 }
 
 pub(super) fn night(cx: &App) -> bool {
@@ -249,6 +318,24 @@ fn divider(height: f32, color: Hsla) -> Div {
 }
 
 impl AppShell {
+    pub(super) fn draft_island(&self) -> World {
+        loop {
+            let candidate = World::random();
+            let World::Island { seed, .. } = candidate else {
+                unreachable!("random terrain must be an island")
+            };
+            if self
+                .library
+                .instances
+                .iter()
+                .any(|item| matches!(landscape(item), World::Island { seed: n, .. } if n == seed))
+            {
+                continue;
+            }
+            return candidate;
+        }
+    }
+
     fn playable(&self) -> impl Iterator<Item = &Instance> {
         self.library.instances.iter().filter(|entry| {
             entry.directory.is_some() && self.library.local_game_versions.contains(&entry.version)
@@ -264,14 +351,8 @@ impl AppShell {
     fn matched(&self, cx: &App) -> Vec<&Instance> {
         let search = self.home.query.read(cx).value();
         let query = search.trim().to_lowercase();
-        self.playable()
-            .filter(|item| {
-                query.is_empty()
-                    || item.name.to_lowercase().contains(&query)
-                    || item.version.to_lowercase().contains(&query)
-                    || item.loader.label().to_lowercase().contains(&query)
-            })
-            .collect()
+        let entries = &self.instance_list.organizer.entries;
+        recent(self.playable(), |id| entries.get(&id)?.played, &query)
     }
 
     pub(super) fn leave_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -358,7 +439,8 @@ impl AppShell {
         }
         let current = self.home_current().map(|entry| entry.id);
         let chosen = items.iter().position(|item| Some(item.id) == current);
-        let i = chosen.map_or(0, |i| {
+        let fallback = if delta < 0 { items.len() - 1 } else { 0 };
+        let i = chosen.map_or(fallback, |i| {
             (i as isize + delta).rem_euclid(items.len() as isize) as usize
         });
         self.select_home_instance(items[i].id, cx);
@@ -542,5 +624,47 @@ impl AppShell {
                     .child(self.home_bar(m, false, window, cx))
                     .child(body),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::catalog::Loader;
+
+    #[test]
+    fn recent_play_limits_before_search_and_ignores_unplayed() {
+        let items: Vec<_> = (0..8)
+            .map(|id| {
+                Instance::new(
+                    id,
+                    format!("Test {id}"),
+                    "1.21".into(),
+                    Loader::Vanilla,
+                    None,
+                )
+            })
+            .collect();
+        let times = [
+            None,
+            Some(5),
+            Some(2),
+            Some(7),
+            Some(1),
+            Some(4),
+            Some(6),
+            Some(6),
+        ];
+        let find = |query| {
+            recent(items.iter(), |id| times[id as usize], query)
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(find(""), [3, 6, 7, 1, 5]);
+        assert_eq!(find("test 6"), [6]);
+        assert!(find("test 2").is_empty());
+        assert!(find("test 0").is_empty());
     }
 }

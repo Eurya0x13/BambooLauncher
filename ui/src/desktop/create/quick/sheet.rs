@@ -1,13 +1,14 @@
 mod inspect;
 
 use super::*;
-use crate::design_system::{select_field_on, text_field_on};
-use crate::desktop::home::{effects, lift, night, palette, progress, shadow};
-use bamboo_ui_home::stage::still;
+use crate::design_system::SheetFields;
+use crate::design_system::{Continuous, Curve};
+use crate::desktop::home::{effects, lift, night, palette, progress, scene_name, shadow};
+use bamboo_ui_home::thumbnail::Thumbnail;
 use gpui_kit::{
-    Div, Edges, Hsla, InteractiveElement as _, ObjectFit, PathBuilder, Pixels,
-    StatefulInteractiveElement as _, StyledImage as _, base::Dialog, canvas, img,
-    linear_color_stop, linear_gradient, point, px,
+    Div, Edges, Hsla, InteractiveElement as _, PathBuilder, Pixels,
+    StatefulInteractiveElement as _, base::Dialog, canvas, linear_color_stop, linear_gradient,
+    point, px,
 };
 
 fn bare(id: &'static str, label: &'static str, compact: bool, c: Palette) -> Button {
@@ -19,19 +20,10 @@ fn bare(id: &'static str, label: &'static str, compact: bool, c: Palette) -> But
             .px(px(if compact { 3. } else { 6. }))
             .text_size(px(if compact { 13. } else { 14. }))
             .bg(c.surface_hover.opacity(f.tint))
+            .g2(Curve::Control)
             .text_color(c.text.blend(c.accent.opacity(f.tint)))
             .child(label)
     })
-}
-
-fn title(world: World) -> &'static str {
-    match world {
-        World::Spruce => tr!("云杉山谷"),
-        World::Frost => tr!("冰封山巅"),
-        World::Mesa => tr!("赤砂峡谷"),
-        World::Sakura => tr!("樱花溪谷"),
-        World::Autumn => tr!("金秋山林"),
-    }
 }
 
 fn short(world: World) -> &'static str {
@@ -41,6 +33,7 @@ fn short(world: World) -> &'static str {
         World::Mesa => tr!("赤砂"),
         World::Sakura => tr!("樱花"),
         World::Autumn => tr!("金秋"),
+        World::Island { .. } => tr!("随机"),
     }
 }
 
@@ -73,25 +66,20 @@ fn drafting_grid(color: Hsla) -> impl IntoElement {
 }
 
 impl Composer {
-    fn art(&self, compact: bool, height: f32, window: &Window, cx: &Context<AppShell>) -> Div {
+    fn art(&self, stacked: bool, compact: bool, window: &Window, cx: &Context<AppShell>) -> Div {
         let c = palette(cx);
         let world = self.world;
         let start = self.previous.map(|(_, time)| time);
         let caption = progress(start, 0., 390., window, cx);
-        let image_height = (height - if compact { 95. } else { 124. }).max(1.);
-        let artwork = |scene, alpha, y: f32| {
-            div()
-                .absolute()
-                .inset_0()
-                .top(px(y + 6.))
-                .opacity(alpha)
-                .child(
-                    img(still(scene, night(cx), false))
-                        .absolute()
-                        .w_full()
-                        .h(px(image_height))
-                        .object_fit(ObjectFit::Contain),
-                )
+        let artwork = |id: &'static str, scene, alpha| {
+            div().absolute().inset_0().opacity(alpha).child(Thumbnail {
+                card_shadow: false,
+                id: id.into(),
+                world: scene,
+                night: night(cx),
+                scale: 1.,
+                shift: 0.,
+            })
         };
 
         let entry = progress(Some(self.opened), 20., 420., window, cx);
@@ -110,16 +98,15 @@ impl Composer {
                     .h(px(15.))
                     .shadow(vec![shadow(c.shadow, 4., 30., 8.)]),
             )
-            .child(artwork(world, incoming, (1. - incoming) * 10.));
+            .child(artwork("draft-current", world, incoming));
         if let Some((old, _)) = self.previous {
             let fade = progress(start, 0., 235., window, cx);
             if fade < 1. {
-                model = model.child(artwork(old, 1. - fade, fade * 9.));
+                model = model.child(artwork("draft-old", old, 1. - fade));
             }
         }
 
-        let mut arrows = row().gap(px(4.));
-        let inspecting = matches!(self.content, Content::Inspect(_));
+        let mut trailing = row().gap(px(4.));
         if let Content::Inspect(id) = self.content {
             let link = Button::animated("fact-view", tr!("沉浸预览"), 280, move |f| {
                 row()
@@ -142,36 +129,18 @@ impl Composer {
                 view.select_home_instance(id, cx);
                 view.expand_home(true, window, cx);
             }));
-            arrows = arrows.child(link);
+            trailing = trailing.child(link);
         } else {
-            for (id, label, icon, delta) in [
-                ("scene-back", tr!("上一处地景"), IconName::ChevronLeft, -1),
-                (
-                    "scene-forward",
-                    tr!("下一处地景"),
-                    IconName::ChevronRight,
-                    1,
-                ),
-            ] {
-                let button = Button::animated(id, label, 260, move |f| {
-                    row()
-                        .size(px(31.))
-                        .justify_center()
-                        .relative()
-                        .top(px(f.depth))
-                        .border_1()
-                        .bg(c.surface_hover.opacity(f.tint))
-                        .text_color(c.text.blend(c.accent.opacity(f.tint)))
-                        .border_color(c.text_muted.opacity(0.27 + 0.45 * f.tint))
-                        .child(effects::glyph(icon, 16., 0., 1. - f.depth * 0.14))
-                })
-                .layout_scale(0.86)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.choose_world(world.step(delta), cx);
-                }));
-
-                arrows = arrows.child(button);
-            }
+            let description = match world {
+                World::Island { seed, .. } => tr_format!("种子 {}", seed),
+                _ => tr!("经典地景").to_owned(),
+            };
+            trailing = trailing.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(c.text_muted)
+                    .child(description),
+            );
         }
 
         column()
@@ -180,12 +149,27 @@ impl Composer {
             .relative()
             .overflow_hidden()
             .bg(c.surface)
+            .g2(if stacked {
+                Curve::FloatingTop
+            } else {
+                Curve::FloatingLeft
+            })
             .p(px(if compact { 18. } else { 26. }))
-            .child(div().absolute().inset_0().bg(linear_gradient(
-                157.,
-                linear_color_stop(c.accent.opacity(0.03), 0.),
-                linear_color_stop(c.accent.opacity(0.105), 1.),
-            )))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(linear_gradient(
+                        157.,
+                        linear_color_stop(c.accent.opacity(0.03), 0.),
+                        linear_color_stop(c.accent.opacity(0.105), 1.),
+                    ))
+                    .g2(if stacked {
+                        Curve::FloatingTop
+                    } else {
+                        Curve::FloatingLeft
+                    }),
+            )
             .child(drafting_grid(c.text_muted.opacity(0.052)))
             .child(
                 row()
@@ -193,26 +177,14 @@ impl Composer {
                     .text_size(px(13.))
                     .text_color(c.accent)
                     .child(effects::glyph(IconName::Package, 18., 0., 1.))
-                    .child(tr!("首页地景"))
-                    .child(div().flex_1())
-                    .when(!inspecting, |el| {
-                        el.child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(c.text_muted)
-                                .child(format!(
-                                    "{:02}    /    {:02}",
-                                    world.index() + 1,
-                                    World::ALL.len()
-                                )),
-                        )
-                    }),
+                    .child(tr!("实例地景")),
             )
             .child(model)
             .child(
                 row()
                     .gap(px(4.))
                     .justify_between()
+                    .flex_wrap()
                     .child(
                         div()
                             .min_w_0()
@@ -222,20 +194,81 @@ impl Composer {
                             .top(px((1. - caption) * 6.))
                             .text_size(px(if compact { 16. } else { 19. }))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(title(world)),
+                            .child(scene_name(world)),
                     )
-                    .child(arrows),
+                    .child(trailing),
+            )
+    }
+
+    fn landscape_panel(
+        &self,
+        image: &Option<Arc<gpui_kit::RenderImage>>,
+        cx: &Context<AppShell>,
+    ) -> Div {
+        let c = palette(cx);
+        let scene = self.world;
+        let dark = night(cx);
+        let description = match scene {
+            World::Island { seed, .. } => tr_format!("种子 {}", seed),
+            _ => tr!("经典地景").to_owned(),
+        };
+
+        let art = if let Some(image) = image {
+            bamboo_ui_home::thumbnail::fitted(image.clone()).into_any_element()
+        } else {
+            Thumbnail {
+                id: "inspect-poster".into(),
+                world: scene,
+                night: dark,
+                card_shadow: false,
+                scale: 1.,
+                shift: 0.,
+            }
+            .into_any_element()
+        };
+
+        column()
+            .flex_1()
+            .min_h_0()
+            .gap(SPACE_S3)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .bg(c.accent.opacity(0.06))
+                    .child(drafting_grid(c.text_muted.opacity(0.055)))
+                    .child(div().absolute().inset(SPACE_S3).child(art)),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(scene_name(scene)),
+                    )
+                    .child(muted(description, cx)),
             )
     }
 
     fn choices(&self, compact: bool, window: &Window, cx: &Context<AppShell>) -> Div {
         let c = palette(cx);
+        let Content::Create(fields) = &self.content else {
+            return column()
+                .gap(px(8.))
+                .child(TEXT_LABEL.apply(div().child(tr!("实例地景"))))
+                .child(muted(tr!("地景已随实例固定。"), cx));
+        };
         let selected = self.world;
-        let h = if compact { 62. } else { 85. };
-        let thumb = if compact { 36. } else { 51. };
+        let h = if compact { 65. } else { 85. };
+        let thumb = if compact { 37. } else { 51. };
         let current = progress(self.previous.map(|(_, at)| at), 0., 285., window, cx);
-        let mut choices = row().gap(px(5.)).w_full();
-        for scene in World::ALL {
+        let mut choices = row().gap(px(4.)).w_full();
+        let scenes = std::iter::once(fields.island).chain(World::ALL);
+        for (index, scene) in scenes.enumerate() {
             let active = scene == selected;
             let amount = if active {
                 current
@@ -245,28 +278,36 @@ impl Composer {
                 0.
             };
             let dark = night(cx);
-            let button = Button::animated(
-                ("choose-world", scene.index()),
-                title(scene),
-                380,
-                move |f| {
-                    let show = amount + f.tint * (1. - amount);
+            let button =
+                Button::animated(("choose-world", index), short(scene), 380, move |f| {
+                    let wash = c.surface_hover.opacity(f.tint * (1. - amount));
+                    let base = c.surface_raised.blend(wash);
+                    let veil = base.blend(c.surface_selected.opacity(amount));
                     column()
                         .w_full()
                         .h(px(h))
                         .gap(px(if compact { 0. } else { 4. }))
                         .items_center()
                         .justify_center()
-                        .bg(linear_gradient(
-                            180.,
-                            linear_color_stop(c.accent.opacity(0.), 0.),
-                            linear_color_stop(c.accent.opacity(0.12 * show), 1.),
-                        ))
-                        .border_b_2()
-                        .border_color(c.accent.opacity(amount))
+                        .relative()
+                        .bg(c.accent.opacity(amount))
+                        .g2(Curve::Control)
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bottom(px(2.))
+                                .bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(base, 0.),
+                                    linear_color_stop(veil, 1.),
+                                ))
+                                .g2(Curve::Control),
+                        )
                         .child(div().relative().w_full().flex_none().h(px(thumb)).child(
-                            bamboo_ui_home::thumbnail::Thumbnail {
-                                id: ("choice-image", scene.index()).into(),
+                            Thumbnail {
+                                card_shadow: false,
+                                id: ("choice-image", index).into(),
                                 world: scene,
                                 night: dark,
                                 scale: 1. + 0.04 * f.hover - 0.05 * f.depth,
@@ -277,23 +318,55 @@ impl Composer {
                             div()
                                 .text_size(px(12.))
                                 .line_height(px(16.))
-                                .text_color(c.text_muted.blend(c.accent.opacity(show)))
+                                .text_color(c.text_muted.blend(c.accent.opacity(amount)))
                                 .child(short(scene)),
                         )
-                },
-            )
-            .selected_in_content(active)
-            .full_width()
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.choose_world(scene, cx);
-            }));
+                })
+                .selected_in_content(active)
+                .full_width()
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.choose_world(scene, cx);
+                }));
             choices = choices.child(div().flex_1().min_w_0().child(button));
         }
 
+        let another = Button::animated("draft-another", tr!("换一座"), 280, move |f| {
+            row()
+                .h(px(if compact { 28. } else { 34. }))
+                .px(px(8.))
+                .gap(px(6.))
+                .text_size(px(14.))
+                .bg(c.surface_hover.opacity(f.tint))
+                .g2(Curve::Control)
+                .text_color(c.accent)
+                .child(effects::glyph(IconName::RefreshCw, 15., 90. * f.hover, 1.))
+                .child(tr!("换一座"))
+        })
+        .on_click(cx.listener(|view, _, _, cx| {
+            let island = view.draft_island();
+            if let Some(fields) = view.home.composer.as_mut().and_then(Composer::fields) {
+                fields.island = island;
+                view.choose_world(island, cx);
+            }
+        }));
+
         column()
-            .gap(px(if compact { 1. } else { 5. }))
-            .child(TEXT_LABEL.apply(div().child(tr!("选择地景"))))
+            .gap(px(if compact { 0. } else { 5. }))
+            .child(
+                row()
+                    .justify_between()
+                    .child(TEXT_LABEL.apply(div().child(tr!("选择地景"))))
+                    .child(another),
+            )
             .child(choices)
+            .when(f32::from(window.viewport_size().height) > 450., |el| {
+                el.child(
+                    div()
+                        .text_color(c.text_muted)
+                        .text_size(px(12.))
+                        .child(tr!("创建后将保留这座岛屿。")),
+                )
+            })
     }
 
     fn reveal(&self, order: usize, window: &Window, cx: &Context<AppShell>) -> Div {
@@ -351,6 +424,10 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Div {
         let c = palette(cx);
+        let inputs = SheetFields {
+            compact,
+            background: c.surface_raised,
+        };
         let mut body = div()
             .id("sheet-fields")
             .flex()
@@ -363,57 +440,52 @@ impl AppShell {
             .mx(px(-4.))
             .overflow_y_scroll();
         match &sheet.content {
+            Content::Landscape { image, .. } => return sheet.landscape_panel(image, cx),
             Content::Inspect(id) => return self.inspection(sheet, *id, compact, window, cx),
-            Content::Scene(id) => {
-                if let Some(instance) = self.library.instance(*id) {
+            Content::Edit { id, name, error } => {
+                let input = inputs.text("quick-name", tr!("实例名称"), name, *error, cx);
+                body = body.child(sheet.reveal(1, window, cx).child(input));
+                if let Some(item) = self.library.instance(*id) {
+                    let field = |label, value: String| {
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(TEXT_LABEL.apply(div().child(label)))
+                            .child(div().truncate().child(value))
+                    };
                     body = body.child(
-                        sheet.reveal(1, window, cx).child(
-                            column()
-                                .gap(px(6.))
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(18.))
-                                        .truncate()
-                                        .child(instance.name.clone()),
-                                )
-                                .child(muted(
-                                    format!(
-                                        "Minecraft {}   /   {}",
-                                        instance.version,
-                                        instance.loader.label()
-                                    ),
-                                    cx,
-                                )),
+                        sheet.reveal(2, window, cx).child(
+                            row()
+                                .gap(px(14.))
+                                .child(field(tr!("游戏版本"), item.version.clone()))
+                                .child(field(tr!("加载器"), item.loader.label().to_string())),
                         ),
                     );
                 }
             }
             Content::Create(fields) => {
-                let name = text_field_on(
+                let name = inputs.text(
                     "quick-name",
                     tr!("实例名称"),
                     &fields.name,
                     fields.error,
-                    c.surface_raised,
                     cx,
                 );
                 body = body.child(sheet.reveal(1, window, cx).child(name));
 
-                let game = select_field_on(
+                let game = inputs.select(
                     "quick-version",
                     tr!("游戏版本"),
                     tr!("加载中…"),
                     &fields.version,
-                    c.surface_raised,
                     cx,
                 );
-                let loader = select_field_on(
+                let loader = inputs.select(
                     "quick-loader",
                     tr!("加载器"),
                     tr!("原版"),
                     &fields.loader,
-                    c.surface_raised,
                     cx,
                 );
                 let mut selects = row()
@@ -469,10 +541,12 @@ impl AppShell {
         let sheet = self.home.composer.as_ref()?;
         let creating = matches!(sheet.content, Content::Create(_));
         let inspecting = matches!(sheet.content, Content::Inspect(_));
+        let landscape = matches!(sheet.content, Content::Landscape { .. });
         let title = match sheet.content {
             Content::Create(_) => tr!("新建实例"),
-            Content::Scene(_) => tr!("更换地景"),
+            Content::Edit { .. } => tr!("编辑实例"),
             Content::Inspect(_) => tr!("实例详情"),
+            Content::Landscape { .. } => tr!("查看地景"),
         };
         let c = palette(cx);
         let s = self.appearance.ui_scale();
@@ -480,20 +554,32 @@ impl AppShell {
         let width = f32::from(viewport.width - 2. * safe.left.max(safe.right)) - 30.;
         let height = f32::from(viewport.height - 2. * safe.bottom.max(safe.top)) - 16.;
         let compact = height / s < 460. || width / s < 680.;
-        let stacked = width / s < 600. && height / s > 455.;
-        let illustrated = stacked || width / s >= 600.;
-        let w = width.min(if stacked { 448. } else { 792. } * s).max(1.);
+        let stacked = !landscape && width / s < 600. && height / s > 455.;
+        let illustrated = !landscape && (stacked || width / s >= 600.);
+        let w = width
+            .min(
+                if landscape {
+                    590.
+                } else if stacked {
+                    448.
+                } else {
+                    792.
+                } * s,
+            )
+            .max(1.);
         let standard = if creating {
-            465.
+            505.
         } else if inspecting {
             412.
         } else {
             368.
         };
-        let h = if stacked {
+        let h = if landscape {
+            622.
+        } else if stacked {
             standard + 142.
         } else if compact {
-            if creating { 323. } else { 290. }
+            if creating { 353. } else { 300. }
         } else {
             standard
         };
@@ -506,6 +592,7 @@ impl AppShell {
                 .size(px(32.))
                 .justify_center()
                 .bg(c.surface_hover.opacity(f.tint))
+                .g2(Curve::Control)
                 .text_color(c.text.blend(c.accent.opacity(f.tint)))
                 .child(effects::glyph(
                     IconName::X,
@@ -534,7 +621,16 @@ impl AppShell {
                         div()
                             .text_size(px(if compact { 19. } else { 23. } * s))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
+                            .min_w_0()
+                            .truncate()
+                            .child(match sheet.content {
+                                Content::Landscape { id, .. } => self
+                                    .library
+                                    .instance(id)
+                                    .map(|item| item.name.clone())
+                                    .unwrap_or_else(|| title.to_owned()),
+                                _ => title.to_owned(),
+                            }),
                     )
                     .child(action),
             )
@@ -552,6 +648,8 @@ impl AppShell {
             .top(px(12. * (1. - t)))
             .opacity(0.06 + 0.94 * t)
             .bg(c.surface_raised)
+            .g2(Curve::Floating)
+            .rounded(px(17.))
             .shadow(effects::panel_shadow(cx))
             .when(illustrated, |el| {
                 el.child(
@@ -562,7 +660,7 @@ impl AppShell {
                             |e| e.w_full().h(px(art_height)),
                             |e| e.h_full().w(gpui_kit::relative(0.42)),
                         )
-                        .child(sheet.art(compact, art_height, window, cx)),
+                        .child(sheet.art(stacked, compact, window, cx)),
                 )
             })
             .child(panel);
@@ -578,13 +676,7 @@ impl AppShell {
             .on_close(cx.listener(|view, _, window, cx| {
                 view.dismiss_composer(window, cx);
             }))
-            .backdrop(
-                div()
-                    .size_full()
-                    .occlude()
-                    .bg(c.text.blend(c.accent.opacity(0.22)).opacity(0.38))
-                    .opacity(t),
-            )
+            .backdrop(div().size_full().occlude().bg(c.scrim).opacity(t))
             .popup(TEXT_BODY.apply(modal));
         Some(dialog.into_any_element())
     }

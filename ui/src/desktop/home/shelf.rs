@@ -59,9 +59,21 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         // Even a single history record can live on slow or removable storage.
-        let paths = self
-            .playable()
-            .filter(|item| target.is_none_or(|id| id == item.id))
+        let entries = &self.instance_list.organizer.entries;
+        let mut items = if self.home.list {
+            recent(self.playable(), |id| entries.get(&id)?.played, "")
+        } else {
+            Vec::new()
+        };
+        if let Some(id) = target
+            && !items.iter().any(|item| item.id == id)
+            && let Some(item) = self.library.instance(id)
+        {
+            items.push(item);
+        }
+
+        let paths = items
+            .into_iter()
             .filter_map(|item| item.directory.clone().map(|dir| (item.id, dir)))
             .collect::<Vec<_>>();
 
@@ -117,7 +129,7 @@ impl AppShell {
         let input = Input::new(&self.home.query)
             .id("home-search")
             .accessibility_id("home-search")
-            .aria_label(tr!("搜索实例"))
+            .aria_label(tr!("搜索最近游玩"))
             .appearance(false)
             .prefix(
                 div()
@@ -183,7 +195,7 @@ impl AppShell {
             .text_size(px(if narrow { 18. } else { 22. } * m.scale))
             .line_height(px(28. * m.scale))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(tr!("实例库"))
+            .child(tr!("最近游玩"))
             .child(
                 div()
                     .relative()
@@ -381,6 +393,10 @@ impl AppShell {
         let selected = ids.iter().position(|id| Some(*id) == chosen);
         let mini = m.pocket;
         let list = !mini && !m.stacked && self.home.list;
+        if list && self.home.stats_task.is_none() {
+            self.home_stats(None, cx);
+        }
+
         // Only follow a changed selection. Repainting the live scene must never
         // pull a manually scrolled list back to the current instance.
         let focus = chosen.zip(selected).filter(|_| list);
@@ -419,16 +435,30 @@ impl AppShell {
         }
 
         let content = if count == 0 {
-            let empty = self.home.query.read(cx).value().is_empty();
+            let empty = self.home.query.read(cx).value().trim().is_empty();
             row()
                 .flex_1()
                 .h(px(h))
                 .justify_center()
                 .text_color(c.text_muted)
                 .child(if empty {
-                    tr!("还没有可继续游玩的实例。")
+                    tr!("尚无游玩记录")
                 } else {
                     tr!("没有匹配的实例")
+                })
+                .when(empty && !mini, |el| {
+                    el.child(
+                        Button::labeled_icon(
+                            "recent-all",
+                            tr!("查看全部实例"),
+                            IconName::LayoutGrid,
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.clear_instance_filters(window, cx);
+                            view.navigate(Route::Instances, window, cx);
+                        })),
+                    )
                 })
                 .when(!empty, |el| {
                     el.child(
@@ -799,6 +829,7 @@ impl AppShell {
 /// A fixed canvas keeps both theme variants and the pointer target aligned.
 fn miniature(id: ItemId, world: World, dark: bool, night_mix: f32, scale: f32, shift: f32) -> Div {
     let image = |night| Thumbnail {
+        card_shadow: false,
         id: (if night { "night-tile" } else { "day-tile" }, id).into(),
         world,
         night,
