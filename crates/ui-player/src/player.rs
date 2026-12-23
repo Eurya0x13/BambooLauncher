@@ -89,6 +89,19 @@ fn blink_at(seconds: f32) -> f32 {
     spring_phase(close.min(open))
 }
 
+const GAZE_DEADZONE: f32 = 0.006;
+
+fn portrait_resolution(side: f32, scale: f32) -> u32 {
+    let physical = side * scale;
+    if physical <= 420. {
+        384
+    } else if physical <= 580. {
+        512
+    } else {
+        768
+    }
+}
+
 pub struct Player {
     atlas: Arc<image::RgbaImage>,
     model: Model,
@@ -98,6 +111,7 @@ pub struct Player {
     eyes: bool,
     blink: Option<Instant>,
     wake: Option<gpui_kit::Task<()>>,
+    render_task: Option<gpui_kit::Task<()>>,
     view: (f32, f32),
     gaze: (f32, f32),
     drag: Option<Point<Pixels>>,
@@ -105,6 +119,7 @@ pub struct Player {
     dirty: bool,
     /// The side of a large figure without its caption row.
     portrait: Option<f32>,
+    rendered_size: u32,
 }
 
 impl Player {
@@ -136,12 +151,14 @@ impl Player {
             eyes: false,
             blink: None,
             wake: None,
+            render_task: None,
             view: DEFAULT_VIEW,
             gaze: (0., 0.),
             drag: None,
             frame: None,
             dirty: true,
             portrait: None,
+            rendered_size: 0,
         }
     }
 
@@ -150,7 +167,8 @@ impl Player {
             return;
         }
 
-        self.dirty |= self.portrait.is_some() != side.is_some();
+        self.dirty |= self.portrait.is_some() != side.is_some()
+            || side.is_some_and(|next| self.portrait.is_none_or(|prev| (prev - next).abs() > 24.));
         self.portrait = side;
         cx.notify();
     }
@@ -292,15 +310,44 @@ impl Player {
     }
 
     fn look(&mut self, gaze: (f32, f32), cx: &mut Context<Self>) {
-        if self.gaze != gaze {
-            self.gaze = gaze;
-            self.dirty = true;
-            cx.notify();
+        let reset = gaze == (0., 0.);
+        let delta = (self.gaze.0 - gaze.0)
+            .abs()
+            .max((self.gaze.1 - gaze.1).abs());
+        if self.gaze == gaze || (!reset && delta < GAZE_DEADZONE) {
+            return;
+        }
+
+        self.gaze = gaze;
+        self.dirty = true;
+        cx.notify();
+    }
+
+    fn schedule_blink(&mut self, animate: bool, cx: &mut Context<Self>) {
+        if self.turn.is_some() || self.blink.is_some() {
+            return;
+        }
+
+        if animate && self.eyes && self.wake.is_none() && self.view.0.cos() > 0. {
+            // No frame loop between blinks. Dropping the player cancels the timer.
+            self.wake = Some(cx.spawn(async move |player, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(3650))
+                    .await;
+                let _ = player.update(cx, |p, cx| {
+                    p.wake = None;
+
+                    if p.drag.is_none() && p.view.0.cos() > 0. {
+                        p.blink = Some(Instant::now());
+                        cx.notify();
+                    }
+                });
+            }));
         }
     }
 
-    // Coalesce input into the next paint. The atlas is already decoded, so
-    // switching skins needs neither a worker round-trip nor a second redraw.
+    // Coalesce input into the next paint. Small previews render synchronously;
+    // large stage portraits rasterize off the UI thread so pointer motion stays smooth.
     fn update_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.atlas.is_empty() {
             return;
@@ -311,7 +358,17 @@ impl Player {
             self.finish_motion();
         }
 
-        if !self.dirty && self.turn.is_none() && self.blink.is_none() {
+        let target_size = self
+            .portrait
+            .map_or(384, |side| portrait_resolution(side, window.scale_factor()));
+        let needs_upgrade = self.frame.is_some() && self.rendered_size != target_size;
+
+        if !self.dirty && !needs_upgrade && self.turn.is_none() && self.blink.is_none() {
+            return;
+        }
+
+        if target_size > 384 && self.render_task.is_some() {
+            self.dirty = true;
             return;
         }
 
@@ -382,40 +439,61 @@ impl Player {
             .as_ref()
             .and_then(|turn| turn.previous.as_ref())
             .map_or((&self.atlas, self.model), |(atlas, model)| (atlas, *model));
-        let render = if self.portrait.is_some() {
-            model::portrait
-        } else {
-            model::render
-        };
-        let image = render(
+
+        if target_size > 384 && self.frame.is_some() {
+            let atlas = atlas.clone();
+            let cape = self.cape.clone();
+            let work = cx.background_executor().spawn(async move {
+                let cape_rgba = cape.as_deref().map(skin::CapeTexture::rgba);
+                let image = if target_size >= 768 {
+                    model::portrait(&atlas, model, cape_rgba, pose)
+                } else {
+                    model::portrait_medium(&atlas, model, cape_rgba, pose)
+                };
+
+                Arc::new(RenderImage::new(vec![image::Frame::new(image)]))
+            });
+            self.render_task = Some(cx.spawn_in(window, async move |player, cx| {
+                let frame = work.await;
+                let _ = player.update_in(cx, |this, window, cx| {
+                    this.render_task = None;
+                    this.rendered_size = target_size;
+                    if let Some(old) = this.frame.replace(frame) {
+                        cx.drop_image(old, Some(window));
+                    }
+
+                    let animate = window.is_window_active() && !cx.reduce_motion();
+                    this.schedule_blink(animate, cx);
+
+                    // Raster completion runs outside paint. Notify the player directly so
+                    // the next render advances any active turn or blink.
+                    cx.notify();
+                });
+            }));
+            return;
+        }
+
+        // First portrait frame renders quickly at 384px for zero blank flash, then upgrades async.
+        let image = model::render(
             atlas,
             model,
             self.cape.as_deref().map(skin::CapeTexture::rgba),
             pose,
         );
         let frame = Arc::new(RenderImage::new(vec![image::Frame::new(image)]));
+        self.rendered_size = 384;
 
         if let Some(old) = self.frame.replace(frame) {
             cx.drop_image(old, Some(window));
         }
 
-        if self.turn.is_some() || self.blink.is_some() {
+        if target_size > 384 {
+            self.dirty = true;
             window.request_animation_frame();
-        } else if animate && self.eyes && self.wake.is_none() && self.view.0.cos() > 0. {
-            // No frame loop between blinks. Dropping the player cancels the timer.
-            self.wake = Some(cx.spawn(async move |player, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(3650))
-                    .await;
-                let _ = player.update(cx, |p, cx| {
-                    p.wake = None;
-
-                    if p.drag.is_none() && p.view.0.cos() > 0. {
-                        p.blink = Some(Instant::now());
-                        cx.notify();
-                    }
-                });
-            }));
+        } else if self.turn.is_some() || self.blink.is_some() {
+            window.request_animation_frame();
+        } else {
+            self.schedule_blink(animate, cx);
         }
     }
 }
@@ -594,5 +672,13 @@ mod tests {
         assert_eq!(blink_at(0.08), 1.);
         assert_eq!(blink_at(0.18), 0.);
         assert!((shortest(PI * 6. - 0.2) + 0.2).abs() < 0.00001);
+    }
+
+    #[test]
+    fn portrait_resolution_scales_with_physical_side() {
+        assert_eq!(portrait_resolution(320., 1.), 384);
+        assert_eq!(portrait_resolution(520., 1.), 512);
+        assert_eq!(portrait_resolution(520., 1.5), 768);
+        assert_eq!(portrait_resolution(680., 1.), 768);
     }
 }

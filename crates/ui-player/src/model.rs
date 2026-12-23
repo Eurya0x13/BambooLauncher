@@ -535,6 +535,16 @@ pub(crate) fn portrait(
     render_at::<768>(atlas, model, cape, pose)
 }
 
+/// Medium-resolution portrait for 1x desktop displays and interactive updates.
+pub(crate) fn portrait_medium(
+    atlas: &RgbaImage,
+    model: Model,
+    cape: Option<&RgbaImage>,
+    pose: Pose,
+) -> RgbaImage {
+    render_at::<512>(atlas, model, cape, pose)
+}
+
 pub fn thumbnail(atlas: &RgbaImage, model: Model) -> RgbaImage {
     let (yaw, pitch) = super::player::DEFAULT_VIEW;
 
