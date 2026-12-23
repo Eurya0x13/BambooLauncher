@@ -20,12 +20,10 @@ pub use button::{
     Button, ButtonState, ButtonVariant, ControlSize, control_glyph, icon, inline_icon, play_icon,
     scaled_icon, sized_icon,
 };
-#[cfg(not(target_os = "android"))]
-pub use controls::progress_fill;
 pub use controls::{
     Divider, StatusTone, checkbox, checkbox_mark, choice_mark, labeled_checkbox, list_scrollbar,
-    loading_indicator, loading_spinner, progress, scrollable, status, status_text, tabs, tag,
-    toggle,
+    loading_indicator, loading_spinner, progress, progress_fill, scrollable, status, status_text,
+    tabs, tag, toggle,
 };
 pub use curve::{Continuous, Curve};
 #[cfg(not(target_os = "android"))]
