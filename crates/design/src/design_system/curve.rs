@@ -1,9 +1,90 @@
 //! Match CSS corner-shape: superellipse(1.44) on the visible face only.
 use super::tokens::*;
 use gpui_kit::{
-    Bounds, Hsla, ParentElement, PathBuilder, Pixels, Styled, Window, canvas, point, px,
+    Bounds, Hsla, ParentElement, Path, PathBuilder, Pixels, Styled, Window, canvas, point, px,
 };
-use std::sync::LazyLock;
+use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PathKey {
+    origin: [u32; 2],
+    size: [u32; 2],
+    radii: [u32; 4],
+    stroke: u32,
+}
+
+impl PathKey {
+    fn new(rect: Bounds<Pixels>, radii: [f32; 4], stroke: Option<f32>) -> Self {
+        Self {
+            origin: [
+                f32::from(rect.origin.x).to_bits(),
+                f32::from(rect.origin.y).to_bits(),
+            ],
+            size: [
+                f32::from(rect.size.width).to_bits(),
+                f32::from(rect.size.height).to_bits(),
+            ],
+            radii: radii.map(f32::to_bits),
+            stroke: stroke.map_or(0, |width| width.to_bits().max(1)),
+        }
+    }
+}
+
+struct PathCache {
+    newer: HashMap<PathKey, Path>,
+    older: HashMap<PathKey, Path>,
+}
+
+impl PathCache {
+    const LIMIT: usize = 1024;
+
+    fn new() -> Self {
+        Self {
+            newer: HashMap::new(),
+            older: HashMap::new(),
+        }
+    }
+
+    fn get_or_build(
+        &mut self,
+        rect: Bounds<Pixels>,
+        radii: [f32; 4],
+        stroke: Option<Pixels>,
+    ) -> Option<Path> {
+        let key = PathKey::new(rect, radii, stroke.map(f32::from));
+        if let Some(path) = self.newer.get(&key) {
+            return Some(path.clone());
+        }
+        if let Some((k, path)) = self.older.remove_entry(&key) {
+            self.insert(k, path.clone());
+            return Some(path);
+        }
+
+        let (mut builder, inset) = match stroke {
+            Some(width) => (PathBuilder::stroke(width), f32::from(width) * 0.5),
+            None => (PathBuilder::fill(), 0.),
+        };
+        outline(&mut builder, rect, radii, inset);
+        let built = builder.build().ok()?;
+        self.insert(key, built.clone());
+        Some(built)
+    }
+
+    fn insert(&mut self, key: PathKey, path: Path) {
+        if self.newer.len() >= Self::LIMIT {
+            self.older = std::mem::take(&mut self.newer);
+        }
+        self.newer.insert(key, path);
+    }
+}
+
+thread_local! {
+    static PATH_CACHE: RefCell<PathCache> = RefCell::new(PathCache::new());
+}
+
+fn cached_path(rect: Bounds<Pixels>, radii: [f32; 4], stroke: Option<Pixels>) -> Option<Path> {
+    PATH_CACHE.with_borrow_mut(|cache| cache.get_or_build(rect, radii, stroke))
+}
 
 #[derive(Clone, Copy)]
 pub enum Curve {
@@ -22,9 +103,7 @@ pub enum Curve {
 
 impl Curve {
     pub fn paint(self, rect: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-        let mut path = PathBuilder::fill();
-        outline(&mut path, rect, self.radii(), 0.);
-        if let Ok(shape) = path.build() {
+        if let Some(shape) = cached_path(rect, self.radii(), None) {
             window.paint_path(shape, color);
         }
     }
@@ -116,19 +195,15 @@ pub trait Continuous: Styled + ParentElement {
                     return;
                 }
 
-                if let Some(fill) = bg {
-                    let mut path = PathBuilder::fill();
-                    outline(&mut path, bounds, radii, 0.);
-                    if let Ok(shape) = path.build() {
-                        window.paint_path(shape, fill);
-                    }
+                if let Some(fill) = bg
+                    && let Some(shape) = cached_path(bounds, radii, None)
+                {
+                    window.paint_path(shape, fill);
                 }
-                if let Some(color) = border.filter(|color| color.a > 0.) {
-                    let mut path = PathBuilder::stroke(width);
-                    outline(&mut path, bounds, radii, f32::from(width) * 0.5);
-                    if let Ok(shape) = path.build() {
-                        window.paint_path(shape, color);
-                    }
+                if let Some(color) = border.filter(|color| color.a > 0.)
+                    && let Some(shape) = cached_path(bounds, radii, Some(width))
+                {
+                    window.paint_path(shape, color);
                 }
             },
         )
@@ -163,5 +238,18 @@ mod tests {
         assert_eq!(Curve::Top.radii(), [18., 18., 0., 0.]);
         assert_eq!(Curve::FloatingLeft.radii(), [21., 0., 0., 21.]);
         assert_eq!(Curve::FloatingTop.radii(), [21., 21., 0., 0.]);
+    }
+
+    #[test]
+    fn path_cache_reuses_identical_shapes_and_separates_strokes() {
+        let mut cache = PathCache::new();
+        let rect = Bounds::new(point(px(12.), px(24.)), gpui_kit::size(px(140.), px(42.)));
+        let radii = Curve::Control.radii();
+        assert!(cache.get_or_build(rect, radii, None).is_some());
+        assert_eq!(cache.newer.len(), 1);
+        assert!(cache.get_or_build(rect, radii, None).is_some());
+        assert_eq!(cache.newer.len(), 1);
+        assert!(cache.get_or_build(rect, radii, Some(px(1.))).is_some());
+        assert_eq!(cache.newer.len(), 2);
     }
 }

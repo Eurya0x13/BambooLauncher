@@ -37,6 +37,7 @@ struct Notice {
     message: String,
     tone: StatusTone,
     shown_at: Instant,
+    closing_at: Option<Instant>,
 }
 
 pub(super) use bamboo_ui_model::Route;
@@ -458,12 +459,38 @@ impl AppShell {
             message,
             tone,
             shown_at: Instant::now(),
+            closing_at: None,
         });
         self.notice_timer = Some(cx.spawn(async |view, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
+            let animate = view
+                .update(cx, |view, cx| {
+                    if cx.reduce_motion() {
+                        view.notice = None;
+                        cx.notify();
+                        return false;
+                    }
+                    if let Some(notice) = &mut view.notice {
+                        notice.closing_at = Some(Instant::now());
+                        cx.notify();
+                        return true;
+                    }
+                    false
+                })
+                .unwrap_or(false);
+            if !animate {
+                return;
+            }
+            cx.background_executor().timer(MOTION_FAST).await;
             let _ = view.update(cx, |view, cx| {
-                view.notice = None;
-                cx.notify();
+                if view
+                    .notice
+                    .as_ref()
+                    .is_some_and(|notice| notice.closing_at.is_some())
+                {
+                    view.notice = None;
+                    cx.notify();
+                }
             });
         }));
         cx.notify();
@@ -797,12 +824,23 @@ impl Render for AppShell {
                         .children(self.notice.as_ref().map(|notice| {
                             let now = Instant::now();
                             let tone = notice.tone.color(colors);
+                            let exit = notice.closing_at.map(|started| {
+                                let t = motion_progress(started, now, MOTION_FAST);
+                                if t < 1. && !cx.reduce_motion() {
+                                    window.request_animation_frame();
+                                }
+                                1. - t
+                            });
 
                             panel()
                                 .px(SPACE_S3)
                                 .py(SPACE_S2)
+                                .when_some(exit.filter(|_| !cx.reduce_motion()), |panel, t| {
+                                    popup_entry(panel, t)
+                                })
                                 .when(
-                                    !cx.reduce_motion()
+                                    exit.is_none()
+                                        && !cx.reduce_motion()
                                         && now.duration_since(notice.shown_at) < MOTION_FAST,
                                     |panel| {
                                         window.request_animation_frame();

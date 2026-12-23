@@ -1,8 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::base::Button as BaseButton;
 use gpui_kit::base::{ElementExt as _, is_mobile};
@@ -127,12 +123,12 @@ impl ButtonColors {
 
                 Self {
                     background: match variant {
-                        ButtonVariant::Secondary => colors.surface,
+                        ButtonVariant::Secondary => colors.surface_raised,
                         _ => transparent,
                     },
                     foreground: colors.text,
                     border: match variant {
-                        ButtonVariant::Ghost => transparent,
+                        ButtonVariant::Secondary | ButtonVariant::Ghost => transparent,
                         _ => colors.border_control,
                     },
                     hover,
@@ -166,23 +162,9 @@ enum SelectionStyle {
     Content,
 }
 
-/// Small controls use an optical weight of their own. Keep a stable SVG path so
-/// GPUI can reuse its rasterized mask across rows, colors and repaints.
+/// Keep the original SVG stroke and view box at every control size.
 pub fn control_glyph(name: IconName, size: Pixels) -> Icon {
-    if size > gpui_kit::px(20.) {
-        return Icon::new(name);
-    }
-
-    thread_local! {
-        static PATHS: RefCell<HashMap<IconName, SharedString>> = RefCell::default();
-    }
-    let path = PATHS.with_borrow_mut(|paths| {
-        paths
-            .entry(name)
-            .or_insert_with(|| format!("bamboo-small/{}", name.path()).into())
-            .clone()
-    });
-    Icon::default().path(path)
+    Icon::new(name).size(ui_length(size))
 }
 
 pub fn icon(name: IconName) -> impl IntoElement {
@@ -194,7 +176,7 @@ pub fn scaled_icon(name: IconName, scale: f32) -> impl IntoElement {
 }
 
 pub fn sized_icon(name: IconName, size: Pixels) -> impl IntoElement {
-    control_glyph(name, size).size(ui_length(size))
+    control_glyph(name, size)
 }
 
 pub fn inline_icon(name: IconName) -> impl IntoElement {
@@ -348,13 +330,7 @@ impl Button {
     ) -> Self {
         let width = ICON_INLINE * scale;
 
-        Self::labeled_glyph(
-            id,
-            label,
-            control_glyph(glyph, width).size(ui_length(width)),
-            width,
-        )
-        .layout_scale(scale)
+        Self::labeled_glyph(id, label, control_glyph(glyph, width), width).layout_scale(scale)
     }
 
     pub fn labeled_glyph(
@@ -695,7 +671,7 @@ impl RenderOnce for Button {
         let inset_face = curved || (depth != 0. && !compact_topbar && !list_row);
 
         let painted = |color| {
-            if inset_face {
+            if inset_face || custom {
                 transparent_black()
             } else {
                 color

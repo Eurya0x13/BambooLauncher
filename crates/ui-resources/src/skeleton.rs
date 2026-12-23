@@ -29,6 +29,7 @@ fn bar(width: f32, height: f32, cx: &App) -> Div {
         .w(relative(width))
         .h(ui_length(px(height)))
         .flex_shrink_0()
+        .rounded(RADIUS_CHIP)
         .bg(palette(cx).text.opacity(0.13))
 }
 
@@ -36,6 +37,7 @@ fn thumbnail(cx: &App) -> Div {
     div()
         .size(RESOURCE_RESULT_THUMBNAIL_SIZE)
         .flex_shrink_0()
+        .rounded(RADIUS_CONTROL)
         .bg(palette(cx).text.opacity(0.11))
 }
 

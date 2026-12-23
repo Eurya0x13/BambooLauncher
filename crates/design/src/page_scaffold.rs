@@ -65,6 +65,7 @@ pub struct PageScaffold {
     id: ElementId,
     title: SharedString,
     large_title: bool,
+    panel_title: bool,
     padding: Pixels,
     frame_width: Option<Pixels>,
     header_top: Pixels,
@@ -242,6 +243,7 @@ impl PageScaffold {
             id: id.into(),
             title: title.into(),
             large_title: false,
+            panel_title: false,
             padding,
             frame_width: None,
             header_top: DESKTOP_PAGE_TOP_PADDING,
@@ -287,6 +289,11 @@ impl PageScaffold {
 
     pub fn body_bottom(mut self, padding: Pixels) -> Self {
         self.body_bottom = padding;
+        self
+    }
+
+    pub fn panel_title(mut self) -> Self {
+        self.panel_title = true;
         self
     }
 
@@ -444,7 +451,14 @@ impl RenderOnce for PageScaffold {
             })
             .child(self.title);
 
-        let heading = if child_page && self.short {
+        let heading = if self.panel_title {
+            div().child(
+                title
+                    .text_size(ui_length(gpui_kit::px(20.)))
+                    .line_height(ui_length(gpui_kit::px(28.)))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD),
+            )
+        } else if child_page && self.short {
             div().child(TEXT_H3.apply(title))
         } else {
             div().child(TEXT_H1.apply(title).when(self.large_title, |title| {

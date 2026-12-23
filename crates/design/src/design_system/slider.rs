@@ -4,11 +4,13 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, relative,
+    App, BoxShadow, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, point, px, relative,
 };
 
-use super::{Appearance, controls::focus_outline, palette, tokens::*};
+use std::time::Duration;
+
+use super::{Appearance, controls::focus_outline, palette, press, tokens::*};
 
 pub fn square_slider(
     state: &Entity<SliderState>,
@@ -44,6 +46,18 @@ impl RenderOnce for SquareSlider {
         let position = relative(self.state.read(cx).percentage().end);
         let focus = self.focus.clone();
         let disabled = self.disabled;
+        let (motion, sensor) = press::feedback(
+            ("slider-motion", self.state.entity_id()).into(),
+            Duration::from_millis(220),
+            cx.reduce_motion(),
+            window,
+            cx,
+        );
+        let lift = if disabled {
+            0.
+        } else {
+            (motion.hover * 0.65 + motion.depth.max(0.) * 0.6).min(1.)
+        };
 
         let paint = |color: gpui_kit::Hsla| {
             if disabled {
@@ -54,7 +68,7 @@ impl RenderOnce for SquareSlider {
             }
         };
 
-        let fill = colors.memory_used;
+        let fill = colors.accent;
         let track_color = match Appearance::current(cx) {
             Appearance::Light => colors.surface_pressed,
             Appearance::Dark => colors.surface.blend(colors.surface_selected.opacity(0.8)),
@@ -62,6 +76,9 @@ impl RenderOnce for SquareSlider {
         let focused = !disabled
             && focus.is_focused(window)
             && (window.last_input_was_keyboard() || window.is_a11y_active());
+        let thumb_size = px(5.) + px(1.5 * lift);
+        let height = px(14.);
+        let grip = px(28.) + px(2. * lift);
         let thumb = SliderThumb::new(&self.state)
             .disabled(disabled)
             .when(!disabled, |thumb| {
@@ -73,26 +90,34 @@ impl RenderOnce for SquareSlider {
             })
             .absolute()
             .left(position)
-            .ml(-(SLIDER_THUMB_SIZE / 2.))
-            .top((LINEAR_TRACK_HEIGHT - SLIDER_THUMB_SIZE) / 2.)
-            .size(SLIDER_THUMB_SIZE)
-            .rounded_full()
-            .border(STROKE_FOCUS)
-            .border_color(colors.surface)
-            .bg(paint(fill))
+            .ml(-(thumb_size / 2.))
+            .top((height - grip) / 2.)
+            .w(thumb_size)
+            .h(grip)
+            .rounded(px(3.))
+            .bg(paint(colors.text))
+            .when(lift > 0.02, |thumb| {
+                thumb.shadow(vec![BoxShadow {
+                    color: colors.shadow.opacity(0.18 * lift),
+                    offset: point(px(0.), px(2. * lift)),
+                    blur_radius: px(4. * lift),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+            })
             .when(focused, |thumb| {
                 thumb.child(focus_outline(colors.focus_ring).rounded_full())
             });
         let track = div()
             .absolute()
             .inset_0()
-            .rounded_full()
+            .rounded(px(4.))
             .bg(paint(track_color))
-            .child(div().h_full().w(position).rounded_full().bg(paint(fill)));
+            .child(div().h_full().w(position).rounded(px(4.)).bg(paint(fill)));
         let indicator = SliderIndicator::new(&self.state)
             .relative()
             .w_full()
-            .h(LINEAR_TRACK_HEIGHT)
+            .h(height)
             .child(track)
             .child(thumb);
 
@@ -104,21 +129,25 @@ impl RenderOnce for SquareSlider {
             .child(
                 SliderTrack::new(&self.state)
                     .disabled(disabled)
+                    .relative()
                     .flex()
                     .items_center()
                     .w_full()
                     .when(!disabled, |track| {
-                        track.capture_any_mouse_down(move |event, window, cx| {
-                            if event.button == MouseButton::Left {
-                                self.focus.focus(window, cx);
-                            }
-                        })
+                        track
+                            .cursor_pointer()
+                            .capture_any_mouse_down(move |event, window, cx| {
+                                if event.button == MouseButton::Left {
+                                    self.focus.focus(window, cx);
+                                }
+                            })
                     })
                     .h(if is_mobile() {
                         CONTROL_ANDROID_MIN_TARGET_DP
                     } else {
                         BUTTON_MEDIUM
                     })
+                    .child(sensor)
                     .child(indicator),
             )
     }

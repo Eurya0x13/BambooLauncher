@@ -1,0 +1,128 @@
+use super::{Button, Continuous, Curve, Spring, tokens::Palette};
+use gpui_kit::{App, Div, ElementId, SharedString, Styled, Window};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct NavigationMarker(Cell<Option<Ink>>);
+
+pub struct MarkerFrame {
+    pub left: f32,
+    pub width: f32,
+}
+
+impl MarkerFrame {
+    /// Both navigation strips use the same hover, press and label transition.
+    pub fn button(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        bounds: [f32; 2],
+        active: bool,
+        c: Palette,
+        content: impl FnOnce(f32) -> Div + 'static,
+    ) -> Button {
+        let cover = self.coverage(bounds[0], bounds[1]);
+
+        Button::animated(id, label, 340, move |f| {
+            let rest = c.text_muted.blend(c.text.opacity(f.tint));
+
+            content(f.depth)
+                .bg(c.surface_hover.opacity(f.hover * (1. - cover)))
+                .g2(Curve::Control)
+                .text_color(rest.blend(c.canvas.opacity(cover)))
+        })
+        .selected_in_content(active)
+    }
+
+    fn coverage(&self, left: f32, width: f32) -> f32 {
+        let shared = (self.left + self.width).min(left + width) - self.left.max(left);
+        (shared / width).clamp(0., 1.)
+    }
+}
+
+impl NavigationMarker {
+    /// Keep the marker moving from its current position, even on rapid reversals.
+    pub fn frame(&self, target: Option<[f32; 2]>, window: &Window, cx: &App) -> MarkerFrame {
+        let now = Instant::now();
+        let last = self.0.get();
+        let goal = target.unwrap_or_else(|| {
+            let [left, width] = last.map_or([0.; 2], Ink::goal);
+            [left + width * 0.5, 0.]
+        });
+        let ink = Ink::change(last, goal, now, cx.reduce_motion());
+        self.0.set(Some(ink));
+        if ink.0.iter().any(|track| track.moving(now)) {
+            window.request_animation_frame();
+        }
+        let [left, width] = ink.sample(now);
+        MarkerFrame {
+            left,
+            width: width.max(0.),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Ink([Spring; 2]);
+
+impl Ink {
+    fn sample(self, now: Instant) -> [f32; 2] {
+        self.0.map(|track| track.position(now))
+    }
+
+    fn goal(self) -> [f32; 2] {
+        self.0.map(Spring::target)
+    }
+
+    fn change(last: Option<Self>, goal: [f32; 2], now: Instant, snap: bool) -> Self {
+        if let Some(last) = last
+            && !snap
+        {
+            return Self(std::array::from_fn(|i| {
+                let duration = Duration::from_millis([420, 340][i]);
+                last.0[i].aim(goal[i], now, duration)
+            }));
+        }
+        Self(goal.map(|value| Spring::rest(value, now)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn marker_crossing_two_sections_splits_the_highlight() {
+        let frame = MarkerFrame {
+            left: 84.,
+            width: 120.,
+        };
+
+        assert!((frame.coverage(4., 120.) - 1. / 3.).abs() < 1e-6);
+        assert!((frame.coverage(124., 120.) - 2. / 3.).abs() < 1e-6);
+        assert_eq!(frame.coverage(244., 120.), 0.);
+    }
+
+    #[test]
+    fn retarget_preserves_position_and_width() {
+        let start = Instant::now();
+        let home = Ink::change(None, [0., 38.], start, false);
+        let last = Ink::change(Some(home), [220., 68.], start, false);
+        let mid = start + Duration::from_millis(97);
+        let current = last.sample(mid);
+        assert!(current[0] > 0. && current[0] < 220.);
+        assert!(current[1] > 38. && current[1] < 68.);
+        let target = [75., 38.];
+        let next = Ink::change(Some(last), target, mid, false);
+        assert_eq!(next.sample(mid), current);
+        assert_eq!(next.sample(mid + Duration::from_millis(420)), target);
+        assert_eq!(
+            Ink::change(Some(last), target, mid, true).sample(mid),
+            target
+        );
+    }
+}

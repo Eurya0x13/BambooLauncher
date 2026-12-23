@@ -1,16 +1,16 @@
-use std::{cell::Cell, rc::Rc, time::Instant};
+use std::{cell::Cell, rc::Rc, time::Duration, time::Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, Switch, Tab, Tabs};
-use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, checkbox::Checkbox, scroll::Scrollbar, spinner::Spinner,
-};
+use gpui_kit::component::{Icon, Sizable as _, scroll::Scrollbar, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, UniformList, UniformListScrollHandle, Window,
-    canvas, div, fill, point, relative, size, transparent_black,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, Div, ElementId, FontWeight,
+    Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathBuilder,
+    Pixels, Refineable as _, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, UniformList,
+    UniformListScrollHandle, Window, accesskit::Toggled, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, px, relative, size, transparent_black, white,
 };
 
 use super::{
@@ -19,6 +19,32 @@ use super::{
     palette,
     tokens::*,
 };
+
+/// An inset separator. Edge variants overlay a relatively positioned row.
+#[derive(IntoElement)]
+pub enum Divider {
+    Top,
+    Bottom,
+    Inline,
+}
+
+impl RenderOnce for Divider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = palette(cx);
+        let opacity = if c.canvas.l < 0.5 { 0.11 } else { 0.085 };
+        let line = div()
+            .flex_none()
+            .w_full()
+            .h(px(1. / window.scale_factor()))
+            .bg(c.text.opacity(opacity));
+
+        match self {
+            Self::Top => line.absolute().left_0().top_0(),
+            Self::Bottom => line.absolute().left_0().bottom_0(),
+            Self::Inline => line,
+        }
+    }
+}
 
 pub fn tabs(
     id: &'static str,
@@ -271,17 +297,169 @@ pub fn checkbox(
     mixed: bool,
     disabled: bool,
     on_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-) -> Checkbox {
-    Checkbox::new(id)
-        .accessibility_label(label)
-        .checked(checked)
-        .indeterminate(mixed)
-        .disabled(disabled)
-        .min_h(CONTROL_DESKTOP_MIN_TARGET)
-        .min_w(CONTROL_DESKTOP_MIN_TARGET)
-        .items_center()
-        .justify_center()
-        .on_change(on_change)
+) -> CheckBox {
+    CheckBox {
+        id: id.into(),
+        label: label.into(),
+        checked,
+        mixed,
+        disabled,
+        on_change: Rc::new(on_change),
+        style: StyleRefinement::default(),
+        children: Vec::new(),
+    }
+    .min_h(CONTROL_DESKTOP_MIN_TARGET)
+    .min_w(CONTROL_DESKTOP_MIN_TARGET)
+    .items_center()
+    .justify_center()
+}
+
+type CheckHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct CheckBox {
+    id: ElementId,
+    label: SharedString,
+    checked: bool,
+    mixed: bool,
+    disabled: bool,
+    on_change: CheckHandler,
+    style: StyleRefinement,
+    children: Vec<AnyElement>,
+}
+
+impl gpui_kit::Styled for CheckBox {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl gpui_kit::ParentElement for CheckBox {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+fn check_glyph(side: Pixels, amount: f32, mixed: bool, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            if amount <= 0.01 {
+                return;
+            }
+
+            let s = f32::from(side);
+            let xy = |x: f32, y: f32| bounds.origin + point(px(s * x), px(s * y));
+            let mut path = PathBuilder::stroke(px((s * 0.125).max(1.5)));
+            if mixed {
+                let half = 0.27 * amount;
+                path.move_to(xy(0.5 - half, 0.5));
+                path.line_to(xy(0.5 + half, 0.5));
+            } else {
+                let a = (amount * 2.6).min(1.);
+                let b = (amount * 1.65 - 0.65).max(0.);
+                path.move_to(xy(0.21, 0.51));
+                path.line_to(xy(0.21 + 0.20 * a, 0.51 + 0.20 * a));
+                if b > 0. {
+                    path.line_to(xy(0.41 + 0.38 * b, 0.71 - 0.40 * b));
+                }
+            }
+
+            if let Ok(shape) = path.build() {
+                window.paint_path(shape, color.opacity(amount.clamp(0., 1.)));
+            }
+        },
+    )
+    .size(side)
+}
+
+impl RenderOnce for CheckBox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = palette(cx);
+        let active = self.checked || self.mixed;
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let show_focus = !self.disabled
+            && focus.is_focused(window)
+            && (window.last_input_was_keyboard() || window.is_a11y_active());
+        let amount = selection_amount(
+            (self.id.clone(), "checkbox-fill").into(),
+            active,
+            window,
+            cx,
+        );
+        let (surface, border, ink) = if self.disabled {
+            (
+                colors.surface_disabled,
+                colors.border_control,
+                colors.text_disabled,
+            )
+        } else {
+            (
+                colors.surface.blend(colors.accent.opacity(amount)),
+                colors.border_control.blend(colors.accent.opacity(amount)),
+                colors.on_accent,
+            )
+        };
+        let box_size = ICON_SMALL;
+        let indicator = div()
+            .relative()
+            .flex_shrink_0()
+            .size(box_size)
+            .flex()
+            .items_center()
+            .justify_center()
+            .border(STROKE_CONTROL)
+            .border_color(border)
+            .bg(surface)
+            .g2_stroke(Curve::Thumb, STROKE_CONTROL)
+            .child(check_glyph(
+                box_size,
+                amount,
+                self.mixed && !self.checked,
+                ink,
+            ))
+            .when(show_focus, |box_el| {
+                box_el.child(focus_outline(colors.focus_ring).g2_stroke(Curve::Focus, STROKE_FOCUS))
+            });
+        let next = !self.checked;
+        let on_click = Rc::clone(&self.on_change);
+        let on_key = self.on_change;
+        let disabled = self.disabled;
+
+        let toggled = if self.mixed && !self.checked {
+            Toggled::Mixed
+        } else if self.checked {
+            Toggled::True
+        } else {
+            Toggled::False
+        };
+        let mut root = div()
+            .id(self.id)
+            .role(Role::CheckBox)
+            .aria_label(self.label)
+            .aria_toggled(toggled)
+            .flex()
+            .flex_row()
+            .track_focus(&focus)
+            .when(!disabled, |el| {
+                el.cursor_pointer()
+                    .on_click(move |_, window, cx| on_click(&next, window, cx))
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        if key == "space" || key == "enter" {
+                            cx.stop_propagation();
+                            on_key(&next, window, cx);
+                        }
+                    })
+            })
+            .child(indicator)
+            .children(self.children);
+        root.style().refine(&self.style);
+        root
+    }
 }
 
 pub fn labeled_checkbox(
@@ -305,13 +483,13 @@ pub fn choice_mark(selected: bool, cx: &App) -> Div {
 
     div()
         .size(ICON_SMALL)
-        .rounded(RADIUS_SM)
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
         .when(selected, |mark| {
             mark.bg(colors.accent)
+                .g2(Curve::Thumb)
                 .text_color(colors.on_accent)
                 .child(Icon::new(IconName::Check).with_size(SPACE_S3))
         })
@@ -321,6 +499,7 @@ pub fn checkbox_mark(checked: bool, cx: &App) -> Div {
     choice_mark(checked, cx).when(!checked, |mark| {
         mark.border(STROKE_CONTROL)
             .border_color(palette(cx).border_control)
+            .g2_stroke(Curve::Thumb, STROKE_CONTROL)
     })
 }
 
@@ -394,7 +573,8 @@ impl RenderOnce for Toggle {
                     .relative()
                     .left((SWITCH_TRACK_WIDTH - SWITCH_TRACK_HEIGHT) * amount - stretch * 0.5)
                     .bg(thumb)
-                    .g2(Curve::Thumb),
+                    .g2(Curve::Thumb)
+                    .child(check_glyph(SWITCH_THUMB_SIZE, amount, false, colors.accent)),
             );
         let track = div().relative().child(track).when(show_focus, |track| {
             track.child(focus_outline(colors.focus_ring).g2_stroke(Curve::Focus, STROKE_FOCUS))
@@ -477,7 +657,7 @@ struct ProgressFill {
 impl RenderOnce for ProgressFill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = Instant::now();
-        let state = window.use_keyed_state(self.id, cx, |_, _| {
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| {
             Cell::new(Transition::settled(self.fraction, now))
         });
         let state = state.read(cx);
@@ -485,12 +665,44 @@ impl RenderOnce for ProgressFill {
 
         state.set(transition);
         let (fraction, _) = transition.sample(now, window);
+        let active = fraction > 0.02 && fraction < 0.995 && !cx.reduce_motion();
+        let sheen_id = (self.id, "progress-sheen");
 
         div()
+            .relative()
+            .overflow_hidden()
             .h_full()
             .w(relative(fraction))
             .rounded_full()
             .bg(self.color)
+            .when(active, |bar| {
+                let clear = white().opacity(0.);
+                let glow = white().opacity(0.24);
+                bar.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(relative(0.42))
+                        .flex()
+                        .flex_row()
+                        .child(div().w(relative(0.5)).h_full().bg(linear_gradient(
+                            90.,
+                            linear_color_stop(clear, 0.),
+                            linear_color_stop(glow, 1.),
+                        )))
+                        .child(div().w(relative(0.5)).h_full().bg(linear_gradient(
+                            90.,
+                            linear_color_stop(glow, 0.),
+                            linear_color_stop(clear, 1.),
+                        )))
+                        .with_animation(
+                            sheen_id,
+                            Animation::new(Duration::from_millis(1600)).repeat(),
+                            |band, t| band.left(relative(-0.45 + 1.9 * t)),
+                        ),
+                )
+            })
     }
 }
 
