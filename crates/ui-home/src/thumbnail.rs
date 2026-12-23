@@ -2,7 +2,6 @@
 //! separately makes a small model walk sideways and change size in whole steps.
 //! Keep the destination fixed and move the sampling window in subpixels instead.
 use std::{
-    cell::RefCell,
     collections::VecDeque,
     sync::{Arc, Mutex, OnceLock},
 };
@@ -239,33 +238,74 @@ impl Pose {
 fn card_shadow(image: &mut RgbaImage, density: f32, night: bool) {
     let (width, height) = image.dimensions();
     let shift = (density * 7.).round() as u32;
-    let mask = GrayImage::from_fn(width, height, |x, y| {
-        let alpha = y.checked_sub(shift).map_or(0, |row| image[(x, row)][3]);
-        Luma([alpha])
+    let small_w = (width / 2).max(1);
+    let small_h = (height / 2).max(1);
+    let mask = GrayImage::from_fn(small_w, small_h, |sx, sy| {
+        let x0 = (sx * 2).min(width - 1);
+        let x1 = (x0 + 1).min(width - 1);
+        let y0 = (sy * 2).min(height - 1);
+        let y1 = (y0 + 1).min(height - 1);
+        let sample = |x, y: u32| {
+            y.checked_sub(shift)
+                .map_or(0, |row| u32::from(image[(x, row)][3]))
+        };
+        let avg = (sample(x0, y0) + sample(x1, y0) + sample(x0, y1) + sample(x1, y1) + 2) / 4;
+        Luma([avg as u8])
     });
     let (sigma, tint, opacity) = if night {
         (6., [0, 0, 0], 136)
     } else {
         (5., [40, 44, 25], 51)
     };
-    let soft = image::imageops::fast_blur(&mask, sigma * density);
+    let soft = image::imageops::fast_blur(&mask, (sigma * density * 0.5).max(0.5));
+    let sw = small_w as usize;
+    let sh = small_h as usize;
+    let soft_raw = soft.as_raw();
 
-    for (pixel, &coverage) in image.pixels_mut().zip(soft.as_raw()) {
-        let front = u32::from(pixel[3]);
-        let back = (u32::from(coverage) * opacity * (255 - front) + 32512) / 65025;
-        if back == 0 {
-            continue;
-        }
+    for (y, row) in image.rows_mut().enumerate() {
+        let fy = (y as f32 + 0.5) * 0.5 - 0.5;
+        let y0 = (fy.floor().max(0.) as usize).min(sh - 1);
+        let y1 = (y0 + 1).min(sh - 1);
+        let ty = ((fy - y0 as f32).clamp(0., 1.) * 256.) as u32;
+        let r0 = &soft_raw[y0 * sw..];
+        let r1 = &soft_raw[y1 * sw..];
 
-        let total = front + back;
-        for (channel, color) in pixel.0[..3].iter_mut().zip(tint) {
-            *channel = ((u32::from(*channel) * front + color * back + total / 2) / total) as u8;
+        for (x, pixel) in row.enumerate() {
+            let front = u32::from(pixel[3]);
+            if front == 255 {
+                continue;
+            }
+
+            let fx = (x as f32 + 0.5) * 0.5 - 0.5;
+            let x0 = (fx.floor().max(0.) as usize).min(sw - 1);
+            let x1 = (x0 + 1).min(sw - 1);
+            let tx = ((fx - x0 as f32).clamp(0., 1.) * 256.) as u32;
+            let top = u32::from(r0[x0]) * (256 - tx) + u32::from(r0[x1]) * tx;
+            let bot = u32::from(r1[x0]) * (256 - tx) + u32::from(r1[x1]) * tx;
+            let coverage = (top * (256 - ty) + bot * ty + 32768) >> 16;
+            let back = (coverage * opacity * (255 - front) + 32512) / 65025;
+            if back == 0 {
+                continue;
+            }
+
+            let total = front + back;
+            for (channel, color) in pixel.0[..3].iter_mut().zip(tint) {
+                *channel = ((u32::from(*channel) * front + color * back + total / 2) / total) as u8;
+            }
+            pixel[3] = total as u8;
         }
-        pixel[3] = total as u8;
     }
 }
 
-type Cache = RefCell<Option<(Pose, Arc<RenderImage>)>>;
+#[derive(Default)]
+struct SlotCache {
+    ready: Option<(Pose, Arc<RenderImage>)>,
+    pending: Option<Pose>,
+    generation: u64,
+    retired: Vec<Arc<RenderImage>>,
+}
+
+type Cache = Arc<Mutex<SlotCache>>;
 
 #[derive(IntoElement)]
 pub struct Thumbnail {
@@ -281,9 +321,14 @@ impl RenderOnce for Thumbnail {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let cache = window.use_keyed_state(self.id, cx, |window, cx| {
             cx.on_release_in(window, |cache: &mut Cache, window, cx| {
-                if let Some((_, image)) = cache.take() {
+                let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((_, image)) = guard.ready.take() {
                     cx.drop_image(image, Some(window));
                 }
+                for old in guard.retired.drain(..) {
+                    cx.drop_image(old, Some(window));
+                }
+                guard.pending = None;
             })
             .detach();
 
@@ -307,34 +352,75 @@ impl RenderOnce for Thumbnail {
                     shift: self.shift * density,
                     shadow: if self.card_shadow { density } else { 0. },
                 };
-                let mut slot = cache.read(cx).borrow_mut();
+                let store = cache.read(cx).clone();
+                let mut slot = store.lock().unwrap_or_else(|e| e.into_inner());
+                for old in slot.retired.drain(..) {
+                    let _ = window.drop_image(old);
+                }
 
-                if slot.as_ref().is_none_or(|(last, _)| *last != pose) {
+                let matches_ready = slot.ready.as_ref().is_some_and(|(last, _)| *last == pose);
+                if !matches_ready {
                     let mut levels = Levels::get(pose.world, pose.night, cx);
                     if levels.is_none() {
                         // Keep the same island visible during a lighting change. Never
                         // borrow a different seed, even if a list item reused this slot.
                         window.request_animation_frame();
                         pose.night = !pose.night;
-                        if slot.as_ref().is_none_or(|(last, _)| *last != pose) {
+                        if slot.ready.as_ref().is_none_or(|(last, _)| *last != pose) {
                             levels = Levels::cached(pose.world, pose.night);
-                            if levels.is_none() {
-                                return;
-                            }
                         }
                     }
 
-                    if let Some(levels) = levels
-                        && let Some((_, old)) = slot.replace((pose, pose.draw(&levels)))
-                    {
-                        let _ = window.drop_image(old);
+                    if let Some(levels) = levels {
+                        let async_draw = self.card_shadow || side > 220;
+                        if async_draw {
+                            if slot.pending != Some(pose) {
+                                slot.generation = slot.generation.wrapping_add(1);
+                                let generation = slot.generation;
+                                slot.pending = Some(pose);
+                                let store_bg = store.clone();
+                                let handle = window.window_handle();
+                                let work = cx.background_executor().spawn(async move {
+                                    let image = pose.draw(&levels);
+                                    let mut guard =
+                                        store_bg.lock().unwrap_or_else(|e| e.into_inner());
+                                    if guard.generation != generation {
+                                        guard.retired.push(image);
+                                        return;
+                                    }
+                                    guard.pending = None;
+                                    if let Some((_, old)) = guard.ready.replace((pose, image)) {
+                                        guard.retired.push(old);
+                                    }
+                                });
+                                cx.spawn(async move |cx| {
+                                    work.await;
+                                    let _ = handle.update(cx, |_, window, _| window.refresh());
+                                })
+                                .detach();
+                            }
+                        } else {
+                            slot.generation = slot.generation.wrapping_add(1);
+                            slot.pending = None;
+                            if let Some((_, old)) = slot.ready.replace((pose, pose.draw(&levels))) {
+                                let _ = window.drop_image(old);
+                            }
+                        }
                     }
                 }
 
-                let edge = px(side as f32 / density * (desired / span));
+                let Some((drawn_pose, image)) = slot.ready.as_ref() else {
+                    return;
+                };
+                if drawn_pose.world != self.world {
+                    return;
+                }
+
+                let edge = px(drawn_pose.side as f32 / density * (desired / span));
                 let origin = bounds.center() - point(edge * 0.5, edge * 0.5);
                 let dest = Bounds::new(origin, size(edge, edge));
-                let image = slot.as_ref().unwrap().1.clone();
+                let image = image.clone();
+                drop(slot);
                 let _ = window.paint_image(dest, dest, Default::default(), image, 0, false);
             },
         )
