@@ -2,6 +2,7 @@
 //! Moving between them moves the camera. Plain pages fade in over the scene.
 use super::*;
 use crate::design_system::{Curve, sized_icon, tokens::*};
+use crate::desktop::catalog::ResourceKind;
 use crate::desktop::widgets::menu;
 use bamboo_ui_home::motion::Slot;
 use gpui_kit::{MouseButton, linear_color_stop, linear_gradient, rgb};
@@ -136,13 +137,20 @@ impl AppShell {
             && f32::from(size.height) >= MIN_HEIGHT * scale
     }
 
-    fn scenery(&self, window: &Window) -> Option<Scenery> {
+    fn scenery(&self, window: &Window, cx: &Context<Self>) -> Option<Scenery> {
         if !self.fits_stage(window) {
             return None;
         }
 
         let width = f32::from(window.viewport_size().width);
         let scale = self.appearance.ui_scale();
+        let backdrop = |target: Option<&Instance>, fallback: World| {
+            target
+                .or_else(|| self.home_current())
+                .map(landscape)
+                .unwrap_or(fallback)
+        };
+
         let (set, world, shot, wings) = match self.route {
             Route::Detail(id) => {
                 let world = landscape(self.library.instance(id)?);
@@ -155,19 +163,31 @@ impl AppShell {
             }
             Route::Resources => (
                 Set::Resources,
-                World::Spruce,
+                backdrop(
+                    // Packs create a new instance. Ignore the hidden installation target.
+                    if self.resources.kind == ResourceKind::Pack {
+                        None
+                    } else {
+                        self.resources.target(&self.library, cx)
+                    },
+                    World::Spruce,
+                ),
                 Shot::Pond,
                 Wings::resources(width, scale),
             ),
             Route::Multiplayer => (
                 Set::Multiplayer,
-                World::Sakura,
+                backdrop(
+                    self.multiplayer_instance(cx)
+                        .and_then(|id| self.library.instance(id)),
+                    World::Sakura,
+                ),
                 Shot::Cabin,
                 Wings::multiplayer(width, scale),
             ),
             Route::Accounts | Route::Skins => (
                 Set::Accounts,
-                World::Frost,
+                backdrop(None, World::Frost),
                 Shot::Cabin,
                 Wings::accounts(width, scale),
             ),
@@ -188,7 +208,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Scenery> {
-        let next = self.scenery(window);
+        let next = self.scenery(window, cx);
         let staged = next.is_some();
         let changed = next.map(|s| s.set) != self.home.tide.current.map(|s| s.set);
 

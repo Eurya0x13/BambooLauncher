@@ -62,7 +62,7 @@ fn read(directory: &Path) -> anyhow::Result<Vec<SavedServer>> {
 }
 
 impl AppShell {
-    fn multiplayer_instance(&self, cx: &Context<Self>) -> Option<ItemId> {
+    pub(super) fn multiplayer_instance(&self, cx: &Context<Self>) -> Option<ItemId> {
         self.multiplayer
             .instance
             .read(cx)
