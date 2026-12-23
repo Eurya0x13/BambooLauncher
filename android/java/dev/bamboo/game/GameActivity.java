@@ -227,6 +227,13 @@ public final class GameActivity extends NativeActivity implements DisplayManager
     @Override
     protected void onCreate(Bundle state) {
         if (getIntent().hasExtra(LAUNCH_REQUEST)) {
+            try {
+                File cache = new File(getCacheDir(), "mobilegl_program_cache");
+                android.system.Os.setenv("MOBILEGL_PROGRAM_BINARY_CACHE_DIR",
+                        cache.getAbsolutePath(), false);
+            } catch (android.system.ErrnoException error) {
+                Log.w("BambooGame", "Cannot select the program cache directory", error);
+            }
             System.loadLibrary("openal");
             OpenALOutput.initialize(this);
             nativeBindOpenAL();
