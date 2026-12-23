@@ -120,6 +120,8 @@ pub struct Stage {
     blurred: Option<Arc<RenderImage>>,
     arrived: Option<Instant>,
     frame: Option<Frame>,
+    /// The previous landscape stays until the next one can cover it.
+    ghost: Option<Frame>,
     pending: bool,
     visible: bool,
     failed: bool,
@@ -133,6 +135,15 @@ pub struct Stage {
     drag: Option<Drag>,
     pinch: Option<Point<Pixels>>,
     hot: Option<Shot>,
+    cue: Option<Cue>,
+    /// The scene opened on a subject, so its panorama poster would not match.
+    bare: bool,
+}
+
+/// Island presets arrive with the first frame. Keep that frame off screen.
+enum Cue {
+    Wait(Shot),
+    Aimed,
 }
 
 impl EventEmitter<Signal> for Stage {}
@@ -141,6 +152,7 @@ impl Stage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_release_in(window, |stage, window, cx| {
             stage.clear(window, cx);
+            stage.clear_ghost(window, cx);
             stage.clear_blur(window, cx);
         })
         .detach();
@@ -157,6 +169,7 @@ impl Stage {
             blurred: None,
             arrived: None,
             frame: None,
+            ghost: None,
             pending: false,
             visible: false,
             failed: false,
@@ -170,6 +183,8 @@ impl Stage {
             drag: None,
             pinch: None,
             hot: None,
+            cue: None,
+            bare: false,
         }
     }
 
@@ -183,6 +198,12 @@ impl Stage {
 
     fn clear(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(old) = self.frame.take() {
+            cx.drop_image(old.image, Some(window));
+        }
+    }
+
+    fn clear_ghost(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(old) = self.ghost.take() {
             cx.drop_image(old.image, Some(window));
         }
     }
@@ -244,6 +265,7 @@ impl Stage {
     pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visible = false;
         self.clear(window, cx);
+        self.clear_ghost(window, cx);
         self.clear_blur(window, cx);
         self.arrived = None;
         // A brief visit to the instance details must not recreate the GPU device.
@@ -264,10 +286,47 @@ impl Stage {
         self.last = None;
         self.drag = None;
         self.hot = None;
+        self.cue = None;
+        self.bare = false;
+    }
+
+    /// Open directly on a subject. Call before placing a hidden scene or another world.
+    pub fn open(&mut self, shot: Shot, window: &mut Window, cx: &mut Context<Self>) {
+        if self.visible {
+            if let Some(frame) = self.frame.take() {
+                self.clear_ghost(window, cx);
+                self.ghost = Some(frame);
+            }
+            self.drag = None;
+            self.pinch = None;
+            self.hot = None;
+        } else {
+            self.transition = Reveal::settled(true);
+        }
+
+        self.arrived = None;
+        self.intro = 1.;
+        self.cue = Some(Cue::Wait(shot));
+        self.bare = true;
     }
 
     pub fn available(&self) -> bool {
         !self.failed
+    }
+
+    pub fn visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Generated islands publish their camera presets with the first frame.
+    pub fn world(&self) -> World {
+        self.placement.world
+    }
+
+    pub fn ready(&self, world: World) -> bool {
+        self.frame
+            .as_ref()
+            .is_some_and(|frame| frame.projection.world == world)
     }
 
     pub fn shot_names(&self, world: World) -> Option<[&'static str; 3]> {
@@ -287,7 +346,7 @@ impl Stage {
         if !self.visible {
             self.retire = None;
             self.intro = 1.;
-        } else if self.placement.world != next.world {
+        } else if self.placement.world != next.world && self.cue.is_none() {
             self.intro = 0.;
             self.rig.view(Shot::Panorama);
             self.drag = None;
@@ -444,11 +503,21 @@ impl Stage {
 
                 match result {
                     Ok(Ok((image, projection))) => {
-                        if stage.frame.is_none() && !cx.reduce_motion() {
+                        let opening = stage.cue.take();
+                        if let Some(Cue::Wait(shot)) = opening {
+                            let view = projection.views.map(|v| v[shot as usize]);
+                            stage.rig.arrive(shot, view);
+                            stage.cue = Some(Cue::Aimed);
+                            stage.dirty = true;
+                        }
+
+                        let first = stage.frame.is_none() || matches!(opening, Some(Cue::Aimed));
+                        if first && !cx.reduce_motion() {
                             stage.arrived = Some(Instant::now());
                         }
-                        let switched = stage.frame.as_ref().map(|f| f.projection.names)
-                            != Some(projection.names);
+                        let subject = |p: &Projection| (p.world, p.names);
+                        let switched = stage.frame.as_ref().map(|f| subject(&f.projection))
+                            != Some(subject(&projection));
                         stage.clear(window, cx);
                         stage.frame = Some(Frame {
                             image,
@@ -587,6 +656,19 @@ impl Stage {
     }
 }
 
+fn picture(frame: &Frame, image: Arc<RenderImage>, opacity: f32) -> gpui_kit::Img {
+    let dest = frame.slot;
+
+    img(image)
+        .absolute()
+        .left(px(dest.x))
+        .top(px(dest.y))
+        .w(px(dest.width))
+        .h(px(dest.height))
+        .opacity(opacity)
+        .object_fit(ObjectFit::Fill)
+}
+
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tick(window, cx);
@@ -599,9 +681,28 @@ impl Render for Stage {
         let slot = self.slot();
         let mut layer = div().absolute().inset_0().overflow_hidden();
         let fade = self.arrived.map_or(1., |time| {
-            crate::motion::rise(time.elapsed().as_secs_f32() / 0.34)
+            let duration = if self.bare { 0.52 } else { 0.34 };
+            crate::motion::rise(time.elapsed().as_secs_f32() / duration)
         });
-        if self.frame.is_none() || fade < 1. {
+        let covered = self.cue.is_none() && fade >= 1.;
+        if covered || self.failed {
+            self.clear_ghost(window, cx);
+        }
+
+        if let Some(ghost) = &self.ghost {
+            let rest = if self.cue.is_some() { 1. } else { 1. - fade };
+            layer = layer.child(picture(ghost, ghost.image.clone(), rest));
+        }
+
+        if self.cue.is_some() && !self.failed {
+            return layer;
+        }
+
+        if self.bare && fade < 1. {
+            window.request_animation_frame();
+        }
+
+        if (self.frame.is_none() || fade < 1.) && (!self.bare || self.failed) {
             let world = self.placement.world;
             let night = self.placement.night >= 0.5;
             let art = div()
@@ -635,18 +736,8 @@ impl Render for Stage {
             }
         }
         if let Some(frame) = &self.frame {
-            let dest = frame.slot;
             let image = self.blurred.as_ref().unwrap_or(&frame.image);
-            layer = layer.child(
-                img(image.clone())
-                    .absolute()
-                    .left(px(dest.x))
-                    .top(px(dest.y))
-                    .w(px(dest.width))
-                    .h(px(dest.height))
-                    .opacity(fade)
-                    .object_fit(ObjectFit::Fill),
-            );
+            layer = layer.child(picture(frame, image.clone(), fade));
         }
 
         if self.failed || self.placement.paused {

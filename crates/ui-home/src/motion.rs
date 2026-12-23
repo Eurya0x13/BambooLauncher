@@ -67,6 +67,14 @@ impl Default for Reveal {
 }
 
 impl Reveal {
+    pub(crate) fn settled(full: bool) -> Self {
+        Self {
+            from: f32::from(full),
+            full,
+            elapsed: 1.,
+        }
+    }
+
     pub fn change(&mut self, full: bool) {
         if self.full != full {
             self.from = self.amount();
@@ -154,6 +162,13 @@ impl Rig {
         self.velocity = 0.;
         self.flight = 0.;
         self.parallax = [0.; 2];
+    }
+
+    /// Start on the subject and drift in, without crossing the whole island first.
+    pub(crate) fn arrive(&mut self, shot: Shot, preset: Option<[f32; 3]>) {
+        self.view_with(shot, preset);
+        self.current = self.goal;
+        self.current.zoom *= 0.9;
     }
 
     pub fn zoom(&self) -> f32 {
