@@ -1,6 +1,6 @@
 use bamboo_ui_java::{Action, Panel};
 use bamboo_ui_widgets::Dispatch;
-use gpui_kit::{Context, IntoElement, ScrollHandle, Task, Window};
+use gpui_kit::{Context, Div, IntoElement, ScrollHandle, Styled as _, Task, Window, div};
 
 use crate::{
     design_system::{Button, ButtonState, ButtonVariant, ControlSize, IconName},
@@ -18,6 +18,13 @@ pub(super) struct JavaSettings {
 }
 
 impl JavaSettings {
+    pub(super) fn available_count(&self) -> usize {
+        self.runtimes
+            .iter()
+            .filter(|entry| entry.version.is_some())
+            .count()
+    }
+
     pub(super) fn activity(&self) -> Option<&'static str> {
         self.work.as_ref().map(|(activity, _)| *activity)
     }
@@ -134,7 +141,19 @@ impl AppShell {
             .on_click(cx.listener(|view, _, window, cx| view.refresh_java(window, cx)))
     }
 
+    pub(super) fn java_stage_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        self.runtime_panel(super::widgets::column().w_full(), div(), cx)
+    }
+
     pub(super) fn java_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        self.runtime_panel(
+            self.settings_panel(cx),
+            self.detail_section(IconName::Cpu, tr!("Java 运行时"), cx),
+            cx,
+        )
+    }
+
+    fn runtime_panel(&self, panel: Div, heading: Div, cx: &Context<Self>) -> Div {
         let settings = &self.java_settings;
 
         Panel {
@@ -145,11 +164,7 @@ impl AppShell {
             game_active: self.game_launch.is_active(),
             download: &|major| self.android_java_download(major),
         }
-        .render(
-            self.settings_panel(cx),
-            self.detail_section(IconName::Cpu, tr!("Java 运行时"), cx),
-            cx,
-        )
+        .render(panel, heading, cx)
     }
 
     fn java_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {

@@ -29,6 +29,13 @@ pub(super) struct JavaSettings {
 }
 
 impl JavaSettings {
+    pub(super) fn available_count(&self) -> usize {
+        self.runtimes
+            .iter()
+            .filter(|entry| entry.available())
+            .count()
+    }
+
     pub(super) fn activity(&self) -> Option<&'static str> {
         self.work.as_ref().map(|(activity, _)| *activity)
     }

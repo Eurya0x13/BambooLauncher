@@ -330,7 +330,6 @@ impl AppShell {
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         {
-            let _ = colors;
             body
         }
     }
@@ -385,12 +384,7 @@ impl AppShell {
             return tr!("正在检查…").to_owned();
         }
 
-        let available = self
-            .java_settings
-            .runtimes()
-            .iter()
-            .filter(|entry| entry.available())
-            .count();
+        let available = self.java_settings.available_count();
         let mode = match &self.game_settings.saved.game.java {
             JavaChoice::Auto => tr!("自动选择"),
             JavaChoice::Major(_) | JavaChoice::Runtime(_) => tr!("指定版本"),

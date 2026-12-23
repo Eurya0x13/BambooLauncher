@@ -32,7 +32,7 @@ impl AppShell {
         let colors = palette(cx);
         let wallpaper_enabled = saved.background != Background::Solid;
 
-        let mut body = column()
+        let body = column()
             .w_full()
             .gap_0()
             .child(self.theme_preview_row(cx))
@@ -72,9 +72,7 @@ impl AppShell {
             ));
 
         #[cfg(not(target_os = "android"))]
-        {
-            body = body.child(self.after_launch_stage_rows(window, cx));
-        }
+        let body = body.child(self.after_launch_stage_rows(window, cx));
 
         #[cfg(target_os = "android")]
         let _ = window;
