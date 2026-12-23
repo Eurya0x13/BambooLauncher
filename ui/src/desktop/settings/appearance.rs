@@ -56,8 +56,8 @@ impl Background {
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum InstanceView {
-    Grid,
     #[default]
+    Grid,
     List,
 }
 
@@ -88,7 +88,7 @@ impl Default for Preferences {
             opacity: 45,
             blur: 0,
             scale: 100,
-            instance_view: InstanceView::List,
+            instance_view: InstanceView::Grid,
             compact: false,
             reduce_motion: None,
             #[cfg(not(target_os = "android"))]

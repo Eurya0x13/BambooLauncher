@@ -79,9 +79,7 @@ pub fn choices(entries: &HashMap<ItemId, Entry>) -> Vec<Choice<Filter>> {
         .filter(|g| !g.is_empty())
         .collect::<BTreeSet<_>>();
     let mut items = vec![
-        Choice::localized(Filter::All, "全部实例"),
-        Choice::localized(Filter::Favorites, "我的收藏"),
-        Choice::localized(Filter::Recent, "最近游玩"),
+        Choice::localized(Filter::All, "全部分组"),
         Choice::localized(Filter::Ungrouped, "未分组"),
     ];
     items.extend(
@@ -160,16 +158,23 @@ impl Organizer {
         })
     }
 
-    pub fn sort(&self, visible: &mut [(usize, &Instance)], cx: &App) {
-        let f = self
-            .filter
-            .read(cx)
-            .selected_value()
-            .unwrap_or(&Filter::All);
+    pub fn sort(&self, visible: &mut [(usize, &Instance)], order: Order) {
+        match order {
+            Order::Default | Order::Recent => {}
+            Order::Name => visible.sort_by_cached_key(|(_, item)| item.name.to_lowercase()),
+            Order::Version => visible
+                .sort_by_cached_key(|(_, item)| std::cmp::Reverse(version_key(&item.version))),
+        }
+
+        let filter = if order == Order::Recent {
+            Filter::Recent
+        } else {
+            Filter::All
+        };
         visible.sort_by_cached_key(|(_, i)| {
             self.entries
                 .get(&i.id)
-                .map_or((true, std::cmp::Reverse(None)), |e| f.sort_key(e))
+                .map_or((true, std::cmp::Reverse(None)), |e| filter.sort_key(e))
         });
     }
 
@@ -192,6 +197,12 @@ impl Organizer {
         .into_iter()
         .flatten()
     }
+}
+
+fn version_key(version: &str) -> (Option<Vec<u64>>, String) {
+    let parts = version.split('.').map(|s| s.parse::<u64>().ok()).collect();
+
+    (parts, version.to_owned())
 }
 
 #[cfg(test)]

@@ -1023,38 +1023,19 @@ impl AppShell {
         row()
             .gap_0()
             .children(show_filters.then(|| {
-                let instances = self.route == Route::Instances;
-                let expanded = if instances {
-                    self.instance_list.filters_expanded
-                } else {
-                    self.resources.filters_expanded
-                };
-
+                let expanded = self.resources.filters_expanded;
                 let label = if expanded {
                     tr!("收起筛选")
                 } else {
                     tr!("展开筛选")
                 };
 
-                Button::topbar_icon(
-                    if instances {
-                        "instance-filter-disclosure"
-                    } else {
-                        "resource-filter-disclosure"
-                    },
-                    label,
-                    IconName::Funnel,
-                )
-                .selected(expanded)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    if instances {
-                        view.instance_list.filters_expanded = !expanded;
-                    } else {
+                Button::topbar_icon("resource-filter-disclosure", label, IconName::Funnel)
+                    .selected(expanded)
+                    .on_click(cx.listener(move |view, _, _, cx| {
                         view.resources.filters_expanded = !expanded;
-                    }
-
-                    cx.notify();
-                }))
+                        cx.notify();
+                    }))
             }))
             .children(clear_filters.then(|| {
                 Button::topbar_icon("clear-page-filters", tr!("清除筛选"), IconName::FunnelX)
@@ -1158,36 +1139,25 @@ impl Render for AppShell {
         let workspace_width = layout.width;
         self.resources
             .adapt_panes(layout.single_pane_resources(self.appearance.ui_scale()));
-        let show_filters = match self.route {
-            Route::Instances => {
-                compact_header
-                    && (!cfg!(target_os = "android")
-                        || workspace_width < px(560.) * self.appearance.ui_scale())
-            }
-            Route::Resources => {
-                cfg!(target_os = "android")
-                    && !self.resources.showing_detail()
-                    && (safe_height < COMPACT_RESOURCES_HEIGHT
-                        || workspace_width
-                            < RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4.
-                                + SPACE_S4 * 3.
-                                + DESKTOP_MAIN_PADDING * 2.)
-            }
-            _ => false,
-        };
-        // An expanded filter strip that became inline must not consume Back.
-        if !show_filters {
-            match self.route {
-                Route::Instances => self.instance_list.filters_expanded = false,
-                Route::Resources => self.resources.filters_expanded = false,
-                _ => {}
-            }
+        let show_filters = self.route == Route::Resources
+            && cfg!(target_os = "android")
+            && !self.resources.showing_detail()
+            && (safe_height < COMPACT_RESOURCES_HEIGHT
+                || workspace_width
+                    < RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4.
+                        + SPACE_S4 * 3.
+                        + DESKTOP_MAIN_PADDING * 2.);
+
+        // The instance page owns its disclosure at every width.
+        if self.route == Route::Resources && !show_filters {
+            self.resources.filters_expanded = false;
         }
 
         let mut page = match self.route {
             Route::Home => PageScaffold::new("home-page", "", px(0.)),
             Route::Instances => {
-                self.instances_page(workspace_width, compact_header, show_filters, cx)
+                self.sync_composer(window, cx);
+                self.instances_page(workspace_width, compact_header, safe_height, window, cx)
             }
             Route::ExportInstances => self.instance_export_page(cx),
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
@@ -1263,6 +1233,9 @@ impl Render for AppShell {
             }))
             .when(home.is_some(), |el| {
                 el.on_key_down(cx.listener(Self::home_keys))
+            })
+            .when(self.route == Route::Instances, |el| {
+                el.on_key_down(cx.listener(Self::instance_keys))
             })
             .children(home)
             .children(header)

@@ -7,21 +7,81 @@ use gpui_kit::{
     Styled as _, div, px,
 };
 
-// Share the same column widths with the fixed header, including in multi-select.
+/// Size from the safe viewport. A partially populated last row keeps the same tracks.
 #[derive(Clone, Copy)]
-pub struct Columns {
-    pub version: Pixels,
-    pub loader: Pixels,
-    pub status: Pixels,
+pub struct Shelf {
+    pub padding: Pixels,
+    pub gap: Pixels,
+    pub top: Pixels,
+    pub card: Pixels,
+    pub columns: usize,
+    pub scene: Pixels,
+    pub inset: Pixels,
+    pub short: bool,
+    pub narrow: bool,
+    pub scale: f32,
 }
 
-impl Columns {
-    pub fn for_width(width: Pixels) -> Self {
+impl Shelf {
+    pub fn new(width: Pixels, height: Pixels, scale: f32, compact: bool) -> Self {
+        let short = compact || height <= px(580.);
+        let narrow = width < px(700.) * scale;
+        let padding = if narrow {
+            px(12.)
+        } else if short {
+            (width * 0.033).clamp(px(16.), px(38.))
+        } else if width <= px(1300.) {
+            width * 0.04
+        } else {
+            (width * 0.06).min(px(104.))
+        };
+        let gap = if short {
+            px(12.)
+        } else {
+            (width * 0.0135).clamp(px(14.), px(22.))
+        };
+        let body = (width - padding * (2. * scale)).max(px(1.));
+        let min = px(if short { 228. } else { 277. }) * scale;
+        let max = px(if short { 360. } else { 376. }) * scale;
+        let count = ((body + gap) / (min + gap)).floor().max(1.);
+        let card = ((body + gap) / count - gap).min(max).floor();
+        let scene = if short {
+            (height * 0.22).clamp(px(78.), px(120.))
+        } else {
+            (width * 0.115).min(height * 0.18).clamp(px(129.), px(175.))
+        };
+        let top = if short {
+            px(10.)
+        } else {
+            (height * 0.03).clamp(px(18.), px(32.))
+        };
+        let inset = if short {
+            px(12.)
+        } else {
+            (width * 0.0141).clamp(px(16.), px(22.))
+        };
+
         Self {
-            version: (width * 0.125).max(px(72.)).min(px(112.)),
-            loader: (width * 0.14).max(px(80.)).min(px(112.)),
-            status: (width * 0.15).max(px(88.)).min(px(144.)),
+            padding,
+            gap,
+            top,
+            card,
+            columns: count as usize,
+            scene,
+            inset,
+            short,
+            narrow,
+            scale,
         }
+    }
+
+    pub fn indices(self, row: usize, len: usize) -> std::ops::Range<usize> {
+        let first = row.saturating_mul(self.columns).min(len);
+        first..first.saturating_add(self.columns).min(len)
+    }
+
+    pub fn row_height(self) -> Pixels {
+        px(if self.short { 60. } else { 79. }) * self.scale
     }
 }
 
@@ -79,17 +139,9 @@ impl Rows {
         &mut self,
         visible: &[(usize, &Instance)],
         focus: &HashMap<ItemId, FocusHandle>,
-        compact: bool,
-        scale: f32,
+        height: Pixels,
         render: impl Fn(usize, &mut App) -> AnyElement + 'static,
     ) -> gpui_kit::Stateful<Div> {
-        // Estimate one line of tags. GPUI replaces the hint with measured heights
-        // as rows enter view, including wrapped names and groups.
-        let height = (TEXT_BODY.line_height + TEXT_CAPTION.line_height + SPACE_S2) * scale
-            + STROKE_CONTROL * 2.
-            + STROKE_DIVIDER * 3.
-            + if compact { Pixels::ZERO } else { SPACE_S3 };
-
         let changed = self.sync(visible, focus, height);
         let scroll = self.scroll.clone();
         let previous_width = scroll.viewport_bounds().size.width;

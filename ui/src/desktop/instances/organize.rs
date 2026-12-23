@@ -33,18 +33,32 @@ impl AppShell {
     }
 
     fn save_organization(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail.instance != Some(id) {
+            return;
+        }
+
+        let organizer = &self.instance_list.organizer;
+        let mut tags = organizer.draft.clone();
+        tags.group = organizer.group.read(cx).value().trim().to_string();
+        self.write_instance_tags(id, tags, window, cx);
+    }
+
+    pub(super) fn write_instance_tags(
+        &mut self,
+        id: ItemId,
+        tags: Tags,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(dir) = self.library.instance(id).and_then(|i| i.directory.clone()) else {
             return;
         };
 
         let organizer = &mut self.instance_list.organizer;
-
-        if organizer.saving.is_some() || self.detail.instance != Some(id) {
+        if organizer.saving.is_some() {
             return;
         }
 
-        let mut tags = organizer.draft.clone();
-        tags.group = organizer.group.read(cx).value().trim().to_string();
         let expected = organizer.entries.entry(id).or_default().tags.clone();
         organizer.saving = Some(id);
         cx.notify();

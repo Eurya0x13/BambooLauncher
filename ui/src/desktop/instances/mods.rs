@@ -276,6 +276,11 @@ impl AppShell {
         .detach();
     }
 
+    pub(super) fn show_available_updates(&mut self, cx: &mut Context<Self>) {
+        self.detail.mods.filter = ModFilter::Updates;
+        cx.notify();
+    }
+
     pub(crate) fn prune_mod_selection(&mut self, cx: &App) {
         let Route::Detail(id) = self.route else {
             return;

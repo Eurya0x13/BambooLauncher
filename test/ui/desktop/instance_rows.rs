@@ -59,13 +59,33 @@ fn filtering_resets_position_even_when_the_result_count_is_unchanged() {
 }
 
 #[test]
-fn narrow_instance_table_returns_space_to_the_name_column() {
-    let metadata = |width| {
-        let columns = Columns::for_width(px(width));
-        columns.version + columns.loader + columns.status
-    };
-    assert_eq!(metadata(480.), px(240.));
-    assert!(metadata(628.) < px(264.));
-    assert_eq!(metadata(1048.), px(368.));
-    assert_eq!(metadata(1440.), px(368.));
+fn cards_fit_the_safe_area_and_never_expand_to_fill_sparse_rows() {
+    for (w, h, scale, cols) in [
+        (1280., 800., 1., 4.),
+        (1280., 480., 1., 5.),
+        (860., 384., 1., 3.),
+        (640., 360., 1.2, 2.),
+        (420., 300., 1.3, 1.),
+    ] {
+        let shelf = Shelf::new(px(w), px(h), scale, false);
+        let body = px(w) - shelf.padding * (2. * scale);
+        assert_eq!(shelf.columns, cols as usize);
+        assert!(shelf.card * cols + shelf.gap * (cols - 1.) <= body);
+        assert!(shelf.card * (cols + 1.) + shelf.gap * cols > body);
+        assert!(shelf.card <= px(376.) * scale);
+        assert!(shelf.scene <= px(if h <= 580. { 120. } else { 175. }));
+    }
+}
+
+#[test]
+fn a_partial_grid_row_never_repeats_or_drops_an_instance() {
+    for width in [420., 856., 1280., 1440., 2130.] {
+        let shelf = Shelf::new(px(width), px(740.), 1., false);
+        for n in [0_usize, 1, 5, 16, 481, 1000] {
+            let rows = n.div_ceil(shelf.columns);
+            let indices = (0..rows).flat_map(|row| shelf.indices(row, n));
+            assert!(indices.eq(0..n));
+            assert!(shelf.indices(rows, n).is_empty());
+        }
+    }
 }

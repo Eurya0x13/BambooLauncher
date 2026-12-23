@@ -11,15 +11,34 @@ use bamboo_ui_model::{
     model::{Instance, ItemId},
 };
 use bamboo_ui_widgets::reset_scroll;
-use gpui_kit::{App, Entity, FocusHandle, Focusable as _, ScrollHandle, Window};
+use gpui_kit::{App, Entity, FocusHandle, Focusable as _, UniformListScrollHandle, Window};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    All,
+    Favorites,
+    Updates,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    Default,
+    Name,
+    Recent,
+    Version,
+}
+
 pub struct InstanceList {
+    pub scope: Scope,
+    pub order: Entity<SelectFieldState<Order>>,
     pub organizer: organize::Organizer,
     pub query: Entity<InputState>,
     pub version: Entity<SelectFieldState<Option<String>>>,
     pub loader: Entity<SelectFieldState<Option<Loader>>>,
-    pub grid_scroll: ScrollHandle,
+    pub grid_scroll: UniformListScrollHandle,
     pub rows: rows::Rows,
     pub create_focus: FocusHandle,
     pub export_focus: FocusHandle,
@@ -33,12 +52,13 @@ pub struct InstanceList {
 
 impl InstanceList {
     pub fn reset_scroll(&self) {
-        reset_scroll(&self.grid_scroll);
+        reset_scroll(&self.grid_scroll.0.borrow().base_handle);
         self.rows.reset_scroll();
     }
 
     pub fn filter<'a>(&'a self, cx: &'a App) -> impl Fn(&Instance) -> bool + 'a {
         let query = self.query.read(cx).value().trim().to_lowercase();
+        let terms: Vec<_> = query.split_whitespace().map(str::to_owned).collect();
         let game = self
             .version
             .read(cx)
@@ -51,7 +71,29 @@ impl InstanceList {
             game.is_none_or(|game| game == instance.version)
                 && loader.is_none_or(|loader| loader == instance.loader)
                 && self.organizer.matches(instance.id, group)
-                && (query.is_empty() || instance.name.to_lowercase().contains(&query))
+                && match self.scope {
+                    Scope::All => true,
+                    Scope::Favorites => self
+                        .organizer
+                        .matches(instance.id, Some(&organize::Filter::Favorites)),
+                    Scope::Updates => instance.available_mod_updates() > 0,
+                }
+                && (terms.is_empty() || {
+                    let group = self
+                        .organizer
+                        .entries
+                        .get(&instance.id)
+                        .map_or("", |entry| entry.tags.group.as_str());
+                    let text = format!(
+                        "{} {} {} {}",
+                        instance.name,
+                        instance.version,
+                        instance.loader.label(),
+                        group
+                    )
+                    .to_lowercase();
+                    terms.iter().all(|term| text.contains(term))
+                })
         }
     }
 
@@ -78,11 +120,18 @@ impl InstanceList {
     }
 
     pub fn filters_active(&self, cx: &App) -> bool {
-        self.organizer
-            .filter
-            .read(cx)
-            .selected_value()
-            .is_some_and(|v| v != &organize::Filter::All)
+        self.scope != Scope::All
+            || self
+                .order
+                .read(cx)
+                .selected_value()
+                .is_some_and(|v| *v != Order::Default)
+            || self
+                .organizer
+                .filter
+                .read(cx)
+                .selected_value()
+                .is_some_and(|v| v != &organize::Filter::All)
             || !self.query.read(cx).value().trim().is_empty()
             || self
                 .version
@@ -96,7 +145,11 @@ impl InstanceList {
                 .is_some_and(Option::is_some)
     }
 
-    pub fn clear(&self, window: &mut Window, cx: &mut App) {
+    pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
+        self.scope = Scope::All;
+        self.order.update(cx, |state, cx| {
+            state.set_selected_value(&Order::Default, window, cx)
+        });
         self.organizer.filter.update(cx, |state, cx| {
             state.set_selected_value(&organize::Filter::All, window, cx)
         });

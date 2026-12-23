@@ -1,4 +1,5 @@
 mod content;
+mod desk;
 pub(super) mod export;
 mod health;
 #[cfg(not(target_os = "android"))]
@@ -20,6 +21,7 @@ pub(super) mod storage;
 mod tools;
 mod transfer;
 
+use crate::design_system::{Continuous, Curve};
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,10 +31,11 @@ use gpui_kit::{
     div, px, relative,
 };
 
+#[cfg(any(target_os = "linux", windows))]
+use crate::design_system::select_field_on;
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState, StatusTone,
-    checkbox, checkbox_mark, icon, palette, search_field_on, select_field_on, status, tabs,
-    tokens::*,
+    checkbox, checkbox_mark, icon, palette, status, tabs, tokens::*,
 };
 
 use super::{
@@ -44,8 +47,8 @@ use super::{
     page_scaffold::{PageMotion, PageScaffold, WorkspaceLayout},
     store,
     widgets::{
-        InstanceForm, column, empty, field_row, input, instance_icon_mark, instance_mark, labels,
-        muted, reset_scroll, row, runtime_summary, select,
+        InstanceForm, column, empty, field_row, input, instance_icon_mark, instance_mark, muted,
+        reset_scroll, row, runtime_summary, select,
     },
 };
 use content::ContentPage;
@@ -83,21 +86,14 @@ fn management_toolbar(
         )
 }
 
-const INSTANCE_ICON: gpui_kit::Pixels = BUTTON_MEDIUM;
-const SELECTION_COLUMN: gpui_kit::Pixels = CONTROL_DESKTOP_MIN_TARGET;
 pub(super) use bamboo_ui_instances::InstanceList;
-use bamboo_ui_instances::version_choices;
+use bamboo_ui_instances::{Order, Scope, version_choices};
 pub(super) fn new_list(
     instances: &[Instance],
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> InstanceList {
-    let query = input(
-        "输入实例名称",
-        window,
-        cx,
-        AppShell::instance_filter_changed,
-    );
+    let query = input("搜索实例", window, cx, AppShell::instance_filter_changed);
     let version = select(
         version_choices(instances),
         None,
@@ -116,12 +112,27 @@ pub(super) fn new_list(
         view.instance_filter_changed(cx);
     });
 
+    let order = select(
+        vec![
+            Choice::localized(Order::Default, "默认排序"),
+            Choice::localized(Order::Name, "实例名称"),
+            Choice::localized(Order::Recent, "最近游玩"),
+            Choice::localized(Order::Version, "游戏版本"),
+        ],
+        Order::Default,
+        window,
+        cx,
+        |view, _, cx| view.instance_filter_changed(cx),
+    );
+
     InstanceList {
+        order,
+        scope: Scope::All,
         organizer: organize::new_organizer(instances, window, cx),
         query,
         version,
         loader,
-        grid_scroll: ScrollHandle::new(),
+        grid_scroll: gpui_kit::UniformListScrollHandle::new(),
         rows: rows::Rows::default(),
         create_focus: cx.focus_handle(),
         export_focus: cx.focus_handle(),
@@ -283,43 +294,43 @@ impl AppShell {
         cx.notify();
     }
 
-    fn instance_filters(
-        list: &InstanceList,
-        surface: gpui_kit::Hsla,
-        spread: bool,
-        cx: &App,
-    ) -> Div {
-        let field = || {
-            div().when_else(
-                spread,
-                |field| field.flex_1().min_w_0(),
-                |field| field.w(SPACE_S12 * 3.),
-            )
-        };
+    fn instance_filters(list: &InstanceList, narrow: bool, cx: &App) -> Div {
+        use crate::design_system::menu_field;
+        let field = || div().min_w_0().flex_1();
+        let group = field().child(menu_field(
+            "instance-group-filter",
+            tr!("实例分组"),
+            &list.organizer.filter,
+            tr!("全部分组"),
+            Some(px(200.)),
+            cx,
+        ));
 
         row()
-            .child(field().child(select_field_on(
-                "instance-group-filter",
-                tr!("实例分组"),
-                tr!("全部实例"),
-                &list.organizer.filter,
-                surface,
-                cx,
-            )))
-            .child(field().child(select_field_on(
+            .gap(SPACE_S2)
+            .children(narrow.then_some(group))
+            .child(field().child(menu_field(
                 "instance-version-filter",
                 tr!("游戏版本"),
-                tr!("全部版本"),
                 &list.version,
-                surface,
+                tr!("全部版本"),
+                None,
                 cx,
             )))
-            .child(field().child(select_field_on(
+            .child(field().child(menu_field(
                 "instance-loader-filter",
                 tr!("Mod 加载器"),
-                tr!("全部加载器"),
                 &list.loader,
-                surface,
+                tr!("全部加载器"),
+                None,
+                cx,
+            )))
+            .child(field().child(menu_field(
+                "instance-order",
+                tr!("排序"),
+                &list.order,
+                tr!("默认排序"),
+                None,
                 cx,
             )))
     }
@@ -359,11 +370,11 @@ impl AppShell {
                     tr!("导入"),
                     row()
                         .gap(SPACE_S2)
-                        .child(tr!("导入"))
-                        .child(icon(IconName::ChevronDown)),
+                        .child(icon(IconName::Download))
+                        .child(tr!("导入")),
                 )
                 .tile()
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Ghost)
                 .into_any_element()
             })
             .content(move |_, _, cx| {
@@ -377,8 +388,9 @@ impl AppShell {
                     .border_color(colors.border_control)
                     .children(
                         [
-                            ("import-instance", tr!("导入实例"), true),
-                            ("import-modpack", tr!("导入整合包"), false),
+                            ("import-instance", tr!("导入实例"), Some(true)),
+                            ("import-modpack", tr!("导入整合包"), Some(false)),
+                            ("browse-modpacks", tr!("下载整合包"), None),
                         ]
                         .map(|(id, label, instance)| {
                             let shell = shell.clone();
@@ -391,7 +403,12 @@ impl AppShell {
                                 .on_click(move |_, window, cx| {
                                     let _ = popup.update(cx, |state, cx| state.dismiss(window, cx));
                                     let _ = shell.update(cx, |view, cx| {
-                                        view.pick_instance_source(instance, window, cx)
+                                        if let Some(import) = instance {
+                                            view.pick_instance_source(import, window, cx)
+                                        } else {
+                                            let kind = ResourceKind::Pack;
+                                            view.browse_resources(kind, None, window, cx)
+                                        }
                                     });
                                 })
                         }),
@@ -403,16 +420,17 @@ impl AppShell {
         &mut self,
         width: gpui_kit::Pixels,
         compact_header: bool,
-        collapse_filters: bool,
+        height: gpui_kit::Pixels,
+        window: &Window,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        let field_surface = self.appearance.workspace_surface(cx);
         let list = &self.instance_list;
-        let colors = palette(cx);
+        let colors = super::home::palette(cx);
         let compact = self.appearance.compact_instances();
-        let icon_size = if compact { BUTTON_SMALL } else { INSTANCE_ICON };
-
-        let list_inset = SPACE_S3 + STROKE_CONTROL;
+        let scale = self.appearance.ui_scale();
+        let layout = rows::Shelf::new(width, height, scale, compact);
+        let narrow = width < px(660.) * scale;
+        let snug = layout.short || width < px(800.) * scale;
         let mut visible: Vec<_> = {
             let matches = list.filter(cx);
 
@@ -424,7 +442,14 @@ impl AppShell {
                 .collect()
         };
 
-        list.organizer.sort(&mut visible, cx);
+        list.organizer.sort(
+            &mut visible,
+            list.order
+                .read(cx)
+                .selected_value()
+                .copied()
+                .unwrap_or_default(),
+        );
         let selectable: Vec<_> = visible
             .iter()
             .filter(|(_, item)| item.directory.is_some())
@@ -460,95 +485,172 @@ impl AppShell {
             )
         });
 
-        let (grid_select_all, list_select_all) = if grid {
-            (select_all, None)
+        let count = if list.multi_select {
+            tr_format!("已选 {marked} 项", marked = marked)
         } else {
-            (None, select_all)
+            visible.len().to_string()
         };
-
-        let mobile = cfg!(target_os = "android");
-        let toolbar = row()
-            .items_end()
-            .when(mobile, |r| r.gap(SPACE_S2))
-            .child(div().flex_1().min_w_0().child(search_field_on(
-                "instance-query",
-                tr!("查询名称"),
-                !collapse_filters,
-                &list.query,
-                field_surface,
-                cx,
-            )))
-            .when(!collapse_filters, |toolbar| {
-                let filters = Self::instance_filters(list, field_surface, mobile, cx);
-
-                toolbar.child(
-                    filters.when(mobile, |r| r.flex_1().flex_grow(2.).min_w_0().gap(SPACE_S2)),
-                )
-            });
-        // Keep the page title readable beside the translated import and create actions.
-        let narrow = compact_header && width < px(560.) * self.appearance.ui_scale();
-        let count = (list.multi_select || !self.library.instances.is_empty()).then(|| {
-            let (id, caption) = if list.multi_select {
-                (
-                    "instance-selection-count",
-                    tr_format!("已选 {marked} 项", marked = marked),
-                )
-            } else {
-                (
-                    "instance-result-count",
-                    tr_format!("共 {} 项", visible.len()),
-                )
-            };
-
-            TEXT_LABEL.apply(
-                muted(caption, cx)
-                    .id(id)
-                    .role(Role::Status)
-                    .whitespace_nowrap(),
-            )
-        });
-        let (title_count, library_count) = if narrow { (None, count) } else { (count, None) };
-
-        let switcher = row()
-            .border_b(STROKE_DIVIDER)
-            .border_color(self.appearance.workspace_divider(cx))
-            .flex_wrap()
-            .gap(SPACE_S2)
+        let title = row()
             .child(
-                row()
-                    .flex_1()
-                    .min_w(ui_length(px(120.)))
-                    .child(TEXT_H3.apply(div().text_color(colors.accent).child("01")))
-                    .child(TEXT_H3.apply(div().child(tr!("实例库"))))
-                    .children(library_count),
+                muted(count, cx)
+                    .id("instance-result-count")
+                    .role(Role::Status)
+                    .text_size(ui_length(px(if layout.short { 14. } else { 16. }))),
             )
-            .child(tabs(
-                "instance-view-tabs",
-                &[tr!("列表"), tr!("网格")],
-                usize::from(grid),
-                field_surface.a,
-                cx.listener(|view, index, _, cx| view.set_instance_grid(*index == 1, cx)),
-                cx,
-            ))
-            .children(grid_select_all.map(|check| {
-                check
-                    .min_h(BUTTON_MEDIUM)
-                    .gap(SPACE_S1)
-                    .child(TEXT_LABEL.centered_label(div(), tr!("全选当前结果"), 1.0))
-            }))
+            .when(!narrow, |row| {
+                row.child(div().ml(SPACE_S2).h(px(18.)).w(px(1.)).bg(colors.border))
+                    .child(self.instance_group(window, cx))
+            });
+        let updates = self
+            .library
+            .instances
+            .iter()
+            .filter(|instance| {
+                list.organizer
+                    .matches(instance.id, list.organizer.filter.read(cx).selected_value())
+                    && instance.available_mod_updates() > 0
+            })
+            .count();
+        let underline = desk::Indicator::new(list.scope as usize, true, colors.accent);
+        let scopes = row()
+            .relative()
+            .gap(if snug { SPACE_S3 } else { px(28.) })
+            .child(underline.clone())
+            .children(
+                [
+                    (Scope::All, tr!("全部")),
+                    (Scope::Favorites, tr!("已收藏")),
+                    (Scope::Updates, tr!("可更新")),
+                ]
+                .map(|(scope, label)| {
+                    let selected = list.scope == scope;
+                    let line = underline.clone();
+                    Button::animated(("instance-scope", scope as usize), label, 180, move |f| {
+                        row()
+                            .gap(SPACE_S1)
+                            .h(ui_length(if snug { px(40.) } else { px(51.) }))
+                            .pb(if snug { SPACE_S1 } else { SPACE_S2 })
+                            .text_size(ui_length(if snug { px(14.) } else { px(16.) }))
+                            .text_color(if selected {
+                                colors.accent
+                            } else {
+                                colors.text_muted.blend(colors.text.opacity(f.hover))
+                            })
+                            .relative()
+                            .when(selected, |bar| bar.child(line.target()))
+                            .child(label)
+                            .when(scope == Scope::Updates && updates != 0, |bar| {
+                                bar.child(
+                                    TEXT_CAPTION.apply(
+                                        div()
+                                            .px(SPACE_S1)
+                                            .rounded(SPACE_S1)
+                                            .bg(colors.surface_selected)
+                                            .text_color(colors.accent)
+                                            .child(updates.to_string()),
+                                    ),
+                                )
+                            })
+                    })
+                    .selected_in_content(selected)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.instance_list.scope = scope;
+                        view.instance_filter_changed(cx);
+                    }))
+                }),
+            );
+        let slider = desk::Indicator::new(usize::from(grid), false, colors.surface);
+        let views = row()
+            .relative()
+            .gap_0()
+            .p(px(2.))
+            .rounded(px(10.))
+            .border(STROKE_DIVIDER)
+            .border_color(colors.border)
+            .bg(colors.surface_hover)
+            .g2(Curve::Control)
+            .child(slider.clone())
+            .children(
+                [
+                    (true, tr!("网格"), IconName::LayoutGrid),
+                    (false, tr!("列表"), IconName::List),
+                ]
+                .map(|(is_grid, label, glyph)| {
+                    let active = is_grid == grid;
+                    let thumb = slider.clone();
+                    Button::animated(
+                        ("instance-view", usize::from(is_grid)),
+                        label,
+                        160,
+                        move |f| {
+                            row()
+                                .justify_center()
+                                .w(px(35.))
+                                .h(px(30.))
+                                .rounded(px(7.))
+                                .relative()
+                                .when(active, |tab| tab.child(thumb.target()))
+                                .when(!active, |tab| {
+                                    tab.bg(colors.surface.opacity(f.hover * 0.5))
+                                        .g2(Curve::Chip)
+                                })
+                                .text_color(if active {
+                                    colors.text
+                                } else {
+                                    colors.text_muted
+                                })
+                                .child(super::home::effects::glyph(glyph, 17., 0., 1.))
+                        },
+                    )
+                    .layout_scale(0.8)
+                    .selected_in_content(active)
+                    .on_click(
+                        cx.listener(move |view, _, _, cx| view.set_instance_grid(is_grid, cx)),
+                    )
+                }),
+            );
+        let tools = row()
+            .gap(if snug { SPACE_S1 } else { px(10.) })
+            .when(narrow, |tools| tools.w_full())
+            .child(
+                div()
+                    .when_else(
+                        narrow,
+                        |el| el.flex_1().min_w_0(),
+                        |el| el.w((width * 0.17).clamp(px(155.), px(286.))),
+                    )
+                    .child(self.instance_search(window, cx)),
+            )
+            .child(
+                Button::icon_only(
+                    "instance-filter-disclosure",
+                    if list.filters_expanded {
+                        tr!("收起筛选")
+                    } else {
+                        tr!("展开筛选")
+                    },
+                    IconName::Funnel,
+                )
+                .variant(ButtonVariant::Ghost)
+                .selected(list.filters_expanded)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    let list = &mut view.instance_list;
+                    list.filters_expanded = !list.filters_expanded;
+                    cx.notify();
+                })),
+            )
+            .child(views)
             .child(
                 Button::new(
                     "instance-multiselect",
                     if list.multi_select {
-                        tr!("退出多选")
+                        tr!("完成")
                     } else {
-                        tr!("多选")
+                        tr!("选择")
                     },
                 )
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .selected(list.multi_select)
-                .surface_opacity(field_surface.a)
+                .variant(ButtonVariant::AccentGhost)
+                .padding(SPACE_S1, SPACE_S1)
                 .state(ButtonState::disabled_if(
                     !list.multi_select && !has_selectable,
                 ))
@@ -558,10 +660,27 @@ impl AppShell {
                     cx.notify();
                 })),
             );
-        let page = PageScaffold::new("instances-page", tr!("实例"), DESKTOP_MAIN_PADDING)
-            .title_companion(title_count)
+        let toolbar = if narrow {
+            column().gap_0().child(tools).child(scopes)
+        } else {
+            row()
+                .justify_between()
+                .child(scopes)
+                .child(tools.mb(if snug { px(0.) } else { SPACE_S2 }))
+        };
+        let page = PageScaffold::new("instances-page", tr!("实例管理"), layout.padding)
+            .large_title(!layout.short && !snug)
+            .header_padding(
+                if layout.short {
+                    px(5.)
+                } else {
+                    (height * 0.048).clamp(px(24.), px(48.))
+                },
+                px(0.),
+            )
+            .title_companion(Some(title))
             .actions(if list.multi_select || self.instance_export.is_some() {
-                let actions = row();
+                let actions = row().gap(SPACE_S2).children(select_all);
                 #[cfg(any(target_os = "linux", target_os = "android"))]
                 let actions = actions.children(list.multi_select.then(|| {
                     Button::new(
@@ -605,40 +724,19 @@ impl AppShell {
                         actions.gap(SPACE_S2).flex_wrap().justify_end()
                     })
                     .child(self.instance_import_menu(cx))
-                    .child(
-                        if narrow {
-                            Button::icon_only(
-                                "browse-modpacks",
-                                tr!("下载整合包"),
-                                IconName::Download,
-                            )
-                        } else {
-                            Button::labeled_icon(
-                                "browse-modpacks",
-                                tr!("下载整合包"),
-                                IconName::Download,
-                            )
-                        }
-                        .tile()
-                        .variant(ButtonVariant::Outline)
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.browse_resources(ResourceKind::Pack, None, window, cx)
-                        })),
-                    )
-                    .child(
-                        self.new_instance_button("new-instance", ButtonVariant::Primary, cx)
-                            .track_focus(&list.create_focus),
-                    )
+                    .child(self.create_instance_action(layout.short, cx))
             })
             .toolbar(
                 column()
                     .gap(SPACE_S2)
-                    .child(toolbar)
+                    .when(!layout.short, |el| {
+                        el.pt((height * 0.032).clamp(px(20.), px(40.)) - SPACE_S3)
+                    })
+                    .child(toolbar.border_b(STROKE_DIVIDER).border_color(colors.border))
                     .children(
-                        (collapse_filters && list.filters_expanded)
-                            .then(|| Self::instance_filters(list, field_surface, true, cx)),
-                    )
-                    .child(switcher),
+                        list.filters_expanded
+                            .then(|| Self::instance_filters(list, narrow, cx)),
+                    ),
             );
 
         if visible.is_empty() {
@@ -652,242 +750,15 @@ impl AppShell {
         }
 
         if grid {
-            let gap = if compact || mobile { SPACE_S2 } else { px(14.) };
-            let min_tile = if mobile {
-                px(228.) * self.appearance.ui_scale()
-            } else {
-                px(220.)
-            };
-
-            let cols = (f32::from(width - DESKTOP_MAIN_PADDING * 2. + gap)
-                / f32::from(min_tile + gap))
-            .floor()
-            .clamp(1., 6.) as u16;
-
-            return page.track_scroll(&list.grid_scroll).body(
-                div()
-                    .id("instance-grid")
-                    .role(Role::List)
-                    .aria_label(tr!("实例列表"))
-                    .grid()
-                    .grid_cols(cols)
-                    .gap(gap)
-                    .children(visible.into_iter().map(|(_, instance)| {
-                        let id = instance.id;
-                        let checked = list.selected.contains(&id);
-
-                        let tile = if mobile {
-                            column()
-                                .w_full()
-                                .gap(SPACE_S1)
-                                .child(
-                                    row()
-                                        .gap(SPACE_S2)
-                                        .child(instance_mark(instance, false, BUTTON_SMALL, cx))
-                                        .child(
-                                            column()
-                                                .flex_1()
-                                                .gap_0()
-                                                .child(TEXT_LABEL.apply(
-                                                    div().truncate().child(instance.name.clone()),
-                                                ))
-                                                .child(
-                                                    TEXT_CAPTION.apply(
-                                                        muted(
-                                                            format!(
-                                                                "{}  /  {}",
-                                                                instance.version,
-                                                                instance.loader.label()
-                                                            ),
-                                                            cx,
-                                                        )
-                                                        .truncate(),
-                                                    ),
-                                                ),
-                                        )
-                                        .child(if list.multi_select {
-                                            checkbox_mark(checked, cx).into_any_element()
-                                        } else {
-                                            icon(IconName::ChevronRight).into_any_element()
-                                        }),
-                                )
-                                .child(
-                                    row()
-                                        .gap(SPACE_S2)
-                                        .justify_between()
-                                        .child(TEXT_CAPTION.apply(
-                                            self.instance_status(instance, cx).min_w_0().truncate(),
-                                        ))
-                                        .children(list.organizer.labels(id).next().map(|_| {
-                                            div().min_w_0().overflow_hidden().child(labels(
-                                                list.organizer.labels(id).take(1),
-                                                checked,
-                                                cx,
-                                            ))
-                                        })),
-                                )
-                        } else {
-                            column()
-                                .w_full()
-                                .gap(if compact { SPACE_S2 } else { SPACE_S3 })
-                                .child(
-                                    row()
-                                        .items_start()
-                                        .justify_between()
-                                        .child(instance_mark(
-                                            instance,
-                                            false,
-                                            if compact { icon_size } else { px(42.) },
-                                            cx,
-                                        ))
-                                        .child(TEXT_CAPTION.apply(
-                                            self.instance_status(instance, cx).min_w_0().truncate(),
-                                        )),
-                                )
-                                .child(
-                                    TEXT_H3.apply(
-                                        div()
-                                            .w_full()
-                                            .h(ui_length(TEXT_H3.line_height * 2.))
-                                            .whitespace_normal()
-                                            .line_clamp(2)
-                                            .text_ellipsis()
-                                            .child(instance.name.clone()),
-                                    ),
-                                )
-                                .children(
-                                    list.organizer
-                                        .labels(id)
-                                        .next()
-                                        .map(|_| labels(list.organizer.labels(id), checked, cx)),
-                                )
-                                .child(
-                                    row()
-                                        .gap(SPACE_S2)
-                                        .child(
-                                            TEXT_LABEL.apply(
-                                                muted(
-                                                    format!(
-                                                        "{}  /  {}",
-                                                        instance.version,
-                                                        instance.loader.label()
-                                                    ),
-                                                    cx,
-                                                )
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate(),
-                                            ),
-                                        )
-                                        .child(if list.multi_select {
-                                            checkbox_mark(checked, cx).into_any_element()
-                                        } else {
-                                            icon(IconName::ChevronRight).into_any_element()
-                                        }),
-                                )
-                        };
-
-                        div()
-                            .id(("instance-tile", id))
-                            .flex()
-                            .flex_col()
-                            .role(Role::ListItem)
-                            .min_w_0()
-                            .child(
-                                self.instance_menu(
-                                    instance,
-                                    Button::with_content(
-                                        ("open-instance", id),
-                                        if list.multi_select {
-                                            tr_format!("选择实例 {}", instance.name)
-                                        } else {
-                                            instance.name.clone()
-                                        },
-                                        tile,
-                                    )
-                                    .tile()
-                                    .full_width()
-                                    .variant(ButtonVariant::Secondary)
-                                    .fill_height(if mobile {
-                                        if compact { px(68.) } else { px(76.) }
-                                    } else if compact {
-                                        px(128.)
-                                    } else {
-                                        px(174.)
-                                    })
-                                    .padding(
-                                        if mobile || compact {
-                                            SPACE_S2
-                                        } else {
-                                            SPACE_S4
-                                        },
-                                        if mobile || compact {
-                                            SPACE_S2
-                                        } else {
-                                            SPACE_S4
-                                        },
-                                    )
-                                    .surface_opacity(field_surface.a)
-                                    .track_focus(&list.row_focus[&id])
-                                    .when(list.multi_select, |button| {
-                                        button.selected(checked).state(ButtonState::disabled_if(
-                                            instance.directory.is_none(),
-                                        ))
-                                    })
-                                    .on_click(cx.listener(
-                                        move |view, _, window, cx| {
-                                            view.activate_instance(id, window, cx)
-                                        },
-                                    )),
-                                    cx.weak_entity(),
-                                ),
-                            )
-                    })),
-            );
+            return page.fixed_body().body(self.card_grid(visible, layout, cx));
         }
 
-        let columns = rows::Columns::for_width(width);
-        let divider = self.appearance.workspace_divider(cx);
-        let header = column()
-            .gap_0()
-            .flex_shrink_0()
-            .when(!self.appearance.has_backdrop(), |header| {
-                header.border_t(STROKE_DIVIDER).border_color(colors.text)
-            })
-            .child(
-                TEXT_LABEL.apply(
-                    row()
-                        .px(ui_length(list_inset))
-                        .min_h(BUTTON_MEDIUM)
-                        .border_b(STROKE_DIVIDER)
-                        .border_color(divider)
-                        .text_color(colors.text_muted)
-                        .child(
-                            div()
-                                .w(SELECTION_COLUMN)
-                                .flex_shrink_0()
-                                .when(!list.multi_select, |cell| cell.child("#"))
-                                .children(list_select_all),
-                        )
-                        .child(div().flex_1().min_w_0().truncate().child(tr!("实例名称")))
-                        .child(
-                            div()
-                                .w(columns.version)
-                                .flex_shrink_0()
-                                .child(tr!("游戏版本")),
-                        )
-                        .child(div().w(columns.loader).flex_shrink_0().child(tr!("加载器")))
-                        .child(div().w(columns.status).flex_shrink_0().child(tr!("状态")))
-                        .child(div().w(ICON_MEDIUM).flex_shrink_0()),
-                ),
-            );
         let list = &mut self.instance_list;
         let owner = cx.weak_entity();
         let rows = list.rows.render(
             &visible,
             &list.row_focus,
-            compact,
-            self.appearance.ui_scale(),
+            layout.row_height(),
             move |index, cx| {
                 let Some(shell) = owner.upgrade() else {
                     return div().into_any_element();
@@ -904,11 +775,11 @@ impl AppShell {
                     return div().into_any_element();
                 };
 
-                view.instance_row(index, instance, columns, owner.clone(), cx)
+                view.instance_row(instance, layout, owner.clone(), cx)
             },
         );
 
-        page.fixed_body().body(header).body(rows)
+        page.fixed_body().body(rows)
     }
 
     pub(super) fn reveal_created_instance(
