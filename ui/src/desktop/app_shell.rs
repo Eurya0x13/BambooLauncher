@@ -674,6 +674,7 @@ impl Render for AppShell {
             Route::Multiplayer if staged => PageScaffold::new("multiplayer", "", px(0.)),
             Route::Multiplayer => self.multiplayer_page(cx),
             Route::Download(id) => self.download_page(id, cx),
+            Route::Launch(_) if staged => PageScaffold::new("launch-stage", "", px(0.)),
             Route::Launch(id) => self.launch_page(id, cx),
             Route::Settings => self.settings_page(workspace_width - gutter * 2., cx),
             Route::Skins | Route::Accounts if staged => {
@@ -727,6 +728,9 @@ impl Render for AppShell {
         let scene = scenery.map(|scenery| self.page_scene(scenery, chrome, window, cx));
 
         let page = match self.route {
+            Route::Launch(id) if staged => {
+                self.launch_stage(id, chrome, window, cx).into_any_element()
+            }
             Route::Detail(id) if staged => self
                 .instance_stage(id, wings, chrome, page, window, cx)
                 .into_any_element(),

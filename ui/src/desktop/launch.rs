@@ -1,6 +1,7 @@
 #[cfg(not(target_os = "android"))]
 pub(super) mod behavior;
 pub(super) mod history;
+mod stage;
 
 use std::{
     collections::HashMap,
@@ -34,6 +35,7 @@ use bamboo_ui_widgets::Dispatch;
 #[derive(Default)]
 pub(super) struct GameLaunch {
     sessions: HashMap<ItemId, LaunchSession>,
+    display: stage::LaunchDisplay,
     #[cfg(not(target_os = "android"))]
     restore: Option<behavior::Action>,
 }
@@ -272,6 +274,7 @@ impl AppShell {
             phase: None,
             completed: Default::default(),
             completed_at: Default::default(),
+            phase_started: Default::default(),
             checked: None,
             repair: Default::default(),
             loader_repair: None,
@@ -512,6 +515,7 @@ impl AppShell {
 
         match event {
             Event::PhaseStarted(phase) => {
+                session.phase_started[phase as usize] = Some(Instant::now());
                 session.phase = Some(phase);
                 session.checked = None;
 
@@ -606,6 +610,7 @@ impl AppShell {
             }
             Event::Started => {
                 session.state = LaunchState::Running;
+                session.completed_at[Phase::Start as usize] = Some(Instant::now());
                 session.completed[Phase::Start as usize] =
                     Some(CheckResult::Passed(tr!("Minecraft 已启动").into()));
                 let origin = session.origin;

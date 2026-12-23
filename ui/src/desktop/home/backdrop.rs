@@ -5,6 +5,7 @@ use crate::design_system::{Curve, sized_icon, tokens::*};
 use crate::desktop::catalog::ResourceKind;
 use crate::desktop::widgets::menu;
 use bamboo_ui_home::motion::Slot;
+use gpui_kit::StyledImage as _;
 use gpui_kit::{MouseButton, linear_color_stop, linear_gradient, rgb};
 
 const MIN_WIDTH: f32 = 1180.;
@@ -16,6 +17,7 @@ const ENTRY: Duration = Duration::from_millis(460);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Set {
     Instance(ItemId),
+    Launch(ItemId),
     Resources,
     Accounts,
     Multiplayer,
@@ -150,6 +152,23 @@ impl AppShell {
         };
 
         let (set, world, shot, wings) = match self.route {
+            Route::Launch(id) if self.game_launch.session(id).is_some() => {
+                let mut wings = Wings::new(width, scale);
+                wings.left = 0.;
+                wings.right = 380. * scale * self.launch_disclosure();
+                let shot = if self.appearance.has_backdrop() {
+                    Shot::Panorama
+                } else {
+                    Shot::Cabin
+                };
+
+                (
+                    Set::Launch(id),
+                    landscape(self.library.instance(id)?),
+                    shot,
+                    wings,
+                )
+            }
             Route::Detail(id) => (
                 Set::Instance(id),
                 landscape(self.library.instance(id)?),
@@ -203,6 +222,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Scenery> {
+        self.update_launch_display(window, cx);
         let next = self.scenery(window, cx);
         let staged = next.is_some();
         let changed = next.map(|s| s.set) != self.home.tide.current.map(|s| s.set);
@@ -356,12 +376,22 @@ impl AppShell {
             [None; 2]
         };
 
+        let mut wide = wings.slot(width, height);
+        if matches!(scenery.set, Set::Launch(_)) {
+            wide.y = 0.;
+            if self.appearance.has_backdrop() {
+                wide.width = height * 0.72;
+                wide.height = wide.width;
+                wide.x = (width - wide.width) * 0.5 - wings.right * 0.28;
+                wide.y = height * 0.38 - wide.height * 0.5;
+            }
+        }
         let placement = Placement {
             home: Slot {
                 y: home.stage.y + home.header,
                 ..home.stage
             },
-            wide: wings.slot(width, height),
+            wide,
             full: true,
             backdrop: true,
             panels,
@@ -407,6 +437,49 @@ impl AppShell {
         let night = self.home.lighting.frame.thumbnail;
         let sky = Hsla::from(rgb(0xd5e4de)).blend(Hsla::from(rgb(0x0a1114)).opacity(night));
         let shade = self.home.lighting.frame.colors.canvas;
+        if matches!(self.home.tide.last.map(|s| s.set), Some(Set::Launch(_))) {
+            let layer = || div().absolute().inset_0();
+            let sky = layer()
+                .bg(sky)
+                .children(self.appearance.backdrop().map(|(image, opacity)| {
+                    gpui_kit::img(image)
+                        .size_full()
+                        .object_fit(gpui_kit::ObjectFit::Cover)
+                        .opacity(opacity)
+                }))
+                .child(layer().bg(shade.opacity(0.62)));
+            let edge = |a, b| {
+                linear_gradient(
+                    180.,
+                    linear_color_stop(shade.opacity(a), 0.),
+                    linear_color_stop(shade.opacity(b), 1.),
+                )
+            };
+            let shade = layer()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(110. * wings.scale))
+                        .bg(edge(0.86, 0.)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(445. * wings.scale))
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(shade.opacity(0.), 0.),
+                            linear_color_stop(shade.opacity(0.96), 0.68),
+                        )),
+                );
+            return Wash { sky, shade };
+        }
         // Keep the category strip readable over both sunlit water and night scenery.
         let categories = self.home.tide.last.is_some_and(|s| s.set == Set::Resources);
         let (height, fade) = if categories {

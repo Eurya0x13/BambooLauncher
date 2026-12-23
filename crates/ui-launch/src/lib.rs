@@ -148,6 +148,7 @@ pub struct LaunchSession {
     pub phase: Option<Phase>,
     pub completed: [Option<CheckResult>; PHASES.len()],
     pub completed_at: [Option<Instant>; PHASES.len()],
+    pub phase_started: [Option<Instant>; PHASES.len()],
     pub checked: Option<FileCheck>,
     pub repair: [Option<Repair>; PHASES.len()],
     pub loader_repair: Option<LoaderRepair>,
