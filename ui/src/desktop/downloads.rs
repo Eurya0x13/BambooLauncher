@@ -594,6 +594,7 @@ impl AppShell {
                 state: DownloadState::Failed(String::new()),
                 source,
                 pause_changed_at: None,
+                rate: Default::default(),
                 ticket,
                 target,
             };
@@ -705,7 +706,9 @@ impl AppShell {
         let download = &mut self.downloads[index];
 
         let DownloadState::Running {
-            job, cancelling, ..
+            job,
+            cancelling,
+            paused,
         } = &download.state
         else {
             return false;
@@ -713,7 +716,14 @@ impl AppShell {
 
         let progress = job.progress();
 
-        if progress != download.progress {
+        let old_rate = download.rate.current();
+        if *paused || *cancelling {
+            download.rate = Default::default();
+        } else {
+            download.rate.observe(&progress, Instant::now());
+        }
+
+        if progress != download.progress || old_rate != download.rate.current() {
             download.progress = progress;
             cx.notify();
         }
@@ -1236,7 +1246,12 @@ impl AppShell {
         Ok(())
     }
 
-    fn retry_download(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn retry_download(
+        &mut self,
+        id: ItemId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.instance_busy(id) {
             self.notify_warning(tr!("实例正在使用，请稍后重试下载。"), cx);
             return;

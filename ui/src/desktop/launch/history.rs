@@ -17,8 +17,8 @@ use std::fs;
 use uuid::Uuid;
 
 use crate::design_system::{
-    Button, ButtonState, ButtonVariant, ControlSize, IconName, StatusTone, loading_indicator,
-    palette, scrollable, status, tokens::*,
+    Button, ButtonState, ButtonVariant, Continuous, ControlSize, Curve, IconName, StatusTone,
+    loading_indicator, palette, scrollable, status, tokens::*,
 };
 
 use crate::minecraft::diagnostics::{self, Diagnosis};
@@ -42,6 +42,7 @@ struct Preview {
 
 #[derive(Default)]
 pub(in crate::desktop) struct HistoryPage {
+    pending_output: Option<Uuid>,
     instance: Option<ItemId>,
     data: Option<Result<Vec<Entry>, String>>,
     selected: Option<Uuid>,
@@ -67,7 +68,13 @@ impl HistoryPage {
     pub(in crate::desktop) fn select_record(&mut self, id: Uuid) {
         self.bundle = None;
         self.selected = Some(id);
+        self.pending_output = None;
         self.preview = None;
+    }
+
+    pub(in crate::desktop) fn select_output(&mut self, id: Uuid) {
+        self.select_record(id);
+        self.pending_output = Some(id);
     }
 }
 
@@ -114,7 +121,16 @@ impl AppShell {
 
                     page.data = Some(data);
                     page.stats = stats;
+                    let output = page.pending_output.take().and_then(|id| {
+                        let entries = page.data.as_ref()?.as_ref().ok()?;
+                        let entry = entries.iter().find(|entry| entry.report.id == id)?;
+                        let path = entry.output.clone().or_else(|| entry.game.clone())?;
+                        Some((id, path))
+                    });
                     view.analyze_record(cx);
+                    if let Some((id, path)) = output {
+                        view.preview_log(id, path, cx);
+                    }
                     cx.notify();
                 }
             });
@@ -332,6 +348,7 @@ impl AppShell {
         short: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
+        let compact = compact && !self.appearance.staged;
         let history = &self.detail.logs;
         let showing_history = history.instance == Some(id) && history.bundle.is_none();
         let previewing = showing_history && history.preview.is_some();
@@ -454,7 +471,7 @@ impl AppShell {
         if !compact || selected.is_none() {
             let current = selected.unwrap_or(&entries[0]);
             let history_list = column()
-                .when(!compact, |panel| {
+                .when(!compact && !self.appearance.staged, |panel| {
                     panel.w(LAYOUT_DIALOG_WIDTH * 0.60).flex_shrink_0()
                 })
                 .gap(SPACE_S2)
@@ -474,7 +491,11 @@ impl AppShell {
                 .children(entries.iter().take(history.visible).map(|entry| {
                     let key = entry.report.id;
                     let time = entry.time();
-                    let (label, tone) = entry.report.outcome.display();
+                    let (label, tone) = if entry.crash.is_some() {
+                        (tr!("游戏崩溃"), StatusTone::Danger)
+                    } else {
+                        entry.report.outcome.display()
+                    };
 
                     Button::with_content(
                         key.to_string(),
@@ -512,6 +533,22 @@ impl AppShell {
             }
 
             let detail = self.launch_history_detail(id, current, compact, locked, cx);
+            if self.appearance.staged {
+                let height = history.visible.min(entries.len()).min(5) as f32 * 56. + 50.;
+                let list = scrollable("log-records", &history.records_scroll, history_list)
+                    .h(ui_length(gpui_kit::px(height)))
+                    .when(history.preview.is_some(), |list| {
+                        list.max_h(gpui_kit::relative(0.38))
+                    })
+                    .flex_shrink_0();
+
+                return column()
+                    .when(history.preview.is_some(), |body| body.flex_1().min_h_0())
+                    .gap(SPACE_S3)
+                    .child(list)
+                    .child(detail);
+            }
+
             if history.preview.is_some() {
                 return row()
                     .flex_1()
@@ -604,7 +641,10 @@ impl AppShell {
                     ),
             );
         let detail = column()
-            .when(!compact, |panel| panel.flex_1())
+            .when(
+                !compact && (preview.is_some() || !self.appearance.staged),
+                |p| p.flex_1(),
+            )
             .min_h_0()
             .child(
                 self.detail_section(IconName::ScrollText, entry.time(), cx)
@@ -827,9 +867,9 @@ impl AppShell {
 
         column()
             .min_h_0()
-            .border(STROKE_DIVIDER)
-            .border_color(colors.border)
-            .when(!self.appearance.has_backdrop(), |log| log.bg(colors.canvas))
+            .bg(colors.surface_raised)
+            .g2(Curve::Panel)
+            .overflow_hidden()
     }
 
     fn log_viewport(

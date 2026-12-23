@@ -420,24 +420,61 @@ pub struct FormState {
     pub memory: Option<MemorySetting>,
 }
 
+/// Keep the standard form and the scene popup on the same option snapshot.
+/// Device and runtime discovery may replace that snapshot while the form is open.
+pub struct SettingChoice<T: Clone + PartialEq + 'static> {
+    state: Entity<SelectFieldState<Option<T>>>,
+    items: std::cell::RefCell<std::rc::Rc<[Choice<Option<T>>]>>,
+}
+
+impl<T: Clone + PartialEq + 'static> std::ops::Deref for SettingChoice<T> {
+    type Target = Entity<SelectFieldState<Option<T>>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> SettingChoice<T> {
+    fn new(
+        choices: Vec<Choice<Option<T>>>,
+        value: Option<T>,
+        window: &mut Window,
+        cx: &mut Context<impl GameHost>,
+    ) -> Self {
+        let items = std::cell::RefCell::new(choices.clone().into());
+        let state = select(choices, value, window, cx, |_, _, _| {});
+        Self { state, items }
+    }
+
+    pub fn items(&self) -> std::rc::Rc<[Choice<Option<T>>]> {
+        self.items.borrow().clone()
+    }
+
+    fn snapshot(&self, choices: Vec<Choice<Option<T>>>) -> Vec<Choice<Option<T>>> {
+        self.items.replace(choices.clone().into());
+        choices
+    }
+}
+
 pub struct AdvancedForm {
     pub local: bool,
     pub required: Option<u8>,
     pub ui: Entity<FormState>,
-    pub java: Entity<SelectFieldState<Option<JavaChoice>>>,
+    pub java: SettingChoice<JavaChoice>,
     pub slider: Entity<SliderState>,
     pub slider_focus: FocusHandle,
-    pub priority: Entity<SelectFieldState<Option<Priority>>>,
-    pub java_scheduling: Entity<SelectFieldState<Option<JavaScheduling>>>,
-    pub api: Entity<SelectFieldState<Option<GraphicsApi>>>,
+    pub priority: SettingChoice<Priority>,
+    pub java_scheduling: SettingChoice<JavaScheduling>,
+    pub api: SettingChoice<GraphicsApi>,
     pub render_percent: Entity<SelectFieldState<Option<u8>>>,
     pub touch_profile: Entity<SelectFieldState<Option<String>>>,
-    pub opengl: Entity<SelectFieldState<Option<OpenGlRenderer>>>,
-    pub vulkan: Entity<SelectFieldState<Option<VulkanDriver>>>,
+    pub opengl: SettingChoice<OpenGlRenderer>,
+    pub vulkan: SettingChoice<VulkanDriver>,
     pub saved_vulkan: Option<VulkanDriver>,
     #[cfg(target_os = "linux")]
-    pub gpu: Entity<SelectFieldState<Option<String>>>,
-    pub custom_args: Entity<SelectFieldState<Option<bool>>>,
+    pub gpu: SettingChoice<String>,
+    pub custom_args: SettingChoice<bool>,
     pub args: Entity<TextareaState>,
 }
 
@@ -600,47 +637,42 @@ impl AdvancedForm {
             slider,
             args,
             slider_focus: cx.focus_handle().tab_stop(true),
-            java: select(
+            java: SettingChoice::new(
                 settings.java_choices(local, required, values.java.clone()),
                 values.java,
                 window,
                 cx,
-                |_, _, _| {},
             ),
-            priority: select(
+            priority: SettingChoice::new(
                 options(local, Priority::OPTIONS),
                 values.priority,
                 window,
                 cx,
-                |_, _, _| {},
             ),
-            java_scheduling: select(
+            java_scheduling: SettingChoice::new(
                 options(local, JavaScheduling::OPTIONS),
                 values.java_scheduling,
                 window,
                 cx,
-                |_, _, _| {},
             ),
-            api: select(api, values.api, window, cx, |_, _, _| {}),
+            api: SettingChoice::new(api, values.api, window, cx),
             render_percent: select(scales, values.render_percent, window, cx, |_, _, _| {}),
             touch_profile: select(layouts, values.touch_profile, window, cx, |_, _, _| {}),
-            opengl: select(gl, values.opengl, window, cx, |_, _, _| {}),
+            opengl: SettingChoice::new(gl, values.opengl, window, cx),
             #[cfg(target_os = "linux")]
-            gpu: select(
+            gpu: SettingChoice::new(
                 gpu_choices(local, settings, values.gpu.as_ref()),
                 values.gpu,
                 window,
                 cx,
-                |_, _, _| {},
             ),
             saved_vulkan: values.vulkan.clone(),
-            vulkan: select(vk, values.vulkan, window, cx, |_, _, _| {}),
-            custom_args: select(
+            vulkan: SettingChoice::new(vk, values.vulkan, window, cx),
+            custom_args: SettingChoice::new(
                 options(true, [(true, "自定义")]),
                 values.jvm_args.is_some().then_some(true),
                 window,
                 cx,
-                |_, _, _| {},
             ),
         }
     }
@@ -649,7 +681,11 @@ impl AdvancedForm {
         self.java.update(cx, |field, cx| {
             let selected = field.selected_value().cloned().flatten();
             field.set_items(
-                settings.java_choices(self.local, self.required, selected.clone()),
+                self.java.snapshot(settings.java_choices(
+                    self.local,
+                    self.required,
+                    selected.clone(),
+                )),
                 window,
                 cx,
             );
@@ -663,7 +699,8 @@ impl AdvancedForm {
         self.gpu.update(cx, |field, cx| {
             let value = field.selected_value().cloned().flatten();
             field.set_items(
-                gpu_choices(self.local, settings, value.as_ref()),
+                self.gpu
+                    .snapshot(gpu_choices(self.local, settings, value.as_ref())),
                 window,
                 cx,
             );
@@ -675,7 +712,8 @@ impl AdvancedForm {
                 .cloned()
                 .unwrap_or_else(|| self.saved_vulkan.clone());
             field.set_items(
-                vulkan_choices(self.local, settings, value.as_ref()),
+                self.vulkan
+                    .snapshot(vulkan_choices(self.local, settings, value.as_ref())),
                 window,
                 cx,
             );

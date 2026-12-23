@@ -1,6 +1,9 @@
 mod backups;
+use super::management::Target;
+use crate::design_system::{Continuous, Curve};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, Entity, FocusHandle, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::{InteractiveElement as _, px};
 
 use crate::design_system::{
     Button, ButtonState, ButtonVariant, Choice, ControlSize, IconName, InputState,
@@ -146,7 +149,11 @@ impl AppShell {
         short: bool,
         cx: &Context<Self>,
     ) -> PageScaffold {
-        let field_surface = self.appearance.workspace_surface(cx);
+        let field_surface = if self.appearance.staged {
+            palette(cx).surface_raised
+        } else {
+            self.appearance.workspace_surface(cx)
+        };
         let state = &self.detail.content;
         let id = instance.id;
 
@@ -170,6 +177,48 @@ impl AppShell {
             _ => unreachable!("only installed content is shown"),
         };
 
+        let entry = |target: Target, key: ItemId, name: &str, info: &str| {
+            let trigger =
+                Button::icon_only(("content-more", key), tr!("更多操作"), IconName::Ellipsis)
+                    .variant(ButtonVariant::Ghost);
+            let more = target.overflow(id, name, trigger, cx);
+            let line = row()
+                .group("content-row")
+                .w_full()
+                .gap(SPACE_S3)
+                .min_h(ui_length(px(50.)))
+                .px(SPACE_S2)
+                .g2(Curve::Control)
+                .hover(|style| style.bg(colors.surface_hover))
+                .child(
+                    div()
+                        .size(ui_length(px(34.)))
+                        .bg(colors.surface_raised)
+                        .g2(Curve::Control)
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .child(crate::design_system::icon(
+                            crate::desktop::widgets::kind_icon(kind),
+                        )),
+                )
+                .child(TEXT_LABEL.apply(div().flex_1().min_w_0().truncate().child(name.to_owned())))
+                .child(
+                    TEXT_CAPTION.apply(
+                        muted(info.to_owned(), cx)
+                            .max_w(gpui_kit::relative(0.36))
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    div()
+                        .opacity(0.)
+                        .group_hover("content-row", |s| s.opacity(1.))
+                        .child(more),
+                );
+
+            target.wrap(id, name, line, cx)
+        };
         let rows: Vec<_> = if kind == ResourceKind::World {
             instance
                 .worlds
@@ -177,6 +226,15 @@ impl AppShell {
                 .filter(|item| item.record.name.to_lowercase().contains(&search))
                 .map(|item| {
                     let world = item.id;
+                    if self.appearance.staged {
+                        return entry(
+                            Target::World(world),
+                            world,
+                            &item.record.name,
+                            &item.record.folder,
+                        );
+                    }
+
                     let line = row()
                         .min_h(BUTTON_LIST_ROW)
                         .py(SPACE_S2)
@@ -249,6 +307,10 @@ impl AppShell {
                         .release
                         .as_ref()
                         .map_or(tr!("本地文件"), |release| release.version.as_str());
+                    if self.appearance.staged {
+                        return entry(Target::Asset(item_id), item_id, &item.record.name, version);
+                    }
+
                     let file = instance
                         .content_directory()
                         .filter(|_| kind == ResourceKind::Data && world.is_none())

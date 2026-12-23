@@ -659,7 +659,7 @@ impl Render for AppShell {
             }
             Route::ExportInstances => self.instance_export_page(cx),
             Route::PackUpdate(id) => self.pack_update_page(id, cx),
-            Route::Detail(id) if staged => self.instance_panel(id, wings, cx),
+            Route::Detail(id) if staged => self.instance_panel(id, wings, chrome, cx),
             Route::Detail(id) => self.instance_detail(id, layout, safe_height, cx),
             Route::Create => self.create_page(window, compact_header, cx),
             Route::Resources if staged => PageScaffold::new("resources-page", "", px(0.)),
@@ -756,9 +756,10 @@ impl Render for AppShell {
             .tab_group()
             .track_focus(&self.page_focus)
             .size_full()
-            .when(!cfg!(target_os = "android") && home.is_none(), |shell| {
-                shell.min_w(DESKTOP_MIN_CLIENT.width)
-            })
+            .when(
+                !cfg!(target_os = "android") && home.is_none() && !staged,
+                |shell| shell.min_w(DESKTOP_MIN_CLIENT.width),
+            )
             .flex()
             .flex_col()
             .relative()

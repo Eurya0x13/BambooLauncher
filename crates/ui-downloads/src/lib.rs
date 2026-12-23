@@ -38,7 +38,48 @@ pub enum DownloadState {
     Failed(String),
 }
 
+/// Rates use stage-local counters. Pauses and stage changes discard the baseline.
+#[derive(Default)]
+pub struct TransferRate {
+    sample: Option<(Stage, u64, Instant)>,
+    bytes_per_second: Option<f64>,
+}
+
+impl TransferRate {
+    pub fn observe(&mut self, progress: &Progress, now: Instant) {
+        let current = Some((progress.stage, progress.bytes, now));
+        let Some((stage, bytes, start)) = self.sample else {
+            self.sample = current;
+            return;
+        };
+        if stage != progress.stage || progress.bytes < bytes {
+            self.sample = current;
+            self.bytes_per_second = None;
+            return;
+        }
+        let seconds = now.saturating_duration_since(start).as_secs_f64();
+        if seconds >= 0.75 {
+            self.bytes_per_second =
+                (progress.bytes > bytes).then(|| (progress.bytes - bytes) as f64 / seconds);
+            self.sample = current;
+        }
+    }
+
+    pub fn current(&self) -> Option<f64> {
+        self.bytes_per_second
+    }
+
+    pub fn label(&self, stage: &str) -> String {
+        match self.bytes_per_second {
+            Some(rate) if rate >= 1048576. => format!("{stage} · {:.1} MiB/s", rate / 1048576.),
+            Some(rate) => format!("{stage} · {:.0} KiB/s", rate / 1024.),
+            None => stage.to_owned(),
+        }
+    }
+}
+
 pub struct Download {
+    pub rate: TransferRate,
     pub id: ItemId,
     pub title: String,
     pub kind: DownloadKind,
@@ -56,6 +97,7 @@ impl Download {
     }
 
     pub fn start(&mut self, paused: bool) {
+        self.rate = TransferRate::default();
         self.state = self
             .kind
             .start(self.source, self.ticket.options(paused))
@@ -1032,5 +1074,36 @@ impl DownloadPage<'_> {
                             .child(queue),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn transfer_rate_never_carries_bytes_into_a_new_stage_or_retry() {
+        let mut rate = TransferRate::default();
+        let mut progress = Progress::default();
+        let now = Instant::now();
+        rate.observe(&progress, now);
+        progress.bytes = 3 * 1024 * 1024;
+        rate.observe(&progress, now + Duration::from_secs(1));
+        assert_eq!(rate.label("A"), "A · 3.0 MiB/s");
+
+        progress.bytes = 0;
+        rate.observe(&progress, now + Duration::from_secs(2));
+        assert_eq!(rate.current(), None);
+        progress.bytes = 4096;
+        rate.observe(&progress, now + Duration::from_secs(3));
+        assert_eq!(rate.label("B"), "B · 4 KiB/s");
+        progress.stage = if progress.stage == Stage::Save {
+            Stage::JavaCheck
+        } else {
+            Stage::Save
+        };
+        rate.observe(&progress, now + Duration::from_secs(4));
+        assert_eq!(rate.label("C"), "C");
     }
 }

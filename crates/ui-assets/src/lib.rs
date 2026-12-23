@@ -37,6 +37,7 @@ macro_rules! images {
 }
 
 images![
+    "gamepad.svg",
     "bamboo-light.png",
     "bamboo-dark.png",
     "version-release.png",
@@ -59,19 +60,6 @@ images![
 
 impl AssetSource for LauncherAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(original) = path.strip_prefix("bamboo-small/") {
-            let Some(svg) = AllAssets.load(original)? else {
-                return Ok(None);
-            };
-
-            // Only the root stroke changes. Filled paths and their geometry stay intact.
-            let xml = std::str::from_utf8(&svg)?;
-            return Ok(Some(Cow::Owned(
-                xml.replacen(r#"stroke-width="2""#, r#"stroke-width="2.5""#, 1)
-                    .into_bytes(),
-            )));
-        }
-
         if let Some((_, bytes)) = IMAGES.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
@@ -304,7 +292,28 @@ pub fn installed_mod_mark(
             (path, item.id, item.record.version_id.clone())
         });
     let bundled = project_icon(project_id);
-    let fallback = mark(bundled, IconName::Package, size, cx);
+    let fallback = if bundled.is_some() {
+        mark(bundled, IconName::Package, size, cx)
+    } else {
+        use bamboo_design::design_system::{Continuous, Curve};
+        let initial = item
+            .record
+            .name
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_ascii_uppercase();
+
+        gpui_kit::div()
+            .size(size)
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(palette(cx).surface_raised)
+            .g2(Curve::Control)
+            .text_color(palette(cx).text_muted)
+            .child(initial.to_string())
+    };
 
     let Some((path, id, version)) = source else {
         return fallback;

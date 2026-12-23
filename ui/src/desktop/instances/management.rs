@@ -103,6 +103,8 @@ impl Target {
         let key = match self {
             Self::Mod(id) if left => ("mod-overflow", id),
             Self::Mod(id) => ("mod-menu", id),
+            Self::Asset(id) if left => ("asset-overflow", id),
+            Self::World(id) if left => ("world-overflow", id),
             Self::Asset(id) => ("asset-menu", id),
             Self::World(id) => ("world-menu", id),
         };

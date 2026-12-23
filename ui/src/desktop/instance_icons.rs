@@ -129,7 +129,7 @@ impl AppShell {
             )
     }
 
-    fn open_instance_icon(
+    pub(super) fn open_instance_icon(
         &mut self,
         target: IconTarget,
         window: &mut Window,

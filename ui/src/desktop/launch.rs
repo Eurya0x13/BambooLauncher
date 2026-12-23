@@ -39,6 +39,10 @@ pub(super) struct GameLaunch {
 }
 
 impl GameLaunch {
+    pub(super) fn session(&self, id: ItemId) -> Option<&LaunchSession> {
+        self.sessions.get(&id)
+    }
+
     pub(super) fn preparing_ids(&self) -> impl Iterator<Item = ItemId> + '_ {
         self.sessions.iter().filter_map(|(&id, session)| {
             matches!(
@@ -87,6 +91,32 @@ impl AppShell {
         )
     }
 
+    pub(super) fn shared_game_owner(&self, id: ItemId) -> Option<&Instance> {
+        let directory = self.library.instance(id)?.content_directory()?;
+        let owner = self
+            .game_launch
+            .sessions
+            .iter()
+            .find_map(|(&other, session)| {
+                (other != id && session.state.is_active() && session.directory == directory)
+                    .then_some(other)
+            })?;
+
+        self.library.instance(owner)
+    }
+
+    pub(super) fn explain_shared_game(&mut self, id: ItemId, cx: &mut Context<Self>) {
+        if let Some(owner) = self.shared_game_owner(id) {
+            let message = tr_format!(
+                "「{}」正在使用共享游戏目录。退出该游戏后即可启动。",
+                owner.name
+            );
+            self.notify_warning(message, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(super) fn launch_state(&self, id: ItemId) -> (&'static str, bool) {
         let session = self.game_launch.sessions.get(&id);
         let blocked = self.launch_blocked(id)
@@ -98,6 +128,7 @@ impl AppShell {
         let label = match session.map(|session| session.state) {
             Some(LaunchState::Running) => tr!("游戏运行中"),
             Some(LaunchState::Preparing | LaunchState::Cancelling) => tr!("正在启动"),
+            _ if blocked && self.shared_game_owner(id).is_some() => tr!("共享目录占用"),
             _ => tr!("启动游戏"),
         };
 
@@ -165,6 +196,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.launch_blocked(id) {
+            self.explain_shared_game(id, cx);
             return;
         }
 
@@ -201,6 +233,7 @@ impl AppShell {
         };
 
         let global = &self.game_settings.saved;
+        let check_integrity = global.check_integrity || self.needs_file_repair(id);
         let game = instance.options.resolve(&global.game);
         let instance_dir = instance.directory.clone().expect("installed instance");
         let isolated = match overrides
@@ -229,7 +262,7 @@ impl AppShell {
                 .game_settings
                 .java_label(&game.java, instance.required_java()),
             java_progress: None,
-            integrity: global.check_integrity,
+            integrity: check_integrity,
             state: LaunchState::Preparing,
             process_spawned: false,
             command: None,
@@ -264,7 +297,7 @@ impl AppShell {
                     game,
                     #[cfg(not(target_os = "android"))]
                     window_mode: global.window_mode,
-                    check_integrity: global.check_integrity,
+                    check_integrity,
                     download_source: global.download_source,
                     language: global.sync_game_language.then(crate::i18n::Locale::current),
                     player: account.name.clone(),

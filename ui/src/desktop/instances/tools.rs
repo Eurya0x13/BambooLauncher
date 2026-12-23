@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::{FormDialog, scrollable};
+use crate::design_system::{FormDialog, scrollable, sized_icon};
 use gpui_kit::StyledImage as _;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +76,104 @@ impl Tool {
 }
 
 impl AppShell {
+    pub(super) fn open_tool(
+        &mut self,
+        id: ItemId,
+        tool: Tool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(target_os = "android")]
+        match tool {
+            Tool::Pin => return self.confirm_pin(id, window, cx),
+            Tool::MoveGame => {
+                return self.confirm_move_game(id, window, cx);
+            }
+            _ => {}
+        }
+
+        self.detail.tool = Some(tool);
+        reset_scroll(&self.detail.scroll);
+
+        match tool {
+            Tool::SafeLaunch => {
+                self.detail.safe_launch.get_or_insert_with(Default::default);
+            }
+            Tool::Health if self.detail.health.is_none() => self.check_health(id, false, cx),
+            Tool::Storage => self.load_tool_storage(id, cx),
+            #[cfg(any(target_os = "linux", windows))]
+            Tool::Shortcut if self.detail.shortcut.is_none() => self.begin_shortcut(window, cx),
+            _ => {}
+        }
+
+        self.detail.tool_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn stage_tools(
+        &self,
+        page: PageScaffold,
+        id: ItemId,
+        room: f32,
+        cx: &Context<Self>,
+    ) -> PageScaffold {
+        let c = palette(cx);
+        let tiles: Vec<_> = Tool::all().enumerate().skip(1).collect();
+        let tile = |index: usize, tool: Tool| {
+            let (name, glyph) = tool.entry();
+            let hint = tool.description();
+            Button::animated(("instance-tool", index), name, 200, move |f| {
+                column()
+                    .w_full()
+                    .h(ui_length(px(((room - 318.) / 3.).clamp(104., 185.))))
+                    .relative()
+                    .top(px(f.depth))
+                    .justify_between()
+                    .gap(SPACE_S2)
+                    .p(SPACE_S4)
+                    .bg(c.surface_raised.blend(c.surface_pressed.opacity(f.hover)))
+                    .g2(Curve::Panel)
+                    .child(
+                        row()
+                            .justify_between()
+                            .text_color(c.accent)
+                            .child(sized_icon(glyph, ICON_MEDIUM))
+                            .child(
+                                div()
+                                    .text_color(c.text_muted)
+                                    .child(icon(IconName::ChevronRight)),
+                            ),
+                    )
+                    .child(
+                        column()
+                            .gap_0()
+                            .child(TEXT_H3.apply(div().child(name)))
+                            .child(TEXT_CAPTION.apply(div().text_color(c.text_muted).child(hint))),
+                    )
+            })
+            .full_width()
+            .track_focus(&self.detail.tool_triggers[index])
+            .on_click(cx.listener(move |v, _, w, cx| v.open_tool(id, tool, w, cx)))
+        };
+        let grid = column()
+            .gap(SPACE_S3)
+            .min_h(ui_length(px(342.)))
+            .flex_1()
+            .children(tiles.chunks(2).map(|pair| {
+                row().items_stretch().flex_1().gap(SPACE_S3).children(
+                    pair.iter()
+                        .map(|&(i, t)| div().flex_1().min_w_0().child(tile(i, t))),
+                )
+            }));
+        page.track_scroll(&self.detail.tool_list_scroll).body(
+            column()
+                .w_full()
+                .gap(SPACE_S3)
+                .child(self.health_summary(id, cx))
+                .child(grid),
+        )
+    }
+
     pub(super) fn tools_page(
         &self,
         page: PageScaffold,
@@ -171,35 +269,7 @@ impl AppShell {
                                 })
                                 .on_click(cx.listener(
                                     move |view, _, window, cx| {
-                                        #[cfg(target_os = "android")]
-                                        match tool {
-                                            Tool::Pin => return view.confirm_pin(id, window, cx),
-                                            Tool::MoveGame => {
-                                                return view.confirm_move_game(id, window, cx);
-                                            }
-                                            _ => {}
-                                        }
-
-                                        view.detail.tool = Some(tool);
-                                        reset_scroll(&view.detail.scroll);
-
-                                        match tool {
-                                            Tool::SafeLaunch => {
-                                                view.detail
-                                                    .safe_launch
-                                                    .get_or_insert_with(Default::default);
-                                            }
-                                            Tool::Health => view.check_health(id, false, cx),
-                                            Tool::Storage => view.load_tool_storage(id, cx),
-                                            #[cfg(any(target_os = "linux", windows))]
-                                            Tool::Shortcut if view.detail.shortcut.is_none() => {
-                                                view.begin_shortcut(window, cx)
-                                            }
-                                            _ => {}
-                                        }
-
-                                        view.detail.tool_focus.focus(window, cx);
-                                        cx.notify();
+                                        view.open_tool(id, tool, window, cx);
                                     },
                                 )),
                             )

@@ -151,6 +151,7 @@ impl AppShell {
             state,
             source: record.source,
             pause_changed_at: None,
+            rate: Default::default(),
             ticket,
             target: record.target,
         };

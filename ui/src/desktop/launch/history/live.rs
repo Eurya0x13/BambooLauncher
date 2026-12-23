@@ -99,7 +99,13 @@ impl AppShell {
         .detach();
     }
 
-    fn stop_instance(&mut self, id: ItemId, record: Uuid, mode: Stop, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn stop_instance(
+        &mut self,
+        id: ItemId,
+        record: Uuid,
+        mode: Stop,
+        cx: &mut Context<Self>,
+    ) {
         let accepted = self
             .game_launch
             .sessions

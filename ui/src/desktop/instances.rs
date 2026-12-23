@@ -12,6 +12,7 @@ mod mobile;
 mod mods;
 mod organize;
 mod overview;
+mod preferences;
 mod recovery;
 mod rows;
 mod safe;
@@ -158,6 +159,7 @@ pub(super) struct InstanceDetail {
     back_focus: FocusHandle,
     pub(super) pack_update_focus: FocusHandle,
     pub(super) tab: DetailTab,
+    section_marker: crate::design_system::NavigationMarker,
     pub(super) scroll: ScrollHandle,
     mods: ModPage,
     tool: Option<tools::Tool>,
@@ -190,6 +192,7 @@ impl InstanceDetail {
             back_focus: cx.focus_handle(),
             pack_update_focus: cx.focus_handle(),
             tab: DetailTab::Overview,
+            section_marker: Default::default(),
             scroll: ScrollHandle::new(),
             mods: ModPage::new(window, cx),
             tool: None,
@@ -841,6 +844,12 @@ impl AppShell {
             return;
         };
 
+        let tab = if tab == DetailTab::Overview && self.fits_stage(window) {
+            DetailTab::Settings
+        } else {
+            tab
+        };
+
         self.instance_list.organizer.begin(id, window, cx);
         self.detail.instance = Some(id);
         self.detail.origin = origin;
@@ -868,6 +877,8 @@ impl AppShell {
 
         if tab == DetailTab::Settings {
             self.prepare_instance_settings(id, window, cx);
+        } else if tab == DetailTab::Tools && self.fits_stage(window) {
+            self.check_health(id, false, cx);
         }
 
         self.refresh_logs_if_visible(id, cx);
@@ -986,6 +997,8 @@ impl AppShell {
         if let Route::Detail(id) = self.route {
             if tab == DetailTab::Settings {
                 self.prepare_instance_settings(id, window, cx);
+            } else if tab == DetailTab::Tools && self.fits_stage(window) {
+                self.check_health(id, false, cx);
             }
 
             self.refresh_logs_if_visible(id, cx);
@@ -1162,9 +1175,14 @@ impl AppShell {
                     || form.icon.selected != instance.icon)
         });
 
-        Button::labeled_icon("save-instance-settings", tr!("保存设置"), IconName::Save)
-            .footer_action()
-            .variant(ButtonVariant::Outline)
+        let save = if self.appearance.staged {
+            Button::new("save-instance-settings", tr!("保存"))
+        } else {
+            Button::labeled_icon("save-instance-settings", tr!("保存设置"), IconName::Save)
+                .footer_action()
+        };
+
+        save.variant(ButtonVariant::Outline)
             .state(ButtonState::disabled_if(!can_save))
             .on_click(cx.listener(move |view, _, _, cx| view.save_instance_settings(id, cx)))
     }
@@ -1204,26 +1222,32 @@ impl AppShell {
         }))
     }
 
+    fn pack_update_action(&self, instance: &Instance, cx: &Context<Self>) -> Option<Button> {
+        let id = instance.id;
+        let busy = self.instance_busy(id);
+        instance
+            .pack
+            .as_ref()
+            .is_some_and(|pack| crate::minecraft::modrinth::is_modrinth_pack(&pack.record))
+            .then(|| {
+                Button::new("update-instance-pack", tr!("更新整合包"))
+                    .tile()
+                    .size(ControlSize::Small)
+                    .variant(ButtonVariant::Outline)
+                    .track_focus(&self.detail.pack_update_focus)
+                    .state(ButtonState::disabled_if(busy))
+                    .on_click(
+                        cx.listener(move |view, _, window, cx| {
+                            view.open_pack_update(id, window, cx)
+                        }),
+                    )
+            })
+    }
+
     fn instance_configuration_actions(&self, instance: &Instance, cx: &Context<Self>) -> Div {
         let id = instance.id;
         let busy = self.instance_busy(id);
-        let pack_update =
-            instance
-                .pack
-                .as_ref()
-                .is_some_and(|pack| crate::minecraft::modrinth::is_modrinth_pack(&pack.record))
-                .then(|| {
-                    Button::new("update-instance-pack", tr!("更新整合包"))
-                        .tile()
-                        .size(ControlSize::Small)
-                        .variant(ButtonVariant::Outline)
-                        .track_focus(&self.detail.pack_update_focus)
-                        .state(ButtonState::disabled_if(busy))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.open_pack_update(id, window, cx)
-                        }))
-                });
-
+        let pack_update = self.pack_update_action(instance, cx);
         row().gap(SPACE_S2).children(pack_update).child(
             Button::new("change-instance-loader", tr!("更换加载器"))
                 .tile()

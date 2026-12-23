@@ -59,6 +59,13 @@ fn discard_report(state: &mut Option<State>) -> bool {
 }
 
 impl AppShell {
+    pub(in crate::desktop) fn needs_file_repair(&self, id: ItemId) -> bool {
+        self.detail.instance == Some(id)
+            && matches!(&self.detail.health, Some(State::Ready(s))
+            if s.entries.iter().skip(1).take(2).any(|(tone,_)|
+                matches!(tone,StatusTone::Danger)))
+    }
+
     // A launch can install Java, repair files and change the last game report.
     // Only repeat an explicitly requested check when its panel is still open.
     pub(in crate::desktop) fn refresh_launch_health(&mut self, id: ItemId, cx: &mut Context<Self>) {
@@ -239,15 +246,8 @@ impl AppShell {
             .on_click(cx.listener(move |view, _, _, cx| view.check_health(id, false, cx)))
     }
 
-    pub(super) fn health_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
-        let busy = self.instance_busy(id);
-        let mut panel = column().gap(SPACE_S2);
-
-        let Some(state) = &self.detail.health else {
-            return panel.child(muted(tr!("实例还未安装完成"), cx));
-        };
-
-        let repair = Button::new("repair-instance", tr!("修复并复检"))
+    fn health_repair(&self, id: ItemId, busy: bool, cx: &Context<Self>) -> Button {
+        Button::new("repair-instance", tr!("修复并复检"))
             .tile().variant(ButtonVariant::Primary)
             .state(ButtonState::disabled_if(busy)).on_click(cx.listener(move |view, _, win, cx| {
                 view.confirm(
@@ -256,7 +256,133 @@ impl AppShell {
                     Vec::new(), tr!("修复并复检"), ButtonVariant::Primary, win, cx,
                     move |v, _, cx| v.check_health(id, true, cx),
                 );
-            }));
+            }))
+    }
+
+    pub(super) fn health_summary(&self, id: ItemId, cx: &Context<Self>) -> Div {
+        let c = palette(cx);
+        let state = self.detail.health.as_ref();
+        let entries = match state {
+            Some(State::Running(_, s) | State::Ready(s)) => s.entries.as_slice(),
+            _ => &[],
+        };
+        let issues = entries
+            .iter()
+            .filter(|(tone, _)| matches!(tone, StatusTone::Warning | StatusTone::Danger))
+            .count();
+        let repairable = entries
+            .iter()
+            .take(3)
+            .any(|(tone, _)| matches!(tone, StatusTone::Danger));
+        let title = match state {
+            Some(State::Running(true, _)) => tr!("正在修复并复检").to_owned(),
+            Some(State::Running(..)) => tr!("正在检查实例").to_owned(),
+            Some(State::Error(e)) => e.clone(),
+            None => tr!("实例还未安装完成").to_owned(),
+            _ if issues > 0 => tr_format!("发现 {} 个问题", issues),
+            _ => tr!("检查完成").to_owned(),
+        };
+        let header = Button::with_content(
+            "open-health-summary",
+            tr!("实例健康检查"),
+            row()
+                .min_w_0()
+                .gap(SPACE_S3)
+                .child(
+                    div()
+                        .text_color(if repairable { c.danger } else { c.accent })
+                        .child(icon(IconName::Activity)),
+                )
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0()
+                        .child(TEXT_H3.apply(div().truncate().child(title)))
+                        .child(TEXT_CAPTION.apply(muted(tr!("查看详情"), cx))),
+                ),
+        )
+        .tile()
+        .full_width()
+        .variant(ButtonVariant::Ghost)
+        .track_focus(&self.detail.tool_triggers[0])
+        .on_click(cx.listener(move |v, _, w, cx| v.open_tool(id, tools::Tool::Health, w, cx)));
+        let labels = [
+            tr!("JVM 检查"),
+            tr!("游戏与依赖"),
+            tr!("游戏资源"),
+            tr!("图形配置"),
+            tr!("模组依赖检查"),
+            tr!("最近一次异常退出"),
+        ];
+        let cells = labels.chunks(2).enumerate().map(|(line, pair)| {
+            row()
+                .gap(SPACE_S6)
+                .children(pair.iter().enumerate().map(|(col, label)| {
+                    let index = line * 2 + col;
+                    let (tone, text) = entries
+                        .get(index)
+                        .map(|(tone, value)| (*tone, value.lines().next().unwrap_or_default()))
+                        .unwrap_or((StatusTone::Neutral, tr!("等待检查")));
+                    let ink = if matches!(tone, StatusTone::Danger | StatusTone::Warning) {
+                        tone.color(c)
+                    } else {
+                        c.text_muted
+                    };
+                    row()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(SPACE_S2)
+                        .h(ui_length(px(30.)))
+                        .child(
+                            div()
+                                .text_color(tone.color(c))
+                                .child(icon(tone.marker().unwrap_or(IconName::Clock))),
+                        )
+                        .child(TEXT_LABEL.apply(div().flex_shrink_0().child(*label)))
+                        .child(
+                            TEXT_CAPTION.apply(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_right()
+                                    .text_color(ink)
+                                    .child(text.to_owned()),
+                            ),
+                        )
+                }))
+        });
+        column()
+            .w_full()
+            .flex_shrink_0()
+            .p(SPACE_S4)
+            .gap(SPACE_S1)
+            .bg(c.surface_raised)
+            .g2(Curve::Panel)
+            .child(
+                row()
+                    .pb(SPACE_S3)
+                    .relative()
+                    .child(crate::design_system::Divider::Bottom)
+                    .child(div().flex_1().min_w_0().child(header))
+                    .child(self.health_refresh(id, cx))
+                    .children(
+                        repairable.then(|| self.health_repair(id, self.instance_busy(id), cx)),
+                    ),
+            )
+            .children(cells)
+    }
+
+    pub(super) fn health_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
+        let busy = self.instance_busy(id);
+        let mut panel = column().gap(SPACE_S2);
+
+        let Some(state) = &self.detail.health else {
+            return panel.child(muted(tr!("实例还未安装完成"), cx));
+        };
+
+        let repair = self.health_repair(id, busy, cx);
         let summary = match state {
             State::Running(_, summary) | State::Ready(summary) => summary,
             State::Error(error) => return panel.child(muted(error.clone(), cx)),

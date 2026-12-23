@@ -92,6 +92,7 @@ enum AuditPage {
 pub(super) struct ModPage {
     pub(super) browse_focus: FocusHandle,
     query: Entity<InputState>,
+    list_scroll: gpui_kit::UniformListScrollHandle,
     filter: ModFilter,
     selected: HashSet<ItemId>,
     /// The panel shows check boxes only while several mods are being chosen.
@@ -106,11 +107,16 @@ impl ModPage {
         let query = input("按模组名称搜索", window, cx, |view, cx| {
             view.prune_mod_selection(cx);
             reset_scroll(&view.detail.scroll);
+            view.detail
+                .mods
+                .list_scroll
+                .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         });
 
         Self {
             browse_focus: cx.focus_handle(),
             query,
+            list_scroll: gpui_kit::UniformListScrollHandle::new(),
             filter: ModFilter::All,
             selected: HashSet::new(),
             picking: false,
@@ -123,6 +129,8 @@ impl ModPage {
     pub(super) fn reset(&mut self, window: &mut Window, cx: &mut App) {
         self.query
             .update(cx, |query, cx| query.set_value("", window, cx));
+        self.list_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         self.source_lookup = None;
         self.audit = None;
         self.repair = None;
@@ -131,17 +139,29 @@ impl ModPage {
         self.picking = false;
     }
 
-    fn visible<'a>(&self, instance: &'a Instance, cx: &App) -> Vec<&'a InstalledMod> {
+    fn visible_indexed<'a>(
+        &self,
+        instance: &'a Instance,
+        cx: &App,
+    ) -> Vec<(usize, &'a InstalledMod)> {
         let query = self.query.read(cx).value().trim().to_lowercase();
 
         instance
             .mods
             .iter()
-            .filter(|item| {
+            .enumerate()
+            .filter(|(_, item)| {
                 self.filter
                     .includes(item, instance.mod_updates.available(item).is_some())
                     && (query.is_empty() || item.record.name.to_lowercase().contains(&query))
             })
+            .collect()
+    }
+
+    fn visible<'a>(&self, instance: &'a Instance, cx: &App) -> Vec<&'a InstalledMod> {
+        self.visible_indexed(instance, cx)
+            .into_iter()
+            .map(|(_, item)| item)
             .collect()
     }
 }

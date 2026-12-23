@@ -249,37 +249,55 @@ impl AppShell {
             self.instance_menu(item, body, owner.clone())
         })
         .when(!multi, |card| {
-            let enabled =
-                item.directory.is_some() && !self.launch_blocked(id) && !self.instance_busy(id);
-            let play =
-                Button::animated(("instance-play", id), tr!("启动游戏"), 180, move |f| {
-                    row()
-                        .w(action_width)
-                        .h(px(42.) * shelf.scale)
-                        .gap(SPACE_S1)
-                        .rounded(px(10.))
-                        .justify_center()
-                        .text_color(if enabled {
-                            colors.accent
+            let enabled = item.content_directory().is_some() && !self.launch_blocked(id);
+            let shared = !enabled && self.shared_game_owner(id).is_some();
+            let (label, title, icon) = if shared {
+                (tr!("占用"), tr!("共享目录占用"), IconName::Info)
+            } else {
+                (tr!("启动"), tr!("启动游戏"), IconName::Play)
+            };
+
+            // A press on the info icon must not carry over when the owner quits.
+            let key = if shared {
+                "instance-occupied"
+            } else {
+                "instance-play"
+            };
+            let play = Button::animated((key, id), title, 180, move |f| {
+                row()
+                    .w(action_width)
+                    .h(px(42.) * shelf.scale)
+                    .gap(SPACE_S1)
+                    .rounded(px(10.))
+                    .justify_center()
+                    .text_color(if enabled {
+                        colors.accent
+                    } else if shared {
+                        colors.text_muted
+                    } else {
+                        colors.text_disabled
+                    })
+                    .bg(colors.surface_selected.opacity(f.tint))
+                    .g2(Curve::Control)
+                    .text_size(ui_length(px(if shelf.short { 13. } else { 14. })))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(glyph(icon, 14., 0., 1. - f.depth * 0.12))
+                    .child(label)
+            })
+            .surface_opacity(0.)
+            .state(ButtonState::disabled_if(!enabled && !shared))
+            .on_click({
+                let owner = owner.clone();
+                move |_, window, cx| {
+                    let _ = owner.update(cx, |view, cx| {
+                        if shared {
+                            view.explain_shared_game(id, cx);
                         } else {
-                            colors.text_disabled
-                        })
-                        .bg(colors.surface_selected.opacity(f.tint))
-                        .g2(Curve::Control)
-                        .text_size(ui_length(px(if shelf.short { 13. } else { 14. })))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(glyph(IconName::Play, 14., 0., 1. - f.depth * 0.12))
-                        .child(tr!("启动"))
-                })
-                .state(ButtonState::disabled_if(!enabled))
-                .on_click({
-                    let owner = owner.clone();
-                    move |_, window, cx| {
-                        let _ = owner.update(cx, |view, cx| {
-                            view.launch_from(id, Route::Instances, None, window, cx)
-                        });
-                    }
-                });
+                            view.launch_from(id, Route::Instances, None, window, cx);
+                        }
+                    });
+                }
+            });
 
             let pad = if shelf.short { px(1.) } else { px(7.) };
             card.child(
@@ -409,6 +427,8 @@ impl AppShell {
             .game_launch
             .status(id)
             .or_else(|| self.instance_install_state(id));
+        let tight =
+            compact && shelf.card < px(260.) * shelf.scale && (status.is_some() || updates > 0);
         let stat = |section: Section, label: String, icon: IconName| {
             let update = section == Section::Updates;
             let face = move |over: f32| {
@@ -428,7 +448,7 @@ impl AppShell {
                         .surface_selected
                         .opacity(if update { 1. } else { over }))
                     .g2(Curve::Chip)
-                    .when(!update || !compact, |r| {
+                    .when(if update { !compact } else { !tight }, |r| {
                         r.child(glyph(icon, if small { 13. } else { 15. }, 0., 1.))
                     })
                     .child(label)
@@ -480,18 +500,15 @@ impl AppShell {
                 (updates > 0).then(|| {
                     stat(
                         Section::Updates,
-                        tr_format!("{} 项更新", updates),
+                        if updates == 1 {
+                            tr!("1 项更新").to_owned()
+                        } else {
+                            tr_format!("{} 项更新", updates)
+                        },
                         IconName::RefreshCw,
                     )
                 })
             });
-        let count = |n: usize, name: &str| {
-            if compact && suffix.is_some() {
-                n.to_string()
-            } else {
-                format!("{n} {name}")
-            }
-        };
 
         row()
             .w_full()
@@ -499,12 +516,20 @@ impl AppShell {
             .overflow_hidden()
             .child(stat(
                 Section::Mods,
-                count(item.mods.len(), tr!("模组")),
+                if item.mods.len() == 1 {
+                    tr!("1 模组").to_owned()
+                } else {
+                    format!("{} {}", item.mods.len(), tr!("模组"))
+                },
                 IconName::Puzzle,
             ))
             .child(stat(
                 Section::Saves,
-                count(item.worlds.len(), tr!("存档")),
+                if item.worlds.len() == 1 {
+                    tr!("1 存档").to_owned()
+                } else {
+                    tr_format!("{} 存档", item.worlds.len())
+                },
                 IconName::Globe,
             ))
             .child(div().flex_1())

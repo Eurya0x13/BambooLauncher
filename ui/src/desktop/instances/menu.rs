@@ -7,6 +7,8 @@ enum Action {
     Launch,
     Details,
     Landscape,
+    Logs,
+    Advanced,
     Favorite,
     Pin,
     Edit,
@@ -88,6 +90,10 @@ impl AppShell {
             }
 
             // The page itself already shows both.
+            if button == MouseButton::Left {
+                options.insert(0, Action::Logs);
+                options.insert(1, Action::Advanced);
+            }
             if view.appearance.staged {
                 options.retain(|action| !matches!(action, Action::Launch | Action::Details));
             }
@@ -99,6 +105,8 @@ impl AppShell {
                     let (label, glyph) = match action {
                         Action::Launch => (tr!("启动游戏"), IconName::Play),
                         Action::Landscape => (tr!("查看地景"), IconName::Maximize),
+                        Action::Logs => (tr!("启动日志"), IconName::ScrollText),
+                        Action::Advanced => (tr!("高级游戏设置"), IconName::Settings),
                         Action::Details => (tr!("查看详情"), IconName::Info),
                         Action::Edit => (tr!("编辑实例"), IconName::Pencil),
                         Action::Favorite => (
@@ -136,8 +144,13 @@ impl AppShell {
                                     return;
                                 };
 
-                                if !matches!(action, Action::Details | Action::Landscape)
-                                    && (item.directory.is_none() || view.instance_busy(id))
+                                if !matches!(
+                                    action,
+                                    Action::Details
+                                        | Action::Landscape
+                                        | Action::Logs
+                                        | Action::Advanced
+                                ) && (item.directory.is_none() || view.instance_busy(id))
                                 {
                                     return;
                                 }
@@ -147,6 +160,18 @@ impl AppShell {
                                         view.launch_from(id, view.route, None, window, cx)
                                     }
                                     Action::Landscape => view.inspect_landscape(id, window, cx),
+                                    Action::Logs => {
+                                        view.set_detail_tab(DetailTab::Logs, window, cx)
+                                    }
+                                    Action::Advanced => {
+                                        view.set_detail_tab(DetailTab::Settings, window, cx);
+                                        if let Some(form) = view.detail.settings.get(&id) {
+                                            form.game.ui.update(cx, |ui, _| {
+                                                ui.graphics_open = true;
+                                            });
+                                            cx.notify();
+                                        }
+                                    }
                                     Action::Details => view.open_detail(id, window, cx),
                                     Action::Edit => view.compose_home(Some(id), window, cx),
                                     Action::Favorite | Action::Pin => {

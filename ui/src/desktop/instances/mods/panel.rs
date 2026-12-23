@@ -1,19 +1,16 @@
-//! A compact mod library. Two columns keep every switch close to its name.
+//! A single virtual list keeps the update groups and switches aligned.
 use super::super::management::Target;
 use super::*;
 use crate::design_system::{Continuous as _, Curve, loading_spinner, sized_icon};
 use crate::desktop::{home::Wings, widgets::menu};
 use gpui_kit::{AnyElement, MouseButton};
 
-const SPLIT: f32 = 600.;
-const ROW: f32 = 54.;
+const ROW: f32 = 50.;
 
 #[derive(Clone, Copy)]
 enum Extra {
     Audit,
     Import,
-    Pick,
-    Enabled,
 }
 
 /// Release names often repeat the game version and the loader around the number.
@@ -40,7 +37,7 @@ impl AppShell {
         &self,
         page: PageScaffold,
         instance: &Instance,
-        wings: Wings,
+        _wings: Wings,
         cx: &Context<Self>,
     ) -> PageScaffold {
         let state = &self.detail.mods;
@@ -53,9 +50,9 @@ impl AppShell {
         let mut page = page;
         let busy = self.instance_busy(id);
         let updates = &instance.mod_updates;
-        let mut visible = state.visible(instance, cx);
+        let mut visible = state.visible_indexed(instance, cx);
         // Pending updates lead the list. The rest keep their order.
-        visible.sort_by_key(|item| updates.available(item).is_none());
+        visible.sort_by_key(|(_, item)| updates.available(item).is_none());
         let count = visible.len();
 
         if let Some((mod_id, _)) = &state.source_lookup {
@@ -65,20 +62,18 @@ impl AppShell {
             ));
         }
 
-        let header = if state.picking {
-            self.mod_batch_bar(id, &visible, updates, busy, cx)
+        let header = self.mod_filter_bar(instance, cx);
+        let footer = if state.picking {
+            let items: Vec<_> = visible.iter().map(|(_, item)| *item).collect();
+            self.mod_batch_bar(id, &items, updates, busy, cx)
         } else {
-            self.mod_filter_bar(instance, cx)
-        };
-        let columns = if wings.right / wings.scale >= SPLIT {
-            2
-        } else {
-            1
+            self.mod_panel_footer(instance, count, busy, cx)
         };
         let mods_dir = instance
             .content_directory()
             .map(|dir| dir.join("game/mods"));
-        let body = if visible.is_empty() {
+        let is_empty = visible.is_empty();
+        let body = if is_empty {
             let message = if instance.mods.is_empty() {
                 tr!("此实例尚未安装模组。")
             } else if state.filter == ModFilter::Updates {
@@ -86,35 +81,92 @@ impl AppShell {
             } else {
                 tr!("没有符合筛选条件的模组。")
             };
-            div().child(self.detail_empty(IconName::Puzzle, message, cx))
+            div()
+                .child(self.detail_empty(IconName::Puzzle, message, cx))
+                .into_any_element()
         } else {
-            column()
-                .gap_0()
-                .children(visible.chunks(columns).map(|line| {
-                    row()
-                        .gap(px(28.) * wings.scale)
-                        .children(line.iter().map(|item| {
-                            let cell = self.mod_cell(instance, item, mods_dir.as_deref(), cx);
-                            div().flex_1().min_w_0().child(cell)
-                        }))
-                        .when(line.len() < columns, |row| {
-                            row.child(div().flex_1().min_w_0())
+            let pending = visible
+                .iter()
+                .take_while(|(_, item)| updates.available(item).is_some())
+                .count();
+            let mut slots = Vec::with_capacity(count + 2);
+            for (pos, (index, item)) in visible.into_iter().enumerate() {
+                if pending > 0 && (pos == 0 || pos == pending) {
+                    slots.push(None);
+                }
+                slots.push(Some((index, item.id)));
+            }
+            let rows = gpui_kit::uniform_list(
+                "installed-mods-list",
+                slots.len(),
+                cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
+                    let Some(instance) = view.library.instance(id) else {
+                        return Vec::new();
+                    };
+
+                    range
+                        .map(|line_index| {
+                            let row = row().h(ui_length(px(ROW))).w_full();
+                            if let Some((index, mod_id)) = slots[line_index] {
+                                let item = instance.mods.get(index).filter(|m| m.id == mod_id);
+                                return row.children(item.map(|item| {
+                                    view.mod_cell(instance, item, mods_dir.as_deref(), cx)
+                                }));
+                            }
+
+                            let first = line_index == 0;
+                            let (title, total) = if first {
+                                (tr!("可更新"), pending)
+                            } else {
+                                (tr!("其他模组"), count - pending)
+                            };
+                            row.gap(SPACE_S2)
+                                .child(TEXT_LABEL.apply(div().child(title)))
+                                .child(TEXT_CAPTION.apply(muted(total.to_string(), cx)))
+                                .children((first && !view.detail.mods.picking).then(|| {
+                                    div().ml_auto().child(
+                                        Button::labeled_icon(
+                                            "update-all-mods",
+                                            tr!("全部更新"),
+                                            IconName::ArrowUp,
+                                        )
+                                        .variant(ButtonVariant::Ghost)
+                                        .state(ButtonState::disabled_if(
+                                            view.instance_busy(id) || instance.directory.is_none(),
+                                        ))
+                                        .on_click(
+                                            cx.listener(move |view, _, window, cx| {
+                                                view.update_all_mods(id, window, cx);
+                                            }),
+                                        ),
+                                    )
+                                }))
                         })
-                }))
+                        .collect()
+                }),
+            )
+            .flex_1()
+            .min_h_0();
+
+            crate::design_system::list_scrollbar(rows, &state.list_scroll)
+                .flex_1()
+                .min_h_0()
+                .into_any_element()
         };
 
-        page.title_companion(Some(
-            TEXT_DETAIL.apply(muted(tr_format!("{} 个", instance.mods.len()), cx)),
-        ))
-        .actions(self.mod_panel_actions(instance, busy, cx))
-        .body_header(Some(header))
-        .body(body)
-        .footer(self.mod_panel_footer(instance, count, busy, cx))
+        page.when(!is_empty, PageScaffold::fixed_body)
+            .title_companion(Some(
+                TEXT_DETAIL.apply(muted(tr_format!("{} 个", instance.mods.len()), cx)),
+            ))
+            .actions(self.mod_panel_actions(instance, busy, cx))
+            .body_header(Some(header))
+            .body(body)
+            .footer(footer)
     }
 
     fn mod_panel_actions(&self, instance: &Instance, busy: bool, cx: &Context<Self>) -> Div {
         let id = instance.id;
-        let available = instance.available_mod_updates();
+        let picking = self.detail.mods.picking;
         let writable = !busy && instance.directory.is_some();
         let owner = cx.weak_entity();
         let more = Button::icon_only("mod-library-actions", tr!("更多操作"), IconName::Ellipsis)
@@ -127,8 +179,6 @@ impl AppShell {
             tr!("模组").to_owned(),
             move |popup, cx| {
                 [
-                    (Extra::Pick, tr!("多选"), IconName::ListChecks),
-                    (Extra::Enabled, tr!("只看已启用"), IconName::Funnel),
                     (Extra::Import, tr!("导入本地模组"), IconName::FolderOpen),
                     (Extra::Audit, tr!("检查依赖"), IconName::Search),
                 ]
@@ -148,11 +198,6 @@ impl AppShell {
                             let _ = owner.update(cx, |view, cx| match action {
                                 Extra::Audit => view.audit_mods(id, cx),
                                 Extra::Import => view.pick_local_mods(id, window, cx),
-                                Extra::Enabled => view.filter_mods(id, ModFilter::Enabled, cx),
-                                Extra::Pick => {
-                                    view.detail.mods.picking = true;
-                                    cx.notify();
-                                }
                             });
                         },
                     )
@@ -164,25 +209,29 @@ impl AppShell {
         row()
             .flex_shrink_0()
             .gap(SPACE_S2)
-            .children((available != 0).then(|| {
-                Button::labeled_icon(
-                    "update-all-mods",
-                    tr_format!("更新 {count} 个", count = available),
-                    IconName::ArrowUp,
-                )
-                .variant(ButtonVariant::Primary)
-                .state(ButtonState::disabled_if(!writable))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.update_all_mods(id, window, cx);
-                }))
-            }))
             .child(
-                Button::labeled_icon("add-mod", tr!("添加"), IconName::Plus)
-                    .variant(if available == 0 {
-                        ButtonVariant::Primary
+                Button::labeled_icon(
+                    "pick-mods",
+                    if picking {
+                        tr!("完成多选")
                     } else {
-                        ButtonVariant::Outline
-                    })
+                        tr!("多选")
+                    },
+                    IconName::ListChecks,
+                )
+                .selected(picking)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if picking {
+                        view.clear_mod_selection(cx);
+                    } else {
+                        view.detail.mods.picking = true;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                Button::labeled_icon("add-mod", tr!("添加模组"), IconName::Plus)
+                    .variant(ButtonVariant::Primary)
                     .track_focus(&self.detail.mods.browse_focus)
                     .state(ButtonState::disabled_if(busy))
                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -223,6 +272,10 @@ impl AppShell {
 
         self.prune_mod_selection(cx);
         reset_scroll(&self.detail.scroll);
+        self.detail
+            .mods
+            .list_scroll
+            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -238,11 +291,14 @@ impl AppShell {
         };
         let mut chips = vec![
             (ModFilter::All, tr!("全部").to_owned()),
-            (ModFilter::Updates, numbered(tr!("可更新"), updates)),
+            (
+                ModFilter::Enabled,
+                numbered(tr!("已启用"), instance.mods.len() - disabled),
+            ),
             (ModFilter::Disabled, numbered(tr!("已停用"), disabled)),
         ];
-        if state.filter == ModFilter::Enabled {
-            chips.push((ModFilter::Enabled, tr!("已启用").to_owned()));
+        if state.filter == ModFilter::Updates {
+            chips.push((ModFilter::Updates, numbered(tr!("可更新"), updates)));
         }
 
         row()
@@ -257,29 +313,9 @@ impl AppShell {
             )))
             .children(chips.into_iter().map(|(filter, label)| {
                 let active = state.filter == filter;
-                let text = label.clone();
-
-                Button::animated(("mod-filter", filter as usize), label, 180, move |f| {
-                    let fill = if active {
-                        c.text
-                    } else {
-                        c.surface_raised.blend(c.surface_pressed.opacity(f.hover))
-                    };
-
-                    row()
-                        .relative()
-                        .top(px(f.depth))
-                        .h(ui_length(px(36.)))
-                        .px(SPACE_S3)
-                        .bg(fill)
-                        .g2(Curve::Control)
-                        .text_size(ui_length(px(14.)))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if active { c.canvas } else { c.text })
-                        .child(text)
-                })
-                .selected_in_content(active)
-                .on_click(cx.listener(move |view, _, _, cx| view.filter_mods(id, filter, cx)))
+                Button::new(("mod-filter", filter as usize), label)
+                    .selected(active)
+                    .on_click(cx.listener(move |view, _, _, cx| view.filter_mods(id, filter, cx)))
             }))
     }
 
@@ -335,15 +371,6 @@ impl AppShell {
                         view.apply_mod_action(id, action, None, window, cx)
                     }))
             }))
-            .child(
-                Button::new("finish-picking-mods", tr!("完成"))
-                    .tile()
-                    .size(ControlSize::Small)
-                    .variant(ButtonVariant::Outline)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.clear_mod_selection(cx);
-                    })),
-            )
     }
 
     fn mod_cell(
@@ -409,7 +436,7 @@ impl AppShell {
             .into_any_element()
         };
         let tone = if available.is_some() {
-            c.warning
+            c.accent
         } else if failure.is_some() {
             c.danger
         } else {
@@ -434,14 +461,7 @@ impl AppShell {
                             .font_weight(FontWeight::MEDIUM)
                             .child(item.record.name.clone()),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(ui_length(px(12.)))
-                            .line_height(ui_length(px(16.)))
-                            .text_color(tone)
-                            .child(version),
-                    ),
+                    .child(TEXT_CAPTION.apply(muted(item.record.filename.clone(), cx).truncate())),
             );
         let label = if picking {
             tr_format!("选择 {}", item.record.name)
@@ -460,24 +480,13 @@ impl AppShell {
                     view.open_mod_project(id, mod_id, cx);
                 }
             }));
-        let update = available.filter(|_| !picking).map(|_| {
-            let label = tr_format!("更新 {}", item.record.name);
-
-            Button::animated(("update-mod", mod_id), label, 200, move |f| {
-                row()
-                    .relative()
-                    .top(px(f.depth))
-                    .justify_center()
-                    .size(ui_length(px(30.)))
-                    .bg(c.accent.blend(c.accent_hover.opacity(f.hover)))
-                    .g2(Curve::Control)
-                    .text_color(c.on_accent)
-                    .child(sized_icon(IconName::ArrowUp, ICON_SMALL))
-            })
-            .state(ButtonState::disabled_if(busy))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.apply_mod_action(id, ModAction::Update, Some(mod_id), window, cx)
-            }))
+        let file = directory.map(|dir| {
+            let name = &item.record.filename;
+            if item.enabled {
+                dir.join(name)
+            } else {
+                dir.join(format!("{name}.disabled"))
+            }
         });
         let more = (!picking).then(|| {
             let trigger = Button::animated(
@@ -497,15 +506,55 @@ impl AppShell {
 
             Target::Mod(mod_id).overflow(id, &item.record.name, trigger, cx)
         });
+        let mut lead = Some(div().flex_shrink_0().child(lead));
         let line = row()
+            .group("installed-mod-row")
+            .w_full()
             .gap(SPACE_S2)
             .h(ui_length(px(ROW)))
-            .border_b(STROKE_DIVIDER)
-            .border_color(c.border)
-            .child(div().flex_shrink_0().child(lead))
+            .g2(Curve::Control)
+            .when(selected && picking, |line| line.bg(c.surface_selected))
+            .hover(|style| style.bg(c.surface_hover))
+            .children(if picking { lead.take() } else { None })
             .child(div().flex_1().min_w_0().child(open))
-            .children(update)
-            .children(more)
+            .child(
+                div()
+                    .relative()
+                    .max_w(gpui_kit::relative(0.42))
+                    .child(
+                        TEXT_CAPTION
+                            .apply(div().text_color(tone).truncate().child(version))
+                            .when(!picking, |text| {
+                                text.group_hover("installed-mod-row", |s| s.opacity(0.))
+                            }),
+                    )
+                    .min_w(ui_length(px(if picking { 0. } else { 80. })))
+                    .when(!picking, |r| {
+                        r.child(
+                            row()
+                                .absolute()
+                                .right_0()
+                                .top(px(-9.))
+                                .opacity(0.)
+                                .group_hover("installed-mod-row", |s| s.opacity(1.))
+                                .children(file.map(|file| {
+                                    Button::icon_only(
+                                        ("mod-file", mod_id),
+                                        super::super::management::file_label(),
+                                        IconName::FolderOpen,
+                                    )
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_click(cx.listener(
+                                        move |view, _, _, cx| {
+                                            super::super::management::show_file(&file, view, cx)
+                                        },
+                                    ))
+                                }))
+                                .children(more),
+                        )
+                    }),
+            )
+            .children(lead)
             .id(("installed-mod", mod_id))
             .role(Role::ListItem)
             .when_some(failure, |line, error| {
@@ -533,7 +582,6 @@ impl AppShell {
         cx: &Context<Self>,
     ) -> Div {
         let id = instance.id;
-        let c = palette(cx);
         let updates = &instance.mod_updates;
         let checking = matches!(updates.state, ModCheckState::Checking(_));
         let failed = updates
@@ -568,8 +616,8 @@ impl AppShell {
         row()
             .justify_between()
             .pt(SPACE_S2)
-            .border_t(STROKE_DIVIDER)
-            .border_color(c.border)
+            .relative()
+            .child(crate::design_system::Divider::Top)
             .child(
                 TEXT_CAPTION.apply(
                     row()
