@@ -10,26 +10,9 @@ use gpui_kit::{ScrollEvent, linear_color_stop, linear_gradient};
 
 impl AppShell {
     pub(super) fn import_home(&self, cx: &Context<Self>) -> AnyElement {
-        let c = self.home.lighting.frame.colors;
-        let button = Button::animated("home-import", tr!("导入"), 400, move |f| {
-            row()
-                .relative()
-                .top(px(f.depth))
-                .gap(px(9.))
-                .font_weight(FontWeight::MEDIUM)
-                .h(px(38.))
-                .px(px(12.))
-                .bg(c.surface_hover.opacity(f.hover))
-                .g2(Curve::Control)
-                .text_color(c.text)
-                .child(div().relative().top(px(2. * f.hover)).child(effects::glyph(
-                    IconName::Download,
-                    18.,
-                    0.,
-                    1. - f.depth * 0.14,
-                )))
-                .child(tr!("导入"))
-        });
+        let button = Button::labeled_icon("home-import", tr!("导入"), IconName::Download)
+            .variant(ButtonVariant::Ghost)
+            .padding(px(12.), px(8.));
         self.dropdown("home-import-menu", popup::Menu::Import, move |_| button, cx)
     }
 
@@ -190,6 +173,7 @@ impl AppShell {
     ) -> Div {
         let c = self.home.lighting.frame.colors;
         let narrow = m.inner() < 690. * m.scale;
+        let has_instances = !self.library.instances.is_empty();
         let title = row()
             .gap(px(if narrow { 6. } else { 12. }))
             .text_size(px(if narrow { 18. } else { 22. } * m.scale))
@@ -265,43 +249,10 @@ impl AppShell {
                     .on_click(cx.listener(move |view, _, _, cx| view.change_shelf(list, cx)))
                 }),
             );
-        let add = Button::animated("home-new-instance", tr!("新建实例"), 400, move |f| {
-            let t = f.hover;
-            let fill = f.tint;
-            let depth = f.depth.clamp(0., 1.);
-
-            row()
-                .relative()
-                .gap(px(9.))
-                .px(px(16.))
-                .font_weight(FontWeight::MEDIUM)
-                .h(px(38.))
-                .top(px(depth))
-                .text_color(c.text.blend(c.surface_raised.opacity(fill)))
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(1.5 * depth))
-                        .right(px(1.5 * depth))
-                        .top(px(0.5 * depth))
-                        .bottom(px(0.5 * depth))
-                        .border_1()
-                        .border_color(c.text.blend(c.accent.opacity(fill)))
-                        .bg(c.text.opacity(fill))
-                        .g2(Curve::Control)
-                        .rounded(px(8.))
-                        .shadow(vec![shadow(c.text.opacity(0.38 * fill), 4., 13., -7.)]),
-                )
-                .child(effects::glyph(
-                    IconName::Plus,
-                    18.,
-                    90. * t,
-                    1. - 0.025 * depth,
-                ))
-                .child(tr!("新建实例"))
-        })
-        .on_click(cx.listener(|view, _, window, cx| view.compose_home(None, window, cx)))
-        .track_focus(&self.home_create_focus);
+        let add = self
+            .new_instance_button("home-new-instance", ButtonVariant::Outline, cx)
+            .padding(px(16.), px(6.))
+            .track_focus(&self.home_create_focus);
         row()
             .h(px(m.desktop_tools))
             .flex_none()
@@ -319,12 +270,14 @@ impl AppShell {
                 )
             })
             .child(div().flex_1())
-            .child(self.shelf_search(m, window, cx))
-            .when(!narrow, |el| el.child(views).child(divider(20., c.border)))
-            .when(m.inner() > 444. * m.scale, |el| {
-                el.child(self.import_home(cx))
+            .when(has_instances, |el| {
+                el.child(self.shelf_search(m, window, cx))
+                    .when(!narrow, |el| el.child(views).child(divider(20., c.border)))
+                    .when(m.inner() > 444. * m.scale, |el| {
+                        el.child(self.import_home(cx))
+                    })
+                    .child(add)
             })
-            .child(add)
     }
 
     fn shelf_end(&self, add: bool, width: f32, height: f32, cx: &Context<Self>) -> Div {
@@ -356,7 +309,7 @@ impl AppShell {
         })
         .on_click(cx.listener(move |view, _, window, cx| {
             if add {
-                view.compose_home(None, window, cx);
+                view.open_create(window, cx);
             } else {
                 view.navigate(Route::Instances, window, cx);
             }
@@ -390,6 +343,7 @@ impl AppShell {
         let ids: Vec<ItemId> = self.matched(cx).into_iter().map(|i| i.id).collect();
         let chosen = self.home_current().map(|i| i.id);
         let count = ids.len();
+        let has_instances = !self.library.instances.is_empty();
         let selected = ids.iter().position(|id| Some(*id) == chosen);
         let mini = m.pocket;
         let list = !mini && !m.stacked && self.home.list;
@@ -409,8 +363,8 @@ impl AppShell {
             }
         }
 
-        let start = if mini { 70. } else { 0. };
-        let end = if mini { 59. } else { 0. };
+        let start = if mini && has_instances { 70. } else { 0. };
+        let end = if mini && has_instances { 59. } else { 0. };
         let width = (m.inner() - start - end).max(1.);
         let columns = m.columns().min(count.max(1));
         // A turn of the device changes both cell size and the visible columns.
@@ -442,11 +396,15 @@ impl AppShell {
                 .justify_center()
                 .text_color(c.text_muted)
                 .child(if empty {
-                    tr!("尚无游玩记录")
+                    if has_instances {
+                        tr!("尚无游玩记录")
+                    } else {
+                        tr!("还没有实例。可以新建实例或下载整合包。")
+                    }
                 } else {
                     tr!("没有匹配的实例")
                 })
-                .when(empty && !mini, |el| {
+                .when(empty && !mini && has_instances, |el| {
                     el.child(
                         Button::labeled_icon(
                             "recent-all",
@@ -607,11 +565,17 @@ impl AppShell {
                 .gap_0()
                 .w_full()
                 .flex_none()
-                .when(mini, |el| el.child(self.shelf_end(false, start, h, cx)))
+                .when(mini && has_instances, |el| {
+                    el.child(self.shelf_end(false, start, h, cx))
+                })
                 .child(content)
-                .when(mini, |el| el.child(self.shelf_end(true, end, h, cx))),
+                .when(mini && has_instances, |el| {
+                    el.child(self.shelf_end(true, end, h, cx))
+                }),
         )
-        .when(m.footer, |el| el.child(self.shelf_legend(cx)))
+        .when(m.footer && self.home_current().is_some(), |el| {
+            el.child(self.shelf_legend(cx))
+        })
     }
 
     fn shelf_legend(&self, cx: &Context<Self>) -> Div {

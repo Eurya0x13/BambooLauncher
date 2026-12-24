@@ -536,11 +536,7 @@ impl AppShell {
             .tile()
             .variant(variant)
             .on_click(cx.listener(|view, _, window: &mut Window, cx| {
-                if view.route == Route::Home {
-                    view.compose_home(None, window, cx);
-                } else {
-                    view.open_create(window, cx);
-                }
+                view.open_create(window, cx);
             }))
     }
 
@@ -584,7 +580,14 @@ impl AppShell {
             .w(px(m.width))
             .h(px(m.height - m.header))
             .overflow_hidden()
-            .child(self.home.scene.clone());
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(if full { m.height - m.header } else { m.hero }))
+                    .overflow_hidden()
+                    .child(self.home.scene.clone()),
+            );
         if !full {
             let summary_in = progress(self.home.switched, 240., 420., window, cx);
             let library_in = progress(self.home.switched, 300., 420., window, cx);

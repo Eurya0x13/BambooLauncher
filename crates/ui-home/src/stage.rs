@@ -94,6 +94,10 @@ type Output = anyhow::Result<Rendered>;
 
 const GESTURE_TAIL: Duration = Duration::from_millis(100);
 
+fn panorama_fit(slot: Slot) -> f32 {
+    ((slot.height / slot.width - 0.4) / 0.45).clamp(0.48, 1.)
+}
+
 struct Worker {
     requests: Sender<Request>,
     frames: Receiver<Output>,
@@ -558,13 +562,18 @@ impl Stage {
         self.intro = (self.intro + step / 0.76).min(1.);
 
         let (slot, gain, offset) = self.transition.advance(step, layout.home, layout.wide);
-        let camera = self.rig.advance(
+        let mut camera = self.rig.advance(
             step,
             self.clock,
             layout.full,
             reduced,
             self.drag.is_some() || self.pinch.is_some(),
         );
+        if !layout.full && self.rig.shot == Shot::Panorama {
+            let fit = panorama_fit(layout.home);
+            camera.zoom *= fit;
+            camera.pan[1] -= (1. - fit) * 0.12;
+        }
         let visible = layout.viewport.map_or(slot, |vp| slot.clip(vp));
         let clip = [
             (visible.x - slot.x) / slot.width.max(1.),
@@ -957,14 +966,20 @@ impl Render for Stage {
                         id: "stage-poster".into(),
                         world,
                         night,
-                        scale: 1.,
+                        scale: 0.88,
                         shift: 0.,
                     }
                     .into_any_element()
                 } else {
+                    let height = slot.height.min(slot.width * 15. / 16.) * 0.96;
+                    let width = height * 16. / 15.;
                     img(still(world, night, false))
-                        .size_full()
-                        .object_fit(ObjectFit::Contain)
+                        .absolute()
+                        .left(px((slot.width - width) * 0.5))
+                        .top(px((slot.height - height) * 0.5))
+                        .w(px(width))
+                        .h(px(height))
+                        .object_fit(ObjectFit::Fill)
                         .into_any_element()
                 })
                 .absolute()
@@ -1212,5 +1227,29 @@ impl Render for Stage {
         }
 
         layer.child(surface)
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn panorama_fits_short_home_without_shrinking_tall_home() {
+        assert!(
+            panorama_fit(Slot {
+                width: 616.,
+                height: 350.,
+                ..Default::default()
+            }) < 0.5
+        );
+        assert_eq!(
+            panorama_fit(Slot {
+                width: 616.,
+                height: 540.,
+                ..Default::default()
+            }),
+            1.
+        );
     }
 }

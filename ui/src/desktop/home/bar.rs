@@ -389,7 +389,7 @@ impl AppShell {
             .gap_0()
             .items_start()
             .w_full()
-            .when(!tiny, |el| el.child(eyebrow))
+            .when(!tiny && current.is_some(), |el| el.child(eyebrow))
             .child(
                 lift(name)
                     .w_full()
