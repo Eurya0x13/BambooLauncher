@@ -116,6 +116,13 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
         let light = q.paint.y * (.70 + .43 * uv.y);
         out.color = vec4f(light * mix(vec3f(1.), vec3f(.26, .39, .59), night), 1.);
     } else if mat == 5 {
+        if out.face == 1 {
+            // Lock the glint to the pupil as the head tilts, including mirrored islands.
+            out.uv.x = select(1. - uv.x, uv.x, dot(q.u, scene.right.xyz) >= 0.);
+        } else {
+            // Orient the nap from the lower edge to the upper edge on either side.
+            out.uv = select(uv, uv.yx, abs(q.u.z) > abs(q.v.z));
+        }
         let sky = mix(.64, 1.04, q.sky[corner]);
         let sun = mix(.82, 1.06, q.sun[corner]);
         let lit = mix(sky * sun, mix(.56, .92, q.sky[corner]), night);
@@ -479,9 +486,19 @@ fn shade_opaque(v: Vertex) -> @location(0) vec4f {
         rgb = stream(rgb, p, v.face);
     } else if mat == 5 {
         let edges = min(v.uv, vec2f(1.) - v.uv);
-        let fleck = hash(floor(v.uv * vec2f(14., 9.))) - .5;
-        let rim = 1. - smoothstep(.00, .055, min(edges.x, edges.y));
-        rgb *= 1. + (.08 * fleck + .064 * rim) * detail;
+        let velvet = mix(.975, 1.025, v.uv.y);
+        let edge = .025 * (1. - smoothstep(0., .095, min(edges.x, edges.y)));
+        rgb *= mix(1., velvet - edge, detail);
+        if v.face == 1 {
+            let gleam = (v.uv - vec2f(.31, .69)) * vec2f(.77, 1.);
+            // Broaden the falloff on a two-pixel pupil to keep the sparkle
+            // visible between samples without enlarging it in close-up.
+            let spread = mix(.16, .031, detail);
+            let shine = 1. - smoothstep(.196 - spread, .196 + spread, length(gleam));
+            let milk = mix(vec3f(1., .992, .961), vec3f(.59, .68, .81), night);
+            rgb += vec3f(.15, .093, .067) * (1. - smoothstep(.12, .52, v.uv.y));
+            rgb = mix(rgb, milk, shine);
+        }
     } else if mat == 2 || mat == 19 {
         rgb = lamp(v);
     } else if detail > 0. || mat == 3 || mat == 14 || mat == 13 {

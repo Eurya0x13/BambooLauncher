@@ -103,13 +103,24 @@ impl Habitat {
             return [self.px, self.py, 0.];
         };
 
-        let spacing = 8.6f32.min(pool.length * 0.215);
-        let s = t * 6.72 + 2.47 * (t * 1.19).sin() - n * spacing;
-        let [x, y] = pool.along(s);
-        let [u, v] = pool.along(s - 1.96);
-        let [f, g] = pool.along(s + 1.96);
+        pool.at(t, -n * pool.spacing())
+    }
 
-        [x, y, (g - v).atan2(f - u)]
+    pub(super) fn fish_lane(&self, t: f32, n: f32) -> [f32; 3] {
+        if let Some(pool) = &self.pool {
+            // The three ducks share one clock. Leap in the open arc between
+            // the last duckling and the leader, even as they settle for sleep.
+            let open = pool.length - 2. * pool.spacing();
+            return pool.at(t, (0.39 + 0.22 * n) * open);
+        }
+
+        // Offshore, stay on the seaward side of the boat's bow.
+        let (sin, cos) = (t * 1.1 + n * 1.38 + self.phase).sin_cos();
+        [
+            40. + 9. * sin,
+            28. - 3.71 * cos,
+            (3.71 * sin).atan2(9. * cos),
+        ]
     }
 
     fn walk_route(&self, route: &Path, height: f32) -> Vec<[f32; 3]> {
@@ -125,6 +136,20 @@ impl Habitat {
 }
 
 impl Pool {
+    fn spacing(&self) -> f32 {
+        // Space bills clear of the preceding tail, even on a tight inner bend.
+        10.75f32.min(self.length * 0.32)
+    }
+
+    fn at(&self, t: f32, offset: f32) -> [f32; 3] {
+        let s = t * 6.72 + 2.47 * (t * 1.19).sin() + offset;
+        let [x, y] = self.along(s);
+        let [u, v] = self.along(s - 1.96);
+        let [f, g] = self.along(s + 1.96);
+
+        [x, y, (g - v).atan2(f - u)]
+    }
+
     fn along(&self, s: f32) -> [f32; 2] {
         if self.points.is_empty() {
             return [0.0, 0.0];
@@ -258,12 +283,17 @@ pub fn habitat(values: &[f32], bio: i32) -> Habitat {
     }
 }
 
-pub fn views_for(
-    field: &Habitat,
+pub fn plan_routes(
+    field: &mut Habitat,
     columns: &[u8; 20736],
     track: Option<&Path>,
     visit: Option<&Path>,
 ) -> [[f32; 3]; 4] {
+    if field.swim != 0. {
+        swimming_lane(field, columns);
+    }
+    flight_paths(field, columns);
+
     let mirrored = field.root.pos[0] != 0.0;
     let species = field.species;
     let guest = field.guest;
@@ -299,6 +329,12 @@ pub fn views_for(
             false,
         )
     };
+
+    // Share the camera's route samples. Both they and the nest candidates
+    // are in the reflected island frame.
+    if matches!(scene, 0 | 1) && !matches!(field.bio, 1 | 2) {
+        place_bees(field, columns, [&first, &second]);
+    }
 
     let facing = if mirrored { 0.54 } else { 1.03 };
     let front = if species == 0 {
@@ -408,33 +444,51 @@ fn shot(
     view
 }
 
-pub fn flight_paths(a: &mut Habitat, columns: &[u8; 20736]) {
-    if a.swim != 0. {
-        swimming_lane(a, columns);
-    }
+fn place_bees(a: &mut Habitat, columns: &[u8; 20736], routes: [&[[f32; 3]]; 2]) {
+    // Allow for the orbit, wing tips and the leading animal's head.
+    let reach = [if a.species == 0 { 22. } else { 16. }, 15.];
+    let penalty = |[x, y, _]: [f32; 3]| {
+        let mut deficit = 0.0f32;
 
-    if a.scene == 1 || a.scene == 0 {
-        let sign = if a.scene == 1 { -1.0 } else { 1.0 };
-        let offsets = [-15.0f32, -18.0, -21.0, -13.0, -9.0, 4.0];
-        let dys = [-8.0f32, -13.0, -16.0, 8.0, 12.0, -4.0];
-        let mut best = f32::INFINITY;
+        for (route, radius) in routes.iter().zip(reach) {
+            let distance = route
+                .iter()
+                .map(|p| (x - p[0]).powi(2) + (y - p[1]).powi(2))
+                .fold(f32::INFINITY, f32::min);
+            deficit = deficit.max(radius - distance.sqrt());
+        }
 
-        for &o in &offsets {
-            for &dy in &dys {
-                let x = a.x - o * sign;
-                let y = a.y + dy;
-                let z = a.clearance(columns, x.into(), y.into(), 7.0) as f32;
-                let score = (z - a.z).abs() + (o + 15.0).abs() * 0.5 + (dy + 8.0).abs() * 0.6;
-                if score >= best || x < 10.0 || x > 134.0 {
-                    continue;
-                }
+        deficit * 5.
+    };
+    let sign = if a.scene == 1 { -1.0 } else { 1.0 };
+    let offsets = [-15.0f32, -18., -21., -13., -9., 4., -24., 15., 21.];
+    let dys = [-8.0f32, -13., -16., 8., 12., -4., -20., 18., 23., -24., 26.];
+    let mut best = f32::INFINITY;
 
+    for &o in &offsets {
+        for &dy in &dys {
+            let x = a.x - o * sign;
+            let y = a.y + dy;
+            if !(10.0..=134.0).contains(&x) || !(10.0..=134.0).contains(&y) {
+                continue;
+            }
+
+            let cost = (o + 15.0).abs() * 0.5 + (dy + 8.0).abs() * 0.6 + penalty(a.point(x, y, 0.));
+            if cost >= best {
+                continue;
+            }
+
+            let z = a.clearance(columns, x.into(), y.into(), 7.0) as f32;
+            let score = cost + (z - a.z).abs();
+            if score < best {
                 best = score;
                 a.bees = [x, y, (z + 5.0).max(a.z + 7.0)];
             }
         }
     }
+}
 
+fn flight_paths(a: &mut Habitat, columns: &[u8; 20736]) {
     if a.species != 6 && a.species != 8 {
         return;
     }

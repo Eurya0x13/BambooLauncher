@@ -332,6 +332,14 @@ impl Path {
         step
     }
 
+    pub fn stride_length(&self) -> f32 {
+        match self.kind {
+            0 => 9.9,
+            12 => 4.12,
+            _ => 8.65,
+        }
+    }
+
     pub fn walk(&self, time: f32) -> Step {
         let panda = self.kind == 0;
         let turtle = self.kind == 14;
@@ -439,14 +447,7 @@ impl Path {
             drive = bound01(turn_rate) * 0.73;
         }
 
-        let denom = if self.kind == 12 {
-            4.12
-        } else if panda {
-            9.9
-        } else {
-            8.65
-        };
-        let cycle = (s - trip.p.s) * trip.dir / denom * PI * 2.0;
+        let cycle = (s - trip.p.s) * trip.dir / self.stride_length() * PI * 2.0;
         let stride = if local < trip.wait {
             local * 10.64
         } else {

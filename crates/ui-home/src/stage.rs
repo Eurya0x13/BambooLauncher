@@ -596,9 +596,7 @@ impl Stage {
         let panels = if partial { layout.panels } else { [None; 2] };
         let enter = bamboo_design::design_system::spring_phase(self.intro);
         let shot = self.rig.shot;
-        let attention = self
-            .hot
-            .or_else(|| matches!(shot, Shot::Fox | Shot::Pond).then_some(shot));
+        let attention = self.hot.or_else(|| self.has_animal(shot).then_some(shot));
         let request = Request {
             interaction: Interaction {
                 attention,
@@ -823,6 +821,14 @@ impl Stage {
         }
     }
 
+    fn has_animal(&self, shot: Shot) -> bool {
+        match shot {
+            Shot::Fox | Shot::Pond => true,
+            Shot::Cabin => !matches!(self.placement.world, World::Island { .. }),
+            Shot::Panorama => false,
+        }
+    }
+
     fn end(&mut self, p: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
         if drag.stamp.elapsed() > Duration::from_millis(80) || p.is_none() {
@@ -844,7 +850,7 @@ impl Stage {
             return;
         }
 
-        if matches!(shot, Shot::Fox | Shot::Pond) && !self.rig.frozen && !cx.reduce_motion() {
+        if self.has_animal(shot) && !self.rig.frozen && !cx.reduce_motion() {
             self.poke_seq = self.poke_seq.wrapping_add(1);
             self.poke = Some((shot, self.poke_seq, Instant::now()));
             self.interrupt();

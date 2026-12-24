@@ -1,8 +1,12 @@
 //! Rigid joints in model space. Each visible box face becomes one instanced quad.
 //! The camera, contact shadows and click targets all use the same sampled pose.
 
+mod birds;
 mod brain;
 mod contact;
+mod cub;
+#[cfg(test)]
+mod figurines;
 mod fx;
 mod herd;
 mod life;
@@ -15,7 +19,8 @@ mod wild;
 use super::{Quad, V3, World, lighting::LightField, v};
 pub(super) use brain::WorldBrain;
 use brain::{Actor, Expression};
-use contact::{Motion, Shell};
+use contact::{Motion, Patter, Shell};
+use cub::Cub;
 use std::f32::consts::PI;
 use trail::{Path, Step};
 use wild::Habitat;
@@ -139,7 +144,7 @@ impl Joint {
             let positive = facing * dot(self.basis[axis]) > 0.;
             let dir = (x * x + y * y + z * z).sqrt().recip().copysign(facing);
             let light = (-0.52 * x - 0.75 * y + z) * dir;
-            let shade = 0.79 + 0.14 * z * dir + light.max(0.) * 0.21;
+            let paint = figurine_color(rgb, light, z * dir);
             let mut base = corner;
 
             if positive {
@@ -148,10 +153,15 @@ impl Joint {
 
             let mut quad = [0.; 21];
             quad[..3].copy_from_slice(&self.point(base));
-            quad[3] = 40.;
+            // Material 5 has one extra face variant for the eye's front plane.
+            quad[3] = if axis == 0 && positive && color & GLAZE != 0 {
+                41.
+            } else {
+                40.
+            };
             quad[4..7].copy_from_slice(&edges[(axis + 1) % 3]);
             quad[7..10].copy_from_slice(&edges[(axis + 2) % 3]);
-            quad[10..13].copy_from_slice(&rgb.map(|c| c * shade));
+            quad[10..13].copy_from_slice(&paint);
             quad[13..17].fill(sky);
             quad[17..21].fill(sun);
             quads.push(quad);
@@ -160,10 +170,27 @@ impl Joint {
 }
 
 const SIDES: [f32; 2] = [-1., 1.];
+const BRIDGE_SCALE: f32 = 0.81;
 const ABSENT: V3 = [-300.; 3];
-const INK: u32 = 0x24232c;
+const GLAZE: u32 = 1 << 24;
+const INK: u32 = 0x2b2228;
 const OAT: u32 = 0xfff2d7;
-const MILK: u32 = 0xfffcf2;
+const MILK: u32 = 0xfffdf5;
+const BLUSH: u32 = 0xf49b96;
+
+// Keep the cool bounce in the shaded planes. The baked sky and the night
+// tint are still applied once, in the same space as the rest of the island.
+fn figurine_color(rgb: V3, light: f32, up: f32) -> V3 {
+    let sun = ease_walk(light / 0.2);
+    let lift = 0.93 + up * 0.07 + light.max(0.) * 0.025;
+    let shade = [0.84, 0.80, 0.92];
+    let cream = [1.03, 1.01, 0.96];
+
+    std::array::from_fn(|i| {
+        let bounce = rgb[i] * shade[i] + [4., 3., 5.][i];
+        (across(bounce, rgb[i] * cream[i], sun) * lift).clamp(0., 255.)
+    })
+}
 
 fn pulse(x: f32) -> f32 {
     x.cos().max(0.).powi(6)
@@ -253,6 +280,73 @@ impl<'a> Rig<'a> {
         }
     }
 
+    // Each axis owns the outermost plane on that axis. The small differences
+    // in the other spans avoid coplanar faces, even while the body breathes.
+    fn rounded_box(&mut self, joint: Joint, center: V3, size: V3, color: u32, chamfer: f32) {
+        self.rounded_layers(joint, center, size, [color; 3], chamfer);
+    }
+
+    fn rounded_layers(
+        &mut self,
+        joint: Joint,
+        center: V3,
+        size: V3,
+        [side, crown_color, face]: [u32; 3],
+        chamfer: f32,
+    ) {
+        let [w, d, h] = size;
+        let inset = 1. - chamfer;
+        let core = 1. - 0.84 * chamfer;
+        let crown = 1. - 1.94 * chamfer;
+
+        self.block(joint, center, v(w * core, d, h * crown), side);
+        self.block(joint, center, v(w * crown, d * crown, h), crown_color);
+        self.block(joint, center, v(w, d * inset, h * inset), face);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cute_eyes(
+        &mut self,
+        head: Joint,
+        x_front: f32,
+        half_y: f32,
+        z_eye: f32,
+        size: f32,
+        blink_h: f32,
+        happy: f32,
+        sleep: f32,
+    ) {
+        let smile = ease_walk((happy - 0.25) / 0.33);
+        let open = blink_h * (1. - ease_walk(happy * 4.));
+
+        for side in SIDES {
+            let eye = head
+                .child(v(x_front, side * half_y, z_eye), 0., 0., 0.)
+                .scaled(size);
+
+            if sleep > 0.7 {
+                self.block(eye, v(0.04, 0., -0.04), v(0.15, 0.93, 0.15), INK);
+            } else if happy > 0.25 {
+                for end in SIDES {
+                    let tilt = -end * (26.0f32).to_radians() * smile;
+                    let arc = eye.child(v(0.05, end * 0.25, 0.), 0., 0., tilt);
+
+                    self.block(arc, [0.; 3], v(0.16, 0.69, 0.23), INK);
+                }
+            } else {
+                // Step the silhouette in both axes. Keep the catchlight on the
+                // front face so it follows a blink without an extra box.
+                let height = open.max(0.16);
+                let ink = if open > 0.28 { INK | GLAZE } else { INK };
+                self.block(eye, v(0.03, 0., 0.), v(0.16, 1., height * 0.76), INK);
+                self.block(eye, v(0.06, 0., 0.), v(0.19, 0.78, height * 1.06), ink);
+            }
+
+            let cheek = v(0.02, side * 0.29, -0.85);
+            self.block(eye, cheek, v(0.11, 0.75, 0.42 + 0.09 * smile), BLUSH);
+        }
+    }
+
     fn link(&mut self, frame: Joint, [x, y, z]: V3, to: V3, w: f32, d: f32, tint: u32) {
         let dx = to[0] - x;
         let dy = to[1] - y;
@@ -301,13 +395,14 @@ impl Colony {
         let track = path(0, field.species, 0.);
         let visit = path(40, field.guest as usize, 0.);
         let chick = if field.guest == 12 {
-            path(40, 12, 4.36)
+            // The outer bend of the farm trail clears the terrace on the
+            // inside and leaves space for the hen to turn with open wings.
+            path(40, 12, -6.42)
         } else {
             None
         };
 
-        wild::flight_paths(&mut field, columns);
-        let views = wild::views_for(&field, columns, track.as_ref(), visit.as_ref());
+        let views = wild::plan_routes(&mut field, columns, track.as_ref(), visit.as_ref());
         let mut colony = Self {
             field,
             track,
@@ -411,7 +506,7 @@ impl Colony {
                         rig.bamboo_bear(a, &m, t)
                     } else {
                         let scale = match a.scene {
-                            3 => 0.81,
+                            3 => BRIDGE_SCALE,
                             0 => 0.93,
                             _ => 1.,
                         };

@@ -43,13 +43,14 @@ impl Rig<'_> {
         bib = bib.torso(e, bottom);
         bib.pos[2] += m.clearance(a, bib, v(0., 0., bottom), [span, 5.7], false);
 
-        self.block(torso, v(-0.26, 0., 0.), v(10.8, 10.8, 7.88), MILK);
+        self.rounded_box(torso, v(-0.26, 0., 0.), v(10.8, 10.8, 7.88), MILK, 0.18);
         self.block(torso, v(-5.71, 0., 0.58), v(1.34, 2.22, 1.92), OAT);
-        self.block(
+        self.rounded_box(
             bib,
             v(0., 0., 0.62),
             v(across(4.57, 9.5, sit), 11.4, across(7.68, 4.45, sit)),
             INK,
+            0.13,
         );
 
         if sit > 0.03 {
@@ -166,60 +167,41 @@ impl Rig<'_> {
             e.roll,
         );
 
-        // The snout sweeps beyond the walking corridor as the bear turns.
-        head.pos[2] += m.clearance(a, head, v(0., 0., -4.825), [4.9, 6.], true);
-        self.block(head, v(0., 0., 0.), v(9.8, 12., 9.65), MILK);
-        self.block(head, v(5., 0., -1.74), v(2.4, 4.6, 2.75), 0xf6ead9);
-        self.block(head, v(6.31, 0., -0.9), v(0.86, 2.07, 1.2), INK);
-        self.block(
-            head,
-            v(5.98, 0., -3.1 + 0.29 * chew - 0.82 * e.yawn),
-            v(0.87, 2.46, 0.57),
-            0x4c3137,
-        );
+        // The wider cheeks and the moving lower jaw sweep past different
+        // tiles when the bear turns at the foot of a terrace.
+        let chin = m.clearance(a, head, v(0., 0., -5.1), [5., 6.6], true);
+        let snout = m.clearance(a, head, v(5.83, 0., -4.04), [1.04, 2.22], true);
+        head.pos[2] += chin.max(snout);
+        self.rounded_box(head, [0.; 3], v(10., 13.2, 10.2), MILK, 0.17);
+        self.block(head, v(5.35, 0., -2.08), v(2.29, 4.24, 2.64), 0xffefdb);
+        self.block(head, v(6.54, 0., -1.54), v(0.77, 1.86, 1.02), INK);
+
+        let mouth = v(6.48, 0., -2.88 + 0.22 * chew - 0.21 * e.yawn);
+        self.block(head, mouth, v(0.34, 1.16, 0.29 + 0.75 * e.yawn), 0x61434a);
 
         for s in SIDES {
             let ear = head.child(
-                v(-1.8, s * 4.7, 4.),
+                v(-1.59, s * 4.58, 3.99),
                 0.16 * s,
                 0.,
-                s * (-0.26 + 0.29 * e.ear - 0.52 * e.rest),
+                s * (-0.32 + 0.29 * e.ear - 0.52 * e.rest),
             );
 
-            self.block(ear, v(0., 0., 1.), v(2.85, 3.46, 3.6), INK);
-            self.block(ear, v(1.48, 0., 1.18), v(0.24, 1.89, 1.76), 0x4a3849);
-
-            let mask = head.child(v(4.98, 3.35 * s, 0.42), 0., 0., s * 0.43);
-
-            self.block(mask, v(0., 0., 0.), v(0.42, 2.78, 3.55), 0x26252e);
-            self.block(
-                mask,
-                v(0.01, 0.25 * s, -0.82),
-                v(0.46, 3.12, 1.71),
-                0x26252e,
-            );
-
-            let h = e.eyes(blink(t));
-
-            self.block(
-                mask,
-                v(0.27, -0.18 * s, 0.11),
-                v(0.23, 1.52, 1.48 * h),
-                0x10111a,
-            );
-            self.block(
-                mask,
-                v(0.43, -0.45 * s, 0.36),
-                v(0.15, 0.58, 0.61 * h),
-                0xfffefd,
-            );
-            self.block(
-                mask,
-                v(0.39, 0.31 * s, -0.28),
-                v(0.13, 0.38, 0.29 * h),
-                0x92847e,
-            );
+            self.rounded_box(ear, v(0., 0., 0.63), v(3.32, 3.91, 3.72), INK, 0.2);
+            self.block(ear, v(1.63, 0., 0.84), v(0.27, 1.91, 1.92), 0x76505a);
+            let patch = head.child(v(4.95, 3.27 * s, -0.46), 0., 0., s * 0.23);
+            self.rounded_box(patch, [0.; 3], v(0.68, 3.68, 4.21), 0x674f55, 0.2);
         }
+        self.cute_eyes(
+            head,
+            5.29,
+            3.12,
+            -0.55,
+            1.88,
+            e.eyes(blink(t)),
+            e.happy,
+            e.rest,
+        );
 
         focus
     }
@@ -237,190 +219,129 @@ impl Rig<'_> {
             return focus;
         }
 
-        let fox = matches!(kind, 1 | 2 | 5 | 16);
-        let rabbit = kind == 3;
-        let cat = kind == 15;
-        let goat = kind == 9;
-        let cow = kind == 10;
-        let pig = kind == 11;
-        let sheep = kind == 4;
-        let coat = [
-            0, 0xeaf7ff, 0xf6bf6c, 0xf6d6bf, 0xfff2db, 0xf06a22, 0, 0, 0, 0xf0e5cf, 0x693624,
-            0xffa39b, 0, 0, 0, 0xd58339, 0x8e939a,
-        ][kind];
-        let hop = m.hop;
-        let drive = m.drive;
-        let stride = m.stride;
+        let cub = Cub::new(kind);
+        let [length, width, height] = cub.body;
         let mut floor = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
-        let e = self.express(floor, hop, drive, false, 13. * scale);
+        let e = self.express(floor, m.hop, m.drive, false, 13. * scale);
         floor.pos[2] += e.bounce * 2.9 * scale;
-        let rest = m.rest * (1. - e.focus);
         let body = floor.scaled(scale);
-        let hip = if rabbit {
-            2.2
-        } else if cat {
-            3.3
-        } else {
-            3.8
-        };
-        #[expect(clippy::approx_constant, reason = "3.14 is a voxel dimension")]
-        let girth = if sheep || cow {
-            6.6
-        } else if rabbit {
-            3.63
-        } else if cat {
-            3.14
-        } else {
-            5.
-        };
-        let long = if sheep || cow {
-            10.
-        } else if rabbit {
-            5.7
-        } else {
-            8.4
-        };
-        let hide = if cow || sheep || goat || pig {
-            5.5
-        } else if rabbit {
-            3.4
-        } else if cat {
-            3.
-        } else {
-            4.
-        };
         let idle = 0.08 * f32::sin(t * 3.);
-        let fold = across(idle, -0.73 * hip, e.rest);
-        let sway = drive * f32::sin(stride) * (1. - hop);
-        let mut weight = fold + 0.18 * f32::abs(sway) - m.crouch * 0.61;
-        let center = v(0., 0., hip + hide * 0.46 + weight);
-        let mut lean = m.tilt;
+        let fold = across(idle, -0.76 * cub.hip, e.rest);
+        let gait = m.patter(cub.hip, scale);
+        // A jump has its own takeoff and landing rhythm on the trail. Fade
+        // out the foot cadence while the legs tuck under the belly.
+        let air = ease_walk(m.hop * 4.);
+        let leap = m.drive * m.stride.sin() * (1. - m.hop);
+        let roll = across(-0.044 * gait.sway, -0.06 * leap, air);
+        let mut weight = fold + across(gait.bob, 0.18 * leap.abs(), air) - m.crouch * 0.61;
+
+        // Pitch canines about the shoulder. The bib keeps the same bridge
+        // anchor while the belly sits lower between the shorter legs.
+        let shoulder = cub.shoulder();
+        let lift = if cub.canine() { 2.74 } else { height * 0.29 };
+        let center = v(0., 0., cub.hip + lift + weight);
         let spine = |pitch| {
-            body.child(center, 0., pitch, -0.06 * sway)
-                .torso(e, -hide * 0.5)
+            body.child(center, 0., pitch, roll)
+                .child(v(0., 0., -shoulder), 0., 0., 0.)
+                .torso(e, -height * 0.5)
         };
+
+        let mut lean = m.tilt;
         let mut top = spine(lean);
+        let bottom = -height * 0.5;
+        let half = [length * 0.5 + 0.11, width * 0.5 + 0.06];
+        let underside = |frame| m.clearance(a, frame, v(0., 0., bottom), half, false);
+        let mut belly = underside(top);
 
-        if sheep || cow || pig || goat || fox || e.rest > 0. {
-            let bottom = -hide * if cow || pig { 0.5 } else { 0.525 };
-            let half = [long * 0.5 + 0.11, girth * 0.5 + 0.06];
-            let underside = |frame| m.clearance(a, frame, v(0., 0., bottom), half, false);
-            let mut belly = underside(top);
+        // On the steep goat trails, pivot on the hind legs before takeoff.
+        if kind == 9 && belly > 0. {
+            let edge = |side| {
+                let point = v(side * length * 0.32, 0., bottom);
+                m.clearance(a, top, point, [length * 0.18, width * 0.5], false)
+            };
+            lean += ((edge(1.) - edge(-1.)) * 0.14).clamp(-0.42, 0.42);
+            top = spine(lean);
+            belly = underside(top);
+        }
 
-            // On the steep goat trails, pivot on the hind legs before takeoff.
-            if goat && belly > 0. {
-                let edge = |side| {
-                    let point = v(side * long * 0.32, 0., bottom);
-                    m.clearance(a, top, point, [long * 0.18, girth * 0.5], false)
+        top.pos[2] += belly;
+        weight += belly / scale;
+        self.cub_body(top, cub);
+
+        // Work around the footprint. The sole is level even if the hock pivots.
+        for (s, k) in [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.)] {
+            let x = k
+                * length
+                * match kind {
+                    3 => 0.36,
+                    4 => 0.383,
+                    _ => 0.31,
                 };
-                lean += ((edge(1.) - edge(-1.)) * 0.14).clamp(-0.42, 0.42);
-                top = spine(lean);
-                belly = underside(top);
-            }
+            let y = s * width * 0.31;
+            let thickness = match kind {
+                3 if k < 0. => 1.9,
+                3 | 15 => 1.32,
+                _ => 1.5,
+            };
+            let step = gait.paw(s * k, 0.34 * cub.hip + 0.55 * m.climbing);
+            let toe = m.plant(scale, v(x, y, cub.hip), step, m.hop, thickness);
+            let base = cub.hip + x * lean.sin() + weight;
 
-            top.pos[2] += belly;
-            weight += belly / scale;
-        }
+            // Leave room for the lower leg's outer corner when it leans.
+            let radius = (thickness + 0.08) * 0.5;
+            let limit = (toe[0] - x).abs().atan2((base - toe[2] - radius).max(0.24));
+            let ankle = toe[2] + (0.02 + radius * limit.sin()).max(0.25);
+            let rise = (base - ankle).max(0.24);
+            let reach = f32::hypot(rise, toe[0] - x);
+            let angle = f32::atan2(toe[0] - x, rise);
+            let leg = body.child(v(x, y, base.max(ankle + rise)), 0., angle, 0.);
 
-        self.block(top, v(0., 0., 0.), v(long, girth, hide), coat);
-
-        if !pig && !cow {
             self.block(
-                top,
-                v(0.56, 0., -hide * 0.36),
-                v(long - 0.9, girth + 0.12, hide * 0.33),
-                OAT,
+                body,
+                v(toe[0] + 0.23, y, toe[2] + 0.325),
+                v(thickness + 0.58, thickness, 0.63),
+                cub.paw(),
             );
-        }
 
-        if cow {
-            self.block(
-                top,
-                v(-1.7, 0., 0.1),
-                v(2.63, girth + 0.12, hide + 0.12),
-                MILK,
-            );
-            self.block(
-                top,
-                v(2.22, 0., 1.23),
-                v(2.43, girth + 0.15, hide * 0.65),
-                MILK,
-            );
-        }
-
-        if cat {
-            for i in [-2., 0., 2.] {
-                self.block(top, v(i, 0., 0.68), v(0.74, 3.26, 1.74), 0x874529);
-            }
-        }
-
-        for s in SIDES {
-            for k in SIDES {
-                let x = k * long * 0.31;
-                let y = s * girth * 0.31;
-                let thickness = if rabbit && k < 0. {
-                    1.9
-                } else if cat {
-                    1.
-                } else {
-                    1.5
-                };
-
-                let phase = if s * k > 0. { 0. } else { PI };
-                let toe = m.foothold(scale, v(x, y, hip), phase, hop, thickness);
-                let base = hip + x * lean.sin() + weight;
-
-                // Leave room for the lower leg's outer corner when it leans.
-                let radius = (thickness + 0.08) * 0.5;
-                let limit = (toe[0] - x).abs().atan2((base - toe[2] - radius).max(0.24));
-                let ankle = toe[2] + (0.02 + radius * limit.sin()).max(0.25);
-                let rise = (base - ankle).max(0.24);
-                let reach = f32::hypot(rise, toe[0] - x);
-                let angle = f32::atan2(toe[0] - x, rise);
-                let leg = body.child(v(x, y, base.max(ankle + rise)), 0., angle, 0.);
-                let foot = if fox || goat || cow || sheep {
-                    INK
-                } else {
-                    coat
-                };
-                self.block(
-                    leg,
-                    v(0., 0., -reach * 0.31),
-                    v(thickness, thickness, reach * 0.83),
-                    coat,
-                );
+            if cub.hoof() {
+                // Taper the ankle inside the sole. Its trailing edge can
+                // scrape the bridge while the flat hoof is already on land.
                 self.block(
                     leg,
                     v(0., 0., -reach * 0.79),
-                    v(thickness + 0.08, thickness, reach * 0.36),
-                    foot,
+                    v(thickness * 0.82, thickness - 0.08, reach * 0.36),
+                    cub.paw(),
                 );
-                self.block(
-                    body,
-                    v(toe[0] + 0.23, y, toe[2] + 0.325),
-                    v(thickness + 0.58, thickness, 0.63),
-                    foot,
-                );
+            }
+
+            let calf = if cub.hoof() { 0.72 } else { 0.96 };
+            self.block(
+                leg,
+                v(0., 0., reach * (calf - 0.24) * -0.5),
+                v(thickness, thickness - 0.13, reach * (calf + 0.24)),
+                cub.coat,
+            );
+        }
+
+        if kind == 4 {
+            self.fleece(top);
+        } else if kind == 3 {
+            // Keep the round haunches on the seated body when the paws fold under it.
+            for s in SIDES {
+                let thigh = top.child(v(-1.53, s * 1.39, -0.21), 0., 0.12, 0.);
+                self.block(thigh, [0.; 3], v(2.71, 2.47, 2.92), cub.coat);
+                self.block(thigh, [0.; 3], v(2.22, 2.86, 2.29), cub.coat);
             }
         }
 
-        let graze = if cow || goat || sheep || pig {
-            0.98
-        } else {
-            0.57
-        };
-        let eating = m.action == 1 || m.action == 2;
-        let reach = (long * 0.48 + 3.82) * scale;
-        let u = m.x + f32::cos(m.yaw) * reach;
-        let lateral = m.y + f32::sin(m.yaw) * reach;
-        let step = m.look_ahead(u, lateral) - m.z;
+        let rest = m.rest * (1. - e.focus);
+        let graze = if cub.hoof() { 0.88 } else { 0.57 };
+        let eating = matches!(m.action, 1 | 2);
+        let reach = (cub.neck() + cub.head[0] * 0.5 + 1.) * scale;
+        let (sin, cos) = m.yaw.sin_cos();
+        let ledge = |offset| m.look_ahead(m.x + cos * offset, m.y + sin * offset) - m.z;
+        let step = ledge(reach);
         let alert = ease_walk((step - 0.08) / 3.8);
-        // Extend the neck slightly at full alert beside a high bank.
-        let stretch = if sheep {
-            0.72 * ease_walk((step - 4.) * 0.5)
-        } else {
-            0.
-        };
         let inspect = rest
             * rest
             * (if eating {
@@ -430,156 +351,36 @@ impl Rig<'_> {
             })
             * (1. - alert);
         let survey = rest * (if m.action == 3 { 0.21 } else { 0.06 }) + alert * 0.39;
+        // Tuck the head in during a turn against a cliff, rather than lifting
+        // the whole animal away from its planted feet.
+        let tuck = ease_walk((step - 4.) * 0.5);
         let mut face = top.child(
-            v(long * 0.48, 0., 1.73 + stretch - inspect * graze * 3.2),
+            v(
+                cub.neck() - 0.96 * tuck,
+                0.,
+                1.91 + 0.35 * alert - inspect * graze * 3.2,
+            ),
             e.yaw,
             survey + e.pitch * (1. - inspect) - graze * inspect - 0.65 * (lean - m.tilt),
             e.roll - 0.36 * m.tilt,
         );
-        let color = if sheep { 0x735647 } else { coat };
-        let span = if rabbit { 4.4 } else { 5.26 };
 
-        {
-            let mut chin = m.clearance(a, face, v(0.4, 0., -2.25), [2.25, span * 0.5], false);
-            if goat {
-                chin = chin.max(m.clearance(a, face, v(2.28, 0., -3.03), [0.7, 0.66], false));
-            }
-            let snout = [if fox { 1.35 } else { 0.73 }, 1.34];
-            let nose = m.clearance(a, face, v(2.95, 0., -1.84), snout, false);
-            face.pos[2] += chin.max(nose);
+        let [w, d, h] = cub.head;
+        let mut chin = m.clearance(a, face, v(0., 0., -h * 0.5), [w * 0.5, d * 0.5], false);
+        if kind == 9 {
+            chin = chin.max(m.clearance(a, face, v(1.96, 0., -3.73), [1., 0.72], false));
         }
 
-        self.block(face, v(0.4, 0., 0.), v(4.5, span, 4.5), color);
-
-        if sheep {
-            self.block(face, v(-0.23, 0., 1.87), v(4.8, span + 0.5, 1.56), MILK);
-        }
-
-        if goat {
-            self.block(face, v(2.28, 0., -2.), v(1.4, 1.32, 2.06), OAT);
-        }
-
-        let muzzle = if pig || cow { 0xe88580 } else { OAT };
-
-        self.block(
-            face,
-            v(2.95, 0., -1.),
-            v(if fox { 2.7 } else { 1.46 }, 2.67, 1.68),
-            muzzle,
-        );
-
-        if pig || cow {
-            for s in SIDES {
-                self.block(
-                    face,
-                    v(3.73, 0.72 * s, -0.83),
-                    v(0.21, 0.52, 0.57),
-                    0x703a34,
-                );
-            }
+        let nose = m.clearance(a, face, v(w * 0.5 + 0.5, 0., -2.), [0.92, 1.5], false);
+        face.pos[2] += chin.max(nose);
+        self.cub_head(face, cub, e, t);
+        // The tip can reach the next terrace before the rump on a turn.
+        let raise = if cub.canine() {
+            0.91 * ease_walk(ledge(-6.82 * scale) / 5.) + lean.max(0.)
         } else {
-            self.block(
-                face,
-                v(if fox { 4.26 } else { 3.69 }, 0., -0.51),
-                v(0.56, 1.34, 0.83),
-                if cat { 0xeaa295 } else { INK },
-            );
-        }
-
-        for s in SIDES {
-            let ear = face.child(
-                v(-0.55, s * 1.89, 1.89),
-                0.,
-                0.1 + 0.72 * e.rest,
-                -s * (0.32 - 0.29 * e.ear + 0.35 * e.rest),
-            );
-            let length = if rabbit {
-                5.4
-            } else if kind == 2 {
-                3.7
-            } else if fox || cat {
-                2.65
-            } else {
-                1.14
-            };
-
-            self.block(ear, v(0., 0., length * 0.5), v(1.46, 1.36, length), color);
-            self.block(
-                ear,
-                v(0.76, 0., length * 0.56),
-                v(0.19, 0.84, length * 0.69),
-                if rabbit || pig { 0xe58d8d } else { 0x614339 },
-            );
-
-            if goat || cow {
-                let horn = face.child(
-                    v(-0.74, s * 1.05, 1.67),
-                    0.,
-                    if goat { 0.49 } else { 0.27 },
-                    -s * 0.2,
-                );
-
-                self.block(
-                    horn,
-                    v(0., 0., if goat { 1.74 } else { 1.21 }),
-                    v(1.1, 0.96, if goat { 4.2 } else { 2.33 }),
-                    if goat { 0x564234 } else { OAT },
-                );
-            }
-
-            let h = e.eyes(blink(t));
-
-            self.block(face, v(2.7, s * 1.85, 0.36), v(0.36, 1.1, 1.11 * h), INK);
-            self.block(face, v(2.9, s * 1.69, 0.53), v(0.17, 0.31, 0.34 * h), MILK);
-            self.block(
-                face,
-                v(2.2, s * span * 0.5, 0.36),
-                v(0.94, 0.14, 0.93 * h),
-                INK,
-            );
-        }
-
-        let lift = if cat {
-            -1.14
-        } else if fox {
-            -0.22 - 0.32 * drive - 0.26 * hop + 0.13 * f32::sin(t * 3.)
-        } else {
-            0.26
+            lean.max(0.)
         };
-        let tail = top.child(
-            v(-long * 0.46, 0., 0.5),
-            e.tail + across(0.18 * f32::sin(t * 2.65), 1.18, e.rest),
-            across(lift, 0.17, e.rest),
-            0.,
-        );
-
-        if fox || cat {
-            let mut tip = tail;
-
-            for (n, width) in [1.76, 2.8, 2.78, 1.92].into_iter().enumerate() {
-                let w = if cat { 1.05 } else { width };
-
-                self.block(
-                    tip,
-                    v(-0.89, 0., 0.),
-                    v(2., w, w),
-                    if n == 3 { OAT } else { coat },
-                );
-                tip = tip.child(
-                    v(-1.67, 0., 0.),
-                    across(0.16 * f32::sin(t * 2.36 - n as f32 * 0.56), 0.59, e.rest),
-                    across(-0.28, -0.14, e.rest),
-                    0.,
-                );
-            }
-        } else {
-            self.block(
-                tail,
-                v(-0.48, 0., 0.),
-                v(2., 1.82, 1.93),
-                if pig { coat } else { MILK },
-            );
-        }
+        self.cub_tail(top, cub, e, t, m.drive, raise);
 
         focus
     }
@@ -593,69 +394,75 @@ impl Rig<'_> {
         let mut root = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
         let e = self.express(root, m.hop, m.drive, false, 9.);
         root.pos[2] += e.bounce * 2.3;
-        let step = f32::sin(m.stride) * m.drive * (1. - m.hop);
-        let size = if n != 0. { 0.62 } else { 1. };
-        let body = root
-            .child(v(0., 0., 0.17 * f32::abs(step)), 0., m.tilt * 0.46, 0.)
-            .scaled(size);
+        let chick = n != 0.;
+        let size = if chick { 0.58 } else { 1. };
+        let feet = root.scaled(size);
+        let gait = m.patter(1.62, size);
+        let plumage = if chick { 0xffd452 } else { MILK };
+        let wing = if chick { 0xf5b448 } else { 0xebdfcb };
+        let lift = 3.11 + 0.81 * gait.bob - 1.13 * e.rest;
+        let mut body = feet
+            .child(v(0., 0., lift), 0., m.tilt * 0.46, 0.)
+            .torso(e, -1.85);
+        let rise = m.clearance(a, body, v(0., 0., -1.85), [2.3, 2.1], false);
+        body.pos[2] += rise;
 
-        let feet = body;
-        let body = body
-            .child(v(0., 0., -1.56 * e.rest), 0., 0., 0.)
-            .torso(e, 1.85);
         for s in SIDES {
-            let foot = feet.child(v(0., s * 0.87, 2.12), 0., s * step * 0.52, 0.);
+            let hip = v(0., s * 0.84, 1.62);
+            let step = gait.paw(s, 0.62 + 0.58 * m.climbing);
+            let toe = m.plant(size, hip, step, m.hop, 0.67);
+            let foot = v(toe[0] + 0.23, toe[1], toe[2] + 0.21);
 
-            self.block(foot, v(0., 0., -0.94), v(0.54, 0.58, 1.88), 0xffae30);
-            self.block(foot, v(0.34, 0., -1.79), v(1.47, 0.65, 0.4), 0xf28417);
-            self.block(
-                body,
-                v(0., s * 1.81, 3.72),
-                v(3.74, 0.91, 2.44),
-                if n != 0. { 0xef9326 } else { 0xe7dfd2 },
+            self.link(
+                feet,
+                v(0., hip[1], 1.84 + rise / size),
+                foot,
+                0.47,
+                0.41,
+                0xf5ac54,
             );
+            self.block(feet, foot, v(1.25, 0.67, 0.41), 0xed9344);
+            let open = e.flutter * (0.79 + 0.53 * (23. * t).sin());
+            let arm = body.child(v(-0.42, s * 1.74, 0.79), 0., -0.24, s * open);
+            self.block(arm, v(0., s * 0.12, -0.75), v(3.01, 0.89, 1.8), wing);
+            self.block(arm, v(0., s * 0.17, -0.76), v(2.23, 0.96, 2.03), wing);
         }
 
-        self.block(
-            body,
-            v(0., 0., 3.57),
-            v(5.1, 3.5, 3.43),
-            if n != 0. { 0xffc944 } else { MILK },
-        );
-        self.block(
-            body,
-            v(-2.48, 0., 5.),
-            v(1.44, 2.69, 2.4),
-            if n != 0. { 0xffbe55 } else { MILK },
-        );
+        self.rounded_box(body, [0.; 3], v(4.6, 4.2, 3.7), plumage, 0.2);
+        let tail = body.child(v(-1.78, 0., 0.94), e.tail, -0.69, 0.);
+        self.block(tail, v(-0.57, 0., 0.), v(1.73, 2.2, 1.53), plumage);
 
-        let head = body.child(
-            v(1.9, 0., 4.65 + 0.25 * step),
+        let peck = pulse(t * 3.4 + n) * m.rest * (1. - e.focus);
+        let neck = body.child(
+            v(1.24, 0., 1.33 + 0.15 * gait.sway),
             e.yaw,
-            e.pitch - 0.18 * m.drive - 1.25 * m.rest * pulse(t * 3.4 + n) * (1. - e.focus),
+            e.pitch - 0.14 * m.drive - 1.21 * peck,
             e.roll,
         );
+        let mut head = neck.child(v(0.2, 0., 1.), 0., 0., 0.);
+        let chin = m.clearance(a, head, v(0.26, 0., -1.84), [2.12, 2.12], false);
+        head.pos[2] += chin;
 
-        self.block(
+        self.rounded_box(head, [0.; 3], v(3.64, 4.18, 3.68), plumage, 0.18);
+        self.cute_eyes(
             head,
-            v(0.28, 0., 1.37),
-            v(2.94, 3., 3.),
-            if n != 0. { 0xffdc57 } else { MILK },
+            1.82,
+            1.09,
+            -0.2,
+            0.8,
+            e.eyes(blink(t + n)),
+            e.happy,
+            e.rest,
         );
-        self.block(head, v(2.06, 0., 0.97), v(1.15, 2.36, 1.04), 0xf7992e);
+        self.block(head, v(2.08, 0., -0.44), v(0.84, 1.23, 0.63), 0xffa34b);
 
-        if n == 0. {
-            self.block(head, v(0.26, 0., 3.2), v(1.87, 0.66, 1.2), 0xdb3821);
-            self.block(head, v(1.82, 0., 0.07), v(0.76, 1.3, 1.32), 0xe12f19);
-        }
-
-        for s in SIDES {
-            self.block(
-                head,
-                v(1.78, s * 1.21, 1.95),
-                v(0.4, 0.54, 0.61 * e.eyes(blink(t))),
-                INK,
-            );
+        let crown = head.child(v(-0.37, 0., 1.7), 0., 0.15 + 0.22 * e.ear, 0.);
+        if chick {
+            self.block(crown, v(0., 0., 0.18), v(0.64, 0.53, 0.74), 0xf9bd5c);
+        } else {
+            self.block(crown, v(0.23, 0., 0.37), v(0.93, 0.72, 1.22), 0xe45448);
+            self.block(crown, v(-0.4, 0., 0.24), v(0.71, 0.61, 0.91), 0xd14643);
+            self.block(head, v(1.79, 0., -1.14), v(0.56, 0.81, 0.96), 0xe45448);
         }
 
         focus

@@ -6,6 +6,37 @@ fn cells(u: f32, range: f32) -> std::ops::RangeInclusive<usize> {
     ((u - range) as usize >> 2)..=((u + range) as usize >> 2).min(35)
 }
 
+// One distance clock per body. The two diagonals mirror the same sample, so
+// the shoulders, feet and weight transfer stay in phase at every rig scale.
+#[derive(Clone, Copy)]
+pub(super) struct Patter {
+    pub sway: f32,
+    pub bob: f32,
+    reach: f32,
+    lift: f32,
+}
+
+impl Patter {
+    pub fn new(phase: f32, radius: f32, drive: f32) -> Self {
+        let (s, c) = phase.sin_cos();
+        let beat = s * s * drive;
+
+        Self {
+            sway: s * drive,
+            bob: beat * 0.26,
+            reach: radius * c * drive,
+            lift: beat.copysign(-s),
+        }
+    }
+
+    pub fn paw(self, diagonal: f32, height: f32) -> [f32; 2] {
+        [
+            diagonal * self.reach,
+            (diagonal * self.lift).max(0.) * height,
+        ]
+    }
+}
+
 pub(super) struct Motion<'a> {
     pub path: &'a Path,
     pub step: Step,
@@ -20,13 +51,36 @@ impl std::ops::Deref for Motion<'_> {
 }
 
 impl Motion<'_> {
-    pub fn foothold(&self, scale: f32, [x, y, hip]: V3, phase: f32, fold: f32, width: f32) -> V3 {
-        // The planted half of the stride moves backwards at ground speed.
+    pub fn patter(&self, hip: f32, scale: f32) -> Patter {
+        // Short cycles replace the long-legged 0.65 * hip sweep. At mid-stance
+        // the toe travels backwards at ground speed, easing into toe-off.
+        let length = 4. * 0.54 * hip;
+        let cadence = self.path.stride_length() / (length * scale);
+        let phase = self.stride * cadence;
+        Patter::new(phase, length / (2. * PI), self.drive * (1. - self.hop))
+    }
+
+    pub fn foothold(&self, scale: f32, hip: V3, phase: f32, fold: f32, width: f32) -> V3 {
+        // The bear retains a long, flat plant for its broad paws.
+        let stride = (hip[2] * 0.65).min(if hip[2] > 5. { 2.45 } else { 2.16 });
         let swing = self.stride + phase;
         let sweep = 2. / PI * swing.cos().asin();
+        let dx = self.drive * stride * sweep * (1. - fold);
+        let lift = self.drive * (-swing.sin()).max(0.).powf(1.6) * (1.1 + 0.58 * self.climbing);
+
+        self.plant(scale, hip, [dx, lift], fold, width)
+    }
+
+    pub fn plant(
+        &self,
+        scale: f32,
+        [x, y, hip]: V3,
+        [reach, lift]: [f32; 2],
+        fold: f32,
+        width: f32,
+    ) -> V3 {
         let bear = hip > 5.;
-        let stride = (hip * 0.65).min(if bear { 2.45 } else { 2.16 });
-        let dx = self.drive * stride * sweep * (1. - fold) + x.signum() * fold * hip * 0.53;
+        let dx = reach + x.signum() * fold * hip * 0.53;
         let (s, c) = self.yaw.sin_cos();
 
         // Sample where the sole lands, including the forward toe extension.
@@ -49,7 +103,6 @@ impl Motion<'_> {
         let ground = (base - self.z) / scale;
         let range = (x * self.tilt.sin() - 1.64 / scale).min(0.) * ease_walk(self.climbing * 2.6);
         let plant = (range + fold * 0.36 * hip).max(ground);
-        let lift = self.drive * (-swing.sin()).max(0.).powf(1.6) * (1.1 + 0.58 * self.climbing);
         let step = plant + (lift - plant.max(0.) * 0.65).max(0.) * (1. - fold);
 
         v(x + dx, y, step)

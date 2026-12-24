@@ -36,6 +36,7 @@ pub(super) struct Expression {
     pub breath: f32,
     pub squash: f32,
     pub bounce: f32,
+    pub happy: f32,
     pub flutter: f32,
     pub rest: f32,
     pub yawn: f32,
@@ -55,6 +56,7 @@ struct ActorState {
     squash_spring: Spring1D,
     look_weight: f32,
     poke_age: f32,
+    happy: f32,
     poke_streak: u8,
     queued: bool,
     jump_age: f32,
@@ -80,6 +82,7 @@ impl ActorState {
             squash_spring: Spring1D::default(),
             look_weight: 0.,
             poke_age: -1.,
+            happy: 0.,
             poke_streak: 0,
             queued: false,
             jump_age: -1.,
@@ -249,6 +252,13 @@ impl WorldBrain {
                 a.poke(time);
             }
 
+            // A fresh tap extends the smile without reopening the eyes mid-bounce.
+            a.happy = if a.poke_age >= 0. {
+                (a.happy + dt * 10.).min(1. - ease_walk(a.poke_age / 1.4))
+            } else {
+                0.
+            };
+
             let path = colony.and_then(|c| match id {
                 Actor::Lead => c.track.as_ref(),
                 Actor::Guest => c.visit.as_ref(),
@@ -342,6 +352,13 @@ impl WorldBrain {
             _ => self.target[0],
         };
         let other = self.positions[companion as usize];
+        // A family shares its camera target. Let the young copy the smile
+        // without a second burst of particles or a pause in their patrol.
+        let family = match id {
+            Actor::Young | Actor::Last | Actor::Chick => self.actors[companion as usize].happy,
+            _ => 0.,
+        };
+
         let a = &mut self.actors[id as usize];
         let dt = self.dt;
         let rest = a.rest();
@@ -434,6 +451,7 @@ impl WorldBrain {
             breath,
             squash,
             bounce,
+            happy: awake * a.happy.max(family),
             flutter: energy * awake,
             rest,
             yawn,
@@ -474,6 +492,80 @@ mod tests {
         };
         b.tick(t, input, night, None, false);
         b.react(id, Joint::ROOT, 0., 0., swimming, 8.)
+    }
+
+    #[test]
+    fn a_family_smiles_together_without_poking_unrelated_animals() {
+        use super::super::super::generator;
+
+        let seed = 2082394502;
+        let (farm, ..) = generator::field(seed, 1).geometry(seed, 1);
+        assert_eq!(farm.colony.guest, 12);
+
+        for (colony, shot, family) in [
+            (
+                None,
+                Shot::Pond,
+                &[Actor::Duck, Actor::Young, Actor::Last][..],
+            ),
+            (None, Shot::Cabin, &[Actor::Finch][..]),
+            (
+                Some(&farm.colony),
+                Shot::Pond,
+                &[Actor::Guest, Actor::Chick][..],
+            ),
+        ] {
+            let mut brain = WorldBrain::step_deterministic(17, 0.);
+            let input = Interaction {
+                poke: Some((shot, 1)),
+                ..Interaction::default()
+            };
+            brain.tick(0.1, input, 0., colony, false);
+
+            for actor in CAST {
+                let e = brain.react(actor, Joint::ROOT, 0., 0., false, 6.);
+                assert_eq!(e.happy > 0.25, family.contains(&actor));
+            }
+        }
+    }
+
+    #[test]
+    fn poke_triggers_happy_expression_for_curved_eyes() {
+        for actor in [Actor::Lead, Actor::Duck] {
+            let mut brain = WorldBrain::step_deterministic(17, 0.);
+            let mut last = frame(&mut brain, actor, 0., None, 0.).happy;
+            assert_eq!(last, 0.);
+
+            for tick in 1..=160 {
+                // Repeated frames of one input do not reset the timer. A
+                // fresh tap during decay should extend the current smile.
+                let seq = if tick <= 36 { 1 } else { 2 };
+                let smile = frame(&mut brain, actor, tick as f32 / 60., Some(seq), 0.).happy;
+
+                assert!((0.0..=1.).contains(&smile));
+                assert!((smile - last).abs() < 0.18);
+                if (4..=88).contains(&tick) {
+                    assert!(smile > 0.25, "lost smile at {tick}");
+                }
+                if tick > 44 {
+                    assert!(smile <= last);
+                }
+                if tick >= 122 {
+                    assert_eq!(smile, 0.);
+                }
+                last = smile;
+            }
+
+            for tick in 161..=360 {
+                let asleep = frame(&mut brain, actor, tick as f32 / 60., None, 1.);
+                if tick == 360 {
+                    assert_eq!(asleep.rest, 1.);
+                }
+            }
+
+            let sleeping = frame(&mut brain, actor, 6.1, Some(3), 1.);
+            assert_eq!(sleeping.happy, 0.);
+        }
     }
 
     #[test]

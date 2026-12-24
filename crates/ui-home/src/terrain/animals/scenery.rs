@@ -16,70 +16,20 @@ impl Rig<'_> {
             return focus;
         }
 
-        let body = a
+        let mut feet = a
             .root
-            .child(v(x, y, z + 1.9), -phase - 0.42, 0., 0.26 * air);
+            .child(v(x, y, z + 1.59 * 1.24), -phase - 0.42, 0., 0.26 * air);
+        let e = self.express(feet, air, air, false, 5.);
 
-        let e = self.express(body, air, air, false, 5.);
-        let mut feet = body;
         feet.pos[2] += 1.92 * e.bounce;
-        let body = feet.torso(e, -1.7);
-
-        #[expect(clippy::approx_constant, reason = "3.14 is a voxel dimension")]
-        self.block(body, v(0., 0., 0.), v(4.9, 2.81, 3.14), 0x146592);
-        self.block(body, v(0.39, 0., -0.84), v(4.24, 2.89, 1.73), 0xffb842);
-
-        let head = body.child(
-            v(1.72, 0., 1.52),
-            e.yaw,
-            e.pitch - 0.85 * (1. - air) * pulse(t * 2.9) * (1. - e.rest) * (1. - e.focus),
-            e.roll,
-        );
-
-        self.block(head, v(0., 0., 0.42), v(2.57, 2.62, 2.63), 0x245275);
-        self.block(head, v(1.71, 0., 0.05), v(1.23, 1., 0.63), 0xff9326);
-        self.block(body, v(-3., 0., 0.22), v(2.47, 1.9, 0.67), 0x123f66);
-
-        for s in SIDES {
-            self.block(
-                head,
-                v(0.61, s * 1.3, 0.58),
-                v(0.53, 0.28, 0.57 * e.eyes(blink(t))),
-                INK,
-            );
-            self.block(head, v(0.12, s * 1.33, -0.08), v(1.06, 0.26, 0.51), MILK);
-
-            let open = air.max(e.flutter);
-            let flap = open * (0.2 + f32::sin(16. * t)) - (1. - open) * 1.41;
-            let wing = body.child(v(0., 1.36 * s, 1.), 0., 0., s * flap);
-
-            self.block(wing, v(-0.28, 1.37 * s, 0.), v(3.35, 2.83, 0.68), 0x489dc3);
-
-            if air > 0.01 {
-                let tip = wing.child(
-                    v(-0.56, 2.53 * s, 0.),
-                    s * 0.3,
-                    0.,
-                    s * 0.45 * f32::cos(16. * t),
-                );
-
-                self.block(
-                    tip,
-                    v(0., 1.53 * s * air, 0.),
-                    v(2.44, 3.26 * air, 0.54),
-                    0x0f4975,
-                );
-            }
-
-            self.block(feet, v(0.3, 0.8 * s, -1.64), v(0.48, 0.32, 0.8), 0xc37a29);
-        }
+        self.tit(feet.scaled(1.24), e, t, air, 0x4c86ab);
 
         focus
     }
 
     pub(super) fn apiary(&mut self, a: &Habitat, t: f32, n: f32) {
-        let r = 3.2 + 1.38 * f32::cos(t * 0.7);
-        let phase = t * 1.46 + n * 2.55;
+        let r = 3.42 + 0.62 * f32::cos(t * 0.7);
+        let phase = t * 1.46 + n * PI;
         let x = a.bees[0] + r * f32::sin(phase);
         let y = a.bees[1] + 3.2 * f32::cos(phase);
         let z = a.bees[2] + 2.61 * f32::sin(phase * 0.73) + 0.31 * f32::cos(t * 7.);
@@ -88,25 +38,25 @@ impl Rig<'_> {
             .child(v(x, y, z), -phase, 0.31 * f32::sin(t * 3.42), 0.);
         self.illuminate(body.pos);
 
-        self.block(body, v(0., 0., 0.), v(3.27, 2.43, 2.5), 0xffc12a);
+        self.rounded_box(body, [0.; 3], v(3.27, 2.78, 2.69), 0xffcd62, 0.22);
+        self.cute_eyes(body, 1.635, 0.67, -0.16, 0.57, blink(t + n), 0., 0.);
 
         for s in SIDES {
-            self.block(
-                body,
-                v(-0.47 + s * 0.79, 0., 0.),
-                v(0.61, 2.55, 2.53),
-                0x4a3527,
-            );
-            self.block(body, v(1.69, s * 0.86, -0.31), v(0.24, 0.62, 0.68), INK);
+            let stripe = v(-0.34 + s * 0.67, 0., 0.);
+            self.block(body, stripe, v(0.55, 2.88, 1.69), 0x885333);
+            self.block(body, stripe, v(0.51, 1.68, 2.75), 0x885333);
+            let antenna = body.child(v(1., s * 0.68, 1.01), 0., -0.31, -s * 0.34);
+            self.block(antenna, v(0., 0., 0.29), v(0.19, 0.21, 0.79), 0x694435);
 
             let wing = body.child(
-                v(0., s * 0.76, 1.1),
+                v(-0.47, s * 0.49, 1.26),
+                s * 0.28,
                 0.,
-                0.,
-                s * (0.35 + 0.68 * f32::sin(t * 31. + n)),
+                s * (0.54 + 0.64 * f32::sin(t * 31. + n)),
             );
 
-            self.block(wing, v(0., s * 0.94, 0.), v(1.85, 1.98, 0.21), 0xd4f7ff);
+            self.block(wing, v(0., s * 1.02, 0.), v(1.42, 2.08, 0.19), 0xc6e8ed);
+            self.block(wing, v(0., s * 1.27, 0.), v(1.02, 1.91, 0.25), 0xeefbff);
         }
     }
 
