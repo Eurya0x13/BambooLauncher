@@ -19,6 +19,7 @@ struct Frame {
     lower_falls: vec4f,
     upper_falls: vec4f,
     vent: vec4f,
+    cave_lights: array<vec4f, 2>,
 }
 
 @group(0) @binding(0) var<uniform> scene: Frame;
@@ -42,7 +43,7 @@ struct Vertex {
     @location(2) @interpolate(perspective, centroid) uv: vec2f,
     @location(3) @interpolate(flat) material: i32,
     @location(4) @interpolate(flat) face: i32,
-    @location(5) @interpolate(flat) contact: u32,
+    @location(5) @interpolate(flat) flags: u32,
 }
 
 fn random(x: f32) -> f32 {
@@ -83,9 +84,9 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
     var out: Vertex;
     out.material = i32(q.base.w) / 8;
     out.face = i32(q.base.w) % 8;
-    out.contact = u32(fract(q.base.w) * 2.);
+    out.flags = u32(fract(q.base.w) * 4.);
     // The caldera material and the lantern sprites share a palette slot.
-    if scene.effects.z > 0. && out.material == 20 {
+    if scene.effects.z > 0. && out.material == 20 && (out.flags & 1u) == 0u {
         out.material = -1;
     }
     let mat = out.material;
@@ -146,6 +147,10 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
         if mat == 2 || mat == 19 {
             day = base * vec3f(1., 1., 1.1) + vec3f(.045, .013, .012);
             blue = vec3f(1., .732, .283) + (1. - base.g) * vec3f(0., .18, .19);
+        }
+        if mat == 20 && (out.flags & 1u) != 0u {
+            day = base * .92;
+            blue = base;
         }
         if mat == -1 {
             day = base + vec3f(.052,.023,.015);
@@ -510,7 +515,7 @@ fn shade_opaque(v: Vertex) -> @location(0) vec4f {
         rgb *= 1. - textureSampleLevel(roots, point_filter, p.xy / 144., 0.).r * (1. - .38 * night);
     }
     if scene.effects.z > 0. {
-        if v.contact != 0u && mat != 5 && mat != 1 {
+        if (v.flags & 2u) != 0u && mat != 5 && mat != 1 {
             let d = distance(p.xy,scene.fox.xy);
             let k = distance(p.xy,scene.neighbor.xy);
             let h = 1. - smoothstep(.1,1.2,abs(p.z - scene.fox.z));
@@ -525,6 +530,26 @@ fn shade_opaque(v: Vertex) -> @location(0) vec4f {
         let ao = 1. - smoothstep(.05, 4.5, length(q * vec2f(.52, 1.)));
         let shadow = 1. - smoothstep(1.5, 4., length((q - vec2f(2., 1.)) * vec2f(.51, 1.)));
         rgb *= 1. - (.36 * ao + .26 * shadow) * (1. - smoothstep(0., 1.8, abs(p.z - 29.)));
+    }
+    if p.z <= 28. && (v.flags & 1u) != 0u {
+        if mat == 2 {
+            rgb = mix(v.color.rgb, vec3f(1.,.71,.25), .44);
+        } else if mat == 20 {
+            rgb = mix(rgb, v.color.rgb, .6);
+        }
+        for (var i = 0; i < 2; i++) {
+            let source = scene.cave_lights[i];
+            let cold = select(vec3f(.18,.69,1.), vec3f(.72,.27,1.), source.w < -1.);
+            let tint = select(cold, vec3f(1.,.45,.105), source.w > 0.);
+            if source.w == 0. {
+                continue;
+            }
+            // The accent has a shorter reach so shadows survive between the two sources.
+            let radius = select(.112, .077, i == 0);
+            let energy = select(.48, 1., i == 0);
+            let light = pow(falloff(p, source.xyz, radius), .76) * energy;
+            rgb += tint * light * (.33 + .34 * night) * (1. - saturate(rgb));
+        }
     }
     var warmth = falloff(p, scene.west.xyz, .036) + falloff(p, scene.east.xyz, .036);
     warmth += falloff(p, scene.porch.xyz, .033);

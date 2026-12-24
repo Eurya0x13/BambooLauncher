@@ -331,7 +331,7 @@ pub(super) fn dress(
         for y in 0..fh {
             for x in 0..fw {
                 let id = face[0] as usize + x + (face[1] as usize + y) * W;
-                if material == 1 {
+                if material == 1 && z == columns[id] {
                     wet[id] = 1;
                 }
                 if z == columns[id] {
@@ -606,3 +606,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod acceptance;

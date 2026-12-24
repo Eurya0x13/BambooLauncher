@@ -5,27 +5,36 @@ use std::sync::Mutex;
 
 static FIELD: Mutex<()> = Mutex::new(());
 unsafe extern "C" {
-    fn bamboo_island_mesh(seed: u32, biome: i32) -> i32;
+    fn bamboo_island_mesh(seed: u32, biome: i32, excavate: bool) -> i32;
     fn bamboo_island_faces() -> *const u8;
-    fn bamboo_island_markers() -> *const [i32; 43];
+    fn bamboo_island_markers() -> *const [i32; 57];
     fn bamboo_island_paths() -> *const [u8; 1376];
     fn bamboo_island_paint(seed: u32, biome: i32, night: i32, large: i32) -> *const u8;
 }
 
 pub(crate) struct Field {
     pub faces: Vec<u8>,
-    pub anchors: [f32; 43],
+    pub anchors: [f32; 57],
     pub routes: [u8; 1376],
 }
 
 pub(crate) fn field(seed: u32, biome: u8) -> Field {
+    generate(seed, biome, true)
+}
+
+#[cfg(test)]
+pub(crate) fn original(seed: u32, biome: u8) -> Field {
+    generate(seed, biome, false)
+}
+
+fn generate(seed: u32, biome: u8, excavate: bool) -> Field {
     let _lock = FIELD.lock().unwrap_or_else(|e| e.into_inner());
 
     // SAFETY: all four entry points operate on fixed, static storage in mesh.hh.
     // The generator checks the 17-byte face capacity before writing each record.
     unsafe {
-        let bytes = bamboo_island_mesh(seed, i32::from(biome % 6)) as usize;
-        assert!(bytes <= 180000 * 17);
+        let bytes = bamboo_island_mesh(seed, i32::from(biome % 6), excavate) as usize;
+        assert!((17..=180000 * 17).contains(&bytes));
         Field {
             faces: std::slice::from_raw_parts(bamboo_island_faces(), bytes).to_vec(),
             anchors: (*bamboo_island_markers()).map(|v| v as f32),
@@ -53,6 +62,7 @@ pub(crate) fn paint(seed: u32, biome: u8, night: bool, large: bool) -> RgbaImage
 
 pub(super) struct Island {
     pub colony: Colony,
+    pub cave_lights: [[f32; 4]; 2],
     pub lights: [[f32; 3]; 3],
 }
 
@@ -65,6 +75,12 @@ impl Field {
         let mut columns = [0u8; 144 * 144];
         let mut heights = vec![0u8; 36 * 36];
         let mut quads = Vec::with_capacity(self.faces.len() / 17 + 2048);
+
+        let side = self.anchors[44] as usize;
+        let start = self.anchors[43];
+        let end = start + self.anchors[46];
+        let cap = self.anchors[47] + 6.;
+        let depth = self.anchors[48];
 
         for face in self.faces.as_chunks::<17>().0 {
             let mut quad = [0.; 21];
@@ -79,6 +95,16 @@ impl Field {
             quad[7 + (axis + 2) % 3] = f32::from(face[5]);
             for i in 0..3 {
                 quad[10 + i] = f32::from(face[6 + i]);
+            }
+
+            // Bit 0 of the two fractional bits selects cave lights. Bit 1
+            // remains reserved for the independent animal contact shadow.
+            if depth > 0. && quad[2] <= cap {
+                let u = quad[side];
+                let d = if side == 1 { 144. - quad[0] } else { quad[1] };
+                if (start..=end).contains(&u) && d <= depth {
+                    quad[3] += 0.25;
+                }
             }
 
             quads.push(quad);
@@ -107,7 +133,11 @@ impl Field {
             }
         }
 
-        let light = LightField::from_faces(&self.faces);
+        let light = if depth > 0. {
+            LightField::from_quads(&quads)
+        } else {
+            LightField::from_faces(&self.faces)
+        };
         let roots = super::dress::dress(
             &light,
             seed,
@@ -122,7 +152,11 @@ impl Field {
         let lights = [13, 16, 9].map(|i| self.anchors[i..i + 3].try_into().unwrap());
 
         (
-            Island { colony, lights },
+            Island {
+                colony,
+                lights,
+                cave_lights: [49, 53].map(|i| self.anchors[i..i + 4].try_into().unwrap()),
+            },
             quads,
             roots,
             heights.into_boxed_slice(),

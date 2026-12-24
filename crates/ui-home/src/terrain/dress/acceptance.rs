@@ -1,0 +1,143 @@
+use crate::terrain::generator;
+
+fn solid_columns(field: &generator::Field) -> Vec<u64> {
+    let mut edges = vec![0u64; 145 * 144];
+    for q in field.faces.as_chunks::<17>().0 {
+        let [x, y, z, code, w, h] = std::array::from_fn(|i| q[i] as usize);
+        if code % 8 >= 2 || z >= 64 {
+            continue;
+        }
+        for row in y..y + w {
+            edges[row * 145 + x] ^= ((1 << h) - 1) << z;
+        }
+    }
+
+    for row in edges.chunks_exact_mut(145) {
+        for i in 1..145 {
+            row[i] ^= row[i - 1];
+        }
+        assert_eq!(row[144], 0);
+    }
+    edges
+}
+
+#[test]
+fn cutaway_keeps_bedrock_and_water_sealed_across_all_biomes() {
+    let mut orientations = [[false; 2]; 2];
+    let mut max_added = 0;
+    for mode in 0..6 {
+        let mut found = 0;
+        for n in (0..12u32).chain([71]) {
+            let seed = if n == 0 {
+                2175734977
+            } else {
+                n.wrapping_mul(2654435761)
+            };
+            let field = generator::field(seed, mode);
+            let original = generator::original(seed, mode);
+            assert_eq!(field.routes, original.routes);
+            assert_eq!(field.anchors[..43], original.anchors[..43]);
+            assert!((1..180000).contains(&(field.faces.len() / 17)));
+            let a = &field.anchors;
+            let width = a[46] as usize;
+            if width == 0 {
+                assert_eq!(field.faces, original.faces);
+                continue;
+            }
+
+            found += 1;
+            let start = a[43] as usize;
+            let side = a[44] as usize;
+            let height = a[47] as usize;
+            let depth = a[48] as usize;
+            orientations[a[19] as usize][side] = true;
+            assert!((32..=48).contains(&width));
+            assert_eq!(start % 4, 0);
+            assert_eq!(width % 4, 0);
+            assert!((14..=22).contains(&height));
+            assert!((14..=20).contains(&depth));
+            assert_ne!(a[52], 0.);
+            assert_ne!(a[56], 0.);
+
+            let added = field.faces.len().saturating_sub(original.faces.len()) / 17;
+            assert!((1..3500).contains(&added));
+            max_added = max_added.max(added);
+            let before = solid_columns(&original);
+            let after = solid_columns(&field);
+            let cap = height + 6;
+            let mut opening = 0;
+            for y in 0..144 {
+                for x in 0..144 {
+                    let i = y * 145 + x;
+                    let d = if side == 1 { 143 - x } else { y };
+                    let inside = (start..start + width).contains(&[x, y][side]) && d < depth;
+                    let diff = before[i] ^ after[i];
+                    if !inside {
+                        assert_eq!(diff, 0);
+                        continue;
+                    }
+                    assert_eq!(before[i] & ((1 << (cap + 8)) - 1), (1 << (cap + 8)) - 1);
+                    assert_eq!(diff & 0b11111, 0);
+                    assert_eq!(diff >> cap, 0);
+                    if d == 0 {
+                        opening += diff.count_ones();
+                    }
+                }
+            }
+            assert!(opening > 120);
+
+            let mut ceiling = 0;
+            let mut water = 0;
+            let mut glowing = 0;
+            for q in field.faces.as_chunks::<17>().0 {
+                let [x, y, z, code, w, h] = std::array::from_fn(|i| q[i] as usize);
+                if code % 8 == 4 {
+                    ceiling += w * h;
+                }
+                let u = [x, y][side];
+                let d = if side == 1 { 144 - x } else { y };
+                if (start..start + width).contains(&u) && d <= depth && z <= cap {
+                    if code / 8 == 20 {
+                        assert!(matches!(mode, 1 | 3));
+                        assert!(z <= 16);
+                        glowing += w * h;
+                    }
+                    if code / 8 == 2 {
+                        assert!(z >= 10);
+                    }
+                }
+                if code / 8 != 1 {
+                    continue;
+                }
+                let axis = code % 8 / 2;
+                let mut span = [0; 3];
+                span[(axis + 1) % 3] = w;
+                span[(axis + 2) % 3] = h;
+                if u + span[side] + 6 <= start || u >= start + width + 6 {
+                    continue;
+                }
+                if (side == 1 && x + span[0] <= 144 - depth - 6) || (side == 0 && y >= depth + 6) {
+                    continue;
+                }
+                assert!(matches!(mode, 1 | 3));
+                assert_eq!((code % 8, z), (5, 8));
+                for j in y..y + h {
+                    for i in x..x + w {
+                        let cell = j * 145 + i;
+                        assert_ne!(after[cell] & 32, 0);
+                        for adjacent in [cell - 1, cell + 1, cell - 145, cell + 145] {
+                            assert_eq!(after[adjacent] & 192, 192);
+                        }
+                    }
+                }
+                water += w * h;
+            }
+            assert!(ceiling > 120);
+            assert_eq!(glowing > 0, matches!(mode, 1 | 3));
+            assert_eq!(water > 0, matches!(mode, 1 | 3));
+        }
+        assert!(found >= 2);
+    }
+    assert_eq!(orientations, [[true; 2]; 2]);
+    eprintln!("Maximum added cave faces: {max_added}");
+}

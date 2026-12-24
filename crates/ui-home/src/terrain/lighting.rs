@@ -29,7 +29,7 @@ impl LightField {
 
     pub(crate) fn from_quads(quads: &[Quad]) -> Self {
         Self::bake(quads.iter().filter_map(|q| {
-            if q[3] as u32 % 8 != 5 {
+            if q[3] as u32 % 8 != 5 || (q[3] * 4.) as u32 & 1 != 0 {
                 return None;
             }
 

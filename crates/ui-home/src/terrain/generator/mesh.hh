@@ -3,7 +3,7 @@ unsigned char packed[180000 * 17];
 int length;
 // The first 19 entries are world-space camera and light anchors. The rest are
 // local simulation coordinates; the renderer mirrors the whole rig at its root.
-int targets[43];
+int targets[57];
 extern "C" unsigned char *bamboo_island_faces() {
     return packed;
 }
@@ -33,6 +33,7 @@ struct Row {
 struct Exposure {
     Row sides[4][S][H];
     Row roof[H][S];
+    Row ceiling[29][S];
 
     void collect() {
         std::memset(this, 0, sizeof(*this));
@@ -49,6 +50,8 @@ struct Exposure {
                         sides[2][y][x].set(z);
                     if (y + 1 == S || !a[z][y + 1][x])
                         sides[3][y][x].set(z);
+                    if (z <= 28 && z && !a[z - 1][y][x] && cave.contains(x, y, z - 1))
+                        ceiling[z][y].set(x);
                     if (z + 1 == H || !a[z + 1][y][x])
                         roof[z][y].set(x);
                 }
@@ -57,14 +60,19 @@ struct Exposure {
     }
 };
 
-extern "C" int bamboo_island_mesh(unsigned code, int biome) {
+extern "C" int bamboo_island_mesh(unsigned code, int biome, bool excavate) {
     animated = true;
     std::memset(a, 0, sizeof(a));
     std::memset(kinds, 0, sizeof(kinds));
     mode = biome;
     build(code);
     decorate();
+    cave = {};
+    if (excavate)
+        cutaway(code);
     if (plan.mirror) {
+        if (cave.width)
+            cave.reflect();
         for (int z = 0; z < H; z++)
             for (int y = 0; y < S; y++)
                 for (int x = 0; x < S - y - 1; x++) {
@@ -128,9 +136,23 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome) {
                          river(plan.lower),
                          river(plan.upper),
                          plan.crest};
-    static_assert(sizeof(field) == sizeof(targets) - 19 * sizeof(int));
+    static_assert(sizeof(field) == 24 * sizeof(int));
     std::memcpy(targets + 19, field, sizeof(field));
     targets[12] = layout;
+    targets[43] = cave.start;
+    targets[44] = cave.east;
+    targets[45] = built;
+    targets[46] = cave.width;
+    targets[47] = cave.height;
+    targets[48] = cave.depth;
+    for (int n = 0; n < 2; n++) {
+        auto light = cave.lights[n];
+        int k = 49 + n * 4;
+        targets[k] = light.x;
+        targets[k + 1] = light.y;
+        targets[k + 2] = light.z;
+        targets[k + 3] = light.tone;
+    }
     for (int j = 0; j < 2; j++) {
         int x = j < lampCount ? lightX[j] : river(plan.bridge) + (j ? 19 : -19);
         int y = j < lampCount ? lightY[j] : plan.bridge + bridgeSide;
@@ -142,11 +164,14 @@ extern "C" int bamboo_island_mesh(unsigned code, int biome) {
     visible.collect();
 
     const int dims[] = {S, S, H};
-    for (int face : {0, 1, 2, 3, 5}) {
+    for (int face : {0, 1, 2, 3, 4, 5}) {
         const int axis = face / 2, b = (axis + 1) % 3, d = (axis + 2) % 3;
         const int sign = face % 2 ? 1 : -1;
-        for (int k = 0; k < dims[axis]; k++) {
-            Row *plane = face == 5 ? visible.roof[k] : visible.sides[face][k];
+        int limit = face == 4 ? (cave.width ? 29 : 0) : dims[axis];
+        for (int k = 0; k < limit; k++) {
+            Row *plane = face == 5 ? visible.roof[k]
+                         : face == 4 ? visible.ceiling[k]
+                                     : visible.sides[face][k];
             int p[3];
             p[axis] = k;
 

@@ -237,6 +237,8 @@ void landmark(int X, int Y, int Z, int kind) {
 }
 #include "localities.hh"
 #include "boundaries.hh"
+#include "cutaway.hh"
+
 void decorate() {
     int x = plan.cabin, y = plan.yard;
     int z = platform;

@@ -68,8 +68,9 @@ float ambient(int x, int y, int z, int axis, int sign = 0) {
     const int ax = axis == 0, ay = axis == 1, az = axis == 2;
     float shade = 0;
     for (int d : {1, 3, 7, 14}) {
-        int u = x + (sign ? sign : 1) * ax * (1 + d / 2),
-            v = y + (sign ? sign : -1) * ay * (1 + d / 2), w = z + az * (1 + d / 2);
+        int u = x + (sign ? sign : 1) * ax * (1 + d / 2);
+        int v = y + (sign ? sign : -1) * ay * (1 + d / 2);
+        int w = z + (sign < 0 ? -az : az) * (1 + d / 2);
         int n = 0;
         for (int f : {-1, 1}) {
             n += solid(u + d * f * (1 - ax), v + d * f * ax, w);
@@ -172,6 +173,27 @@ unsigned shade(int x, int y, int z, int axis) {
         c = c + V{46, 58, 34};
     if (dark && m == LAMP)
         c = c + V{18, 9, 1};
+    if (cave.contains(x, y, z)) {
+        if (m == GLOW || m == LAMP)
+            c = albedo;
+        for (int i = 0; i < 2; i++) {
+            auto source = cave.lights[i];
+            if (!source.tone)
+                continue;
+            int dx = x - source.x;
+            int dy = y - source.y;
+            int dz = z - source.z;
+            float r = (dx * dx + dy * dy + dz * dz) / (i ? 81.f : 169.f);
+            if (r >= 1.f)
+                continue;
+
+            V hue = source.tone == 1 ? V{1.f, .45f, .105f}
+                    : source.tone == -1 ? V{.18f, .69f, 1.f}
+                                        : V{.72f, .27f, 1.f};
+            float energy = (dark ? 144.f : 70.f) * (i ? .48f : 1.f);
+            c = c + hue * (energy * (1 - r) * (1 - r) / (1 + 5.f * r));
+        }
+    }
     c = c * (1 + noise * .082f);
     return byte(c.x) | (byte(c.y) << 8) | (byte(c.z) << 16) | 0xff000000u;
 }
@@ -252,6 +274,7 @@ extern "C" unsigned *bamboo_island_paint(unsigned code, int b, int night, int la
     build(code);
     bridgeX = river(plan.bridge);
     decorate();
+    cutaway(code);
     populate();
     draw();
     return pixels;

@@ -193,13 +193,16 @@ fn generated_geometry_matches_the_demo_and_survives_poster_requests() {
         })
     };
 
-    // Reference values from the WebAssembly generator. Sequential random draws
-    // must stay in the same order when the host C++ compiler changes.
-    for (seed, biome, faces, routes, closeup) in [
-        (0, 0, 1144581231, 2965992422, 2942101193),
-        (134295341, 1, 140893628, 1722259042, 3643369327),
-        (268590682, 2, 4033218468, 2970229291, 2979416257),
+    // Keep the original WebAssembly geometry and path hashes as controls.
+    // The carved meshes and the new large posters have their own fixtures.
+    for (seed, biome, baseline, faces, routes, closeup) in [
+        (0, 0, 1144581231, 131003228, 2965992422, 3706060694),
+        (134295341, 1, 140893628, 2671527361, 1722259042, 244269265),
+        (268590682, 2, 4033218468, 2735121458, 2970229291, 1861755557),
     ] {
+        let original = terrain::generator::original(seed, biome);
+        assert_eq!(checksum(&original.faces), baseline);
+
         let sample = field(seed, biome);
         assert_eq!(checksum(&sample.faces), faces);
         assert_eq!(checksum(&sample.routes), routes);

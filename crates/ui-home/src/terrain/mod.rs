@@ -9,7 +9,7 @@ mod regions;
 use animals::Pose;
 pub use gpu::Renderer;
 
-const PARAMS: usize = 18;
+const PARAMS: usize = 20;
 
 type V3 = [f32; 3];
 type Quad = [f32; 21];
@@ -390,6 +390,8 @@ impl Request {
                 with(pose.fox, pose.gait[0]),
                 with(pose.duck, pose.gait[1]),
                 with(pose.chick, 0.),
+                [0.; 4],
+                [0.; 4],
                 [0.; 4],
                 [0.; 4],
                 [0.; 4],

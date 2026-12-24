@@ -165,6 +165,7 @@ fn group(
 
 struct Mesh {
     light: Box<LightField>,
+    cave_lights: [[f32; 4]; 2],
     island: Option<super::generator::Island>,
     heights: Box<[u8]>,
     quads: gpu::Buffer,
@@ -359,6 +360,7 @@ impl Renderer {
                 heights,
                 &roots,
                 bytemuck::cast_slice(&quads),
+                island.cave_lights,
                 Some(island),
             );
         }
@@ -373,7 +375,14 @@ impl Renderer {
         let (heights, rest) = bytes.split_at(36 * 36);
         let quads = bytemuck::try_cast_slice(data).map_err(|_| anyhow::anyhow!("Invalid mesh"))?;
         let light = LightField::from_quads(quads);
-        self.upload(light, heights.into(), &rest[..288 * 288], data, None)
+        self.upload(
+            light,
+            heights.into(),
+            &rest[..288 * 288],
+            data,
+            [[0.; 4]; 2],
+            None,
+        )
     }
 
     fn upload(
@@ -382,6 +391,7 @@ impl Renderer {
         heights: Box<[u8]>,
         shadow: &[u8],
         data: &[u8],
+        cave_lights: [[f32; 4]; 2],
         island: Option<super::generator::Island>,
     ) -> Result<Mesh> {
         let faces = data.len() as u32 / STRIDE as u32;
@@ -471,6 +481,7 @@ impl Renderer {
             });
 
         Ok(Mesh {
+            cave_lights,
             light: Box::new(light),
             heights,
             island,
@@ -628,6 +639,7 @@ impl Renderer {
             let [x, y, z, _] = projection.params[k];
             [x, y, z]
         });
+        projection.params[18..20].copy_from_slice(&mesh.cave_lights);
         projection.params[13][3] = self.brain.emit(&mut self.joints, right, up);
         ensure!(self.joints.len() <= MAX_BOX_FACES);
 
