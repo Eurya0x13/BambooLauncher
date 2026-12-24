@@ -62,6 +62,8 @@ pub(crate) fn paint(seed: u32, biome: u8, night: bool, large: bool) -> RgbaImage
 
 pub(super) struct Island {
     pub colony: Colony,
+    #[cfg(test)]
+    pub pocket_start: usize,
     pub cave_lights: [[f32; 4]; 2],
     pub lights: [[f32; 3]; 3],
 }
@@ -149,6 +151,14 @@ impl Field {
             &mut quads,
         );
         colony.add_perch(&light, &mut quads);
+        #[cfg(test)]
+        let pocket_start = quads.len();
+        super::dress::furnish(
+            super::World::Island { seed, biome },
+            &light,
+            &mut quads,
+            Some((&colony, &self.anchors)),
+        );
         let lights = [13, 16, 9].map(|i| self.anchors[i..i + 3].try_into().unwrap());
 
         (
@@ -156,6 +166,8 @@ impl Field {
                 colony,
                 lights,
                 cave_lights: [49, 53].map(|i| self.anchors[i..i + 4].try_into().unwrap()),
+                #[cfg(test)]
+                pocket_start,
             },
             quads,
             roots,

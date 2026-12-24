@@ -1,5 +1,31 @@
+use super::*;
 use crate::terrain::generator;
+use flate2::read::GzDecoder;
+use std::io::Read;
 
+fn baked(world: World) -> Vec<Quad> {
+    let mut bytes = Vec::new();
+    GzDecoder::new(world.mesh())
+        .read_to_end(&mut bytes)
+        .unwrap();
+    bytemuck::cast_slice(&bytes[36 * 36 + 288 * 288..]).to_vec()
+}
+
+#[test]
+fn baked_worlds_keep_their_original_cliffs() {
+    for world in World::ALL {
+        let mut mesh = baked(world);
+        let original = mesh.clone();
+        let field = LightField::from_quads(&mesh);
+        furnish(world, &field, &mut mesh, None);
+
+        assert_eq!(&mesh[..original.len()], &original);
+        assert!(mesh[original.len()..].iter().all(|q| q[2] >= 14.));
+    }
+}
+
+// Reconstruct every solid interval by crossing exposed X faces, independent
+// of the generator's own roof test. Each bit is one level below z=64.
 fn solid_columns(field: &generator::Field) -> Vec<u64> {
     let mut edges = vec![0u64; 145 * 144];
     for q in field.faces.as_chunks::<17>().0 {
@@ -140,4 +166,39 @@ fn cutaway_keeps_bedrock_and_water_sealed_across_all_biomes() {
     }
     assert_eq!(orientations, [[true; 2]; 2]);
     eprintln!("Maximum added cave faces: {max_added}");
+}
+
+#[test]
+fn anchor_micro_props_stay_outside_animal_corridor() {
+    let mut blocks = 0;
+    for n in 0..36u32 {
+        let seed = n.wrapping_mul(2654435761);
+        let biome = (n % 6) as u8;
+        let field = generator::field(seed, biome);
+        let (island, mesh, _, _, light) = field.geometry(seed, biome);
+        let colony = &island.colony;
+        let added = &mesh[island.pocket_start..];
+        assert!(added.len() < 4000);
+        for faces in added.chunks_exact(6) {
+            blocks += 1;
+            let top = faces[5];
+            let x = top[0] + top[4] * 0.5;
+            let y = top[1] + top[8] * 0.5;
+            let (sky, sun) = light.sample(x, y);
+            if top[6] == 0. && top[9] == 0. {
+                assert!((top[13] - sky.clamp(0.30, 0.98)).abs() < 1e-5);
+                assert!((top[17] - sun.clamp(0.06, 0.95)).abs() < 1e-5);
+            }
+            for q in faces {
+                for u in [0., 0.5, 1.] {
+                    for v in [0., 0.5, 1.] {
+                        let x = q[0] + u * q[4] + v * q[7];
+                        let y = q[1] + u * q[5] + v * q[8];
+                        assert_eq!(colony.corridor(x, y), 0, "{seed} at {x},{y}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(blocks > 40);
 }

@@ -607,5 +607,81 @@ mod tests {
     }
 }
 
+mod pockets;
+
+use super::{Quad, World, animals::Colony};
+
+// Slots use local horizontal coordinates. A reflected island swaps dimensions
+// as well as positions. Sample light only after resolving the final position.
+struct Slot<'a> {
+    field: &'a LightField,
+    out: &'a mut Vec<Quad>,
+    base: [f64; 3],
+    turn: u8,
+}
+
+impl Slot<'_> {
+    fn world(&self, [u, d, h]: [f64; 3]) -> [f64; 3] {
+        let [x, y, z] = self.base;
+        match self.turn {
+            1 => [x - d, y + u, z + h],
+            2 => [x - u, y - d, z + h],
+            3 => [x + d, y - u, z + h],
+            4 => [x - d, y - u, z + h],
+            _ => [x + u, y + d, z + h],
+        }
+    }
+
+    fn put(&mut self, p: [f64; 3], size: [f64; 3], color: u32, kind: u32) {
+        let [x, y, z] = self.world(p);
+        let [mut w, mut d, h] = size;
+        if matches!(self.turn, 1 | 3 | 4) {
+            std::mem::swap(&mut w, &mut d);
+        }
+        block(self.field, self.out, x, y, z, w, d, h, color, kind);
+    }
+
+    fn lantern(&mut self, x: f64, y: f64, hook: f64, chain: f64) {
+        let top = hook - chain;
+        self.put([x, y, top], [0.23, 0.23, chain], 0x332b29, 16);
+        for z in [top - 2., top - 0.32] {
+            self.put([x, y, z], [1.6, 1.6, 0.32], 0x463139, 16);
+        }
+        self.put([x, y, top - 1.68], [1.18, 1.18, 1.36], 0xffb757, 2);
+    }
+
+    fn crate_at(&mut self, x: f64, y: f64, z: f64, s: f64) {
+        self.put([x, y, z], [s, s, s], 0xa66334, 7);
+        for h in [0.1, s - 0.38] {
+            self.put([x, y, z + h], [s + 0.12, s + 0.12, 0.28], 0x593e32, 16);
+        }
+        self.put(
+            [x, y - s * 0.5 - 0.08, z + s * 0.55],
+            [0.44, 0.16, 0.54],
+            0xf6bc5d,
+            16,
+        );
+    }
+}
+
+pub(super) fn furnish(
+    world: World,
+    field: &LightField,
+    out: &mut Vec<Quad>,
+    generated: Option<(&Colony, &[f32])>,
+) {
+    let (seed, mode) = match world {
+        World::Island { seed, biome } => (seed, biome as usize),
+        _ => (world.index() as u32, world.index()),
+    };
+    let mut slot = Slot {
+        field,
+        out,
+        base: [0.; 3],
+        turn: 0,
+    };
+    slot.pockets(world, mode, seed, generated);
+}
+
 #[cfg(test)]
 mod acceptance;

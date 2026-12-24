@@ -375,11 +375,13 @@ impl Renderer {
         let (heights, rest) = bytes.split_at(36 * 36);
         let quads = bytemuck::try_cast_slice(data).map_err(|_| anyhow::anyhow!("Invalid mesh"))?;
         let light = LightField::from_quads(quads);
+        let mut quads = quads.to_vec();
+        super::dress::furnish(world, &light, &mut quads, None);
         self.upload(
             light,
             heights.into(),
             &rest[..288 * 288],
-            data,
+            bytemuck::cast_slice(&quads),
             [[0.; 4]; 2],
             None,
         )
