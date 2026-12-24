@@ -146,24 +146,35 @@ impl AppShell {
     }
 
     pub(super) fn create_instance_action(&self, short: bool, cx: &Context<Self>) -> Button {
-        let c = palette(cx);
-        let label = tr!("新建实例");
-        Button::animated("new-instance", label, 250, move |f| {
-            row()
-                .gap(SPACE_S2)
-                .px(ui_length(px(if short { 12. } else { 16. })))
-                .h(ui_length(px(if short { 38. } else { 41. })))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(c.text)
-                .bg(c.text.opacity(f.tint))
-                .g2(Curve::Control)
-                .text_color(if f.tint > 0.48 { c.canvas } else { c.text })
-                .text_size(ui_length(px(if short { 14. } else { 15. })))
-                .child(glyph(IconName::Plus, 17., f.hover * 90., 1.))
-                .child(label)
-        })
-        .track_focus(&self.instance_list.create_focus)
-        .on_click(cx.listener(|view, _, window, cx| view.compose_home(None, window, cx)))
+        #[cfg(target_os = "android")]
+        {
+            let c = palette(cx);
+            let label = tr!("新建实例");
+            return Button::animated("new-instance", label, 250, move |f| {
+                row()
+                    .gap(SPACE_S2)
+                    .px(ui_length(px(if short { 12. } else { 16. })))
+                    .h(ui_length(px(if short { 38. } else { 41. })))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(c.text)
+                    .bg(c.text.opacity(f.tint))
+                    .g2(Curve::Control)
+                    .text_color(if f.tint > 0.48 { c.canvas } else { c.text })
+                    .text_size(ui_length(px(if short { 14. } else { 15. })))
+                    .child(glyph(IconName::Plus, 17., f.hover * 90., 1.))
+                    .child(label)
+            })
+            .track_focus(&self.instance_list.create_focus)
+            .on_click(cx.listener(|view, _, window, cx| view.compose_home(None, window, cx)));
+        }
+
+        #[cfg(not(target_os = "android"))]
+        self.new_instance_button("new-instance", ButtonVariant::Outline, cx)
+            .padding(
+                px(if short { 12. } else { 16. }),
+                px(if short { 8. } else { 10. }),
+            )
+            .track_focus(&self.instance_list.create_focus)
     }
 }
