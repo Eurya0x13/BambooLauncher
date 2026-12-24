@@ -852,11 +852,8 @@ impl AppShell {
                     super::home::scene_name(world)
                 };
                 Button::new(("create-scene", index), label)
-                    .variant(if active {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Outline
-                    })
+                    .variant(ButtonVariant::Outline)
+                    .selected(active)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         let world = if index == 0 {
                             view.draft_island()
