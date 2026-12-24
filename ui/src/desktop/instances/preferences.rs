@@ -134,7 +134,7 @@ impl AppShell {
         let mut panel = column()
             .gap(SPACE_S2)
             .p(SPACE_S4)
-            .bg(c.accent.opacity(0.10))
+            .bg(c.surface.blend(c.accent.opacity(0.105)))
             .g2(Curve::Panel)
             .child(header);
 
@@ -277,7 +277,7 @@ impl AppShell {
             .flex()
             .justify_center()
             .items_center()
-            .bg(c.surface.blend(c.text.opacity(0.065)))
+            .bg(c.surface_raised)
             .g2(Curve::Panel)
             .child(instance_icon_mark(
                 instance,
@@ -311,7 +311,7 @@ impl AppShell {
             }));
         let fields = SheetFields {
             compact: false,
-            background: c.surface.blend(c.text.opacity(0.065)),
+            background: c.surface_raised,
         };
         let identity =
             row()
@@ -344,7 +344,7 @@ impl AppShell {
             row()
                 .min_w_0()
                 .flex_1()
-                .bg(c.surface.blend(c.text.opacity(0.065)))
+                .bg(c.surface_raised)
                 .g2(Curve::Panel)
         };
         let build = instance.build.as_ref().map_or_else(

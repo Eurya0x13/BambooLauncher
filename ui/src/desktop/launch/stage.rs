@@ -341,7 +341,6 @@ impl AppShell {
                 let sheet = self.launch_sheet(id, session, cx);
                 body.child(
                     stage_panel(cx)
-                        .bg(c.surface)
                         .absolute()
                         .right(px(gap - 32. * layout.scale * (1. - d.amount)))
                         .top(units(16.))

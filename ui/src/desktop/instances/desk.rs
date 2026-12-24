@@ -37,10 +37,15 @@ impl AppShell {
         let query = &self.instance_list.query;
         let focus = query.focus_handle(cx).is_focused(window);
         let hint = !cfg!(target_os = "android") && !focus && query.read(cx).value().is_empty();
+        let dark = c.canvas.l < 0.5;
         let bg = if focus {
-            c.surface
+            if dark {
+                c.surface.blend(c.surface_raised.opacity(0.45))
+            } else {
+                c.surface
+            }
         } else {
-            c.surface_hover.opacity(0.66)
+            c.surface_raised
         };
 
         div()
@@ -51,8 +56,6 @@ impl AppShell {
                     .absolute()
                     .inset_0()
                     .bg(bg.opacity(self.appearance.workspace_surface_opacity()))
-                    .border_1()
-                    .border_color(if focus { c.accent } else { c.border })
                     .g2(Curve::Control),
             )
             .child(
@@ -61,40 +64,32 @@ impl AppShell {
                     .accessibility_id("instance-query")
                     .aria_label(tr!("搜索实例"))
                     .appearance(false)
-                    .prefix(div().text_color(c.text_muted).child(glyph(
-                        IconName::Search,
-                        16.,
-                        0.,
-                        1.,
-                    )))
+                    .prefix(
+                        div()
+                            .text_color(if focus { c.accent } else { c.text_muted })
+                            .child(glyph(IconName::Search, 16., 0., 1.)),
+                    )
                     .cleanable(true)
-                    .rounded(px(10.))
+                    .rounded_none()
                     .h(ui_length(px(38.)))
+                    .px(px(6.))
                     .w_full()
                     .text_color(c.text)
                     .text_size(ui_length(px(14.)))
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black()),
+                    .border_0(),
             )
-            .when(hint, |el| {
+            .when(focus, |el| {
                 el.child(
                     div()
                         .absolute()
-                        .right(px(10.))
-                        .top(ui_length(px(8.)))
-                        .w(ui_length(px(20.)))
-                        .h(ui_length(px(22.)))
-                        .rounded(px(6.))
-                        .text_center()
-                        .text_color(c.text_muted)
-                        .text_size(ui_length(px(13.)))
-                        .line_height(ui_length(px(20.)))
-                        .border_1()
-                        .border_color(c.border)
-                        .bg(c.surface)
-                        .g2(Curve::Chip)
-                        .child("/"),
+                        .inset_0()
+                        .border(px(2.))
+                        .border_color(c.accent)
+                        .g2_stroke(Curve::Control, px(2.)),
                 )
+            })
+            .when(hint, |el| {
+                el.child(crate::desktop::staging::search_shortcut(c))
             })
     }
 

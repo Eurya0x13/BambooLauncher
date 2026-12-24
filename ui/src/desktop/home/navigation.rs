@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::{Continuous as _, Curve};
+use crate::design_system::{Continuous as _, Curve, tokens::inline_label_lift};
 
 impl AppShell {
     pub(super) fn navigation_strip(
@@ -14,7 +14,8 @@ impl AppShell {
 
         let c = self.home.lighting.frame.colors;
         let gap = if compact { 2. } else { 4. };
-        let glyphs = icons || m.width >= 1360. * m.scale;
+        let glyph_size = if compact { 16. } else { 18. } * m.scale;
+        let glyph_gap = if compact { 6. } else { 8. } * m.scale;
         let height = (m.header - 12.).min(if compact { 40. } else { 46. } * m.scale);
         let font_size = if compact { 14. } else { 15. } * m.scale;
         let current = self.current_navigation();
@@ -35,7 +36,7 @@ impl AppShell {
             } else {
                 let measured =
                     crate::desktop::staging::line_width(title, px(font_size), &style, window);
-                let lead = if glyphs { 26. * m.scale } else { 0. };
+                let lead = glyph_size + glyph_gap;
                 let pad = if compact { 11. } else { 15. } * m.scale;
                 measured.ceil() + lead + pad * 2.
             };
@@ -49,7 +50,7 @@ impl AppShell {
             .iter()
             .find(|item| item.0 == current)
             .map(|item| [item.4, item.5]);
-        let marker_frame = self.home.nav.frame(goal, window, cx);
+        let marker_frame = self.home.nav.frame(goal, px(PAD), window, cx);
 
         // Green on paper, paper on night. The canvas is legible ink on both.
         let fill = c.text.blend(c.accent.opacity(c.canvas.l.clamp(0., 1.)));
@@ -63,10 +64,11 @@ impl AppShell {
             .w(px(marker_frame.width))
             .h(px(height - PAD * 2.))
             .bg(fill)
-            .g2(Curve::Control);
+            .g2(marker_frame.curve);
 
         let buttons = items.map(|(route, key, glyph, title, left, width)| {
             let active = route == current;
+            let lift = px(font_size * inline_label_lift(title));
             let button = marker_frame
                 .button(key, title, [left, width], active, c, move |depth| {
                     row()
@@ -81,14 +83,13 @@ impl AppShell {
                         .text_size(px(font_size))
                         .child(
                             row()
-                                .gap(px(8. * m.scale))
+                                .gap(px(glyph_gap))
                                 .relative()
                                 .top(px(depth))
-                                .when(glyphs, |el| {
-                                    let scale = 1. - 0.14 * depth;
-                                    el.child(effects::glyph(glyph, 18., 0., scale))
-                                })
-                                .when(!icons, |el| el.child(title)),
+                                .child(effects::glyph(glyph, glyph_size, 0., 1. - 0.14 * depth))
+                                .when(!icons, |el| {
+                                    el.child(div().relative().top(-lift).child(title))
+                                }),
                         )
                 })
                 .layout_scale(((height - PAD * 2.) / 38.).min(1.))

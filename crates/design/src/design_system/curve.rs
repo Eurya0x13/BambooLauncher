@@ -93,6 +93,7 @@ pub enum Curve {
     Control,
     Focus,
     Panel,
+    PanelInset(Pixels),
     Floating,
     FloatingTop,
     FloatingLeft,
@@ -118,6 +119,7 @@ impl Curve {
             Self::Focus => [control + f32::from(STROKE_FOCUS + STROKE_FOCUS_OFFSET); 4],
             Self::Control => [control; 4],
             Self::Panel => [panel; 4],
+            Self::PanelInset(pad) => [(panel - f32::from(pad)).max(0.); 4],
             Self::Floating => [floating; 4],
             Self::FloatingTop => [floating, floating, 0., 0.],
             Self::FloatingLeft => [floating, 0., 0., floating],
@@ -219,6 +221,16 @@ impl<T: Styled + ParentElement> Continuous for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inner_panel_corners_share_the_outer_center() {
+        for inset in [3., 4., 5., 8.] {
+            let inner = Curve::PanelInset(px(inset)).radii();
+            assert_eq!(inner.map(|r| r + inset), Curve::Panel.radii());
+        }
+
+        assert_eq!(Curve::PanelInset(RADIUS_PANEL * 2.).radii(), [0.; 4]);
+    }
 
     #[test]
     fn samples_follow_css_superellipse() {

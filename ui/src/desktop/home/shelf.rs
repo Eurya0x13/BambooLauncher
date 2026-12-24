@@ -96,18 +96,19 @@ impl AppShell {
 
     fn shelf_search(&self, m: Layout, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let c = self.home.lighting.frame.colors;
+        let dark = c.canvas.l < 0.5;
         let (f, sensor) = motion_zone("library-search", 250, window, cx);
         let focused = self.home.query.focus_handle(cx).is_focused(window);
         let open = focused || !self.home.query.read(cx).value().is_empty();
-        let border = if open {
-            c.accent
-        } else {
-            c.border.opacity(f.hover)
-        };
+        let rest_bg = c.surface_raised.blend(c.surface_hover.opacity(f.hover));
         let bg = if open {
-            c.surface_raised
+            if dark {
+                c.surface.blend(c.surface_raised.opacity(0.45))
+            } else {
+                c.surface
+            }
         } else {
-            c.surface_hover.opacity(0.65)
+            rest_bg
         };
         let input = Input::new(&self.home.query)
             .id("home-search")
@@ -122,45 +123,31 @@ impl AppShell {
             .cleanable(true)
             .rounded_none()
             .h(px(38.))
+            .px(px(6.))
             .w_full()
             .text_color(c.text)
             .text_size(px(14. * m.scale))
-            .border_1()
-            .border_color(gpui_kit::transparent_black());
+            .border_0();
 
         div()
             .relative()
             .w(px(192. * m.scale))
             .min_w_0()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .g2(Curve::Control),
-            )
+            .child(div().absolute().inset_0().bg(bg).g2(Curve::Control))
             .child(input)
             .child(sensor)
-            .when(!open && !m.stacked && !cfg!(target_os = "android"), |el| {
+            .when(open, |el| {
                 el.child(
                     div()
                         .absolute()
-                        .right(px(10.))
-                        .top(px(9.))
-                        .w(px(20.))
-                        .h(px(20.))
-                        .text_center()
-                        .text_color(c.text_muted)
-                        .text_size(px(12.))
-                        .line_height(px(18.))
-                        .border_1()
-                        .border_color(c.border)
-                        .bg(c.canvas)
-                        .g2(Curve::Chip)
-                        .child("/"),
+                        .inset_0()
+                        .border(px(2.))
+                        .border_color(c.accent)
+                        .g2_stroke(Curve::Control, px(2.)),
                 )
+            })
+            .when(!open && !m.stacked && !cfg!(target_os = "android"), |el| {
+                el.child(crate::desktop::staging::search_shortcut(c))
             })
     }
 

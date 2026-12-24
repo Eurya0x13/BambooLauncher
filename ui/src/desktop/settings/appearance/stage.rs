@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use crate::design_system::{
     Appearance, Button, ButtonState, ButtonVariant, Continuous as _, Curve, IconName,
-    accent_palette, control_glyph, palette, sized_icon, square_slider, toggle, tokens::*,
+    control_glyph, palette, sized_icon, square_slider, toggle, tokens::*,
 };
 use crate::desktop::{
     home::stage_palette,
@@ -635,10 +635,7 @@ fn mini_launcher_preview(
     world: bamboo_ui_home::terrain::World,
 ) -> Div {
     let night = matches!(mode, Appearance::Dark);
-    let mut colors = stage_palette(mode);
-    if let Some(seed) = accent {
-        colors = accent_palette(mode, colors, seed);
-    }
+    let colors = stage_palette(mode, accent);
 
     let bg = if night {
         colors.canvas
@@ -682,7 +679,7 @@ fn mini_launcher_preview(
                         .w(units(38.))
                         .h(units(8.))
                         .rounded_full()
-                        .bg(surface.opacity(0.9))
+                        .bg(surface)
                         .border(px(0.5))
                         .border_color(ink.opacity(0.1)),
                 )

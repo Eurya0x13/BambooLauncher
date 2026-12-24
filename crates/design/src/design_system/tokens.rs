@@ -34,24 +34,28 @@ impl TextStyle {
     pub fn centered_label(&self, element: Div, label: impl Into<SharedString>, scale: f32) -> Div {
         let label = label.into();
 
-        // A single line's font metrics include space outside the visible glyphs.
-        // CJK fallback fonts need a larger correction than Google Sans.
-        let cjk = label.chars().any(|character| {
-            matches!(
-                character,
-                '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
-                    | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}'
-            )
-        });
-
-        let lift = if cjk {
-            INLINE_CENTER_CJK_EM
-        } else {
-            INLINE_CENTER_LATIN_EM
-        };
-
+        let lift = inline_label_lift(&label);
         self.apply_scaled(element.relative().top(-(self.size * scale * lift)), scale)
             .child(label)
+    }
+}
+
+/// Optical correction in em for labels beside centered icons.
+pub fn inline_label_lift(label: &str) -> f32 {
+    // A single line's font metrics include space outside the visible glyphs.
+    // CJK fallback fonts need a larger correction than Google Sans.
+    let cjk = label.chars().any(|character| {
+        matches!(
+            character,
+            '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
+                | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}'
+        )
+    });
+
+    if cjk {
+        INLINE_CENTER_CJK_EM
+    } else {
+        INLINE_CENTER_LATIN_EM
     }
 }
 

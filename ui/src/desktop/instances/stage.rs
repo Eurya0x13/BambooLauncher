@@ -1,7 +1,7 @@
 //! On a roomy desktop window the instance stands beside its own landscape.
 //! The left column launches and picks a section. The right panel edits it.
 use super::*;
-use crate::design_system::sized_icon;
+use crate::design_system::{sized_icon, tokens::inline_label_lift};
 use crate::desktop::home::Wings;
 use crate::desktop::settings::game::graphics_api_label;
 use crate::desktop::staging::{BOTTOM, GAP, TOP, face, figure, fit_title, stage_panel, units};
@@ -10,6 +10,7 @@ use crate::minecraft::settings::MemoryMode;
 use bamboo_ui_home::layout::Layout;
 use gpui_kit::{FontWeight, MouseButton};
 
+const LAUNCH_PAD: f32 = 6.;
 const CONFIG_MIN: f32 = 128.;
 const CONFIG_MAX: f32 = 220.;
 
@@ -116,7 +117,6 @@ impl AppShell {
             .child(self.scene_lens(id, cx));
         let panel = div().absolute().inset_0().child(
             stage_panel(cx)
-                .bg(palette(cx).surface)
                 .absolute()
                 .right(px(wings.inset))
                 .top(units(TOP))
@@ -192,7 +192,7 @@ impl AppShell {
 
         let strip = self.launch_strip(id);
         let has_jobs = strip.note.is_some();
-        let extra = if has_jobs { 46. } else { 0. };
+        let extra = if has_jobs { 40. + LAUNCH_PAD } else { 0. };
         size.launch += 4.;
         if has_jobs && !size.short {
             size.main -= 24.;
@@ -207,7 +207,7 @@ impl AppShell {
             .child(fit_title(&instance.name, width, size.title, window, cx))
             .child(tags.mt(units(GAP)))
             .child(
-                self.instance_launch(instance, width, size.launch - 12., strip, cx)
+                self.instance_launch(instance, width, size.launch, strip, window, cx)
                     .mt(units(size.gap)),
             )
             .child(
@@ -306,11 +306,15 @@ impl AppShell {
         width: f32,
         height: f32,
         strip: LaunchStrip,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let c = palette(cx);
         let id = instance.id;
-        let main = width - 24. - height * 2.;
+        let height = height - 2. * LAUNCH_PAD;
+        let main = width - 4. * LAUNCH_PAD - height * 2.;
+        let inner = Curve::PanelInset(units(LAUNCH_PAD).to_pixels(window.rem_size()));
+
         let LaunchStrip {
             caption,
             blocked,
@@ -333,12 +337,12 @@ impl AppShell {
                 180,
                 move |f| {
                     row()
-                        .w(units(width - 12.))
+                        .w(units(width - 2. * LAUNCH_PAD))
                         .h(units(40.))
                         .px(SPACE_S3)
                         .gap(SPACE_S2)
                         .bg(ink.opacity(0.09 + 0.08 * f.hover))
-                        .g2(Curve::Control)
+                        .g2(inner)
                         .text_size(units(13.))
                         .text_color(ink)
                         .when_else(
@@ -387,7 +391,7 @@ impl AppShell {
                 .w(units(main))
                 .h(units(height))
                 .bg(fill)
-                .g2(Curve::Panel)
+                .g2(inner)
                 .overflow_hidden()
                 .text_size(units(17.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -398,8 +402,16 @@ impl AppShell {
                         .left_0()
                         .top_0()
                         .h_full()
-                        .w(relative(fraction))
-                        .bg(c.accent.opacity(0.25))
+                        .w(relative(fraction.clamp(0., 1.)))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(units(main))
+                                .h_full()
+                                .bg(c.accent.opacity(0.25))
+                                .g2(inner),
+                        )
                 }))
                 .child(sized_icon(glyph, ICON_MEDIUM))
                 .child(caption)
@@ -427,7 +439,7 @@ impl AppShell {
                     .relative()
                     .top(px(f.depth))
                     .bg(c.surface_raised.blend(c.surface_pressed.opacity(f.hover)))
-                    .g2(Curve::Panel)
+                    .g2(inner)
                     .text_color(if enabled { c.text } else { c.text_disabled })
                     .child(sized_icon(glyph, ICON_MEDIUM))
             })
@@ -455,16 +467,16 @@ impl AppShell {
         );
 
         column()
-            .p(units(6.))
-            .gap(units(6.))
+            .p(units(LAUNCH_PAD))
+            .gap(units(LAUNCH_PAD))
             .bg(c.surface)
             .g2(Curve::Panel)
-            .rounded(units(16.))
+            .rounded(RADIUS_PANEL)
             .shadow_sm()
             .children(banner)
             .child(
                 row()
-                    .gap(units(6.))
+                    .gap(units(LAUNCH_PAD))
                     .child(launch)
                     .child(open)
                     .child(self.instance_actions(
@@ -604,7 +616,9 @@ impl AppShell {
             }))
         });
 
-        let third = (width - 8.) / 3.;
+        const PAD: f32 = 4.;
+        let third = (width - 2. * PAD) / 3.;
+        let inset = units(PAD).to_pixels(window.rem_size());
         let items = [
             (DetailTab::Settings, tr!("设置"), IconName::Settings2),
             (DetailTab::Tools, tr!("工具"), IconName::Wrench),
@@ -613,23 +627,23 @@ impl AppShell {
         let goal = items
             .iter()
             .position(|item| item.0 == tab)
-            .map(|i| [4. + i as f32 * third, third]);
-        let frame = self.detail.section_marker.frame(goal, window, cx);
+            .map(|i| [PAD + i as f32 * third, third]);
+        let frame = self.detail.section_marker.frame(goal, inset, window, cx);
         let marker = div()
             .absolute()
-            .top(units(4.))
+            .top(units(PAD))
             .left(units(frame.left))
             .w(units(frame.width))
-            .h(units(size.line - 8.))
+            .h(units(size.line - 2. * PAD))
             .bg(c.text)
-            .g2(Curve::Control);
+            .g2(frame.curve);
         let bar = row()
             .relative()
             .gap_0()
-            .p(units(4.))
+            .p(units(PAD))
             .w(units(width))
             .h(units(size.line))
-            .bg(c.surface.opacity(0.9))
+            .bg(c.surface)
             .g2(Curve::Panel)
             .child(marker)
             .children(
@@ -638,7 +652,7 @@ impl AppShell {
                     .enumerate()
                     .map(|(i, (target, label, glyph))| {
                         let active = tab == target;
-                        let bounds = [4. + i as f32 * third, third];
+                        let bounds = [PAD + i as f32 * third, third];
 
                         frame
                             .button(
@@ -651,7 +665,7 @@ impl AppShell {
                                     row()
                                         .justify_center()
                                         .w(units(third))
-                                        .h(units(size.line - 8.))
+                                        .h(units(size.line - 2. * PAD))
                                         .text_size(units(15.))
                                         .child(
                                             row()
@@ -662,7 +676,12 @@ impl AppShell {
                                                     glyph,
                                                     ICON_SMALL * (1. - 0.14 * depth),
                                                 ))
-                                                .child(label),
+                                                .child(
+                                                    div()
+                                                        .relative()
+                                                        .top(units(-15. * inline_label_lift(label)))
+                                                        .child(label),
+                                                ),
                                         )
                                 },
                             )

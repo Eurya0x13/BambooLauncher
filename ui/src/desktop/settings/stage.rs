@@ -33,7 +33,7 @@ impl AppShell {
     ) -> Div {
         let scale = wings.scale;
         let room = (chrome.height - chrome.header) / scale - TOP - BOTTOM;
-        let nav = self.settings_nav_card(room, cx);
+        let nav = self.settings_nav_card(room, window, cx);
         let left = div().absolute().inset_0().child(
             column()
                 .gap(units(16.))
@@ -60,7 +60,7 @@ impl AppShell {
             .child(self.enter_from(right, 1., cx))
     }
 
-    fn settings_nav_card(&self, room: f32, cx: &Context<Self>) -> Div {
+    fn settings_nav_card(&self, room: f32, window: &Window, cx: &Context<Self>) -> Div {
         let c = palette(cx);
         let mut items = vec![
             (
@@ -111,6 +111,25 @@ impl AppShell {
             self.about_summary(),
         ));
 
+        const PAD: f32 = 10.;
+        const HEIGHT: f32 = 56.;
+        const GAP: f32 = 4.;
+        let top = |index: usize| PAD + index as f32 * (HEIGHT + GAP);
+        let goal = items
+            .iter()
+            .position(|item| item.0 == self.settings_tab)
+            .map(|index| [top(index), HEIGHT]);
+        let inset = units(PAD).to_pixels(window.rem_size());
+        let frame = self.settings_marker.frame(goal, inset, window, cx);
+        let marker = div()
+            .absolute()
+            .left(units(PAD))
+            .right(units(PAD))
+            .top(units(frame.left))
+            .h(units(frame.width))
+            .bg(c.text)
+            .g2(Curve::Control);
+
         let max_height = (room - 60.).max(200.);
         let active_icon_tint = if c.canvas.l < 0.5 { c.accent } else { c.canvas };
 
@@ -123,71 +142,101 @@ impl AppShell {
                     .id("settings-stage-nav")
                     .overflow_y_scroll()
                     .w_full()
-                    .p(units(10.))
-                    .gap(units(4.))
+                    .relative()
+                    .p(units(PAD))
+                    .gap(units(GAP))
+                    .child(marker)
                     .children(items.into_iter().enumerate().map(
                         |(index, (tab, glyph, title, subtitle))| {
                             let active = self.settings_tab == tab;
-                            let subtitle_text = subtitle.clone();
+                            let start = (frame.left - top(index)).clamp(0., HEIGHT);
+                            let end = (frame.left + frame.width - top(index)).clamp(0., HEIGHT);
                             let aria = format!("{title}，{subtitle}");
 
                             Button::animated(("settings-nav-item", index), aria, 200, move |f| {
-                                let fill = if active {
-                                    c.text
-                                } else {
-                                    c.surface_hover.opacity(f.hover)
-                                };
-                                let icon_color = if active {
-                                    active_icon_tint
-                                } else {
-                                    c.text_muted.blend(c.text.opacity(f.hover))
-                                };
-                                let title_color = if active { c.canvas } else { c.text };
-                                let sub_color = if active {
-                                    c.canvas.opacity(0.68)
-                                } else {
-                                    c.text_muted
+                                let hover = if end > start { 0. } else { f.hover };
+                                let content = |covered: bool| {
+                                    let icon_color = if covered {
+                                        active_icon_tint
+                                    } else {
+                                        c.text_muted.blend(c.text.opacity(hover))
+                                    };
+                                    let title_color = if covered { c.canvas } else { c.text };
+                                    let sub_color = if covered {
+                                        c.canvas.opacity(0.68)
+                                    } else {
+                                        c.text_muted
+                                    };
+
+                                    row()
+                                        .relative()
+                                        .top(px(f.depth))
+                                        .w_full()
+                                        .h(units(HEIGHT))
+                                        .flex_none()
+                                        .px(units(14.))
+                                        .py(units(9.))
+                                        .gap(units(14.))
+                                        .bg(c.surface_hover.opacity(hover))
+                                        .g2(Curve::Control)
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_color(icon_color)
+                                                .child(sized_icon(glyph.clone(), ICON_SMALL)),
+                                        )
+                                        .child(
+                                            column()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .gap(units(2.))
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(units(15.))
+                                                        .line_height(units(20.))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(title_color)
+                                                        .child(title),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_size(units(12.))
+                                                        .line_height(units(16.))
+                                                        .text_color(sub_color)
+                                                        .child(subtitle.clone()),
+                                                ),
+                                        )
                                 };
 
-                                row()
+                                if start == end || end - start == HEIGHT {
+                                    return content(start != end);
+                                }
+
+                                // Clip both inks at the moving edge, including between text lines.
+                                let slice = |from: f32, to: f32, covered| {
+                                    div()
+                                        .absolute()
+                                        .top(units(from))
+                                        .w_full()
+                                        .h(units(to - from))
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .top(units(-from))
+                                                .w_full()
+                                                .child(content(covered)),
+                                        )
+                                };
+                                div()
                                     .relative()
-                                    .top(px(f.depth))
                                     .w_full()
-                                    .min_h(units(56.))
-                                    .px(units(14.))
-                                    .py(units(9.))
-                                    .gap(units(14.))
-                                    .bg(fill)
-                                    .g2(Curve::Control)
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_color(icon_color)
-                                            .child(sized_icon(glyph, ICON_SMALL)),
-                                    )
-                                    .child(
-                                        column()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap(units(2.))
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(units(15.))
-                                                    .line_height(units(20.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(title_color)
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_size(units(12.))
-                                                    .line_height(units(16.))
-                                                    .text_color(sub_color)
-                                                    .child(subtitle_text),
-                                            ),
-                                    )
+                                    .h(units(HEIGHT))
+                                    .child(slice(start, end, true))
+                                    .children((start > 0.).then(|| slice(0., start, false)))
+                                    .children((end < HEIGHT).then(|| slice(end, HEIGHT, false)))
                             })
                             .full_width()
                             .selected_in_content(active)

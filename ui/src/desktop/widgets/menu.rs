@@ -1,14 +1,15 @@
 //! Shared presentation for launch, context, overflow and value menus.
 use super::{column, row};
-use crate::design_system::{Button, Continuous, Curve, IconName};
+use crate::design_system::{Button, Choice, Continuous, Curve, IconName};
 use crate::desktop::home::{effects, lift, night, palette, progress};
 pub(in crate::desktop) use bamboo_ui_widgets::menu::pointer;
 use gpui_kit::{
     Anchor, AnyElement, App, Div, ElementId, Focusable as _, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle,
+    WeakEntity, Window,
     base::{Popover, PopoverState},
-    div, px,
+    div, px, uniform_list,
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
@@ -44,18 +45,79 @@ pub(in crate::desktop) fn attach(
     title: String,
     entries: impl FnOnce(WeakEntity<PopoverState>, &App) -> Vec<Item> + 'static,
 ) -> AnyElement {
-    let body = move |state: WeakEntity<PopoverState>, above, window: &mut Window, cx: &mut App| {
-        let entries = entries(state.clone(), cx);
-        Panel {
+    attach_panel(id, trigger, button, title, move |state, cx| {
+        Rows::Actions(Panel {
             width: 214.,
-            entries,
+            entries: entries(state, cx),
             header: None,
             header_height: 0.,
+        })
+    })
+}
+
+enum Rows {
+    Actions(Panel),
+    Choices {
+        count: usize,
+        selected: Option<usize>,
+        build: Box<dyn Fn(usize, &App) -> Item>,
+    },
+}
+
+pub(in crate::desktop) fn attach_choices<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    trigger: Button,
+    title: &'static str,
+    options: impl AsRef<[Choice<T>]> + 'static,
+    current: T,
+    choose: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let entries = move |state: WeakEntity<PopoverState>, _: &App| {
+        let count = options.as_ref().len();
+        let selected = options
+            .as_ref()
+            .iter()
+            .position(|item| item.value == current);
+        let choose = Rc::new(choose);
+        let build = move |index: usize, cx: &App| {
+            let item = &options.as_ref()[index];
+            let value = item.value.clone();
+            let choose = choose.clone();
+
+            option(
+                index,
+                item.text(),
+                Some(index) == selected,
+                state.clone(),
+                cx,
+                move |window, cx| choose(&value, window, cx),
+            )
+        };
+
+        Rows::Choices {
+            count,
+            selected,
+            build: Box::new(build),
         }
-        .render(&state, above, window, cx)
-        .id("menu-panel")
-        .role(gpui_kit::Role::Group)
-        .aria_label(title)
+    };
+
+    attach_panel(id, trigger, MouseButton::Left, title.into(), entries)
+}
+
+fn attach_panel(
+    id: impl Into<ElementId>,
+    trigger: impl IntoElement + 'static,
+    button: MouseButton,
+    title: String,
+    entries: impl FnOnce(WeakEntity<PopoverState>, &App) -> Rows + 'static,
+) -> AnyElement {
+    let body = move |state: WeakEntity<PopoverState>, above, window: &mut Window, cx: &mut App| {
+        let entries = entries(state.clone(), cx);
+        entries
+            .render(&state, above, window, cx)
+            .id("menu-panel")
+            .role(gpui_kit::Role::Group)
+            .aria_label(title)
     };
 
     if button == MouseButton::Left {
@@ -208,6 +270,18 @@ impl Panel {
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
+        Rows::Actions(self).render(popup, up, window, cx)
+    }
+}
+
+impl Rows {
+    fn render(
+        self,
+        popup: &WeakEntity<PopoverState>,
+        up: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Div {
         let c = palette(cx);
         let started = window.use_keyed_state(("paper-arrival", popup.entity_id()), cx, |_, _| {
             Instant::now()
@@ -219,8 +293,19 @@ impl Panel {
         } else {
             39.
         };
-        let lines = self.entries.iter().filter(|e| e.divider).count() as f32;
-        let natural = 14. + self.header_height + row * self.entries.len() as f32 + 11. * lines;
+        let (count, selected, width, natural) = match &self {
+            Self::Actions(panel) => {
+                let items = &panel.entries;
+                let lines = items.iter().filter(|e| e.divider).count() as f32;
+                let selected = items.iter().position(|item| item.selected);
+                let height = panel.header_height + row * items.len() as f32 + 11. * lines;
+                (items.len(), selected, panel.width, height)
+            }
+            Self::Choices {
+                count, selected, ..
+            } => (*count, *selected, 214., row * (*count).min(10) as f32),
+        };
+        let natural = natural + 14.;
         let viewport = window.viewport_size();
         #[cfg(target_os = "android")]
         let edge = {
@@ -230,7 +315,7 @@ impl Panel {
         #[cfg(not(target_os = "android"))]
         let edge = 0.;
 
-        let width = self.width.min(f32::from(viewport.width) - 18.);
+        let width = width.min(f32::from(viewport.width) - 18.);
         let height = natural.min((f32::from(viewport.height) - 20. - edge).max(58.));
         let delta = (1. - t) * 6.;
         let offset = if up {
@@ -240,22 +325,16 @@ impl Panel {
         };
         let ink = if night(cx) { 0xe7efee } else { 0x24312e };
         let ink = Hsla::from(gpui_kit::rgb(ink));
-        let mut body = column()
-            .id("menu-items")
-            .min_h_0()
-            .gap_0()
-            .overflow_y_scroll()
-            .children(self.header);
-
-        let selected = self.entries.iter().position(|item| item.selected);
-        let handles = window.use_keyed_state(("menu-keys", popup.entity_id()), cx, |window, cx| {
-            let handles: Vec<_> = self
-                .entries
-                .iter()
+        let key = ("menu-keys", popup.entity_id());
+        let state = window.use_keyed_state(key, cx, |window, cx| {
+            let handles: Vec<_> = (0..count)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect();
+            let scroll = UniformListScrollHandle::new();
 
-            if let Some(handle) = selected.and_then(|i| handles.get(i)).cloned() {
+            if let Some(i) = selected.filter(|&i| i < count) {
+                let handle = handles[i].clone();
+                scroll.scroll_to_item(i, ScrollStrategy::Center);
                 let popup = popup.clone();
                 window.on_next_frame(move |window, cx| {
                     if let Some(popup) = popup.upgrade()
@@ -265,30 +344,52 @@ impl Panel {
                     }
                 });
             }
-            handles
+            (Rc::new(handles), scroll)
         });
-        let handles = handles.read(cx).clone();
-
-        for (i, item) in self.entries.into_iter().enumerate() {
-            if item.divider {
-                body = body.child(
-                    div()
-                        .flex_none()
-                        .h(px(1.))
-                        .my(px(5.))
-                        .mx(px(7.))
-                        .bg(c.border),
-                );
-            }
-
+        let (handles, scroll) = state.read(cx).clone();
+        let keys = handles.clone();
+        let render = move |i: usize, item: Item, window: &Window, cx: &App| {
             let amount = progress(started, i.min(6) as f32 * 18., 420., window, cx);
             let mut button = (item.button)(amount, row, ink);
-            if let Some(handle) = handles.get(i) {
+            if let Some(handle) = keys.get(i) {
                 button = button.track_focus(handle);
             }
+            div().h(px(row)).flex_none().child(button)
+        };
 
-            body = body.child(div().h(px(row)).flex_none().child(button));
-        }
+        let body = match self {
+            Self::Choices { count, build, .. } => {
+                uniform_list("menu-values", count, move |range, window, cx| {
+                    range.map(|i| render(i, build(i, cx), window, cx)).collect()
+                })
+                .track_scroll(&scroll)
+                .size_full()
+                .into_any_element()
+            }
+            Self::Actions(panel) => {
+                let mut body = column()
+                    .id("menu-items")
+                    .min_h_0()
+                    .gap_0()
+                    .overflow_y_scroll()
+                    .children(panel.header);
+
+                for (i, item) in panel.entries.into_iter().enumerate() {
+                    if item.divider {
+                        body = body.child(
+                            div()
+                                .flex_none()
+                                .h(px(1.))
+                                .my(px(5.))
+                                .mx(px(7.))
+                                .bg(c.border),
+                        );
+                    }
+                    body = body.child(render(i, item, window, cx));
+                }
+                body.into_any_element()
+            }
+        };
 
         div()
             .relative()
@@ -304,6 +405,7 @@ impl Panel {
                     "down" => (index + 1) % count,
                     _ => return,
                 };
+                scroll.scroll_to_item(next, ScrollStrategy::Nearest);
                 handles[next].focus(window, cx);
                 cx.stop_propagation();
             })

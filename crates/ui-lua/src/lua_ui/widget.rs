@@ -11,8 +11,8 @@ use gpui_kit::{
 use mlua::{AnyUserData, Function, Lua, LuaSerdeExt, Result, Table, UserData, Value};
 
 use crate::design_system::tokens::{
-    BUTTON_MEDIUM, ICON_MEDIUM, LINEAR_TRACK_HEIGHT, SPACE_S1, SPACE_S3, STROKE_CONTROL,
-    STROKE_FOCUS, TEXT_BODY, TEXT_LABEL,
+    BUTTON_MEDIUM, ICON_MEDIUM, LINEAR_TRACK_HEIGHT, RADIUS_CONTROL, SPACE_S1, SPACE_S3,
+    STROKE_CONTROL, TEXT_BODY, TEXT_LABEL,
 };
 use crate::design_system::{
     InputEvent, InputState, checkbox, loading_spinner, palette, progress_fill, toggle,
@@ -420,7 +420,18 @@ impl Editor {
         cx: &Context<LuaView>,
     ) -> AnyElement {
         let colors = palette(cx);
+        let dark = colors.canvas.l < 0.5;
         let entity = &self.mounted().entity;
+        let focused = entity.read(cx).focus_handle(cx).is_focused(window);
+        let bg = if focused {
+            if dark {
+                colors.surface.blend(colors.surface_raised.opacity(0.45))
+            } else {
+                colors.surface
+            }
+        } else {
+            colors.surface_raised
+        };
         let input = Input::new(entity)
             .id(id)
             .aria_label(self.label.clone())
@@ -429,16 +440,13 @@ impl Editor {
             .w_full()
             .min_h(BUTTON_MEDIUM)
             .px(SPACE_S3)
-            .bg(colors.surface)
-            .border(STROKE_CONTROL)
-            .border_color(colors.border_control);
+            .bg(bg)
+            .border_0()
+            .rounded(RADIUS_CONTROL);
         let input = style.apply(TEXT_BODY.apply(input));
 
         input
-            .when(
-                entity.read(cx).focus_handle(cx).is_focused(window),
-                |input| focus_ring(input, colors.focus_ring),
-            )
+            .when(focused, |input| focus_ring(input, colors.accent))
             .into_any_element()
     }
 }
@@ -446,7 +454,7 @@ impl Editor {
 fn focus_ring<T: gpui_kit::Styled>(element: T, color: Hsla) -> T {
     element.shadow(vec![BoxShadow {
         color,
-        spread_radius: STROKE_FOCUS,
+        spread_radius: px(2.),
         blur_radius: px(0.),
         offset: point(px(0.), px(0.)),
         inset: true,

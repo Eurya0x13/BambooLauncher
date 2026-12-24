@@ -663,7 +663,10 @@ impl AppShell {
             &state.source,
         );
         let games = state.menu_items.games.borrow().clone();
-        let all_games = games.iter().any(|item| item.value == GameFilter::All);
+        let all_games = games
+            .iter()
+            .take(2)
+            .any(|item| item.value == GameFilter::All);
         let has_game = game.is_some();
         let game = filter_menu(
             "resource-game",
@@ -763,12 +766,13 @@ impl AppShell {
 
     fn category_menu<T: Clone + PartialEq + 'static>(
         &self,
-        options: Vec<Choice<Option<T>>>,
+        options: impl AsRef<[Choice<Option<T>>]> + 'static,
         field: &Entity<SelectFieldState<Option<T>>>,
         cx: &Context<Self>,
     ) -> Div {
         let current = field.read(cx).selected_value().cloned().flatten();
         let label = options
+            .as_ref()
             .iter()
             .find(|item| item.value == current && current.is_some())
             .map_or_else(|| tr!("全部分类").into(), Choice::text);

@@ -134,7 +134,7 @@ impl AppShell {
     ) -> Div {
         let colors = self.home.lighting.frame.colors;
         let compact = m.width < 1140. * m.scale;
-        let icons = m.width < (if show_filters { 800. } else { 680. }) * m.scale;
+        let icons = m.width < (if show_filters { 960. } else { 900. }) * m.scale;
         let tight = m.width < 500. * m.scale;
         let (logo, sensor) = motion_zone("home-logo", 600, window, cx);
         let logo_size = if compact { 1.13 } else { 1.48 };
@@ -291,7 +291,9 @@ impl AppShell {
             .pr(px(pad))
             .gap(px(4.))
             .justify_between()
-            .when(!self.appearance.staged, |el| el.border_b(px(1.)))
+            .when(self.route != Route::Home && !self.appearance.staged, |el| {
+                el.border_b(px(1.))
+            })
             .border_color(if self.appearance.has_backdrop() {
                 self.appearance.workspace_divider(cx)
             } else {

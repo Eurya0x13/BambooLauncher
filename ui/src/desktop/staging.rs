@@ -5,9 +5,9 @@ use crate::design_system::{
     palette, sized_icon, tokens::*,
 };
 use gpui_kit::{
-    App, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TextStyle, Window, div, px,
+    App, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TextStyle, Window,
+    div, px,
 };
 use std::{cell::RefCell, collections::HashMap};
 
@@ -99,31 +99,48 @@ pub(super) fn face(
     body: impl FnOnce(Hsla, Hsla) -> Div + 'static,
 ) -> Button {
     let c = palette(cx);
+    let id = id.into();
+    Button::animated(id.clone(), label, 220, move |f| {
+        let rest = c.surface.blend(c.surface_hover.opacity(f.hover));
+        TileFace {
+            id,
+            active,
+            paint: Box::new(move |amount| {
+                let fill = rest.blend(c.text.opacity(amount));
+                // Keep lettering legible as the surface passes through mid-grey.
+                let (ink, dim) = if amount >= 0.5 {
+                    (c.canvas, c.canvas.opacity(0.7))
+                } else {
+                    (c.text, c.text_muted)
+                };
 
-    Button::animated(id, label, 220, move |f| {
-        let rest = c.surface.opacity(0.9);
-        let fill = if active {
-            c.text
-        } else {
-            rest.blend(c.surface_hover.opacity(f.hover))
-        };
-        let (ink, dim) = if active {
-            (c.canvas, c.canvas.opacity(0.7))
-        } else {
-            (c.text, c.text_muted)
-        };
-
-        div()
-            .relative()
-            .top(px(f.depth))
-            .w(units(size.0))
-            .h(units(size.1))
-            .bg(fill)
-            .g2(Curve::Panel)
-            .text_color(ink)
-            .child(body(ink, dim).size_full())
+                div()
+                    .relative()
+                    .top(px(f.depth))
+                    .w(units(size.0))
+                    .h(units(size.1))
+                    .bg(fill)
+                    .g2(Curve::Panel)
+                    .text_color(ink)
+                    .child(body(ink, dim).size_full())
+            }),
+        }
     })
     .selected_in_content(active)
+}
+
+#[derive(IntoElement)]
+struct TileFace {
+    id: gpui_kit::ElementId,
+    active: bool,
+    paint: Box<dyn FnOnce(f32) -> Div>,
+}
+
+impl gpui_kit::RenderOnce for TileFace {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let amount = crate::design_system::selection_amount(self.id, self.active, window, cx);
+        (self.paint)(amount)
+    }
 }
 
 pub(super) fn figure(value: String, size: f32) -> Div {
@@ -134,13 +151,38 @@ pub(super) fn figure(value: String, size: f32) -> Div {
         .child(value)
 }
 
-/// A dark sheet beside the subject. It keeps drags away from the camera.
+/// Center the shortcut against the input's laid-out height, including compact fields.
+pub(super) fn search_shortcut(c: Palette) -> Div {
+    div()
+        .absolute()
+        .right(units(10.))
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .size(units(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(c.text_muted)
+                .text_size(units(12.))
+                .line_height(units(16.))
+                .border_1()
+                .border_color(c.border)
+                .bg(c.canvas)
+                .g2(Curve::Chip)
+                .child("/"),
+        )
+}
+
+/// Tint the background once so text and controls remain fully opaque.
 pub(super) fn stage_panel(cx: &App) -> Div {
     let colors = palette(cx);
-    let opacity = if colors.canvas.l < 0.5 { 1. } else { 0.95 };
 
     div()
-        .bg(colors.surface.opacity(opacity))
+        .bg(colors.surface)
         .border(STROKE_DIVIDER)
         .border_color(colors.border)
         .g2_stroke(Curve::Floating, STROKE_DIVIDER)
@@ -322,30 +364,14 @@ pub(super) fn filter_menu<T: Clone + PartialEq + 'static>(
     field: &Entity<SelectFieldState<T>>,
 ) -> Div {
     let field = field.clone();
-    let menu = menu::attach(
+    let menu = menu::attach_choices(
         id,
         face,
-        MouseButton::Left,
-        name.to_owned(),
-        move |popup, cx| {
-            options
-                .as_ref()
-                .iter()
-                .enumerate()
-                .map(|(index, item)| {
-                    let field = field.clone();
-                    let value = item.value.clone();
-
-                    menu::option(
-                        index,
-                        item.text(),
-                        item.value == current,
-                        popup.clone(),
-                        cx,
-                        move |window, cx| choose(&field, &value, window, cx),
-                    )
-                })
-                .collect()
+        name,
+        options,
+        current,
+        move |value, window, cx| {
+            choose(&field, value, window, cx);
         },
     );
 

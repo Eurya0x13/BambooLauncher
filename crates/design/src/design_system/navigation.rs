@@ -1,5 +1,7 @@
 use super::{Button, Continuous, Curve, Spring, tokens::Palette};
-use gpui_kit::{App, Div, ElementId, SharedString, Styled, Window};
+use gpui_kit::{
+    App, Div, ElementId, ParentElement as _, Pixels, SharedString, Styled, Window, div,
+};
 use std::{
     cell::Cell,
     time::{Duration, Instant},
@@ -11,6 +13,7 @@ pub struct NavigationMarker(Cell<Option<Ink>>);
 pub struct MarkerFrame {
     pub left: f32,
     pub width: f32,
+    pub curve: Curve,
 }
 
 impl MarkerFrame {
@@ -24,15 +27,19 @@ impl MarkerFrame {
         c: Palette,
         content: impl FnOnce(f32) -> Div + 'static,
     ) -> Button {
+        let curve = self.curve;
         let cover = self.coverage(bounds[0], bounds[1]);
 
         Button::animated(id, label, 340, move |f| {
             let rest = c.text_muted.blend(c.text.opacity(f.tint));
 
-            content(f.depth)
+            // G2 appends its paint layer. Install it before the label and glyph.
+            div()
+                .relative()
                 .bg(c.surface_hover.opacity(f.hover * (1. - cover)))
-                .g2(Curve::Control)
+                .g2(curve)
                 .text_color(rest.blend(c.canvas.opacity(cover)))
+                .child(content(f.depth))
         })
         .selected_in_content(active)
     }
@@ -45,7 +52,13 @@ impl MarkerFrame {
 
 impl NavigationMarker {
     /// Keep the marker moving from its current position, even on rapid reversals.
-    pub fn frame(&self, target: Option<[f32; 2]>, window: &Window, cx: &App) -> MarkerFrame {
+    pub fn frame(
+        &self,
+        target: Option<[f32; 2]>,
+        inset: Pixels,
+        window: &Window,
+        cx: &App,
+    ) -> MarkerFrame {
         let now = Instant::now();
         let last = self.0.get();
         let goal = target.unwrap_or_else(|| {
@@ -61,6 +74,7 @@ impl NavigationMarker {
         MarkerFrame {
             left,
             width: width.max(0.),
+            curve: Curve::PanelInset(inset),
         }
     }
 }
@@ -100,6 +114,7 @@ mod tests {
         let frame = MarkerFrame {
             left: 84.,
             width: 120.,
+            curve: Curve::PanelInset(gpui_kit::px(4.)),
         };
 
         assert!((frame.coverage(4., 120.) - 1. / 3.).abs() < 1e-6);

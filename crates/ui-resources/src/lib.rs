@@ -202,24 +202,24 @@ pub struct ResourceOrigin {
 
 #[derive(Default)]
 pub struct ResourceMenuItems {
-    pub targets: RefCell<Vec<Choice<Option<ItemId>>>>,
-    pub sources: RefCell<Vec<Choice<ResourceSource>>>,
-    pub games: RefCell<Vec<Choice<GameFilter>>>,
-    pub loaders: RefCell<Vec<Choice<LoaderFilter>>>,
-    pub categories: RefCell<Vec<Choice<Option<&'static str>>>>,
-    pub worlds: RefCell<Vec<Choice<Option<ItemId>>>>,
+    pub targets: RefCell<Rc<[Choice<Option<ItemId>>]>>,
+    pub sources: RefCell<Rc<[Choice<ResourceSource>]>>,
+    pub games: RefCell<Rc<[Choice<GameFilter>]>>,
+    pub loaders: RefCell<Rc<[Choice<LoaderFilter>]>>,
+    pub categories: RefCell<Rc<[Choice<Option<&'static str>>]>>,
+    pub worlds: RefCell<Rc<[Choice<Option<ItemId>>]>>,
 }
 
 pub fn sync_menu<T: Clone + PartialEq + 'static>(
     state: &Entity<SelectFieldState<T>>,
-    cached: &RefCell<Vec<Choice<T>>>,
+    cached: &RefCell<Rc<[Choice<T>]>>,
     items: Vec<Choice<T>>,
     selection: Option<&T>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let mut cache = cached.borrow_mut();
-    if *cache == items {
+    if cache.as_ref() == items {
         if let Some(value) = selection
             && state.read(cx).selected_value() != Some(value)
         {
@@ -227,7 +227,7 @@ pub fn sync_menu<T: Clone + PartialEq + 'static>(
         }
         return;
     }
-    cache.clone_from(&items);
+    *cache = Rc::from(items.as_slice());
     state.update(cx, |field, cx| {
         field.set_items(items, window, cx);
         if let Some(value) = selection {

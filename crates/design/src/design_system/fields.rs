@@ -5,21 +5,23 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled, Window, div, px, transparent_black,
+    AnyElement, App, AppContext as _, BoxShadow, Context, ElementId, Entity, FocusHandle,
+    Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Styled, Window, div, point, px,
+    transparent_black,
 };
 
 use super::motion::selection_amount;
 use super::tokens::{
-    BUTTON_LARGE, BUTTON_MEDIUM, ICON_SMALL, RADIUS_NONE, SPACE_S1, STROKE_FIELD, TEXT_BODY,
-    TEXT_LABEL, TEXT_MONO, ui_length,
+    BUTTON_LARGE, BUTTON_MEDIUM, ICON_SMALL, RADIUS_CONTROL, RADIUS_NONE, SPACE_S1, STROKE_DIVIDER,
+    TEXT_BODY, TEXT_LABEL, TEXT_MONO, ui_length,
 };
-use super::tokens::{STROKE_FOCUS, STROKE_FOCUS_OFFSET};
 use super::{Continuous, Curve};
 use super::{IconName, StatusTone, control_glyph, palette, status};
 use crate::i18n::LanguageChanged;
 use std::{cell::Cell, f32::consts::TAU, time::Instant};
+
+const STROKE_FIELD_ACTIVE: Pixels = px(2.);
 
 pub fn localized_placeholder(
     message: &'static str,
@@ -120,14 +122,19 @@ pub fn text_field_on(
     background: Hsla,
     cx: &App,
 ) -> impl IntoElement {
-    let colors = palette(cx);
-    let input = standard_input(id, accessible_label(label, error), state, cx)
-        .bg(background)
-        .when(error.is_some(), |input| input.border_color(colors.danger));
+    let input = standard_input(id, accessible_label(label, error), state, cx);
     field(
         id,
         label,
-        FieldFrame::new(id, input, state, error.is_some(), cx),
+        FieldFrame::new(
+            id,
+            FieldKind::Input,
+            Some(background),
+            input,
+            state,
+            error.is_some(),
+            cx,
+        ),
         error,
         cx,
     )
@@ -152,7 +159,7 @@ pub fn search_field_on(
     cx: &App,
 ) -> impl IntoElement {
     let input = standard_input(id, label.into(), state, cx)
-        .bg(background)
+        .px(px(6.))
         .prefix(
             div()
                 .text_color(palette(cx).text_muted)
@@ -165,7 +172,15 @@ pub fn search_field_on(
         .flex_col()
         .gap(SPACE_S1)
         .children(visible_label.then(|| TEXT_LABEL.apply(div().child(label))))
-        .child(FieldFrame::new(id, input, state, false, cx))
+        .child(FieldFrame::new(
+            id,
+            FieldKind::Input,
+            Some(background),
+            input,
+            state,
+            false,
+            cx,
+        ))
 }
 
 fn standard_input(
@@ -203,7 +218,15 @@ pub fn technical_field(
     field(
         id,
         label,
-        FieldFrame::new(id, TEXT_MONO.apply(control), state, false, cx),
+        FieldFrame::new(
+            id,
+            FieldKind::Input,
+            None,
+            TEXT_MONO.apply(control),
+            state,
+            false,
+            cx,
+        ),
         None,
         cx,
     )
@@ -227,11 +250,19 @@ pub fn select_field_on<T: Clone + PartialEq + 'static>(
     background: Hsla,
     cx: &App,
 ) -> impl IntoElement {
-    let select = menu_control(id, label, state, placeholder, None, cx).bg(background);
+    let select = menu_control(id, label, state, placeholder, None, cx);
     field(
         id,
         label,
-        FieldFrame::new(id, select, state, false, cx),
+        FieldFrame::new(
+            id,
+            FieldKind::Select,
+            Some(background),
+            select,
+            state,
+            false,
+            cx,
+        ),
         None,
         cx,
     )
@@ -247,6 +278,8 @@ pub fn menu_field<T: Clone + PartialEq + 'static>(
 ) -> impl IntoElement {
     FieldFrame::new(
         id,
+        FieldKind::Select,
+        None,
         menu_control(id, label, state, placeholder, popup_width, cx),
         state,
         false,
@@ -283,14 +316,13 @@ fn edit_surface<T: Styled>(control: T, cx: &App) -> T {
         .rounded(RADIUS_NONE)
         .bg(transparent_black())
         .text_color(colors.text)
-        .border(STROKE_FIELD)
-        .border_color(colors.border_control)
+        .border_0()
 }
 
 fn single_line<T: Styled>(control: T, cx: &App) -> T {
     TEXT_BODY.apply(
         // Kit gives inputs a desktop height. Apply the same scaled outer
-        // height as adjacent buttons and selects, including the field stroke.
+        // height as adjacent buttons and selects.
         edit_surface(control, cx)
             .h(ui_length(BUTTON_MEDIUM))
             .min_h(ui_length(BUTTON_MEDIUM))
@@ -305,7 +337,7 @@ fn accessible_label(label: &'static str, error: Option<&'static str>) -> SharedS
     }
 }
 
-/// Illustrated forms use a roomier input and a flush focus halo.
+/// Illustrated forms use a roomier input with the shared soft-fill frame.
 pub struct SheetFields {
     pub compact: bool,
     pub background: Hsla,
@@ -320,41 +352,36 @@ impl SheetFields {
         invalid: bool,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        let c = palette(cx);
         let input = standard_input(id, label.into(), state, cx)
-            .border_color(if invalid {
-                c.danger
-            } else {
-                transparent_black()
-            })
             .text_size(ui_length(px(16.)))
             .h(ui_length(px(44.)))
             .min_h(ui_length(px(44.)))
-            .px(ui_length(px(12.)))
-            .bg(self.background);
-        let mut frame = FieldFrame::new(id, input, state, invalid, cx);
-        frame.halo = Some(if invalid { c.danger } else { c.accent });
-        frame
+            .px(ui_length(px(12.)));
+
+        FieldFrame::new(
+            id,
+            FieldKind::Input,
+            Some(self.background),
+            input,
+            state,
+            invalid,
+            cx,
+        )
     }
 
     fn frame(
         &self,
         id: &'static str,
+        kind: FieldKind,
         control: impl IntoElement + Styled,
         state: &impl Focusable,
         error: bool,
         cx: &App,
     ) -> FieldFrame {
         let height = px(if self.compact { 35. } else { 41. });
-        let control = control
-            .h(height)
-            .min_h(height)
-            .px(px(12.))
-            .bg(self.background);
-        let mut frame = FieldFrame::new(id, control, state, error, cx);
-        let colors = palette(cx);
-        frame.halo = Some(if error { colors.danger } else { colors.accent });
-        frame
+        let control = control.h(height).min_h(height).px(px(12.));
+
+        FieldFrame::new(id, kind, Some(self.background), control, state, error, cx)
     }
 
     pub fn text(
@@ -365,14 +392,11 @@ impl SheetFields {
         error: Option<&'static str>,
         cx: &App,
     ) -> impl IntoElement + use<> {
-        let input = standard_input(id, accessible_label(label, error), state, cx)
-            .when(error.is_some(), |input| {
-                input.border_color(palette(cx).danger)
-            });
+        let input = standard_input(id, accessible_label(label, error), state, cx);
         field(
             id,
             label,
-            self.frame(id, input, state, error.is_some(), cx),
+            self.frame(id, FieldKind::Input, input, state, error.is_some(), cx),
             error,
             cx,
         )
@@ -390,17 +414,24 @@ impl SheetFields {
         field(
             id,
             label,
-            self.frame(id, select, state, false, cx),
+            self.frame(id, FieldKind::Select, select, state, false, cx),
             None,
             cx,
         )
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldKind {
+    Input,
+    Select,
+}
+
 #[derive(IntoElement)]
 struct FieldFrame {
     id: &'static str,
-    halo: Option<Hsla>,
+    kind: FieldKind,
+    background: Option<Hsla>,
     error: bool,
     content: AnyElement,
     focus: FocusHandle,
@@ -409,23 +440,17 @@ struct FieldFrame {
 impl FieldFrame {
     fn new(
         id: &'static str,
-        mut content: impl IntoElement + Styled,
+        kind: FieldKind,
+        background: Option<Hsla>,
+        content: impl IntoElement + Styled,
         state: &impl Focusable,
         error: bool,
         cx: &App,
     ) -> Self {
-        let mut surface = div().absolute().inset_0().border(STROKE_FIELD);
-        surface.style().background = content.style().background.take();
-        surface.style().border_color = content.style().border_color.take();
-        let content = div()
-            .relative()
-            .min_w_0()
-            .child(surface.g2_stroke(Curve::Control, STROKE_FIELD))
-            .child(content);
-
         Self {
             id,
-            halo: None,
+            kind,
+            background,
             error,
             content: content.into_any_element(),
             focus: state.focus_handle(cx),
@@ -435,14 +460,25 @@ impl FieldFrame {
 
 impl RenderOnce for FieldFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = palette(cx);
+        let dark = colors.canvas.l < 0.5;
         let base_id = ElementId::Name(self.id.into());
+        let hover_state =
+            window.use_keyed_state((base_id.clone(), "field-hovered"), cx, |_, _| false);
+        let hovered = *hover_state.read(cx);
+        let hover_t = selection_amount(
+            (base_id.clone(), "field-hover-t").into(),
+            hovered,
+            window,
+            cx,
+        );
         let focus_t = selection_amount(
             (base_id.clone(), "field-focus").into(),
             self.focus.is_focused(window),
             window,
             cx,
         );
-        let shake_state = window.use_keyed_state((base_id, "field-shake"), cx, |_, _| {
+        let shake_state = window.use_keyed_state((base_id.clone(), "field-shake"), cx, |_, _| {
             Cell::new((false, None::<Instant>))
         });
         let (was_error, mut started) = shake_state.read(cx).get();
@@ -463,40 +499,99 @@ impl RenderOnce for FieldFrame {
         }
         shake_state.read(cx).set((self.error, started));
 
+        let rest_fill = match self.background {
+            Some(bg) if bg.a < 1. => colors.surface_raised.opacity(bg.a),
+            Some(bg) if bg == colors.surface => colors.surface_raised,
+            Some(bg) => bg,
+            None => colors.surface_raised,
+        };
+        let hover_fill = if dark {
+            rest_fill.blend(colors.surface_pressed.opacity(0.55))
+        } else {
+            rest_fill.blend(colors.surface_hover.opacity(0.95))
+        };
+        let focus_fill = if dark {
+            colors
+                .surface
+                .blend(colors.surface_raised.opacity(0.45))
+                .opacity(rest_fill.a)
+        } else {
+            colors.surface.opacity(rest_fill.a)
+        };
+        let mut fill = rest_fill
+            .blend(hover_fill.opacity(hover_t * (1. - focus_t)))
+            .blend(focus_fill.opacity(focus_t));
+        if self.error {
+            fill = fill.blend(colors.danger.opacity(if dark { 0.11 } else { 0.07 }));
+        }
+
+        let active_stroke = if self.error {
+            Some(colors.danger)
+        } else if focus_t > 0.01 {
+            Some(colors.accent.opacity(focus_t))
+        } else {
+            None
+        };
+        let select_edge =
+            (self.kind == FieldKind::Select && !self.error && focus_t < 0.99).then(|| {
+                colors
+                    .border
+                    .blend(colors.border_control.opacity(0.45 * hover_t))
+                    .opacity(0.85 * (1. - focus_t))
+            });
+        let shadow_alpha = if dark || self.error {
+            0.
+        } else if self.kind == FieldKind::Select {
+            0.16 + 0.14 * focus_t
+        } else {
+            0.28 * focus_t
+        };
+
+        let mut surface = div().absolute().inset_0().bg(fill);
+        if shadow_alpha > 0.01 {
+            surface = surface.shadow(vec![BoxShadow {
+                color: colors.shadow.opacity(shadow_alpha),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(3.),
+                spread_radius: px(0.),
+                inset: false,
+            }]);
+        }
+
+        let surface = surface.rounded(RADIUS_CONTROL).g2(Curve::Control);
+
         div()
+            .id((base_id, "frame"))
             .relative()
             .left(px(shift))
             .min_w_0()
-            .child(self.content)
-            .when(focus_t > 0.01, |frame| {
-                if let Some(color) = self.halo {
-                    return frame
-                        .child(
-                            div()
-                                .absolute()
-                                .inset(-px(3.))
-                                .border(px(3.))
-                                .border_color(color.opacity(0.10 * focus_t))
-                                .g2_stroke(Curve::Focus, px(3.)),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .border_1()
-                                .border_color(color.opacity(focus_t))
-                                .g2(Curve::Control),
-                        );
-                }
+            .on_hover(move |&inside, _, cx| {
+                hover_state.update(cx, |state, cx| {
+                    if *state != inside {
+                        *state = inside;
+                        cx.notify();
+                    }
+                });
+            })
+            .child(surface)
+            .when_some(select_edge, |frame, color| {
+                let edge = div()
+                    .absolute()
+                    .inset_0()
+                    .border(STROKE_DIVIDER)
+                    .border_color(color);
 
-                frame.child(
-                    div()
-                        .absolute()
-                        .inset(-(STROKE_FOCUS + STROKE_FOCUS_OFFSET))
-                        .border(STROKE_FOCUS)
-                        .border_color(palette(cx).focus_ring.opacity(focus_t))
-                        .g2_stroke(Curve::Focus, STROKE_FOCUS),
-                )
+                frame.child(edge.g2_stroke(Curve::Control, STROKE_DIVIDER))
+            })
+            .child(self.content)
+            .when_some(active_stroke, |frame, color| {
+                let border = div()
+                    .absolute()
+                    .inset_0()
+                    .border(STROKE_FIELD_ACTIVE)
+                    .border_color(color);
+
+                frame.child(border.g2_stroke(Curve::Control, STROKE_FIELD_ACTIVE))
             })
     }
 }

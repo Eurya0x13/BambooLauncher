@@ -40,14 +40,28 @@ fn landscape_palette(mode: Appearance, mut c: Palette) -> Palette {
     c
 }
 
-/// Scene surfaces follow the selected mode. The user accent is applied afterwards.
-pub(in crate::desktop) fn stage_palette(mode: Appearance) -> Palette {
+/// Resolve the accent before tinting the scene's light neutral surfaces.
+pub(in crate::desktop) fn stage_palette(mode: Appearance, accent: Option<u32>) -> Palette {
+    let mut c = scene_base(mode);
+    if let Some(seed) = accent {
+        c = design_system::accent_palette(mode, c, seed);
+    }
+
+    if matches!(mode, Appearance::Light) {
+        let grey = |lightness| gpui_kit::hsla(c.accent.h, c.accent.s.min(0.075), lightness, 1.);
+        c.surface = grey(0.985);
+        c.surface_raised = grey(0.924);
+        c.surface_hover = grey(0.882);
+        c.surface_pressed = grey(0.845);
+    }
+
+    c
+}
+
+fn scene_base(mode: Appearance) -> Palette {
     let mut c = mode.default_palette();
     if matches!(mode, Appearance::Light) {
-        c = landscape_palette(mode, c);
-        c.surface_raised = rgb(0xeff4f0).into();
-        c.surface_pressed = rgb(0xdde9e1).into();
-        return c;
+        return landscape_palette(mode, c);
     }
 
     // Keep the neutral dark scale shared with regular pages.
@@ -321,7 +335,7 @@ mod tests {
     fn dark_scene_and_home_keep_neutral_surfaces() {
         let mode = Appearance::Dark;
         for c in [
-            stage_palette(mode),
+            stage_palette(mode, None),
             landscape_palette(mode, mode.default_palette()),
         ] {
             for color in [
@@ -342,9 +356,26 @@ mod tests {
     }
 
     #[test]
+    fn light_control_greys_follow_the_accent_without_changing_brightness() {
+        let green = stage_palette(Appearance::Light, None);
+        let blue = stage_palette(Appearance::Light, Some(0x1765ab));
+        let grey = stage_palette(Appearance::Light, Some(0x808080));
+
+        assert_ne!(green.surface_raised.h, blue.surface_raised.h);
+        assert_eq!(green.surface_raised.l, blue.surface_raised.l);
+        assert_eq!(grey.surface_raised.s, 0.);
+        assert_eq!(blue.surface_raised.h, blue.accent.h);
+        assert!(blue.surface_raised.s < 0.1);
+        assert_eq!(blue.surface_raised.a, 1.);
+        assert!(blue.surface.l > blue.surface_raised.l);
+        assert!(blue.surface_raised.l > blue.surface_hover.l);
+        assert!(blue.surface_hover.l > blue.surface_pressed.l);
+    }
+
+    #[test]
     fn scene_panels_follow_the_theme_and_keep_text_readable() {
         for mode in [Appearance::Light, Appearance::Dark] {
-            let c = stage_palette(mode);
+            let c = stage_palette(mode, None);
             assert_eq!(c.canvas.l < 0.5, matches!(mode, Appearance::Dark));
 
             for (ink, bg) in [

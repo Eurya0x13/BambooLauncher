@@ -9,7 +9,7 @@ use gpui_kit::{
 use mlua::{Error, Function, Lua, LuaSerdeExt, Result, Table};
 use serde::Deserialize;
 
-use crate::design_system::tokens::{BUTTON_MEDIUM, STROKE_FIELD, TEXT_BODY};
+use crate::design_system::tokens::{BUTTON_MEDIUM, RADIUS_CONTROL, STROKE_DIVIDER, TEXT_BODY};
 use crate::design_system::{Choice, SelectEvent, SelectFieldState, palette, square_slider};
 
 use super::LuaView;
@@ -147,10 +147,11 @@ impl Selector {
                         .h(BUTTON_MEDIUM)
                         .w_full()
                         .px(Size::Medium.input_px())
-                        .bg(colors.surface)
+                        .bg(colors.surface_raised)
                         .text_color(colors.text)
-                        .border(STROKE_FIELD)
-                        .border_color(colors.border_control),
+                        .border(STROKE_DIVIDER)
+                        .border_color(colors.border)
+                        .rounded(RADIUS_CONTROL),
                 ),
             )
             .into_any_element()
