@@ -15,6 +15,8 @@ use crate::design_system::{
     loading_indicator, palette, search_field, tokens::*,
 };
 use crate::minecraft::{self, LoaderCatalog, Version};
+#[cfg(not(target_os = "android"))]
+use bamboo_ui_home::terrain::World;
 
 use super::{
     app_shell::{AppShell, Route},
@@ -797,6 +799,9 @@ impl AppShell {
             return page;
         };
 
+        #[cfg(not(target_os = "android"))]
+        let page = page.child(self.landscape_step(wizard, cx));
+
         let summary = column()
             .gap(SPACE_S2)
             .children(self.version_picker(cx).loader_build_entry(wizard, cx))
@@ -827,6 +832,70 @@ impl AppShell {
                 )))
                 .child(summary.flex_1().min_w_0()),
         )
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn landscape_step(&self, wizard: &Wizard, cx: &Context<Self>) -> impl IntoElement {
+        let selected = World::for_instance(wizard.home_scene.as_deref(), None);
+        let choices = std::iter::once(World::Island { seed: 0, biome: 0 })
+            .chain(World::ALL)
+            .enumerate()
+            .map(|(index, world)| {
+                let active = if index == 0 {
+                    matches!(selected, World::Island { .. })
+                } else {
+                    selected == world
+                };
+                let label = if index == 0 {
+                    tr!("随机").to_owned()
+                } else {
+                    super::home::scene_name(world)
+                };
+                Button::new(("create-scene", index), label)
+                    .variant(if active {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let world = if index == 0 {
+                            view.draft_island()
+                        } else {
+                            world
+                        };
+                        if let Some(wizard) = &mut view.wizard {
+                            wizard.home_scene = Some(world.key());
+                            cx.notify();
+                        }
+                    }))
+            });
+
+        self.workspace_panel(cx)
+            .gap(SPACE_S2)
+            .child(
+                row()
+                    .justify_between()
+                    .child(TEXT_LABEL.apply(div().child(tr!("实例地景"))))
+                    .child(TEXT_DETAIL.apply(div().child(super::home::scene_name(selected)))),
+            )
+            .child(row().flex_wrap().gap(SPACE_S2).children(choices))
+            .when(matches!(selected, World::Island { .. }), |panel| {
+                panel.child(
+                    Button::labeled_icon(
+                        "create-reroll-island",
+                        tr!("换一座"),
+                        IconName::RefreshCw,
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        let world = view.draft_island();
+                        if let Some(wizard) = &mut view.wizard {
+                            wizard.home_scene = Some(world.key());
+                            cx.notify();
+                        }
+                    })),
+                )
+            })
     }
 
     fn open_loader_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
