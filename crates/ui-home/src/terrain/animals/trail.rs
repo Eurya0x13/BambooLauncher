@@ -113,6 +113,16 @@ pub(super) struct Step {
     pub lens: At,
 }
 
+impl Step {
+    pub fn grounded(&self) -> bool {
+        // Interpolated foot heights can differ slightly from an integer terrace
+        // even after all four feet have cleared its edge.
+        self.hop == 0.
+            && self.climbing.abs() < 0.01
+            && (self.z - f32::from(self.ground)).abs() < 0.02
+    }
+}
+
 pub(super) struct Path {
     pub heights: [u8; 1296],
     pub deck: Option<[f32; 2]>,
@@ -281,12 +291,8 @@ impl Path {
         Some(path)
     }
 
-    pub fn walk(&self, time: f32) -> Step {
-        let panda = self.kind == 0;
-        let turtle = self.kind == 14;
-        let hopper = self.kind == 3 || self.kind == 13;
-        let agile = matches!(self.kind, 1 | 2 | 5 | 9 | 12 | 15 | 16);
-        let offset = if panda { 1.68 } else { 0.19 };
+    fn segment(&self, time: f32) -> (Trip, f32) {
+        let offset = if self.kind == 0 { 1.68 } else { 0.19 };
         let t = (((time + offset) % self.period) + self.period) % self.period;
         let mut idx = self.trips.len() - 1;
 
@@ -295,7 +301,43 @@ impl Path {
         }
 
         let trip = self.trips[idx];
-        let local = t - trip.begin;
+        (trip, t - trip.begin)
+    }
+
+    // Pick a stop on the current trip. The patrol clock only advances, even
+    // when the direction of increasing route distance is backwards.
+    pub fn rest_time(&self, time: f32) -> f32 {
+        let (trip, local) = self.segment(time);
+        let remaining = (trip.wait + trip.duration - local).max(0.);
+        let mut ahead = 0.18;
+        while ahead < remaining {
+            let step = self.walk(time + ahead);
+            if step.grounded() {
+                return time + ahead;
+            }
+
+            ahead += 0.08;
+        }
+
+        time + remaining
+    }
+
+    pub fn return_home(&self, time: f32, sleep: f32) -> Step {
+        let mut step = self.walk(time);
+        let settle = ease_walk(sleep);
+        step.drive *= 1. - settle;
+        step.sit *= 1. - settle;
+        step.rest *= 1. - settle;
+        step.yaw += PI * settle;
+        step
+    }
+
+    pub fn walk(&self, time: f32) -> Step {
+        let panda = self.kind == 0;
+        let turtle = self.kind == 14;
+        let hopper = self.kind == 3 || self.kind == 13;
+        let agile = matches!(self.kind, 1 | 2 | 5 | 9 | 12 | 15 | 16);
+        let (trip, local) = self.segment(time);
         let u = (local - trip.wait).max(0.0);
         let half = u.min(trip.duration - u);
         let ramp = bound01(half / trip.accel);

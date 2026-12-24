@@ -231,7 +231,8 @@ impl Rig {
         self.goal.tilt = self.current.tilt;
     }
 
-    pub fn drag(&mut self, dx: f32, dy: f32, pan: bool, slot: Slot, dt: f32) {
+    // Return actual angular speed, excluding panning and clamped tilt.
+    pub fn drag(&mut self, dx: f32, dy: f32, pan: bool, slot: Slot, dt: f32) -> f32 {
         if pan {
             self.magnify(
                 self.goal.zoom,
@@ -239,8 +240,9 @@ impl Rig {
                 [dx / slot.width, dy / slot.height],
                 true,
             );
-            return;
+            return 0.;
         }
+
         self.manual = true;
         self.parallax = [0.; 2];
         self.spin = false;
@@ -249,8 +251,10 @@ impl Rig {
         self.velocity = (angle / dt.max(0.008)).clamp(-4., 4.);
         self.goal.yaw = self.current.yaw + angle;
         self.goal.tilt = (self.current.tilt + dy * 2. / radius).clamp(0.075, 1.26);
+        let speed = angle.hypot(self.goal.tilt - self.current.tilt) / dt.max(0.008);
         self.current.yaw = self.goal.yaw;
         self.current.tilt = self.goal.tilt;
+        speed
     }
 
     pub fn magnify(&mut self, next: f32, anchor: [f32; 2], pan: [f32; 2], direct: bool) {
@@ -360,5 +364,27 @@ impl Rig {
             view.yaw += (time * 0.48).sin() * 0.026;
         }
         view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_impulse_only_measures_actual_rotation() {
+        let slot = Slot {
+            width: 800.,
+            height: 600.,
+            ..Slot::default()
+        };
+        let mut rig = Rig::default();
+
+        assert_eq!(rig.drag(65., 65., true, slot, 0.02), 0.);
+        assert!(rig.drag(42., 0., false, slot, 0.02) > 2.);
+        assert!(rig.drag(0., 40., false, slot, 0.02) > 2.);
+
+        rig.drag(0., 720., false, slot, 0.02);
+        assert_eq!(rig.drag(0., 40., false, slot, 0.02), 0.);
     }
 }

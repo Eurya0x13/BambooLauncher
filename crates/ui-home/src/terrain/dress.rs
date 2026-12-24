@@ -1,3 +1,4 @@
+use super::lighting::LightField;
 use std::f64::consts::PI;
 
 const W: usize = 144;
@@ -46,6 +47,7 @@ fn push_quad(
 }
 
 fn block(
+    field: &LightField,
     quads: &mut Vec<[f32; 21]>,
     x: f64,
     y: f64,
@@ -61,9 +63,12 @@ fn block(
     let red = ((color >> 16) & 255) as f64;
     let green = ((color >> 8) & 255) as f64;
     let blue = (color & 255) as f64;
-    let lights = [0.3, 0.0, 0.54, 0.0, 0.0, 0.70];
+    let (sky, sun) = field.sample(x as f32, y as f32);
+    let lower = (sky * 0.72).clamp(0.22, 0.90);
+    let upper = (sky * 0.92).clamp(0.28, 0.96);
+    let incidence = [0.30, 0., 0.54, 0., 0., 1.];
 
-    for (face, light) in lights.into_iter().enumerate() {
+    for (face, factor) in incidence.into_iter().enumerate() {
         let j = face / 2;
         let mut p = lo;
         if face % 2 == 1 {
@@ -77,18 +82,48 @@ fn block(
         u[ua] = dim[ua];
         v[va] = dim[va];
 
-        let sky_val: f32 = if face < 4 { 0.45 } else { 0.90 };
-        let sky = [sky_val, sky_val, 0.90, 0.90];
-        let sun = [light; 4];
+        let (sky, sun) = match face {
+            5 => ([sky.clamp(0.30, 0.98); 4], (sun * factor).clamp(0.06, 0.95)),
+            4 => ([lower; 4], 0.),
+            _ => {
+                // Z is U on Y-facing sides and V on X-facing sides.
+                let corners = if ua == 2 {
+                    [lower, upper, lower, upper]
+                } else {
+                    [lower, lower, upper, upper]
+                };
+                (corners, (sun * factor).clamp(0.05, 0.85))
+            }
+        };
         let code = (kind * 8 + face as u32) as f64;
-        push_quad(quads, p, code, u, v, [red, green, blue], sky, sun);
+        push_quad(quads, p, code, u, v, [red, green, blue], sky, [sun; 4]);
     }
 }
 
-fn flower(quads: &mut Vec<[f32; 21]>, x: f64, y: f64, z: f64, petals: u32, small: f64) {
+fn flower(
+    field: &LightField,
+    quads: &mut Vec<[f32; 21]>,
+    x: f64,
+    y: f64,
+    z: f64,
+    petals: u32,
+    small: f64,
+) {
     let w = small;
-    block(quads, x, y, z, w * 1.88, w * 0.62, w * 0.39, petals, 21);
     block(
+        field,
+        quads,
+        x,
+        y,
+        z,
+        w * 1.88,
+        w * 0.62,
+        w * 0.39,
+        petals,
+        21,
+    );
+    block(
+        field,
         quads,
         x,
         y,
@@ -100,6 +135,7 @@ fn flower(quads: &mut Vec<[f32; 21]>, x: f64, y: f64, z: f64, petals: u32, small
         21,
     );
     block(
+        field,
         quads,
         x,
         y,
@@ -111,6 +147,7 @@ fn flower(quads: &mut Vec<[f32; 21]>, x: f64, y: f64, z: f64, petals: u32, small
         21,
     );
     block(
+        field,
         quads,
         x - 0.56 * w,
         y - 0.09 * w,
@@ -122,6 +159,7 @@ fn flower(quads: &mut Vec<[f32; 21]>, x: f64, y: f64, z: f64, petals: u32, small
         21,
     );
     block(
+        field,
         quads,
         x + 0.55 * w,
         y + 0.16 * w,
@@ -260,6 +298,7 @@ fn shore_map(columns: &[u8; CELLS], wet: &[u8; CELLS], shadow: &[u8; SHADOW_CELL
 }
 
 pub(super) fn dress(
+    field: &LightField,
     seed: u32,
     mode: usize,
     packed: &[u8],
@@ -269,6 +308,7 @@ pub(super) fn dress(
     quads: &mut Vec<[f32; 21]>,
 ) -> Vec<u8> {
     let mut rng_seed = seed;
+    let mut trail_seed = seed ^ 0xb4a1_32e9;
     let mut wet = [0u8; CELLS];
     let mut kinds = [0u8; CELLS];
     let mut top = [0u8; CELLS];
@@ -323,6 +363,23 @@ pub(super) fn dress(
 
             let z = columns[key];
             if corridor(i as f32, j as f32) > 1 {
+                // Keep solid props off the path. A separate stream preserves the
+                // rest of the seed's foliage when adding low, flexible blades.
+                if mode != 1 && kind == 6 && z == top[key] && rand(&mut trail_seed) < 0.22 {
+                    let size = 1.6 + rand(&mut trail_seed) * 0.65;
+                    sprout(
+                        &mut trail_seed,
+                        quads,
+                        &mut shade_map,
+                        i as f64,
+                        j as f64,
+                        z as f64 - 0.07,
+                        0,
+                        2.75,
+                        size,
+                        0.54 + 0.49 * f64::from(field.sample(i as f32, j as f32).0),
+                    );
+                }
                 continue;
             }
 
@@ -419,6 +476,7 @@ pub(super) fn dress(
             };
             let scale = 0.5 + rand(&mut rng_seed) * 0.8;
             block(
+                field,
                 quads,
                 x,
                 y,
@@ -430,6 +488,7 @@ pub(super) fn dress(
                 21,
             );
             block(
+                field,
                 quads,
                 x + inward * 0.94,
                 y - 0.6,
@@ -462,8 +521,20 @@ pub(super) fn dress(
             && water(&kinds, x + 3.0 * inward, y)
         {
             let u = x + inward * 2.3;
-            block(quads, u, y, z + 0.02, 2.77, 1.83, 0.086, 0x639639, 21);
             block(
+                field,
+                quads,
+                u,
+                y,
+                z + 0.02,
+                2.77,
+                1.83,
+                0.086,
+                0x639639,
+                21,
+            );
+            block(
+                field,
                 quads,
                 u + 0.22,
                 y,
@@ -475,10 +546,63 @@ pub(super) fn dress(
                 21,
             );
             if rand(&mut rng_seed) < 0.52 {
-                flower(quads, u + 0.24, y, z + 0.21, 0xffc1bd, 0.89);
+                flower(field, quads, u + 0.24, y, z + 0.21, 0xffc1bd, 0.89);
             }
         }
     }
 
     shore_map(columns, &wet, &shade_map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::animals::{Animals, WorldBrain};
+    use crate::terrain::{Quad, World};
+
+    fn sample(value: u8) -> (Vec<Quad>, Vec<Quad>) {
+        let mut face = [value; 17];
+        face[..4].copy_from_slice(&[72, 68, 29, 5]);
+        let field = LightField::from_faces(&face);
+        let mut props = Vec::new();
+        block(&field, &mut props, 72., 68., 29., 1., 1., 2., 0xffeedd, 21);
+
+        let mut quads = Vec::new();
+        let mut brain = WorldBrain::step_deterministic(0, 0.);
+        Animals {
+            quads: &mut quads,
+            world: World::Spruce,
+            time: 0.,
+            light: &field,
+            brain: &mut brain,
+        }
+        .pose([0.4, -0.7, 0.4], None);
+
+        (props, quads)
+    }
+
+    #[test]
+    fn light_field_darkens_shaded_props_and_animals() {
+        let (shade, animals) = sample(88);
+        let (lit, bright) = sample(232);
+
+        for quads in [&shade, &lit] {
+            for side in &quads[..4] {
+                let top = if side[6] > 0. { 14 } else { 15 };
+                assert!(side[13] < side[top]);
+                assert_eq!(side[top], side[16]);
+            }
+        }
+
+        assert!(shade[5][13] < lit[5][13]);
+        assert!(shade[5][17] < lit[5][17]);
+        assert!(!animals.is_empty());
+        assert_eq!(animals.len(), bright.len());
+        for (a, b) in animals.iter().zip(bright) {
+            assert_eq!(&a[..13], &b[..13]);
+            for k in 13..21 {
+                assert!(a[k] > 0. && a[k] < b[k]);
+            }
+        }
+    }
 }

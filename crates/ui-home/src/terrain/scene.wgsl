@@ -103,10 +103,23 @@ fn terrain(q: Quad, @builtin(vertex_index) i: u32) -> Vertex {
     if mat >= 24 {
         let bend = sin(wind * 1.72 + q.paint.x) + .32 * sin(wind * 2.7 + q.paint.x * 1.21);
         out.pos += vec3f(.054, .022, 0.) * bend * q.paint.z * uv.y;
+        if uv.y > 0. {
+            for (var k = 0; k < 2; k++) {
+                let actor = select(scene.fox.xyz, scene.neighbor.xyz, k == 1);
+                let delta = out.pos.xy - actor.xy;
+                let d = length(delta);
+                if abs(out.pos.z - actor.z) < 4.5 && d < 6. && d > .01 {
+                    out.pos += vec3f(delta * ((1. - d / 6.) * 1.35 * uv.y / d), 0.);
+                }
+            }
+        }
         let light = q.paint.y * (.70 + .43 * uv.y);
         out.color = vec4f(light * mix(vec3f(1.), vec3f(.26, .39, .59), night), 1.);
     } else if mat == 5 {
-        let tint = mix(vec3f(1.02), vec3f(.61, .69, .90), night);
+        let sky = mix(.64, 1.04, q.sky[corner]);
+        let sun = mix(.82, 1.06, q.sun[corner]);
+        let lit = mix(sky * sun, mix(.56, .92, q.sky[corner]), night);
+        let tint = mix(vec3f(1.02), vec3f(.61, .69, .90), night) * lit;
         out.color = vec4f(q.paint / 255. * tint, 1.);
     } else {
         let base = q.paint / 255.;
@@ -294,7 +307,8 @@ fn stream(base: vec3f, p: vec3f, face: i32) -> vec3f {
         let silhouette = 1. - smoothstep(.75, 2.80, length(reflected));
         rgb = mix(rgb, vec3f(.89, .91, .82), (.17 - .1 * night) * silhouette);
         let wake = wave(a, time * .7, 3.55) * .38 + wave(b, time * .82, 2.76) * .25;
-        rgb += vec3f(.7, .91, 1.) * wake;
+        let splash = scene.chick.w;
+        rgb += vec3f(.7, .91, 1.) * wake * (1. + 1.8 * splash);
         rgb += vec3f(.02, .09, .10) * (1. - smoothstep(1., 3.8, d)) * .5;
     }
     var foam = min(abs(y - 40.), abs(y - 92.));

@@ -8,7 +8,8 @@ impl Joint {
 
 impl Rig<'_> {
     pub(super) fn seabird(&mut self, a: &Habitat, t: f32, n: f32) -> V3 {
-        let cycle = t * 0.52 + n * 0.72;
+        self.actor = if n == 0. { Actor::Lead } else { Actor::Finch };
+        let cycle = self.clock(t - a.phase) * 0.52 + a.phase * 0.52 + n * 0.72;
         let rise = f32::sin(2. * cycle + 0.4);
         let x = 42. + 28. * f32::sin(cycle);
         let y = 39. - 17. * f32::cos(cycle);
@@ -29,18 +30,25 @@ impl Rig<'_> {
             bank,
         );
 
+        let e = self.express(body, 0., 1., false, 4.);
+        let body = body.torso(e, -1.38);
         self.block(body, v(0., 0., 0.), v(7.2, 2.95, 2.76), MILK);
         self.block(body, v(-3.61, 0., 0.38), v(2.53, 3.23, 1.17), 0xdee8f4);
 
-        let head = body.child(v(3.08, 0., 1.15), 0.18 * f32::sin(t * 2. + n), 0., 0.);
+        let head = body.child(v(3.08, 0., 1.15), e.yaw, e.pitch, e.roll);
 
         self.block(head, v(0., 0., 0.), v(2.8, 2.87, 2.55), MILK);
         self.block(head, v(1.87, 0., -0.28), v(2.05, 1.28, 0.7), 0xff9820);
 
         for s in SIDES {
-            self.block(head, v(0.73, s * 1.45, 0.12), v(0.55, 0.28, 0.55), INK);
+            self.block(
+                head,
+                v(0.73, s * 1.45, 0.12),
+                v(0.55, 0.28, 0.55 * e.eyes(blink(t))),
+                INK,
+            );
 
-            let flap = 0.19 + energy * 0.98 * f32::sin(beat);
+            let flap = 0.19 + (energy + 0.56 * e.flutter) * f32::sin(beat);
             let arm = body.child(v(-0.2, s * 1.21, 0.76), s * 0.13, 0., s * flap);
 
             self.block(arm, v(0.03, s * 2.39, 0.), v(3.67, 5.12, 0.91), 0xd6e0e7);
@@ -61,7 +69,12 @@ impl Rig<'_> {
     }
 
     pub(super) fn duckling(&mut self, a: &Habitat, t: f32, n: f32) -> V3 {
-        let [x, y, yaw] = a.paddle(t, n);
+        self.actor = match n as usize {
+            0 => Actor::Duck,
+            1 => Actor::Young,
+            _ => Actor::Last,
+        };
+        let [x, y, yaw] = a.paddle(self.clock(t - a.phase) + a.phase, n);
         let focus = a.point(x, y, 16.5);
         if self.quads.is_none() {
             return focus;
@@ -77,16 +90,19 @@ impl Rig<'_> {
                 0.08 * f32::cos(beat),
             )
             .scaled(if n != 0. { 0.72 } else { 1. });
+        let e = self.express(body, 0., self.pace(), true, 5.);
+        let body = body.torso(e, 0.);
+        let flap = e.flutter * (t * 30.).sin();
         let hue = if n != 0. { 0xffc535 } else { MILK };
 
         self.block(body, v(0., 0., 1.), v(6.61, 4.25, 3.), hue);
         self.block(body, v(-3.16, 0., 1.6), v(1.86, 3., 1.77), hue);
 
         let head = body.child(
-            v(2.05, 0., 1.88),
-            0.23 * f32::sin(t * 2.),
-            -0.99 * pulse(1.68 * t - n * 2.2),
-            0.,
+            v(2.05 - 1.3 * e.rest, 0., 1.88 - 0.58 * e.rest),
+            e.yaw + 0.42 * flap + 2.28 * e.rest,
+            e.pitch - 0.99 * pulse(1.68 * t - n * 2.2) * (1. - e.focus) * (1. - e.rest),
+            e.roll,
         );
 
         self.block(head, v(0.22, 0., 1.53), v(3., 2.93, 3.), hue);
@@ -96,7 +112,7 @@ impl Rig<'_> {
             self.block(
                 head,
                 v(1.39, s * 1.41, 1.74),
-                v(0.73, 0.32, 0.65 * blink(t + n)),
+                v(0.73, 0.32, 0.65 * e.eyes(blink(t + n))),
                 INK,
             );
 
@@ -104,7 +120,7 @@ impl Rig<'_> {
                 v(0., s * 1.88, 1.86),
                 0.,
                 -0.07,
-                s * 0.74 * pulse(t * 1.2 - n),
+                s * (0.56 * pulse(t * 1.2 - n) * (1. - e.rest) + 1.23 * e.flutter + 0.83 * flap),
             );
 
             self.block(
@@ -184,7 +200,10 @@ impl Rig<'_> {
         } else {
             shell.up
         };
-        let base = a.root.child(v(m.x, m.y, up), m.yaw, 0., 0.);
+        let mut base = a.root.child(v(m.x, m.y, up), m.yaw, 0., 0.);
+        let e = self.express(base, hop, m.drive, m.swim > 0.4, 6.);
+        let bounce = 1.86 * e.bounce;
+        base.pos[2] += bounce;
         let hue = if frog { 0x96ad41 } else { 0x45b77f };
         let roll = if frog {
             0.025 * f32::sin(m.stride) * m.drive
@@ -198,6 +217,8 @@ impl Rig<'_> {
             roll,
         );
 
+        let limbs = body;
+        let body = body.torso(e, 0.21);
         self.block(body, v(0., 0., 1.66), v(8., 6., 2.9), hue);
         self.block(
             body,
@@ -228,12 +249,18 @@ impl Rig<'_> {
         }
 
         let scan = if frog { 0. } else { shell.look };
-        let head = body.child(
-            v(3.55, 0., 2.29 + (1.16 + 0.74 * m.swim) * scan),
-            0.36 * f32::sin(t * 1.7),
-            0.28 * f32::cos(t * 2.) + 0.25 * scan,
-            0.,
+        let mut head = body.child(
+            v(
+                3.55 - 1.18 * e.rest,
+                0.,
+                2.29 + (1.16 + 0.74 * m.swim) * scan,
+            ),
+            e.yaw,
+            0.62 * e.pitch + 0.25 * scan,
+            e.roll,
         );
+        let chin = head.contact_z(v(1.13, 0., -1.375), [1.76, 1.86]);
+        head.pos[2] += (m.z + 0.04 + bounce - chin).max(0.);
 
         self.block(
             head,
@@ -249,7 +276,7 @@ impl Rig<'_> {
         );
 
         if frog {
-            let swell = pulse(3.47 * t);
+            let swell = pulse(3.47 * t) * (1. - e.rest);
             let mut throat = head.child(v(1.85, 0., -1.17 + 0.45 * swell), 0., 0., 0.);
             let h = 1.02 + swell * 1.62;
             let floor = throat.contact_z(v(0., 0., -h * 0.5), [0.65, 1.46]);
@@ -268,7 +295,7 @@ impl Rig<'_> {
             self.block(
                 head,
                 v(2.54, s * 1.74, if frog { 1.84 } else { 0.56 }),
-                v(0.34, 1.18, blink(t)),
+                v(0.34, 1.18, e.eyes(blink(t))),
                 INK,
             );
 
@@ -277,12 +304,12 @@ impl Rig<'_> {
                     let swing = 0.47 * m.drive * f32::sin(m.stride);
                     let yaw = k * s * (swing + hop * 0.76);
                     let mut limb =
-                        body.child(v(k * 2.28, s * 2.17, 0.93 + hop * 0.86), yaw, 0., -s * 0.16);
+                        limbs.child(v(k * 2.28, s * 2.17, 0.93 + hop * 0.86), yaw, 0., -s * 0.16);
 
                     let bottom = v(-0.35, s * 1.73, -0.335);
                     // Keep the feet planted through the breath and crouch.
                     let floor = limb.contact_z(bottom, [1.01, 1.715]);
-                    limb.pos[2] += (m.z + 0.02 - floor) * (1. - ease_walk(hop * 5.));
+                    limb.pos[2] += (m.z + bounce + 0.02 - floor) * (1. - ease_walk(hop * 5.));
 
                     self.block(limb, v(-0.35, s * 1.73, 0.18), v(2.02, 3.43, 1.03), hue);
                 } else {
@@ -315,6 +342,7 @@ impl Rig<'_> {
             0.,
         );
 
+        self.illuminate(frame.pos);
         self.block(
             frame,
             v(0., 0., 0.),

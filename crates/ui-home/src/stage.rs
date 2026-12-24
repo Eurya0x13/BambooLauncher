@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     motion::{Reveal, Rig, Slot},
-    terrain::{Projection, Renderer, Request, Shot, World},
+    terrain::{Interaction, Projection, Renderer, Request, Shot, World},
 };
 use async_channel::{Receiver, Sender};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -181,6 +181,9 @@ pub struct Stage {
     pinch: Option<Point<Pixels>>,
     hot: Option<Shot>,
     hot_at: Option<Instant>,
+    poke: Option<(Shot, u32, Instant)>,
+    poke_seq: u32,
+    swirl_impulse: f32,
     cue: Option<Cue>,
     /// The scene opened on a subject, so its panorama poster would not match.
     bare: bool,
@@ -233,6 +236,9 @@ impl Stage {
             pinch: None,
             hot: None,
             hot_at: None,
+            poke: None,
+            poke_seq: 0,
+            swirl_impulse: 0.,
             cue: None,
             bare: false,
         }
@@ -348,6 +354,8 @@ impl Stage {
         self.drag = None;
         self.hot = None;
         self.hot_at = None;
+        self.poke = None;
+        self.swirl_impulse = 0.;
         self.cue = None;
         self.bare = false;
         self.interactive_res = false;
@@ -404,6 +412,11 @@ impl Stage {
     pub fn place(&mut self, next: Placement, cx: &mut Context<Self>) {
         if next == self.placement && self.visible {
             return;
+        }
+
+        if next.world != self.placement.world || next.paused {
+            self.poke = None;
+            self.swirl_impulse = 0.;
         }
 
         if !self.visible {
@@ -475,6 +488,11 @@ impl Stage {
         cx.notify();
     }
 
+    fn interacting(&self) -> bool {
+        self.poke
+            .is_some_and(|(_, _, at)| at.elapsed() < Duration::from_millis(2200))
+    }
+
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = self.placement;
         if !self.visible || layout.paused || self.pending || self.failed || !window.is_visible() {
@@ -494,7 +512,10 @@ impl Stage {
             || self.intro < 1.
             || (layout.night > 0. && layout.night < 1.);
         let manipulating = self.drag.is_some() || self.pinch.is_some();
-        let active = moving || manipulating;
+        if reduced || self.rig.frozen || !self.interacting() {
+            self.poke = None;
+        }
+        let active = moving || manipulating || self.poke.is_some();
         let now = Instant::now();
         if active {
             self.cooldown = None;
@@ -573,7 +594,18 @@ impl Stage {
                 .is_none_or(|at| at.elapsed() >= Duration::from_millis(520))
             && layout.panels.iter().any(Option::is_some);
         let panels = if partial { layout.panels } else { [None; 2] };
+        let enter = bamboo_design::design_system::spring_phase(self.intro);
+        let shot = self.rig.shot;
+        let attention = self
+            .hot
+            .or_else(|| matches!(shot, Shot::Fox | Shot::Pond).then_some(shot));
         let request = Request {
+            interaction: Interaction {
+                attention,
+                poke: self.poke.map(|(shot, seq, _)| (shot, seq)),
+                swirl_impulse: self.swirl_impulse,
+                viewer_dir: camera.viewer_dir(enter),
+            },
             panels,
             size,
             logical: [slot.width, slot.height],
@@ -583,10 +615,15 @@ impl Stage {
             camera,
             time: self.clock,
             night: layout.night,
-            enter: bamboo_design::design_system::spring_phase(self.intro),
+            enter,
             gain,
             offset,
         };
+        self.swirl_impulse *= (-6. * dt).exp();
+        if reduced || self.rig.frozen || self.swirl_impulse < 0.001 {
+            self.swirl_impulse = 0.;
+        }
+
         let worker = self.worker.as_ref().unwrap();
         if worker.requests.try_send(request).is_err() {
             return self.error("worker stopped", cx);
@@ -677,8 +714,10 @@ impl Stage {
                             || stage.rig.moving(stage.placement.full || reduced)
                             || stage.intro < 1.
                             || (stage.placement.night > 0. && stage.placement.night < 1.);
-                        let still_active =
-                            still_moving || stage.drag.is_some() || stage.pinch.is_some();
+                        let still_active = still_moving
+                            || stage.drag.is_some()
+                            || stage.pinch.is_some()
+                            || stage.interacting();
                         if !still_active && !stage.dirty {
                             let delay = if stage.interactive_res && (reduced || stage.rig.frozen) {
                                 GESTURE_TAIL
@@ -749,13 +788,18 @@ impl Stage {
             return;
         }
         let delta = p - drag.last;
-        self.rig.drag(
+        let speed = self.rig.drag(
             delta.x.into(),
             delta.y.into(),
             drag.pan,
             slot,
             drag.stamp.elapsed().as_secs_f32(),
         );
+        if speed > 2. {
+            let impulse = ((speed - 2.) * 0.5).min(1.);
+            self.swirl_impulse = self.swirl_impulse.max(impulse);
+        }
+
         drag.last = p;
         drag.stamp = Instant::now();
         self.interrupt();
@@ -765,14 +809,18 @@ impl Stage {
     }
 
     fn hit(&self, p: Point<Pixels>) -> Option<Shot> {
-        if self.transition.moving() || self.rig.shot != Shot::Panorama || self.intro < 0.7 {
+        if self.intro < 0.7 || self.transition.moving() && self.rig.shot == Shot::Panorama {
             return None;
         }
         let projection = &self.frame.as_ref()?.projection;
         if projection.world != self.placement.world {
             return None;
         }
-        projection.hit(self.local(p))
+        if self.rig.shot == Shot::Panorama {
+            projection.hit(self.local(p))
+        } else {
+            projection.hit_subject(self.local(p), false)
+        }
     }
 
     fn end(&mut self, p: Option<Point<Pixels>>, cx: &mut Context<Self>) {
@@ -785,12 +833,26 @@ impl Stage {
 
         // The fox and ducks keep moving while a finger is held. Resolve a tap
         // against the target under the finger at contact, never at release.
-        if !drag.pan
-            && !drag.moved
-            && p.is_some()
-            && let Some(shot) = drag.shot
-        {
-            if !self.placement.full {
+        if drag.pan || drag.moved || p.is_none() {
+            return;
+        }
+
+        let shot = drag.shot.unwrap_or(Shot::Panorama);
+        // During expansion accept a second tap on the moving subject, but
+        // never mistake an incomplete transition for a tap on empty space.
+        if self.transition.moving() && self.rig.shot != shot {
+            return;
+        }
+
+        if matches!(shot, Shot::Fox | Shot::Pond) && !self.rig.frozen && !cx.reduce_motion() {
+            self.poke_seq = self.poke_seq.wrapping_add(1);
+            self.poke = Some((shot, self.poke_seq, Instant::now()));
+            self.interrupt();
+            self.dirty = true;
+        }
+
+        if self.rig.shot != shot {
+            if !self.placement.full && shot != Shot::Panorama {
                 cx.emit(Signal::Expand);
             }
             self.command(Command::View(shot), cx);
@@ -952,7 +1014,8 @@ impl Render for Stage {
         if self.failed || self.placement.paused {
             return layer;
         }
-        if let (Some(shot), Some(frame)) = (self.hot, &self.frame)
+        if self.rig.shot == Shot::Panorama
+            && let (Some(shot), Some(frame)) = (self.hot, &self.frame)
             && let Some([x, y]) = frame.projection.anchor(shot)
         {
             use bamboo_design::{
@@ -1070,6 +1133,8 @@ impl Render for Stage {
                                     .flatten();
                                 if this.hot != hot {
                                     this.hot = hot;
+                                    this.interrupt();
+                                    this.dirty = true;
                                     this.hot_at = hot.map(|_| Instant::now());
                                     cx.notify();
                                 }

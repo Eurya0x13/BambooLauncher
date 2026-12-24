@@ -3,6 +3,7 @@ mod animals;
 mod dress;
 pub(crate) mod generator;
 mod gpu;
+mod lighting;
 mod regions;
 
 use animals::Pose;
@@ -211,8 +212,17 @@ pub struct Camera {
     pub weights: [f32; 3],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Interaction {
+    pub attention: Option<Shot>,
+    pub poke: Option<(Shot, u32)>,
+    pub swirl_impulse: f32,
+    pub viewer_dir: V3,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Request {
+    pub interaction: Interaction,
     pub size: [u32; 2],
     pub logical: [f32; 2],
     pub clip: [f32; 4],
@@ -235,6 +245,16 @@ pub struct Projection {
     pub(crate) views: Option<[V3; 4]>,
     composition: [f32; 16],
     targets: [[f32; 2]; 8],
+    radii: [f32; 2],
+}
+
+impl Camera {
+    pub(crate) fn viewer_dir(&self, enter: f32) -> V3 {
+        let phase = 1. - enter;
+        let (sa, ca) = (self.yaw + 0.62 * phase).sin_cos();
+        let (st, ct) = (self.tilt + 0.09 * phase).sin_cos();
+        v(ca * ct, -sa * ct, st)
+    }
 }
 
 impl Request {
@@ -393,6 +413,7 @@ impl Request {
                 du,
                 dv,
             ],
+            radii: [9.4, 5.5],
             targets: [
                 pose.fox,
                 pose.duck,
@@ -424,12 +445,24 @@ impl Request {
             p[15] = with(field.falls[0], 0.);
             p[16] = with(field.falls[1], 0.);
             p[17] = with(field.vent, 0.);
+            projection.radii[0] = match field.species {
+                0 => 12.8,
+                7 | 8 => 5.8,
+                _ => 8.8,
+            };
+            if field.guest >= 0 {
+                projection.radii[1] = 7.1;
+            }
             projection.targets[4..].fill([-1e5; 2]);
             if field.species == 6 {
                 projection.targets[4] = projection.targets[3];
                 projection.targets[5] = projection.targets[3];
             }
-            projection.targets[3] = projection.targets[1];
+            projection.targets[3] = if field.guest < 0 && field.swim != 0. {
+                pixel(pose.shadows[2])
+            } else {
+                projection.targets[1]
+            };
         }
 
         projection
@@ -447,7 +480,11 @@ impl Projection {
     }
 
     pub fn hit(&self, at: [f32; 2]) -> Option<Shot> {
-        let scale = self.params[4][0] * self.composition[4] * 0.5;
+        self.hit_subject(at, true)
+    }
+
+    pub(crate) fn hit_subject(&self, at: [f32; 2], panorama: bool) -> Option<Shot> {
+        let scale = self.params[4][0] * self.composition[4] * self.composition[14] * 0.5;
         let minimum = if cfg!(target_os = "android") {
             26.
         } else {
@@ -460,16 +497,23 @@ impl Projection {
             (Shot::Fox, 4, 5, 9.),
             (Shot::Pond, 6, 7, 9.),
             (Shot::Cabin, 2, 2, 15.5),
-            (Shot::Fox, 0, 0, 10.),
-            (Shot::Pond, 1, 3, 9.),
+            (Shot::Fox, 0, 0, self.radii[0]),
+            (Shot::Pond, 1, 1, self.radii[1]),
+            (Shot::Pond, 3, 3, 3.7),
         ] {
+            // A large zoom must not turn the empty bridge or river into a pet target.
+            if !panorama && a >= 4 && !matches!(self.world, World::Island { .. }) {
+                continue;
+            }
+
             let [x, y] = self.targets[a];
             let dx = self.targets[b][0] - x;
             let dy = self.targets[b][1] - y;
             let dot = (at[0] - x) * dx + (at[1] - y) * dy;
             let t = (dot / (dx * dx + dy * dy).max(0.01)).clamp(0., 1.);
             let d = (at[0] - x - t * dx).hypot(at[1] - y - t * dy);
-            let score = d / (radius * scale).clamp(minimum, 84.);
+            let reach = (radius * scale).max(minimum);
+            let score = d / if panorama { reach.min(84.) } else { reach };
 
             if score < best {
                 best = score;
@@ -478,5 +522,41 @@ impl Projection {
         }
 
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoomed_hits_follow_the_animal_instead_of_the_whole_bridge() {
+        let r = Request {
+            size: [1440, 900],
+            logical: [1440., 900.],
+            clip: [0., 0., 1., 1.],
+            interactive: false,
+            panels: [None; 2],
+            world: World::Spruce,
+            camera: Shot::Fox.camera(),
+            time: 0.,
+            night: 0.,
+            enter: 1.,
+            gain: 1.,
+            offset: [0.; 2],
+            interaction: Interaction::default(),
+        };
+        let pose = Pose {
+            fox: [63., 66., 34.],
+            duck: [70., 22., 15.],
+            chick: [72., 14., 15.],
+            ..Pose::default()
+        };
+        let p = r.project(pose, &[32; 1296], None);
+        assert_eq!(p.hit_subject([720., 450.], false), Some(Shot::Fox));
+        assert_eq!(p.hit_subject([835., 450.], false), Some(Shot::Fox));
+        assert_eq!(p.hit_subject(p.targets[5], false), None);
+        assert_eq!(p.hit_subject([35., 65.], false), None);
+        assert_eq!(p.hit(p.targets[5]), Some(Shot::Fox));
     }
 }

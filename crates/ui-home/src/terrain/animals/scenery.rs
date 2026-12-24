@@ -2,7 +2,9 @@ use super::*;
 
 impl Rig<'_> {
     pub(super) fn songbird(&mut self, a: &Habitat, t: f32) -> V3 {
-        let f = (((t + 2.) % 12. - 4.) / 6.42).clamp(0., 1.);
+        self.actor = Actor::Lead;
+        let clock = self.clock(t - a.phase) + a.phase;
+        let f = (((clock + 2.) % 12. - 4.) / 6.42).clamp(0., 1.);
         let phase = 2. * PI * f * f * (3. - 2. * f);
         let fly = f32::sin(PI * f);
         let air = f32::min(1., fly * 4.);
@@ -18,15 +20,20 @@ impl Rig<'_> {
             .root
             .child(v(x, y, z + 1.9), -phase - 0.42, 0., 0.26 * air);
 
+        let e = self.express(body, air, air, false, 5.);
+        let mut feet = body;
+        feet.pos[2] += 1.92 * e.bounce;
+        let body = feet.torso(e, -1.7);
+
         #[expect(clippy::approx_constant, reason = "3.14 is a voxel dimension")]
         self.block(body, v(0., 0., 0.), v(4.9, 2.81, 3.14), 0x146592);
         self.block(body, v(0.39, 0., -0.84), v(4.24, 2.89, 1.73), 0xffb842);
 
         let head = body.child(
             v(1.72, 0., 1.52),
-            0.44 * f32::sin(2.56 * t),
-            -0.9 * (1. - air) * pulse(t * 2.9),
-            0.,
+            e.yaw,
+            e.pitch - 0.85 * (1. - air) * pulse(t * 2.9) * (1. - e.rest) * (1. - e.focus),
+            e.roll,
         );
 
         self.block(head, v(0., 0., 0.42), v(2.57, 2.62, 2.63), 0x245275);
@@ -37,12 +44,13 @@ impl Rig<'_> {
             self.block(
                 head,
                 v(0.61, s * 1.3, 0.58),
-                v(0.53, 0.28, 0.57 * blink(t)),
+                v(0.53, 0.28, 0.57 * e.eyes(blink(t))),
                 INK,
             );
             self.block(head, v(0.12, s * 1.33, -0.08), v(1.06, 0.26, 0.51), MILK);
 
-            let flap = air * (0.2 + f32::sin(16. * t)) - (1. - air) * 1.41;
+            let open = air.max(e.flutter);
+            let flap = open * (0.2 + f32::sin(16. * t)) - (1. - open) * 1.41;
             let wing = body.child(v(0., 1.36 * s, 1.), 0., 0., s * flap);
 
             self.block(wing, v(-0.28, 1.37 * s, 0.), v(3.35, 2.83, 0.68), 0x489dc3);
@@ -63,7 +71,7 @@ impl Rig<'_> {
                 );
             }
 
-            self.block(body, v(0.3, 0.8 * s, -1.64), v(0.48, 0.32, 0.8), 0xc37a29);
+            self.block(feet, v(0.3, 0.8 * s, -1.64), v(0.48, 0.32, 0.8), 0xc37a29);
         }
 
         focus
@@ -78,6 +86,7 @@ impl Rig<'_> {
         let body = a
             .root
             .child(v(x, y, z), -phase, 0.31 * f32::sin(t * 3.42), 0.);
+        self.illuminate(body.pos);
 
         self.block(body, v(0., 0., 0.), v(3.27, 2.43, 2.5), 0xffc12a);
 
@@ -103,6 +112,7 @@ impl Rig<'_> {
 
     pub(super) fn breeze(&mut self, parent: Joint, t: f32, origin: V3) {
         let mut part = parent.child(origin, 0., 0., 0.);
+        self.illuminate(part.pos);
 
         for n in 0..8 {
             let n = n as f32;
@@ -132,6 +142,7 @@ impl Rig<'_> {
             0.034 * f32::sin(t * 2.3),
             0.071 * f32::cos(t * 1.66),
         );
+        self.illuminate(body.pos);
         let focus = body.point(v(0., 0., 1.));
         if self.quads.is_none() {
             return focus;
@@ -179,6 +190,7 @@ impl Rig<'_> {
             0.,
         );
 
+        self.illuminate(rotor.pos);
         for k in 0..4 {
             let k = k as f32;
             let vane = rotor.child(v(0., 0., 0.), 0., k * PI * 0.5, 0.);
@@ -212,6 +224,7 @@ impl Rig<'_> {
         })
         .scaled(if grove { 1. } else { 0.53 });
 
+        self.illuminate(f.pos);
         for j in 0..9 {
             let j = j as f32;
             let phase = 2. * PI * j / 9.;

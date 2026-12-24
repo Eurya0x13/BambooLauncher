@@ -1,5 +1,5 @@
 //! Jobs copy their results out before another request reuses the shared voxel field.
-use super::{Quad, animals::Colony};
+use super::{Quad, animals::Colony, lighting::LightField};
 use image::RgbaImage;
 use std::sync::Mutex;
 
@@ -57,7 +57,11 @@ pub(super) struct Island {
 }
 
 impl Field {
-    pub(super) fn geometry(self, seed: u32, biome: u8) -> (Island, Vec<Quad>, Vec<u8>, Box<[u8]>) {
+    pub(super) fn geometry(
+        self,
+        seed: u32,
+        biome: u8,
+    ) -> (Island, Vec<Quad>, Vec<u8>, Box<[u8]>, LightField) {
         let mut columns = [0u8; 144 * 144];
         let mut heights = vec![0u8; 36 * 36];
         let mut quads = Vec::with_capacity(self.faces.len() / 17 + 2048);
@@ -103,7 +107,9 @@ impl Field {
             }
         }
 
+        let light = LightField::from_faces(&self.faces);
         let roots = super::dress::dress(
+            &light,
             seed,
             biome as usize,
             &self.faces,
@@ -119,6 +125,7 @@ impl Field {
             quads,
             roots,
             heights.into_boxed_slice(),
+            light,
         )
     }
 }

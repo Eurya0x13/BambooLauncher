@@ -7,21 +7,22 @@ impl Rig<'_> {
             return focus;
         }
 
-        let rest = m.rest;
+        let mut body = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
+        let e = self.express(body, m.hop, m.drive, false, 21.);
+        body.pos[2] += e.bounce * 2.6;
+
+        let rest = m.rest * (1. - e.focus);
         let sit = m.sit;
-        let yaw = m.yaw;
         let nibble = ease_walk((sit - 0.42) / 0.58);
         let chew = f32::sin(t * 6.1) * nibble;
         let bite = (0.5 + 0.5 * f32::cos(t * 1.27)) * nibble;
-        let body = a.root.child(v(m.x, m.y, m.z), yaw, 0., 0.);
-        let look = pulse(t * 0.95 + 0.75);
         let sway = m.drive * f32::sin(m.stride);
         let nose = if m.action == 4 {
             0.
         } else {
             rest * (1. - sit) * (0.5 + 0.5 * f32::sin(2.26 * t))
         };
-        let bob = 0.17 * f32::abs(sway) + 0.11 * f32::sin(t * 2.41);
+        let bob = 0.17 * f32::abs(sway) - 2.98 * e.rest;
         let mut torso = body.child(
             v(-1.3, 0., across(7.32, 4.42, sit) + bob),
             0.,
@@ -35,9 +36,11 @@ impl Rig<'_> {
             -0.05 * sway,
         );
 
+        torso = torso.torso(e, -3.94);
         torso.pos[2] += m.clearance(a, torso, v(-0.26, 0., -3.94), [5.4, 5.4], false);
         let bottom = 0.62 - across(3.84, 2.225, sit);
         let span = across(2.285, 4.75, sit);
+        bib = bib.torso(e, bottom);
         bib.pos[2] += m.clearance(a, bib, v(0., 0., bottom), [span, 5.7], false);
 
         self.block(torso, v(-0.26, 0., 0.), v(10.8, 10.8, 7.88), MILK);
@@ -53,7 +56,9 @@ impl Rig<'_> {
             self.block(bib, v(4.14 * sit, 0., -1.), v(1.64, 7.82, 5.06 * sit), OAT);
         }
 
-        let seat = a.root.child(v(a.x, a.y, a.z), -0.88, 0., 0.);
+        let mut seat = a.root.child(v(a.x, a.y, a.z), -0.88, 0., 0.);
+        self.illuminate(seat.pos);
+        seat.pos[2] += e.bounce * 2.6 * sit;
         let pickup = ease_walk((sit - 0.09) / 0.83);
         let grip = seat.child(
             v(
@@ -73,6 +78,7 @@ impl Rig<'_> {
         }
 
         for s in SIDES {
+            self.illuminate(seat.pos);
             let tip = grip.child(v(0., -7., 0.), 0.48 * s, 0., 0.57 * s * pickup);
 
             self.block(
@@ -82,6 +88,7 @@ impl Rig<'_> {
                 if s > 0. { 0x478644 } else { 0x78ad34 },
             );
 
+            self.illuminate(body.pos);
             let hy = 3.16 * s;
             let back = m.foothold(
                 1.,
@@ -99,7 +106,7 @@ impl Rig<'_> {
             // Avoid folding the thick hind leg flat into a raised paw.
             let pivot = -4.1 + sit * 2.;
             let lift = ((foot[0] - pivot).abs() * 0.61).max(1.16) * (1. - sit);
-            let hip = (5.73 - 4. * m.tilt).max(foot[2] + lift);
+            let hip = (5.73 - 4. * m.tilt + bob).max(foot[2] + lift);
 
             self.link(body, v(pivot, hy, hip), foot, 3.61, 3.46, INK);
             self.block(body, foot, v(4.3 + sit * 1.4, 3.68, 2.65 + sit), INK);
@@ -147,16 +154,16 @@ impl Rig<'_> {
             }
         }
 
-        let nod = 0.105 * f32::sin(1.2 * t) + 0.09 * chew - 0.14 * bite + 0.21 * look - 0.27 * nose;
+        let nod = e.pitch + 0.09 * chew - 0.14 * bite - 0.27 * nose;
         let mut head = bib.child(
             v(
                 across(4.4, 1.65, sit),
                 0.,
                 across(3.12, 7., sit) - 1.88 * nose,
             ),
-            0.24 * look + 0.09 * f32::sin(t * 1.8),
+            e.yaw * (1. - 0.58 * nibble * (1. - e.focus)),
             nod + 0.12 * sit,
-            0.072 * f32::sin(t * 1.55),
+            e.roll,
         );
 
         // The snout sweeps beyond the walking corridor as the bear turns.
@@ -166,7 +173,7 @@ impl Rig<'_> {
         self.block(head, v(6.31, 0., -0.9), v(0.86, 2.07, 1.2), INK);
         self.block(
             head,
-            v(5.98, 0., -3.1 + 0.29 * chew),
+            v(5.98, 0., -3.1 + 0.29 * chew - 0.82 * e.yawn),
             v(0.87, 2.46, 0.57),
             0x4c3137,
         );
@@ -176,7 +183,7 @@ impl Rig<'_> {
                 v(-1.8, s * 4.7, 4.),
                 0.16 * s,
                 0.,
-                s * (0.13 + 0.25 * pulse(t * 3.7 + s)),
+                s * (-0.26 + 0.29 * e.ear - 0.52 * e.rest),
             );
 
             self.block(ear, v(0., 0., 1.), v(2.85, 3.46, 3.6), INK);
@@ -192,7 +199,7 @@ impl Rig<'_> {
                 0x26252e,
             );
 
-            let h = blink(t);
+            let h = e.eyes(blink(t));
 
             self.block(
                 mask,
@@ -244,8 +251,10 @@ impl Rig<'_> {
         let hop = m.hop;
         let drive = m.drive;
         let stride = m.stride;
-        let rest = m.rest;
-        let floor = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
+        let mut floor = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
+        let e = self.express(floor, hop, drive, false, 13. * scale);
+        floor.pos[2] += e.bounce * 2.9 * scale;
+        let rest = m.rest * (1. - e.focus);
         let body = floor.scaled(scale);
         let hip = if rabbit {
             2.2
@@ -281,13 +290,18 @@ impl Rig<'_> {
             4.
         };
         let idle = 0.08 * f32::sin(t * 3.);
+        let fold = across(idle, -0.73 * hip, e.rest);
         let sway = drive * f32::sin(stride) * (1. - hop);
-        let mut weight = idle + 0.18 * f32::abs(sway) - m.crouch * 0.61;
+        let mut weight = fold + 0.18 * f32::abs(sway) - m.crouch * 0.61;
         let center = v(0., 0., hip + hide * 0.46 + weight);
         let mut lean = m.tilt;
-        let mut top = body.child(center, 0., lean, -0.06 * sway);
+        let spine = |pitch| {
+            body.child(center, 0., pitch, -0.06 * sway)
+                .torso(e, -hide * 0.5)
+        };
+        let mut top = spine(lean);
 
-        if sheep || cow || pig || goat || fox {
+        if sheep || cow || pig || goat || fox || e.rest > 0. {
             let bottom = -hide * if cow || pig { 0.5 } else { 0.525 };
             let half = [long * 0.5 + 0.11, girth * 0.5 + 0.06];
             let underside = |frame| m.clearance(a, frame, v(0., 0., bottom), half, false);
@@ -300,7 +314,7 @@ impl Rig<'_> {
                     m.clearance(a, top, point, [long * 0.18, girth * 0.5], false)
                 };
                 lean += ((edge(1.) - edge(-1.)) * 0.14).clamp(-0.42, 0.42);
-                top = body.child(center, 0., lean, -0.06 * sway);
+                top = spine(lean);
                 belly = underside(top);
             }
 
@@ -418,19 +432,21 @@ impl Rig<'_> {
         let survey = rest * (if m.action == 3 { 0.21 } else { 0.06 }) + alert * 0.39;
         let mut face = top.child(
             v(long * 0.48, 0., 1.73 + stretch - inspect * graze * 3.2),
-            0.22 * f32::sin(t * 1.72) - 0.3 * rest * f32::cos(t),
-            survey + 0.08 * f32::sin(t * 2.4) - graze * inspect - 0.65 * (lean - m.tilt),
-            0.08 * f32::cos(t * 2.2) - 0.36 * m.tilt,
+            e.yaw,
+            survey + e.pitch * (1. - inspect) - graze * inspect - 0.65 * (lean - m.tilt),
+            e.roll - 0.36 * m.tilt,
         );
         let color = if sheep { 0x735647 } else { coat };
         let span = if rabbit { 4.4 } else { 5.26 };
 
-        if goat || rabbit {
+        {
             let mut chin = m.clearance(a, face, v(0.4, 0., -2.25), [2.25, span * 0.5], false);
             if goat {
                 chin = chin.max(m.clearance(a, face, v(2.28, 0., -3.03), [0.7, 0.66], false));
             }
-            face.pos[2] += chin;
+            let snout = [if fox { 1.35 } else { 0.73 }, 1.34];
+            let nose = m.clearance(a, face, v(2.95, 0., -1.84), snout, false);
+            face.pos[2] += chin.max(nose);
         }
 
         self.block(face, v(0.4, 0., 0.), v(4.5, span, 4.5), color);
@@ -474,8 +490,8 @@ impl Rig<'_> {
             let ear = face.child(
                 v(-0.55, s * 1.89, 1.89),
                 0.,
-                0.1 + 0.2 * f32::sin(t * 2.3 + s),
-                -s * (0.18 + 0.37 * pulse(t * 4.46 + s)),
+                0.1 + 0.72 * e.rest,
+                -s * (0.32 - 0.29 * e.ear + 0.35 * e.rest),
             );
             let length = if rabbit {
                 5.4
@@ -511,7 +527,7 @@ impl Rig<'_> {
                 );
             }
 
-            let h = blink(t);
+            let h = e.eyes(blink(t));
 
             self.block(face, v(2.7, s * 1.85, 0.36), v(0.36, 1.1, 1.11 * h), INK);
             self.block(face, v(2.9, s * 1.69, 0.53), v(0.17, 0.31, 0.34 * h), MILK);
@@ -532,8 +548,8 @@ impl Rig<'_> {
         };
         let tail = top.child(
             v(-long * 0.46, 0., 0.5),
-            0.55 * f32::sin(t * 2.65),
-            lift,
+            e.tail + across(0.18 * f32::sin(t * 2.65), 1.18, e.rest),
+            across(lift, 0.17, e.rest),
             0.,
         );
 
@@ -551,8 +567,8 @@ impl Rig<'_> {
                 );
                 tip = tip.child(
                     v(-1.67, 0., 0.),
-                    0.16 * f32::sin(t * 2.36 - n as f32 * 0.56),
-                    -0.28,
+                    across(0.16 * f32::sin(t * 2.36 - n as f32 * 0.56), 0.59, e.rest),
+                    across(-0.28, -0.14, e.rest),
                     0.,
                 );
             }
@@ -574,15 +590,21 @@ impl Rig<'_> {
             return focus;
         }
 
-        let root = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
+        let mut root = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
+        let e = self.express(root, m.hop, m.drive, false, 9.);
+        root.pos[2] += e.bounce * 2.3;
         let step = f32::sin(m.stride) * m.drive * (1. - m.hop);
         let size = if n != 0. { 0.62 } else { 1. };
         let body = root
             .child(v(0., 0., 0.17 * f32::abs(step)), 0., m.tilt * 0.46, 0.)
             .scaled(size);
 
+        let feet = body;
+        let body = body
+            .child(v(0., 0., -1.56 * e.rest), 0., 0., 0.)
+            .torso(e, 1.85);
         for s in SIDES {
-            let foot = body.child(v(0., s * 0.87, 2.12), 0., s * step * 0.52, 0.);
+            let foot = feet.child(v(0., s * 0.87, 2.12), 0., s * step * 0.52, 0.);
 
             self.block(foot, v(0., 0., -0.94), v(0.54, 0.58, 1.88), 0xffae30);
             self.block(foot, v(0.34, 0., -1.79), v(1.47, 0.65, 0.4), 0xf28417);
@@ -609,9 +631,9 @@ impl Rig<'_> {
 
         let head = body.child(
             v(1.9, 0., 4.65 + 0.25 * step),
-            0.3 * f32::sin(t * 2.81),
-            -0.18 * m.drive - 1.25 * m.rest * pulse(t * 3.4 + n),
-            0.,
+            e.yaw,
+            e.pitch - 0.18 * m.drive - 1.25 * m.rest * pulse(t * 3.4 + n) * (1. - e.focus),
+            e.roll,
         );
 
         self.block(
@@ -628,7 +650,12 @@ impl Rig<'_> {
         }
 
         for s in SIDES {
-            self.block(head, v(1.78, s * 1.21, 1.95), v(0.4, 0.54, 0.61), INK);
+            self.block(
+                head,
+                v(1.78, s * 1.21, 1.95),
+                v(0.4, 0.54, 0.61 * e.eyes(blink(t))),
+                INK,
+            );
         }
 
         focus

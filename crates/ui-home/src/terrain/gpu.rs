@@ -1,7 +1,11 @@
 //! Isolated, offscreen wgpu pass. The device and all staging resources live on the
 //! scene worker. GPUI only sees a completed RenderImage, never a GPU queue wait.
+use super::lighting::LightField;
 use super::regions::{Rect, Regions};
-use super::{Projection, Quad, Request, World, animals::Animals};
+use super::{
+    Projection, Quad, Request, World,
+    animals::{Animals, WorldBrain},
+};
 use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use std::{
@@ -160,6 +164,7 @@ fn group(
 }
 
 struct Mesh {
+    light: Box<LightField>,
     island: Option<super::generator::Island>,
     heights: Box<[u8]>,
     quads: gpu::Buffer,
@@ -207,6 +212,7 @@ pub struct Renderer {
     composition: gpu::Buffer,
     animals: gpu::Buffer,
     joints: Vec<Quad>,
+    brain: WorldBrain,
     meshes: Vec<(World, Mesh)>,
     world: Option<World>,
     targets: Vec<Targets>,
@@ -336,6 +342,7 @@ impl Renderer {
             composition,
             animals,
             joints: Vec::with_capacity(MAX_BOX_FACES),
+            brain: WorldBrain::step_deterministic(0, 0.),
             meshes: Vec::new(),
             world: None,
             targets: Vec::with_capacity(2),
@@ -346,8 +353,14 @@ impl Renderer {
         if let World::Island { seed, biome } = world {
             let field = super::generator::field(seed, biome);
             ensure!(!field.faces.is_empty(), "Island face budget exceeded");
-            let (island, quads, roots, heights) = field.geometry(seed, biome);
-            return self.upload(heights, &roots, bytemuck::cast_slice(&quads), Some(island));
+            let (island, quads, roots, heights, light) = field.geometry(seed, biome);
+            return self.upload(
+                light,
+                heights,
+                &roots,
+                bytemuck::cast_slice(&quads),
+                Some(island),
+            );
         }
 
         let mut bytes = Vec::with_capacity(1_400_000);
@@ -358,11 +371,14 @@ impl Renderer {
             .get(36 * 36 + 288 * 288..)
             .context("Missing terrain")?;
         let (heights, rest) = bytes.split_at(36 * 36);
-        self.upload(heights.into(), &rest[..288 * 288], data, None)
+        let quads = bytemuck::try_cast_slice(data).map_err(|_| anyhow::anyhow!("Invalid mesh"))?;
+        let light = LightField::from_quads(quads);
+        self.upload(light, heights.into(), &rest[..288 * 288], data, None)
     }
 
     fn upload(
         &self,
+        light: LightField,
         heights: Box<[u8]>,
         shadow: &[u8],
         data: &[u8],
@@ -455,6 +471,7 @@ impl Renderer {
             });
 
         Ok(Mesh {
+            light: Box::new(light),
             heights,
             island,
             quads,
@@ -568,6 +585,11 @@ impl Renderer {
                 self.load(request.world)?
             };
 
+            let seed = match request.world {
+                World::Island { seed, .. } => seed,
+                world => world.index() as u32,
+            };
+            self.brain = WorldBrain::step_deterministic(seed, request.time);
             self.meshes.insert(0, (request.world, mesh));
             self.meshes.truncate(3);
         }
@@ -579,24 +601,33 @@ impl Renderer {
         }
 
         let mesh = &self.meshes[0].1;
-        let pose = if let Some(island) = &mesh.island {
-            let phase = 1. - request.enter;
-            island.colony.draw(
-                request.time,
-                request.camera.yaw + 0.62 * phase,
-                request.camera.tilt + 0.09 * phase,
-                &mut self.joints,
-            )
-        } else {
-            Animals {
-                quads: &mut self.joints,
-                world: request.world,
-                time: request.time,
-            }
-            .pose(request.camera.weights.iter().sum())
-        };
-        ensure!(self.joints.len() <= MAX_BOX_FACES);
+        let colony = mesh.island.as_ref().map(|island| &island.colony);
+        let snow = colony.map_or(request.world == World::Frost, |a| a.bio == 1);
+        self.brain.tick(
+            request.time,
+            request.interaction,
+            request.night,
+            colony,
+            snow,
+        );
+
+        let view = request.camera.viewer_dir(request.enter);
+        let pose = Animals {
+            quads: &mut self.joints,
+            world: request.world,
+            time: request.time,
+            light: &mesh.light,
+            brain: &mut self.brain,
+        }
+        .pose(view, colony);
         let mut projection = request.project(pose, &mesh.heights, mesh.island.as_ref());
+        let [right, up] = [0, 1].map(|k| {
+            let [x, y, z, _] = projection.params[k];
+            [x, y, z]
+        });
+        projection.params[13][3] = self.brain.emit(&mut self.joints, right, up);
+        ensure!(self.joints.len() <= MAX_BOX_FACES);
+
         if !t.snapshot {
             projection.composition[0] = 1.;
         }
@@ -787,6 +818,7 @@ mod tests {
     fn panel_mask_matches_full_frame_in_every_visible_strip() -> Result<()> {
         let mut renderer = Renderer::new()?;
         let mut request = Request {
+            interaction: Default::default(),
             size: [1280, 1030],
             logical: [1280., 1030.],
             clip: [0., 0., 1., 1.],
