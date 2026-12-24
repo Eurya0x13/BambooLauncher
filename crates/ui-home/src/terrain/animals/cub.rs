@@ -25,6 +25,13 @@ impl Cub {
             9 => ([7.0, 5.1, 4.8], [5.1, 6.3, 4.9], 3.2, 0xffefd8, 0xad8062),
             10 => ([8.0, 6.4, 5.5], [5.7, 7.5, 5.4], 3.35, MILK, 0x835548),
             11 => ([6.7, 5.7, 4.7], [5.4, 6.8, 4.8], 2.5, 0xffb8b2, 0xe87f86),
+            FOAL => (
+                [7.8, 5.56, 5.1],
+                [5.5, 6.58, 5.48],
+                3.49,
+                0xd48b56,
+                0x734332,
+            ),
             15 => ([6.0, 4.6, 3.8], [5.4, 6.2, 4.8], 2.4, 0xf7b365, 0xc77743),
             _ => {
                 let (orange, cinnamon) = match kind {
@@ -64,7 +71,7 @@ impl Cub {
     }
 
     pub fn hoof(self) -> bool {
-        matches!(self.kind, 4 | 9..=11)
+        matches!(self.kind, 4 | 9..=11 | FOAL)
     }
 
     pub fn paw(self) -> u32 {
@@ -115,6 +122,11 @@ impl Rig<'_> {
                     cub.back,
                 );
                 self.block(joint, v(-1.6, 0., 2.37), v(2.19, d * 0.84, 1.), cub.back);
+            }
+            FOAL => {
+                let mane = joint.child(v(2.26, 0., 1.96), 0., 0.45, 0.);
+                self.block(mane, [0.; 3], v(3.11, 4.17, 2.71), cub.coat);
+                self.block(mane, v(-1.35, 0., 1.13), v(2.12, 1.49, 1.29), cub.back);
             }
             15 => {
                 for x in [-1.6, -0.26, 1.08] {
@@ -169,6 +181,11 @@ impl Rig<'_> {
             self.block(beard, v(0., 0., -1.37), v(1.14, 0.94, 1.29), CREAM);
         } else if cub.kind == 10 {
             self.block(head, v(0.85, -1.83, 1.5), v(4.15, 2.44, 1.85), cub.back);
+        } else if cub.kind == FOAL {
+            self.block(head, v(front, 0., 0.81), v(0.20, 1.03, 2.82), CREAM);
+            let fringe = head.child(v(1.03, -0.24, 2.69), -0.26, -0.13, 0.);
+            self.block(fringe, [0.; 3], v(3.65, 2.94, 1.27), cub.back);
+            self.block(fringe, v(1.52, 0.91, -0.27), v(1.25, 1.24, 1.14), cub.back);
         } else if cub.kind == 15 {
             for i in [-1., 0., 1.] {
                 let spot = v(front - 0.39, 0.64 * i, 1.54 + i * i * 0.22);
@@ -195,16 +212,32 @@ impl Rig<'_> {
             self.cub_ear(head, cub, e, t, side);
         }
 
-        if matches!(cub.kind, 10 | 11) {
+        if cub.kind == FOAL {
+            // The blaze continues down a tapered bridge to a soft, mobile lower lip.
+            let jaw = head.child(v(front - 0.52, 0., -1.18), 0., -0.17, 0.);
+            self.block(jaw, v(0.86, 0., 0.), v(1.98, 2.21, 1.63), CREAM);
+            self.block(jaw, v(1.83, 0., -0.14), v(0.76, 2.46, 1.15), 0x986150);
+            self.block(
+                jaw,
+                v(1.31, 0., -0.76 - 0.23 * e.chew),
+                v(1.54, 1.93, 0.39),
+                cub.back,
+            );
+
+            for side in SIDES {
+                let nostril = jaw.child(v(2.2, side * 0.74, 0.06), 0., 0., side * 0.38);
+                self.block(nostril, [0.; 3], v(0.13, 0.40, 0.25), COCOA);
+            }
+        } else if matches!(cub.kind, 10 | 11) {
             let pink = if cub.kind == 11 { cub.back } else { 0xf2b6a2 };
-            let muzzle = v(front + 0.32, 0., -1.29);
+            let muzzle = v(front + 0.32, 0.082 * e.chew, -1.29 + 0.11 * e.chew);
             self.block(head, muzzle, v(1.07, 2.66, 1.21), pink);
             self.block(head, muzzle, v(1.15, 2.28, 1.52), pink);
 
             for side in SIDES {
                 self.block(
                     head,
-                    v(front + 0.94, side * 0.59, -1.24),
+                    v(front + 0.94, muzzle[1] + side * 0.59, muzzle[2] + 0.05),
                     v(0.16, 0.37, 0.52),
                     COCOA,
                 );
@@ -217,7 +250,8 @@ impl Rig<'_> {
             };
             let reach = if small { 0.74 } else { 1.35 };
             let size = if small { 0.76 } else { 1. };
-            let snout = head.child(v(front - 0.25, 0., -1.24), 0., 0.11, 0.);
+            let muzzle = v(front - 0.25 + 0.09 * e.sniff, 0., -1.24 + 0.13 * e.sniff);
+            let snout = head.child(muzzle, 0., 0.11 + 0.11 * e.chew, 0.);
             self.block(snout, v(reach * 0.5, 0., 0.), v(reach, 2.21, 1.17), CREAM);
             self.block(
                 snout,
@@ -225,6 +259,12 @@ impl Rig<'_> {
                 v(0.45, 0.95 * size, 0.62 * size),
                 nose,
             );
+
+            if e.lick > 0.01 {
+                let tongue = snout.child(v(reach, 0., -0.33), 0., -0.73, 0.);
+                let len = 0.9 * e.lick;
+                self.block(tongue, v(len * 0.5, 0., 0.), v(len, 0.53, 0.26), 0xe47881);
+            }
 
             if e.yawn > 0.01 {
                 let jaw = snout.child(v(0., 0., -0.46), 0., -0.53 * e.yawn, 0.);
@@ -247,7 +287,23 @@ impl Rig<'_> {
     fn cub_ear(&mut self, head: Joint, cub: Cub, e: Expression, t: f32, side: f32) {
         let [_, d, h] = cub.head;
         let twitch = pulse(t * 2.25 + side * 0.32) * (1. - e.rest);
-        let tilt = 0.23 * e.ear + 0.13 * twitch - 0.53 * e.rest;
+        let mut tilt = 0.23 * e.ear + 0.13 * twitch - 0.53 * e.rest;
+        if cub.kind == 3 {
+            // Even an alert ear has to clear its folded neighbour.
+            tilt = tilt.min(0.17);
+        }
+        if cub.kind == FOAL {
+            let ear = head.child(
+                v(-0.72, side * d * 0.28, h * 0.41),
+                -side * 0.16,
+                0.21,
+                side * (tilt - 0.29),
+            );
+            self.block(ear, v(0., 0., 0.89), v(1.19, 1.34, 2.6), cub.back);
+            self.block(ear, v(0., 0., 2.16), v(0.86, 0.89, 0.67), cub.back);
+            self.block(ear, v(0.56, 0., 1.13), v(0.19, 0.88, 1.59), 0xf6ab93);
+            return;
+        }
         if cub.hoof() {
             let ear = head.child(
                 v(-0.48, side * d * 0.39, h * 0.31),
@@ -291,7 +347,12 @@ impl Rig<'_> {
             self.block(ear, v(0., 0., 1.36), v(1.37, 1.68, 3.59), cub.coat);
             self.block(ear, v(0.69, 0., 1.57), v(0.18, 0.91, 2.86), BLUSH);
 
-            let fold = if side > 0. { -1.15 } else { 0.12 };
+            let radar = e.ear.clamp(0., 1.);
+            let fold = if side > 0. {
+                -1.15 + 1.08 * radar
+            } else {
+                0.12
+            };
             let tip = ear.child(v(0., 0., 2.74), 0., fold, -0.21 * side);
             self.block(tip, v(0., 0., 0.84), v(1.25, 1.42, 2.18), cub.coat);
             self.block(tip, v(0.65, 0., 0.71), v(0.18, 0.81, 1.69), BLUSH);
@@ -347,11 +408,16 @@ impl Rig<'_> {
                     self.block(tail, center, v(1.97, width, width), tint);
                 }
 
+                let tip = if cat && i == 2 {
+                    0.28 * (t * 1.7).sin() * e.rest
+                } else {
+                    0.
+                };
                 let curl = if cat { -0.39 } else { -0.14 };
                 tail = tail.child(
                     v(-1.51, 0., 0.),
                     across(0.13 * (t * 2.72 - i as f32 * 0.46).sin(), 0.56, e.rest),
-                    across(curl, -0.16, e.rest),
+                    across(curl, -0.16, e.rest) + tip,
                     0.,
                 );
             }
@@ -369,6 +435,11 @@ impl Rig<'_> {
                 );
                 curl = curl.child(v(-0.04, len, 0.), 0., 0., 1.16);
             }
+        } else if cub.kind == FOAL {
+            let hang = across(0.68, 0.14, e.rest) - raise;
+            let plume = top.child(hinge, e.tail + 0.21 * wave, hang, 0.);
+            self.block(plume, v(-1.13, 0., 0.), v(2.67, 1.31, 1.38), cub.back);
+            self.block(plume, v(-2.5, 0., 0.), v(2.29, 1.87, 1.82), COCOA);
         } else if cub.kind == 10 {
             let pitch = across(0.92, 0.43, e.rest) - raise;
             let tuft = top.child(hinge, e.tail, pitch, 0.);

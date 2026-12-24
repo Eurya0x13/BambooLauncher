@@ -7,11 +7,16 @@ mod contact;
 mod cub;
 #[cfg(test)]
 mod figurines;
+mod flight;
 mod fx;
 mod herd;
 mod life;
+mod posture;
+mod pounce;
 mod scenery;
 mod shore;
+mod social;
+mod swim;
 mod trail;
 mod valley;
 mod wild;
@@ -171,6 +176,7 @@ impl Joint {
 
 const SIDES: [f32; 2] = [-1., 1.];
 const BRIDGE_SCALE: f32 = 0.81;
+const FOAL: usize = 17;
 const ABSENT: V3 = [-300.; 3];
 const GLAZE: u32 = 1 << 24;
 const INK: u32 = 0x2b2228;
@@ -246,7 +252,9 @@ impl<'a> Rig<'a> {
         self.brain
             .as_deref_mut()
             .map_or_else(Expression::default, |brain| {
-                brain.react(self.actor, frame, hop, drive, wet, height)
+                let mut pose = brain.react(self.actor, frame, hop, drive, wet, height);
+                brain.encounter.greet(self.actor, &mut pose);
+                pose
             })
     }
 
@@ -271,6 +279,9 @@ impl<'a> Rig<'a> {
     fn step(&self, path: &Path, time: f32, delay: f32) -> Step {
         let mut step = path.return_home(self.clock(time) - delay, self.turn());
         step.drive *= self.pace();
+        if let Some(brain) = self.brain.as_ref() {
+            brain.encounter.turn(self.actor, &mut step);
+        }
         step
     }
 
@@ -387,6 +398,11 @@ impl std::ops::Deref for Colony {
 impl Colony {
     pub fn new(seed: u32, biome: u8, values: &[f32], paths: &[u8], columns: &[u8; 20736]) -> Self {
         let mut field = wild::habitat(values, biome as i32);
+
+        if field.species == 8 {
+            field.z += flight::BOUGH_HEIGHT;
+        }
+
         let deck = (field.scene == 3).then_some([field.x, field.y]);
         let heights = paths[80..1376].try_into().unwrap();
         let path = |k: usize, kind: usize, lane| {

@@ -1,9 +1,9 @@
 //! Island actors, camera views, flight paths, and swimming lanes.
 use super::{ABSENT, Joint, Path, across};
 
-const ISLAND_SPECIES: [&str; 17] = [
+const ISLAND_SPECIES: [&str; 18] = [
     "熊猫", "雪狐", "沙狐", "兔子", "绵羊", "赤狐", "海鸥", "水鸟", "林鸟", "山羊", "奶牛", "小猪",
-    "鸡群", "青蛙", "海龟", "猫咪", "灰狼",
+    "鸡群", "青蛙", "海龟", "猫咪", "灰狼", "小马",
 ];
 
 const LANDMARKS: [&str; 8] = [
@@ -21,6 +21,7 @@ struct PoolPoint {
 struct Pool {
     pub points: Vec<PoolPoint>,
     pub length: f32,
+    spacing: f32,
 }
 
 pub struct Habitat {
@@ -98,19 +99,37 @@ impl Habitat {
         delta / 25.0
     }
 
-    pub fn paddle(&self, t: f32, n: f32) -> [f32; 3] {
+    pub(super) fn wake(&self, t: f32, yaw: f32) -> super::swim::Wake {
+        let unit = self.pool.as_ref().map_or(1., |p| p.spacing).max(0.1);
+        super::swim::Wake {
+            station: Pool::distance(t) / unit,
+            yaw,
+            delay: unit / Pool::SPEED,
+            river: false,
+        }
+    }
+
+    pub fn reserve_water(&self, mut reserve: impl FnMut(f32, f32)) {
+        if let Some(pool) = &self.pool {
+            for p in &pool.points {
+                let [x, y, _] = self.point(p.x, p.y, 15.);
+                reserve(x, y);
+            }
+        }
+    }
+
+    pub fn paddle(&self, t: f32, gaps: f32) -> [f32; 3] {
         let Some(pool) = self.pool.as_ref() else {
             return [self.px, self.py, 0.];
         };
-
-        pool.at(t, -n * pool.spacing())
+        pool.at(t, -gaps * pool.spacing)
     }
 
     pub(super) fn fish_lane(&self, t: f32, n: f32) -> [f32; 3] {
         if let Some(pool) = &self.pool {
             // The three ducks share one clock. Leap in the open arc between
             // the last duckling and the leader, even as they settle for sleep.
-            let open = pool.length - 2. * pool.spacing();
+            let open = pool.length - 2. * pool.spacing;
             return pool.at(t, (0.39 + 0.22 * n) * open);
         }
 
@@ -136,13 +155,40 @@ impl Habitat {
 }
 
 impl Pool {
-    fn spacing(&self) -> f32 {
-        // Space bills clear of the preceding tail, even on a tight inner bend.
-        10.75f32.min(self.length * 0.32)
+    const SPEED: f32 = 6.72;
+
+    fn distance(t: f32) -> f32 {
+        t * Self::SPEED + 2.47 * (t * 1.19).sin()
+    }
+
+    fn new(points: Vec<PoolPoint>, length: f32) -> Self {
+        let limit = (length * 0.32).min(15.);
+        let mut pool = Self {
+            points,
+            length,
+            spacing: 10.75f32.min(limit),
+        };
+
+        // Distance along the shore overestimates clearance on a hairpin.
+        // Bake the smallest gap that leaves room even at full compression.
+        while pool.spacing < limit {
+            let gap = pool.spacing * super::swim::MIN_GAP;
+            let tight = pool.points.iter().any(|p| {
+                let [x, y] = pool.along(p.s - gap);
+                (p.x - x).hypot(p.y - y) < 7.2
+            });
+            if !tight {
+                break;
+            }
+
+            pool.spacing = (pool.spacing + 0.5).min(limit);
+        }
+
+        pool
     }
 
     fn at(&self, t: f32, offset: f32) -> [f32; 3] {
-        let s = t * 6.72 + 2.47 * (t * 1.19).sin() + offset;
+        let s = Self::distance(t) + offset;
         let [x, y] = self.along(s);
         let [u, v] = self.along(s - 1.96);
         let [f, g] = self.along(s + 1.96);
@@ -614,5 +660,5 @@ fn swimming_lane(a: &mut Habitat, columns: &[u8; 20736]) {
     let first = points[0];
     let last = points[SAMPLES - 1];
     length += (first.x - last.x).hypot(first.y - last.y);
-    a.pool = Some(Pool { points, length });
+    a.pool = Some(Pool::new(points, length));
 }

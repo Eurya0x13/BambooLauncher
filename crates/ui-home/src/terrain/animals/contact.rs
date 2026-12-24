@@ -180,6 +180,11 @@ impl Motion<'_> {
         rise
     }
 
+    pub fn edge_clearance(&self, a: &Habitat, [x, y, z]: V3) -> f32 {
+        let [x, y, _] = a.point(x, y, z);
+        self.support([x, y], 0.26, 2.1, 15., true, 7.) - z + 0.08
+    }
+
     pub fn look_ahead(&self, x: f32, y: f32) -> f32 {
         // Use a gradual approach to avoid flicking the head between adjacent steps.
         self.support([x, y], 1.35, 7.2, 15., true, 7.)

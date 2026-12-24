@@ -6,7 +6,18 @@ const HONEY: u32 = 0xf5b448;
 const BEAK: u32 = 0xffa34b;
 
 impl Rig<'_> {
-    pub(super) fn waterfowl(&mut self, body: Joint, e: Expression, t: f32, n: f32) {
+    pub(super) fn waterfowl(&mut self, body: Joint, mut e: Expression, t: f32, n: f32) {
+        let swim = self.swimming(n as usize);
+        let angle = -115.0_f32.to_radians() * swim.dive;
+        let rise = 0.84 * (1. - angle.cos());
+        let body = body.child(v(0., 0., rise), 0., angle, swim.shake * 0.14);
+
+        e.yaw = e.yaw * (1. - swim.dive) + swim.shake * 0.59;
+        e.pitch *= 1. - swim.dive;
+        e.focus = e.focus.max(swim.dive);
+        e.flutter = e.flutter.max(0.58 * swim.shake.abs());
+
+        self.diving_feet(body, t, swim.dive);
         let body = body.torso(e, 0.);
         let small = n != 0.;
         let plumage = if small { DOWN } else { MILK };
@@ -44,7 +55,15 @@ impl Rig<'_> {
         }
     }
 
-    pub(super) fn tit(&mut self, feet: Joint, e: Expression, t: f32, air: f32, blue: u32) {
+    pub(super) fn tit(
+        &mut self,
+        feet: Joint,
+        e: Expression,
+        t: f32,
+        air: f32,
+        brake: f32,
+        blue: u32,
+    ) {
         let body = feet.torso(e, -1.27);
         let tail = body.child(v(-1.07, 0., 0.1), e.tail, -0.29 + 0.16 * e.ear, 0.);
         let peck = (1. - air) * pulse(t * 2.9) * (1. - e.rest) * (1. - e.focus);
@@ -67,15 +86,17 @@ impl Rig<'_> {
         self.block(head, v(1.4, 0., -0.35), v(0.58, 0.63, 0.29), BEAK);
 
         let open = air.max(e.flutter);
-        let beat = 17. * t;
+        let beat = 29. * t;
         for s in SIDES {
             let tuft = head.child(v(-0.26, s * 0.19, 1.02), s * 0.27, 0.63 + 0.2 * e.ear, 0.);
             self.block(tuft, v(0., 0., 0.15), v(0.36, 0.3, 0.71 + s * 0.16), blue);
             self.block(head, v(-0.32, s * 1.27, 0.43), v(0.94, 0.28, 1.03), blue);
 
-            let flap = across(-1.42, 0.2 + beat.sin(), open);
+            let beat_angle = across(0.2 + beat.sin(), 0.36, brake);
+            let flap = across(-1.42, beat_angle, open);
             let span = across(1.29, 1.84, open);
-            let wing = body.child(v(-0.36, s * 1.13, 0.67), 0., -0.28, s * flap);
+            let anchor = v(-0.36, s * 1.13, 0.67);
+            let wing = body.child(anchor, -0.33 * brake * s, -0.28, s * flap);
             self.block(
                 wing,
                 v(-0.21, s * span * 0.47, 0.),
@@ -90,7 +111,8 @@ impl Rig<'_> {
             );
 
             if open > 0.04 {
-                let wrist = wing.child(v(-0.4, s * 1.58, 0.), 0.12 * s, 0., s * 0.42 * beat.cos());
+                let twist = s * 0.42 * beat.cos() * (1. - brake);
+                let wrist = wing.child(v(-0.4, s * 1.58, 0.), 0.12 * s, 0., twist);
                 self.block(
                     wrist,
                     v(0., s * open, 0.),
@@ -99,7 +121,8 @@ impl Rig<'_> {
                 );
             }
 
-            let foot = feet.child(v(0.14, s * 0.5, -1.), 0., -air * 1.21, 0.);
+            let tuck = -air * 1.21 + 1.36 * brake;
+            let foot = feet.child(v(0.14, s * 0.5, -1.), 0., tuck, 0.);
             self.block(foot, v(0., 0., -0.21), v(0.28, 0.21, 0.52), 0x714737);
             self.block(foot, v(0.11, 0., -0.49), v(0.67, 0.28, 0.2), 0xe39b4f);
         }

@@ -118,6 +118,7 @@ impl Field {
             colony.scene,
             &mut quads,
         );
+        colony.add_perch(&light, &mut quads);
         let lights = [13, 16, 9].map(|i| self.anchors[i..i + 3].try_into().unwrap());
 
         (

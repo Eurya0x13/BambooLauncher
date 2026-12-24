@@ -56,6 +56,14 @@ impl FxPool {
             Kind::Splash => 9,
             Kind::Heart => 3,
         };
+        self.spray(kind, at, snowy, count);
+    }
+
+    pub fn landing(&mut self, at: V3, snowy: bool) {
+        self.spray(Kind::Dust, at, snowy, 3);
+    }
+
+    fn spray(&mut self, kind: Kind, at: V3, snowy: bool, count: usize) {
         for index in 0..count {
             if self.count == LIMIT {
                 break;

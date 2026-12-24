@@ -3,26 +3,14 @@ use super::*;
 impl Rig<'_> {
     pub(super) fn songbird(&mut self, a: &Habitat, t: f32) -> V3 {
         self.actor = Actor::Lead;
-        let clock = self.clock(t - a.phase) + a.phase;
-        let f = (((clock + 2.) % 12. - 4.) / 6.42).clamp(0., 1.);
-        let phase = 2. * PI * f * f * (3. - 2. * f);
-        let fly = f32::sin(PI * f);
-        let air = f32::min(1., fly * 4.);
-        let x = a.x + 17. * f32::sin(phase);
-        let y = a.y - 20. * (1. - f32::cos(phase));
-        let z = a.z + 18. * fly + 0.26 * f32::sin(t * 16.) * air + a.lift(phase) * air;
+        let clock = self.clock(t - a.phase);
+        let flight = flight::Flight::orbit(clock, a);
+        let [x, y, z] = flight.feet;
         let focus = a.point(x, y, z + 2.);
-        if self.quads.is_none() {
-            return focus;
+
+        if self.quads.is_some() {
+            self.perch_bird(a.root, flight, t, 1.24, 0x4c86ab);
         }
-
-        let mut feet = a
-            .root
-            .child(v(x, y, z + 1.59 * 1.24), -phase - 0.42, 0., 0.26 * air);
-        let e = self.express(feet, air, air, false, 5.);
-
-        feet.pos[2] += 1.92 * e.bounce;
-        self.tit(feet.scaled(1.24), e, t, air, 0x4c86ab);
 
         focus
     }

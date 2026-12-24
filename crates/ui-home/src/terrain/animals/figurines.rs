@@ -1,7 +1,7 @@
 //! Check the emitted boxes, including the faces used by the actual scene shader.
 use super::*;
 
-const WALKERS: [usize; 10] = [1, 2, 3, 4, 5, 9, 10, 11, 15, 16];
+const WALKERS: [usize; 11] = [1, 2, 3, 4, 5, 9, 10, 11, 15, 16, FOAL];
 
 pub(super) fn corners(q: &Quad) -> impl Iterator<Item = V3> + '_ {
     [[0., 0.], [1., 0.], [0., 1.], [1., 1.]]
@@ -397,4 +397,96 @@ fn a_tilted_hoof_clears_the_planks_after_its_sole_reaches_the_bank() {
             }
         }
     }
+}
+
+#[test]
+fn whiskers_tails_and_resting_paws_clear_terrace_edges() {
+    use crate::terrain::{Interaction, Shot};
+
+    // A step just outside the planted feet can catch a turning face or a sleeping arm.
+    for (seed, biome, id, start, frames, kind) in [
+        (3_642_887_477, 0, Actor::Guest, 42. * 0.827, 210, 15),
+        (3_037_841_617, 2, Actor::Lead, 63. * 0.827, 295, FOAL),
+        (3_928_544_385, 0, Actor::Guest, 41. * 0.827, 250, 15),
+        (3_928_544_385, 0, Actor::Lead, 41. * 0.827, 590, 0),
+    ] {
+        let (world, ..) = crate::terrain::generator::field(seed, biome).geometry(seed, biome);
+        let a = &world.colony;
+        let (path, scale, shot) = if id == Actor::Lead {
+            assert_eq!(a.species, kind);
+            (a.track.as_ref().unwrap(), 0.93, Shot::Fox)
+        } else {
+            assert_eq!(a.guest as usize, kind);
+            (a.visit.as_ref().unwrap(), 0.83, Shot::Pond)
+        };
+        let mut out = Vec::new();
+        let mut brain = WorldBrain::step_deterministic(seed, start);
+        let input = Interaction {
+            attention: Some(shot),
+            viewer_dir: v(0.8, 0.4, 0.21),
+            ..Interaction::default()
+        };
+
+        for frame in 0..frames {
+            let t = start + frame as f32 / 20.;
+            let night = f32::from(frame >= 520);
+            brain.tick(t, input, night, Some(a), false);
+            out.clear();
+            let mut rig = Rig {
+                actor: id,
+                brain: Some(&mut brain),
+                quads: Some(&mut out),
+                view: v(0., 0., -1.),
+                ..Rig::default()
+            };
+            let m = Motion {
+                step: rig.step(path, t, 0.),
+                path,
+            };
+            if kind == 0 {
+                rig.bamboo_bear(a, &m, t + a.phase);
+            } else {
+                rig.walker(a, t + a.phase, kind, &m, scale);
+            }
+
+            for [x, y, z] in out.iter().flat_map(corners) {
+                let [x, y, _] = a.point(x, y, z);
+                let ground = f32::from(path.surface(x, y));
+                assert!(z >= ground - 0.026, "{seed} frame {frame}: {z} vs {ground}");
+            }
+        }
+    }
+}
+
+#[test]
+fn foraging_pauses_for_a_leaf_and_stops_at_bedtime() {
+    let path = level_trail(0);
+    let mut m = Motion {
+        path: &path,
+        step: path.walk(0.),
+    };
+    m.step.sit = 1.;
+    m.step.rest = 1.;
+    m.step.pause.duration = 4.;
+    m.step.pause.alternate = false;
+    m.step.pause.age = 0.89;
+
+    let mut e = Expression::default();
+    assert!(posture::Lunch::sample(&m, &mut e).chew.abs() > 0.5);
+    assert!(posture::graze(&m, &mut e, 0.) > 0.8);
+    assert!(e.chew.abs() > 0.5);
+    assert_eq!(posture::graze(&m, &mut e, 1.), 0.);
+
+    m.step.pause.age = 2.2;
+    let pause = posture::Lunch::sample(&m, &mut e);
+    assert!(pause.stare > 0.95 && e.roll > 0.35);
+    assert_eq!(pause.chew, 0.);
+    assert_eq!(pause.bite, 0.);
+
+    m.step.pause.age = 3.;
+    assert!(posture::Lunch::sample(&m, &mut e).bite > 0.);
+    e.rest = 1.;
+    assert_eq!(posture::Lunch::sample(&m, &mut e).chew, 0.);
+    assert_eq!(posture::graze(&m, &mut e, 0.), 0.);
+    assert_eq!(e.chew, 0.);
 }

@@ -16,7 +16,8 @@ enum Species {
     FROG,
     TURTLE,
     CAT,
-    WOLF
+    WOLF,
+    FOAL
 };
 constexpr int bridgeSide = 8;
 struct Habitat {
@@ -88,7 +89,11 @@ void locate(unsigned code) {
         site.x = 32;
         site.y = 44;
         site.z = 24;
+        // Share the farm trail and resolve the same herd in both renderers.
         site.species = site.variant % 2 ? COW : SHEEP;
+        if (site.species == COW && code % 3 == 1)
+            site.species = FOAL;
+
         guest(site.variant % 3 ? CHICK : PIG, 105, 39, 24);
         break;
     case CAPE:

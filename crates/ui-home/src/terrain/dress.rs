@@ -46,7 +46,7 @@ fn push_quad(
     ]);
 }
 
-fn block(
+pub(super) fn block(
     field: &LightField,
     quads: &mut Vec<[f32; 21]>,
     x: f64,

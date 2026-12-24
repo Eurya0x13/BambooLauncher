@@ -313,9 +313,11 @@ fn stream(base: vec3f, p: vec3f, face: i32) -> vec3f {
         let reflected = a - vec2f(1.16, -1.72) + vec2f(.35 * r, .34 * s);
         let silhouette = 1. - smoothstep(.75, 2.80, length(reflected));
         rgb = mix(rgb, vec3f(.89, .91, .82), (.17 - .1 * night) * silhouette);
-        let wake = wave(a, time * .7, 3.55) * .38 + wave(b, time * .82, 2.76) * .25;
         let splash = scene.chick.w;
-        rgb += vec3f(.7, .91, 1.) * wake * (1. + 1.8 * splash);
+        let swell = smoothstep(0., 1.25, splash);
+        let wake = wave(a, time * .7, 3.55 + 1.19 * swell) * .38;
+        let trail = wave(b, time * .82, 2.76) * .25;
+        rgb += vec3f(.7, .91, 1.) * (wake * (1. + 1.8 * splash) + trail);
         rgb += vec3f(.02, .09, .10) * (1. - smoothstep(1., 3.8, d)) * .5;
     }
     var foam = min(abs(y - 40.), abs(y - 92.));

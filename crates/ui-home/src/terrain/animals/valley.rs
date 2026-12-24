@@ -1,12 +1,15 @@
 //! Rigs for the five built-in river valleys.
 use super::*;
 
+pub(super) const CURRENT: f32 = 0.446;
+pub(super) const GAP: f32 = 2.58;
+
 // Both birds follow the original river ellipse. Cross the narrow bends
 // faster and slow down on straights, keeping room to fold the wings at dusk.
-fn paddle(world: World, clock: f32, baby: f32) -> (f32, f32, f32, f32) {
+pub(super) fn paddle(world: World, clock: f32, baby: f32) -> (f32, f32, f32, f32) {
     let river = |y| world.river(y);
     let bend = (river(18.) - river(20.)) * 0.135;
-    let alpha = clock * 0.446 - baby * 2.58;
+    let alpha = clock * CURRENT - baby * GAP;
     let (s, c) = (2. * alpha).sin_cos();
     let phase = alpha - 0.22 * s + bend * c;
     let (s, c) = phase.sin_cos();
@@ -54,16 +57,19 @@ impl Rig<'_> {
             .child(v(x, 67., 29.), turn, 0., 0.)
             .scaled(BRIDGE_SCALE);
         let mut e = self.express(floor, 0., speed, false, 13.);
-        floor.pos[2] += 2.76 * e.bounce;
+        let ahead = (cycle + 0.22 * PI / 6.8).cos();
+        let lead = PI.copysign(swing) * (ease_walk((0.32 - ahead) / 0.64) - lane);
+        let hunt = self.hunt(&mut e, lead);
+        floor.pos[2] += 2.76 * e.bounce + 1.92 * hunt.arc;
 
         let cub = Cub::new(if world == World::Frost { 1 } else { 5 });
-        let bob = gait.bob - 2.04 * e.rest;
-        self.fox_paws(floor, cub, e.rest, gait, bob);
+        let bob = gait.bob - 2.04 * e.rest - hunt.crouch;
+        self.fox_paws(floor, cub, e.rest, gait, bob, &hunt);
 
         // Sit back on the haunches as the shoulders turn across the bridge.
         // Only the upper body shortens. The soles keep their support plane.
         let mut body = floor
-            .child(v(0., 0., 4.4 + bob), 0., 0., 0.)
+            .child(v(0., 0., 4.4 + bob), hunt.sway, hunt.pitch, 0.)
             .torso(e, -cub.body[2] * 0.5);
         body.basis[0] = body.basis[0].map(|v| v * (1. - 0.25 * tuck));
 
@@ -87,14 +93,24 @@ impl Rig<'_> {
         ([x, 67., 34.7], [forward, side])
     }
 
-    fn fox_paws(&mut self, floor: Joint, cub: Cub, rest: f32, gait: Patter, bob: f32) {
+    fn fox_paws(
+        &mut self,
+        floor: Joint,
+        cub: Cub,
+        rest: f32,
+        gait: Patter,
+        bob: f32,
+        hunt: &pounce::Hunt,
+    ) {
         let fold = 0.37 * rest;
         let knee_z = 1.73 + bob * 0.53 + rest * 0.62;
 
         for h in SIDES {
             for side in SIDES {
                 let [reach, lift] = gait.paw(-side * h, 0.76);
-                let hip = v(h * 2.05, side * 1.56, cub.hip + bob);
+                let reach = reach + h * 0.74 * hunt.arc;
+                let lift = lift + hunt.arc * (0.55 - 0.28 * h);
+                let hip = v(h * 2.05, side * 1.56, cub.hip + bob + 2.05 * h * hunt.pitch);
                 let knee = v(hip[0] + reach * 0.45 + fold, hip[1], knee_z);
                 let paw = v(hip[0] + reach + fold, hip[1], 0.36 + lift);
                 let color = if h > 0. { cub.coat } else { cub.back };
@@ -108,8 +124,10 @@ impl Rig<'_> {
 
     fn duck(&mut self, world: World, t: f32, small: bool) -> V3 {
         self.actor = if small { Actor::Young } else { Actor::Duck };
-        let baby = u8::from(small) as f32;
-        let (x, y, heading, phase) = paddle(world, self.clock(t), baby);
+        let swim = self.swimming(small as usize);
+        let (x, y, heading, phase) = paddle(world, self.clock(t), swim.lag);
+        let x = x - heading.sin() * swim.side;
+        let y = y + heading.cos() * swim.side;
         let beat = t * 3.64 + phase;
         let mut body = Joint::ROOT.child(
             v(x, y, 15.20 + 0.18 * beat.sin()),
@@ -122,32 +140,23 @@ impl Rig<'_> {
             body = body.scaled(0.62);
         }
 
-        self.waterfowl(body, e, t, baby);
+        self.waterfowl(body, e, t, f32::from(small));
         v(x, y, 15.65)
     }
 
     fn finch(&mut self, world: World, t: f32) {
         self.actor = Actor::Finch;
-        let f = (((self.clock(t) + 1.34) % 13. - 6.4) / 5.35).clamp(0., 1.);
-        let phase = 2. * PI * f * f * (3. - 2. * f);
-        let arc = (PI * f).sin();
-        let air = (arc * 4.38).clamp(0., 1.);
-        let wing = t * 19.;
-        let yaw = phase - 1.15;
-        let i = world.index();
-        let x = if i == 2 { 109. } else { 116. } + 16. * phase.sin();
-        let y = if i == 2 { 100. } else { 99. } - 13. * (1. - phase.cos());
-        let perch = [24., 24., 27., 34., 24.][i];
-        let z = world.elevation() + perch + arc * (12.1 + (phase * 2.).sin() * 1.8);
-        let body = Joint::ROOT.child(
-            v(x, y, z + 1.59 + 0.17 * wing.sin() * air),
-            yaw,
-            0.16 * arc * (PI * f).cos(),
-            -0.22 * air,
+        let flight = self.brain.as_deref().map_or_else(
+            || flight::Roost::new(world.index() as u32).pose(world),
+            |brain| brain.roost.pose(world),
         );
-        let e = self.express(body, air, air, false, 4.);
-        let blue = if i == 1 { 0x66839b } else { 0x4d88a1 };
-        self.tit(body, e, t, air, blue);
+        let blue = if world == World::Frost {
+            0x66839b
+        } else {
+            0x4d88a1
+        };
+
+        self.perch_bird(Joint::ROOT, flight, t, 1., blue);
     }
 }
 
@@ -178,6 +187,60 @@ mod tests {
                 assert!(quads.len() <= (15 + 18) * 3);
                 quads.clear();
             }
+        }
+    }
+
+    #[test]
+    fn fox_pounce_stays_within_safe_reach_and_clears_deck() {
+        use super::super::figurines::corners;
+        use super::super::pounce::RunUp;
+
+        let mut quads = Vec::new();
+        for world in World::ALL {
+            let mut brain = WorldBrain::step_deterministic(42, 0.);
+            let mut start = None;
+            let mut highest = 29.0_f32;
+            let mut landings = 0;
+            let mut last = 0.;
+            for tick in 0..=2000 {
+                let t = tick as f32 / 60.;
+                brain.tick(t, Default::default(), 0., None, world == World::Frost);
+                quads.clear();
+                let mut rig = Rig::fixture(0., -PI * 0.5, Some(&mut quads));
+                rig.brain = Some(&mut brain);
+                let ([x, _, _], _) = rig.fox(world, t);
+                let clock = brain.clock(Actor::Lead);
+                assert!(clock >= last);
+                last = clock;
+
+                let Some(action) = brain.pounce(Actor::Lead) else {
+                    start = None;
+                    continue;
+                };
+                let origin = *start.get_or_insert(x);
+                let dist = x - origin;
+                assert!((-0.001..=2.2).contains(&dist));
+                let mut sole = f32::MAX;
+                for [_, y, z] in quads.iter().flat_map(corners) {
+                    sole = sole.min(z);
+                    assert!(z >= 28.995 && (z > 35.35 || (63.0..=71.0).contains(&y)));
+                }
+                highest = highest.max(sole);
+
+                if action.landed {
+                    let cycle = RunUp::BRIDGE;
+                    let at = cycle.at + landings as f32 * cycle.repeat;
+                    assert!((clock - at - cycle.advance).abs() < 0.001);
+                    assert!((29. - sole).abs() < 0.005 && dist > 1.7);
+
+                    quads.clear();
+                    brain.emit(&mut quads, [1., 0., 0.], [0., 0., 1.]);
+                    assert_eq!(quads.len(), 3);
+                    landings += 1;
+                }
+            }
+            assert!(highest > 30.8);
+            assert_eq!(landings, 2);
         }
     }
 

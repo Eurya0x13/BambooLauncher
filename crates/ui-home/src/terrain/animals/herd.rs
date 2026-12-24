@@ -8,14 +8,13 @@ impl Rig<'_> {
         }
 
         let mut body = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
-        let e = self.express(body, m.hop, m.drive, false, 21.);
+        let mut e = self.express(body, m.hop, m.drive, false, 21.);
         body.pos[2] += e.bounce * 2.6;
 
         let rest = m.rest * (1. - e.focus);
         let sit = m.sit;
         let nibble = ease_walk((sit - 0.42) / 0.58);
-        let chew = f32::sin(t * 6.1) * nibble;
-        let bite = (0.5 + 0.5 * f32::cos(t * 1.27)) * nibble;
+        let posture::Lunch { chew, bite, stare } = posture::Lunch::sample(m, &mut e);
         let sway = m.drive * f32::sin(m.stride);
         let nose = if m.action == 4 {
             0.
@@ -69,7 +68,7 @@ impl Rig<'_> {
             ),
             0.06 * f32::sin(t) * pickup,
             0.,
-            pickup * (-0.28 + 0.18 * f32::sin(t * 1.27)),
+            pickup * (-0.28 + 0.18 * f32::sin(t * 1.27) - 0.23 * stare),
         );
 
         self.block(grip, v(0., -1., 0.), v(1.1, 16., 1.1), 0x9aca45);
@@ -138,7 +137,7 @@ impl Rig<'_> {
             let elbow = v(
                 across(3.26, 1.24, sit),
                 hy + s * 1.06,
-                6.74 + 3. * m.tilt + bob,
+                (6.74 + 3. * m.tilt + bob).max(toe[2] + 1.94),
             );
 
             self.link(body, elbow, hand, 3.44, 3.3, INK);
@@ -162,7 +161,7 @@ impl Rig<'_> {
                 0.,
                 across(3.12, 7., sit) - 1.88 * nose,
             ),
-            e.yaw * (1. - 0.58 * nibble * (1. - e.focus)),
+            e.yaw * (1. - 0.58 * nibble * (1. - e.focus) * (1. - stare)),
             nod + 0.12 * sit,
             e.roll,
         );
@@ -222,18 +221,42 @@ impl Rig<'_> {
         let cub = Cub::new(kind);
         let [length, width, height] = cub.body;
         let mut floor = a.root.child(v(m.x, m.y, m.z), m.yaw, 0., 0.);
-        let e = self.express(floor, m.hop, m.drive, false, 13. * scale);
-        floor.pos[2] += e.bounce * 2.9 * scale;
+        let mut e = self.express(floor, m.hop, m.drive, false, 13. * scale);
+        let hunt = if cub.canine() {
+            self.hunt(&mut e, m.lead)
+        } else {
+            pounce::Hunt::default()
+        };
+        floor.pos[2] += (e.bounce * 2.9 + hunt.arc * 2.16) * scale;
+        let cat = if kind == 15 {
+            posture::Cat::pose(m, &mut e)
+        } else {
+            posture::Cat::default()
+        };
+        if kind == 3 {
+            posture::rabbit(m, &mut e);
+        }
+
         let body = floor.scaled(scale);
         let idle = 0.08 * f32::sin(t * 3.);
         let fold = across(idle, -0.76 * cub.hip, e.rest);
-        let gait = m.patter(cub.hip, scale);
+        let gait = if kind == 3 {
+            Patter::new(0., 0., 0.)
+        } else {
+            m.patter(cub.hip, scale)
+        };
         // A jump has its own takeoff and landing rhythm on the trail. Fade
         // out the foot cadence while the legs tuck under the belly.
         let air = ease_walk(m.hop * 4.);
-        let leap = m.drive * m.stride.sin() * (1. - m.hop);
+        let leap = if kind == 3 {
+            0.
+        } else {
+            m.drive * m.stride.sin() * (1. - m.hop)
+        };
         let roll = across(-0.044 * gait.sway, -0.06 * leap, air);
         let mut weight = fold + across(gait.bob, 0.18 * leap.abs(), air) - m.crouch * 0.61;
+
+        weight -= hunt.crouch + 0.61 * cat.seat + 0.24 * cat.stretch;
 
         // Pitch canines about the shoulder. The bib keeps the same bridge
         // anchor while the belly sits lower between the shorter legs.
@@ -241,12 +264,12 @@ impl Rig<'_> {
         let lift = if cub.canine() { 2.74 } else { height * 0.29 };
         let center = v(0., 0., cub.hip + lift + weight);
         let spine = |pitch| {
-            body.child(center, 0., pitch, roll)
+            body.child(center, hunt.sway, pitch, roll)
                 .child(v(0., 0., -shoulder), 0., 0., 0.)
                 .torso(e, -height * 0.5)
         };
 
-        let mut lean = m.tilt;
+        let mut lean = m.tilt + hunt.pitch + cat.pitch();
         let mut top = spine(lean);
         let bottom = -height * 0.5;
         let half = [length * 0.5 + 0.11, width * 0.5 + 0.06];
@@ -268,6 +291,13 @@ impl Rig<'_> {
         weight += belly / scale;
         self.cub_body(top, cub);
 
+        if cat.stretch > 0. {
+            let arch = top.child(v(-0.44, 0., 1.21 + cat.stretch * 0.84), 0., 0.11, 0.);
+            self.block(arch, [0.; 3], v(3.21, 3.74, 1.17), cub.coat);
+            self.block(arch, [0.; 3], v(0.53, 3.89, 1.21), cub.back);
+        }
+        let mut raised = None;
+
         // Work around the footprint. The sole is level even if the hock pivots.
         for (s, k) in [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.)] {
             let x = k
@@ -283,9 +313,20 @@ impl Rig<'_> {
                 3 | 15 => 1.32,
                 _ => 1.5,
             };
-            let step = gait.paw(s * k, 0.34 * cub.hip + 0.55 * m.climbing);
-            let toe = m.plant(scale, v(x, y, cub.hip), step, m.hop, thickness);
+            let mut step = gait.paw(s * k, 0.34 * cub.hip + 0.55 * m.climbing);
+            if k > 0. {
+                step[0] += cat.stretch * 1.69;
+            } else {
+                step[0] += cat.seat * 0.58;
+            }
+            let tuck = m.hop + 0.58 * hunt.arc;
+            let toe = m.plant(scale, v(x, y, cub.hip), step, tuck, thickness);
             let base = cub.hip + x * lean.sin() + weight;
+
+            if cat.paw > 0. && k > 0. && s < 0. {
+                raised = Some((v(x, y, base), v(toe[0] + 0.23, y, toe[2] + 0.325)));
+                continue;
+            }
 
             // Leave room for the lower leg's outer corner when it leans.
             let radius = (thickness + 0.08) * 0.5;
@@ -334,7 +375,7 @@ impl Rig<'_> {
             }
         }
 
-        let rest = m.rest * (1. - e.focus);
+        let rest = m.rest * (1. - e.focus) * (1. - cat.seat - cat.stretch);
         let graze = if cub.hoof() { 0.88 } else { 0.57 };
         let eating = matches!(m.action, 1 | 2);
         let reach = (cub.neck() + cub.head[0] * 0.5 + 1.) * scale;
@@ -342,14 +383,17 @@ impl Rig<'_> {
         let ledge = |offset| m.look_ahead(m.x + cos * offset, m.y + sin * offset) - m.z;
         let step = ledge(reach);
         let alert = ease_walk((step - 0.08) / 3.8);
-        let inspect = rest
-            * rest
-            * (if eating {
-                0.72 + 0.22 * f32::cos(t * 4.6)
-            } else {
-                0.47 * pulse(t * 1.6)
-            })
-            * (1. - alert);
+        let inspect = if cub.hoof() {
+            posture::graze(m, &mut e, alert)
+        } else {
+            rest * rest
+                * (if eating {
+                    0.72 + 0.22 * f32::cos(t * 4.6)
+                } else {
+                    0.47 * pulse(t * 1.6)
+                })
+                * (1. - alert)
+        };
         let survey = rest * (if m.action == 3 { 0.21 } else { 0.06 }) + alert * 0.39;
         // Tuck the head in during a turn against a cliff, rather than lifting
         // the whole animal away from its planted feet.
@@ -358,10 +402,12 @@ impl Rig<'_> {
             v(
                 cub.neck() - 0.96 * tuck,
                 0.,
-                1.91 + 0.35 * alert - inspect * graze * 3.2,
+                1.91 + 0.35 * alert - inspect * graze * 3.2 - 0.48 * cat.seat,
             ),
             e.yaw,
-            survey + e.pitch * (1. - inspect) - graze * inspect - 0.65 * (lean - m.tilt),
+            survey + e.pitch * (1. - inspect) + e.chew * 0.068
+                - graze * inspect
+                - 0.65 * (lean - m.tilt - hunt.pitch - cat.pitch()),
             e.roll - 0.36 * m.tilt,
         );
 
@@ -369,17 +415,38 @@ impl Rig<'_> {
         let mut chin = m.clearance(a, face, v(0., 0., -h * 0.5), [w * 0.5, d * 0.5], false);
         if kind == 9 {
             chin = chin.max(m.clearance(a, face, v(1.96, 0., -3.73), [1., 0.72], false));
+        } else if kind == 15 {
+            // Whiskers and cheek tufts sweep past the cleared foot strip on a turn.
+            for side in SIDES {
+                let tip = face.point(v(w * 0.5 + 0.24, side * 3.64, -1.96));
+                let cheek = face.point(v(w * 0.5, side * d * 0.54, -h * 0.49));
+
+                chin = chin
+                    .max(m.edge_clearance(a, tip))
+                    .max(m.edge_clearance(a, cheek));
+            }
         }
 
-        let nose = m.clearance(a, face, v(w * 0.5 + 0.5, 0., -2.), [0.92, 1.5], false);
+        let nose = if kind == FOAL {
+            m.clearance(a, face, v(w * 0.5 + 0.84, 0., -2.68), [0.96, 1.21], true)
+        } else {
+            m.clearance(a, face, v(w * 0.5 + 0.5, 0., -2.), [0.92, 1.5], false)
+        };
         face.pos[2] += chin.max(nose);
         self.cub_head(face, cub, e, t);
+        if let Some(arm) = raised {
+            self.wash_face(body, face, cub, &cat, arm);
+        }
+
         // The tip can reach the next terrace before the rump on a turn.
-        let raise = if cub.canine() {
-            0.91 * ease_walk(ledge(-6.82 * scale) / 5.) + lean.max(0.)
+        let lift = if cub.canine() {
+            0.91 * ease_walk(ledge(-6.82 * scale) / 5.)
+        } else if kind == FOAL {
+            0.68 * ease_walk(ledge(-6.52 * scale) / 4.)
         } else {
-            lean.max(0.)
+            0.
         };
+        let raise = lift + lean.max(0.);
         self.cub_tail(top, cub, e, t, m.drive, raise);
 
         focus

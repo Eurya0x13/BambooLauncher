@@ -611,6 +611,9 @@ impl Renderer {
             snow,
         );
 
+        self.brain
+            .swim(request.world, colony, &mesh.heights, request.night);
+
         let view = request.camera.viewer_dir(request.enter);
         let pose = Animals {
             quads: &mut self.joints,

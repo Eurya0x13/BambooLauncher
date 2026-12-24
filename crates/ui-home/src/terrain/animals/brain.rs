@@ -1,8 +1,11 @@
 //! A world owns its patrol clocks. Camera changes never reset an actor's route.
 use super::super::{Interaction, Shot};
+use super::flight::{Flight, Roost};
 use super::fx::{FxPool, Kind};
 use super::life::{SQUASH, SaccadeGaze, Spring1D, TAIL_LAG, asym_breath};
-use super::{Colony, Joint, PI, Quad, V3, across, ease_walk};
+use super::pounce::{Pounce, RunUp};
+use super::social::Encounter;
+use super::{Colony, Joint, PI, Quad, V3, World, across, ease_walk, swim, valley};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub(super) enum Actor {
@@ -40,6 +43,9 @@ pub(super) struct Expression {
     pub flutter: f32,
     pub rest: f32,
     pub yawn: f32,
+    pub sniff: f32,
+    pub lick: f32,
+    pub chew: f32,
     pub focus: f32,
 }
 
@@ -135,6 +141,10 @@ impl ActorState {
         self.jump_age >= 0.
     }
 
+    fn resumed_pace(&self, dt: f32) -> f32 {
+        (self.pace + dt * 5.).min(1.)
+    }
+
     fn travel(&mut self, dt: f32, night: bool, stop: impl FnOnce(f32) -> f32) {
         if night {
             self.wake = 0.;
@@ -167,7 +177,7 @@ impl ActorState {
             return;
         }
 
-        self.pace = (self.pace + dt * 5.).min(1.);
+        self.pace = self.resumed_pace(dt);
         self.patrol += self.pace * dt;
     }
 }
@@ -175,6 +185,10 @@ impl ActorState {
 pub(crate) struct WorldBrain {
     actors: [ActorState; CAST.len()],
     fx: FxPool,
+    hunts: [Option<Pounce>; 2],
+    pub(super) roost: Roost,
+    pub(super) encounter: Encounter,
+    pub(super) family: swim::Family,
     ripple: f32,
     time: f32,
     dt: f32,
@@ -194,6 +208,10 @@ impl WorldBrain {
         Self {
             actors,
             fx: FxPool::default(),
+            hunts: [None; 2],
+            roost: Roost::new(seed),
+            encounter: Encounter::default(),
+            family: swim::Family::new(seed),
             ripple: 0.,
             time: clock,
             dt: 0.,
@@ -240,6 +258,16 @@ impl WorldBrain {
             self.target_of(shot)
         });
         self.touched = poke;
+
+        let ready = night < 0.5
+            && !matches!(poke, Some(Actor::Lead | Actor::Guest))
+            && self.hunts.iter().all(Option::is_none)
+            && self.actors[..2]
+                .iter()
+                .all(|a| a.wake <= 0. && a.night_s.is_none() && a.poke_age < 0. && a.jump_age < 0.);
+        let clocks = [self.clock(Actor::Lead), self.clock(Actor::Guest)];
+        self.encounter.tick(dt, colony, clocks, ready);
+
         for id in CAST {
             let a = &mut self.actors[id as usize];
             if a.poke_age >= 0. {
@@ -269,39 +297,76 @@ impl WorldBrain {
                 colony.is_some_and(|c| c.species == 6) && matches!(id, Actor::Lead | Actor::Finch);
             let dark = night > 0.68 || night > 0.32 && a.night_s.is_some();
             let clock = a.patrol;
+            let rooftop = id == Actor::Finch && colony.is_none();
+            if rooftop {
+                let free = !dark && a.wake == 0. && a.jump_age < 0.;
+                self.roost.tick(dt, free, input.swirl_impulse);
+            }
+
             let swimmer = matches!(id, Actor::Duck | Actor::Young | Actor::Last);
             let bird = id == Actor::Lead && colony.is_some_and(|c| c.species == 8);
-            if dark || flying || swimmer || a.wake > 0. || a.poke_age < 0. || a.poke_age > 1.1 {
+            let in_flight = flying || rooftop && self.roost.flying();
+            if dark || in_flight || swimmer || a.wake > 0. || a.poke_age < 0. || a.poke_age > 1.1 {
                 a.queued = false;
             }
+            if let Some(hunt) = self.hunts.get_mut(id as usize)
+                && !self.encounter.active()
+            {
+                let free = night < 0.5 && a.night_s.is_none() && a.wake == 0.;
+                if hunt.is_none() && free && a.jump_age < 0. && a.poke_age < 0. {
+                    let spot = if colony.is_none() && id == Actor::Lead {
+                        Some(RunUp::BRIDGE)
+                    } else {
+                        path.and_then(|p| p.hunt)
+                    };
+                    let step = dt * a.resumed_pace(dt);
+                    *hunt = spot.and_then(|s| s.begin(clock, step));
+                }
+
+                if let Some(action) = hunt {
+                    if let Some(next) = action.tick(dt, !free || a.queued) {
+                        a.patrol = next;
+                        a.pace = 0.;
+                        continue;
+                    }
+                    *hunt = None;
+                }
+            }
+
             if a.play(dt, || {
+                if self.encounter.active() && matches!(id, Actor::Lead | Actor::Guest) {
+                    return false;
+                }
                 if let Some(path) = path {
                     let step = path.walk(clock);
                     return step.grounded() && step.swim <= 0.4;
                 }
-                !bird || colony.is_some_and(|c| perch(clock, c.phase + 2., 12., 4., 6.42) == clock)
+                !bird || colony.is_some_and(|c| Flight::landing(clock, c) == clock)
             }) {
                 // Finish retracting the moving feet during the anticipation pose.
                 a.pace = a.pace.min(1. - ease_walk(a.jump_age / 0.12));
                 continue;
             }
 
-            a.travel(dt, dark && !flying, |clock| {
+            let dt = if swimmer && !dark && a.wake == 0. {
+                dt * self.family.pace()
+            } else {
+                dt * self.encounter.speed(id)
+            };
+            a.travel(dt, dark && !in_flight, |clock| {
                 if let Some(path) = path {
                     let shift = if id == Actor::Chick { 0.69 } else { 0. };
                     return path.rest_time(clock - shift) + shift;
                 }
 
                 // A perched bird may settle immediately. Finish an airborne arc first.
-                if id == Actor::Finch && colony.is_none() {
-                    return perch(clock, 1.34, 13., 6.4, 5.35);
+                if rooftop {
+                    return clock;
                 }
-                if id == Actor::Lead
-                    && let Some(c) = colony
-                    && c.species == 8
-                {
-                    return perch(clock, c.phase + 2., 12., 4., 6.42);
+                if bird && let Some(c) = colony {
+                    return Flight::landing(clock, c);
                 }
+
                 clock + 0.19
             });
         }
@@ -310,6 +375,37 @@ impl WorldBrain {
     pub(in super::super) fn emit(&self, quads: &mut Vec<Quad>, right: V3, up: V3) -> f32 {
         self.fx.emit(quads, right, up);
         self.ripple
+    }
+
+    pub(in super::super) fn swim(
+        &mut self,
+        world: World,
+        colony: Option<&Colony>,
+        heights: &[u8],
+        night: f32,
+    ) {
+        let duck = &self.actors[Actor::Duck as usize];
+        let clock = duck.patrol;
+        let awake = night < 0.5 && duck.night_s.is_none() && duck.wake == 0.;
+        let (point, position) = if let Some(a) = colony {
+            if a.swim == 0. {
+                return;
+            }
+            let lane = a.paddle(clock + a.phase, 0.);
+            (
+                a.wake(clock + a.phase, lane[2]),
+                a.point(lane[0], lane[1], 15.),
+            )
+        } else {
+            let (x, y, yaw, _) = valley::paddle(world, clock, 0.);
+            (swim::Wake::river(clock, yaw), [x, y, 15.])
+        };
+        let deep = self.family.due(self.dt) && swim::deep_water(heights, position);
+
+        if self.family.advance(self.dt, point, awake, deep) {
+            self.fx.burst(Kind::Splash, position, self.snow);
+            self.ripple = 1.25;
+        }
     }
 
     fn target_of(&self, shot: Shot) -> Option<Actor> {
@@ -321,6 +417,10 @@ impl WorldBrain {
         }
     }
 
+    pub(super) fn pounce(&self, id: Actor) -> Option<Pounce> {
+        self.hunts.get(id as usize).copied().flatten()
+    }
+
     pub(super) fn clock(&self, id: Actor) -> f32 {
         self.actors[id as usize].patrol
     }
@@ -330,7 +430,7 @@ impl WorldBrain {
     }
 
     pub(super) fn pace(&self, id: Actor) -> f32 {
-        self.actors[id as usize].pace
+        self.actors[id as usize].pace * self.encounter.speed(id)
     }
 
     pub(super) fn react(
@@ -359,6 +459,7 @@ impl WorldBrain {
             _ => 0.,
         };
 
+        let hunt = self.pounce(id);
         let a = &mut self.actors[id as usize];
         let dt = self.dt;
         let rest = a.rest();
@@ -404,7 +505,16 @@ impl WorldBrain {
         if a.prev_z.is_finite() && dt > 0. {
             a.tail_spring.vel -= turn.clamp(-0.45, 0.45) * 7.2;
             a.ear_spring.vel -= turn.abs().min(0.45) * 2.1;
-            if landed || stopped {
+            if stopped {
+                a.tail_spring.vel += 7.4_f32.copysign(a.tail_spring.pos);
+            }
+
+            if hunt.is_some_and(|p| p.landed) {
+                a.squash_spring.vel -= 7.1;
+                a.tail_spring.vel -= 5.4;
+                let front = frame.point([2.25, 0., 0.33]);
+                self.fx.landing(front, self.snow);
+            } else if landed || stopped && hunt.is_none() {
                 a.squash_spring.vel -= if landed { 6.5 + falling.min(1.) } else { 2.6 };
                 let kind = if water { Kind::Splash } else { Kind::Dust };
                 self.fx.burst(kind, frame.pos, self.snow);
@@ -455,17 +565,11 @@ impl WorldBrain {
             flutter: energy * awake,
             rest,
             yawn,
+            sniff: 0.,
+            lick: 0.,
+            chew: 0.,
             focus: a.look_weight,
         }
-    }
-}
-
-fn perch(clock: f32, offset: f32, period: f32, start: f32, length: f32) -> f32 {
-    let local = (clock + offset).rem_euclid(period);
-    if local > start && local < start + length {
-        clock + start + length - local
-    } else {
-        clock
     }
 }
 

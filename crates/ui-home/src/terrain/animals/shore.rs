@@ -78,7 +78,10 @@ impl Rig<'_> {
             1 => Actor::Young,
             _ => Actor::Last,
         };
-        let [x, y, yaw] = a.paddle(self.clock(t - a.phase) + a.phase, n);
+        let swim = self.swimming(n as usize);
+        let [x, y, yaw] = a.paddle(self.clock(t - a.phase) + a.phase, swim.lag);
+        let x = x - yaw.sin() * swim.side;
+        let y = y + yaw.cos() * swim.side;
         let focus = a.point(x, y, 16.5);
         if self.quads.is_none() {
             return focus;

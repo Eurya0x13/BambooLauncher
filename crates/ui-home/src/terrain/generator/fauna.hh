@@ -70,9 +70,12 @@ void companion(int x, int y, int z, int animal) {
     bool rabbit = animal == HARE, cat = animal == CAT;
     bool sheep = animal == SHEEP, cow = animal == COW;
     bool goat = animal == GOAT, pig = animal == PIG;
+    bool foal = animal == FOAL;
+
     int coat = rabbit             ? 0xf7d3bd
                : sheep            ? cream
                : cow              ? 0x633324
+               : foal             ? 0xd48b56
                : goat             ? 0xefe7d3
                : pig              ? 0xff9a92
                : animal == ARCTIC ? 0xecf6ff
@@ -101,9 +104,14 @@ void companion(int x, int y, int z, int animal) {
     }
     box(x + len - 2, y - 6, z + h, 4, 2, 2, pig || cow ? 0xe17f7b : cream);
     box(x + len - 1, y - 6, z + h + 1, 2, 1, 1, ink);
-    if (sheep || rabbit || cow || goat || pig)
+    if (foal) {
+        const int mane = 0x563432;
+        box(x + len - 1, y - 5, z + h + 2, 2, 1, 3, cream);
+        box(x + len - 2, y - 4, z + h + 5, 3, 5, 1, mane);
+        box(x - len - 2, y - 1, z + 2, 3, 2, 6, mane);
+    } else if (sheep || rabbit || cow || goat || pig) {
         box(x - len - 2, y - 1, z + 6, 3, 3, 3, cream);
-    else {
+    } else {
         box(x - len - 5, y - 1, z + 4, 6, 4, 4, coat);
         box(x - len - 7, y - 1, z + 5, 3, 4, 4, cream);
     }

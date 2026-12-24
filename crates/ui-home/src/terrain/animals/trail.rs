@@ -1,10 +1,11 @@
 //! Round each trail through its waypoints and bake the trips once per island.
 //! The camera follows the continuous route, even during a jump.
 
-use super::{PI, across, ease_walk};
+use super::{PI, across, ease_walk, pounce::RunUp};
 
-const ROAD_SPEEDS: [f32; 17] = [
+const ROAD_SPEEDS: [f32; 18] = [
     6.9, 12.4, 13.3, 12.8, 8.1, 12.4, 0.0, 0.0, 0.0, 11.8, 7.9, 8.8, 9.0, 11.2, 5.8, 10.4, 12.6,
+    9.1,
 ];
 
 fn bound01(x: f32) -> f32 {
@@ -90,6 +91,87 @@ struct Trip {
     ease_in: f32,
     ease_out: f32,
     begin: f32,
+    alternate: bool,
+    bounds: Option<Bounds>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Pause {
+    pub age: f32,
+    pub duration: f32,
+    pub alternate: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    stops: [f32; 4],
+    count: usize,
+    rise: usize,
+}
+
+impl Bounds {
+    // A rabbit crosses one terrace per burst. Never split a jump at a
+    // height change: both hind paws need a flat landing on the same side.
+    fn between(l: Node, r: Node) -> Self {
+        let span = r.s - l.s;
+        let (left, right) = if l.z == r.z {
+            (span * 0.5, span * 0.5)
+        } else {
+            (r.first - l.s - 4.1, r.s - r.last - 4.1)
+        };
+        let a = left.clamp(0., span * 0.42);
+        let b = right.clamp(0., span * 0.42);
+        let three = a.min(b) > 2.45 && span > 16.;
+
+        let (mid, rise) = if three {
+            let third = span / 3.;
+            ([l.s + a.min(third), r.s - b.min(third)], 1)
+        } else if a >= b {
+            ([l.s + a, r.s], 1)
+        } else {
+            ([r.s - b, r.s], 0)
+        };
+        Self {
+            stops: [l.s, mid[0], mid[1], r.s],
+            count: if three { 3 } else { 2 },
+            rise,
+        }
+    }
+
+    fn sample(self, fraction: f32, l: Node, r: Node, dir: f32) -> Bound {
+        let clock = bound01(fraction) * self.count as f32;
+        let i = (clock as usize).min(self.count - 1);
+        let beat = clock - i as f32;
+        let j = if dir > 0. { i } else { self.count - 1 - i };
+        let z = |index| f32::from(if index > self.rise { r.z } else { l.z });
+        let dz = z(j + 1) - z(j);
+        let phase = bound01((beat - 0.105) / 0.79);
+        let p = if dir > 0. { phase } else { 1. - phase };
+        let arc = 4. * p * (1. - p);
+        let height = if dz == 0. {
+            2.04
+        } else {
+            3.1 + dz.abs() * 0.75
+        };
+        let kick = ease_walk(beat / 0.09) * ease_walk((0.24 - beat) / 0.15);
+        let land = ease_walk((beat - 0.75) / 0.15) * ease_walk((1. - beat) / 0.10);
+
+        Bound {
+            s: across(self.stops[j], self.stops[j + 1], p),
+            z: across(z(j), z(j + 1), p) + height * arc,
+            hop: arc,
+            pitch: arc * (0.68 * (1. - 2. * phase) + 0.05 * dz * dir),
+            crouch: kick + 0.64 * land,
+        }
+    }
+}
+
+struct Bound {
+    s: f32,
+    z: f32,
+    hop: f32,
+    pitch: f32,
+    crouch: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +180,8 @@ pub(super) struct Step {
     pub y: f32,
     pub z: f32,
     pub yaw: f32,
+    pub lead: f32,
+    pub pause: Pause,
     pub drive: f32,
     pub hop: f32,
     pub tilt: f32,
@@ -133,6 +217,7 @@ pub(super) struct Path {
     kind: usize,
     trips: Vec<Trip>,
     period: f32,
+    pub hunt: Option<RunUp>,
 }
 
 fn sample_at(nodes: &[Node], lane: f32, s: f32) -> At {
@@ -283,12 +368,43 @@ impl Path {
             kind,
             trips: Vec::new(),
             period: 0.0,
+            hunt: None,
         };
 
         path.shape();
         path.init_routine(start, seed, salt)?;
+        if matches!(kind, 1 | 2 | 5 | 16) {
+            path.hunt = path.hunting_ground();
+        }
 
         Some(path)
+    }
+
+    // Test the swept takeoff and landing at bake time, not every frame.
+    // The first 0.29 s of travel is on the acceleration ramp. Try a
+    // shorter hop if the long one would touch the lip of a staircase.
+    fn hunting_ground(&self) -> Option<RunUp> {
+        for advance in [0.29, 0.23, 0.17] {
+            for trip in &self.trips {
+                let at = trip.begin + trip.wait - 0.19;
+                let origin = self.walk(at);
+                let clear = (0..=6).all(|i| {
+                    let p = self.walk(at + advance * i as f32 / 6.);
+                    p.grounded()
+                        && p.ground == origin.ground
+                        && (p.x - origin.x).hypot(p.y - origin.y) <= 2.15
+                        && yaw_gap(p.yaw, origin.yaw).abs() < 0.32
+                });
+                if clear {
+                    return Some(RunUp {
+                        at,
+                        advance,
+                        repeat: 2. * self.period,
+                    });
+                }
+            }
+        }
+        None
     }
 
     fn segment(&self, time: f32) -> (Trip, f32) {
@@ -343,7 +459,6 @@ impl Path {
     pub fn walk(&self, time: f32) -> Step {
         let panda = self.kind == 0;
         let turtle = self.kind == 14;
-        let hopper = self.kind == 3 || self.kind == 13;
         let agile = matches!(self.kind, 1 | 2 | 5 | 9 | 12 | 15 | 16);
         let (trip, local) = self.segment(time);
         let u = (local - trip.wait).max(0.0);
@@ -376,6 +491,7 @@ impl Path {
         let mut crouch = 0.0_f32;
         let mut yaw = f.yaw + (if trip.dir < 0.0 { PI } else { 0.0 });
         let mut drive = ramp;
+        let mut lead = 0.;
         let mut swim = 0.0_f32;
         let mut rest = 0.0_f32;
         let mut sit = 0.0_f32;
@@ -385,11 +501,25 @@ impl Path {
             swim = 1.0 - ease_walk((s - self.nodes[1].s - 1.0) / 12.0);
         }
 
-        if hopper {
+        if let Some(bounds) = trip.bounds {
+            let (l, r) = if trip.dir > 0. {
+                (trip.p, trip.q)
+            } else {
+                (trip.q, trip.p)
+            };
+            let jump = bounds.sample(u / trip.duration, l, r, trip.dir);
+            s = jump.s;
+            hop = jump.hop;
+            floor = jump.z;
+            tilt = jump.pitch;
+            crouch = jump.crouch;
+            f = self.at(s);
+            yaw = f.yaw + if trip.dir < 0. { PI } else { 0. };
+        } else if self.kind == 13 {
             let frac = if trip.dir > 0.0 { f.t } else { 1.0 - f.t };
             let p = bound01((frac - 0.07) / 0.86);
             let level = across(from.z as f32, to.z as f32, p);
-            let rise = (if self.kind == 13 { 5.6 } else { 3.65 }) + dz.abs() * 0.61;
+            let rise = 5.6 + dz.abs() * 0.61;
 
             hop = 4.0 * p * (1.0 - p);
             floor = level + hop * rise;
@@ -436,6 +566,8 @@ impl Path {
             let turn_rate =
                 trip.look.abs() * settle * (1.0 - settle) + trip.turn.abs() * leave * (1.0 - leave);
 
+            let ahead = ease_walk((local + 0.22 - trip.wait + trip.ease_out) / trip.ease_out);
+            lead = trip.turn * (ahead - leave);
             yaw = trip.entering + trip.look * settle + trip.turn * leave;
             rest = settle * (1.0 - leave);
 
@@ -459,6 +591,12 @@ impl Path {
             y: f.y,
             z: floor,
             yaw,
+            lead,
+            pause: Pause {
+                age: local,
+                duration: trip.wait,
+                alternate: trip.alternate,
+            },
             drive,
             hop,
             tilt,
@@ -565,6 +703,23 @@ impl Path {
         } else {
             vec![start, first, other, start, other, first, start]
         };
+        let stops = if self.kind == 3 {
+            let mut each = vec![start];
+            for pair in stops.windows(2) {
+                let mut index = pair[0];
+                while index != pair[1] {
+                    if index < pair[1] {
+                        index += 1;
+                    } else {
+                        index -= 1;
+                    }
+                    each.push(index);
+                }
+            }
+            each
+        } else {
+            stops
+        };
         let mut state = seed ^ salt.wrapping_add(1).wrapping_mul(0x44fb_9d61);
         let mut trips = Vec::with_capacity(stops.len() - 1);
 
@@ -581,7 +736,20 @@ impl Path {
             } else {
                 0.34
             };
+            let bounds = (self.kind == 3).then(|| {
+                if dir > 0. {
+                    Bounds::between(p, q)
+                } else {
+                    Bounds::between(q, p)
+                }
+            });
             let duration = distance / speed + accel;
+            let (duration, speed) = if let Some(b) = bounds {
+                let duration = duration.clamp(0.39 * b.count as f32, 0.54 * b.count as f32);
+                (duration, distance / (duration - accel))
+            } else {
+                (duration, speed)
+            };
             let mut dwell = if p.action == 3 { 2.05 } else { 1.54 };
 
             if panda && p.action == 4 {
@@ -592,13 +760,25 @@ impl Path {
                 dwell = if salt != 0 { 0.52 } else { 0.75 };
             }
 
-            let wait = dwell + next_random(&mut state) * (if i != 0 { 0.9 } else { 0.59 });
+            let pause = next_random(&mut state);
+            let alternate = i % 2 == 1;
+            let wait = match self.kind {
+                3 => 0.8 + pause * 0.8,
+                4 | 9..=11 | super::FOAL if self.deck.is_none() && p.action == 1 => {
+                    2.85 + pause * 0.75
+                }
+                15 if alternate => 4.12 + pause * 0.29,
+                15 => 4.94 + pause * 0.23,
+                _ => dwell + pause * (if i != 0 { 0.9 } else { 0.59 }),
+            };
             let heading_offset = if dir > 0.0 { 0.0 } else { PI };
             let depart = self.at(p.s).yaw + heading_offset;
             let arrive = self.at(q.s).yaw + heading_offset;
             let bias = next_random(&mut state) - 0.5;
 
             trips.push(Trip {
+                alternate,
+                bounds,
                 p,
                 q,
                 dir,
@@ -654,5 +834,110 @@ impl Path {
         self.trips = trips;
         self.period = period;
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Expression, Motion, posture};
+    use crate::terrain::generator;
+
+    #[test]
+    fn rabbits_scan_then_bound_in_bursts_and_land_on_level_ground() {
+        for (seed, biome) in [(556629266, 0), (2413168761, 2)] {
+            let (world, ..) = generator::field(seed, biome).geometry(seed, biome);
+            let c = &world.colony;
+            let path = c.visit.as_ref().unwrap();
+            assert_eq!(path.kind, 3);
+
+            for trip in &path.trips {
+                assert!((0.8..=1.6).contains(&trip.wait));
+                let time = trip.begin - 0.19;
+                let mut up = false;
+                let mut jumps = 0;
+
+                for i in 0..=180 {
+                    let t = time + trip.wait + trip.duration * i as f32 / 180.;
+                    let step = path.walk(t);
+                    let [x, y, _] = c.point(step.x, step.y, step.z);
+                    assert!(c.corridor(x, y) > 0);
+                    let airborne = step.hop > 0.001;
+                    jumps += usize::from(!up && airborne);
+                    if !airborne {
+                        assert!(step.grounded(), "{seed} at {t}");
+                    }
+                    up = airborne;
+                }
+
+                assert!((2..=3).contains(&jumps));
+                let mut nose = Expression::default();
+                let m = Motion {
+                    path,
+                    step: path.walk(time + 0.04),
+                };
+                posture::rabbit(&m, &mut nose);
+                assert!(nose.sniff > 0.9);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cat_only_lifts_its_paw_or_arch_after_a_long_awake_stop() {
+        let seed = 3962276429;
+        let (world, ..) = generator::field(seed, 4).geometry(seed, 4);
+        let path = world.colony.visit.as_ref().unwrap();
+        assert_eq!(path.kind, 15);
+
+        for (index, trip) in path.trips.iter().enumerate() {
+            let pose = |age: f32, rest| {
+                let m = Motion {
+                    path,
+                    step: path.walk(trip.begin + age - 0.19),
+                };
+                let mut e = Expression {
+                    rest,
+                    ..Expression::default()
+                };
+                let cat = posture::Cat::pose(&m, &mut e);
+                (cat.paw, cat.stretch)
+            };
+
+            assert_eq!(pose(2.18, 0.), (0., 0.));
+            assert_eq!(pose(2.72, 1.), (0., 0.));
+            assert_eq!(pose(trip.wait - 0.05, 0.), (0., 0.));
+            if index % 2 == 0 {
+                assert_eq!(pose(2.76, 0.), (1., 0.));
+            } else {
+                let (paw, arch) = pose(2.65, 0.);
+                assert_eq!(paw, 0.);
+                assert!(arch > 0.99);
+                assert_eq!(pose(3.15, 0.), (0., 0.));
+            }
+        }
+    }
+
+    #[test]
+    fn seeded_canines_launch_and_land_on_the_same_cleared_terrace() {
+        for (seed, biome) in [
+            (3962276429, 4),
+            (2413168761, 2),
+            (533286834, 5),
+            (1547191060, 1),
+        ] {
+            let (world, ..) = generator::field(seed, biome).geometry(seed, biome);
+            let c = &world.colony;
+            let path = c.track.as_ref().unwrap();
+            let spot = path.hunt.unwrap();
+            let start = path.walk(spot.at);
+            assert_eq!(spot.repeat, 2. * path.period);
+
+            for frame in 0..=60 {
+                let p = path.walk(spot.at + spot.advance * frame as f32 / 60.);
+                let [x, y, _] = c.point(p.x, p.y, p.z);
+                assert!(c.corridor(x, y) > 0);
+                assert!(p.grounded() && p.ground == start.ground);
+                assert!((p.x - start.x).hypot(p.y - start.y) <= 2.2);
+            }
+        }
     }
 }
