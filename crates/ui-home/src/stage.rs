@@ -98,6 +98,11 @@ fn panorama_fit(slot: Slot) -> f32 {
     ((slot.height / slot.width - 0.4) / 0.45).clamp(0.48, 1.)
 }
 
+fn panorama_anchor(anchor: [f32; 2], slot: Slot) -> [f32; 2] {
+    let fit = panorama_fit(slot);
+    [anchor[0] / fit, (anchor[1] + (1. - fit) * 0.12) / fit]
+}
+
 struct Worker {
     requests: Sender<Request>,
     frames: Receiver<Output>,
@@ -882,6 +887,9 @@ impl Stage {
             if scale <= 1. {
                 return;
             }
+            if self.rig.shot == Shot::Panorama {
+                anchor = panorama_anchor(anchor, slot);
+            }
             let wide = self.placement.wide;
             let ratio = wide.span() / slot.span();
             anchor[0] *= slot.width * ratio / wide.width;
@@ -1251,5 +1259,14 @@ mod layout_tests {
             }),
             1.
         );
+        let short = Slot {
+            width: 616.,
+            height: 350.,
+            ..Default::default()
+        };
+        let fit = panorama_fit(short);
+        let anchor = panorama_anchor([0.24, 0.], short);
+        assert!((anchor[0] - 0.24 / fit).abs() < 1e-6);
+        assert!((anchor[1] - (1. - fit) * 0.12 / fit).abs() < 1e-6);
     }
 }
