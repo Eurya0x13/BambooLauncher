@@ -185,28 +185,17 @@ impl Library {
     pub fn supports(&self, platform: &Platform) -> bool {
         let mut allowed = self.rules.is_empty();
         for rule in &self.rules {
-            if rule.features.values().any(|enabled| *enabled) {
+            if !rule.matches_target(platform, &[]) {
                 continue;
             }
 
-            if let Some(os) = &rule.os {
-                if os.name.as_deref().is_some_and(|name| name != platform.os)
-                    || os
-                        .arch
-                        .as_deref()
-                        .is_some_and(|arch| arch != platform.arch && arch != platform.java_arch)
-                {
-                    continue;
-                }
-
-                // Cache both OS-version variants. Launch-time rules choose between them.
-                if os.version.is_some() {
-                    allowed |= matches!(rule.action, RuleAction::Allow);
-                    continue;
-                }
+            // Cache both OS-version variants. Launch-time rules choose between them.
+            let allow = matches!(rule.action, RuleAction::Allow);
+            if rule.os.as_ref().is_some_and(|os| os.version.is_some()) {
+                allowed |= allow;
+            } else {
+                allowed = allow;
             }
-
-            allowed = matches!(rule.action, RuleAction::Allow);
         }
 
         allowed
@@ -273,6 +262,22 @@ impl Library {
 }
 
 impl Rule {
+    fn matches_target(&self, platform: &Platform, enabled: &[&str]) -> bool {
+        let features_match = self
+            .features
+            .iter()
+            .all(|(name, &required)| enabled.contains(&name.as_str()) == required);
+
+        features_match
+            && self.os.as_ref().is_none_or(|os| {
+                os.name.as_deref().is_none_or(|name| name == platform.os)
+                    && os
+                        .arch
+                        .as_deref()
+                        .is_none_or(|arch| arch == platform.arch || arch == platform.java_arch)
+            })
+    }
+
     pub fn allows(rules: &[Self], platform: &Platform, os_version: &str) -> Result<bool> {
         Self::allows_features(rules, platform, os_version, &[])
     }
@@ -285,29 +290,14 @@ impl Rule {
     ) -> Result<bool> {
         let mut allowed = rules.is_empty();
         for rule in rules {
-            if rule
-                .features
-                .iter()
-                .any(|(name, &required)| enabled.contains(&name.as_str()) != required)
-            {
+            if !rule.matches_target(platform, enabled) {
                 continue;
             }
 
-            if let Some(os) = &rule.os {
-                if os.name.as_deref().is_some_and(|name| name != platform.os)
-                    || os
-                        .arch
-                        .as_deref()
-                        .is_some_and(|arch| arch != platform.arch && arch != platform.java_arch)
-                {
-                    continue;
-                }
-
-                if let Some(version) = &os.version
-                    && !matches_os_version(version, os_version)?
-                {
-                    continue;
-                }
+            if let Some(version) = rule.os.as_ref().and_then(|os| os.version.as_deref())
+                && !matches_os_version(version, os_version)?
+            {
+                continue;
             }
 
             allowed = matches!(rule.action, RuleAction::Allow);

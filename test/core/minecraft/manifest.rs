@@ -34,6 +34,38 @@ fn legacy_natives_follow_host_rules_and_classifier() -> Result<()> {
 }
 
 #[test]
+fn cache_and_launch_share_platform_matching_but_resolve_versions_at_launch() -> Result<()> {
+    let library: Library = serde_json::from_value(serde_json::json!({
+        "name": "example",
+        "rules": [
+            {"action":"allow", "os":{"name":"linux", "arch":"amd64", "version":"^6[.]"}},
+            {"action":"disallow", "os":{"arch":"x86_64"}, "features":{"demo":true}},
+            {"action":"disallow", "os":{"name":"windows"}},
+            {"action":"disallow", "os":{"arch":"arm64"}}
+        ]
+    }))?;
+    let platform = Platform {
+        os: "linux",
+        arch: "x86_64",
+        java_arch: "amd64",
+        bits: "64",
+    };
+
+    assert!(library.supports(&platform));
+    assert!(Rule::allows(&library.rules, &platform, "6.1")?);
+    assert!(!Rule::allows(&library.rules, &platform, "5.10")?);
+    assert!(!Rule::allows_features(
+        &library.rules,
+        &platform,
+        "6.1",
+        &["demo"]
+    )?);
+    assert!(!library.supports(&Platform::android_arm64()));
+
+    Ok(())
+}
+
+#[test]
 fn official_ids_with_spaces_are_valid_and_paths_cannot_escape_cache() {
     assert!(safe_name("3D Shareware v1.34").is_ok());
 
