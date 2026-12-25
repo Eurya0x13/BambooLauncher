@@ -128,7 +128,7 @@ impl Panel {
         use Action::*;
         let colors = palette(cx);
         let mut panel = Panel {
-            width: 218.,
+            width: menu::PANEL_WIDTH,
             entries: vec![],
             header: None,
             header_height: 0.,
@@ -162,18 +162,18 @@ impl Panel {
                     panel.header_height = 60.;
                     panel.header = Some(
                         column()
-                            .px(px(14.))
-                            .pt(px(8.))
-                            .h(px(60.))
+                            .px(SPACE_S4)
+                            .pt(SPACE_S2)
+                            .h(HOME_RECENT_TILE_MIN_HEIGHT)
                             .flex_none()
-                            .gap(px(3.))
-                            .text_size(px(15.))
-                            .line_height(px(20.))
+                            .gap(SPACE_S1)
+                            .text_size(TEXT_ACTION.size)
+                            .line_height(TEXT_BODY.line_height)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(div().truncate().child(account.name.clone()))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(TEXT_LABEL.size)
                                     .text_color(colors.text_muted)
                                     .font_weight(FontWeight::NORMAL)
                                     .child(account.kind.label()),

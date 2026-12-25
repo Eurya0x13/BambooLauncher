@@ -17,6 +17,7 @@ use super::{
     widgets::{column, input, menu, row},
 };
 use crate::design_system::Spring;
+use crate::design_system::tokens::*;
 use crate::design_system::{
     Appearance, Button, ButtonState, ButtonVariant, Continuous as _, IconName, InputState,
     StatusTone, scaled_icon,
@@ -24,7 +25,7 @@ use crate::design_system::{
 use bamboo_ui_home::{
     active_tile_press,
     layout::Layout,
-    motion::rise,
+    motion::{Slot, rise},
     stage::{Command, Placement, Signal, Stage},
     terrain::{Shot, World},
 };
@@ -37,7 +38,7 @@ use gpui_kit::{
 use std::time::{Duration, Instant};
 
 pub(super) struct Home {
-    scene: Entity<Stage>,
+    pub(super) scene: Entity<Stage>,
     zoom: Entity<gpui_kit::base::slider::SliderState>,
     zoom_focus: gpui_kit::FocusHandle,
     query: Entity<InputState>,
@@ -212,14 +213,14 @@ fn recent<'a>(
     query: &str,
 ) -> Vec<&'a Instance> {
     // Keep the shelf bounded even when a library has thousands of entries.
-    let mut latest = Vec::with_capacity(5);
+    let mut latest = Vec::with_capacity(HOME_RECENT_TILE_LIMIT);
     for item in items {
         let Some(time) = played(item.id) else {
             continue;
         };
         let index = latest.partition_point(|(other, _)| *other >= time);
-        if index < 5 {
-            if latest.len() == 5 {
+        if index < HOME_RECENT_TILE_LIMIT {
+            if latest.len() == HOME_RECENT_TILE_LIMIT {
                 latest.pop();
             }
             latest.insert(index, (time, item));
@@ -274,6 +275,25 @@ pub(super) fn shadow(color: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
     }
 }
 
+/// Header tools and recent-instance links share the same press and release feedback.
+fn tool_surface(c: Palette, f: crate::design_system::ButtonMotion, active: bool) -> Div {
+    let color = if active { c.accent } else { c.text };
+    let base = if active {
+        c.surface_selected
+    } else {
+        c.surface_hover.opacity(f.hover)
+    };
+
+    div()
+        .flex()
+        .relative()
+        .justify_center()
+        .items_center()
+        .text_color(color.blend(c.accent.opacity(f.hover)))
+        .bg(base.blend(c.surface_pressed.opacity(f.depth.max(0.))))
+        .g2(crate::design_system::Curve::Control)
+}
+
 fn tool(
     light: material::LightFrame,
     id: &'static str,
@@ -282,12 +302,15 @@ fn tool(
     side: f32,
     active: bool,
 ) -> Button {
+    use crate::design_system::{ICON_HOVER_DEGREES, ICON_HOVER_MS};
+
     let c = light.colors;
-    let rotation = match id {
-        "home-settings" => 50.,
-        "home-mode" => -16.,
-        "home-reset" => -45.,
-        _ => 0.,
+    let (rotation, ms) = match id {
+        "home-settings" => (50., 400),
+        "home-reset" => (-45., 400),
+        "home-mode" => (ICON_HOVER_DEGREES, ICON_HOVER_MS),
+        _ if cfg!(target_os = "android") => (0., 400),
+        _ => (ICON_HOVER_DEGREES, ICON_HOVER_MS),
     };
     let glyph_size = if id.starts_with("scene-") {
         16.
@@ -296,33 +319,18 @@ fn tool(
     } else {
         19.
     };
-    let ms = if id == "home-mode" { 550 } else { 400 };
 
     Button::animated(id, label, ms, move |f| {
-        let t = f.hover;
         let turn = if id == "home-mode" { light.turn } else { 1. };
-        let depth = f.depth;
-        let color = if active { c.accent } else { c.text };
-        let base = if active {
-            c.surface_selected
-        } else {
-            c.surface_hover.opacity(t)
-        };
+        let depth = f.icon_depth;
 
-        div()
-            .flex()
-            .relative()
-            .justify_center()
-            .items_center()
+        tool_surface(c, f, active)
             .size(px(side))
-            .text_color(color.blend(c.accent.opacity(t)))
-            .bg(base.blend(c.surface_pressed.opacity(depth.max(0.))))
-            .g2(crate::design_system::Curve::Control)
             .child(div().relative().top(px(depth)).child(effects::glyph(
                 glyph,
                 glyph_size,
-                rotation * t * turn - 68. * (1. - turn),
-                (0.5 + 0.5 * turn) * (1. - 0.14 * depth),
+                rotation * f.icon_hover * turn - 68. * (1. - turn),
+                (0.5 + 0.5 * turn) * f.icon_scale(),
             )))
     })
     .selected_in_content(active)
@@ -330,7 +338,7 @@ fn tool(
 }
 
 fn divider(height: f32, color: Hsla) -> Div {
-    div().flex_none().w(px(1.)).h(px(height)).bg(color)
+    div().flex_none().w(STROKE_DIVIDER).h(px(height)).bg(color)
 }
 
 impl AppShell {
@@ -373,6 +381,18 @@ impl AppShell {
         let query = search.trim().to_lowercase();
         let entries = &self.instance_list.organizer.entries;
         recent(self.playable(), |id| entries.get(&id)?.played, &query)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn inspect_home(&mut self, id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.route != Route::Home || self.home.composer.is_some() {
+            return;
+        }
+
+        // Context menus can target a different instance from the active landscape.
+        if self.library.instance(id).is_some() {
+            self.open_detail(id, window, cx);
+        }
     }
 
     pub(super) fn leave_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -432,7 +452,14 @@ impl AppShell {
         match key {
             "left" => self.home_next(-1, cx),
             "right" => self.home_next(1, cx),
-            "/" if !self.home.full => self.home.query.focus_handle(cx).focus(window, cx),
+            "/" if !self.home.full && !self.library.instances.is_empty() => {
+                if cfg!(target_os = "android") {
+                    self.home.query.focus_handle(cx).focus(window, cx);
+                } else {
+                    self.navigate(Route::Instances, window, cx);
+                    self.instance_list.query.focus_handle(cx).focus(window, cx);
+                }
+            }
             "enter" if self.page_focus.is_focused(window) && !self.home.full => {
                 if let Some(item) = self.home_current() {
                     self.launch_from(item.id, Route::Home, None, window, cx);
@@ -540,6 +567,20 @@ impl AppShell {
             }))
     }
 
+    // The home hero and the library's left island travel as one live preview.
+    fn island_preview(&self, slot: Slot, world: World, phone_home: bool) -> Placement {
+        Placement {
+            home: slot,
+            wide: slot,
+            flight: self.flight_slot(slot, phone_home),
+            phone_home,
+            night: self.home.lighting.frame.thumbnail,
+            world,
+            paused: self.home.composer.is_some() || self.overlay.is_some(),
+            ..Placement::default()
+        }
+    }
+
     pub(super) fn home_page(
         &mut self,
         window: &mut Window,
@@ -558,52 +599,106 @@ impl AppShell {
             self.appearance.ui_scale(),
             cfg!(target_os = "android"),
         );
+        let m = if !cfg!(target_os = "android") && self.library.instances.is_empty() {
+            m.without_shelf()
+        } else {
+            m
+        };
         let world = self.home_current().map(landscape).unwrap_or_default();
         let full = self.home.full;
-        let placement = Placement {
-            home: m.stage,
-            wide: m.wide,
-            full,
-            backdrop: false,
-            flight: None,
-            overview_only: false,
-            phone_home: false,
-            gathering: false,
-            panels: [None; 2],
-            viewport: None,
-            night: self.home.lighting.frame.thumbnail,
-            world,
-            paused: self.home.composer.is_some() || self.overlay.is_some(),
+        let desktop = !cfg!(target_os = "android");
+        // Use the same window coordinates as the library, including the safe insets.
+        let origin_x = if desktop { 0. } else { f32::from(left) };
+        let origin_y = m.header + if desktop { 0. } else { f32::from(top) };
+        let mut hero = m.stage;
+        hero.x += origin_x;
+        hero.y += origin_y;
+        if desktop && !self.library.instances.is_empty() && !self.appearance.has_backdrop() {
+            hero = backdrop::island_slots(m).0;
+        }
+        let mut wide = m.wide;
+        wide.x += origin_x;
+        wide.y += origin_y;
+        let mut placement = self.island_preview(hero, world, m.phone);
+        placement.wide = wide;
+        placement.full = full;
+        if full {
+            placement.flight = self.flight_slot(wide, false);
+        }
+        self.home.scene.update(cx, |scene, cx| {
+            let pending = scene.opening_shot().is_some_and(|s| s != Shot::Panorama);
+            if scene.visible() && (pending || scene.world() != world && placement.flight.is_some())
+            {
+                scene.open(Shot::Panorama, window, cx);
+            }
+            scene.place(placement, window, cx);
+        });
+
+        let visibility = if cx.reduce_motion() {
+            1.
+        } else if desktop {
+            let ui = self.home.switched.map_or(1., |at| {
+                let travel = bamboo_ui_home::motion::SCENE_DURATION;
+                let delay = if full { Duration::ZERO } else { travel * 3 / 4 };
+                let elapsed = at.elapsed().saturating_sub(delay);
+                crate::design_system::spring_phase(
+                    elapsed.as_secs_f32() / backdrop::ENTRY.as_secs_f32(),
+                )
+            });
+            let clear = if full {
+                1.
+            } else {
+                self.home.scene.read(cx).home_visibility()
+            };
+            ui * clear * self.island_content()
+        } else {
+            self.island_content()
         };
-        self.home
-            .scene
-            .update(cx, |scene, cx| scene.place(placement, window, cx));
+        if visibility < 1. {
+            window.request_animation_frame();
+        }
 
         let mut body = div()
             .relative()
             .w(px(m.width))
             .h(px(m.height - m.header))
             .overflow_hidden()
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(if full { m.height - m.header } else { m.hero }))
-                    .overflow_hidden()
-                    .child(self.home.scene.clone()),
-            );
-        if !full {
-            let summary_in = progress(self.home.switched, 240., 420., window, cx);
-            let library_in = progress(self.home.switched, 300., 420., window, cx);
+            .when(desktop, |body| {
+                body.child(
+                    div()
+                        .relative()
+                        .top(px(-m.header))
+                        .w_full()
+                        .h(px(m.height))
+                        .overflow_hidden()
+                        .child(self.home.scene.clone()),
+                )
+            });
+        if !full && visibility > 0. {
+            let (summary_in, library_in) = if desktop || self.home.switched.is_none() {
+                (visibility, visibility)
+            } else {
+                (
+                    progress(self.home.switched, 240., 420., window, cx),
+                    progress(self.home.switched, 300., 420., window, cx),
+                )
+            };
+            let lift = |t: f32, distance: f32| {
+                if desktop {
+                    super::page_scaffold::PageTurn::landing(t) * distance * m.scale
+                } else {
+                    (1. - t) * 11.
+                }
+            };
             let summary = self.home_summary(m, window, cx);
-            let shelf = self.home_shelf(m, window, cx);
+            let shelf = (m.shelf > 0.).then(|| self.home_shelf(m, window, cx));
             body = body
                 .child(
                     div()
                         .absolute()
                         .left(px(m.inset))
                         .top(px(
-                            if m.stacked { m.stage.height } else { 0. } + (1. - summary_in) * 11.
+                            if m.stacked { m.stage.height } else { 0. } + lift(summary_in, 12.)
                         ))
                         .w(px(m.summary_width()))
                         .h(px(if m.stacked {
@@ -617,18 +712,18 @@ impl AppShell {
                         .opacity(summary_in)
                         .child(summary),
                 )
-                .child(
+                .children(shelf.map(|shelf| {
                     div()
                         .absolute()
                         .left(px(m.inset))
-                        .top(px(m.hero + (1. - library_in) * 11.))
+                        .top(px(m.hero + lift(library_in, 18.)))
                         .w(px(m.inner()))
                         .opacity(library_in)
-                        .child(shelf),
-                );
+                        .child(shelf)
+                }));
         }
-        if self.home.scene.read(cx).available() {
-            body = body.child(self.scene_controls(m, world, window, cx));
+        if visibility > 0. && self.home.scene.read(cx).available() {
+            body = body.child(self.scene_controls(m, world, visibility, window, cx));
         }
 
         div()
@@ -638,7 +733,7 @@ impl AppShell {
                 d.bg(self.home.lighting.frame.colors.canvas)
             })
             .text_color(self.home.lighting.frame.colors.text)
-            .children(self.departing_scene(cx))
+            .when(!desktop, |page| page.child(self.home.scene.clone()))
             .child(
                 column()
                     .gap_0()

@@ -88,19 +88,19 @@ impl AppShell {
                         colors.surface_hover.opacity(fill)
                     })
                     .g2(Curve::Control)
-                    .child(div().relative().top(px(f.depth - 2.)).child(effects::glyph(
-                        task.glyph,
-                        18.,
-                        0.,
-                        1. - 0.14 * f.depth,
-                    )))
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(f.icon_depth - 2.))
+                            .child(effects::glyph(task.glyph, 18., 0., f.icon_scale())),
+                    )
                     .children(task.fraction.map(|amount| {
                         div()
                             .absolute()
                             .left(px(7.))
                             .right(px(7.))
                             .bottom(px(4.))
-                            .h(px(3.))
+                            .h(METRIC_METER_COMPACT)
                             .bg(colors.border)
                             .child(
                                 div()
@@ -115,8 +115,8 @@ impl AppShell {
                                 .absolute()
                                 .top(px(1.))
                                 .right(px(3.))
-                                .text_size(px(11.))
-                                .line_height(px(13.))
+                                .text_size(TEXT_MICRO.size)
+                                .line_height(TEXT_MICRO.line_height)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(count.to_string()),
                         )

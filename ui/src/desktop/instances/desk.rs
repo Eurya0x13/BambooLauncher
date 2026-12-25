@@ -1,9 +1,11 @@
 //! Instance library controls share the home toolbar's compact landscape layout.
 use super::*;
-use crate::design_system::{Continuous, Curve};
-use crate::desktop::home::{effects::glyph, palette};
-use gpui_kit::component::input::Input;
-use gpui_kit::{KeyDownEvent, base::GlobalState};
+use crate::design_system::SelectFieldState;
+use crate::desktop::staging::{filter_menu_with, line_width, toolbar_face};
+use crate::desktop::widgets::menu::{Mark, Presentation};
+use gpui_kit::FontWeight;
+use gpui_kit::{KeyDownEvent, Pixels, base::GlobalState};
+use std::rc::Rc;
 
 impl AppShell {
     pub(in crate::desktop) fn instance_keys(
@@ -21,6 +23,7 @@ impl AppShell {
             || mods.alt
             || mods.platform
             || e.keystroke.key != "/"
+            || self.library.instances.is_empty()
         {
             return;
         }
@@ -32,144 +35,182 @@ impl AppShell {
         }
     }
 
-    pub(super) fn instance_search(&self, window: &Window, cx: &App) -> Div {
-        let c = palette(cx);
+    pub(super) fn instance_search(&self, width: Pixels, window: &mut Window, cx: &mut App) -> Div {
         let query = &self.instance_list.query;
-        let focus = query.focus_handle(cx).is_focused(window);
-        let hint = !cfg!(target_os = "android") && !focus && query.read(cx).value().is_empty();
-        let dark = c.canvas.l < 0.5;
-        let bg = if focus {
-            if dark {
-                c.surface.blend(c.surface_raised.opacity(0.45))
-            } else {
-                c.surface
-            }
+        let compact = width < px(195.) * self.appearance.ui_scale();
+        let placeholder = if compact {
+            tr!("搜索")
         } else {
-            c.surface_raised
+            tr!("搜索实例")
         };
+        if query.read(cx).presentation().placeholder().as_ref() != placeholder {
+            query.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        }
+
+        let hint = !cfg!(target_os = "android")
+            && !query.focus_handle(cx).is_focused(window)
+            && query.read(cx).value().is_empty();
+        let background = palette(cx)
+            .floating_surface()
+            .opacity(self.appearance.workspace_surface_opacity());
 
         div()
             .relative()
             .w_full()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(bg.opacity(self.appearance.workspace_surface_opacity()))
-                    .g2(Curve::Control),
-            )
-            .child(
-                Input::new(query)
-                    .id("instance-query")
-                    .accessibility_id("instance-query")
-                    .aria_label(tr!("搜索实例"))
-                    .appearance(false)
-                    .prefix(
-                        div()
-                            .text_color(if focus { c.accent } else { c.text_muted })
-                            .child(glyph(IconName::Search, 16., 0., 1.)),
-                    )
-                    .cleanable(true)
-                    .rounded_none()
-                    .h(ui_length(px(38.)))
-                    .px(px(6.))
-                    .w_full()
-                    .text_color(c.text)
-                    .text_size(ui_length(px(14.)))
-                    .border_0(),
-            )
-            .when(focus, |el| {
+            .child(crate::design_system::search_field_on(
+                "instance-query",
+                tr!("搜索实例"),
+                false,
+                query,
+                background,
+                cx,
+            ))
+            .when(hint && !compact, |el| {
                 el.child(
                     div()
                         .absolute()
-                        .inset_0()
-                        .border(px(2.))
-                        .border_color(c.accent)
-                        .g2_stroke(Curve::Control, px(2.)),
+                        .right(ui_length(BUTTON_DESKTOP_PADDING))
+                        .top_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .text_color(palette(cx).text_muted)
+                        .text_size(ui_length(TEXT_LABEL.size))
+                        .child("/"),
                 )
-            })
-            .when(hint, |el| {
-                el.child(crate::desktop::staging::search_shortcut(c))
             })
     }
 
-    pub(super) fn instance_group(list: &InstanceList, cx: &App) -> Div {
-        use crate::desktop::{home::effects, staging::filter_menu};
-
-        let colors = palette(cx);
-        let organizer = &list.organizer;
-        let filter = &organizer.filter;
-        let current = filter
-            .read(cx)
-            .selected_value()
-            .cloned()
-            .unwrap_or_default();
-        let options = organizer.groups.clone();
-        let label = options
-            .iter()
-            .find(|item| item.value == current)
-            .map_or_else(|| tr!("全部分组").into(), Choice::text);
-        let width = if matches!(current, organize::Filter::Group(_)) {
-            158.
-        } else {
-            136.
-        };
-        let face = Button::animated(
-            "instance-group-trigger",
-            label.clone(),
-            effects::LINK_MS,
-            move |f| {
-                div().flex().px(ui_length(px(10.))).child(
-                    effects::link_face(f, colors, Some(label), true, px(4.))
-                        .max_w(ui_length(px(width - 20.)))
-                        .h(ui_length(BUTTON_MEDIUM))
-                        .text_size(ui_length(px(15.))),
-                )
-            },
-        )
-        .track_focus(&filter.focus_handle(cx));
-
-        filter_menu(
-            "instance-group-filter",
-            tr!("实例分组"),
-            move |_| face,
-            options,
-            current,
-            filter,
-        )
-        .w(ui_length(px(width)))
-    }
-
-    pub(super) fn create_instance_action(&self, short: bool, cx: &Context<Self>) -> Button {
-        #[cfg(target_os = "android")]
-        {
-            let c = palette(cx);
-            let label = tr!("新建实例");
-            return Button::animated("new-instance", label, 250, move |f| {
-                row()
-                    .gap(SPACE_S2)
-                    .px(ui_length(px(if short { 12. } else { 16. })))
-                    .h(ui_length(px(if short { 38. } else { 41. })))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(c.text)
-                    .bg(c.text.opacity(f.tint))
-                    .g2(Curve::Control)
-                    .text_color(if f.tint > 0.48 { c.canvas } else { c.text })
-                    .text_size(ui_length(px(if short { 14. } else { 15. })))
-                    .child(glyph(IconName::Plus, 17., f.hover * 90., 1.))
-                    .child(label)
-            })
-            .track_focus(&self.instance_list.create_focus)
-            .on_click(cx.listener(|view, _, window, cx| view.compose_home(None, window, cx)));
+    pub(super) fn select_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        let previous = self.instance_list.scope;
+        if previous == scope {
+            return;
         }
 
         #[cfg(not(target_os = "android"))]
-        self.new_instance_button("new-instance", ButtonVariant::Outline, cx)
-            .padding(
-                px(if short { 12. } else { 16. }),
-                px(if short { 8. } else { 10. }),
-            )
-            .track_focus(&self.instance_list.create_focus)
+        {
+            self.page_motion = Some(PageMotion::between_tabs(previous as usize, scope as usize));
+        }
+        self.instance_list.scope = scope;
+        self.instance_filter_changed(cx);
+    }
+
+    pub(super) fn scope_choices(updates: usize, short: bool) -> [(Scope, String); 3] {
+        let all = if short {
+            tr!("全部")
+        } else {
+            tr!("全部实例")
+        };
+        let updates_label = if cfg!(target_os = "android") {
+            tr!("可更新")
+        } else {
+            tr!("模组更新")
+        };
+        let updates = if updates > 0 {
+            format!("{updates_label} {updates}")
+        } else {
+            updates_label.to_owned()
+        };
+
+        [
+            (Scope::All, all.to_owned()),
+            (Scope::Favorites, tr!("已收藏").to_owned()),
+            (Scope::Updates, updates),
+        ]
+    }
+
+    /// Related filters stay close together. Sorting belongs at the trailing edge.
+    pub(super) fn library_controls(&self, span: Pixels, window: &Window, cx: &App) -> Div {
+        let scale = self.appearance.ui_scale();
+        let gap = SPACE_S2 * scale;
+        let slot = (span - gap * 3.) / 4.;
+        let filters = ToolbarFilters {
+            scale,
+            slot,
+            window,
+            cx,
+        };
+        let list = &self.instance_list;
+        let groups = &list.organizer;
+        let name = match groups.filter.read(cx).selected_value() {
+            Some(organize::Filter::Group(name)) => Some(name.clone().into()),
+            _ => None,
+        };
+
+        row()
+            .gap(gap)
+            .child(filters.menu(
+                "instance-group-filter",
+                tr!("实例分组"),
+                &groups.filter,
+                groups.groups.clone(),
+                name,
+                Presentation::Plain,
+            ))
+            .child(filters.menu(
+                "instance-version-filter",
+                tr!("游戏版本"),
+                &list.version,
+                list.choices.versions.clone(),
+                None,
+                Presentation::Versions(Option::as_deref),
+            ))
+            .child(filters.menu(
+                "instance-loader-filter",
+                tr!("Mod 加载器"),
+                &list.loader,
+                list.choices.loaders.clone(),
+                None,
+                Presentation::Icons(|choice| Mark::loader(choice.value)),
+            ))
+            .child(row().flex_1().min_w_0().justify_end().child(filters.menu(
+                "instance-order",
+                tr!("排序"),
+                &list.order,
+                list.choices.orders.clone(),
+                None,
+                Presentation::Plain,
+            )))
+    }
+}
+
+struct ToolbarFilters<'a> {
+    scale: f32,
+    slot: Pixels,
+    window: &'a Window,
+    cx: &'a App,
+}
+
+impl ToolbarFilters<'_> {
+    fn menu<T: Clone + Default + PartialEq + 'static>(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        state: &Entity<SelectFieldState<T>>,
+        options: Rc<[Choice<T>]>,
+        label: Option<gpui_kit::SharedString>,
+        presentation: Presentation<T>,
+    ) -> Div {
+        let current = state
+            .read(self.cx)
+            .selected_value()
+            .cloned()
+            .unwrap_or_default();
+        let text = label.unwrap_or_else(|| {
+            options
+                .iter()
+                .find(|option| option.value == current)
+                .map_or_else(|| title.into(), Choice::text)
+        });
+        let mut style = self.window.text_style();
+        style.font_weight = FontWeight::MEDIUM;
+        let label = line_width(&text, TEXT_BODY.size * self.scale, &style, self.window);
+        let inset = SPACE_S2 * 2. + SPACE_S1 + ICON_COMPACT + STROKE_CONTROL * 2.;
+        let width = (px(label.ceil()) + inset * self.scale).min(self.slot);
+        let face = toolbar_face(id, text, current != T::default(), self.cx);
+
+        filter_menu_with(id, title, face, options, current, state, presentation).w(width)
     }
 }

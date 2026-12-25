@@ -13,19 +13,15 @@ pub(in crate::desktop) fn link_face(
     f: crate::design_system::ButtonMotion,
     colors: crate::design_system::tokens::Palette,
     label: Option<SharedString>,
-    dropdown: bool,
+    phone_scale: Option<f32>,
     inset: Pixels,
 ) -> Div {
-    let (icon, side, dx, dy) = if dropdown {
-        (IconName::ChevronDown, 16., 0., 2.)
-    } else {
-        (IconName::ArrowUpRight, 19., 2., -2.)
-    };
+    let side = phone_scale.map_or(19., |s| 14. * s);
 
     row()
         .relative()
         .top(px(f.depth))
-        .gap(px(10.))
+        .gap(px(phone_scale.map_or(10., |s| 4. * s)))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.text.blend(colors.accent.opacity(f.tint)))
         .children(label.map(|text| div().min_w_0().truncate().child(text)))
@@ -33,16 +29,16 @@ pub(in crate::desktop) fn link_face(
             div()
                 .relative()
                 .flex_none()
-                .left(px(dx * f.hover))
-                .top(px(dy * f.hover))
-                .child(glyph(icon, side, 0., 1. - f.depth * 0.12)),
+                .left(px(2. * f.hover))
+                .top(px(-2. * f.hover))
+                .child(glyph(IconName::ArrowUpRight, side, 0., 1. - f.depth * 0.12)),
         )
         .child(
             div()
                 .absolute()
                 .left_0()
                 .bottom(inset)
-                .h(px(1.))
+                .h(STROKE_DIVIDER)
                 .w(gpui_kit::relative(f.hover))
                 .bg(colors.accent),
         )
@@ -55,12 +51,17 @@ pub(super) fn spring(t: f32) -> f32 {
 pub(super) fn sign(start: Option<Instant>, window: &Window, cx: &App) -> (f32, f32) {
     let Some(start) = start else { return (1., 1.) };
     let ms = start.elapsed().as_secs_f32() * 1000.;
-    if cx.reduce_motion() || ms >= 540. {
+    let (badge, delay, stroke) = if cfg!(target_os = "android") {
+        (460., 120., 420.)
+    } else {
+        (200., 52., 180.)
+    };
+    if cx.reduce_motion() || ms >= delay + stroke {
         return (1., 1.);
     }
 
     window.request_animation_frame();
-    (spring(ms / 460.), spring_progress((ms - 120.) / 420.))
+    (spring(ms / badge), spring_progress((ms - delay) / stroke))
 }
 
 pub(super) fn check(side: f32, amount: f32) -> impl IntoElement {
@@ -123,7 +124,7 @@ pub(super) fn primary(f: crate::design_system::ButtonMotion, light: material::Li
             linear_color_stop(ink.end, 0.8),
         ))
         .g2(Curve::Control)
-        .rounded(px(8.))
+        .rounded(RADIUS_MD)
         .shadow(vec![
             shadow(
                 ink.shadow
@@ -146,13 +147,52 @@ pub(super) fn primary(f: crate::design_system::ButtonMotion, light: material::Li
                 .top_0()
                 .left(px(8.))
                 .right(px(8.))
-                .h(px(1.))
+                .h(STROKE_DIVIDER)
                 .bg(gpui_kit::white().opacity(0.22 + 0.09 * night)),
         )
 }
 
 pub(super) fn offset(f: crate::design_system::ButtonMotion) -> f32 {
     -2. * f.hover * (1. - f.depth) + f.depth
+}
+
+/// A quiet terraced base echoes the silhouettes of the rendered recent islands.
+pub(super) fn empty_island(ink: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let side = bounds.size.width.min(bounds.size.height);
+            let center = bounds.center();
+            let project = |x: f32, y: f32, z: f32| {
+                center + point(side * (x - y) * 0.5, side * ((x + y) * 0.24 - z + 0.15))
+            };
+            let mut face = |points: [_; 4], opacity| {
+                let mut path = PathBuilder::fill();
+                path.move_to(points[0]);
+                for corner in &points[1..] {
+                    path.line_to(*corner);
+                }
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, ink.opacity(opacity));
+                }
+            };
+            let mut block = |x, y, w, bottom, top| {
+                let a = project(x, y, top);
+                let b = project(x + w, y, top);
+                let c = project(x + w, y + w, top);
+                let d = project(x, y + w, top);
+                let low = project(x + w, y + w, bottom);
+                face([a, b, c, d], 0.10);
+                face([d, c, low, project(x, y + w, bottom)], 0.17);
+                face([c, b, project(x + w, y, bottom), low], 0.23);
+            };
+            block(-0.38, -0.38, 0.76, 0., 0.10);
+            block(-0.29, -0.27, 0.35, 0.10, 0.22);
+            block(-0.22, -0.21, 0.16, 0.22, 0.35);
+        },
+    )
+    .size_full()
 }
 
 /// Two gradients meet at the moving specular highlight. The caller clips it.
@@ -199,7 +239,11 @@ pub(in crate::desktop) fn shine(ms: f32) -> impl IntoElement {
     .size_full()
 }
 
-pub(super) fn play(f: crate::design_system::ButtonMotion, accent: Hsla) -> impl IntoElement {
+pub(super) fn play(
+    f: crate::design_system::ButtonMotion,
+    accent: Hsla,
+    phone_scale: Option<f32>,
+) -> impl IntoElement {
     let (x, opacity) = match f.entered {
         Some(ms) if ms < 176. => {
             let t = spring_progress(ms / 176.);
@@ -215,28 +259,35 @@ pub(super) fn play(f: crate::design_system::ButtonMotion, accent: Hsla) -> impl 
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let scale = (1. - f.depth * 0.17) * 20. / 22.;
+            let (width, height) =
+                phone_scale.map_or((16. * 20. / 22., 20. * 20. / 22.), |s| (12.5 * s, 13. * s));
+            let scale = 1. - f.depth * 0.17;
             let shift = x + (5. - x) * f.depth;
             let at = |a: f32, b: f32| {
-                bounds.center() + point(px((a - 11.) * scale + shift), px((b - 12.) * scale))
+                bounds.center() + point(px(a * width * scale + shift), px(b * height * scale))
             };
             let face = window.text_style().color;
             let mut paint = |point: f32, color: Hsla| {
                 let mut path = PathBuilder::fill();
-                path.move_to(at(3., 2.));
-                path.line_to(at(point, 12.));
-                path.line_to(at(3., 22.));
+                path.move_to(at(-0.5, -0.5));
+                path.line_to(at(point, 0.));
+                path.line_to(at(-0.5, 0.5));
                 path.close();
                 if let Ok(path) = path.build() {
                     window.paint_path(path, color.opacity(opacity));
                 }
             };
-            paint(19., face);
-            paint(10., accent.opacity(0.38 * (1. - f.hover)));
+            paint(0.5, face);
+            let (notch, tint) = if phone_scale.is_some() {
+                (-0.18, 0.28)
+            } else {
+                (-0.0625, 0.38)
+            };
+            paint(notch, accent.opacity(tint * (1. - f.hover)));
         },
     )
-    .w(px(20.))
-    .h(px(22.))
+    .w(px(phone_scale.map_or(20., |s| 16. * s)))
+    .h(px(phone_scale.map_or(22., |s| 16. * s)))
 }
 
 pub(in crate::desktop) fn panel_shadow(cx: &App) -> Vec<BoxShadow> {
@@ -281,9 +332,13 @@ pub(in crate::desktop) fn action(
         row()
             .relative()
             .justify_center()
-            .h(px(if compact { 36. } else { 41. }))
-            .px(px(if compact { 10. } else { 18. }))
-            .gap(px(if compact { 6. } else { 9. }))
+            .h(if compact {
+                BUTTON_MEDIUM
+            } else {
+                METRIC_SECTION_HEADER
+            })
+            .px(if compact { SPACE_COMPACT } else { SPACE_S4 })
+            .gap(if compact { SPACE_TIGHT } else { SPACE_S2 })
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
             .child(div().absolute().inset_0().child(surface.size_full()))
@@ -301,7 +356,7 @@ pub(in crate::desktop) fn action(
                 row()
                     .relative()
                     .top(px(offset(f)))
-                    .gap(px(if compact { 5. } else { 9. }))
+                    .gap(if compact { SPACE_S1 } else { SPACE_S2 })
                     .child(glyph(icon, 18., 0., 1. - 0.12 * f.depth))
                     .child(title),
             )

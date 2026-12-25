@@ -2,7 +2,7 @@ use super::storage::size;
 use super::*;
 use crate::desktop::widgets::dialog_item;
 use crate::{
-    design_system::{labeled_checkbox, loading_indicator, progress, text_field_on},
+    design_system::{loading_indicator, progress, text_field_on},
     minecraft::lan::{self, Profile, Progress, Scope},
 };
 use gpui_kit::{ClipboardItem, Image, ImageFormat, PathPromptOptions, img};
@@ -346,22 +346,23 @@ impl AppShell {
                 )));
         };
 
-        let header = row().justify_end().child(
-            Button::new(
-                "lan-close",
-                if matches!(panel.phase, Phase::Busy(..) | Phase::Sharing(..)) {
-                    tr!("取消")
-                } else {
-                    tr!("关闭")
-                },
-            )
-            .tile()
-            .variant(ButtonVariant::Outline)
-            .on_click(cx.listener(|v, _, _, cx| {
+        let active = matches!(panel.phase, Phase::Busy(..) | Phase::Sharing(..));
+        let header = if cfg!(target_os = "android") || active {
+            let label = if active { tr!("取消") } else { tr!("关闭") };
+            Button::new("lan-close", label)
+                .tile()
+                .variant(ButtonVariant::Outline)
+        } else {
+            Button::labeled_icon("lan-close", tr!("返回"), IconName::ArrowLeft)
+                .variant(ButtonVariant::Ghost)
+        };
+        let header = row()
+            .when(active || cfg!(target_os = "android"), |el| el.justify_end())
+            .child(header.on_click(cx.listener(|v, _, _, cx| {
                 v.detail.lan = None;
+                reset_scroll(&v.detail.lan_scroll);
                 cx.notify();
-            })),
-        );
+            })));
 
         body = body.child(header);
 
@@ -389,7 +390,7 @@ impl AppShell {
                 let mut settings = row()
                     .gap(SPACE_S2)
                     .flex_wrap()
-                    .child(labeled_checkbox(
+                    .child(tool_option(
                         "lan-content",
                         tr!("模组、资源包和光影"),
                         *content,
@@ -405,7 +406,7 @@ impl AppShell {
                             }
                         }),
                     ))
-                    .child(labeled_checkbox(
+                    .child(tool_option(
                         "lan-worlds",
                         tr!("包含存档"),
                         *saves,
@@ -422,29 +423,33 @@ impl AppShell {
                         }),
                     ));
 
+                let mut address = field_row(tr!("发送地址"), ip.to_string(), cx);
                 if addresses.len() > 1 {
-                    settings = settings.child(
-                        Button::new("lan-addr", tr!("切换网卡"))
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(|v, _, _, cx| {
-                                if let Some(Panel {
-                                    phase:
-                                        Phase::Setup {
-                                            index, addresses, ..
-                                        },
-                                    ..
-                                }) = &mut v.detail.lan
-                                {
-                                    *index = (*index + 1) % addresses.len();
-                                    cx.notify();
-                                }
-                            })),
-                    );
+                    let switch = Button::new("lan-addr", tr!("切换网卡"))
+                        .tile()
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            if let Some(Panel {
+                                phase:
+                                    Phase::Setup {
+                                        index, addresses, ..
+                                    },
+                                ..
+                            }) = &mut v.detail.lan
+                            {
+                                *index = (*index + 1) % addresses.len();
+                                cx.notify();
+                            }
+                        }));
+                    if cfg!(target_os = "android") {
+                        settings = settings.child(switch);
+                    } else {
+                        address = row().child(div().flex_1().child(address)).child(switch);
+                    }
                 }
 
                 body.child(settings)
-                    .child(field_row(tr!("发送地址"), ip.to_string(), cx))
+                    .child(address)
                     .child(TEXT_CAPTION.apply(muted(
                         tr!(
                             "只分享模组 JAR、资源包和光影 ZIP 及选中的世界，不含启动器账户与配置。"
@@ -469,7 +474,7 @@ impl AppShell {
                         .gap(SPACE_S3)
                         .flex_wrap()
                         .when(!compact, |row| {
-                            row.child(img(image.clone()).size(px(168.)).flex_shrink_0())
+                            row.child(img(image.clone()).size(METRIC_LAN_CODE).flex_shrink_0())
                         })
                         .child(
                             column()
@@ -508,7 +513,11 @@ impl AppShell {
                     tr!("配对码"),
                     &panel.input,
                     None,
-                    self.appearance.workspace_surface(cx),
+                    if cfg!(target_os = "android") {
+                        self.appearance.workspace_surface(cx)
+                    } else {
+                        palette(cx).canvas
+                    },
                     cx,
                 ))
                 .child(
@@ -598,7 +607,20 @@ impl AppShell {
             .skip(page * PAGE)
             .take(PAGE)
         {
-            body = body.child(TEXT_CAPTION.apply(div().child(format!("{action} - {name}"))));
+            let entry = if cfg!(target_os = "android") {
+                TEXT_CAPTION.apply(div().child(format!("{action} - {name}")))
+            } else {
+                let colors = palette(cx);
+                column()
+                    .gap(SPACE_S1)
+                    .px(SPACE_S3)
+                    .py(SPACE_S2)
+                    .bg(colors.canvas)
+                    .g2(Curve::Control)
+                    .child(TEXT_CAPTION.apply(muted(action, cx)))
+                    .child(TEXT_LABEL.apply(div().child(name.to_string())))
+            };
+            body = body.child(entry);
         }
 
         if pages > 1 {

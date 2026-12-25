@@ -1,19 +1,21 @@
 use super::*;
-use crate::design_system::labeled_checkbox;
 
 impl AppShell {
     pub(super) fn safe_launch_panel(&self, id: ItemId, cx: &Context<Self>) -> Div {
         let skip = self.detail.safe_launch.unwrap_or_default();
         let blocked =
             self.launch_blocked(id) || !(skip.mods || skip.shaders || skip.resource_packs);
-        let mut choices = row().flex_wrap().gap(SPACE_S3);
+        let mut choices = row()
+            .flex_wrap()
+            .gap(SPACE_S3)
+            .when(!cfg!(target_os = "android"), |el| el.w_full().gap(SPACE_S2));
 
         for (key, label, value) in [
             ("skip-mods", tr!("模组"), skip.mods),
             ("skip-packs", tr!("资源包"), skip.resource_packs),
             ("skip-shaders", tr!("光影"), skip.shaders),
         ] {
-            choices = choices.child(labeled_checkbox(
+            choices = choices.child(tool_option(
                 key,
                 label,
                 value,
@@ -33,14 +35,22 @@ impl AppShell {
         }
 
         column()
-            .gap(SPACE_S2)
+            .gap(if cfg!(target_os = "android") {
+                SPACE_S2
+            } else {
+                SPACE_S3
+            })
             .child(TEXT_CAPTION.apply(muted(
                 tr!("仅本次停用勾选项。使用独立目录，不载入原存档，不修改原实例的设置。"),
                 cx,
             )))
             .child(
                 row()
-                    .justify_between()
+                    .when_else(
+                        cfg!(target_os = "android"),
+                        |el| el.justify_between(),
+                        |el| el.justify_end(),
+                    )
                     .flex_wrap()
                     .gap(SPACE_S2)
                     .child(choices)

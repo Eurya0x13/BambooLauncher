@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
-    design_system::{new_select, select_field},
+    design_system::{PickerBar, list_scrollbar, sized_icon},
     desktop::{
         model::InstalledAsset,
+        staging::filter_field,
         store::incoming::{self as store_files, Plan},
+        widgets::kind_icon,
     },
     minecraft::{
         migration::{
@@ -14,8 +16,11 @@ use crate::{
         world::WorldRequest,
     },
 };
-use gpui_kit::PathPromptOptions;
-use std::path::PathBuf;
+use gpui_kit::{
+    PathPromptOptions, UniformListScrollHandle, component::scroll::Scrollbar,
+    component::tooltip::Tooltip, uniform_list,
+};
+use std::{path::PathBuf, rc::Rc};
 
 fn category(kind: &Kind) -> ResourceKind {
     match kind {
@@ -35,11 +40,11 @@ impl AppShell {
             multiple: true,
             prompt: Some(tr!("导入文件").into()),
         });
-        let route = self.route;
+        let still_here = self.transfer_guard();
         cx.spawn_in(window, async move |view, cx| {
             let selected = picker.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                if view.route != route {
+                if !still_here(view) {
                     return;
                 }
 
@@ -64,14 +69,14 @@ impl AppShell {
             return;
         }
 
-        let route = self.route;
+        let still_here = self.transfer_guard();
         let work = cx
             .background_executor()
             .spawn(async move { incoming::inspect(paths) });
         cx.spawn_in(window, async move |view, cx| {
             let result = work.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                if view.overlay.is_some() || view.route != route {
+                if !still_here(view) {
                     return;
                 }
 
@@ -119,7 +124,8 @@ impl AppShell {
             .home
             .filter(|id| choices.iter().any(|c| c.value == *id))
             .unwrap_or(first.value);
-        let target = new_select(choices, selected, window, cx);
+        let target = select(choices.clone(), selected, window, cx, |_, _, _| {});
+        let choices = Rc::<[_]>::from(choices);
         let show = target.clone();
 
         self.confirm_with_fields(
@@ -131,19 +137,24 @@ impl AppShell {
             window,
             cx,
             Some(Box::new(move |cx| {
-                select_field(
-                    "incoming-instance",
-                    tr!("目标实例"),
-                    tr!("选择实例"),
-                    &show,
-                    cx,
-                )
-                .into_any_element()
+                column()
+                    .gap(SPACE_S1)
+                    .child(TEXT_LABEL.apply(div().child(tr!("目标实例"))))
+                    .child(filter_field(
+                        "incoming-instance",
+                        tr!("目标实例"),
+                        &show,
+                        choices.clone(),
+                        cx,
+                    ))
+                    .into_any_element()
             })),
             move |view, window, cx| {
                 let id = target.read(cx).selected_value().copied();
                 if let Some(id) = id {
                     view.review_files(id, items, window, cx);
+                } else {
+                    view.notify_warning(tr!("请选择目标实例"), cx);
                 }
             },
         );
@@ -162,6 +173,7 @@ impl AppShell {
             .and_then(Instance::content_directory)
             .map(PathBuf::from)
         else {
+            self.notify_warning(tr!("目标实例目录不存在"), cx);
             return;
         };
 
@@ -170,14 +182,14 @@ impl AppShell {
             return;
         }
 
-        let route = self.route;
+        let still_here = self.transfer_guard();
         let work = cx
             .background_executor()
             .spawn(async move { store_files::plan(&dir, items) });
         cx.spawn_in(window, async move |view, cx| {
             let result = work.await;
             let _ = view.update_in(cx, |view, window, cx| {
-                if view.route != route || view.overlay.is_some() {
+                if !still_here(view) {
                     return;
                 }
 
@@ -198,6 +210,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(item) = self.library.instance(id) else {
+            self.notify_warning(tr!("实例不存在"), cx);
             return;
         };
 
@@ -207,40 +220,39 @@ impl AppShell {
             plan.files.len(),
             plan.skipped.len()
         );
-        let mut lines: Vec<_> = plan
-            .skipped
-            .into_iter()
-            .map(|s| tr_format!("同名跳过 - {}", s))
-            .collect();
-
+        let mut warnings = Vec::<&'static str>::new();
         if plan.world_copy {
-            lines.push(tr!("已有同名存档，将自动编号保留两个存档。").into());
+            warnings.push(tr!("已有同名存档，将自动编号保留两个存档。"));
         }
 
         if item.shared_directory.is_some() {
-            lines.push(tr!("此实例使用共用游戏目录，导入会影响其他共用实例。").into());
+            warnings.push(tr!("此实例使用共用游戏目录，导入会影响其他共用实例。"));
+        }
+
+        if plan
+            .files
+            .iter()
+            .any(|item| item.kind == Kind::Content(PackDirectory::DataPacks))
+        {
+            warnings.push(tr!("本地数据包会保存到实例目录，不会自动加入存档。"));
         }
 
         if plan.files.first().is_some_and(|f| f.kind == Kind::Mod) {
             if matches!(item.loader, Loader::Vanilla | Loader::OptiFine) {
-                lines.push(
-                    tr!("此实例没有通用模组加载器，文件可以导入，但游戏不会自动加载。").into(),
-                );
+                warnings.push(tr!(
+                    "此实例没有通用模组加载器，文件可以导入，但游戏不会自动加载。"
+                ));
             } else {
-                lines.push(tr!("模组会在启动游戏时运行，请确认来源可信。").into());
+                warnings.push(tr!("模组会在启动游戏时运行，请确认来源可信。"));
             }
         }
 
-        lines.extend(
-            plan.files
-                .iter()
-                .map(|f| format!("{} - {}", category(&f.kind).label(), f.name)),
-        );
         let empty = plan.files.is_empty();
-        self.confirm(
+        let preview = Preview::new(&plan.files, plan.skipped);
+        self.confirm_with_fields(
             tr!("核对导入文件"),
             summary,
-            lines,
+            Vec::new(),
             if empty { tr!("关闭") } else { tr!("导入") },
             if empty {
                 ButtonVariant::Outline
@@ -249,6 +261,18 @@ impl AppShell {
             },
             window,
             cx,
+            Some(Box::new(move |cx| {
+                column()
+                    .min_h_0()
+                    .gap(SPACE_S2)
+                    .children(
+                        warnings
+                            .iter()
+                            .map(|text| status(*text, StatusTone::Warning, cx)),
+                    )
+                    .child(preview.render(cx))
+                    .into_any_element()
+            })),
             move |view, window, cx| {
                 if !empty {
                     view.apply_files(id, plan.files, window, cx);
@@ -265,10 +289,12 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some(item) = self.library.instance(id) else {
+            self.notify_warning(tr!("实例不存在"), cx);
             return;
         };
 
         let Some(directory) = item.content_directory().map(PathBuf::from) else {
+            self.notify_warning(tr!("目标实例目录不存在"), cx);
             return;
         };
 
@@ -312,7 +338,7 @@ impl AppShell {
             _ => {
                 self.repairing.insert(directory.clone());
                 self.notify_message(tr!("正在导入文件"), cx);
-                let origin = self.route;
+                let still_here = self.transfer_guard();
                 let work = cx.background_executor().spawn(async move {
                     let result = store_files::install(&directory, files);
                     (directory, result)
@@ -340,8 +366,8 @@ impl AppShell {
 
                                 view.sync_shared_content(id, window, cx);
 
-                                if view.route == origin && view.overlay.is_none() {
-                                    let back = if origin == Route::Detail(id) {
+                                if still_here(view) {
+                                    let back = if view.route == Route::Detail(id) {
                                         view.detail.origin
                                     } else {
                                         Route::Instances
@@ -360,5 +386,83 @@ impl AppShell {
                 .detach();
             }
         }
+    }
+}
+
+/// Keep warnings outside the list. Only the file names scroll, with conflicts first.
+struct Preview {
+    items: Rc<[(String, Option<ResourceKind>)]>,
+    scroll: UniformListScrollHandle,
+}
+
+impl Preview {
+    fn new(files: &[Item], skipped: Vec<String>) -> Self {
+        let items = skipped
+            .into_iter()
+            .map(|path| (path, None))
+            .chain(
+                files
+                    .iter()
+                    .map(|item| (item.name.clone(), Some(category(&item.kind)))),
+            )
+            .collect::<Vec<_>>();
+        Self {
+            items: items.into(),
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
+
+    fn render(&self, cx: &App) -> Div {
+        let c = palette(cx);
+        let items = self.items.clone();
+        let total = items.len();
+        let height = ui_length(PickerBar::height() * total.min(5) as f32);
+        let rows = uniform_list("incoming-preview", total, move |range, _, _| {
+            range
+                .map(|i| {
+                    let (name, kind) = &items[i];
+                    let (glyph, label, ink) = match kind {
+                        Some(category) => (kind_icon(*category), category.label(), c.accent),
+                        None => (IconName::CircleX, tr!("已跳过"), c.warning),
+                    };
+                    let hint = if kind.is_some() {
+                        format!("{label} · {name}")
+                    } else {
+                        tr_format!("同名跳过 - {}", name)
+                    };
+                    row()
+                        .id(("incoming-file", i))
+                        .w_full()
+                        .gap(SPACE_S2)
+                        .h(ui_length(PickerBar::height()))
+                        .pr(Scrollbar::width())
+                        .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(ink)
+                                .child(sized_icon(glyph, ICON_SMALL)),
+                        )
+                        .child(
+                            TEXT_LABEL.apply(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_ellipsis_start()
+                                    .child(name.clone()),
+                            ),
+                        )
+                        .child(
+                            TEXT_CAPTION.apply(div().flex_shrink_0().text_color(ink).child(label)),
+                        )
+                })
+                .collect()
+        })
+        .flex_1()
+        .min_h_0();
+        list_scrollbar(rows, &self.scroll)
+            .h(height)
+            .min_h(ui_length(METRIC_PANEL_ROW))
     }
 }

@@ -3,6 +3,14 @@
 use crate::design_system::{self, Appearance, Spring, tokens::Palette};
 use gpui_kit::{App, Hsla, rgb};
 
+/// The phone's darker pressed fills need a deeper green for accent labels.
+const DAY_ACCENT: u32 = if cfg!(target_os = "android") {
+    0x005f45
+} else {
+    0x006b4f
+};
+const PHONE_NIGHT_SELECTED: u32 = 0x20533f;
+
 pub(in crate::desktop) fn palette(cx: &App) -> Palette {
     let c = design_system::palette(cx);
     let mode = Appearance::current(cx);
@@ -19,25 +27,61 @@ fn landscape_palette(mode: Appearance, mut c: Palette) -> Palette {
     let night = matches!(mode, Appearance::Dark);
     let tone = |day, dusk| rgb(if night { dusk } else { day }).into();
     if !night {
-        c.canvas = rgb(0xf8f9f6).into();
         c.text = rgb(0x141c1b).into();
         c.text_muted = rgb(0x596662).into();
         c.surface = rgb(0xffffff).into();
         c.surface_raised = c.surface;
         c.scrim = Hsla::from(rgb(0x0c1916)).opacity(1. / 3.);
-        c.surface_hover = rgb(0xeaece9).into();
         c.border = rgb(0xd7dfda).into();
         c.border_control = rgb(0xbec8c1).into();
     }
+    if cfg!(target_os = "android") {
+        separate_phone_surfaces(night, &mut c);
+    }
 
     if c.accent == mode.default_palette().accent {
-        c.accent = tone(0x006b4f, 0x8be7c4);
+        c.accent = tone(DAY_ACCENT, 0x8be7c4);
         c.accent_pressed = tone(0x00523f, 0xb9f4df);
         c.on_accent = c.canvas;
-        c.surface_selected = tone(0xe5f0ea, 0x1b332f);
+        if cfg!(target_os = "android") {
+            c.surface_selected = tone(0xc2e4d4, PHONE_NIGHT_SELECTED);
+            c.on_selected = tone(0x00523f, 0xc4f5dd);
+        } else {
+            c.surface_selected = tone(0xe5f0ea, 0x1b332f);
+        }
     }
 
     c
+}
+
+/// Phone controls sit both on cards and directly on the page. By day their fill
+/// is darker than either one; at night each layer gets lighter as it rises.
+fn separate_phone_surfaces(night: bool, c: &mut Palette) {
+    if night {
+        let base = c.canvas.l;
+        let grey = |step: f32| gpui_kit::hsla(0., 0., base + step, 1.);
+        c.surface = grey(0.06);
+        c.surface_raised = grey(0.12);
+        c.surface_hover = grey(0.165);
+        c.surface_pressed = grey(0.21);
+        c.text_muted.l = c.text_muted.l.max(0.7);
+        return;
+    }
+
+    c.canvas = rgb(0xe9ece9).into();
+    c.surface_raised = rgb(0xd9e1dc).into();
+    c.surface_hover = rgb(0xcdd7d1).into();
+    c.surface_pressed = rgb(0xc0ccc5).into();
+    c.border = rgb(0xc6d0ca).into();
+
+    // Inks clear 4.5:1, and control strokes 3:1, even on the pressed fill.
+    c.text_muted = rgb(0x46534e).into();
+    c.border_control = rgb(0x626e68).into();
+    c.success = rgb(0x2a5a2b).into();
+    c.info = rgb(0x005783).into();
+    c.danger = rgb(0xa31515).into();
+    c.danger_hover = rgb(0xab1f1f).into();
+    c.danger_pressed = rgb(0xb32a2a).into();
 }
 
 /// Resolve the accent before tinting the scene's light neutral surfaces.
@@ -50,9 +94,14 @@ pub(in crate::desktop) fn stage_palette(mode: Appearance, accent: Option<u32>) -
     if matches!(mode, Appearance::Light) {
         let grey = |lightness| gpui_kit::hsla(c.accent.h, c.accent.s.min(0.075), lightness, 1.);
         c.surface = grey(0.985);
-        c.surface_raised = grey(0.924);
-        c.surface_hover = grey(0.882);
-        c.surface_pressed = grey(0.845);
+        let (raised, hover, pressed) = if cfg!(target_os = "android") {
+            (0.867, 0.825, 0.785)
+        } else {
+            (0.924, 0.882, 0.845)
+        };
+        c.surface_raised = grey(raised);
+        c.surface_hover = grey(hover);
+        c.surface_pressed = grey(pressed);
     }
 
     c
@@ -72,6 +121,10 @@ fn scene_base(mode: Appearance) -> Palette {
     c.on_accent = tone(0x05281a);
     c.surface_selected = tone(0x1f4837);
     c.on_selected = tone(0xc4f5dd);
+    if cfg!(target_os = "android") {
+        separate_phone_surfaces(true, &mut c);
+        c.surface_selected = tone(PHONE_NIGHT_SELECTED);
+    }
     c
 }
 
@@ -94,7 +147,7 @@ impl ActionInk {
         } else {
             (0x04775a, 0x00684b, 0x004c39)
         };
-        let stock = if night { 0x8be7c4 } else { 0x006b4f };
+        let stock = if night { 0x8be7c4 } else { DAY_ACCENT };
         let custom = c.accent != Hsla::from(rgb(stock));
         let surface = if custom {
             let mut base = c.accent;
@@ -173,6 +226,32 @@ fn readable(color: Hsla, paper: f32) -> Hsla {
     color.blend(end.opacity(high))
 }
 
+const PAPER_MS: f32 = if cfg!(target_os = "android") {
+    550.
+} else {
+    240.
+};
+const TEXT_MS: f32 = if cfg!(target_os = "android") {
+    350.
+} else {
+    180.
+};
+const CONTROL_MS: f32 = if cfg!(target_os = "android") {
+    320.
+} else {
+    160.
+};
+const TURN_MS: f32 = if cfg!(target_os = "android") {
+    510.
+} else {
+    260.
+};
+const SKY_MS: u64 = if cfg!(target_os = "android") {
+    440
+} else {
+    260
+};
+
 /// All controls in a frame sample the same clock. Capture displayed colors on
 /// reversal so a second click never flashes the far end of either palette.
 #[derive(Clone, Copy)]
@@ -199,9 +278,9 @@ impl LightFrame {
         use crate::design_system::spring_phase;
         use bamboo_ui_home::motion::rise;
 
-        let paper = spring_phase(ms / 550.);
-        let text = spring_phase(ms / 350.);
-        let control = spring_phase(ms / 320.);
+        let paper = spring_phase(ms / PAPER_MS);
+        let text = spring_phase(ms / TEXT_MS);
+        let control = spring_phase(ms / CONTROL_MS);
         let mut colors = to.colors;
 
         macro_rules! blend {
@@ -251,7 +330,7 @@ impl LightFrame {
             angle: a.angle + (b.angle - a.angle) * control,
         };
 
-        if ms > 0. && ms < 550. {
+        if ms > 0. && ms < PAPER_MS {
             let paper = luminance(colors.canvas);
             colors.text = readable(colors.text, paper);
             colors.text_muted = readable(colors.text_muted, paper);
@@ -261,12 +340,20 @@ impl LightFrame {
             colors.on_accent = readable(colors.on_accent, luminance(ink.end));
         }
 
+        // When the glyph is still turning, carry its current angle and size
+        // into the next turn instead of shrinking it to half size again.
+        let start = if !cfg!(target_os = "android") && self.turn < 1. {
+            self.turn
+        } else {
+            0.
+        };
         Self {
             colors,
             ink,
             amount: self.amount + (to.amount - self.amount) * control,
-            thumbnail: self.thumbnail + (to.thumbnail - self.thumbnail) * spring_phase(ms / 440.),
-            turn: rise(ms / 510.),
+            thumbnail: self.thumbnail
+                + (to.thumbnail - self.thumbnail) * spring_phase(ms / SKY_MS as f32),
+            turn: start + (1. - start) * rise(ms / TURN_MS),
         }
     }
 }
@@ -294,7 +381,7 @@ impl Lighting {
         self.blend(window, cx);
 
         let now = std::time::Instant::now();
-        let duration = if cx.reduce_motion() { 0 } else { 440 };
+        let duration = if cx.reduce_motion() { 0 } else { SKY_MS };
         let duration = std::time::Duration::from_millis(duration);
         self.sky = self.sky.aim(f32::from(night), now, duration);
         self.frame.thumbnail = self.sky.position(now);
@@ -315,7 +402,7 @@ impl Lighting {
         let target = LightFrame::new(palette(cx), dark);
         if let Some((start, from)) = self.change {
             let ms = now.duration_since(start).as_secs_f32() * 1000.;
-            if ms < 550. && !cx.reduce_motion() {
+            if ms < PAPER_MS.max(TURN_MS) && !cx.reduce_motion() {
                 self.frame = from.transition(target, ms);
                 window.request_animation_frame();
                 return;
@@ -330,6 +417,30 @@ impl Lighting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn desktop_pages_share_one_neutral_canvas_below_the_cards() {
+        for mode in [Appearance::Light, Appearance::Dark] {
+            let base = mode.default_palette();
+            assert_eq!(base.canvas.s, 0.);
+            assert!(base.canvas.l < base.surface.l);
+
+            for colors in [
+                landscape_palette(mode, base),
+                stage_palette(mode, None),
+                stage_palette(mode, Some(0xe65249)),
+            ] {
+                assert_eq!(colors.canvas, base.canvas);
+                assert!(colors.canvas.l < colors.surface.l);
+            }
+        }
+
+        assert_eq!(
+            Appearance::Light.default_palette().canvas,
+            rgb(0xeeeeee).into()
+        );
+    }
 
     #[test]
     fn dark_scene_and_home_keep_neutral_surfaces() {
@@ -392,14 +503,30 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn reversing_theme_keeps_the_current_paper_and_glyph_pose() {
+        let light = LightFrame::new(Appearance::Light.default_palette(), false);
+        let dark = LightFrame::new(Appearance::Dark.default_palette(), true);
+        let visible = light.transition(dark, 54.);
+        let reversed = visible.transition(light, 0.);
+        assert_eq!(reversed.colors.canvas, visible.colors.canvas);
+        assert_eq!(reversed.colors.text, visible.colors.text);
+        assert_eq!(reversed.turn, visible.turn);
+        assert!(reversed.turn > 0. && reversed.turn < 1.);
+        let end = visible.transition(light, TURN_MS);
+        assert_eq!(end.colors.canvas, light.colors.canvas);
+        assert_eq!(end.turn, 1.);
+    }
+
     #[test]
     fn switching_day_and_night_keeps_labels_readable_even_on_reversal() {
         let light = LightFrame::new(Appearance::Light.default_palette(), false);
         let dark = LightFrame::new(Appearance::Dark.default_palette(), true);
-        let interrupted = light.transition(dark, 170.);
+        let interrupted = light.transition(dark, PAPER_MS * 0.4);
 
         for (from, to) in [(light, dark), (dark, light), (interrupted, light)] {
-            for ms in (0..=550).step_by(5) {
+            for ms in 0..=PAPER_MS.max(TURN_MS) as u32 {
                 let frame = from.transition(to, ms as f32);
                 let c = frame.colors;
                 for (ink, bg) in [

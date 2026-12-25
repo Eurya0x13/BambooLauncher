@@ -31,7 +31,17 @@ pub enum Order {
     Version,
 }
 
+/// Keep the toolbar menus in sync with the select fields on both platforms.
+pub struct LibraryChoices {
+    pub versions: std::rc::Rc<[Choice<Option<String>>]>,
+    pub loaders: std::rc::Rc<[Choice<Option<Loader>>]>,
+    pub orders: std::rc::Rc<[Choice<Order>]>,
+}
+
 pub struct InstanceList {
+    pub choices: LibraryChoices,
+    #[cfg(not(target_os = "android"))]
+    pub page_anchor: usize,
     pub scope: Scope,
     pub order: Entity<SelectFieldState<Order>>,
     pub organizer: organize::Organizer,
@@ -39,11 +49,9 @@ pub struct InstanceList {
     pub version: Entity<SelectFieldState<Option<String>>>,
     pub loader: Entity<SelectFieldState<Option<Loader>>>,
     pub grid_scroll: UniformListScrollHandle,
-    pub rows: rows::Rows,
     pub create_focus: FocusHandle,
     pub export_focus: FocusHandle,
     pub row_focus: HashMap<ItemId, FocusHandle>,
-    pub filters_expanded: bool,
     pub multi_select: bool,
     pub selected: HashSet<ItemId>,
     #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -53,7 +61,6 @@ pub struct InstanceList {
 impl InstanceList {
     pub fn reset_scroll(&self) {
         reset_scroll(&self.grid_scroll.0.borrow().base_handle);
-        self.rows.reset_scroll();
     }
 
     pub fn filter<'a>(&'a self, cx: &'a App) -> impl Fn(&Instance) -> bool + 'a {
@@ -76,7 +83,7 @@ impl InstanceList {
                     Scope::Favorites => self
                         .organizer
                         .matches(instance.id, Some(&organize::Filter::Favorites)),
-                    Scope::Updates => instance.available_mod_updates() > 0,
+                    Scope::Updates => instance.has_mod_updates(),
                 }
                 && (terms.is_empty() || {
                     let group = self
@@ -100,7 +107,7 @@ impl InstanceList {
     pub fn refresh(&mut self, instances: &[Instance], window: &mut Window, cx: &mut App) {
         self.organizer.refresh(instances, window, cx);
         self.row_focus
-            .retain(|id, _| instances.iter().any(|item| item.id == *id));
+            .retain(|id, _| self.organizer.entries.contains_key(id));
         self.selected.retain(|id| self.row_focus.contains_key(id));
 
         for item in instances {
@@ -109,9 +116,10 @@ impl InstanceList {
                 .or_insert_with(|| cx.focus_handle());
         }
 
-        self.version.update(cx, |state, cx| {
-            state.set_items(version_choices(instances), window, cx)
-        });
+        let versions = version_choices(instances);
+        self.choices.versions = versions.clone().into();
+        self.version
+            .update(cx, |state, cx| state.set_items(versions, window, cx));
 
         if self.version.read(cx).selected_value().is_none() {
             self.version
@@ -122,17 +130,17 @@ impl InstanceList {
     pub fn filters_active(&self, cx: &App) -> bool {
         self.scope != Scope::All
             || self
-                .order
-                .read(cx)
-                .selected_value()
-                .is_some_and(|v| *v != Order::Default)
-            || self
                 .organizer
                 .filter
                 .read(cx)
                 .selected_value()
                 .is_some_and(|v| v != &organize::Filter::All)
             || !self.query.read(cx).value().trim().is_empty()
+            || self
+                .order
+                .read(cx)
+                .selected_value()
+                .is_some_and(|v| *v != Order::Default)
             || self
                 .version
                 .read(cx)
@@ -147,20 +155,20 @@ impl InstanceList {
 
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
         self.scope = Scope::All;
+        self.query
+            .update(cx, |state, cx| state.set_value("", window, cx));
+
         self.order.update(cx, |state, cx| {
             state.set_selected_value(&Order::Default, window, cx)
         });
         self.organizer.filter.update(cx, |state, cx| {
             state.set_selected_value(&organize::Filter::All, window, cx)
         });
-        self.query
-            .update(cx, |state, cx| state.set_value("", window, cx));
         self.version
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.loader
             .update(cx, |state, cx| state.set_selected_value(&None, window, cx));
         self.reset_scroll();
-
         if !cfg!(target_os = "android") {
             self.query.focus_handle(cx).focus(window, cx);
         }
@@ -172,7 +180,7 @@ pub fn version_choices(instances: &[Instance]) -> Vec<Choice<Option<String>>> {
     versions.sort_unstable();
     versions.dedup();
 
-    std::iter::once(Choice::localized(None, "全部版本"))
+    std::iter::once(Choice::localized(None, "版本"))
         .chain(
             versions
                 .into_iter()

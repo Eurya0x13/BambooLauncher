@@ -6,7 +6,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    design_system::{ButtonVariant, Choice, labeled_checkbox, select_field, tokens::*},
+    design_system::{ButtonVariant, Choice, select_field, tokens::*},
     minecraft::{migration, world::WorldSource},
 };
 
@@ -14,9 +14,9 @@ use super::super::{
     app_shell::{AppShell, Route},
     model::{InstalledPack, Instance, ItemId},
     store::{self, CopyOptions},
-    widgets::{column, muted, select},
+    widgets::{column, muted, row, select},
 };
-use super::DetailTab;
+use super::{DetailTab, tool_option};
 
 pub(super) fn import_picker_error() -> &'static str {
     #[cfg(target_os = "android")]
@@ -38,6 +38,23 @@ enum ImportSelection {
 }
 
 impl AppShell {
+    // A transfer may finish after the user has moved on within the same instance.
+    // Always update the library, but only follow the result from its original page.
+    pub(super) fn transfer_guard(&self) -> impl Fn(&Self) -> bool + use<> {
+        let location = |view: &Self| {
+            let detail = &view.detail;
+            (view.route, detail.tab, detail.tool, detail.content.kind)
+        };
+        let origin = location(self);
+        move |view| {
+            location(view) == origin
+                && view.overlay.is_none()
+                && view.home.composer.is_none()
+                && view.icon_picker.is_none()
+                && !view.has_loader_dialog()
+        }
+    }
+
     pub(in crate::desktop) fn pick_instance_source(
         &mut self,
         directory: bool,
@@ -213,6 +230,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.instance_busy(id) {
+            return;
+        }
+
         let Some(instance) = self.library.instance(id) else {
             return;
         };
@@ -237,35 +258,44 @@ impl AppShell {
                 let saves = fields.clone();
                 let content = fields.clone();
 
-                column()
-                    .items_start()
-                    .child(labeled_checkbox(
-                        "copy-saves",
-                        tr!("包含存档"),
-                        current.saves,
-                        false,
-                        cx.listener(move |_, value, _, cx| {
-                            saves.set(CopyOptions {
-                                saves: *value,
-                                ..saves.get()
-                            });
-                            cx.notify();
-                        }),
-                    ))
-                    .child(labeled_checkbox(
-                        "copy-content",
-                        tr!("包含模组和本地内容"),
-                        current.content,
-                        false,
-                        cx.listener(move |_, value, _, cx| {
-                            content.set(CopyOptions {
-                                content: *value,
-                                ..content.get()
-                            });
-                            cx.notify();
-                        }),
-                    ))
-                    .into_any_element()
+                let save_option = tool_option(
+                    "copy-saves",
+                    tr!("包含存档"),
+                    current.saves,
+                    false,
+                    cx.listener(move |_, value, _, cx| {
+                        saves.set(CopyOptions {
+                            saves: *value,
+                            ..saves.get()
+                        });
+                        cx.notify();
+                    }),
+                );
+                let content_option = tool_option(
+                    "copy-content",
+                    tr!("包含模组和本地内容"),
+                    current.content,
+                    false,
+                    cx.listener(move |_, value, _, cx| {
+                        content.set(CopyOptions {
+                            content: *value,
+                            ..content.get()
+                        });
+                        cx.notify();
+                    }),
+                );
+                if cfg!(target_os = "android") {
+                    column()
+                        .items_start()
+                        .child(save_option)
+                        .child(content_option)
+                } else {
+                    column()
+                        .gap(SPACE_S2)
+                        .child(row().child(save_option))
+                        .child(row().child(content_option))
+                }
+                .into_any_element()
             })),
             move |view, name, window, cx| view.copy_instance(id, name, options.get(), window, cx),
         );
@@ -319,29 +349,41 @@ impl AppShell {
         }
 
         copy.home_scene = Some(self.draft_island().key());
+        let still_here = self.transfer_guard();
+        self.repairing.insert(content.clone());
         self.notify_message(tr!("正在复制实例…"), cx);
+        let work = cx.background_executor().spawn(async move {
+            let result = store::copy_instance(&copy, &directory, &content, options).map(|path| {
+                copy.directory = Some(path);
+                copy
+            });
+            (content, result)
+        });
         cx.spawn_in(window, async move |view, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    copy.directory =
-                        Some(store::copy_instance(&copy, &directory, &content, options)?);
-                    Ok::<_, anyhow::Error>(copy)
-                })
-                .await;
-            let _ = view.update_in(cx, |view, window, cx| match result {
-                Ok(copy) => {
-                    view.insert_transferred_instance(copy, window, cx);
+            let (content, result) = work.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.repairing.remove(&content);
+                cx.notify();
+                match result {
+                    Ok(copy) => {
+                        view.insert_transferred_instance(copy, window, cx);
 
-                    if view.route == Route::Detail(id) {
-                        view.reveal_created_instance(new_id, window, cx);
-                        view.show_detail(new_id, Route::Instances, DetailTab::Overview, window, cx);
+                        if view.route == Route::Detail(id) && still_here(view) {
+                            view.reveal_created_instance(new_id, window, cx);
+                            view.show_detail(
+                                new_id,
+                                Route::Instances,
+                                DetailTab::Overview,
+                                window,
+                                cx,
+                            );
+                        }
+
+                        view.notify_success(tr!("已复制实例"), cx);
                     }
-
-                    view.notify_success(tr!("已复制实例"), cx);
-                }
-                Err(error) => {
-                    view.notify_error(tr_format!("复制实例失败：{error:#}", error = error), cx)
+                    Err(error) => {
+                        view.notify_error(tr_format!("复制实例失败：{error:#}", error = error), cx)
+                    }
                 }
             });
         })

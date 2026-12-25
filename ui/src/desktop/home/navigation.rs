@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::{Continuous as _, Curve, tokens::inline_label_lift};
+use crate::design_system::{Continuous as _, Curve};
 
 impl AppShell {
     pub(super) fn navigation_strip(
@@ -10,14 +10,18 @@ impl AppShell {
         window: &Window,
         cx: &Context<Self>,
     ) -> (Div, f32) {
-        const PAD: f32 = 4.;
+        const PAD: f32 = logical::SPACE_S1;
 
         let c = self.home.lighting.frame.colors;
         let gap = if compact { 2. } else { 4. };
         let glyph_size = if compact { 16. } else { 18. } * m.scale;
         let glyph_gap = if compact { 6. } else { 8. } * m.scale;
         let height = (m.header - 12.).min(if compact { 40. } else { 46. } * m.scale);
-        let font_size = if compact { 14. } else { 15. } * m.scale;
+        let font_size = if compact {
+            TEXT_BODY.size
+        } else {
+            TEXT_ACTION.size
+        } * m.scale;
         let current = self.current_navigation();
         let mut style = window.text_style();
         style.font_weight = FontWeight::SEMIBOLD;
@@ -35,7 +39,7 @@ impl AppShell {
                 if m.width < 410. { 34. } else { 42. }
             } else {
                 let measured =
-                    crate::desktop::staging::line_width(title, px(font_size), &style, window);
+                    crate::desktop::staging::line_width(title, font_size, &style, window);
                 let lead = glyph_size + glyph_gap;
                 let pad = if compact { 11. } else { 15. } * m.scale;
                 measured.ceil() + lead + pad * 2.
@@ -54,9 +58,7 @@ impl AppShell {
 
         // Green on paper, paper on night. The canvas is legible ink on both.
         let fill = c.text.blend(c.accent.opacity(c.canvas.l.clamp(0., 1.)));
-        let tray = c
-            .surface
-            .blend(c.surface_hover.opacity(c.canvas.l.clamp(0., 1.)));
+        let tray = c.floating_surface();
         let marker = div()
             .absolute()
             .top(px(PAD))
@@ -66,11 +68,28 @@ impl AppShell {
             .bg(fill)
             .g2(marker_frame.curve);
 
+        let reduced = cx.reduce_motion();
         let buttons = items.map(|(route, key, glyph, title, left, width)| {
             let active = route == current;
-            let lift = px(font_size * inline_label_lift(title));
+            let lift = font_size * inline_label_lift(title);
+            // Touch has no persistent hover. Follow the arriving marker, even after a quick tap.
+            let arrival = if cfg!(target_os = "android") && active && !reduced {
+                let distance = ((marker_frame.left - left).abs() / width).min(1.);
+                4. * distance * (1. - distance)
+            } else {
+                0.
+            };
             let button = marker_frame
-                .button(key, title, [left, width], active, c, move |depth| {
+                .button(key, title, [left, width], active, c, move |mut motion| {
+                    if cfg!(target_os = "android") && reduced {
+                        motion.icon_depth = 0.;
+                        motion.icon_hover = 0.;
+                    } else if arrival > 0. {
+                        motion.icon_hover = motion.icon_hover.max(arrival);
+                    }
+                    let depth = motion.icon_depth;
+                    let icon = crate::design_system::action_glyph(glyph, px(glyph_size), motion);
+
                     row()
                         .w(px(width))
                         .h(px(height - PAD * 2.))
@@ -80,13 +99,13 @@ impl AppShell {
                         } else {
                             FontWeight::MEDIUM
                         })
-                        .text_size(px(font_size))
+                        .text_size(font_size)
                         .child(
                             row()
                                 .gap(px(glyph_gap))
                                 .relative()
                                 .top(px(depth))
-                                .child(effects::glyph(glyph, glyph_size, 0., 1. - 0.14 * depth))
+                                .child(icon)
                                 .when(!icons, |el| {
                                     el.child(div().relative().top(-lift).child(title))
                                 }),

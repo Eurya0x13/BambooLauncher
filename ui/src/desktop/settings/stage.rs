@@ -92,7 +92,7 @@ impl AppShell {
                     el.h(units(room)).occlude()
                 })
                 // Search then shares its row with the section heading on the right.
-                .child({
+                .children((!self.bar_names_page()).then(|| {
                     div()
                         .when(self.appearance.has_backdrop(), |el| {
                             el.bg(palette(cx).surface)
@@ -100,7 +100,7 @@ impl AppShell {
                                 .g2(Curve::Control)
                         })
                         .child(stage_title(tr!("设置"), cx))
-                })
+                }))
                 .child(self.settings_nav.search.field(
                     window,
                     !cfg!(target_os = "android") && wings.left / scale < 210.,

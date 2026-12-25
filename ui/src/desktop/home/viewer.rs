@@ -1,4 +1,5 @@
 use super::*;
+use crate::design_system::tokens::TEXT_LABEL;
 use crate::design_system::{Continuous, Curve, square_slider};
 use bamboo_ui_home::motion::{MAX_ZOOM, MIN_ZOOM};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
@@ -69,7 +70,7 @@ impl AppShell {
         [tr!("全景"), first, second, third]
     }
 
-    pub(super) fn camera(&mut self, command: Command, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn camera(&mut self, command: Command, cx: &mut Context<Self>) {
         self.home
             .scene
             .update(cx, |stage, cx| stage.command(command, cx));
@@ -102,6 +103,7 @@ impl AppShell {
         &mut self,
         m: Layout,
         world: World,
+        visibility: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -114,7 +116,13 @@ impl AppShell {
         let c = self.home.lighting.frame.colors;
         let compact = m.pocket || m.stacked;
         let wide = m.width / m.scale;
-        let size = if compact || full { 38. } else { 34. };
+        let size = if m.phone && !full {
+            (m.hero / 3.).min(42. * m.scale)
+        } else if compact || full {
+            38.
+        } else {
+            34.
+        };
         let orbit = tool(
             self.home.lighting.frame,
             "home-orbit",
@@ -145,7 +153,11 @@ impl AppShell {
             } else {
                 IconName::Maximize
             };
-            let opacity = if compact && !full { 1. } else { f.tint };
+            let opacity = if compact && !full && !m.phone {
+                1.
+            } else {
+                f.tint
+            };
             let base = if compact && !full {
                 c.surface_selected
             } else {
@@ -153,9 +165,13 @@ impl AppShell {
             };
             row()
                 .relative()
-                .top(px(f.depth))
+                .top(px(f.icon_depth))
                 .justify_center()
-                .gap(px(7.))
+                .gap(if m.phone && !full {
+                    SPACE_S1 * m.scale
+                } else {
+                    SPACE_S2
+                })
                 .h(px(size))
                 .min_w(px(size))
                 .text_color(c.text.blend(c.accent.opacity(opacity)))
@@ -163,12 +179,20 @@ impl AppShell {
                 .g2(Curve::Control)
                 .child(effects::glyph(
                     glyph,
-                    if full { 20. } else { 17. },
+                    if full {
+                        20.
+                    } else if m.phone {
+                        14. * m.scale
+                    } else {
+                        17.
+                    },
                     0.,
-                    (1. + f.hover * 0.12) * (1. - 0.14 * f.depth),
+                    (1. + f.icon_hover * 0.12) * f.icon_scale(),
                 ))
-                .when(!compact && !full, |el| {
-                    el.px(px(10.)).text_size(px(13.)).child(label)
+                .when((!compact || m.phone && wide >= 700.) && !full, |el| {
+                    el.px(if m.phone { SPACE_S1 } else { SPACE_COMPACT })
+                        .text_size(TEXT_LABEL.size * m.scale)
+                        .child(label)
                 })
         })
         .on_click(cx.listener(move |view, _, window, cx| {
@@ -178,13 +202,29 @@ impl AppShell {
             view.expand_home(!full, window, cx);
         }));
         if !full {
-            let t = progress(self.home.switched, 244., 420., window, cx);
+            let t = if cfg!(target_os = "android") && self.home.switched.is_some() {
+                progress(self.home.switched, 244., 420., window, cx)
+            } else {
+                visibility
+            };
+            if m.phone {
+                return column()
+                    .absolute()
+                    .top(px((m.hero - 3. * size).max(0.) * 0.8 + (1. - t) * 11.))
+                    .right(px(m.inset - 4. * m.scale))
+                    .gap_0()
+                    .items_end()
+                    .opacity(t)
+                    .child(orbit)
+                    .child(reset)
+                    .child(toggle);
+            }
             if compact {
                 return column()
                     .absolute()
                     .top(px((m.stage.height - 130.) * 0.5 + (1. - t) * 11.))
                     .right(px(m.inset - 6.))
-                    .gap(px(3.))
+                    .gap(SPACE_S1)
                     .items_center()
                     .opacity(t)
                     .child(orbit)
@@ -204,7 +244,7 @@ impl AppShell {
                 .opacity(t)
                 .child(orbit)
                 .child(reset)
-                .child(divider(16., c.border).mx(px(4.)))
+                .child(divider(16., c.border).mx(SPACE_S1))
                 .child(toggle);
         }
 
@@ -213,9 +253,15 @@ impl AppShell {
                 .zoom
                 .update(cx, |slider, cx| slider.set_value(zoom.ln(), window, cx));
         }
-        let name_in = progress(self.home.switched, 50., 420., window, cx);
-        let shots_in = progress(self.home.switched, 80., 350., window, cx);
-        let tools_in = progress(self.home.switched, 100., 420., window, cx);
+        let (name_in, shots_in, tools_in) = if cfg!(target_os = "android") {
+            (
+                progress(self.home.switched, 50., 420., window, cx),
+                progress(self.home.switched, 80., 350., window, cx),
+                progress(self.home.switched, 100., 420., window, cx),
+            )
+        } else {
+            (visibility, visibility, visibility)
+        };
         let selected = Highlight::select(&mut self.home.lens, shot, window, cx);
         let height = m.height - m.header - m.wide.height;
         let two = wide < 640. && !m.pocket;
@@ -254,14 +300,18 @@ impl AppShell {
                 el.child(
                     div()
                         .max_w(px(if two { m.width * 0.24 } else { m.width * 0.16 }))
-                        .text_size(px(if compact { 13. } else { 18. }))
+                        .text_size(if compact {
+                            TEXT_LABEL.size
+                        } else {
+                            TEXT_CARD_TITLE.size
+                        })
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.to_owned()),
                 )
             })
             .child(next);
-        let presets = row().gap(px(1.)).children(
+        let presets = row().gap(SPACE_MICRO).children(
             self.shot_labels(world, cx)
                 .into_iter()
                 .zip(Shot::ALL)
@@ -279,9 +329,17 @@ impl AppShell {
                         row()
                             .relative()
                             .justify_center()
-                            .h(px(if m.pocket { 42. } else { 38. }))
+                            .h(if m.pocket {
+                                METRIC_LIST_DENSE
+                            } else {
+                                BUTTON_MEDIUM
+                            })
                             .px(px(pad))
-                            .text_size(px(if compact { 13. } else { 14. }))
+                            .text_size(if compact {
+                                TEXT_LABEL.size
+                            } else {
+                                TEXT_BODY.size
+                            })
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c.text_muted.blend(c.accent.opacity(mark)))
                             .bg(c.surface_hover.opacity(f.tint * (1. - mark)))
@@ -297,7 +355,7 @@ impl AppShell {
                                     .bottom_0()
                                     .left(gpui_kit::relative(center))
                                     .w(gpui_kit::relative(mark))
-                                    .h(px(2.))
+                                    .h(STROKE_FOCUS)
                                     .bg(c.accent),
                             )
                     })
@@ -308,7 +366,7 @@ impl AppShell {
                 }),
         );
         let tools = row()
-            .gap(px(if wide > 940. { 3. } else { 0. }))
+            .gap(if wide > 940. { SPACE_S1 } else { SPACE_S0 })
             .when(wide >= 700., |el| {
                 el.child(
                     tool(
@@ -333,8 +391,8 @@ impl AppShell {
                                     .absolute()
                                     .top(px(5.))
                                     .left(gpui_kit::relative(i as f32 * 0.1))
-                                    .w(px(1.))
-                                    .h(px(4.))
+                                    .w(STROKE_DIVIDER)
+                                    .h(SPACE_S1)
                                     .bg(c.border_control.opacity(0.65))
                             }))
                             .child(square_slider(
@@ -359,13 +417,13 @@ impl AppShell {
                     Button::new("scene-ratio", format!("{zoom:.2}×"))
                         .variant(ButtonVariant::Ghost)
                         .tile()
-                        .min_width(px(60.))
-                        .padding(px(2.), px(0.))
+                        .min_width(METRIC_VIEWER_ACTION)
+                        .padding(SPACE_MICRO, SPACE_S0)
                         .on_click(
                             cx.listener(move |view, _, _, cx| view.camera(Command::View(shot), cx)),
                         ),
                 )
-                .child(divider(18., c.border).mx(px(4.)))
+                .child(divider(18., c.border).mx(SPACE_S1))
             })
             .when(!cx.reduce_motion(), |el| {
                 el.child(

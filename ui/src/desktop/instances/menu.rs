@@ -38,15 +38,6 @@ fn actions(ready: bool, home: bool, busy: bool, blocked: bool) -> Vec<Action> {
 }
 
 impl AppShell {
-    pub(in crate::desktop) fn instance_menu(
-        &self,
-        instance: &Instance,
-        trigger: Button,
-        owner: WeakEntity<Self>,
-    ) -> AnyElement {
-        self.instance_actions(instance, trigger, owner, MouseButton::Right)
-    }
-
     pub(super) fn instance_actions(
         &self,
         instance: &Instance,
@@ -94,8 +85,15 @@ impl AppShell {
                 options.insert(0, Action::Logs);
                 options.insert(1, Action::Advanced);
             }
-            if view.appearance.staged {
+            if view.appearance.staged && !cfg!(target_os = "android") {
                 options.retain(|action| !matches!(action, Action::Launch | Action::Details));
+            }
+            #[cfg(target_os = "android")]
+            if view.route == Route::Detail(id) {
+                options.retain(|action| !matches!(action, Action::Launch | Action::Logs));
+                if item.directory.is_none() && !view.instance_busy(id) {
+                    options.push(Action::Delete);
+                }
             }
 
             options
@@ -107,6 +105,10 @@ impl AppShell {
                         Action::Landscape => (tr!("查看地景"), IconName::Maximize),
                         Action::Logs => (tr!("启动日志"), IconName::ScrollText),
                         Action::Advanced => (tr!("高级游戏设置"), IconName::Settings),
+                        #[cfg(target_os = "android")]
+                        Action::Details if view.route == Route::Detail(id) => {
+                            (tr!("概览"), IconName::Info)
+                        }
                         Action::Details => (tr!("查看详情"), IconName::Info),
                         Action::Edit => (tr!("编辑实例"), IconName::Pencil),
                         Action::Favorite => (
@@ -131,11 +133,19 @@ impl AppShell {
                     };
                     let owner = owner.clone();
 
-                    menu::entry(
+                    let danger = action == Action::Delete;
+                    menu::item(
                         i,
-                        label,
-                        glyph,
-                        action == Action::Delete,
+                        label.into(),
+                        menu::Kind::Action {
+                            glyph,
+                            detail: None,
+                            danger,
+                            divider: danger
+                                || (i > 0
+                                    && action == Action::Edit
+                                    && !cfg!(target_os = "android")),
+                        },
                         popup.clone(),
                         cx,
                         move |window, cx| {
@@ -150,7 +160,11 @@ impl AppShell {
                                         | Action::Landscape
                                         | Action::Logs
                                         | Action::Advanced
-                                ) && (item.directory.is_none() || view.instance_busy(id))
+                                ) && (view.instance_busy(id)
+                                    || item.directory.is_none()
+                                        && !(cfg!(target_os = "android")
+                                            && action == Action::Delete
+                                            && view.route == Route::Detail(id)))
                                 {
                                     return;
                                 }
@@ -160,19 +174,41 @@ impl AppShell {
                                         view.launch_from(id, view.route, None, window, cx)
                                     }
                                     Action::Landscape => view.inspect_landscape(id, window, cx),
-                                    Action::Logs => {
-                                        view.set_detail_tab(DetailTab::Logs, window, cx)
-                                    }
-                                    Action::Advanced => {
-                                        view.set_detail_tab(DetailTab::Settings, window, cx);
-                                        if let Some(form) = view.detail.settings.get(&id) {
+                                    Action::Logs | Action::Advanced => {
+                                        let tab = if action == Action::Logs {
+                                            DetailTab::Logs
+                                        } else {
+                                            DetailTab::Settings
+                                        };
+
+                                        if view.route == Route::Detail(id) {
+                                            view.set_detail_tab(tab, window, cx);
+                                        } else {
+                                            view.show_detail(id, view.route, tab, window, cx);
+                                        }
+
+                                        if action == Action::Advanced
+                                            && let Some(form) = view.detail.settings.get(&id)
+                                        {
                                             form.game.ui.update(cx, |ui, _| {
                                                 ui.graphics_open = true;
                                             });
                                             cx.notify();
                                         }
                                     }
+                                    #[cfg(target_os = "android")]
+                                    Action::Details if view.route == Route::Detail(id) => {
+                                        view.set_detail_tab(DetailTab::Overview, window, cx)
+                                    }
                                     Action::Details => view.open_detail(id, window, cx),
+                                    #[cfg(target_os = "android")]
+                                    Action::Edit if view.route == Route::Detail(id) => {
+                                        view.set_detail_tab(DetailTab::Settings, window, cx);
+                                        reset_scroll(&view.detail.scroll);
+                                        if let Some(form) = view.detail.settings.get(&id) {
+                                            form.name.focus_handle(cx).focus(window, cx);
+                                        }
+                                    }
                                     Action::Edit => view.compose_home(Some(id), window, cx),
                                     Action::Favorite | Action::Pin => {
                                         let org = &view.instance_list.organizer;

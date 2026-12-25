@@ -196,11 +196,11 @@ impl AppShell {
             ButtonVariant::Primary,
             window,
             cx,
-            move |view, window, cx| view.apply_desktop_update(p, window, cx),
+            move |view, _, cx| view.apply_desktop_update(p, cx),
         );
     }
 
-    fn apply_desktop_update(&mut self, p: Package, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_desktop_update(&mut self, p: Package, cx: &mut Context<Self>) {
         if !matches!(&self.updates, State::Desktop(Phase::Ready(ready)) if *ready == p) {
             return;
         }
@@ -209,6 +209,7 @@ impl AppShell {
             || self.forwarding_room()
             || self.downloads.iter().any(|d| d.in_progress())
             || !self.repairing.is_empty()
+            || !self.detail.saving.is_empty()
             || self.instance_export.is_some()
             || self.archive_exporting
             || self.pack_update.is_some()
@@ -221,12 +222,6 @@ impl AppShell {
         }
 
         self.updates = State::Desktop(Phase::Installing(p.clone()));
-        let owner = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            owner
-                .upgrade()
-                .is_none_or(|v| !v.read(cx).installing_launcher())
-        });
         cx.notify();
         cx.spawn(async move |view, cx| {
             let (package, result) = cx

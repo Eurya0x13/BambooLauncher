@@ -1,11 +1,22 @@
 use super::*;
-use crate::design_system::{Continuous, Curve};
-use crate::desktop::home::{effects::glyph, landscape, night, palette, shadow};
-use bamboo_ui_home::{terrain::World, thumbnail::Thumbnail};
-pub(super) use bamboo_ui_instances::rows::{Rows, Shelf};
-use gpui_kit::{
-    AnyElement, FontWeight, Hsla, MouseButton, WeakEntity, linear_color_stop, linear_gradient, rgb,
-};
+use crate::design_system::{Continuous, Curve, ICON_HOVER_MS, action_glyph};
+use crate::desktop::home::{effects::glyph, landscape, night, palette};
+use bamboo_ui_home::thumbnail::Thumbnail;
+use bamboo_ui_instances::rows::CardCounts;
+pub(super) use bamboo_ui_instances::rows::Shelf;
+use gpui_kit::{AnyElement, ClickEvent, FontWeight, Hsla, MouseButton, WeakEntity, rgb};
+
+#[cfg(target_os = "android")]
+use super::touch::Card;
+
+fn card_title() -> Div {
+    TEXT_CARD_TITLE.apply(div())
+}
+
+fn card_metadata(line: Div) -> Div {
+    line.text_size(ui_length(TEXT_COMPACT.size))
+        .line_height(ui_length(TEXT_COMPACT.line_height))
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
@@ -15,7 +26,8 @@ enum Section {
 }
 
 /// Clip the two families of parallel lines to the same elliptical footprint as the still.
-fn grid_floor(dark: bool) -> impl IntoElement {
+#[cfg(target_os = "android")]
+pub(super) fn grid_floor(dark: bool) -> impl IntoElement {
     use gpui_kit::{PathBuilder, canvas, point};
 
     canvas(
@@ -63,6 +75,7 @@ fn grid_floor(dark: bool) -> impl IntoElement {
 impl AppShell {
     // Each list item is a whole row. Keep just the library indices and identities
     // for offscreen rows so thumbnail generation stays inside the viewport.
+    #[cfg(target_os = "android")]
     pub(super) fn card_grid(
         &self,
         visible: Vec<(usize, &Instance)>,
@@ -73,7 +86,7 @@ impl AppShell {
         let count = visible.len().div_ceil(layout.columns);
         let slots: Vec<_> = visible.into_iter().map(|(i, item)| (i, item.id)).collect();
         let gutter = ui_length(layout.padding);
-        let rows = gpui_kit::uniform_list("card-rows", count, move |range, _, cx| {
+        let rows = gpui_kit::uniform_list("card-rows", count, move |range, window, cx| {
             let Some(shell) = owner.upgrade() else {
                 return vec![];
             };
@@ -87,7 +100,7 @@ impl AppShell {
                             .filter_map(|&(i, id)| {
                                 let item =
                                     view.library.instances.get(i).filter(|item| item.id == id)?;
-                                Some(view.instance_card(item, layout, owner.clone(), cx))
+                                Some(view.instance_card(item, layout, owner.clone(), window, cx))
                             });
 
                     div().flex().gap(layout.gap).pb(layout.gap).children(cards)
@@ -114,377 +127,298 @@ impl AppShell {
             )
     }
 
-    fn instance_card(
+    /// The card face alone owns the hold. Controls layered above it block its hitbox.
+    fn card_trigger(&self, item: &Instance, face: Button, owner: WeakEntity<Self>) -> AnyElement {
+        let id = item.id;
+        let list = &self.instance_list;
+        let multi = list.multi_select;
+        let ready = item.directory.is_some();
+        let body = face
+            .full_width()
+            .track_focus(&list.row_focus[&id])
+            .when(multi, |button| {
+                button
+                    .selected_in_content(list.selected.contains(&id))
+                    .state(ButtonState::disabled_if(!ready))
+            })
+            .on_click({
+                let owner = owner.clone();
+
+                move |event, window, cx| {
+                    if let ClickEvent::Mouse(click) = event
+                        && bamboo_ui_widgets::dragged(click.down.position, click.up.position)
+                    {
+                        return;
+                    }
+
+                    let _ = owner.update(cx, |view, cx| {
+                        // A hold may have committed before GPUI repainted the card.
+                        if view.instance_list.multi_select == multi {
+                            view.activate_instance(id, window, cx);
+                        }
+                    });
+                }
+            });
+        if multi {
+            return body.into_any_element();
+        }
+
+        #[cfg(not(target_os = "android"))]
+        let body = self.instance_actions(item, body, owner.clone(), MouseButton::Right);
+
+        div()
+            .relative()
+            .w_full()
+            .child(body)
+            .when(ready, |card| {
+                card.child(bamboo_ui_widgets::on_hold(
+                    ("select-instance", id),
+                    move |_, _, cx| {
+                        let _ = owner.update(cx, |view, cx| view.begin_selection(id, cx));
+                    },
+                ))
+            })
+            .into_any_element()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub(super) fn library_card(
         &self,
         item: &Instance,
-        shelf: Shelf,
+        grid: super::library::Grid,
+        counts: CardCounts,
         owner: WeakEntity<Self>,
         cx: &App,
     ) -> AnyElement {
         let id = item.id;
         let colors = palette(cx);
         let dark = night(cx);
-        let world = landscape(item);
-        let biome = match world {
-            World::Island { biome, .. } => usize::from(biome),
-            _ => world.index(),
-        };
-        let (scale, offset) = match world {
-            World::Island { .. } => (0.96, 0.01),
-            _ if shelf.short => (0.91, 0.025),
-            _ => (0.87, 0.025),
-        };
-        let washes = [0xb8e5cf, 0xb9d6fa, 0xffcd91, 0xfbc7db, 0xf1ce94, 0xa6b5d7];
-        let wash = Hsla::from(rgb(washes[biome % washes.len()]));
         let list = &self.instance_list;
         let multi = list.multi_select;
         let checked = multi && list.selected.contains(&id);
-        let base = if checked {
-            colors.surface_selected
-        } else {
-            colors.surface
-        };
-        let opacity = self.appearance.workspace_surface_opacity();
-        let tint = |strength| base.blend(wash.opacity(strength)).opacity(opacity);
-        let top = tint(if dark { 0.16 } else { 0.44 });
-        let bottom = tint(if dark { 0.06 } else { 0.16 });
+        let scale = self.appearance.ui_scale();
+        let unit = move |value: f32| px(value) * scale;
+
+        // Tighten the art and text columns together between 440 and 360 logical pixels.
+        let room = ((f32::from(grid.card) / scale - 360.) / 80.).clamp(0., 1.);
+        let middle = f32::from(grid.row) / (2. * scale);
+        let tight = grid.card < unit(390.);
+        let title_top = middle - 39.;
+        let controls = middle + 11.;
+        let text_left = CardCounts::text_left(f32::from(grid.card) / scale);
+        let art_height = 62. + 12. * room;
+        let badge = crate::desktop::instance_icons::landscape_badge(item, unit(24.), cx);
+
+        let entry = list.organizer.entries.get(&id);
+        let starred = entry.is_some_and(|entry| entry.tags.favorite);
+        let pinned = entry.is_some_and(|entry| entry.tags.pinned);
+
         let label = if multi {
             tr_format!("选择实例 {}", item.name)
         } else {
             item.name.clone()
         };
-
-        let inset = shelf.inset;
-        let main = px(if shelf.short { 54. } else { 66. }) * shelf.scale;
-        let footer = px(if shelf.short { 44. } else { 48. }) * shelf.scale;
-        let identity = self.identity(item, shelf, false, cx);
-        let action_width = px(if shelf.short { 54. } else { 66. }) * shelf.scale;
+        let name = item.name.clone();
+        let world = landscape(item);
+        let opacity = self.appearance.workspace_surface_opacity();
+        let base = if checked {
+            colors.surface_selected
+        } else {
+            colors.surface
+        };
+        let gold = Hsla::from(rgb(if dark { 0xe8a036 } else { 0xa5671a }));
         let mark = multi.then(|| checkbox_mark(checked, cx));
-        let body = Button::animated(("open-instance", id), label, 220, move |f| {
-            let active = if checked {
-                1.
-            } else {
-                f.hover * 0.46 + f.tint * 0.4
-            };
-            let border = colors.border.blend(colors.accent.opacity(active.min(1.)));
-            column()
+
+        // A fresh click target prevents the release of the hold toggling the new check.
+        let key = if multi {
+            "pick-instance"
+        } else {
+            "open-instance"
+        };
+        let body = Button::animated((key, id), label, 220, move |f| {
+            // Half of the neutral hover tint matches the library's page background.
+            let strength = if checked { 0.5 } else { 1. };
+            let over = colors.surface_hover.opacity(f.tint * strength);
+            let title = colors.text.blend(colors.accent.opacity(f.hover));
+            div()
                 .relative()
                 .w_full()
-                .gap_0()
-                .rounded(px(18.))
-                .border(STROKE_DIVIDER)
-                .border_color(border)
-                .shadow(vec![shadow(
-                    colors.shadow.opacity(0.05 + f.hover * 0.06),
-                    4.,
-                    12.,
-                    -5.,
-                )])
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(top, 0.16),
-                    linear_color_stop(bottom, 1.),
-                ))
+                .h(grid.row)
+                .rounded(RADIUS_PANEL)
+                .bg(base.blend(over).opacity(opacity))
                 .g2(Curve::Panel)
                 .child(
                     div()
-                        .relative()
-                        .h(shelf.scene)
-                        .w_full()
-                        .child(grid_floor(dark))
+                        .absolute()
+                        .left(unit(9. + room))
+                        .top(unit(middle - art_height / 2.))
+                        .w(unit(if tight { 60. } else { 72. + 16. * room }))
+                        .h(unit(art_height))
                         .child(Thumbnail {
-                            card_shadow: true,
-                            id: ("management-thumbnail", id).into(),
+                            card_shadow: false,
+                            id: ("library-thumbnail", id).into(),
                             world,
                             night: dark,
-                            scale,
-                            shift: f32::from(shelf.scene) * offset,
-                        }),
+                            scale: 1.,
+                            shift: 0.,
+                        })
+                        .children(badge),
                 )
                 .child(
-                    row()
-                        .px(inset)
-                        .h(main)
-                        .pb(SPACE_S1)
-                        .text_color(colors.text.blend(colors.accent.opacity(if checked {
-                            1.
-                        } else {
-                            f.hover
-                        })))
-                        .child(identity)
-                        .when(!multi, |r| r.child(div().w(action_width).flex_shrink_0())),
+                    card_title()
+                        .absolute()
+                        .left(unit(text_left))
+                        .right(unit(if starred { 52. } else { 16. }))
+                        .top(unit(title_top))
+                        .truncate()
+                        .text_color(title)
+                        .child(name),
                 )
-                .child(
-                    div()
-                        .mx(inset)
-                        .h(footer)
-                        .border_t(STROKE_DIVIDER)
-                        .border_color(colors.border),
-                )
-                .children(mark.map(|mark| div().absolute().top(px(15.)).right(px(15.)).child(mark)))
-        })
-        .full_width()
-        .track_focus(&list.row_focus[&id])
-        .when(multi, |button| {
-            button
-                .selected_in_content(checked)
-                .state(ButtonState::disabled_if(item.directory.is_none()))
-        })
-        .on_click({
-            let owner = owner.clone();
-            move |_, window, cx| {
-                let _ = owner.update(cx, |view, cx| view.activate_instance(id, window, cx));
-            }
-        });
-        let card = div()
-            .id(("instance-tile", id))
-            .role(Role::ListItem)
-            .relative()
-            .w(shelf.card)
-            .flex_shrink_0();
-
-        card.child(if multi {
-            body.into_any_element()
-        } else {
-            self.instance_menu(item, body, owner.clone())
-        })
-        .when(!multi, |card| {
-            let enabled = item.content_directory().is_some() && !self.launch_blocked(id);
-            let shared = !enabled && self.shared_game_owner(id).is_some();
-            let (label, title, icon) = if shared {
-                (tr!("占用"), tr!("共享目录占用"), IconName::Info)
-            } else {
-                (tr!("启动"), tr!("启动游戏"), IconName::Play)
-            };
-
-            // A press on the info icon must not carry over when the owner quits.
-            let key = if shared {
-                "instance-occupied"
-            } else {
-                "instance-play"
-            };
-            let play = Button::animated((key, id), title, 180, move |f| {
-                row()
-                    .w(action_width)
-                    .h(px(42.) * shelf.scale)
-                    .gap(SPACE_S1)
-                    .rounded(px(10.))
-                    .justify_center()
-                    .text_color(if enabled {
-                        colors.accent
-                    } else if shared {
-                        colors.text_muted
-                    } else {
-                        colors.text_disabled
-                    })
-                    .bg(colors.surface_selected.opacity(f.tint))
-                    .g2(Curve::Control)
-                    .text_size(ui_length(px(if shelf.short { 13. } else { 14. })))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(glyph(icon, 14., 0., 1. - f.depth * 0.12))
-                    .child(label)
-            })
-            .surface_opacity(0.)
-            .state(ButtonState::disabled_if(!enabled && !shared))
-            .on_click({
-                let owner = owner.clone();
-                move |_, window, cx| {
-                    let _ = owner.update(cx, |view, cx| {
-                        if shared {
-                            view.explain_shared_game(id, cx);
-                        } else {
-                            view.launch_from(id, Route::Instances, None, window, cx);
-                        }
-                    });
-                }
-            });
-
-            let pad = if shelf.short { px(1.) } else { px(7.) };
-            card.child(
-                div()
-                    .absolute()
-                    .right(pad)
-                    .top(pad)
-                    .child(self.instance_more(item, owner.clone(), cx)),
-            )
-            .child(
-                row()
-                    .absolute()
-                    .bottom(footer + STROKE_DIVIDER)
-                    .h(main)
-                    .pb(SPACE_S1)
-                    .right(inset - SPACE_S2)
-                    .child(div().block_mouse_except_scroll().child(play)),
-            )
-        })
-        .child(
-            row()
-                .absolute()
-                .bottom(STROKE_DIVIDER)
-                .left(inset - SPACE_S1)
-                .right(inset)
-                .h(footer)
-                .child(self.statistics(item, shelf, false, owner, cx)),
-        )
-        .into_any_element()
-    }
-
-    fn identity(&self, item: &Instance, shelf: Shelf, list: bool, cx: &App) -> Div {
-        let colors = palette(cx);
-        let title = if shelf.short || list {
-            16.
-        } else {
-            (f32::from(shelf.card) * 0.058 / shelf.scale).clamp(17., 21.)
-        };
-        let spacing = if shelf.short { px(6.) } else { px(9.) };
-        let flags = self
-            .instance_list
-            .organizer
-            .markers(item.id)
-            .filter(|(_, glyph)| *glyph != IconName::Folder)
-            .map(|(_, icon)| {
-                div()
-                    .text_color(if icon == IconName::Star {
-                        rgb(0xe8a036).into()
-                    } else {
-                        colors.text_muted
-                    })
-                    .child(glyph(icon, 13., 0., 1.))
-            });
-
-        column()
-            .flex_1()
-            .gap(if shelf.short { px(3.) } else { px(5.) })
-            .child(
-                div()
-                    .truncate()
-                    .text_size(ui_length(px(title)))
-                    .line_height(ui_length(px(title * 1.3)))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(item.name.clone()),
-            )
-            .child(
-                row()
-                    .gap(spacing)
-                    .text_color(colors.text_muted)
-                    .text_size(ui_length(px(if shelf.short { 12. } else { 14. })))
-                    .line_height(ui_length(px(if shelf.short { 17. } else { 20. })))
-                    .child(div().truncate().child(item.version.clone()))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .w(px(1.))
-                            .h(px(12.))
-                            .bg(colors.border_control),
+                .when(starred, |el| {
+                    el.child(
+                        row()
+                            .absolute()
+                            .right(unit(14.))
+                            .top(unit(title_top - 7.))
+                            .w(unit(36.))
+                            .h(unit(36.))
+                            .justify_center()
+                            .text_color(gold)
+                            .child(glyph(IconName::Star, 14., 0., 1.)),
                     )
-                    .child(div().truncate().child(item.loader.label()))
-                    .children(flags),
-            )
-    }
+                })
+                .children(mark.map(|mark| {
+                    row()
+                        .absolute()
+                        .right(unit(14.))
+                        .top(unit(controls))
+                        .w(unit(36.))
+                        .h(unit(36.))
+                        .justify_center()
+                        .child(mark)
+                }))
+        });
 
-    fn instance_more(&self, item: &Instance, owner: WeakEntity<Self>, cx: &App) -> AnyElement {
-        let c = palette(cx);
-        let trigger = Button::animated(
-            ("instance-more", item.id),
-            tr!("更多操作"),
-            180,
-            move |f| {
-                row()
-                    .size(px(if cfg!(target_os = "android") {
-                        44.
-                    } else {
-                        36.
-                    }))
-                    .rounded(px(10.))
-                    .justify_center()
-                    .bg(c.surface_hover.opacity(f.tint))
-                    .g2(Curve::Control)
-                    .text_color(c.text_muted)
-                    .child(glyph(IconName::Ellipsis, 17., 0., 1.))
-            },
-        );
-        div()
-            .block_mouse_except_scroll()
-            .child(self.instance_actions(item, trigger, owner, MouseButton::Left))
-            .into_any_element()
-    }
-
-    fn statistics(
-        &self,
-        item: &Instance,
-        shelf: Shelf,
-        list: bool,
-        owner: WeakEntity<Self>,
-        cx: &App,
-    ) -> Div {
-        let id = item.id;
+        let mut details = format!("{} · {}", item.version, item.loader.label());
+        if pinned {
+            details.push_str(" · ");
+            details.push_str(tr!("已置顶"));
+        }
         let updates = item.available_mod_updates();
-        let colors = palette(cx);
-        let multi = self.instance_list.multi_select;
-        let compact = !list && shelf.card < px(292.) * shelf.scale;
-        let small = shelf.short || compact;
-        let status = self
+        let state = self
             .game_launch
             .status(id)
             .or_else(|| self.instance_install_state(id));
-        let tight =
-            compact && shelf.card < px(260.) * shelf.scale && (status.is_some() || updates > 0);
-        let stat = |section: Section, label: String, icon: IconName| {
-            let update = section == Section::Updates;
+        let tail = if let Some((label, tone)) = state {
+            Some(crate::design_system::status(label, tone, cx).into_any_element())
+        } else if updates > 0 {
             let face = move |over: f32| {
                 row()
-                    .gap(if small { SPACE_S1 } else { px(6.) })
-                    .h(ui_length(px(if update { 28. } else { 38. })))
-                    .px(if small { px(3.) } else { px(6.) })
-                    .rounded(px(7.))
+                    .h(unit(22.))
+                    .gap(unit(3.))
+                    .rounded(RADIUS_SM)
                     .whitespace_nowrap()
-                    .text_size(ui_length(px(if small { 12. } else { 13. })))
-                    .text_color(if update {
-                        colors.accent
-                    } else {
-                        colors.text_muted.blend(colors.accent.opacity(over))
-                    })
-                    .bg(colors
-                        .surface_selected
-                        .opacity(if update { 1. } else { over }))
+                    .text_color(colors.accent)
+                    .bg(colors.surface_hover.opacity(over))
                     .g2(Curve::Chip)
-                    .when(if update { !compact } else { !tight }, |r| {
-                        r.child(glyph(icon, if small { 13. } else { 15. }, 0., 1.))
-                    })
-                    .child(label)
+                    .child("↑")
+                    .child(tr!("模组更新"))
+            };
+            Some(if multi {
+                face(0.).into_any_element()
+            } else {
+                let count = if updates == 1 {
+                    tr!("1 项更新").to_owned()
+                } else {
+                    tr_format!("{} 项更新", updates)
+                };
+                let owner = owner.clone();
+                let button = Button::animated(
+                    ("instance-updates", id),
+                    format!("{} - {count}", item.name),
+                    160,
+                    move |f| face(f.tint),
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = owner.update(cx, |view, cx| {
+                        view.open_library_section(id, Section::Updates, window, cx)
+                    });
+                });
+                div()
+                    .block_mouse_except_scroll()
+                    .child(button)
+                    .into_any_element()
+            })
+        } else {
+            let played = entry.and_then(|entry| entry.played);
+            details.push_str(" · ");
+            details.push_str(&Self::library_played(played));
+            None
+        };
+
+        let stat = |section: Section, label: &'static str, count: usize, icon: IconName| {
+            let face = move |f: crate::design_system::ButtonMotion| {
+                let over = f.tint;
+                let (caption, width) = if section == Section::Saves {
+                    (counts.saves_label, counts.saves)
+                } else {
+                    (label, counts.mods)
+                };
+                row()
+                    .h(unit(30.))
+                    .px(unit(3.))
+                    .gap(counts.gap)
+                    .rounded(RADIUS_CHIP)
+                    .whitespace_nowrap()
+                    .text_size(counts.font)
+                    .line_height(unit(20.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(colors.text_muted.blend(colors.accent.opacity(over)))
+                    .bg(colors.surface_hover.opacity(over))
+                    .g2(Curve::Chip)
+                    .child(action_glyph(icon, unit(16.), f))
+                    .child(
+                        row()
+                            .items_baseline()
+                            .gap(unit(4.))
+                            .text_color(colors.text)
+                            .child(
+                                div()
+                                    .relative()
+                                    .top(-(counts.font * inline_label_lift(caption)))
+                                    .w(width)
+                                    .truncate()
+                                    .child(caption),
+                            )
+                            .child(
+                                div()
+                                    .w(counts.number)
+                                    .flex_shrink_0()
+                                    .text_left()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(CardCounts::display(count)),
+                            ),
+                    )
             };
             if multi {
-                return face(0.).into_any_element();
+                return face(Default::default()).into_any_element();
             }
 
-            let owner = owner.clone();
-            let (key, label) = match section {
-                Section::Mods => ("instance-mods", tr!("模组")),
-                Section::Saves => ("instance-saves", tr!("存档")),
-                Section::Updates => ("instance-updates", tr!("可更新")),
+            let key = if section == Section::Saves {
+                "instance-saves"
+            } else {
+                "instance-mods"
             };
+            let owner = owner.clone();
             let button = Button::animated(
                 (key, id),
-                format!("{} - {label}", item.name),
-                160,
-                move |f| face(f.tint),
+                format!("{} - {label} {count}", item.name),
+                ICON_HOVER_MS,
+                face,
             )
-            .layout_scale(0.85)
             .on_click(move |_, window, cx| {
                 let _ = owner.update(cx, |view, cx| {
-                    let tab = if section == Section::Saves {
-                        DetailTab::Content
-                    } else {
-                        DetailTab::Mods
-                    };
-                    view.show_detail(id, Route::Instances, tab, window, cx);
-                    match section {
-                        Section::Mods => {}
-                        Section::Saves => {
-                            view.set_content_kind(ResourceKind::World, None, window, cx)
-                        }
-                        Section::Updates => view.show_available_updates(cx),
-                    }
+                    view.open_library_section(id, section, window, cx)
                 });
             });
 
@@ -494,149 +428,529 @@ impl AppShell {
                 .child(button)
                 .into_any_element()
         };
-        let suffix = status
-            .map(|(label, tone)| crate::design_system::status(label, tone, cx).into_any_element())
-            .or_else(|| {
-                (updates > 0).then(|| {
-                    stat(
-                        Section::Updates,
-                        if updates == 1 {
-                            tr!("1 项更新").to_owned()
-                        } else {
-                            tr_format!("{} 项更新", updates)
-                        },
-                        IconName::RefreshCw,
-                    )
-                })
-            });
+        let mods = stat(
+            Section::Mods,
+            tr!("模组"),
+            item.mods.len(),
+            IconName::Puzzle,
+        );
+        let saves = stat(
+            Section::Saves,
+            tr!("游戏存档"),
+            item.worlds.len(),
+            IconName::Globe,
+        );
 
-        row()
-            .w_full()
-            .gap(px(2.))
-            .overflow_hidden()
-            .child(stat(
-                Section::Mods,
-                if item.mods.len() == 1 {
-                    tr!("1 模组").to_owned()
-                } else {
-                    format!("{} {}", item.mods.len(), tr!("模组"))
-                },
-                IconName::Puzzle,
-            ))
-            .child(stat(
-                Section::Saves,
-                if item.worlds.len() == 1 {
-                    tr!("1 存档").to_owned()
-                } else {
-                    tr_format!("{} 存档", item.worlds.len())
-                },
-                IconName::Globe,
-            ))
-            .child(div().flex_1())
-            .children(suffix)
-    }
-
-    pub(super) fn instance_row(
-        &self,
-        item: &Instance,
-        shelf: Shelf,
-        owner: WeakEntity<Self>,
-        cx: &App,
-    ) -> AnyElement {
-        let id = item.id;
-        let list = &self.instance_list;
-        let multi = list.multi_select;
-        let checked = multi && list.selected.contains(&id);
-        let colors = palette(cx);
-        let height = shelf.row_height();
-        let stats = if shelf.narrow {
-            px(0.)
-        } else {
-            px(285.) * shelf.scale
-        };
-        let last = list
-            .organizer
-            .entries
-            .get(&id)
-            .and_then(|entry| entry.played)
-            .and_then(chrono::DateTime::from_timestamp_millis)
-            .map(|date| {
-                date.with_timezone(&chrono::Local)
-                    .format("%Y-%m-%d")
-                    .to_string()
-            })
-            .unwrap_or_else(|| tr!("尚未游玩").into());
-        let content = row()
-            .w_full()
-            .h(height)
-            .px(SPACE_S3)
-            .gap(SPACE_S4)
-            .text_color(colors.text)
-            .border_b(STROKE_DIVIDER)
-            .border_color(colors.border)
-            .when(checked, |row| row.bg(colors.surface_selected))
-            .child(instance_mark(item, false, px(40.), cx))
-            .child(self.identity(item, shelf, true, cx))
-            .when(!shelf.narrow, |row| {
-                row.child(TEXT_CAPTION.apply(muted(last, cx)))
-            })
-            .child(div().w(stats).flex_shrink_0())
-            .child(
-                div()
-                    .w(px(40.))
-                    .children(multi.then(|| checkbox_mark(checked, cx))),
-            );
-        let button = Button::with_content(("open-instance", id), item.name.clone(), content)
-            .full_width()
-            .tile()
-            .variant(ButtonVariant::Ghost)
-            .padding(px(0.), px(0.))
-            .track_focus(&list.row_focus[&id])
-            .when(multi, |button| {
-                button
-                    .selected_in_content(checked)
-                    .state(ButtonState::disabled_if(item.directory.is_none()))
-            })
-            .on_click({
-                let owner = owner.clone();
-                move |_, window, cx| {
-                    let _ = owner.update(cx, |view, cx| view.activate_instance(id, window, cx));
-                }
-            });
         div()
-            .relative()
-            .id(("instance-row", id))
+            .id(("instance-tile", id))
             .role(Role::ListItem)
-            .child(if multi {
-                button.into_any_element()
-            } else {
-                self.instance_menu(item, button, owner.clone())
-            })
-            .when(!shelf.narrow, |row| {
-                row.child(
+            .relative()
+            .size_full()
+            .child(self.card_trigger(item, body, owner.clone()))
+            .child(
+                card_metadata(row())
+                    .absolute()
+                    .left(unit(text_left))
+                    .right(unit(16.))
+                    .top(unit(middle - 16.))
+                    .h(unit(22.))
+                    .gap(unit(4.))
+                    .text_color(colors.text_muted)
+                    .child(div().min_w_0().truncate().child(details))
+                    .when(tail.is_some(), |el| {
+                        el.child(div().flex_shrink_0().child("·"))
+                    })
+                    .children(tail.map(|tail| div().flex_shrink_0().child(tail))),
+            )
+            .child(
+                // The extra three pixels leave room for the first button's focus outline.
+                row()
+                    .absolute()
+                    .gap_0()
+                    .left(unit(text_left - 6.))
+                    .right(unit(if multi { 52. } else { 89. }))
+                    .top(unit(controls))
+                    .h(unit(36.))
+                    .pl(unit(3.))
+                    .overflow_hidden()
+                    .child(div().flex_shrink_0().child(mods))
+                    .child(div().flex_shrink_0().child(saves)),
+            )
+            .when(!multi, |card| {
+                let play = self.library_play(item, scale, owner.clone(), cx);
+                card.child(
                     div()
                         .absolute()
-                        .right(px(68.))
-                        .top_0()
-                        .h(height)
-                        .flex()
-                        .items_center()
-                        .w(stats)
-                        .child(self.statistics(item, shelf, true, owner.clone(), cx)),
+                        .right(unit(53.))
+                        .top(unit(controls))
+                        .block_mouse_except_scroll()
+                        .child(play),
                 )
-            })
-            .when(!multi, |row| {
-                row.child(
-                    div()
+                .child(
+                    row()
                         .absolute()
-                        .right(SPACE_S2)
-                        .top_0()
-                        .h(height)
-                        .flex()
-                        .items_center()
+                        .right(unit(14.))
+                        .top(unit(controls))
+                        .w(unit(36.))
+                        .h(unit(36.))
+                        .justify_center()
                         .child(self.instance_more(item, owner, cx)),
                 )
             })
             .into_any_element()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn library_play(
+        &self,
+        item: &Instance,
+        scale: f32,
+        owner: WeakEntity<Self>,
+        cx: &App,
+    ) -> Button {
+        let id = item.id;
+        let colors = palette(cx);
+        let enabled = item.content_directory().is_some() && !self.launch_blocked(id);
+        let shared = !enabled && self.shared_game_owner(id).is_some();
+        // A press on the info icon must not carry over when the owner quits.
+        let (key, title, icon) = if shared {
+            ("instance-occupied", tr!("共享目录占用"), IconName::Info)
+        } else {
+            ("instance-play", tr!("启动游戏"), IconName::Play)
+        };
+
+        Button::animated((key, id), title, ICON_HOVER_MS, move |f| {
+            let rest = if enabled || shared {
+                colors.text_muted
+            } else {
+                colors.text_disabled
+            };
+            row()
+                .w(METRIC_TILE_ART * scale)
+                .h(METRIC_TILE_ART * scale)
+                .rounded(RADIUS_LG)
+                .justify_center()
+                .text_color(rest.blend(colors.accent.opacity(f.tint)))
+                .bg(colors.surface_hover.opacity(f.tint))
+                .g2(Curve::Control)
+                .child(if shared {
+                    glyph(icon, 17., 0., 1. - f.depth * 0.12)
+                } else {
+                    action_glyph(icon, ICON_INLINE * scale, f)
+                })
+        })
+        .surface_opacity(0.)
+        .state(ButtonState::disabled_if(!enabled && !shared))
+        .on_click(move |_, window, cx| {
+            let _ = owner.update(cx, |view, cx| {
+                if shared {
+                    view.explain_shared_game(id, cx);
+                } else {
+                    view.launch_from(id, Route::Instances, None, window, cx);
+                }
+            });
+        })
+    }
+
+    fn open_library_section(
+        &mut self,
+        id: ItemId,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = if section == Section::Saves {
+            DetailTab::Content
+        } else {
+            DetailTab::Mods
+        };
+        self.show_detail(id, Route::Instances, tab, window, cx);
+        match section {
+            Section::Mods => {}
+            Section::Saves => self.set_content_kind(ResourceKind::World, None, window, cx),
+            Section::Updates => self.show_available_updates(cx),
+        }
+    }
+
+    /// Recent sessions read as relative time; anything older than last month shows its date.
+    fn library_played(played: Option<i64>) -> String {
+        use chrono::Datelike as _;
+
+        let Some(date) = played.and_then(chrono::DateTime::from_timestamp_millis) else {
+            return tr!("尚未游玩").to_owned();
+        };
+        let date = date.with_timezone(&chrono::Local);
+        let now = chrono::Local::now();
+        let days = (now.date_naive() - date.date_naive()).num_days();
+        let month = |year: i32, month: u32| year * 12 + month as i32;
+        let months = month(now.year(), now.month()) - month(date.year(), date.month());
+
+        match days {
+            ..=0 => match (now - date).num_hours() {
+                ..=0 => tr!("不到 1 小时前").to_owned(),
+                1 => tr!("1 小时前").to_owned(),
+                hours => tr_format!("{} 小时前", hours),
+            },
+            1 => tr!("昨天").to_owned(),
+            2..=6 => tr_format!("{} 天前", days),
+            7..=13 => tr!("上周").to_owned(),
+            _ if months == 1 => tr!("上个月").to_owned(),
+            _ => date.format("%Y-%m-%d").to_string(),
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn instance_card(
+        &self,
+        item: &Instance,
+        shelf: Shelf,
+        owner: WeakEntity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let id = item.id;
+        let colors = palette(cx);
+        let dark = night(cx);
+        let world = landscape(item);
+        let list = &self.instance_list;
+        let multi = list.multi_select;
+        let checked = multi && list.selected.contains(&id);
+        let entry = list.organizer.entries.get(&id);
+        let favorite = entry.is_some_and(|e| e.tags.favorite);
+        let pinned = entry.is_some_and(|e| e.tags.pinned);
+        let played = Self::library_played(entry.and_then(|e| e.played));
+        let name = item.name.clone();
+        let title = if multi {
+            tr_format!("选择实例 {}", item.name)
+        } else {
+            name.clone()
+        };
+        let update_count = item.available_mod_updates();
+        let status = self
+            .game_launch
+            .status(id)
+            .or_else(|| self.instance_install_state(id));
+        let scale = shelf.scale;
+        let unit = move |value| px(value) * scale;
+        let compact = self.appearance.compact_instances();
+        let layout = Card::new(f32::from(shelf.card) / scale, compact);
+        let text_left = unit(layout.text_left);
+        let stats_left = text_left - unit(Card::ACTION_INSET);
+        let track = unit(layout.track);
+        let height = unit(Card::HEIGHT);
+        let mark = multi.then(|| checkbox_mark(checked, cx));
+        let base = if checked {
+            colors.surface_selected
+        } else {
+            colors.surface
+        };
+        let opacity = self.appearance.workspace_surface_opacity();
+        let fill = Hsla::from(rgb(if dark { 0xe8a036 } else { 0xa5671a }));
+        let badge = favorite && !multi;
+        let update = (!multi && status.is_none() && update_count > 0)
+            .then(|| tr_format!("{} 项更新", update_count));
+        let update_space = update.as_ref().map_or(unit(Card::EDGE), |label| {
+            let size = TEXT_CAPTION.size * scale;
+            let mut style = window.text_style();
+            style.font_weight = FontWeight::MEDIUM;
+            let text = crate::desktop::staging::line_width(label, size, &style, window);
+            unit(Card::EDGE + 6.) + px(text.ceil())
+        });
+        // Keep the version and loader intact. The relative time is useful only if it fits.
+        let mut metadata = format!("{} · {}", item.version, item.loader.label());
+        let space = shelf.card - text_left - update_space;
+        let fits = |text: &str| {
+            let size = TEXT_COMPACT.size * scale;
+            let measured =
+                crate::desktop::staging::line_width(text, size, &window.text_style(), window);
+            px(measured.ceil()) <= space
+        };
+        if let Some((label, _)) = status {
+            let detail = format!("{metadata} · {label}");
+            metadata = if fits(&detail) {
+                detail
+            } else {
+                label.to_owned()
+            };
+        } else {
+            if pinned {
+                let value = format!("{metadata} · {}", tr!("已置顶"));
+                if fits(&value) {
+                    metadata = value;
+                }
+            }
+            if update_count == 0 {
+                let value = format!("{metadata} · {played}");
+                if fits(&value) {
+                    metadata = value;
+                }
+            }
+        }
+
+        // A fresh click target prevents the release of the hold toggling the new check.
+        let key = if multi {
+            "pick-instance"
+        } else {
+            "open-instance"
+        };
+        let body = Button::animated((key, id), title, 220, move |f| {
+            div()
+                .relative()
+                .w_full()
+                .h(height)
+                .bg(base
+                    .blend(colors.surface_hover.opacity(f.tint))
+                    .opacity(opacity))
+                .g2(Curve::Panel)
+                .child(
+                    div()
+                        .absolute()
+                        .left(unit(Card::EDGE))
+                        .top((height - unit(layout.art)) * 0.5)
+                        .size(unit(layout.art))
+                        .child(Thumbnail {
+                            card_shadow: false,
+                            id: ("management-thumbnail", id).into(),
+                            world,
+                            night: dark,
+                            scale: 1.,
+                            shift: 0.,
+                        }),
+                )
+                .child(
+                    card_title()
+                        .absolute()
+                        .left(text_left)
+                        .right(unit(if multi || badge { 34. } else { Card::EDGE }))
+                        .top(unit(Card::TITLE))
+                        .truncate()
+                        .text_color(colors.text)
+                        .child(name),
+                )
+                .child(
+                    card_metadata(div())
+                        .absolute()
+                        .left(text_left)
+                        .right(update_space)
+                        .top(unit(Card::META))
+                        .truncate()
+                        .text_color(colors.text_muted)
+                        .child(metadata),
+                )
+                .when(badge, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(unit(Card::TITLE + 5.))
+                            .right(unit(Card::EDGE))
+                            .text_color(fill)
+                            .child(glyph(IconName::Star, 13., 0., 1.)),
+                    )
+                })
+                .children(mark.map(|mark| {
+                    div()
+                        .absolute()
+                        .top(unit(Card::TITLE + 12.) - ICON_SMALL * 0.5)
+                        .right(unit(Card::EDGE))
+                        .child(mark)
+                }))
+        })
+        .focus_inside(Curve::Panel);
+        let card = div()
+            .id(("instance-tile", id))
+            .role(Role::ListItem)
+            .relative()
+            .w(shelf.card)
+            .flex_shrink_0();
+
+        card.child(self.card_trigger(item, body, owner.clone()))
+            .when_some(update, |card, label| {
+                let owner = owner.clone();
+                let update =
+                    Button::animated(("instance-updates", id), label.clone(), 180, move |_| {
+                        row()
+                            .h(ui_length(BUTTON_SMALL))
+                            .text_color(colors.accent)
+                            .text_size(ui_length(TEXT_CAPTION.size))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label)
+                    })
+                    .size(ControlSize::Small)
+                    .on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |view, cx| {
+                            view.open_library_section(id, Section::Updates, window, cx);
+                        });
+                    });
+                card.child(
+                    div()
+                        .absolute()
+                        .top(height - unit(Card::HIT + Card::ACTION_BOTTOM) - BUTTON_SMALL * scale)
+                        .right(unit(Card::EDGE))
+                        .block_mouse_except_scroll()
+                        .child(update),
+                )
+            })
+            .when(!multi, |card| {
+                card.child(
+                    div()
+                        .absolute()
+                        .right(unit(Card::ACTION_INSET))
+                        .bottom(unit(Card::ACTION_BOTTOM))
+                        .child(self.instance_more(item, owner.clone(), cx)),
+                )
+            })
+            .child(
+                self.statistics(item, shelf, track, owner, window, cx)
+                    .absolute()
+                    .left(stats_left)
+                    .bottom(unit(Card::ACTION_BOTTOM)),
+            )
+            .into_any_element()
+    }
+
+    fn instance_more(&self, item: &Instance, owner: WeakEntity<Self>, cx: &App) -> AnyElement {
+        let c = palette(cx);
+        let scale = self.appearance.ui_scale();
+        let android = cfg!(target_os = "android");
+        #[cfg(target_os = "android")]
+        let hit = px(Card::HIT) * scale;
+        #[cfg(not(target_os = "android"))]
+        let hit = BUTTON_MEDIUM * scale;
+        let side = if android { ICON_SMALL } else { ICON_INLINE } * scale;
+        let title = if android {
+            format!("{} - {}", item.name, tr!("更多操作"))
+        } else {
+            tr!("更多操作").to_owned()
+        };
+        let trigger =
+            Button::animated(("instance-more", item.id), title, ICON_HOVER_MS, move |f| {
+                let fill = c.surface_hover.opacity(f.tint);
+                row()
+                    .size(hit)
+                    .rounded(RADIUS_LG)
+                    .justify_center()
+                    .when_else(
+                        android,
+                        |face| {
+                            // The target touches the card's corner. Keep its fill inside the curve.
+                            face.child(
+                                div()
+                                    .absolute()
+                                    .inset(SPACE_S1 * scale)
+                                    .bg(fill)
+                                    .g2(Curve::Control),
+                            )
+                        },
+                        |face| face.bg(fill).g2(Curve::Control),
+                    )
+                    .text_color(c.text_muted.blend(c.accent.opacity(f.tint)))
+                    .child(action_glyph(IconName::Ellipsis, side, f))
+            });
+        div()
+            .block_mouse_except_scroll()
+            .child(self.instance_actions(item, trigger, owner, MouseButton::Left))
+            .into_any_element()
+    }
+
+    #[cfg(target_os = "android")]
+    fn statistics(
+        &self,
+        item: &Instance,
+        shelf: Shelf,
+        track: gpui_kit::Pixels,
+        owner: WeakEntity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> Div {
+        let id = item.id;
+        let colors = palette(cx);
+        let multi = self.instance_list.multi_select;
+        let scale = shelf.scale;
+        let unit = move |v| px(v) * scale;
+        let [mods, saves] = [item.mods.len(), item.worlds.len()].map(CardCounts::display);
+        let counts = CardCounts::phone(track, scale, [&mods, &saves], |s, font, weight| {
+            let mut style = window.text_style();
+            style.font_weight = weight;
+            px(crate::desktop::staging::line_width(s, font, &style, window))
+        });
+        let stat = |section: Section, value: String| {
+            let (key, label, count, icon) = if section == Section::Mods {
+                (
+                    "instance-mods",
+                    tr!("模组"),
+                    item.mods.len(),
+                    IconName::Puzzle,
+                )
+            } else {
+                (
+                    "instance-saves",
+                    counts.saves_label,
+                    item.worlds.len(),
+                    IconName::Globe,
+                )
+            };
+            let face = move |f: crate::design_system::ButtonMotion| {
+                row()
+                    .w(track)
+                    .h(unit(Card::HIT))
+                    .justify_center()
+                    .gap(counts.gap)
+                    .rounded(unit(7.))
+                    .whitespace_nowrap()
+                    .text_size(counts.font)
+                    .line_height(unit(20.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(colors.text_muted.blend(colors.accent.opacity(f.tint)))
+                    .bg(colors.surface_hover.opacity(f.tint))
+                    .g2(Curve::Chip)
+                    .child(action_glyph(icon, unit(12.), f))
+                    .when(counts.mods > px(0.), |el| {
+                        el.child(
+                            div()
+                                .w(counts.mods)
+                                .flex_shrink_0()
+                                .text_color(colors.text)
+                                .child(label),
+                        )
+                    })
+                    .child(
+                        div()
+                            .w(counts.number)
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text)
+                            .child(value),
+                    )
+            };
+            if multi {
+                return face(Default::default()).into_any_element();
+            }
+
+            let owner = owner.clone();
+            let button = Button::animated(
+                (key, id),
+                format!("{} - {label} {count}", item.name),
+                ICON_HOVER_MS,
+                face,
+            )
+            .focus_inside(Curve::Chip)
+            .on_click(move |_, window, cx| {
+                let _ = owner.update(cx, |view, cx| {
+                    view.open_library_section(id, section, window, cx);
+                });
+            });
+
+            div()
+                .block_mouse_except_scroll()
+                .child(button)
+                .into_any_element()
+        };
+
+        row()
+            .w(track * 2.)
+            .h(unit(Card::HIT))
+            .gap_0()
+            .child(stat(Section::Mods, mods))
+            .child(stat(Section::Saves, saves))
     }
 }

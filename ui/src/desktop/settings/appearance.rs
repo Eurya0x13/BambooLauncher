@@ -77,6 +77,7 @@ struct Preferences {
     scale: u8,
     // Preserve the previous layout choice when saving unrelated preferences.
     instance_view: InstanceView,
+    #[cfg(target_os = "android")]
     compact: bool,
     reduce_motion: Option<bool>,
     #[cfg(not(target_os = "android"))]
@@ -95,6 +96,7 @@ impl Default for Preferences {
             blur: 0,
             scale: 100,
             instance_view: InstanceView::Grid,
+            #[cfg(target_os = "android")]
             compact: false,
             reduce_motion: None,
             #[cfg(not(target_os = "android"))]
@@ -337,10 +339,7 @@ impl AppearanceSettings {
         (self.saved.after_launch, self.saved.restore_window)
     }
 
-    pub(crate) fn instance_grid(&self) -> bool {
-        self.saved.instance_view == InstanceView::Grid
-    }
-
+    #[cfg(target_os = "android")]
     pub(crate) fn compact_instances(&self) -> bool {
         self.saved.compact
     }
@@ -498,17 +497,6 @@ impl AppShell {
             slider.set_value(f32::from(scale), window, cx);
         });
         self.save_appearance(cx);
-    }
-
-    pub(crate) fn set_instance_grid(&mut self, grid: bool, cx: &mut Context<Self>) {
-        if self.appearance.instance_grid() != grid {
-            self.appearance.saved.instance_view = if grid {
-                InstanceView::Grid
-            } else {
-                InstanceView::List
-            };
-            self.save_appearance(cx);
-        }
     }
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {

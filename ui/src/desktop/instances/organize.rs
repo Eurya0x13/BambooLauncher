@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::{labeled_checkbox, text_field_on};
+use crate::design_system::text_field_on;
 pub(super) use bamboo_ui_instances::organize::*;
 
 pub(super) fn new_organizer(
@@ -113,7 +113,7 @@ impl AppShell {
                 row()
                     .gap(SPACE_S3)
                     .flex_wrap()
-                    .child(labeled_checkbox(
+                    .child(tool_option(
                         "favorite-instance",
                         tr!("收藏"),
                         draft.favorite,
@@ -123,7 +123,7 @@ impl AppShell {
                             cx.notify();
                         }),
                     ))
-                    .child(labeled_checkbox(
+                    .child(tool_option(
                         "pin-instance",
                         tr!("置顶"),
                         draft.pinned,
@@ -139,7 +139,11 @@ impl AppShell {
                 tr!("自定义分组"),
                 &org.group,
                 None,
-                palette(cx).surface,
+                if cfg!(target_os = "android") {
+                    palette(cx).surface
+                } else {
+                    palette(cx).canvas
+                },
                 cx,
             ))
             .child(

@@ -12,7 +12,7 @@ impl AppShell {
     pub(super) fn import_home(&self, cx: &Context<Self>) -> AnyElement {
         let button = Button::labeled_icon("home-import", tr!("导入"), IconName::Download)
             .variant(ButtonVariant::Ghost)
-            .padding(px(12.), px(8.));
+            .padding(SPACE_S3, SPACE_S2);
         self.dropdown("home-import-menu", popup::Menu::Import, move |_| button, cx)
     }
 
@@ -122,16 +122,16 @@ impl AppShell {
             )
             .cleanable(true)
             .rounded_none()
-            .h(px(38.))
-            .px(px(6.))
+            .h(BUTTON_MEDIUM)
+            .px(SPACE_TIGHT)
             .w_full()
             .text_color(c.text)
-            .text_size(px(14. * m.scale))
+            .text_size(TEXT_BODY.size * m.scale)
             .border_0();
 
         div()
             .relative()
-            .w(px(192. * m.scale))
+            .w(METRIC_RECENT_SWITCHER * m.scale)
             .min_w_0()
             .child(div().absolute().inset_0().bg(bg).g2(Curve::Control))
             .child(input)
@@ -146,9 +146,87 @@ impl AppShell {
                         .g2_stroke(Curve::Control, px(2.)),
                 )
             })
-            .when(!open && !m.stacked && !cfg!(target_os = "android"), |el| {
-                el.child(crate::desktop::staging::search_shortcut(c))
+    }
+
+    fn recent_header(&self, m: Layout, cx: &Context<Self>) -> Div {
+        let narrow = m.inner() < 690. * m.scale;
+        row()
+            .h(px(m.desktop_tools))
+            .flex_none()
+            .w_full()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(
+                        (if narrow {
+                            TEXT_CARD_TITLE.size
+                        } else {
+                            TEXT_H2.size
+                        }) * m.scale,
+                    )
+                    .line_height(TEXT_H2.line_height * m.scale)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("最近游玩")),
+            )
+            .child(
+                Button::new("home-all-instances", tr!("查看全部"))
+                    .variant(ButtonVariant::Ghost)
+                    // Focus returning from creation needs a target on a populated page.
+                    .track_focus(&self.home_create_focus)
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.clear_instance_filters(window, cx);
+                        view.navigate(Route::Instances, window, cx);
+                    })),
+            )
+    }
+
+    fn phone_recent_header(&self, m: Layout, cx: &Context<Self>) -> Div {
+        let c = self.home.lighting.frame.colors;
+        let link = |id: &'static str, label: &'static str, add: bool| {
+            Button::animated(id, label, crate::design_system::ICON_HOVER_MS, move |f| {
+                let content = row()
+                    .relative()
+                    .top(px(f.icon_depth))
+                    .gap(SPACE_S1 * m.scale)
+                    .text_size(TEXT_LABEL.size * m.scale)
+                    .line_height(TEXT_LABEL.line_height * m.scale)
+                    .when(add, |row| {
+                        row.child(crate::design_system::action_glyph(
+                            IconName::Plus,
+                            ICON_COMPACT * m.scale,
+                            f,
+                        ))
+                    })
+                    .child(label);
+
+                tool_surface(c, f, false)
+                    .h(px(m.desktop_tools))
+                    .min_w(CONTROL_ANDROID_MIN_TARGET_DP * m.scale)
+                    .px(SPACE_S2 * m.scale)
+                    .child(content)
             })
+            .layout_scale((m.desktop_tools / f32::from(BUTTON_MEDIUM)).min(1.))
+        };
+        let create = link("home-new-instance", tr!("新建"), true)
+            .track_focus(&self.home_create_focus)
+            .on_click(cx.listener(|view, _, window, cx| view.open_create(window, cx)));
+        let all = link("home-all-instances", tr!("查看全部"), false).on_click(cx.listener(
+            |view, _, window, cx| {
+                view.clear_instance_filters(window, cx);
+                view.navigate(Route::Instances, window, cx);
+            },
+        ));
+
+        row()
+            .h(px(m.desktop_tools))
+            .flex_none()
+            .w_full()
+            .gap(SPACE_S1 * m.scale)
+            .text_size(TEXT_BODY.size * m.scale)
+            .font_weight(FontWeight::MEDIUM)
+            .child(div().flex_1().min_w_0().truncate().child(tr!("最近游玩")))
+            .child(create)
+            .child(all)
     }
 
     fn shelf_bar(
@@ -158,13 +236,23 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        if !cfg!(target_os = "android") {
+            return self.recent_header(m, cx);
+        }
+
         let c = self.home.lighting.frame.colors;
         let narrow = m.inner() < 690. * m.scale;
         let has_instances = !self.library.instances.is_empty();
         let title = row()
-            .gap(px(if narrow { 6. } else { 12. }))
-            .text_size(px(if narrow { 18. } else { 22. } * m.scale))
-            .line_height(px(28. * m.scale))
+            .gap(if narrow { SPACE_TIGHT } else { SPACE_S3 })
+            .text_size(
+                (if narrow {
+                    TEXT_CARD_TITLE.size
+                } else {
+                    TEXT_H2.size
+                }) * m.scale,
+            )
+            .line_height(TEXT_H2.line_height * m.scale)
             .font_weight(FontWeight::SEMIBOLD)
             .child(tr!("最近游玩"))
             .child(
@@ -173,7 +261,13 @@ impl AppShell {
                     .top(px(if narrow { 1.5 } else { 2.5 } * m.scale))
                     .font_family("Google Sans Code")
                     .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(if narrow { 12. } else { 14. } * m.scale))
+                    .text_size(
+                        (if narrow {
+                            TEXT_CAPTION.size
+                        } else {
+                            TEXT_BODY.size
+                        }) * m.scale,
+                    )
                     .text_color(c.text_muted)
                     .child(format!("{count:02}")),
             );
@@ -191,7 +285,7 @@ impl AppShell {
         let views = row()
             .relative()
             .gap_0()
-            .p(px(2.))
+            .p(SPACE_MICRO)
             .border_1()
             .border_color(c.border)
             .bg(c.surface_hover.opacity(0.55))
@@ -201,11 +295,11 @@ impl AppShell {
                     .absolute()
                     .left(px(2. + position * 35.))
                     .top(px(2.))
-                    .w(px(35.))
-                    .h(px(32.))
+                    .w(METRIC_SHORTCUT_WIDTH)
+                    .h(BUTTON_SMALL)
                     .bg(c.surface_raised)
                     .g2(Curve::Chip)
-                    .rounded(px(6.))
+                    .rounded(RADIUS_SM)
                     .shadow(vec![
                         shadow(c.shadow.opacity(0.17), 2., 4., 0.),
                         shadow(c.border.opacity(0.7), 0., 0., 1.),
@@ -221,13 +315,13 @@ impl AppShell {
                     Button::animated(key, label, 300, move |f| {
                         let pop = if active { 1. - engage } else { 0. };
                         let t = if active { 1. } else { f.hover };
-                        let scale = 1. - pop * 0.15 - 0.14 * f.depth;
+                        let scale = f.icon_scale() - pop * 0.15;
                         row()
                             .justify_center()
-                            .w(px(35.))
-                            .h(px(32.))
+                            .w(METRIC_SHORTCUT_WIDTH)
+                            .h(BUTTON_SMALL)
                             .relative()
-                            .top(px(pop + f.depth))
+                            .top(px(pop + f.icon_depth))
                             .text_color(c.text_muted.blend(c.accent.opacity(t)))
                             .child(effects::glyph(glyph, 17., 0., scale))
                     })
@@ -238,17 +332,17 @@ impl AppShell {
             );
         let add = self
             .new_instance_button("home-new-instance", ButtonVariant::Outline, cx)
-            .padding(px(16.), px(6.))
+            .padding(SPACE_S4, SPACE_TIGHT)
             .track_focus(&self.home_create_focus);
         row()
             .h(px(m.desktop_tools))
             .flex_none()
             .w_full()
-            .gap(px(12.))
+            .gap(SPACE_S3)
             .when(!narrow, |el| {
                 el.child(
                     Button::with_content("home-all-instances", tr!("全部实例"), title)
-                        .padding(px(0.), px(0.))
+                        .padding(SPACE_S0, SPACE_S0)
                         .tile()
                         .variant(ButtonVariant::Ghost)
                         .on_click(cx.listener(|view, _, window, cx| {
@@ -275,20 +369,28 @@ impl AppShell {
             ("home-all-instances", tr!("全部实例"), IconName::LayoutGrid)
         };
         let button = Button::animated(id, label, 400, move |f| {
-            let rotation = if add { 90. * f.hover } else { 0. };
-            let scale = 1. + 0.08 * f.hover - 0.2 * f.depth;
+            let rotation = if add { 90. * f.icon_hover } else { 0. };
+            let scale = if cfg!(target_os = "android") {
+                1. + 0.08 * f.hover - 0.2 * f.depth
+            } else {
+                f.icon_scale() + 0.08 * f.icon_hover
+            };
 
             column()
                 .relative()
-                .top(px(f.depth))
-                .gap(px(4.))
+                .top(px(f.icon_depth))
+                .gap(SPACE_S1)
                 .justify_center()
                 .items_center()
                 .h(px(height - 2.))
                 .w(px(width - 2.))
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .bg(c.surface_selected.opacity(f.hover))
+                .text_size(TEXT_CAPTION.size)
+                .line_height(TEXT_CAPTION.line_height)
+                .bg(if cfg!(target_os = "android") {
+                    c.surface_selected.opacity(f.hover)
+                } else {
+                    c.surface_hover.opacity(f.hover)
+                })
                 .g2(Curve::Control)
                 .text_color(if add { c.accent } else { c.text_muted })
                 .child(effects::glyph(glyph, 21., rotation, scale))
@@ -313,11 +415,13 @@ impl AppShell {
             .w(px(width))
             .h(px(height))
             .child(button)
-            .child(divider(height * 0.66, c.border).absolute().when_else(
-                add,
-                |d| d.left_0(),
-                |d| d.right_0(),
-            ))
+            .when(cfg!(target_os = "android"), |el| {
+                el.child(divider(height * 0.66, c.border).absolute().when_else(
+                    add,
+                    |d| d.left_0(),
+                    |d| d.right_0(),
+                ))
+            })
     }
 
     pub(super) fn home_shelf(
@@ -350,10 +454,11 @@ impl AppShell {
             }
         }
 
-        let start = if mini && has_instances { 70. } else { 0. };
-        let end = if mini && has_instances { 59. } else { 0. };
+        let ends = mini && !m.phone && has_instances;
+        let start = if ends { 70. } else { 0. };
+        let end = if ends { 59. } else { 0. };
         let width = (m.inner() - start - end).max(1.);
-        let columns = m.columns().min(count.max(1));
+        let (columns, slots) = m.recent_grid(count);
         // A turn of the device changes both cell size and the visible columns.
         // Reposition in the new coordinates without replaying selection motion.
         let grid_size = (!list).then_some((width, columns));
@@ -363,15 +468,27 @@ impl AppShell {
             self.home.mark = None;
         }
 
-        let cell = width / columns as f32;
-        let h = m.shelf - 1.;
+        let gap = if m.phone {
+            logical::SPACE_S2 * m.scale
+        } else {
+            0.
+        };
+        let cell = (width + gap) / columns as f32;
+        let tile_width = cell - gap;
+        let track_width = if slots > columns {
+            slots as f32 * cell - gap
+        } else {
+            width
+        };
+        let h = if m.phone { m.shelf } else { m.shelf - 1. };
         let scroll = self.home.scroll.clone();
-        let mut rail = column()
-            .gap_0()
-            .w_full()
-            .border_t(px(1.))
-            .border_color(c.border);
-        if !mini {
+        let android = cfg!(target_os = "android");
+        let mut rail = column().gap_0().w_full().when(android && !m.phone, |el| {
+            el.border_t(px(1.)).border_color(c.border)
+        });
+        if m.phone && has_instances {
+            rail = rail.child(self.phone_recent_header(m, cx));
+        } else if !mini {
             rail = rail.child(self.shelf_bar(m, count, window, cx));
         }
 
@@ -391,7 +508,8 @@ impl AppShell {
                 } else {
                     tr!("没有匹配的实例")
                 })
-                .when(empty && !mini && has_instances, |el| {
+                // The desktop header already links to the full library.
+                .when(android && empty && !mini && has_instances, |el| {
                     el.child(
                         Button::labeled_icon(
                             "recent-all",
@@ -423,7 +541,7 @@ impl AppShell {
         } else {
             let mut items = row()
                 .h(px(h))
-                .w(px(count as f32 * cell))
+                .w(px(track_width))
                 .gap_0()
                 .relative()
                 .flex_none()
@@ -433,7 +551,7 @@ impl AppShell {
                 let goal = index as f32;
                 let animate = self.home.mark.is_some() && !cx.reduce_motion();
                 let duration = if animate {
-                    Duration::from_millis(430)
+                    Duration::from_millis(if android { 430 } else { 260 })
                 } else {
                     Duration::ZERO
                 };
@@ -444,10 +562,10 @@ impl AppShell {
                     let x = -f32::from(scroll.offset().x);
                     let left = goal * cell;
                     let mut target = x;
-                    if left < x - 1. || left + cell > x + width + 1. {
-                        target = left - (width - cell) * 0.5;
+                    if left < x - 1. || left + tile_width > x + width + 1. {
+                        target = left - (width - tile_width) * 0.5;
                     }
-                    let target = target.clamp(0., (count as f32 * cell - width).max(0.));
+                    let target = target.clamp(0., (track_width - width).max(0.));
                     let track = self.home.pan.unwrap_or(Spring::rest(x, now));
                     self.home.pan = Some(track.aim(target, now, duration));
                 }
@@ -462,6 +580,9 @@ impl AppShell {
                     }
                 }
 
+                if !android && cx.reduce_motion() {
+                    self.home.mark = Some(Spring::rest(goal, now));
+                }
                 let mark = self.home.mark.unwrap();
                 let x = if !cx.reduce_motion() && mark.moving(now) {
                     window.request_animation_frame();
@@ -474,37 +595,43 @@ impl AppShell {
                         .absolute()
                         .left(px(x))
                         .top_0()
-                        .w(px(cell))
+                        .w(px(tile_width))
                         .h(px(h))
-                        .bg(linear_gradient(
-                            180.,
-                            linear_color_stop(c.accent.opacity(0.), 0.),
-                            linear_color_stop(c.accent.opacity(0.105), 1.),
-                        ))
-                        .g2(Curve::Top)
-                        .border_b(px(3.))
-                        .border_color(c.accent),
+                        .when_else(
+                            android && !m.phone,
+                            |el| {
+                                el.bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(c.accent.opacity(0.), 0.),
+                                    linear_color_stop(c.accent.opacity(0.105), 1.),
+                                ))
+                                .g2(Curve::Top)
+                                .border_b(px(3.))
+                                .border_color(c.accent)
+                            },
+                            |el| {
+                                el.bg(c.surface_selected).g2(if m.phone {
+                                    Curve::Panel
+                                } else {
+                                    Curve::Control
+                                })
+                            },
+                        ),
                 );
             } else {
                 self.home.mark = None;
                 self.home.pan = None;
             }
 
-            // Leave one viewport on either side for a fast swipe. The scroll
-            // track retains its full width, with no images for distant entries.
-            let offset = (-f32::from(scroll.offset().x) / cell).max(0.) as usize;
-            let first = offset
-                .saturating_sub(columns)
-                .min(count.saturating_sub(columns));
-            let end = (first + columns * 3 + 1).min(count);
-            if first > 0 {
-                items = items.child(div().flex_none().w(px(first as f32 * cell)));
-            }
-            for (index, &id) in ids.iter().enumerate().take(end).skip(first) {
-                let Some(item) = self.library.instance(id) else {
-                    continue;
+            // The recent history is bounded. Empty slots are decoration, not model entries.
+            for index in 0..slots {
+                let item = ids.get(index).and_then(|id| self.library.instance(*id));
+                let tile = if let Some(item) = item {
+                    self.landscape_tile(item, Some(item.id) == chosen, tile_width, h, m, window, cx)
+                        .into_any_element()
+                } else {
+                    vacant_tile(m, tile_width, h, c.text_muted).into_any_element()
                 };
-                let tile = self.landscape_tile(item, Some(id) == chosen, cell, h, m, window, cx);
                 let start = progress(
                     Some(self.home.shelf),
                     (index as f32 * 44.).min(170.),
@@ -515,9 +642,9 @@ impl AppShell {
                 items = items.child(
                     lift(start)
                         .flex_none()
-                        .w(px(cell))
+                        .w(px(if index + 1 == slots { tile_width } else { cell }))
                         .h(px(h))
-                        .when(index > 0 && !mini, |el| {
+                        .when(android && index > 0 && !mini, |el| {
                             el.border_l(px(1.)).border_color(c.border)
                         })
                         .child(tile),
@@ -536,7 +663,7 @@ impl AppShell {
                         let delta = e.delta.pixel_delta(px(cell / 3.));
                         if delta.x.abs() < delta.y.abs() {
                             let x = (scroll.offset().x + delta.y)
-                                .clamp(px(width - count as f32 * cell), px(0.));
+                                .clamp(px(width - track_width), px(0.));
                             scroll.set_offset(point(x, px(0.)));
                             cx.notify();
                             cx.stop_propagation();
@@ -552,13 +679,9 @@ impl AppShell {
                 .gap_0()
                 .w_full()
                 .flex_none()
-                .when(mini && has_instances, |el| {
-                    el.child(self.shelf_end(false, start, h, cx))
-                })
+                .when(ends, |el| el.child(self.shelf_end(false, start, h, cx)))
                 .child(content)
-                .when(mini && has_instances, |el| {
-                    el.child(self.shelf_end(true, end, h, cx))
-                }),
+                .when(ends, |el| el.child(self.shelf_end(true, end, h, cx))),
         )
         .when(m.footer && self.home_current().is_some(), |el| {
             el.child(self.shelf_legend(cx))
@@ -567,34 +690,50 @@ impl AppShell {
 
     fn shelf_legend(&self, cx: &Context<Self>) -> Div {
         let colors = self.home.lighting.frame.colors;
+        let android = cfg!(target_os = "android");
+        let scale = if android {
+            1.
+        } else {
+            self.appearance.ui_scale()
+        };
         let key = |glyph| {
             div()
-                .size(px(21.))
+                .size(METRIC_RECENT_ICON * scale)
                 .flex()
                 .justify_center()
                 .items_center()
-                .border_1()
-                .border_color(colors.border)
+                .when_else(
+                    android,
+                    |el| el.border_1().border_color(colors.border),
+                    |el| el.bg(colors.surface_hover),
+                )
                 .g2(Curve::Chip)
                 .child(effects::glyph(glyph, 13., 0., 1.))
         };
         row()
             .w_full()
-            .mt(px(12.))
-            .pt(px(14.))
-            .border_t(px(1.))
-            .border_color(colors.border)
-            .gap(px(8.))
+            // Desktop separates the legend with spacing alone.
+            .when_else(
+                android,
+                |row| {
+                    row.mt(SPACE_S3)
+                        .pt(SPACE_S4)
+                        .border_t(px(1.))
+                        .border_color(colors.border)
+                },
+                |row| row.mt(SPACE_S5 * scale),
+            )
+            .gap(SPACE_S2)
             .text_color(colors.text_muted)
-            .text_size(px(12.))
+            .text_size(TEXT_CAPTION.size * scale)
             .child(
                 row()
-                    .gap(px(4.))
+                    .gap(SPACE_S1)
                     .child(key(IconName::ChevronLeft))
                     .child(key(IconName::ChevronRight)),
             )
             .child(tr!("切换实例"))
-            .child(div().ml(px(14.)).child(key(IconName::CornerDownLeft)))
+            .child(div().ml(SPACE_S4).child(key(IconName::CornerDownLeft)))
             .child(tr!("启动游戏"))
             .child(div().flex_1())
             .when(self.home.scene.read(cx).available(), |row| {
@@ -626,38 +765,54 @@ impl AppShell {
         let more = (!mini).then(|| self.home_more(item, cx));
         let dark = night(cx);
         let amount = self.home.lighting.frame.thumbnail;
-        let thumb = if mini {
-            h * 0.71
-        } else {
-            (h - 70. * m.scale).max(40.)
-        };
+        let thumb = recent_art_height(m, h);
+        let android = cfg!(target_os = "android");
         let title = div()
             .w_full()
-            .truncate()
+            .when_else(
+                android || mini,
+                |el| el.truncate(),
+                |el| el.max_h(METRIC_RECENT_TITLE * m.scale).overflow_hidden(),
+            )
             .text_center()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(if mini {
-                13.
-            } else if m.stacked {
-                14.
-            } else {
-                17.
-            } * m.scale))
-            .line_height(px(if mini { 17. } else { 22. } * m.scale))
+            .text_size(
+                if mini {
+                    TEXT_LABEL.size
+                } else if m.stacked {
+                    TEXT_BODY.size
+                } else {
+                    TEXT_CARD_TITLE.size
+                } * m.scale,
+            )
+            .line_height(
+                if mini && !android {
+                    TEXT_COMPACT.line_height
+                } else {
+                    TEXT_LABEL.line_height
+                } * m.scale,
+            )
             .text_color(if selected { c.accent } else { c.text })
             .child(item.name.clone());
         let version = format!("{} · {}", item.version, item.loader.label());
+        let badge_side = px(if mini { 20. } else { 30. } * m.scale);
+        let badge = crate::desktop::instance_icons::landscape_badge(item, badge_side, cx);
         let button = Button::animated(("home-instance", id), item.name.clone(), 540, move |f| {
             let over = f.hover;
             let depth = f.depth.clamp(0., 1.);
             let y = -4. * over * (1. - depth) + depth;
             let scale = 1. + 0.05 * over * (1. - depth) - 0.013 * depth;
-            let width = w - 1. - if mini { 6. } else { 20. };
+            let width = if m.phone {
+                (w - 6.).min(100. * m.scale)
+            } else {
+                w - 1. - if mini { 6. } else { 20. }
+            };
             let shade = thumb.min(width) * 0.69 * (1. - 0.14 * over);
             let art = div()
                 .relative()
                 .w(px(width))
                 .h(px(thumb))
+                .when(m.phone, |el| el.mt(SPACE_MICRO * m.scale))
                 .flex_none()
                 .child(
                     div()
@@ -665,7 +820,7 @@ impl AppShell {
                         .left(px((width - shade) * 0.5))
                         .bottom(px(thumb * 0.07))
                         .w(px(shade))
-                        .h(px(3.))
+                        .h(METRIC_METER_COMPACT)
                         .shadow(vec![shadow(
                             c.shadow.opacity(0.27 - 0.10 * over),
                             0.,
@@ -673,7 +828,8 @@ impl AppShell {
                             thumb * 0.028,
                         )]),
                 )
-                .child(miniature(id, scene, dark, amount, scale, y));
+                .child(miniature(id, scene, dark, amount, scale, y))
+                .children(badge.map(|badge| badge.right(px(((width - thumb) * 0.5).max(0.)))));
 
             column()
                 .relative()
@@ -682,46 +838,70 @@ impl AppShell {
                 .items_center()
                 .overflow_hidden()
                 .gap_0()
-                .px(px(if mini { 3. } else { 10. }))
+                .px(if mini { SPACE_S1 } else { SPACE_COMPACT })
                 .when(!selected, |el| {
-                    el.bg(c.surface_hover.opacity(f.tint)).g2(Curve::Top)
+                    el.bg(c.surface_hover.opacity(f.tint)).g2(if m.phone {
+                        Curve::Panel
+                    } else if android {
+                        Curve::Top
+                    } else {
+                        Curve::Control
+                    })
                 })
                 .child(art)
                 .child(
                     div()
                         .w_full()
-                        .mt(px(if mini { 0. } else { 5. }))
+                        .mt(if mini { SPACE_S0 } else { SPACE_S1 })
                         .child(title),
                 )
-                .when(!mini, |el| {
+                .when(!mini || m.phone, |el| {
                     el.child(
                         div()
                             .w_full()
                             .text_center()
                             .truncate()
-                            .mt(px(4.))
-                            .text_size(px(13. * m.scale))
-                            .line_height(px(17. * m.scale))
+                            .mt(if m.phone { SPACE_S0 } else { SPACE_S1 })
+                            .text_size(TEXT_LABEL.size * m.scale)
+                            .line_height(
+                                if mini {
+                                    TEXT_CAPTION.line_height
+                                } else {
+                                    TEXT_COMPACT.line_height
+                                } * m.scale,
+                            )
                             .text_color(c.text_muted)
                             .child(version),
                     )
                 })
                 .when(selected, |el| {
-                    let side = 20. * (0.68 + mark * 0.32);
-                    let inset = (20. - side) * 0.5;
+                    let size = if m.phone { 13. * m.scale } else { 20. };
+                    let side = size * (0.68 + mark * 0.32);
+                    let inset = (size - side) * 0.5;
+                    let (x, y) = if m.phone {
+                        (7. * m.scale, 7. * m.scale)
+                    } else if mini {
+                        (4., 6.)
+                    } else {
+                        (12., 11.)
+                    };
 
                     el.child(
                         row()
                             .absolute()
-                            .left(px(if mini { 4. } else { 12. } + inset))
-                            .top(px(if mini { 6. } else { 11. } + inset + 5. * (1. - mark)))
+                            .left(px(x + inset))
+                            .top(px(y + inset + 5. * (1. - mark)))
                             .opacity(mark.clamp(0., 1.))
                             .justify_center()
                             .size(px(side))
                             .when_else(
-                                mini,
+                                mini && !m.phone,
                                 |d| d.text_color(c.accent),
-                                |d| d.bg(c.accent).g2(Curve::Chip).text_color(c.on_accent),
+                                |d| {
+                                    d.bg(c.accent)
+                                        .g2(if m.phone { Curve::Thumb } else { Curve::Chip })
+                                        .text_color(c.on_accent)
+                                },
                             )
                             .child(effects::check(side * 0.7, tick)),
                     )
@@ -738,12 +918,15 @@ impl AppShell {
                 })
         })
         .full_width()
+        .when(android, |button| {
+            button.focus_inside(if m.phone { Curve::Panel } else { Curve::Top })
+        })
         .selected_in_content(selected)
         .on_click(cx.listener(move |view, _, window, cx| {
             view.choose_home_tile(id, window, cx);
         }));
         div()
-            .w(px(w - 1.))
+            .w(px(if m.phone { w } else { w - 1. }))
             .h(px(h))
             .id(("home-tile", id))
             .child(self.home_context(item.id, button, cx))
@@ -754,17 +937,16 @@ impl AppShell {
         let trigger =
             Button::animated(("home-more", item.id), tr!("更多操作"), 200, move |f| {
                 row()
-                    .size(px(30.))
+                    .size(METRIC_AVATAR_SMALL)
                     .justify_center()
-                    .bg(c.surface_raised.opacity(f.hover))
+                    .bg(if cfg!(target_os = "android") {
+                        c.surface_raised.opacity(f.hover)
+                    } else {
+                        c.surface_hover.opacity(f.hover)
+                    })
                     .g2(Curve::Control)
                     .text_color(c.text_muted.blend(c.accent.opacity(f.hover)))
-                    .child(effects::glyph(
-                        IconName::Ellipsis,
-                        17.,
-                        0.,
-                        1. - f.depth * 0.14,
-                    ))
+                    .child(effects::glyph(IconName::Ellipsis, 17., 0., f.icon_scale()))
             })
             .layout_scale(0.8);
 
@@ -778,6 +960,45 @@ impl AppShell {
 }
 
 /// A fixed canvas keeps both theme variants and the pointer target aligned.
+fn recent_art_height(m: Layout, h: f32) -> f32 {
+    if m.phone {
+        let labels = TEXT_LABEL.line_height + TEXT_CAPTION.line_height + SPACE_MICRO;
+        (h - f32::from(labels) * m.scale).max(logical::METRIC_RECENT_ART_COMPACT_MIN * m.scale)
+    } else if m.pocket {
+        h * 0.71
+    } else {
+        (h - logical::METRIC_RECENT_LABEL_AREA * m.scale).max(logical::METRIC_RECENT_ART_MIN)
+    }
+}
+
+/// An unoccupied island base, drawn without a thumbnail, hitbox or loading animation.
+fn vacant_tile(m: Layout, width: f32, height: f32, ink: Hsla) -> Div {
+    let art = recent_art_height(m, height);
+    let side = art.min(width);
+    column()
+        .w(px(width))
+        .h(px(height))
+        .items_center()
+        .gap_0()
+        .child(
+            div()
+                .flex_none()
+                .h(px(art))
+                .w(px(side))
+                .when(m.phone, |el| el.mt(SPACE_MICRO * m.scale))
+                .child(effects::empty_island(ink)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .mt(SPACE_S2 * m.scale)
+                .w(METRIC_RECENT_BAR * m.scale)
+                .h(SPACE_S1 * m.scale)
+                .bg(ink.opacity(0.14))
+                .g2(Curve::Control),
+        )
+}
+
 fn miniature(id: ItemId, world: World, dark: bool, night_mix: f32, scale: f32, shift: f32) -> Div {
     let image = |night| Thumbnail {
         card_shadow: false,

@@ -39,14 +39,14 @@ impl Columns {
 
         row()
             .w_full()
-            .gap(px(12. * s))
-            .px(px(16. * s))
+            .gap(SPACE_S3 * s)
+            .px(SPACE_S4 * s)
             .child(name.flex_1().min_w_0().truncate())
             .child(text(version, 1.))
             .child(text(loader, 1.))
             .when(self.recent, |el| el.child(text(stamp, 1.2)))
             .when(self.total, |el| el.child(text(duration, 1.)))
-            .child(last.w(px(32. * s)).flex_none())
+            .child(last.w(METRIC_TASK_ACTION * s).flex_none())
     }
 }
 
@@ -62,7 +62,7 @@ impl AppShell {
         let c = self.home.lighting.frame.colors;
         let grid = Columns::new(m);
         let s = grid.scale;
-        let title = div().pl(px(64. * s)).child(tr!("实例名称"));
+        let title = div().pl(SPACE_S16 * s).child(tr!("实例名称"));
         let headings = [
             tr!("游戏版本").into(),
             tr!("加载器").into(),
@@ -72,9 +72,9 @@ impl AppShell {
         let t = progress(Some(self.home.shelf), 0., 420., window, cx);
         let head = grid
             .line(title, headings, div())
-            .h(px(38. * s))
+            .h(BUTTON_MEDIUM * s)
             .flex_none()
-            .text_size(px(13. * s))
+            .text_size(TEXT_LABEL.size * s)
             .text_color(c.text_muted)
             .border_b_1()
             .border_color(c.border);
@@ -105,12 +105,14 @@ impl AppShell {
                             duration,
                         ];
                         let name = div()
-                            .pl(px(64. * s))
+                            .pl(SPACE_S16 * s)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(15. * s))
+                            .text_size(TEXT_ACTION.size * s)
                             .text_color(c.text.blend(c.accent.opacity(amount)))
                             .child(item.name.clone());
                         let more = div().child(view.home_more(item, cx));
+                        let badge =
+                            crate::desktop::instance_icons::landscape_badge(item, px(20. * s), cx);
                         let title = item.name.clone();
                         let button = Button::animated(("home-line", id), title, 380, move |f| {
                             let underlay = c.surface_hover.opacity(f.tint);
@@ -120,14 +122,15 @@ impl AppShell {
                                 .absolute()
                                 .left(px(14. * s))
                                 .top(px(10. * s))
-                                .w(px(49. * s))
-                                .h(px(46. * s))
-                                .child(miniature(id, world, dark, level, 1., y));
+                                .w(METRIC_TASK_NAME * s)
+                                .h(METRIC_PANEL_ROW * s)
+                                .child(miniature(id, world, dark, level, 1., y))
+                                .children(badge);
 
                             grid.line(name, fields, more)
                                 .relative()
-                                .h(px(67. * s))
-                                .text_size(px(14. * s))
+                                .h(METRIC_TASK_ROW * s)
+                                .text_size(TEXT_BODY.size * s)
                                 .text_color(c.text)
                                 .bg(fill.blend(c.accent.opacity(0.08 * f.depth)))
                                 .border_b_1()
@@ -138,7 +141,7 @@ impl AppShell {
                                         .absolute()
                                         .left_0()
                                         .h_full()
-                                        .w(px(3. * s))
+                                        .w(STROKE_SELECTION * s)
                                         .bg(c.accent.opacity(amount)),
                                 )
                         })

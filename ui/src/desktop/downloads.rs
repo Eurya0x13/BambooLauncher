@@ -102,7 +102,8 @@ impl AppShell {
             .instance(id)
             .and_then(Instance::content_directory);
 
-        if directory.is_some_and(|dir| self.repairing.contains(dir))
+        if self.detail.saving.contains_key(&id)
+            || directory.is_some_and(|dir| self.repairing.contains(dir))
             || self.game_launch.uses(id, directory)
         {
             return true;

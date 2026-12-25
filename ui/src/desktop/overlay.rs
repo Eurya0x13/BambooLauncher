@@ -5,8 +5,8 @@ use gpui_kit::{
 use std::time::Instant;
 
 use crate::design_system::{
-    Button, ButtonVariant, FormDialog, InputEvent, InputState, motion_progress, palette,
-    scrollable, text_field, tokens::*,
+    Button, ButtonVariant, Continuous as _, Curve, FormDialog, InputEvent, InputState,
+    motion_progress, palette, scrollable, text_field, tokens::*,
 };
 
 use super::{
@@ -303,46 +303,64 @@ impl AppShell {
     ) -> Option<AnyElement> {
         let dialog = self.overlay.as_ref()?;
         let colors = palette(cx);
-        let content = match &dialog.body {
-            DialogBody::Confirm {
-                description,
-                lines,
-                scroll,
-                fields,
-                ..
-            } => column()
-                .min_h_0()
-                .child(muted(description.clone(), cx).flex_shrink_0())
-                .children(fields.as_ref().map(|fields| fields(cx)))
-                .children((!lines.is_empty()).then(|| {
-                    scrollable(
-                        "confirm-lines",
-                        scroll,
-                        column()
-                            .pr(SPACE_S3)
-                            .gap(SPACE_S1)
-                            .children(lines.iter().map(|line| {
-                                div()
-                                    .py(SPACE_S2)
-                                    .border_b(STROKE_DIVIDER)
-                                    .border_color(colors.border)
-                                    .child(line.clone())
-                            })),
-                    )
-                }))
-                .into_any_element(),
-            DialogBody::Prompt {
-                label,
-                input,
-                error,
-                fields,
-                ..
-            } => column()
-                .gap(SPACE_S3)
-                .child(text_field("prompt-input", label, input, *error, cx))
-                .children(fields.as_ref().map(|fields| fields(cx)))
-                .into_any_element(),
-        };
+        let content =
+            match &dialog.body {
+                DialogBody::Confirm {
+                    description,
+                    lines,
+                    scroll,
+                    fields,
+                    ..
+                } => column()
+                    .min_h_0()
+                    .child(muted(description.clone(), cx).flex_shrink_0())
+                    .children(fields.as_ref().map(|fields| fields(cx)))
+                    .children((!lines.is_empty()).then(|| {
+                        scrollable(
+                            "confirm-lines",
+                            scroll,
+                            column()
+                                .pr(SPACE_S3)
+                                .gap(SPACE_S1)
+                                .children(lines.iter().map(|line| {
+                                    if cfg!(target_os = "android") {
+                                        return div()
+                                            .py(SPACE_S2)
+                                            .border_b(STROKE_DIVIDER)
+                                            .border_color(colors.border)
+                                            .child(line.clone());
+                                    }
+
+                                    let (name, detail) = line
+                                        .split_once('\n')
+                                        .map_or((line.as_str(), None), |(a, b)| (a, Some(b)));
+                                    column()
+                                        .flex_shrink_0()
+                                        .py(SPACE_S2)
+                                        .px(SPACE_S3)
+                                        .gap(SPACE_S1)
+                                        .bg(colors.canvas)
+                                        .g2(Curve::Control)
+                                        .child(TEXT_LABEL.apply(div().child(name.to_owned())))
+                                        .children(detail.map(|text| {
+                                            TEXT_CAPTION.apply(muted(text.to_owned(), cx))
+                                        }))
+                                })),
+                        )
+                    }))
+                    .into_any_element(),
+                DialogBody::Prompt {
+                    label,
+                    input,
+                    error,
+                    fields,
+                    ..
+                } => column()
+                    .gap(SPACE_S3)
+                    .child(text_field("prompt-input", label, input, *error, cx))
+                    .children(fields.as_ref().map(|fields| fields(cx)))
+                    .into_any_element(),
+            };
         let body = column().min_h_0().gap(SPACE_S6).child(content).child(
             row()
                 .flex_shrink_0()

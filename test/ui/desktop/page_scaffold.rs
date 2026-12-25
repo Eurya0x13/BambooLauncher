@@ -151,6 +151,21 @@ fn late_tab_switch_gets_its_own_motion_without_a_position_jump() {
 }
 
 #[test]
+fn resource_panes_use_available_width_and_ui_scale_on_android() {
+    use gpui_kit::px;
+
+    for (left, right) in [(28., 0.), (0., 28.)] {
+        let layout = WorkspaceLayout::new(px(740.), px(360.), px(left), px(right), true);
+        assert!(layout.single_pane_resources(1.));
+    }
+    let wide = WorkspaceLayout::new(px(900.), px(360.), px(0.), px(0.), true);
+    assert!(!wide.single_pane_resources(1.));
+    assert!(wide.single_pane_resources(1.3));
+    let desktop = WorkspaceLayout::new(px(1280.), px(480.), px(0.), px(0.), false);
+    assert!(!desktop.single_pane_resources(1.5));
+}
+
+#[test]
 fn page_navigation_stays_with_the_content_and_preserves_actions() {
     let mut page = PageScaffold::new("instance", "Instance", SPACE_S4).actions(div());
     assert!(page.back.is_none());

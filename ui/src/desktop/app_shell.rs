@@ -33,6 +33,10 @@ use super::{
     widgets::{column, row},
 };
 
+/// Pages follow the window down to this width, then scroll sideways. It is below the
+/// preferred client size because a scaled display can leave fewer logical pixels.
+const PAGE_FLOOR_WIDTH: gpui_kit::Pixels = px(880.);
+
 /// The shell and camera must agree on the safe workspace in both landscape orientations.
 #[cfg(target_os = "android")]
 pub(super) fn mobile_viewport(window: &Window) -> (f32, f32, f32, f32) {
@@ -64,6 +68,8 @@ pub(crate) struct AppShell {
     pub(super) archive_exporting: bool,
     pub(super) pack_update: Option<PackUpdatePage>,
     pub(super) detail: InstanceDetail,
+    #[cfg(not(target_os = "android"))]
+    pub(super) close_after_save: bool,
     pub(super) repairing: std::collections::HashSet<std::path::PathBuf>,
     pub(super) overlay: Option<Overlay>,
     pub(super) icon_picker: Option<IconPicker>,
@@ -80,6 +86,8 @@ pub(crate) struct AppShell {
     pub(super) accounts: AccountPage,
     pub(super) java_settings: super::java_runtime::JavaSettings,
     pub(super) settings_tab: SettingsTab,
+    #[cfg(not(target_os = "android"))]
+    pub(super) scope_marker: crate::design_system::NavigationMarker,
     pub(super) settings_nav: super::settings::SettingsNav,
     pub(super) settings_scroll: ScrollHandle,
     pub(super) game_settings: GameSettings,
@@ -139,6 +147,28 @@ impl AppShell {
             std::future::ready(())
         })
         .detach();
+        #[cfg(not(target_os = "android"))]
+        {
+            // Let a normal close finish the durable writes before GPUI starts
+            // tearing down the window and timing out its quit observers.
+            let owner = cx.weak_entity();
+            window.on_window_should_close(cx, move |_, cx| {
+                owner
+                    .update(cx, |view, cx| view.can_close_window(cx))
+                    .unwrap_or(true)
+            });
+
+            cx.on_app_quit(|view, _| {
+                let pending = std::mem::take(&mut view.detail.saving);
+                async move {
+                    for save in pending.into_values() {
+                        save.task.await;
+                    }
+                }
+            })
+            .detach();
+        }
+
         cx.on_app_quit(|view, cx| {
             let worker = view.multiplayer.stop_on_quit();
             let executor = cx.background_executor().clone();
@@ -179,6 +209,8 @@ impl AppShell {
             archive_exporting: false,
             pack_update: None,
             detail,
+            #[cfg(not(target_os = "android"))]
+            close_after_save: false,
             appearance,
             page_focus,
             home_details_focus: cx.focus_handle(),
@@ -194,6 +226,8 @@ impl AppShell {
             accounts,
             java_settings: super::java_runtime::JavaSettings::new(cx),
             settings_tab: SettingsTab::default(),
+            #[cfg(not(target_os = "android"))]
+            scope_marker: Default::default(),
             settings_nav: super::settings::SettingsNav::new(window, cx),
             settings_scroll: ScrollHandle::new(),
             game_settings: GameSettings::new(game_settings),
@@ -251,7 +285,7 @@ impl AppShell {
                 while pending_back.recv().await.is_ok() {
                     if view
                         .update_in(cx, |view, window, cx| {
-                            view.handle_android_back(window, cx);
+                            view.handle_back(window, cx);
                         })
                         .is_err()
                     {
@@ -279,12 +313,25 @@ impl AppShell {
             || self.home.can_go_back(cx)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn handle_android_back(
+    fn page_back_key(
         &mut self,
+        event: &gpui_kit::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
+        if event.keystroke.key != "escape"
+            || event.is_held
+            || event.keystroke.modifiers != Default::default()
+        {
+            return;
+        }
+
+        if self.handle_back(window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn handle_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // Popovers own their focus and dismiss handlers, including long-press menus.
         if GlobalState::is_in_deferred_context(cx) && window.is_action_available(&Cancel, cx) {
             window.dispatch_action(Box::new(Cancel), cx);
@@ -304,19 +351,14 @@ impl AppShell {
             return true;
         }
 
-        if self.route == Route::Settings && self.settings_nav.search.active(cx) {
-            self.clear_settings_search(window, cx);
+        if self.route == Route::Resources && std::mem::take(&mut self.resources.filters_expanded) {
             self.page_focus.focus(window, cx);
             cx.notify();
             return true;
         }
 
-        let filters = match self.route {
-            Route::Instances => Some(&mut self.instance_list.filters_expanded),
-            Route::Resources => Some(&mut self.resources.filters_expanded),
-            _ => None,
-        };
-        if filters.is_some_and(std::mem::take) {
+        if self.route == Route::Settings && self.settings_nav.search.active(cx) {
+            self.clear_settings_search(window, cx);
             self.page_focus.focus(window, cx);
             cx.notify();
             return true;
@@ -396,6 +438,7 @@ impl AppShell {
                     from_right: order(to) > order(from),
                 })
             }
+            (_, to) if to.is_main_page() => Some(PageMotion::Back),
             _ => None,
         };
         self.change_route(route, motion, window, cx);
@@ -426,8 +469,11 @@ impl AppShell {
         if self.route != route {
             if self.route == Route::Home {
                 self.leave_home(window, cx);
-            } else if self.route == Route::Instances {
+            } else if matches!(self.route, Route::Instances | Route::Detail(_)) {
                 self.dismiss_composer(window, cx);
+            }
+            if self.route == Route::Multiplayer {
+                self.lounge.leave(window, cx);
             }
             if route == Route::Home {
                 self.return_scene(cx);
@@ -553,8 +599,25 @@ impl AppShell {
     }
 
     #[cfg(not(target_os = "android"))]
+    fn can_close_window(&mut self, cx: &mut Context<Self>) -> bool {
+        #[cfg(any(windows, target_os = "linux"))]
+        if self.installing_launcher() {
+            return false;
+        }
+
+        if self.detail.saving.is_empty() {
+            return true;
+        }
+
+        self.close_after_save = true;
+        self.notify_message(tr!("正在保存实例设置，完成后将自动关闭。"), cx);
+        false
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub(super) fn window_controls(
         window: &Window,
+        cx: &Context<Self>,
         icon: impl Fn(&'static str, &'static str, IconName) -> Button,
     ) -> [Button; 3] {
         let fullscreen = window.is_fullscreen();
@@ -569,8 +632,13 @@ impl AppShell {
                 .on_click(|_, window, _| window.minimize_window()),
             icon("window-fullscreen", screen_label, screen_icon)
                 .on_click(|_, window, _| window.toggle_fullscreen()),
-            icon("window-close", tr!("关闭"), IconName::Close)
-                .on_click(|_, window, _| window.remove_window()),
+            icon("window-close", tr!("关闭"), IconName::Close).on_click(cx.listener(
+                |view, _, window, cx| {
+                    if view.can_close_window(cx) {
+                        window.remove_window();
+                    }
+                },
+            )),
         ]
     }
 
@@ -692,7 +760,6 @@ impl Render for AppShell {
 
         if staged {
             self.sync_character(window, cx);
-            self.sync_company(cx);
         }
 
         let mut page = match self.route {
@@ -741,7 +808,13 @@ impl Render for AppShell {
                 | Route::Settings
                 | Route::Accounts
         ) {
-            page = page.large_title(!compact_header);
+            let min_width = match self.route {
+                Route::Instances => 1210.,
+                Route::Multiplayer => 640.,
+                _ => 0.,
+            };
+            let room = workspace_width >= px(min_width) * self.appearance.ui_scale();
+            page = page.large_title(!compact_header && (cfg!(target_os = "android") || room));
         }
 
         // The library sizes its own cards. Resources lay out panes within the gutter.
@@ -771,9 +844,7 @@ impl Render for AppShell {
         );
         let night = self.appearance.night(window);
         self.home.update_lighting(night, window, cx);
-        let departing = self
-            .departing_scene(cx)
-            .filter(|_| self.route != Route::Home);
+        let departing = self.departing_scene();
         let scene = scenery.map(|scenery| self.page_scene(scenery, chrome, window, cx));
 
         let page = match self.route {
@@ -783,9 +854,9 @@ impl Render for AppShell {
             Route::Detail(id) if staged => self
                 .instance_stage(id, wings, chrome, page, window, cx)
                 .into_any_element(),
-            Route::Multiplayer if staged => {
-                self.multiplayer_stage(wings, chrome, window, cx).into_any_element()
-            }
+            Route::Multiplayer if staged => self
+                .multiplayer_stage(wings, chrome, window, cx)
+                .into_any_element(),
             Route::Skins | Route::Accounts if staged => self
                 .accounts_stage(wings, chrome, window, cx)
                 .into_any_element(),
@@ -805,6 +876,133 @@ impl Render for AppShell {
                 .flex_none()
                 .child(self.home_bar(chrome, show_filters, window, cx))
         });
+        let content = match self.route {
+            Route::Instances => self.island_content(),
+            // The touch detail uses a single workspace for both side panels.
+            Route::Detail(_) if cfg!(target_os = "android") && staged => self.entry(cx),
+            _ => 1.,
+        };
+        let lift = super::page_scaffold::PageTurn::landing(content) * 16.;
+        let fixed_page = matches!(
+            self.route,
+            Route::Launch(_) | Route::ExportInstances | Route::PackUpdate(_)
+        );
+
+        let dialogs = [
+            self.home_dialog(window, safe, cx),
+            self.tool_dialog(window, cx),
+            self.overlay_view(window, cx),
+            self.loader_dialog(window, cx),
+            self.instance_icon_dialog(window, cx),
+            self.account_dialog(window, cx),
+            #[cfg(not(target_os = "android"))]
+            self.java_dialog(window, cx),
+            self.appearance_dialog(window, cx),
+        ];
+        #[cfg(target_os = "android")]
+        {
+            // An outgoing island may still be drawn underneath a plain page.
+            let covered = home.is_none() && scene.is_none() || dialogs.iter().any(Option::is_some);
+            self.home
+                .scene
+                .update(cx, |stage, cx| stage.set_covered(covered, cx));
+        }
+
+        let notice_width =
+            (viewport_size.width - inset - right - DESKTOP_MAIN_PADDING * 2.).max(px(1.));
+        let panel = || {
+            TEXT_BODY.apply(
+                div()
+                    .max_w(DESKTOP_INSPECTOR_WIDTH.min(notice_width))
+                    .text_color(colors.text)
+                    .bg(colors.surface_raised)
+                    .border(STROKE_DIVIDER)
+                    .border_color(colors.border)
+                    .g2_stroke(Curve::Floating, STROKE_DIVIDER)
+                    .rounded(super::staging::STAGE_RADIUS)
+                    .shadow(vec![popover_shadow(colors.shadow)]),
+            )
+        };
+
+        let mut notice = self.notice.as_ref().map(|notice| {
+            let now = Instant::now();
+            let tone = notice.tone.color(colors);
+            let exit = notice.closing_at.map(|started| {
+                let t = motion_progress(started, now, MOTION_FAST);
+                if t < 1. && !cx.reduce_motion() {
+                    window.request_animation_frame();
+                }
+                1. - t
+            });
+
+            panel()
+                .px(SPACE_S3)
+                .py(SPACE_S2)
+                .when_some(exit.filter(|_| !cx.reduce_motion()), |panel, t| {
+                    popup_entry(panel, t)
+                })
+                .when(
+                    exit.is_none()
+                        && !cx.reduce_motion()
+                        && now.duration_since(notice.shown_at) < MOTION_FAST,
+                    |panel| {
+                        window.request_animation_frame();
+                        let t = motion_progress(notice.shown_at, now, MOTION_FAST);
+                        popup_entry(panel, t)
+                    },
+                )
+                .id("operation-status")
+                .role(if matches!(notice.tone, StatusTone::Danger) {
+                    Role::Alert
+                } else {
+                    Role::Status
+                })
+                .child(
+                    row()
+                        .gap(SPACE_S3)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .size(ui_length(SPACE_S6 + SPACE_S1))
+                                .bg(tone.opacity(0.12))
+                                .g2(Curve::Chip)
+                                .text_color(tone)
+                                .child(scaled_icon(
+                                    notice.tone.marker().unwrap_or(IconName::Info),
+                                    1.,
+                                )),
+                        )
+                        .child(div().min_w_0().child(notice.message.clone())),
+                )
+        });
+
+        // Errors from an open editor belong above its backdrop. Ordinary activity
+        // cards remain behind it and cannot cover the dialog's action row.
+        let alert = if !cfg!(target_os = "android")
+            && dialogs.iter().any(Option::is_some)
+            && self
+                .notice
+                .as_ref()
+                .is_some_and(|n| matches!(n.tone, StatusTone::Warning | StatusTone::Danger))
+        {
+            notice.take()
+        } else {
+            None
+        };
+
+        // Keep retries reachable at large UI scales, including the raised footer
+        // of the instance panel over the landscape.
+        let mut notice_bottom = SPACE_S12 + SPACE_S6;
+        if !cfg!(target_os = "android") && matches!(self.route, Route::Detail(_)) {
+            if staged {
+                notice_bottom += px(super::staging::BOTTOM);
+            }
+            notice_bottom *= self.appearance.ui_scale();
+        }
+
         let shell = div().id("app-shell");
         let shell = shell.when(self.route == Route::Settings, |el| {
             el.capture_key_down(cx.listener(Self::settings_keys))
@@ -814,8 +1012,8 @@ impl Render for AppShell {
             .track_focus(&self.page_focus)
             .size_full()
             .when(
-                !cfg!(target_os = "android") && home.is_none() && !staged,
-                |shell| shell.min_w(DESKTOP_MIN_CLIENT.width),
+                !cfg!(target_os = "android") && !staged && fixed_page,
+                |shell| shell.min_w(PAGE_FLOOR_WIDTH),
             )
             .flex()
             .flex_col()
@@ -833,6 +1031,11 @@ impl Render for AppShell {
             .when(home.is_some(), |el| {
                 el.on_key_down(cx.listener(Self::home_keys))
             })
+            .when(
+                matches!(self.route, Route::Create | Route::Detail(_) | Route::Skins)
+                    && !cfg!(target_os = "android"),
+                |el| el.on_key_down(cx.listener(Self::page_back_key)),
+            )
             .when(self.route == Route::Instances, |el| {
                 el.on_key_down(cx.listener(Self::instance_keys))
             })
@@ -851,90 +1054,28 @@ impl Render for AppShell {
                                 .min_w_0()
                                 .min_h_0()
                                 .pr(right)
-                                .opacity(self.surfacing(cx))
-                                .child(page),
+                                .relative()
+                                .top(px(lift * chrome.scale))
+                                .opacity(self.surfacing() * content)
+                                .when(cfg!(target_os = "android") || content > 0., |body| {
+                                    body.child(page)
+                                }),
                         ),
                     ),
                 )
             })
-            .when(!activities.is_empty() || self.notice.is_some(), |shell| {
-                let panel = || {
-                    TEXT_BODY.apply(
-                        div()
-                            .block_mouse_except_scroll()
-                            .max_w(DESKTOP_INSPECTOR_WIDTH)
-                            .bg(colors.surface_raised)
-                            .border(STROKE_DIVIDER)
-                            .border_color(colors.border)
-                            .g2_stroke(Curve::Floating, STROKE_DIVIDER)
-                            .rounded(RADIUS_PANEL)
-                            .shadow(vec![popover_shadow(colors.shadow)]),
-                    )
-                };
-
+            .when(!activities.is_empty() || notice.is_some(), |shell| {
                 shell.child(
                     column()
                         .absolute()
-                        .bottom(SPACE_S12 + SPACE_S6 + safe.bottom)
+                        .bottom(notice_bottom + safe.bottom)
                         .right(DESKTOP_MAIN_PADDING + safe.right)
                         .items_end()
                         .gap(SPACE_S2)
-                        .children(self.notice.as_ref().map(|notice| {
-                            let now = Instant::now();
-                            let tone = notice.tone.color(colors);
-                            let exit = notice.closing_at.map(|started| {
-                                let t = motion_progress(started, now, MOTION_FAST);
-                                if t < 1. && !cx.reduce_motion() {
-                                    window.request_animation_frame();
-                                }
-                                1. - t
-                            });
-
-                            panel()
-                                .px(SPACE_S3)
-                                .py(SPACE_S2)
-                                .when_some(exit.filter(|_| !cx.reduce_motion()), |panel, t| {
-                                    popup_entry(panel, t)
-                                })
-                                .when(
-                                    exit.is_none()
-                                        && !cx.reduce_motion()
-                                        && now.duration_since(notice.shown_at) < MOTION_FAST,
-                                    |panel| {
-                                        window.request_animation_frame();
-                                        let t = motion_progress(notice.shown_at, now, MOTION_FAST);
-                                        popup_entry(panel, t)
-                                    },
-                                )
-                                .id("operation-status")
-                                .role(if matches!(notice.tone, StatusTone::Danger) {
-                                    Role::Alert
-                                } else {
-                                    Role::Status
-                                })
-                                .child(
-                                    row()
-                                        .gap(SPACE_S3)
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .flex_shrink_0()
-                                                .size(ui_length(SPACE_S6 + SPACE_S1))
-                                                .bg(tone.opacity(0.12))
-                                                .g2(Curve::Chip)
-                                                .text_color(tone)
-                                                .child(scaled_icon(
-                                                    notice.tone.marker().unwrap_or(IconName::Info),
-                                                    1.,
-                                                )),
-                                        )
-                                        .child(div().min_w_0().child(notice.message.clone())),
-                                )
-                        }))
+                        .children(notice)
                         .children(activities.into_iter().map(|activity| {
                             panel()
+                                .block_mouse_except_scroll()
                                 .px(SPACE_S4)
                                 .py(SPACE_S3)
                                 .id(activity.id)
@@ -981,22 +1122,19 @@ impl Render for AppShell {
         let viewport = div()
             .size_full()
             .child(viewport)
-            .children(self.home_dialog(window, safe, cx))
-            .children(self.tool_dialog(window, cx))
-            .children(self.overlay_view(window, cx))
-            .children(self.loader_dialog(window, cx))
-            .children(self.instance_icon_dialog(window, cx))
-            .children(self.account_dialog(window, cx));
-        #[cfg(not(target_os = "android"))]
-        let viewport = viewport.children(self.java_dialog(window, cx));
-
-        let viewport = viewport.children(self.appearance_dialog(window, cx));
+            .children(dialogs.into_iter().flatten());
 
         #[cfg(target_os = "android")]
         let viewport = viewport
             .relative()
             .top(-self.keyboard_reveal.offset(window, cx));
 
-        viewport
+        viewport.children(alert.map(|alert| {
+            use gpui_kit::{anchored, deferred, point};
+
+            // GPUI dialogs are deferred at layer 10, popovers at 100.
+            let origin = point(safe.left + SPACE_S3, safe.top + SPACE_S3);
+            deferred(anchored().position(origin).child(alert)).with_priority(20)
+        }))
     }
 }

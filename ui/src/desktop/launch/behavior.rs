@@ -177,7 +177,9 @@ impl AppShell {
                         .sessions
                         .iter()
                         .any(|(other, s)| *other != id && s.state.is_active()),
-                    !self.repairing.is_empty() || self.instance_export.is_some(),
+                    !self.repairing.is_empty()
+                        || !self.detail.saving.is_empty()
+                        || self.instance_export.is_some(),
                     session.overrides.exclusions.is_some(),
                     backup,
                 );

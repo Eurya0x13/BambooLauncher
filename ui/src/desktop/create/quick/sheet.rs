@@ -1,3 +1,4 @@
+#[cfg(target_os = "android")]
 mod inspect;
 
 use super::*;
@@ -16,9 +17,13 @@ fn bare(id: &'static str, label: &'static str, compact: bool, c: Palette) -> But
         row()
             .relative()
             .top(px(f.depth))
-            .h(px(36.))
-            .px(px(if compact { 3. } else { 6. }))
-            .text_size(px(if compact { 13. } else { 14. }))
+            .h(BUTTON_MEDIUM)
+            .px(if compact { SPACE_S1 } else { SPACE_TIGHT })
+            .text_size(if compact {
+                TEXT_LABEL.size
+            } else {
+                TEXT_BODY.size
+            })
             .bg(c.surface_hover.opacity(f.tint))
             .g2(Curve::Control)
             .text_color(c.text.blend(c.accent.opacity(f.tint)))
@@ -26,7 +31,7 @@ fn bare(id: &'static str, label: &'static str, compact: bool, c: Palette) -> But
     })
 }
 
-fn short(world: World) -> &'static str {
+pub(in crate::desktop::create) fn short(world: World) -> &'static str {
     match world {
         World::Spruce => tr!("云杉"),
         World::Frost => tr!("冰封"),
@@ -95,7 +100,7 @@ impl Composer {
                     .left(gpui_kit::relative(0.18))
                     .right(gpui_kit::relative(0.18))
                     .bottom(gpui_kit::relative(0.24))
-                    .h(px(15.))
+                    .h(METRIC_QUICK_SHADOW)
                     .shadow(vec![shadow(c.shadow, 4., 30., 8.)]),
             )
             .child(artwork("draft-current", world, incoming));
@@ -106,42 +111,23 @@ impl Composer {
             }
         }
 
-        let mut trailing = row().gap(px(4.));
-        if let Content::Inspect(id) = self.content {
-            let link = Button::animated("fact-view", tr!("沉浸预览"), 280, move |f| {
-                row()
-                    .relative()
-                    .top(px(f.depth))
-                    .text_color(c.accent)
-                    .text_size(px(if compact { 12. } else { 13. }))
-                    .h(px(38.))
-                    .gap(px(8.))
-                    .child(tr!("沉浸预览"))
-                    .child(effects::glyph(
-                        IconName::Maximize,
-                        14.,
-                        0.,
-                        1. + 0.1 * f.hover,
-                    ))
-            })
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.dismiss_composer(window, cx);
-                view.select_home_instance(id, cx);
-                view.expand_home(true, window, cx);
-            }));
-            trailing = trailing.child(link);
-        } else {
-            let description = match world {
-                World::Island { seed, .. } => tr_format!("种子 {}", seed),
-                _ => tr!("经典地景").to_owned(),
-            };
-            trailing = trailing.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(c.text_muted)
-                    .child(description),
-            );
-        }
+        let trailing = row().gap(SPACE_S1);
+        let trailing = match self.content {
+            #[cfg(target_os = "android")]
+            Content::Inspect(id) => trailing.child(inspect::preview_button(id, compact, c, cx)),
+            _ => {
+                let description = match world {
+                    World::Island { seed, .. } => tr_format!("种子 {}", seed),
+                    _ => tr!("经典地景").to_owned(),
+                };
+                trailing.child(
+                    div()
+                        .text_size(TEXT_CAPTION.size)
+                        .text_color(c.text_muted)
+                        .child(description),
+                )
+            }
+        };
 
         column()
             .gap_0()
@@ -154,7 +140,7 @@ impl Composer {
             } else {
                 Curve::FloatingLeft
             })
-            .p(px(if compact { 18. } else { 26. }))
+            .p(if compact { SPACE_S4 } else { SPACE_S6 })
             .child(
                 div()
                     .absolute()
@@ -173,8 +159,8 @@ impl Composer {
             .child(drafting_grid(c.text_muted.opacity(0.052)))
             .child(
                 row()
-                    .gap(px(8.))
-                    .text_size(px(13.))
+                    .gap(SPACE_S2)
+                    .text_size(TEXT_LABEL.size)
                     .text_color(c.accent)
                     .child(effects::glyph(IconName::Package, 18., 0., 1.))
                     .child(tr!("实例地景")),
@@ -182,7 +168,7 @@ impl Composer {
             .child(model)
             .child(
                 row()
-                    .gap(px(4.))
+                    .gap(SPACE_S1)
                     .justify_between()
                     .flex_wrap()
                     .child(
@@ -192,7 +178,7 @@ impl Composer {
                             .relative()
                             .opacity(caption)
                             .top(px((1. - caption) * 6.))
-                            .text_size(px(if compact { 16. } else { 19. }))
+                            .text_size(if compact { TEXT_H3.size } else { TEXT_H2.size })
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(scene_name(world)),
                     )
@@ -238,6 +224,7 @@ impl Composer {
                     .min_h_0()
                     .overflow_hidden()
                     .bg(c.accent.opacity(0.06))
+                    .when(cfg!(target_os = "android"), |el| el.g2(Curve::Panel))
                     .child(drafting_grid(c.text_muted.opacity(0.055)))
                     .child(div().absolute().inset(SPACE_S3).child(art)),
             )
@@ -258,7 +245,7 @@ impl Composer {
         let c = palette(cx);
         let Content::Create(fields) = &self.content else {
             return column()
-                .gap(px(8.))
+                .gap(SPACE_S2)
                 .child(TEXT_LABEL.apply(div().child(tr!("实例地景"))))
                 .child(muted(tr!("地景已随实例固定。"), cx));
         };
@@ -266,7 +253,7 @@ impl Composer {
         let h = if compact { 65. } else { 85. };
         let thumb = if compact { 37. } else { 51. };
         let current = progress(self.previous.map(|(_, at)| at), 0., 285., window, cx);
-        let mut choices = row().gap(px(4.)).w_full();
+        let mut choices = row().gap(SPACE_S1).w_full();
         let scenes = std::iter::once(fields.island).chain(World::ALL);
         for (index, scene) in scenes.enumerate() {
             let active = scene == selected;
@@ -286,7 +273,7 @@ impl Composer {
                     column()
                         .w_full()
                         .h(px(h))
-                        .gap(px(if compact { 0. } else { 4. }))
+                        .gap(if compact { SPACE_S0 } else { SPACE_S1 })
                         .items_center()
                         .justify_center()
                         .relative()
@@ -316,8 +303,8 @@ impl Composer {
                         ))
                         .child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(px(16.))
+                                .text_size(TEXT_CAPTION.size)
+                                .line_height(TEXT_CAPTION.line_height)
                                 .text_color(c.text_muted.blend(c.accent.opacity(amount)))
                                 .child(short(scene)),
                         )
@@ -332,10 +319,14 @@ impl Composer {
 
         let another = Button::animated("draft-another", tr!("换一座"), 280, move |f| {
             row()
-                .h(px(if compact { 28. } else { 34. }))
-                .px(px(8.))
-                .gap(px(6.))
-                .text_size(px(14.))
+                .h(if compact {
+                    METRIC_SECTION_LABEL
+                } else {
+                    METRIC_QUICK_TITLE
+                })
+                .px(SPACE_S2)
+                .gap(SPACE_TIGHT)
+                .text_size(TEXT_BODY.size)
                 .bg(c.surface_hover.opacity(f.tint))
                 .g2(Curve::Control)
                 .text_color(c.accent)
@@ -351,7 +342,7 @@ impl Composer {
         }));
 
         column()
-            .gap(px(if compact { 0. } else { 5. }))
+            .gap(if compact { SPACE_S0 } else { SPACE_S1 })
             .child(
                 row()
                     .justify_between()
@@ -363,7 +354,7 @@ impl Composer {
                 el.child(
                     div()
                         .text_color(c.text_muted)
-                        .text_size(px(12.))
+                        .text_size(TEXT_CAPTION.size)
                         .child(tr!("创建后将保留这座岛屿。")),
                 )
             })
@@ -384,11 +375,16 @@ impl AppShell {
                 .as_ref()
                 .is_some_and(|w| w.step == Step::Loader && w.can_advance(&self.game_settings, cx));
             ("sheet-apply", tr!("创建实例"), IconName::Plus, ready)
+        } else if matches!(sheet.content, Content::Edit { id, .. }
+            if self.detail.saving.contains_key(&id))
+        {
+            ("sheet-save", tr!("正在保存名称…"), IconName::Save, false)
         } else {
-            ("sheet-save", tr!("保存更改"), IconName::Check, true)
+            let busy = matches!(sheet.content, Content::Edit { id, .. } if self.instance_busy(id));
+            ("sheet-save", tr!("保存更改"), IconName::Check, !busy)
         };
         let c = palette(cx);
-        let mut actions = row().gap(px(if compact { 4. } else { 9. }));
+        let mut actions = row().gap(if compact { SPACE_S1 } else { SPACE_S2 });
         if create {
             actions = actions.child(bare("sheet-more", tr!("高级设置"), compact, c).on_click(
                 cx.listener(|view, _, window, cx| {
@@ -435,12 +431,13 @@ impl AppShell {
             .min_h_0()
             .flex_col()
             .justify_between()
-            .gap(px(if compact { 5. } else { 14. }))
-            .p(px(4.))
-            .mx(px(-4.))
+            .gap(if compact { SPACE_S1 } else { SPACE_S4 })
+            .p(SPACE_S1)
+            .mx(-SPACE_S1)
             .overflow_y_scroll();
         match &sheet.content {
             Content::Landscape { image, .. } => return sheet.landscape_panel(image, cx),
+            #[cfg(target_os = "android")]
             Content::Inspect(id) => return self.inspection(sheet, *id, compact, window, cx),
             Content::Edit { id, name, error } => {
                 let input = inputs.text("quick-name", tr!("实例名称"), name, *error, cx);
@@ -450,14 +447,14 @@ impl AppShell {
                         column()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(6.))
+                            .gap(SPACE_TIGHT)
                             .child(TEXT_LABEL.apply(div().child(label)))
                             .child(div().truncate().child(value))
                     };
                     body = body.child(
                         sheet.reveal(2, window, cx).child(
                             row()
-                                .gap(px(14.))
+                                .gap(SPACE_S4)
                                 .child(field(tr!("游戏版本"), item.version.clone()))
                                 .child(field(tr!("加载器"), item.loader.label().to_string())),
                         ),
@@ -489,7 +486,7 @@ impl AppShell {
                     cx,
                 );
                 let mut selects = row()
-                    .gap(px(14.))
+                    .gap(SPACE_S4)
                     .child(div().flex_1().min_w_0().child(game))
                     .child(div().flex_1().min_w_0().child(loader));
                 let retry = matches!(self.game_versions, VersionCatalog::Failed(_))
@@ -502,7 +499,7 @@ impl AppShell {
                         Button::labeled_icon("quick-retry", tr!("重试"), IconName::RefreshCw)
                             .variant(ButtonVariant::Ghost)
                             .on_click(cx.listener(|view, _, window, cx| {
-                                view.load_game_versions(cx);
+                                view.load_game_versions(window, cx);
                                 view.load_required_java(window, cx);
                             })),
                     );
@@ -517,7 +514,7 @@ impl AppShell {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .gap(px(if compact { 5. } else { 21. }))
+            .gap(if compact { SPACE_S1 } else { SPACE_S5 })
             .child(
                 body.child(
                     sheet
@@ -540,13 +537,21 @@ impl AppShell {
     ) -> Option<AnyElement> {
         let sheet = self.home.composer.as_ref()?;
         let creating = matches!(sheet.content, Content::Create(_));
-        let inspecting = matches!(sheet.content, Content::Inspect(_));
         let landscape = matches!(sheet.content, Content::Landscape { .. });
-        let title = match sheet.content {
-            Content::Create(_) => tr!("新建实例"),
-            Content::Edit { .. } => tr!("编辑实例"),
-            Content::Inspect(_) => tr!("实例详情"),
-            Content::Landscape { .. } => tr!("查看地景"),
+        let (title, standard) = match sheet.content {
+            Content::Create(_) => (tr!("新建实例"), 505.),
+            // Reserve one validation line without shifting the save button during typing.
+            Content::Edit { .. } => {
+                let height = if cfg!(target_os = "android") {
+                    368.
+                } else {
+                    396.
+                };
+                (tr!("编辑实例"), height)
+            }
+            #[cfg(target_os = "android")]
+            Content::Inspect(_) => (tr!("实例详情"), 412.),
+            Content::Landscape { .. } => (tr!("查看地景"), 622.),
         };
         let c = palette(cx);
         let s = self.appearance.ui_scale();
@@ -567,15 +572,8 @@ impl AppShell {
                 } * s,
             )
             .max(1.);
-        let standard = if creating {
-            505.
-        } else if inspecting {
-            412.
-        } else {
-            368.
-        };
         let h = if landscape {
-            622.
+            standard
         } else if stacked {
             standard + 142.
         } else if compact {
@@ -589,7 +587,7 @@ impl AppShell {
         let gap = if compact { 1. } else { 17. };
         let action = Button::animated("quick-dismiss", tr!("关闭"), 330, move |f| {
             row()
-                .size(px(32.))
+                .size(BUTTON_SMALL)
                 .justify_center()
                 .bg(c.surface_hover.opacity(f.tint))
                 .g2(Curve::Control)
@@ -597,8 +595,8 @@ impl AppShell {
                 .child(effects::glyph(
                     IconName::X,
                     19.,
-                    90. * f.hover,
-                    1. - f.depth * 0.14,
+                    90. * f.icon_hover,
+                    f.icon_scale(),
                 ))
         })
         .layout_scale(0.89)
@@ -612,14 +610,14 @@ impl AppShell {
             .min_h_0()
             .h_full()
             .px(px(pad))
-            .py(px(if compact { 9. } else { 28. } * s))
+            .py((if compact { SPACE_S2 } else { SPACE_S7 }) * s)
             .child(
                 row()
                     .flex_none()
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(if compact { 19. } else { 23. } * s))
+                            .text_size((if compact { TEXT_H2.size } else { TEXT_H1.size }) * s)
                             .font_weight(FontWeight::SEMIBOLD)
                             .min_w_0()
                             .truncate()
@@ -649,7 +647,7 @@ impl AppShell {
             .opacity(0.06 + 0.94 * t)
             .bg(c.surface_raised)
             .g2(Curve::Floating)
-            .rounded(px(17.))
+            .rounded(crate::design_system::tokens::RADIUS_FLOATING)
             .shadow(effects::panel_shadow(cx))
             .when(illustrated, |el| {
                 el.child(

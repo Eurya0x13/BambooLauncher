@@ -1,5 +1,5 @@
 use super::*;
-use crate::design_system::{SelectFieldState, labeled_checkbox, new_select, text_field_on};
+use crate::design_system::{SelectFieldState, new_select, text_field_on};
 use anyhow::Context as _;
 use std::{
     io::Write,
@@ -43,10 +43,10 @@ impl AppShell {
         };
 
         let saving = draft.saving;
-        let bg = palette(cx).surface;
+        let bg = palette(cx).canvas;
 
         column()
-            .gap(SPACE_S2)
+            .gap(SPACE_S3)
             .child(select_field_on(
                 "shortcut-account",
                 tr!("启动账户"),
@@ -67,7 +67,7 @@ impl AppShell {
                 row()
                     .flex_wrap()
                     .justify_between()
-                    .child(labeled_checkbox(
+                    .child(tool_option(
                         "shortcut-safe",
                         tr!("安全启动"),
                         draft.safe,

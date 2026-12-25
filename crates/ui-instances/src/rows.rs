@@ -1,11 +1,5 @@
-use super::*;
 use bamboo_design::design_system::tokens::*;
-use gpui_kit::component::scroll::Scrollbar;
-use gpui_kit::{AnyElement, ListAlignment, ListOffset, ListState, Pixels, canvas, list};
-use gpui_kit::{
-    Div, InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
-    Styled as _, div, px,
-};
+use gpui_kit::{Pixels, px};
 
 /// Size from the safe viewport. A partially populated last row keeps the same tracks.
 #[derive(Clone, Copy)]
@@ -18,7 +12,6 @@ pub struct Shelf {
     pub scene: Pixels,
     pub inset: Pixels,
     pub short: bool,
-    pub narrow: bool,
     pub scale: f32,
 }
 
@@ -73,7 +66,6 @@ impl Shelf {
             scene,
             inset,
             short,
-            narrow,
             scale,
         }
     }
@@ -82,105 +74,241 @@ impl Shelf {
         let first = row.saturating_mul(self.columns).min(len);
         first..first.saturating_add(self.columns).min(len)
     }
+}
 
-    pub fn row_height(self) -> Pixels {
-        px(if self.short { 60. } else { 79. }) * self.scale
+#[derive(Clone, Copy)]
+pub struct Grid {
+    /// Unscaled page inset, shared by the header and the card grid.
+    pub padding: Pixels,
+    pub card: Pixels,
+    pub row: Pixels,
+    pub row_gap: Pixels,
+    pub gap: Pixels,
+    pub left: Pixels,
+    pub columns: usize,
+    pub size: usize,
+    pub wide: bool,
+    pub short: bool,
+}
+
+impl Grid {
+    pub fn has_scene(width: f32, height: f32) -> bool {
+        width >= BREAKPOINT_LIBRARY_SCENE && height >= BREAKPOINT_SCENE_HEIGHT
     }
-}
 
-pub struct Rows {
-    pub scroll: ListState,
-    // Keep the library index for O(1) lookup and verify identity after library updates.
-    pub order: Vec<(usize, ItemId)>,
-    pub height_hint: Pixels,
-}
-
-impl Default for Rows {
-    fn default() -> Self {
+    pub fn new(width: Pixels, height: Pixels, scale: f32, shelf: Shelf) -> Self {
+        let w = f32::from(width) / scale;
+        let h = f32::from(height) / scale;
+        let wide = Self::has_scene(w, h);
+        let padding = if wide {
+            shelf.padding.max(SPACE_S12)
+        } else {
+            shelf.padding
+        };
+        let body = w - 2. * f32::from(padding);
+        let columns = if body < BREAKPOINT_LIBRARY_PAIR { 1 } else { 2 };
+        let gap = if columns == 1 { 0. } else { logical::SPACE_S4 };
+        // The two columns share two thirds of the wide layout, including their gap.
+        let card = if wide {
+            (body / 3. - gap / 2.).max(MEASURE_CARD_MIN)
+        } else {
+            (body - gap) / columns as f32
+        };
+        let left = body - card * columns as f32 - gap;
+        let short = h < BREAKPOINT_SCENE_HEIGHT;
+        let row = if wide {
+            // Preserve the reference proportions down to the minimum usable height.
+            (card * MEASURE_CARD_HEIGHT / MEASURE_CARD_WIDTH).max(MEASURE_CARD_MIN_HEIGHT)
+        } else if short {
+            MEASURE_CARD_MIN_HEIGHT
+        } else {
+            MEASURE_CARD_HEIGHT
+        };
+        let reserved = if short {
+            MEASURE_GRID_RESERVED_SHORT
+        } else if wide {
+            MEASURE_GRID_RESERVED_SCENE
+        } else {
+            MEASURE_GRID_RESERVED_PLAIN
+        };
+        let row_gap = logical::SPACE_S3;
+        let lines = ((h - reserved + row_gap) / (row + row_gap))
+            .floor()
+            .clamp(1., 5.) as usize;
         Self {
-            scroll: ListState::new(0, ListAlignment::Top, SPACE_S12),
-            order: Vec::new(),
-            height_hint: Pixels::ZERO,
+            padding,
+            card: px(card) * scale,
+            gap: px(gap) * scale,
+            left: px(left.max(0.)) * scale,
+            row: px(row) * scale,
+            row_gap: px(row_gap) * scale,
+            columns,
+            size: columns * lines,
+            wide,
+            short,
+        }
+    }
+
+    pub fn range(self, anchor: usize, total: usize) -> std::ops::Range<usize> {
+        let start = anchor.min(total.saturating_sub(1)) / self.size * self.size;
+        start..(start + self.size).min(total)
+    }
+}
+
+/// Fixed number tracks keep card actions aligned as the library scan completes.
+#[derive(Clone, Copy)]
+pub struct CardCounts {
+    pub font: Pixels,
+    pub gap: Pixels,
+    pub number: Pixels,
+    pub mods: Pixels,
+    pub saves: Pixels,
+    pub saves_label: &'static str,
+}
+
+impl CardCounts {
+    pub const LIMIT: &'static str = "99+";
+
+    pub fn display(count: usize) -> String {
+        if count > 99 {
+            Self::LIMIT.to_owned()
+        } else {
+            count.to_string()
+        }
+    }
+
+    /// In a phone row both shortcuts have the same hit area. Reserve the number
+    /// first and keep both captions only when neither needs ellipsis.
+    pub fn phone(
+        track: Pixels,
+        scale: f32,
+        values: [&str; 2],
+        measure: impl Fn(&str, Pixels, gpui_kit::FontWeight) -> Pixels,
+    ) -> Self {
+        use gpui_kit::FontWeight;
+
+        let mut font = TEXT_LABEL.size * scale;
+        let gap = px(2.) * scale;
+        let saves_label = tr!("存档");
+        let caption = |text| measure(text, font, FontWeight::NORMAL).ceil();
+        let labels = caption(tr!("模组")).max(caption(saves_label));
+        let mut number = values
+            .map(|value| measure(value, font, FontWeight::SEMIBOLD).ceil())
+            .into_iter()
+            .fold(px(1.), Pixels::max);
+
+        // Two pixels of clearance around a 12 dp glyph and its following gap.
+        let room = (track - px(14.) * scale - gap).max(px(1.));
+        let label = if labels + gap + number <= room {
+            labels
+        } else {
+            if number > room {
+                font *= room / number;
+                number = room;
+            }
+            px(0.)
+        };
+
+        Self {
+            font,
+            gap,
+            number,
+            mods: label,
+            saves: label,
+            saves_label,
+        }
+    }
+
+    pub fn new(
+        card: Pixels,
+        scale: f32,
+        measure: impl Fn(&str, Pixels, gpui_kit::FontWeight) -> Pixels,
+    ) -> Self {
+        use gpui_kit::FontWeight;
+
+        let tight = card < px(390.) * scale;
+        let font = if tight {
+            TEXT_LABEL.size
+        } else {
+            TEXT_BODY.size
+        } * scale;
+        let gap = px(if tight { 3. } else { 6. }) * scale;
+        let number = measure(Self::LIMIT, font, FontWeight::SEMIBOLD).ceil();
+        let width = |label| measure(label, font, FontWeight::NORMAL).ceil();
+        let mut mods = width(tr!("模组"));
+        let mut saves_label = tr!("游戏存档");
+        let mut saves = width(saves_label);
+
+        // Budget for normal mode even in multi-select, so entering it cannot move a column.
+        let left = Self::text_left(f32::from(card) / scale);
+        let action = px(3. + 16. + 4. + 3.) * scale + gap + number;
+        let space = (card - px(left + 89. - 3.) * scale - action * 2.).max(px(0.));
+        if mods + saves > space {
+            let short = tr!("存档");
+            let shorter = width(short);
+            if shorter < saves {
+                saves_label = short;
+                saves = shorter;
+            }
+            // Only the labels may elide. Keep the count and both icons readable.
+            if mods + saves > space {
+                let ratio = space / (mods + saves);
+                mods *= ratio;
+                saves *= ratio;
+            }
+        }
+
+        Self {
+            font,
+            gap,
+            number,
+            mods,
+            saves,
+            saves_label,
+        }
+    }
+
+    pub fn text_left(card: f32) -> f32 {
+        if card < 390. {
+            76.
+        } else {
+            88. + 20. * ((card - 360.) / 80.).clamp(0., 1.)
         }
     }
 }
 
-impl Rows {
-    pub fn reset_scroll(&self) {
-        self.scroll.scroll_to(ListOffset::default());
-    }
-
-    pub fn sync(
-        &mut self,
-        visible: &[(usize, &Instance)],
-        focus: &HashMap<ItemId, FocusHandle>,
-        height: Pixels,
-    ) -> bool {
-        let order = visible.iter().map(|(index, item)| (*index, item.id));
-        if self.height_hint == height && self.order.iter().copied().eq(order.clone()) {
-            return false;
+#[test]
+fn phone_counts_keep_short_captions_without_clipping_large_values() {
+    for scale in [0.9, 1., 1.25, 1.5] {
+        for (track, value, caption, visible) in [
+            (64., 0, 22., true),
+            (64., 9, 33., true),
+            (64., 99, 22., true),
+            (64., 128, 22., true),
+            (64., 128, 33., false),
+            (48., 0, 22., true),
+            (48., 9, 22., true),
+            (48., 9, 33., false),
+            (48., 12, 22., false),
+            (40., 128, 22., false),
+            (80., 128, 33., true),
+        ] {
+            let count = CardCounts::display(value);
+            let track = px(track) * scale;
+            let counts = CardCounts::phone(track, scale, [&count, "0"], |s, _, weight| {
+                let width = if weight == gpui_kit::FontWeight::NORMAL {
+                    caption
+                } else {
+                    7. * s.len() as f32
+                };
+                px(width) * scale
+            });
+            assert_eq!(counts.mods > px(0.), visible);
+            assert_eq!(counts.mods, counts.saves);
+            let gap = if visible { counts.gap } else { px(0.) };
+            let used = px(14.) * scale + counts.gap + counts.mods + gap + counts.number;
+            assert!(used <= track + px(0.01));
         }
-
-        let top = self.scroll.logical_scroll_top();
-        let anchor = self.order.get(top.item_ix).map(|&(_, id)| id);
-        self.order.clear();
-        self.order.extend(order);
-        self.height_hint = height;
-        self.scroll.splice_focusable(
-            0..self.scroll.item_count(),
-            self.order.iter().map(|(_, id)| focus.get(id).cloned()),
-        );
-        let restored = anchor
-            .filter(|_| top != ListOffset::default())
-            .and_then(|id| self.order.iter().position(|&(_, item)| item == id))
-            .map(|item_ix| ListOffset { item_ix, ..top });
-        self.scroll.scroll_to(restored.unwrap_or_default());
-        true
-    }
-
-    pub fn render(
-        &mut self,
-        visible: &[(usize, &Instance)],
-        focus: &HashMap<ItemId, FocusHandle>,
-        height: Pixels,
-        render: impl Fn(usize, &mut App) -> AnyElement + 'static,
-    ) -> gpui_kit::Stateful<Div> {
-        let changed = self.sync(visible, focus, height);
-        let scroll = self.scroll.clone();
-        let previous_width = scroll.viewport_bounds().size.width;
-        let rows = list(self.scroll.clone(), move |index, _, cx| render(index, cx));
-
-        div()
-            .id("instance-list")
-            .role(Role::List)
-            .aria_label(tr!("实例列表"))
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            // Keep focus outlines inside the clip and the scrollbar in the page gutter.
-            .mx(-DESKTOP_MAIN_PADDING)
-            .child(
-                rows.flex_1()
-                    .min_h_0()
-                    .px(DESKTOP_MAIN_PADDING)
-                    .pb(DESKTOP_MAIN_PADDING),
-            )
-            // GPUI 0.3.14 drops height hints on first layout and width changes.
-            // Restore them after list prepaint, before the scrollbar reads its extent.
-            .child(
-                canvas(
-                    move |_, _, _| {
-                        if changed || scroll.viewport_bounds().size.width != previous_width {
-                            scroll.with_uniform_item_height(height);
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute(),
-            )
-            .child(Scrollbar::vertical(&self.scroll).id("instance-list-scrollbar"))
     }
 }
 
