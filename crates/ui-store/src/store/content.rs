@@ -76,14 +76,23 @@ pub fn installed_content(instance: &Path, worlds: &[WorldRecord]) -> Result<Vec<
         .collect();
     let mut installed = Vec::new();
 
+    let game = instance.join("game");
+    super::real_directory(&game)?;
     for folder in PackDirectory::INSTANCE {
-        let path = pack_directory(instance, folder, None)?;
+        let path = game.join(folder.name());
         installed.extend(scan_directory(&path, folder, None, &mut records)?);
     }
 
+    if worlds.is_empty() {
+        return Ok(installed);
+    }
+
+    // Check the shared ancestors once, then validate each save before entering it.
+    let saves = game.join("saves");
+    super::real_directory(&saves)?;
     for world in worlds {
         let folder = PackDirectory::DataPacks;
-        let path = pack_directory(instance, folder, Some(&world.folder))?;
+        let path = super::worlds::checked_world(&saves, &world.folder)?.join(folder.name());
         installed.extend(scan_directory(
             &path,
             folder,
@@ -98,7 +107,6 @@ pub fn installed_content(instance: &Path, worlds: &[WorldRecord]) -> Result<Vec<
 pub(super) fn local_datapacks(world: &Path, folder: &str) -> Result<Vec<ContentRecord>> {
     let kind = PackDirectory::DataPacks;
     let path = world.join(kind.name());
-    super::real_directory(&path)?;
     scan_directory(&path, kind, Some(folder), &mut Records::new())
 }
 
@@ -108,6 +116,10 @@ fn scan_directory(
     world: Option<&str>,
     records: &mut Records,
 ) -> Result<Vec<ContentRecord>> {
+    if !super::real_directory(path)? {
+        return Ok(Vec::new());
+    }
+
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),

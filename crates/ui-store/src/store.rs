@@ -9,8 +9,9 @@ mod transfer;
 mod worlds;
 
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Write},
+    io::{self, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -341,14 +342,19 @@ pub fn load_instance_contents(instance: &mut Instance, library: &mut Library) ->
 
     match mods::installed(&directory) {
         Ok(items) => {
+            let mut ids = HashMap::with_capacity(instance.mods.len());
+            for item in &instance.mods {
+                // Preserve the first ID if an earlier manifest repeated a filename.
+                ids.entry(item.record.filename.as_str()).or_insert(item.id);
+            }
+
             instance.mods = items
                 .into_iter()
                 .map(|item| InstalledMod {
-                    id: instance
-                        .mods
-                        .iter()
-                        .find(|existing| existing.record.filename == item.record.filename)
-                        .map_or_else(|| library.allocate_id(), |existing| existing.id),
+                    id: ids
+                        .get(item.record.filename.as_str())
+                        .copied()
+                        .unwrap_or_else(|| library.allocate_id()),
                     record: item.record,
                     enabled: item.enabled,
                 })
@@ -386,14 +392,18 @@ pub fn load_instance_contents(instance: &mut Instance, library: &mut Library) ->
         Err(_) => failed += 1,
     }
 
+    let ids: HashMap<_, _> = instance
+        .worlds
+        .iter()
+        .map(|item| (item.record.folder.as_str(), item.id))
+        .collect();
     instance.worlds = worlds
         .into_iter()
         .map(|record| WorldSave {
-            id: instance
-                .worlds
-                .iter()
-                .find(|existing| existing.record.folder == record.folder)
-                .map_or_else(|| library.allocate_id(), |existing| existing.id),
+            id: ids
+                .get(record.folder.as_str())
+                .copied()
+                .unwrap_or_else(|| library.allocate_id()),
             record,
         })
         .collect();
@@ -477,18 +487,68 @@ pub fn save_new_instance(
     Ok(destination.to_owned())
 }
 
-/// Change only the name. A settings draft may be open for the same record.
-pub fn save_instance_name(instance: &Instance, name: &str) -> Result<()> {
-    let directory = instance
-        .directory
-        .as_deref()
-        .context(tr!("实例还未安装完成"))?;
-    let _lock = minecraft::game_directory::lock(directory)?;
-    let file = directory.join(CONFIG_FILE);
-    let mut config = load_matching_config(&file, instance)?;
+/// State required to validate a queued edit, without retaining the instance's
+/// installed content or reading the active selection on the worker thread.
+#[derive(PartialEq, Eq)]
+pub struct SettingsTarget {
+    directory: PathBuf,
+    version: String,
+    loader: Loader,
+    build: Option<String>,
+    launch_version: String,
+    shared: bool,
+}
 
-    config["name"] = name.into();
-    write(&file, &config)
+impl SettingsTarget {
+    pub fn new(instance: &Instance) -> Result<Self> {
+        let directory = instance
+            .directory
+            .clone()
+            .context(tr!("实例还未安装完成"))?;
+        let launch = instance
+            .launch_version
+            .as_ref()
+            .unwrap_or(&instance.version);
+
+        Ok(Self {
+            directory,
+            version: instance.version.clone(),
+            loader: instance.loader,
+            build: instance.build.clone(),
+            launch_version: launch.clone(),
+            shared: instance.shared_directory.is_some(),
+        })
+    }
+
+    fn update(&self, edit: impl FnOnce(&mut serde_json::Value) -> Result<()>) -> Result<()> {
+        let _lock = minecraft::game_directory::lock(&self.directory)?;
+        let file = self.directory.join(CONFIG_FILE);
+        let mut config = load_matching_config(&file, self)?;
+
+        edit(&mut config)?;
+        write(&file, &config)
+    }
+
+    /// A separate settings draft may still own unconfirmed options and an icon.
+    pub fn rename(&self, name: &str) -> Result<()> {
+        self.update(|config| {
+            config["name"] = name.into();
+            Ok(())
+        })
+    }
+
+    pub fn save(&self, name: &str, options: &InstanceOptions, icon: &InstanceIcon) -> Result<()> {
+        self.update(|config| {
+            config["name"] = name.into();
+            config["options"] = serde_json::to_value(options)?;
+            config["icon"] = serde_json::to_value(SavedIcon::from(icon))?;
+            Ok(())
+        })
+    }
+}
+
+pub fn save_instance_name(instance: &Instance, name: &str) -> Result<()> {
+    SettingsTarget::new(instance)?.rename(name)
 }
 
 pub fn save_settings(
@@ -497,19 +557,7 @@ pub fn save_settings(
     options: &InstanceOptions,
     icon: &InstanceIcon,
 ) -> Result<()> {
-    let directory = instance
-        .directory
-        .as_deref()
-        .context(tr!("实例还未安装完成"))?;
-    let _lock = minecraft::game_directory::lock(directory)?;
-    let file = directory.join(CONFIG_FILE);
-    let mut config = load_matching_config(&file, instance)?;
-
-    config["name"] = serde_json::Value::String(name.to_owned());
-    config["options"] = serde_json::to_value(options)?;
-    config["icon"] = serde_json::to_value(SavedIcon::from(icon))?;
-
-    write(&file, &config)
+    SettingsTarget::new(instance)?.save(name, options, icon)
 }
 
 pub fn save_loader_change(
@@ -533,7 +581,7 @@ pub fn save_loader_change(
     #[cfg(not(target_os = "android"))]
     minecraft::game_directory::check_game_processes(content)?;
     let file = directory.join(CONFIG_FILE);
-    let mut config = load_matching_config(&file, instance)?;
+    let mut config = load_matching_config(&file, &SettingsTarget::new(instance)?)?;
     let original = config.clone();
 
     config["loader"] =
@@ -554,7 +602,7 @@ pub fn save_loader_change(
     Ok(())
 }
 
-fn load_matching_config(file: &Path, instance: &Instance) -> Result<serde_json::Value> {
+fn load_matching_config(file: &Path, instance: &SettingsTarget) -> Result<serde_json::Value> {
     let config: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(file)?))?;
     let saved = Record::deserialize(&config)?;
     ensure!(
@@ -562,12 +610,8 @@ fn load_matching_config(file: &Path, instance: &Instance) -> Result<serde_json::
             && saved.version == instance.version
             && saved.loader == instance.loader
             && saved.build == instance.build
-            && saved.launch_version.as_deref().unwrap_or(&saved.version)
-                == instance
-                    .launch_version
-                    .as_deref()
-                    .unwrap_or(&instance.version)
-            && (saved.game_location == GameLocation::Shared) == instance.shared_directory.is_some(),
+            && saved.launch_version.as_deref().unwrap_or(&saved.version) == instance.launch_version
+            && (saved.game_location == GameLocation::Shared) == instance.shared,
         tr!("实例运行配置已更改，请重新打开启动器。")
     );
     Ok(config)
@@ -600,8 +644,12 @@ pub fn remove(instance: &Instance) -> Result<()> {
 
 pub fn write(path: &Path, record: &impl Serialize) -> Result<()> {
     let mut staged = NamedTempFile::new_in(path.parent().context(tr!("保存目录无效"))?)?;
-    serde_json::to_writer(&mut staged, record)?;
-    staged.flush()?;
+    {
+        let mut buffer = BufWriter::new(&mut staged);
+        serde_json::to_writer(&mut buffer, record)?;
+        buffer.flush()?;
+    }
+
     staged.as_file().sync_all()?;
     staged.persist(path)?;
 
@@ -660,7 +708,7 @@ pub fn apply_mobile_options(
     let _lock = minecraft::game_directory::lock(directory)?;
     let _active = minecraft::game_directory::lock_if_present(directory)?;
     let file = directory.join(CONFIG_FILE);
-    let original = load_matching_config(&file, instance)?;
+    let original = load_matching_config(&file, &SettingsTarget::new(instance)?)?;
     let mut updated = original.clone();
 
     updated["options"] = serde_json::to_value(options)?;

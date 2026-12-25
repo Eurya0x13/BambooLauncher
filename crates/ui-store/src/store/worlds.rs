@@ -32,8 +32,12 @@ fn saves_directory(instance: &Path) -> Result<PathBuf> {
 }
 
 pub(super) fn world_directory(instance: &Path, folder: &str) -> Result<PathBuf> {
+    checked_world(&saves_directory(instance)?, folder)
+}
+
+pub(super) fn checked_world(saves: &Path, folder: &str) -> Result<PathBuf> {
     ensure!(valid_content_name(folder), tr!("存档文件夹名无效"));
-    let path = saves_directory(instance)?.join(folder);
+    let path = saves.join(folder);
     ensure!(
         super::real_directory(&path)? && has_level_file(&path),
         tr!("目标存档不存在")

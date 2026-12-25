@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     fs::{self, File},
     io::{self, BufReader},
     path::{Path, PathBuf},
@@ -16,6 +16,9 @@ pub use update::{commit_mod_repair, commit_mod_updates};
 use update::{pending_update, recover_update};
 
 const MANIFEST: &str = "mods.json";
+
+// None marks a manifest entry for which no regular file has been observed.
+type ModFiles = HashMap<String, Option<bool>>;
 
 pub(super) fn write_manifest(directory: &Path, records: &[ModRecord]) -> Result<()> {
     super::write(&directory.join(MANIFEST), &records).context(tr!("保存模组记录"))
@@ -74,7 +77,8 @@ pub fn installed(directory: &Path) -> Result<Vec<InstalledMod>> {
         return installed_with_lock_held(directory);
     }
 
-    installed_from_records(directory, records_with_local(directory)?)
+    let (records, files) = scan_records(directory)?;
+    collect_installed(directory, records, &files)
 }
 
 pub(super) fn installed_with_lock_held(directory: &Path) -> Result<Vec<InstalledMod>> {
@@ -83,17 +87,24 @@ pub(super) fn installed_with_lock_held(directory: &Path) -> Result<Vec<Installed
 }
 
 fn records_with_local(directory: &Path) -> Result<Vec<ModRecord>> {
-    let mut records = read_manifest(directory)?;
-    let mods = directory.join("game").join("mods");
+    Ok(scan_records(directory)?.0)
+}
 
-    if !super::real_directory(&directory.join("game"))? || !super::real_directory(&mods)? {
-        return Ok(records);
+// Record the enabled state while enumerating regular files. An active file takes
+// precedence over its disabled twin regardless of the directory iteration order.
+fn scan_records(directory: &Path) -> Result<(Vec<ModRecord>, ModFiles)> {
+    let mut records = read_manifest(directory)?;
+    let game = directory.join("game");
+    let mods = game.join("mods");
+
+    if !super::real_directory(&game)? || !super::real_directory(&mods)? {
+        return Ok((records, HashMap::new()));
     }
 
-    let mut names = records
+    let mut files = records
         .iter()
-        .map(|record| record.filename.clone())
-        .collect::<HashSet<_>>();
+        .map(|record| (record.filename.clone(), None))
+        .collect::<HashMap<_, _>>();
     let mut local = Vec::new();
 
     for entry in fs::read_dir(&mods)? {
@@ -107,27 +118,54 @@ fn records_with_local(directory: &Path) -> Result<Vec<ModRecord>> {
         };
 
         let filename = name.strip_suffix(".disabled").unwrap_or(&name);
+        if !valid_mod_filename(filename) {
+            continue;
+        }
 
-        if valid_mod_filename(filename) && names.insert(filename.to_owned()) {
+        let enabled = filename == name.as_str();
+        if let Some(state) = files.get_mut(filename) {
+            *state = Some(enabled || *state == Some(true));
+        } else {
             local.push(ModRecord::local(filename));
+            files.insert(filename.to_owned(), Some(enabled));
         }
     }
 
     local.sort_unstable_by(|a, b| a.filename.cmp(&b.filename));
     records.extend(local);
 
-    Ok(records)
+    Ok((records, files))
 }
 
 fn installed_from_records(directory: &Path, records: Vec<ModRecord>) -> Result<Vec<InstalledMod>> {
-    let mut items = Vec::new();
-    for record in records {
-        let (enabled, disabled) = mod_paths(directory, &record)?;
-        let enabled = enabled.is_file();
+    // Mutations still recheck each path before changing files.
+    collect_installed(directory, records, &HashMap::new())
+}
 
-        if enabled || disabled.is_file() {
-            items.push(InstalledMod { record, enabled });
-        }
+fn collect_installed(
+    directory: &Path,
+    records: Vec<ModRecord>,
+    files: &ModFiles,
+) -> Result<Vec<InstalledMod>> {
+    let mut items = Vec::with_capacity(records.len());
+    let mods = directory.join("game/mods");
+    for record in records {
+        let enabled = if let Some(&Some(enabled)) = files.get(&record.filename) {
+            // Preserve native lookup for a differently cased or linked active twin.
+            enabled || mods.join(&record.filename).is_file()
+        } else {
+            // Missing manifest entries still need validation and a native lookup
+            // for filesystems with case-insensitive names.
+            let (active, disabled) = mod_paths(directory, &record)?;
+            let enabled = active.is_file();
+            if !enabled && !disabled.is_file() {
+                continue;
+            }
+
+            enabled
+        };
+
+        items.push(InstalledMod { record, enabled });
     }
 
     Ok(items)

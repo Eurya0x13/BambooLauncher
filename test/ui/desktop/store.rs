@@ -201,3 +201,162 @@ fn scene_survives_rename_and_reload() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn queued_settings_keep_the_original_directory_and_unrelated_fields() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    fs::create_dir(&first)?;
+    fs::create_dir(&second)?;
+
+    let mut instance = Instance::new(1, "Original".into(), "1.21".into(), Loader::Vanilla, None);
+    instance.directory = Some(first.clone());
+    let mut config = serde_json::to_value(Record::new(&instance))?;
+    config["extra"] = serde_json::json!({ "keep": true });
+    write(&first.join(CONFIG_FILE), &config)?;
+    write(&second.join(CONFIG_FILE), &config)?;
+
+    let edit = SettingsTarget::new(&instance)?;
+    instance.directory = Some(second.clone());
+    assert!(edit != SettingsTarget::new(&instance)?);
+    edit.save("First", &InstanceOptions::default(), &InstanceIcon::Bamboo)?;
+
+    let read = |directory: &Path| -> Result<serde_json::Value> {
+        Ok(serde_json::from_reader(File::open(
+            directory.join(CONFIG_FILE),
+        )?)?)
+    };
+    assert_eq!(read(&second)?, config);
+    config["name"] = "First".into();
+    config["icon"] = "bamboo".into();
+    config["options"] = serde_json::to_value(InstanceOptions::default())?;
+    assert_eq!(read(&first)?, config);
+
+    config["launch_version"] = "changed-since-submission".into();
+    write(&first.join(CONFIG_FILE), &config)?;
+    assert!(edit.rename("Stale name").is_err());
+    assert!(
+        edit.save("Stale", &InstanceOptions::default(), &InstanceIcon::Auto)
+            .is_err()
+    );
+    assert_eq!(read(&first)?, config);
+    Ok(())
+}
+
+#[test]
+fn refresh_keeps_true_mod_and_save_counts_and_reuses_ids_after_read_errors() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mods = root.path().join("game/mods");
+    let saves = root.path().join("game/saves");
+    fs::create_dir_all(&mods)?;
+    fs::create_dir_all(&saves)?;
+
+    let mut library = Library::default();
+    let mut item = Instance::new(
+        library.allocate_id(),
+        "Library".into(),
+        "1.21".into(),
+        Loader::Fabric,
+        None,
+    );
+    item.directory = Some(root.path().to_owned());
+
+    for i in 0..101 {
+        fs::write(mods.join(format!("{i:03}.jar")), b"mod")?;
+        let world = saves.join(format!("{i:03}"));
+        fs::create_dir(&world)?;
+        fs::write(world.join("level.dat"), b"world")?;
+    }
+    fs::create_dir(saves.join("unfinished"))?;
+    fs::write(mods.join("100.jar.disabled"), b"disabled twin")?;
+    fs::write(mods.join("extra.litemod.disabled"), b"local")?;
+    fs::write(mods.join("ignore.txt"), b"metadata")?;
+    fs::create_dir(mods.join("not-a-file.jar"))?;
+    let mut managed = ModRecord::local("100.jar");
+    managed.name = "Managed".into();
+    mods::write_manifest(
+        root.path(),
+        &[managed.clone(), ModRecord::local("missing.jar")],
+    )?;
+
+    assert_eq!(load_instance_contents(&mut item, &mut library), 0);
+    assert_eq!(item.mods.len(), 102);
+    assert_eq!(item.worlds.len(), 101);
+    assert_eq!(item.mods[0].record, managed);
+    assert!(item.mods[0].enabled);
+    assert!(!item.mods.last().unwrap().enabled);
+    let managed_id = item.mods[0].id;
+    let save_id = item.worlds[100].id;
+
+    fs::remove_file(mods.join("100.jar"))?;
+    fs::remove_file(saves.join("000/level.dat"))?;
+    fs::write(root.path().join("mods.json"), b"invalid")?;
+    fs::write(root.path().join("world-names.json"), b"invalid")?;
+    assert_eq!(load_instance_contents(&mut item, &mut library), 2);
+    assert_eq!(item.mods.len(), 102);
+    assert_eq!(item.worlds.len(), 101);
+
+    mods::write_manifest(root.path(), &[managed])?;
+    fs::remove_file(root.path().join("world-names.json"))?;
+    fs::remove_file(mods.join("000.jar"))?;
+    assert_eq!(load_instance_contents(&mut item, &mut library), 0);
+    assert_eq!(item.mods.len(), 101);
+    assert_eq!(item.worlds.len(), 100);
+    assert!(!item.mods[0].enabled);
+    assert_eq!(item.mods[0].id, managed_id);
+    assert_eq!(item.worlds[99].id, save_id);
+
+    Ok(())
+}
+
+#[test]
+fn refresh_reuses_first_mod_id_after_duplicate_manifest_entries() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mods = root.path().join("game/mods");
+    fs::create_dir_all(&mods)?;
+    fs::write(mods.join("demo.jar"), b"mod")?;
+    let record = ModRecord::local("demo.jar");
+    mods::write_manifest(root.path(), &[record.clone(), record.clone()])?;
+
+    let mut library = Library::default();
+    let mut item = Instance::new(
+        library.allocate_id(),
+        "Library".into(),
+        "1.21".into(),
+        Loader::Fabric,
+        None,
+    );
+    item.directory = Some(root.path().to_owned());
+    assert_eq!(load_instance_contents(&mut item, &mut library), 0);
+    let first = item.mods[0].id;
+
+    mods::write_manifest(root.path(), &[record])?;
+    assert_eq!(load_instance_contents(&mut item, &mut library), 0);
+    assert_eq!(item.mods.len(), 1);
+    assert_eq!(item.mods[0].id, first);
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn save_scan_rechecks_each_world_and_rejects_linked_data_packs() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("game/saves/World");
+    let packs = folder.join("datapacks");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("level.dat"), b"world")?;
+
+    let worlds = installed_worlds(root.path())?;
+    assert_eq!(worlds.len(), 1);
+    assert!(installed_content(root.path(), &worlds)?.is_empty());
+
+    std::os::unix::fs::symlink(root.path(), &packs)?;
+    assert!(installed_content(root.path(), &worlds).is_err());
+    fs::remove_file(packs)?;
+    fs::remove_file(folder.join("level.dat"))?;
+    assert!(installed_content(root.path(), &worlds).is_err());
+
+    Ok(())
+}
