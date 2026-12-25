@@ -209,7 +209,7 @@ trap 'wait; rm -rf -- "$staging"' EXIT
 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$room_jobs}" \
 CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=none \
 timed prepare-terracotta bash "$script_dir/prepare-terracotta.sh" \
-"$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
+    "$game_assets" "$staging/lib/arm64-v8a" "$ndk_dir"
 cargo_command=(cargo)
 if [[ ${BAMBOO_BUILD_TIMING:-0} == 1 ]]; then
     cargo_profile+=(--timings)
@@ -236,11 +236,19 @@ background+=("$!")
 ) &
 background+=("$!")
 # The bundled Android Java 25 libjvm links against the NDK C++ runtime.
-install -m 644 "$ndk_bin/../sysroot/usr/lib/$target/libc++_shared.so" "$staging/lib/arm64-v8a/"
+ndk_cxx="$ndk_bin/../sysroot/usr/lib/$target/libc++_shared.so"
+strip_cxx_runtime() {
+    timed llvm-strip.cxx "$ndk_bin/llvm-strip" --strip-unneeded \
+        -o "$products/libc++_shared.so" "$ndk_cxx"
+    chmod 644 "$products/libc++_shared.so"
+}
+cached_stage cxx_runtime strip_cxx_runtime "$BAMBOO_TOOLS" "$ndk_cxx"
+ln -s "$products/libc++_shared.so" "$staging/lib/arm64-v8a/libc++_shared.so"
 build_processor() {
     timed java_processor "$CC_aarch64_linux_android" -O2 -fPIE -pie "-Wl,-rpath,\$ORIGIN" \
         "$android_dir/game/host/java_processor.c" "$android_dir/game/host/jvm.c" \
         -landroid -llog -ldl -o "$products/libbamboo_java_processor.so"
+    "$ndk_bin/llvm-strip" --strip-unneeded "$products/libbamboo_java_processor.so"
 }
 cached_stage processor build_processor "$BAMBOO_TOOLS" \
     "$android_dir/game/host/"{host.h,java_processor.c,jvm.c}
@@ -252,6 +260,8 @@ fi
 build_bridge() {
     timed glibc-worker bash "$script_dir/glibc-worker/prepare.sh" \
         "$glibc_worker_source" "$game_assets" "$products" "$ndk_dir" "$probe"
+    timed llvm-strip.bridge "$ndk_bin/llvm-strip" --strip-unneeded \
+        "$products/lib/arm64-v8a/"*.so
     rm -rf "$products"/{borrowed,glibc-worker-native-classes,glibc-worker-native-host}
 }
 if [[ -n ${BAMBOO_FAST_CACHE:-} \
@@ -267,8 +277,16 @@ if [[ -n ${BAMBOO_FAST_CACHE:-} \
     stage_files "$products/lib/arm64-v8a" "$staging/lib/arm64-v8a"
     ln -s "$products/"{glibc-licenses,glibc-worker-native.jar} "$staging/"
 else
+    bridge_stage="$staging/bridge"
     timed glibc-worker bash "$script_dir/glibc-worker/prepare.sh" \
-        "$glibc_worker_source" "$game_assets" "$staging" "$ndk_dir" "$probe"
+        "$glibc_worker_source" "$game_assets" "$bridge_stage" "$ndk_dir" "$probe"
+    timed llvm-strip.bridge "$ndk_bin/llvm-strip" --strip-unneeded \
+        "$bridge_stage/lib/arm64-v8a/"*.so
+    stage_files "$bridge_stage/lib/arm64-v8a" "$staging/lib/arm64-v8a"
+    ln -s "$bridge_stage/"{glibc-licenses,glibc-worker-native.jar} "$staging/"
+    if [[ -f "$bridge_stage/glibc-worker-probe.jar" ]]; then
+        ln -s "$bridge_stage/glibc-worker-probe.jar" "$staging/"
+    fi
 fi
 build_resources() {
     timed aapt2.compile "$build_tools/aapt2" compile \
@@ -357,6 +375,60 @@ strip_launcher() {
 }
 cached_stage launcher strip_launcher "$BAMBOO_TOOLS" "$launcher_lib"
 ln -s "$products/libbamboo_launcher.so" "$staging/$native_lib"
+timed llvm-strip.natives python3 - "$ndk_bin/llvm-strip" "$staging/lib/arm64-v8a" <<'PY'
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+strip_bin, native_dir = sys.argv[1], Path(sys.argv[2])
+
+
+def needs_strip(path):
+    with path.open("rb") as f:
+        hdr = f.read(64)
+        if len(hdr) < 64 or hdr[:4] != b"\x7fELF" or hdr[4] != 2 or hdr[5] != 1:
+            return False
+
+        shoff = struct.unpack_from("<Q", hdr, 40)[0]
+        shentsize, shnum, shstrndx = struct.unpack_from("<HHH", hdr, 58)
+        if not shoff or not shnum or shstrndx >= shnum:
+            return False
+
+        f.seek(shoff + shstrndx * shentsize)
+        shstr_hdr = f.read(shentsize)
+        str_off, str_sz = struct.unpack_from("<QQ", shstr_hdr, 24)
+        f.seek(str_off)
+        shstrtab = f.read(str_sz)
+        f.seek(shoff)
+        for _ in range(shnum):
+            sh = f.read(shentsize)
+            sh_name, sh_type = struct.unpack_from("<II", sh, 0)
+            if sh_type == 2:  # SHT_SYMTAB
+                return True
+
+            end = shstrtab.find(b"\x00", sh_name)
+            name = shstrtab[sh_name:end] if end != -1 else shstrtab[sh_name:]
+            if name.startswith(b".debug"):
+                return True
+
+    return False
+
+
+def strip_one(lib):
+    tmp = native_dir / f".strip-{lib.name}"
+    subprocess.run([strip_bin, "--strip-unneeded", "-o", str(tmp), str(lib)], check=True)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, lib)
+
+
+targets = [lib for lib in sorted(native_dir.glob("*.so")) if needs_strip(lib)]
+if targets:
+    with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+        list(pool.map(strip_one, targets))
+PY
 output="$apk_dir/BambooLauncher-android-arm64-validation.apk"
 if [[ -n "$release_tag" ]]; then
     output="$apk_dir/BambooLauncher-$release_tag-android-arm64.apk"

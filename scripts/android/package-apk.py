@@ -30,7 +30,7 @@ def payload(staging, project, game_assets, baseline, frame_timeline):
     for library in sorted(native.glob("*.so")):
         name = str(library.relative_to(staging))
         if name != native_lib:
-            add(library, name, ZIP_STORED)
+            add(library, name)
 
     runtimes = game_assets / "runtimes"
     catalog = runtimes / "runtimes.sha256"
