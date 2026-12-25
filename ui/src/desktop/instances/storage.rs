@@ -115,12 +115,9 @@ impl AppShell {
                     .iter()
                     .fold(0u64, |sum, (_, bytes)| sum.saturating_add(*bytes));
                 let total_text = tr_format!("文件合计 {}", size(total));
-                let desktop = !cfg!(target_os = "android");
-                let mut summary = column().gap(SPACE_S2).when(desktop, |el| {
-                    el.p(SPACE_S3).bg(colors.canvas).g2(Curve::Panel)
-                });
-                let heading = if desktop { TEXT_H2 } else { TEXT_LABEL };
-                summary = summary.child(heading.apply(div().child(total_text)));
+                let mut summary = column()
+                    .gap(SPACE_S2)
+                    .child(TEXT_LABEL.apply(div().child(total_text)));
                 let tones = [
                     colors.accent,
                     colors.memory_used,
@@ -135,11 +132,7 @@ impl AppShell {
                     summary = summary.child(
                         row()
                             .gap(STROKE_FOCUS)
-                            .h(if desktop {
-                                SPACE_S3
-                            } else {
-                                LINEAR_TRACK_HEIGHT
-                            })
+                            .h(LINEAR_TRACK_HEIGHT)
                             .overflow_hidden()
                             .children(
                                 report
@@ -173,17 +166,7 @@ impl AppShell {
                     );
                 }
 
-                let cache = field_row(tr!("可清理缓存"), size(report.plan.bytes()), cx);
-                panel = panel.child(if desktop {
-                    div()
-                        .px(SPACE_S3)
-                        .py(SPACE_S1)
-                        .bg(colors.canvas)
-                        .g2(Curve::Control)
-                        .child(cache)
-                } else {
-                    cache
-                });
+                panel = panel.child(field_row(tr!("可清理缓存"), size(report.plan.bytes()), cx));
                 panel = panel.child(TEXT_CAPTION.apply(muted(
                     tr!("按文件大小统计，共享内容无需重复计算。清理仅移除无引用备份对象和可重新下载的缓存副本。"),
                     cx,

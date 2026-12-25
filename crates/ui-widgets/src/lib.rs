@@ -15,8 +15,7 @@ use gpui_kit::{
 
 use crate::design_system::{
     Button, ButtonVariant, Choice, Continuous as _, Curve, IconName, InputEvent, InputState,
-    SelectEvent, SelectFieldState, icon, localized_placeholder, new_select, palette, tag,
-    tokens::*,
+    SelectEvent, SelectFieldState, icon, localized_placeholder, new_select, palette, tokens::*,
 };
 
 pub fn row() -> Div {
@@ -31,10 +30,14 @@ pub fn column() -> Div {
 pub fn dialog_item(
     id: impl Into<gpui_kit::ElementId>,
     glyph: IconName,
-    label: &'static str,
-    detail: &'static str,
+    label: impl Into<SharedString>,
+    detail: impl Into<Option<&'static str>>,
     cx: &App,
 ) -> Button {
+    let label = label.into();
+    let caption = detail
+        .into()
+        .map(|text| TEXT_CAPTION.apply(muted(text, cx)));
     let content = row()
         .w_full()
         .py(SPACE_S2)
@@ -43,15 +46,15 @@ pub fn dialog_item(
             column()
                 .flex_1()
                 .gap(SPACE_S1)
-                .child(TEXT_H3.apply(div().child(label)))
-                .child(TEXT_CAPTION.apply(muted(detail, cx))),
+                .child(TEXT_H3.apply(div().child(label.clone())))
+                .children(caption),
         )
         .child(icon(IconName::ChevronRight));
 
     Button::with_content(id, label, content)
         .tile()
         .full_width()
-        .variant(ButtonVariant::Outline)
+        .variant(ButtonVariant::Ghost)
 }
 
 pub fn focus_text_on_desktop(
@@ -113,20 +116,6 @@ pub fn mark(path: Option<&'static str>, fallback: IconName, size: Pixels, cx: &A
                 .into_any_element(),
             None => icon(fallback).into_any_element(),
         })
-}
-
-pub fn labels<'a>(
-    labels: impl IntoIterator<Item = &'a str>,
-    parent_selected: bool,
-    cx: &App,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_wrap()
-        .gap(SPACE_S1)
-        .children(labels.into_iter().map(|label| {
-            tag(label.to_owned(), None::<AnyElement>, parent_selected, cx).whitespace_nowrap()
-        }))
 }
 
 pub fn field_row(label: &'static str, value: impl IntoElement, cx: &App) -> Div {

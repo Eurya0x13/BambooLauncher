@@ -1,25 +1,48 @@
 use gpui_kit::base::Dialog;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    Animation, AnimationExt as _, AnyElement, App, Edges, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Role, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 use super::tokens::{
     COMPACT_HEADER_HEIGHT, LAYOUT_DIALOG_WIDTH, MOTION_FAST, MOTION_NORMAL, RADIUS_FLOATING,
-    SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, STROKE_DIVIDER, TEXT_BODY, TEXT_H2, modal_shadow,
+    SPACE_S2, SPACE_S3, SPACE_S4, SPACE_S6, TEXT_BODY, TEXT_H2, modal_shadow, ui_length,
 };
 use super::{Continuous, Curve, palette};
 
-pub fn form_dialog(
-    title: &'static str,
-    focus: &FocusHandle,
-    content: impl IntoElement,
-    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
-    window: &Window,
-    cx: &mut App,
-) -> impl IntoElement {
-    FormDialog::new(title, focus).render(content, on_cancel, window, cx)
+struct DialogLayout {
+    width: Pixels,
+    max_height: Pixels,
+    inset: Pixels,
+    gap: Pixels,
+}
+
+fn dialog_layout(
+    viewport: Size<Pixels>,
+    safe: Edges<Pixels>,
+    rem: Pixels,
+    picker: bool,
+) -> DialogLayout {
+    // The modal host centers on the full surface. Mirror the larger inset
+    // so even an asymmetric camera cutout leaves the close button reachable.
+    let width = viewport.width - 2. * safe.left.max(safe.right);
+    let height = viewport.height - 2. * safe.top.max(safe.bottom);
+    let compact = height < ui_length(COMPACT_HEADER_HEIGHT).to_pixels(rem);
+    let inset = if picker || compact {
+        SPACE_S4
+    } else {
+        SPACE_S6
+    };
+
+    DialogLayout {
+        width: ui_length(LAYOUT_DIALOG_WIDTH)
+            .to_pixels(rem)
+            .min((width - 2. * inset).max(Pixels::ZERO)),
+        max_height: (height - 2. * inset).max(Pixels::ZERO),
+        inset,
+        gap: if picker { SPACE_S3 } else { inset },
+    }
 }
 
 pub struct FormDialog<'a> {
@@ -63,6 +86,21 @@ impl<'a> FormDialog<'a> {
         self
     }
 
+    fn layout(&self, window: &Window) -> DialogLayout {
+        #[cfg(target_os = "android")]
+        let safe = crate::android_insets::logical(window).0;
+        #[cfg(not(target_os = "android"))]
+        let safe = Edges::default();
+
+        dialog_layout(window.viewport_size(), safe, window.rem_size(), self.picker)
+    }
+
+    /// Available row width after padding and the safe area.
+    pub fn content_width(&self, window: &Window) -> Pixels {
+        let layout = self.layout(window);
+        (layout.width - 2. * layout.inset).max(Pixels::ZERO)
+    }
+
     pub fn render(
         self,
         content: impl IntoElement,
@@ -72,61 +110,22 @@ impl<'a> FormDialog<'a> {
     ) -> impl IntoElement {
         let colors = palette(cx);
         let exit = self.exit;
-        let viewport = window.viewport_size();
+        let layout = self.layout(window);
+        let panel = div()
+            .id("form-dialog-panel")
+            .occlude()
+            .w(layout.width)
+            .max_h(layout.max_height)
+            .flex()
+            .flex_col()
+            .rounded(RADIUS_FLOATING)
+            .text_color(colors.text)
+            .shadow(vec![modal_shadow(colors.shadow)])
+            .bg(colors.floating_surface())
+            .g2(Curve::Floating);
 
-        // Desktop forms share the picker geometry. Only pickers dismiss on backdrop press.
-        let sheet = self.picker || !cfg!(target_os = "android");
-        let inset =
-            if sheet || cfg!(target_os = "android") && viewport.height < COMPACT_HEADER_HEIGHT {
-                SPACE_S4
-            } else {
-                SPACE_S6
-            };
-        let width = if sheet {
-            super::tokens::ui_length(LAYOUT_DIALOG_WIDTH).to_pixels(window.rem_size())
-        } else {
-            LAYOUT_DIALOG_WIDTH
-        };
-        // `g2_stroke` paints any visible border color, even around a border of zero width.
-        let (outline, stroke) = if sheet && cfg!(target_os = "android") {
-            (gpui_kit::transparent_black(), Pixels::ZERO)
-        } else {
-            (colors.border, STROKE_DIVIDER)
-        };
-        let shadow_radius = if cfg!(target_os = "android") {
-            RADIUS_FLOATING
-        } else {
-            gpui_kit::px(17.)
-        };
-        let enter = if cfg!(target_os = "android") {
-            MOTION_NORMAL
-        } else {
-            std::time::Duration::from_millis(180)
-        };
-
-        // Dialogs are centered on the full surface. Mirror the larger inset so
-        // even an asymmetric camera cutout leaves the close button reachable.
-        #[cfg(target_os = "android")]
-        let (horizontal, vertical) = {
-            let (safe, _) = crate::android_insets::logical(window);
-            (
-                inset + safe.left.max(safe.right),
-                inset + safe.top.max(safe.bottom),
-            )
-        };
-        #[cfg(not(target_os = "android"))]
-        let (horizontal, vertical) = (inset, inset);
-
-        // The picker shields the window below the dialog. Keep its scrim transparent
-        // to hit testing so the dialog's backdrop can handle the press.
         let scrim = div().size_full().bg(colors.scrim);
-        let scrim = if self.picker && !cfg!(target_os = "android") {
-            scrim
-        } else {
-            scrim.occlude()
-        };
-
-        Dialog::new(cx)
+        let dialog = Dialog::new(cx)
             .accessibility_label(self.title.clone())
             .focus_handle(self.focus.clone())
             .close_on_backdrop_press(self.picker)
@@ -144,60 +143,41 @@ impl<'a> FormDialog<'a> {
             .popup(
                 TEXT_BODY
                     .apply(
-                        div()
-                            .id("form-dialog-panel")
-                            .occlude()
-                            .w(width)
-                            .max_w((viewport.width - 2. * horizontal).max(Pixels::ZERO))
-                            .max_h((viewport.height - 2. * vertical).max(Pixels::ZERO))
-                            .flex()
-                            .flex_col()
-                            .border(if sheet { Pixels::ZERO } else { STROKE_DIVIDER })
-                            .border_color(outline)
-                            .rounded(shadow_radius)
-                            .bg(if sheet {
-                                colors.floating_surface()
-                            } else {
-                                colors.surface_raised
-                            })
-                            .text_color(colors.text)
-                            .shadow(vec![modal_shadow(colors.shadow)])
-                            .g2_stroke(Curve::Floating, stroke)
-                            .child(
-                                div()
-                                    .id("form-dialog-body")
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(if sheet { SPACE_S3 } else { inset })
-                                    .p(inset)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .gap(SPACE_S3)
-                                            .children(self.before)
-                                            .child(
-                                                TEXT_H2.apply(
-                                                    div()
-                                                        .id("form-dialog-title")
-                                                        .role(Role::Heading)
-                                                        .aria_level(2)
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .child(self.title),
-                                                ),
-                                            )
-                                            .children(self.after),
-                                    )
-                                    .child(content),
-                            ),
+                        panel.child(
+                            div()
+                                .id("form-dialog-body")
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap(layout.gap)
+                                .p(layout.inset)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap(SPACE_S3)
+                                        .children(self.before)
+                                        .child(
+                                            TEXT_H2.apply(
+                                                div()
+                                                    .id("form-dialog-title")
+                                                    .role(Role::Heading)
+                                                    .aria_level(2)
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(self.title),
+                                            ),
+                                        )
+                                        .children(self.after),
+                                )
+                                .child(content),
+                        ),
                     )
                     .with_animation(
                         "form-dialog-enter",
-                        Animation::new(enter).with_easing(super::spring_progress),
+                        Animation::new(MOTION_NORMAL).with_easing(super::spring_progress),
                         move |panel, t| {
                             panel
                                 .relative()
@@ -205,6 +185,53 @@ impl<'a> FormDialog<'a> {
                                 .opacity((0.38 + 0.62 * t) * (1. - exit))
                         },
                     ),
-            )
+            );
+
+        // GPUI defers the dialog. Shield the page beneath it, leaving the
+        // backdrop itself available to the host's picker dismissal handler.
+        div().absolute().inset_0().occlude().child(dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{px, size};
+
+    #[test]
+    fn forms_follow_the_available_height_and_pickers_keep_their_dense_spacing() {
+        let viewport = size(px(800.), COMPACT_HEADER_HEIGHT);
+        let form = dialog_layout(viewport, Edges::default(), px(16.), false);
+        assert_eq!(form.width, LAYOUT_DIALOG_WIDTH);
+        assert_eq!(form.inset, SPACE_S6);
+        assert_eq!(form.gap, SPACE_S6);
+
+        let safe = Edges {
+            bottom: px(1.),
+            ..Default::default()
+        };
+        let short = dialog_layout(viewport, safe, px(16.), false);
+        assert_eq!(short.inset, SPACE_S4);
+        assert_eq!(short.gap, SPACE_S4);
+        assert_eq!(short.max_height, viewport.height - 2. * (SPACE_S4 + px(1.)));
+
+        let picker = dialog_layout(viewport, Edges::default(), px(16.), true);
+        assert_eq!(picker.inset, SPACE_S4);
+        assert_eq!(picker.gap, SPACE_S3);
+    }
+
+    #[test]
+    fn scaled_dialog_stays_inside_asymmetric_insets_and_collapsed_windows() {
+        let safe = Edges {
+            left: px(30.),
+            right: px(5.),
+            ..Default::default()
+        };
+        let viewport = size(px(600.), px(360.));
+        let layout = dialog_layout(viewport, safe, px(20.), false);
+        assert_eq!(layout.width, viewport.width - 2. * (SPACE_S4 + safe.left));
+        let tiny = dialog_layout(size(px(1.), px(1.)), safe, px(20.), false);
+        assert_eq!(tiny.width, Pixels::ZERO);
+        assert_eq!(tiny.max_height, Pixels::ZERO);
     }
 }

@@ -101,7 +101,6 @@ impl AppShell {
                 self.detail.safe_launch.get_or_insert_with(Default::default);
             }
             Tool::Health if self.detail.health.is_none() => self.check_health(id, false, cx),
-            #[cfg(not(target_os = "android"))]
             Tool::Recovery if self.detail.recovery.is_none() => self.load_recovery(id, window, cx),
             Tool::Storage => self.load_tool_storage(id, cx),
             #[cfg(any(target_os = "linux", windows))]
@@ -434,10 +433,6 @@ impl AppShell {
         };
 
         let owner = cx.weak_entity();
-        #[cfg(not(target_os = "android"))]
-        let recovery = (tool == Tool::Recovery).then(|| self.recovery_refresh(id, cx));
-        #[cfg(target_os = "android")]
-        let recovery = None::<Button>;
 
         Some(
             FormDialog::new(title, &self.detail.tool_focus)
@@ -449,7 +444,7 @@ impl AppShell {
                         .gap(SPACE_S1)
                         .children((tool == Tool::Health).then(|| self.health_refresh(id, cx)))
                         .children((tool == Tool::Storage).then(|| self.storage_refresh(id, cx)))
-                        .children(recovery)
+                        .children((tool == Tool::Recovery).then(|| self.recovery_refresh(id, cx)))
                         .child(
                             Button::icon_only("close-instance-tool", tr!("关闭"), IconName::Close)
                                 .variant(ButtonVariant::Ghost)

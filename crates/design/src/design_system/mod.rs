@@ -34,7 +34,7 @@ pub use fields::{
     menu_field, new_select, search_field, search_field_on, select_field, select_field_on,
     technical_field, text_field, text_field_on,
 };
-pub use form_dialog::{FormDialog, form_dialog};
+pub use form_dialog::FormDialog;
 pub use gpui_kit::assets::IconName;
 pub use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 pub use gpui_kit::component::select::SelectEvent;

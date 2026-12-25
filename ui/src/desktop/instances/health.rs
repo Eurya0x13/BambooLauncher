@@ -430,18 +430,7 @@ impl AppShell {
                 None => (StatusTone::Neutral, tr!("等待检查")),
             };
 
-            let mark = if cfg!(target_os = "android") {
-                crate::desktop::widgets::icon_tile(BUTTON_SMALL, cx)
-            } else {
-                div()
-                    .flex_none()
-                    .text_color(colors.text_muted)
-                    .size(ui_length(BUTTON_MEDIUM))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-            };
-
+            let mark = crate::desktop::widgets::icon_tile(BUTTON_SMALL, cx);
             let mark = if active {
                 mark.child(crate::design_system::loading_spinner(ICON_MEDIUM, cx))
             } else {
@@ -450,23 +439,10 @@ impl AppShell {
 
             let mut item = row()
                 .w_full()
-                .when_else(
-                    cfg!(target_os = "android"),
-                    |item| {
-                        item.rounded(RADIUS_CONTROL)
-                            .border(STROKE_CONTROL)
-                            .border_color(colors.border)
-                            .p(SPACE_S3)
-                    },
-                    |item| {
-                        item.gap(SPACE_S2)
-                            .py(SPACE_S2)
-                            .pl(SPACE_S1)
-                            .pr(SPACE_S3)
-                            .bg(colors.canvas)
-                            .g2(Curve::Control)
-                    },
-                )
+                .border(STROKE_CONTROL)
+                .border_color(colors.border)
+                .g2_stroke(Curve::Control, STROKE_CONTROL)
+                .p(SPACE_S3)
                 .child(mark)
                 .child(
                     column()

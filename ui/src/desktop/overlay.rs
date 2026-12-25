@@ -5,8 +5,8 @@ use gpui_kit::{
 use std::time::Instant;
 
 use crate::design_system::{
-    Button, ButtonVariant, Continuous as _, Curve, FormDialog, InputEvent, InputState,
-    motion_progress, palette, scrollable, text_field, tokens::*,
+    Button, ButtonVariant, FormDialog, InputEvent, InputState, motion_progress, palette,
+    scrollable, text_field, tokens::*,
 };
 
 use super::{
@@ -323,24 +323,15 @@ impl AppShell {
                                 .pr(SPACE_S3)
                                 .gap(SPACE_S1)
                                 .children(lines.iter().map(|line| {
-                                    if cfg!(target_os = "android") {
-                                        return div()
-                                            .py(SPACE_S2)
-                                            .border_b(STROKE_DIVIDER)
-                                            .border_color(colors.border)
-                                            .child(line.clone());
-                                    }
-
                                     let (name, detail) = line
                                         .split_once('\n')
                                         .map_or((line.as_str(), None), |(a, b)| (a, Some(b)));
                                     column()
                                         .flex_shrink_0()
                                         .py(SPACE_S2)
-                                        .px(SPACE_S3)
                                         .gap(SPACE_S1)
-                                        .bg(colors.canvas)
-                                        .g2(Curve::Control)
+                                        .border_b(STROKE_DIVIDER)
+                                        .border_color(colors.border)
                                         .child(TEXT_LABEL.apply(div().child(name.to_owned())))
                                         .children(detail.map(|text| {
                                             TEXT_CAPTION.apply(muted(text.to_owned(), cx))

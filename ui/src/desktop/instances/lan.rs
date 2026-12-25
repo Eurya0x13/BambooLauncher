@@ -347,24 +347,17 @@ impl AppShell {
         };
 
         let active = matches!(panel.phase, Phase::Busy(..) | Phase::Sharing(..));
-        let header = if cfg!(target_os = "android") || active {
-            let label = if active { tr!("取消") } else { tr!("关闭") };
-            Button::new("lan-close", label)
-                .tile()
-                .variant(ButtonVariant::Outline)
-        } else {
-            Button::labeled_icon("lan-close", tr!("返回"), IconName::ArrowLeft)
-                .variant(ButtonVariant::Ghost)
-        };
-        let header = row()
-            .when(active || cfg!(target_os = "android"), |el| el.justify_end())
-            .child(header.on_click(cx.listener(|v, _, _, cx| {
+        let label = if active { tr!("取消") } else { tr!("返回") };
+        let back = Button::new("lan-close", label)
+            .tile()
+            .variant(ButtonVariant::Outline)
+            .on_click(cx.listener(|v, _, _, cx| {
                 v.detail.lan = None;
                 reset_scroll(&v.detail.lan_scroll);
                 cx.notify();
-            })));
+            }));
 
-        body = body.child(header);
+        body = body.child(row().justify_end().child(back));
 
         if instance.shared_directory.is_some() {
             body = body.child(status(
@@ -423,7 +416,6 @@ impl AppShell {
                         }),
                     ));
 
-                let mut address = field_row(tr!("发送地址"), ip.to_string(), cx);
                 if addresses.len() > 1 {
                     let switch = Button::new("lan-addr", tr!("切换网卡"))
                         .tile()
@@ -441,15 +433,11 @@ impl AppShell {
                                 cx.notify();
                             }
                         }));
-                    if cfg!(target_os = "android") {
-                        settings = settings.child(switch);
-                    } else {
-                        address = row().child(div().flex_1().child(address)).child(switch);
-                    }
+                    settings = settings.child(switch);
                 }
 
                 body.child(settings)
-                    .child(address)
+                    .child(field_row(tr!("发送地址"), ip.to_string(), cx))
                     .child(TEXT_CAPTION.apply(muted(
                         tr!(
                             "只分享模组 JAR、资源包和光影 ZIP 及选中的世界，不含启动器账户与配置。"
@@ -607,20 +595,7 @@ impl AppShell {
             .skip(page * PAGE)
             .take(PAGE)
         {
-            let entry = if cfg!(target_os = "android") {
-                TEXT_CAPTION.apply(div().child(format!("{action} - {name}")))
-            } else {
-                let colors = palette(cx);
-                column()
-                    .gap(SPACE_S1)
-                    .px(SPACE_S3)
-                    .py(SPACE_S2)
-                    .bg(colors.canvas)
-                    .g2(Curve::Control)
-                    .child(TEXT_CAPTION.apply(muted(action, cx)))
-                    .child(TEXT_LABEL.apply(div().child(name.to_string())))
-            };
-            body = body.child(entry);
+            body = body.child(TEXT_CAPTION.apply(div().child(format!("{action} - {name}"))));
         }
 
         if pages > 1 {
