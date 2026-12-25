@@ -2,19 +2,46 @@
 //! ranges outside this subset must not turn into false incompatibilities.
 use std::cmp::Ordering;
 
-fn numeric(version: &str) -> Option<Vec<u64>> {
-    let version = version.split('+').next()?.split('-').next()?;
-    let mut parts = Vec::new();
+struct Numeric<'a> {
+    parts: [u64; 8],
+    len: usize,
+    suffix: Option<&'a str>,
+}
 
-    for part in version.split('.') {
-        if parts.len() == 8 || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
+impl<'a> Numeric<'a> {
+    fn parse(version: &'a str) -> Option<Self> {
+        let version = version.split('+').next()?;
+        let (core, suffix) = version
+            .split_once('-')
+            .map_or((version, None), |(core, suffix)| (core, Some(suffix)));
+        let mut parts = [0; 8];
+        let mut len = 0;
+
+        for part in core.split('.') {
+            *parts.get_mut(len)? = part.parse().ok()?;
+            len += 1;
         }
 
-        parts.push(part.parse().ok()?);
+        Some(Self { parts, len, suffix })
     }
 
-    Some(parts)
+    fn compare(&self, other: &Self) -> Option<Ordering> {
+        let order = self.parts.cmp(&other.parts);
+        if !order.is_eq() {
+            return Some(order);
+        }
+
+        // Fabric uses a trailing '-' as the lower bound before all prereleases.
+        Some(match (self.suffix, other.suffix) {
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(_), None) => Ordering::Less,
+            (Some(a), Some(b)) if a == b || a.is_empty() || b.is_empty() => a.cmp(b),
+            (Some(a), Some(b)) => semver::Prerelease::new(a)
+                .ok()?
+                .cmp(&semver::Prerelease::new(b).ok()?),
+        })
+    }
 }
 
 fn compare(a: &str, b: &str) -> Option<Ordering> {
@@ -22,67 +49,41 @@ fn compare(a: &str, b: &str) -> Option<Ordering> {
         return Some(Ordering::Equal);
     }
 
-    let mut left = numeric(a)?;
-    let mut right = numeric(b)?;
-    let n = left.len().max(right.len());
-
-    left.resize(n, 0);
-    right.resize(n, 0);
-    let order = left.cmp(&right);
-    if !order.is_eq() {
-        return Some(order);
-    }
-
-    // Fabric uses a trailing '-' as the lower bound before all prereleases.
-    fn suffix(s: &str) -> Option<&str> {
-        s.split('+').next()?.split_once('-').map(|(_, v)| v)
-    }
-
-    Some(match (suffix(a), suffix(b)) {
-        (None, None) => Ordering::Equal,
-        (None, Some(_)) => Ordering::Greater,
-        (Some(_), None) => Ordering::Less,
-        (Some(a), Some(b)) if a == b || a.is_empty() || b.is_empty() => a.cmp(b),
-        (Some(a), Some(b)) => semver::Prerelease::new(a)
-            .ok()?
-            .cmp(&semver::Prerelease::new(b).ok()?),
-    })
+    Numeric::parse(a)?.compare(&Numeric::parse(b)?)
 }
 
 fn predicate(version: &str, term: &str) -> Option<bool> {
-    for op in [">=", "<=", ">", "<", "=", "~", "^", ""] {
-        let Some(target) = term.strip_prefix(op) else {
-            continue;
-        };
+    let (op, target) = [">=", "<=", ">", "<", "=", "~", "^"]
+        .into_iter()
+        .find_map(|op| term.strip_prefix(op).map(|target| (op, target)))
+        .unwrap_or(("", term));
 
-        if matches!(op, "" | "=") && matches!(target.rsplit('.').next(), Some("x" | "X" | "*")) {
-            if target.len() == 1 {
-                return Some(true);
-            }
-
-            let prefix = numeric(&target[..target.len() - 2])?;
-            return Some(numeric(version)?.starts_with(&prefix));
+    if matches!(op, "" | "=") && matches!(target.rsplit('.').next(), Some("x" | "X" | "*")) {
+        if target.len() == 1 {
+            return Some(true);
         }
 
-        let cmp = compare(version, target)?;
-        return Some(match op {
-            ">=" => cmp.is_ge(),
-            "<=" => cmp.is_le(),
-            ">" => cmp.is_gt(),
-            "<" => cmp.is_lt(),
-            "~" | "^" => {
-                let a = numeric(version)?;
-                let b = numeric(target)?;
-
-                cmp.is_ge()
-                    && a[0] == b[0]
-                    && (op == "^" || a.get(1).unwrap_or(&0) == b.get(1).unwrap_or(&0))
-            }
-            _ => cmp.is_eq(),
-        });
+        // Wildcards compare explicitly supplied components, without zero padding.
+        let prefix = Numeric::parse(&target[..target.len() - 2])?;
+        let actual = Numeric::parse(version)?;
+        return Some(actual.parts[..actual.len].starts_with(&prefix.parts[..prefix.len]));
     }
 
-    None
+    if matches!(op, "~" | "^") {
+        let a = Numeric::parse(version)?;
+        let b = Numeric::parse(target)?;
+        let prefix_len = if op == "^" { 1 } else { 2 };
+        return Some(a.compare(&b)?.is_ge() && a.parts[..prefix_len] == b.parts[..prefix_len]);
+    }
+
+    let cmp = compare(version, target)?;
+    Some(match op {
+        ">=" => cmp.is_ge(),
+        "<=" => cmp.is_le(),
+        ">" => cmp.is_gt(),
+        "<" => cmp.is_lt(),
+        _ => cmp.is_eq(),
+    })
 }
 
 pub(super) fn matches(version: &str, req: &str) -> Option<bool> {

@@ -21,12 +21,58 @@ pub enum Cause {
 }
 
 impl Cause {
-    fn priority(self) -> u8 {
-        match self {
-            Self::Mixin => 0,
-            Self::Mods => 1,
-            _ => 2,
-        }
+    fn from_line(line: &str) -> Option<Self> {
+        use Cause::*;
+
+        // Order decides which cause wins when a single line contains several signals.
+        const MARKERS: &[(&str, Cause)] = &[
+            ("OutOfMemoryError: Java heap space", Heap),
+            ("OutOfMemoryError: GC overhead limit exceeded", Heap),
+            (
+                "Could not reserve enough space for object heap",
+                NativeMemory,
+            ),
+            (
+                "There is insufficient memory for the Java Runtime Environment",
+                NativeMemory,
+            ),
+            ("Native memory allocation (malloc) failed", NativeMemory),
+            ("OutOfMemoryError: Direct buffer memory", NativeMemory),
+            ("OutOfMemoryError: Cannot reserve", NativeMemory),
+            (
+                "OutOfMemoryError: unable to create native thread",
+                NativeMemory,
+            ),
+            ("OutOfMemoryError: Metaspace", NativeMemory),
+            ("UnsupportedClassVersionError", JavaVersion),
+            ("Unsupported major.minor version", JavaVersion),
+            ("Unrecognized VM option", JavaOption),
+            ("Unrecognized option:", JavaOption),
+            ("Invalid maximum heap size", JavaOption),
+            ("Incompatible mods found!", Mods),
+            ("Mod resolution encountered an incompatible mod set", Mods),
+            ("Missing or unsupported mandatory dependencies", Mods),
+            ("DuplicateModsFoundException", Mods),
+            ("Found duplicate mods", Mods),
+            ("MissingModsException", Mods),
+            ("ModResolutionException:", Mods),
+            ("VK_ERROR_DEVICE_LOST", Graphics),
+            ("VK_ERROR_INCOMPATIBLE_DRIVER", Graphics),
+            ("GLFW error 65542", Graphics),
+            ("GLFW error 65543", Graphics),
+            ("Failed to create OpenGL context", Graphics),
+            ("Pixel format not accelerated", Graphics),
+            ("Failed to create Vulkan instance", Graphics),
+            ("UnsatisfiedLinkError:", NativeLibrary),
+            ("MixinApplyError", Mixin),
+            ("MixinTransformerError", Mixin),
+            ("InvalidInjectionException", Mixin),
+            ("Mixin apply for mod", Mixin),
+        ];
+
+        MARKERS
+            .iter()
+            .find_map(|&(marker, cause)| line.contains(marker).then_some(cause))
     }
 
     pub fn guidance(self) -> (&'static str, &'static str) {
@@ -77,8 +123,9 @@ pub struct Diagnosis {
 pub fn diagnose<'a>(
     sources: impl IntoIterator<Item = (&'static str, &'a str)>,
 ) -> Option<Diagnosis> {
-    use Cause::*;
-    let mut result: Option<Diagnosis> = None;
+    let mut mixin = None;
+    let mut mods = None;
+
     for (source, text) in sources {
         for line in text.lines().rev() {
             let line = line.trim();
@@ -86,84 +133,25 @@ pub fn diagnose<'a>(
                 continue;
             }
 
-            let cause = if line.contains("OutOfMemoryError: Java heap space")
-                || line.contains("OutOfMemoryError: GC overhead limit exceeded")
-            {
-                Heap
-            } else if line.contains("Could not reserve enough space for object heap")
-                || line.contains("There is insufficient memory for the Java Runtime Environment")
-                || line.contains("Native memory allocation (malloc) failed")
-                || line.contains("OutOfMemoryError: Direct buffer memory")
-                || line.contains("OutOfMemoryError: Cannot reserve")
-                || line.contains("OutOfMemoryError: unable to create native thread")
-                || line.contains("OutOfMemoryError: Metaspace")
-            {
-                NativeMemory
-            } else if line.contains("UnsupportedClassVersionError")
-                || line.contains("Unsupported major.minor version")
-            {
-                JavaVersion
-            } else if line.contains("Unrecognized VM option")
-                || line.contains("Unrecognized option:")
-                || line.contains("Invalid maximum heap size")
-            {
-                JavaOption
-            } else if [
-                "Incompatible mods found!",
-                "Mod resolution encountered an incompatible mod set",
-                "Missing or unsupported mandatory dependencies",
-                "DuplicateModsFoundException",
-                "Found duplicate mods",
-                "MissingModsException",
-                "ModResolutionException:",
-            ]
-            .iter()
-            .any(|s| line.contains(s))
-            {
-                Mods
-            } else if [
-                "VK_ERROR_DEVICE_LOST",
-                "VK_ERROR_INCOMPATIBLE_DRIVER",
-                "GLFW error 65542",
-                "GLFW error 65543",
-                "Failed to create OpenGL context",
-                "Pixel format not accelerated",
-                "Failed to create Vulkan instance",
-            ]
-            .iter()
-            .any(|s| line.contains(s))
-            {
-                Graphics
-            } else if line.contains("UnsatisfiedLinkError:") {
-                NativeLibrary
-            } else if [
-                "MixinApplyError",
-                "MixinTransformerError",
-                "InvalidInjectionException",
-                "Mixin apply for mod",
-            ]
-            .iter()
-            .any(|s| line.contains(s))
-            {
-                Mixin
-            } else {
+            let Some(cause) = Cause::from_line(line) else {
                 continue;
             };
+            let diagnosis = || Diagnosis {
+                cause,
+                source,
+                evidence: line.chars().take(320).collect(),
+            };
 
-            if result
-                .as_ref()
-                .is_none_or(|prev| cause.priority() > prev.cause.priority())
-            {
-                result = Some(Diagnosis {
-                    cause,
-                    source,
-                    evidence: line.chars().take(320).collect(),
-                });
-            }
+            // Keep the newest fallback in the first matching source. Direct failures take priority.
+            match cause {
+                Cause::Mixin => mixin.get_or_insert_with(diagnosis),
+                Cause::Mods => mods.get_or_insert_with(diagnosis),
+                _ => return Some(diagnosis()),
+            };
         }
     }
 
-    result
+    mods.or(mixin)
 }
 
 #[cfg(test)]

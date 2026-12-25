@@ -33,6 +33,39 @@ fn failure_evidence_is_specific_and_bounded() {
 }
 
 #[test]
+fn failure_evidence_keeps_source_order_and_latest_line_within_each_priority() {
+    let first = "Incompatible mods found!\nMixinApplyError\nFound duplicate mods";
+    let second = "UnsatisfiedLinkError: test.so\nVK_ERROR_DEVICE_LOST";
+    let third = "UnsupportedClassVersionError";
+    let mods = diagnose([("first", first), ("third", "Incompatible mods found!")]).unwrap();
+    assert_eq!(mods.cause, Cause::Mods);
+    assert_eq!(mods.source, "first");
+    assert_eq!(mods.evidence, "Found duplicate mods");
+
+    let vm = diagnose([("first", first), ("second", second), ("third", third)]).unwrap();
+    assert_eq!(vm.cause, Cause::Graphics);
+    assert_eq!(vm.source, "second");
+    assert_eq!(vm.evidence, "VK_ERROR_DEVICE_LOST");
+
+    let mixed = diagnose([("single", "VK_ERROR_DEVICE_LOST MissingModsException:")]).unwrap();
+    assert_eq!(mixed.cause, Cause::Mods);
+}
+
+#[test]
+fn failure_evidence_skips_oversized_lines_and_truncates_at_character_boundaries() {
+    let long = format!("OutOfMemoryError: Java heap space {}", "x".repeat(8192));
+    let evidence = format!("MixinApplyError {}", "图".repeat(500));
+    let text = format!("  {evidence}  \n{long}\n[CHAT] VK_ERROR_DEVICE_LOST");
+    let result = diagnose([("log", text.as_str())]).unwrap();
+
+    assert_eq!(result.cause, Cause::Mixin);
+    assert_eq!(
+        result.evidence,
+        evidence.chars().take(320).collect::<String>()
+    );
+}
+
+#[test]
 fn version_rules_do_not_guess_about_unknown_ranges() {
     for (version, rule, expected) in [
         ("1.20.1", ">=1.20 <1.21", Some(true)),
@@ -46,6 +79,15 @@ fn version_rules_do_not_guess_about_unknown_ranges() {
         ("1.20-alpha", ">=1.20-", Some(true)),
         ("1.20-alpha", ">=1.20", Some(false)),
         ("1.20.1", "<1.20.1-alpha", Some(false)),
+        ("1", "1.0.*", Some(false)),
+        ("1", "~1.0", Some(true)),
+        ("1.2.1+build", "1.2.*", Some(true)),
+        ("1.2.1-beta.3", "^1.2.1-beta.2", Some(true)),
+        ("1.2.3.4.5.6.7.8", ">=1.2", Some(true)),
+        ("1.2.3.4.5.6.7.8.9", ">=1", None),
+        ("1.2", ">99 <snapshot", None),
+        ("snapshot", "snapshot", Some(true)),
+        ("snapshot", "~snapshot", None),
         ("snapshot", ">=1.20", None),
         ("1.20", "[1,2),[3,4)", None),
         ("", ">=1", None),
