@@ -430,17 +430,17 @@ pub(super) fn recover(dir: &Path) -> Result<()> {
     unwind(dir, &pending)
 }
 
+fn referenced_hashes(points: &[(String, Point)]) -> HashSet<&str> {
+    points
+        .iter()
+        .flat_map(|(_, point)| &point.files)
+        .filter_map(|file| file.original.as_ref().map(|blob| blob.hash.as_str()))
+        .collect()
+}
+
 fn prune(dir: &Path) -> Result<()> {
     let all = records(dir)?;
-    let hashes = all
-        .iter()
-        .flat_map(|(_, point)| {
-            point
-                .files
-                .iter()
-                .filter_map(|f| f.original.as_ref().map(|b| b.hash.as_str()))
-        })
-        .collect::<HashSet<_>>();
+    let hashes = referenced_hashes(&all);
     Objects::open(&dir.join(ROOT))?.prune(&hashes)
 }
 
@@ -578,15 +578,7 @@ pub fn unused(dir: &Path, approval: Option<&snapshots::Unused>) -> Result<snapsh
         tr!("请先恢复未完成的实例变更。")
     );
     let all = records(dir)?;
-    let hashes = all
-        .iter()
-        .flat_map(|(_, point)| {
-            point
-                .files
-                .iter()
-                .filter_map(|f| f.original.as_ref().map(|b| b.hash.as_str()))
-        })
-        .collect::<HashSet<_>>();
+    let hashes = referenced_hashes(&all);
 
     Objects::open(&dir.join(ROOT))?.unused(&hashes, approval)
 }

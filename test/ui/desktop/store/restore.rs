@@ -243,3 +243,32 @@ fn low_space_does_not_consume_the_point_or_change_shared_and_isolated_files() ->
 
     Ok(())
 }
+
+#[test]
+fn cleanup_preserves_shared_objects_until_the_final_reference_is_removed() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let game = dir.join("game");
+    fs::create_dir_all(game.join("config"))?;
+
+    for path in ["config/a.json", "config/b.json"] {
+        fs::write(game.join(path), b"shared")?;
+        let changes = [(path.into(), sha(b"shared"), None)];
+        capture(dir, Operation::Pack, changes, None, None)?.complete();
+    }
+
+    let points = list(dir, dir)?;
+    assert_eq!(points.len(), 2);
+    let objects = dir.join(ROOT).join("objects");
+    assert_eq!(fs::read_dir(&objects)?.count(), 1);
+    assert_eq!(unused(dir, None)?.count(), 0);
+
+    apply(dir, dir, &points[0].id, true)?;
+    assert_eq!(fs::read_dir(&objects)?.count(), 1);
+    assert_eq!(unused(dir, None)?.count(), 0);
+
+    apply(dir, dir, &points[1].id, true)?;
+    assert_eq!(fs::read_dir(&objects)?.count(), 0);
+
+    Ok(())
+}
