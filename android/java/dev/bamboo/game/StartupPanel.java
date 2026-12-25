@@ -12,16 +12,16 @@ import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Insets;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Animatable;
-import android.graphics.drawable.ClipDrawable;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.Shape;
 import android.os.Build;
+import android.text.Layout;
 import android.util.TypedValue;
 import android.view.DisplayCutout;
 import android.view.Gravity;
@@ -55,7 +55,7 @@ final class StartupPanel extends FrameLayout {
 
     // The color positions match StartupAppearance in the launcher design system.
     private static final int CANVAS = 0;
-    private static final int CONTROL_BORDER = 3;
+    private static final int SURFACE = 1;
     private static final int TEXT = 4;
     private static final int MUTED_TEXT = 5;
     private static final int ACCENT = 6;
@@ -64,6 +64,7 @@ final class StartupPanel extends FrameLayout {
             0xffe3e3e3, 0xffc6c6c6, 0xff8bd6b6, 0xff343434};
 
     private final Context strings;
+    private final boolean reduceMotion;
     private final Typeface font;
     private final Typeface emphasized;
     private final TextView title, overallCount, stageLabel, stageCount, attribution, affiliation;
@@ -81,6 +82,7 @@ final class StartupPanel extends FrameLayout {
     StartupPanel(Context context, Intent launch) {
         super(context);
         strings = localizedContext(context, launch);
+        reduceMotion = launch.getBooleanExtra(GameActivity.REDUCE_MOTION, false);
         int[] palette = launch.getIntArrayExtra(GameActivity.STARTUP_COLORS);
         if (palette == null || palette.length < FALLBACK.length) palette = FALLBACK;
 
@@ -103,18 +105,21 @@ final class StartupPanel extends FrameLayout {
         addView(title);
 
         progressStack = vertical();
+        ShapeDrawable panel = new ShapeDrawable(new PanelShape(dp(18)));
+        panel.getPaint().setColor(palette[SURFACE]);
+        progressStack.setBackground(panel);
         String overallLabel = strings.getString(R.string.startup_overall_progress);
-        overallCount = label(0, 14, palette[TEXT], false);
+        overallCount = label(0, 14, palette[ACCENT], true);
         addRow(progressStack, labelRow(label(R.string.startup_overall_progress, 14, palette[TEXT],
                 true), overallCount), 0, LayoutParams.WRAP_CONTENT);
         overall = progressBar(overallLabel, palette);
         addRow(progressStack, overall, dp(6), trackHeight);
-        stageLabel = label(0, 14, palette[MUTED_TEXT], false);
+        stageLabel = label(0, 14, palette[TEXT], false);
         stageCount = label(0, 14, palette[MUTED_TEXT], false);
         detailCaptionLayout = addRow(progressStack, labelRow(stageLabel, stageCount), dp(16),
                 LayoutParams.WRAP_CONTENT);
         detail = progressBar(strings.getString(R.string.startup_stage_progress), palette);
-        detail.setIndeterminateDrawable(new SweepTrack(palette, dp(1)));
+        detail.setIndeterminateDrawable(new SweepTrack(palette, reduceMotion));
         addRow(progressStack, detail, dp(6), trackHeight);
         addView(progressStack);
 
@@ -123,6 +128,7 @@ final class StartupPanel extends FrameLayout {
         LinearLayout notice = vertical();
         attribution = label(R.string.startup_copyright, 13, palette[TEXT], true);
         affiliation = label(R.string.startup_affiliation, 12, palette[MUTED_TEXT], false);
+        affiliation.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
         addRow(notice, attribution, 0, LayoutParams.WRAP_CONTENT);
         addRow(notice, affiliation, dp(4), LayoutParams.WRAP_CONTENT);
         footer.addView(notice, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
@@ -158,7 +164,7 @@ final class StartupPanel extends FrameLayout {
         if (lastStage < 0 || milestones != lastMilestones || milestoneTotal != lastMilestoneTotal) {
             overall.setMax(Math.max(1, milestoneTotal));
             overall.setProgress(milestones, milestoneTotal == lastMilestoneTotal
-                    && milestones > lastMilestones && ValueAnimator.areAnimatorsEnabled());
+                    && milestones > lastMilestones && motionEnabled());
             overallCount.setText(milestoneTotal > 0
                     ? strings.getString(R.string.startup_stages_complete, milestones,
                         milestoneTotal) : "");
@@ -175,7 +181,7 @@ final class StartupPanel extends FrameLayout {
                     : strings.getString(R.string.startup_stage_count, completed, total));
             detail.setMax(total);
             detail.setProgress(completed, stage == lastStage && total == lastTotal
-                    && completed > lastCompleted && ValueAnimator.areAnimatorsEnabled());
+                    && completed > lastCompleted && motionEnabled());
         } else {
             stageCount.setText("");
         }
@@ -210,10 +216,14 @@ final class StartupPanel extends FrameLayout {
             lastHeight = unoccludedHeight;
             float scale = getResources().getDisplayMetrics().density;
             boolean shortScreen = unoccludedHeight <= dp(300);
-            centerGap = shortScreen ? dp(12) : clamp(unoccludedHeight / 20, dp(16), dp(28));
-            detailCaptionLayout.topMargin = dp(shortScreen ? 12 : 16);
-            title.setTextSize(clamp(Math.min(width * .074f, unoccludedHeight * .17f) / scale, 36f,
-                    88f));
+            int horizontal = dp(shortScreen ? 16 : 22);
+            int vertical = dp(shortScreen ? 10 : 16);
+
+            progressStack.setPadding(horizontal, vertical, horizontal, vertical);
+            centerGap = shortScreen ? dp(6) : clamp(unoccludedHeight / 32, dp(8), dp(20));
+            detailCaptionLayout.topMargin = dp(shortScreen ? 8 : 14);
+            float wordmark = Math.min(contentWidth * .085f, unoccludedHeight * .145f);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.min(wordmark, dp(72)));
             attribution.setTextSize(clamp(unoccludedHeight * .035f / scale, 13f, 16f));
             affiliation.setTextSize(clamp(unoccludedHeight * .032f / scale, 12f, 14f));
             int size = clamp(Math.round(Math.min(width * .08f, unoccludedHeight * .16f)), dp(36),
@@ -224,8 +234,8 @@ final class StartupPanel extends FrameLayout {
             bamboo.setPivotY(size * .88f);
         }
 
-        int progressWidth = Math.min(contentWidth, Math.min(dp(640),
-                Math.round(width * (width <= dp(640) ? .82f : .64f))));
+        int progressWidth = Math.min(contentWidth, clamp(Math.round(contentWidth * .64f),
+                dp(408), dp(580)));
         measureRow(title, contentWidth);
         measureRow(progressStack, progressWidth);
         measureRow(footer, contentWidth);
@@ -241,13 +251,12 @@ final class StartupPanel extends FrameLayout {
         int footerTop = safeBottom - footer.getMeasuredHeight();
         int gap = Math.max(0, Math.min(centerGap, (footerTop - safeTop - dp(8)
                 - title.getMeasuredHeight() - progressStack.getMeasuredHeight()) / 2));
-        int latestMidpoint = footerTop - dp(8) - progressStack.getMeasuredHeight() - gap;
-        int midpoint = Math.max(safeTop + title.getMeasuredHeight() + gap,
-                Math.min((safeTop + safeBottom) / 2, latestMidpoint));
+        int blockHeight = title.getMeasuredHeight() + progressStack.getMeasuredHeight() + gap * 2;
+        int titleTop = safeTop + Math.max(0, (footerTop - safeTop - blockHeight) / 2);
 
-        layoutRow(title, insetLeft, midpoint - gap - title.getMeasuredHeight());
+        layoutRow(title, insetLeft, titleTop);
         layoutRow(progressStack, insetLeft + (contentWidth - progressStack.getMeasuredWidth()) / 2,
-                midpoint + gap);
+                title.getBottom() + gap * 2);
         layoutRow(footer, insetLeft, Math.max(footerTop, progressStack.getBottom() + dp(8)));
     }
 
@@ -264,7 +273,7 @@ final class StartupPanel extends FrameLayout {
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         if (sway == null) return;
-        if (visibility == VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
+        if (visibility == VISIBLE && motionEnabled()) {
             if (!sway.isStarted()) sway.start();
         } else {
             stopSway();
@@ -275,6 +284,10 @@ final class StartupPanel extends FrameLayout {
     protected void onDetachedFromWindow() {
         stopSway();
         super.onDetachedFromWindow();
+    }
+
+    private boolean motionEnabled() {
+        return !reduceMotion && ValueAnimator.areAnimatorsEnabled();
     }
 
     private void stopSway() {
@@ -324,18 +337,7 @@ final class StartupPanel extends FrameLayout {
     private ProgressBar progressBar(String label, int[] palette) {
         ProgressBar bar = new ProgressBar(getContext(), null,
                 android.R.attr.progressBarStyleHorizontal);
-        Drawable fill = new ClipDrawable(new ColorDrawable(palette[ACCENT]),
-                Gravity.START, ClipDrawable.HORIZONTAL);
-        GradientDrawable track = new GradientDrawable();
-
-        track.setColor(palette[TRACK]);
-        track.setStroke(dp(1), palette[CONTROL_BORDER]);
-        LayerDrawable drawable = new LayerDrawable(new Drawable[]{track, fill});
-        drawable.setId(0, android.R.id.background);
-        drawable.setId(1, android.R.id.progress);
-        int stroke = dp(1);
-        drawable.setLayerInset(1, stroke, stroke, stroke, stroke);
-        bar.setProgressDrawable(drawable);
+        bar.setProgressDrawable(new Track(palette));
         bar.setProgressTintList(null);
         bar.setProgressBackgroundTintList(null);
         bar.setIndeterminate(false);
@@ -344,47 +346,114 @@ final class StartupPanel extends FrameLayout {
         return bar;
     }
 
-    private static final class SweepTrack extends Drawable implements Animatable {
-        private final Paint paint = new Paint();
-        private final ValueAnimator sweep = ValueAnimator.ofFloat(-.22f, 1f);
-        private final int border, fill, accent, stroke;
-        private float offset;
+    // Match Curve::Panel in design_system/curve.rs. Rebuild only when the panel resizes.
+    private static final class PanelShape extends Shape {
+        private final Path path = new Path();
+        private final float radius;
 
-        SweepTrack(int[] palette, int stroke) {
-            this.stroke = stroke;
-            border = palette[CONTROL_BORDER];
+        PanelShape(float radius) {
+            this.radius = radius;
+        }
+
+        @Override
+        protected void onResize(float width, float height) {
+            float r = Math.min(radius, Math.min(width, height) / 2);
+            double power = 2 / Math.pow(2, 1.44);
+            path.rewind();
+            path.moveTo(0, r);
+            for (int corner = 0; corner < 4; corner++) {
+                float cx = corner == 0 || corner == 3 ? r : width - r;
+                float cy = corner < 2 ? r : height - r;
+
+                for (int i = 0; i <= 16; i++) {
+                    double angle = i * Math.PI / 32;
+                    float x = r * (float) Math.pow(Math.cos(angle), power);
+                    float y = r * (float) Math.pow(Math.sin(angle), power);
+
+                    if (corner == 0) path.lineTo(cx - x, cy - y);
+                    if (corner == 1) path.lineTo(cx + y, cy - x);
+                    if (corner == 2) path.lineTo(cx + x, cy + y);
+                    if (corner == 3) path.lineTo(cx - y, cy + x);
+                }
+            }
+            path.close();
+        }
+
+        @Override
+        public void draw(Canvas canvas, Paint paint) {
+            canvas.drawPath(path, paint);
+        }
+    }
+
+    private static class Track extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int fill, accent;
+
+        Track(int[] palette) {
             fill = palette[TRACK];
             accent = palette[ACCENT];
+        }
+
+        @Override
+        protected boolean onLevelChange(int level) {
+            invalidateSelf();
+            return true;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            drawRange(canvas, 0, getLevel() / 10000f);
+        }
+
+        final void drawRange(Canvas canvas, float start, float end) {
+            Rect b = getBounds();
+            float radius = b.height() / 2f;
+            float left = b.left + b.width() * Math.max(0, start);
+            float right = b.left + b.width() * Math.min(1, end);
+
+            paint.setColor(fill);
+            canvas.drawRoundRect(b.left, b.top, b.right, b.bottom, radius, radius, paint);
+            paint.setColor(accent);
+            canvas.drawRoundRect(left, b.top, right, b.bottom, radius, radius, paint);
+        }
+
+        @Override
+        public void setAlpha(int alpha) {}
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {}
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    private static final class SweepTrack extends Track implements Animatable {
+        private final ValueAnimator sweep = ValueAnimator.ofFloat(-.22f, 1f);
+        private final boolean reduceMotion;
+        private float offset;
+
+        SweepTrack(int[] palette, boolean reduceMotion) {
+            super(palette);
+            this.reduceMotion = reduceMotion;
             sweep.setDuration(1800);
             sweep.setInterpolator(Motion.PHASE);
             sweep.setRepeatCount(ValueAnimator.INFINITE);
             sweep.addUpdateListener(animation -> {
-                offset = (float)animation.getAnimatedValue();
+                offset = (float) animation.getAnimatedValue();
                 invalidateSelf();
             });
         }
 
         @Override
         public void draw(Canvas canvas) {
-            Rect bounds = getBounds();
-            paint.setColor(border);
-            canvas.drawRect(bounds, paint);
-            float left = bounds.left + stroke;
-            float top = bounds.top + stroke;
-            float right = bounds.right - stroke;
-            float bottom = bounds.bottom - stroke;
-            float width = right - left;
-
-            paint.setColor(fill);
-            canvas.drawRect(left, top, right, bottom, paint);
-            paint.setColor(accent);
-            canvas.drawRect(left + width * Math.max(0, offset), top,
-                    left + width * Math.min(1, offset + .22f), bottom, paint);
+            drawRange(canvas, offset, offset + .22f);
         }
 
         @Override
         public void start() {
-            if (ValueAnimator.areAnimatorsEnabled()) sweep.start();
+            if (!reduceMotion && ValueAnimator.areAnimatorsEnabled()) sweep.start();
         }
 
         @Override
@@ -397,17 +466,6 @@ final class StartupPanel extends FrameLayout {
         @Override
         public boolean isRunning() {
             return sweep.isRunning();
-        }
-
-        @Override
-        public void setAlpha(int alpha) {}
-
-        @Override
-        public void setColorFilter(ColorFilter filter) {}
-
-        @Override
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
         }
     }
 
