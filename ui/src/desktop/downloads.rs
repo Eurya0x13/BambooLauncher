@@ -1419,7 +1419,24 @@ impl AppShell {
         }
     }
 
-    pub(super) fn download_page(&self, id: ItemId, cx: &Context<Self>) -> PageScaffold {
-        self.download_view(cx).download_page(id, cx)
+    pub(super) fn download_page(
+        &self,
+        id: ItemId,
+        layout: bamboo_ui_home::layout::Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PageScaffold {
+        let world = self.library.instance(id).map_or_else(
+            || bamboo_ui_home::terrain::World::for_instance(None, None),
+            super::home::landscape,
+        );
+        let island = super::create::installation_island(world, cx);
+        let area = gpui_kit::size(
+            layout.width / layout.scale,
+            (layout.height - layout.header) / layout.scale,
+        );
+
+        self.download_view(cx)
+            .download_page(id, area, island, window, cx)
     }
 }

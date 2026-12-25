@@ -3,13 +3,9 @@ extern crate bamboo_i18n;
 
 pub mod persistence;
 
-use bamboo_design::{
-    design_system::{
-        Button, ButtonState, ButtonVariant, ControlSize, StatusTone, loading_indicator, palette,
-        progress, state_feedback, status, tokens::*,
-    },
-    page_scaffold::PageScaffold,
-};
+mod page;
+
+use bamboo_design::design_system::StatusTone;
 use bamboo_minecraft::minecraft::{
     self, DownloadOptions, Job, LoaderSelection, Progress, Stage, Version, curseforge, migration,
     modrinth, settings::GameDownloadSource, world,
@@ -17,15 +13,11 @@ use bamboo_minecraft::minecraft::{
 use bamboo_ui_model::{
     Route,
     catalog::{Loader, ResourceKind},
-    model::{ItemId, Library},
+    model::{Instance, ItemId, Library},
 };
 use bamboo_ui_store::store;
-use bamboo_ui_widgets::{Dispatch, column, empty, muted, panel_on, row};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    App, Hsla, InteractiveElement as _, ParentElement as _, Role, StatefulInteractiveElement as _,
-    Styled as _, div,
-};
+use bamboo_ui_widgets::Dispatch;
+use gpui_kit::Hsla;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Instant};
 
@@ -71,10 +63,17 @@ impl TransferRate {
 
     pub fn label(&self, stage: &str) -> String {
         match self.bytes_per_second {
-            Some(rate) if rate >= 1048576. => format!("{stage} · {:.1} MiB/s", rate / 1048576.),
-            Some(rate) => format!("{stage} · {:.0} KiB/s", rate / 1024.),
+            Some(rate) => format!("{stage} · {}", speed_label(rate)),
             None => stage.to_owned(),
         }
+    }
+}
+
+fn speed_label(rate: f64) -> String {
+    if rate >= 1048576. {
+        format!("{:.1} MiB/s", rate / 1048576.)
+    } else {
+        format!("{:.0} KiB/s", rate / 1024.)
     }
 }
 
@@ -330,9 +329,8 @@ impl DownloadKind {
         match (self, stage) {
             (Self::Migration(_), Stage::PackOverrides) => tr!("复制存档和实例内容"),
             (Self::LocalMods { .. }, Stage::ModFiles) => tr!("读取本地模组"),
-            (Self::LocalMods { .. }, Stage::Save) => tr!("安装模组"),
             (Self::Mod { .. }, Stage::Metadata) => tr!("解析模组与依赖"),
-            (Self::Mod { .. }, Stage::Save) => tr!("安装模组"),
+            (Self::LocalMods { .. } | Self::Mod { .. }, Stage::Save) => tr!("安装模组"),
             (Self::ModUpdates { .. }, Stage::Metadata) => tr!("核对更新版本与依赖"),
             (Self::ModUpdates { .. }, Stage::Save) => tr!("替换模组文件"),
             (Self::PackUpdate { .. }, Stage::Save) => tr!("应用整合包更新"),
@@ -359,29 +357,24 @@ impl DownloadKind {
     }
 
     pub fn initial_progress(&self) -> Progress {
-        if matches!(self, Self::Java(_)) {
-            return Progress {
-                stage: Stage::JavaCheck,
-                ..Progress::default()
-            };
-        }
-
         Progress {
             stage: match self {
+                Self::Java(_) => Stage::JavaCheck,
                 Self::LocalMods { .. } => Stage::ModFiles,
-                Self::LocalPack(_) | Self::PackUpdate { .. } => Stage::Metadata,
-                _ if self.is_pack() => Stage::PackArchive,
+                _ if self.downloads_pack_archive() => Stage::PackArchive,
                 _ => Stage::Metadata,
             },
             ..Progress::default()
         }
     }
 
+    fn downloads_pack_archive(&self) -> bool {
+        matches!(self, Self::Pack(_) | Self::CurseForgePack(_))
+    }
+
     pub fn is_pack(&self) -> bool {
-        matches!(
-            self,
-            Self::Pack(_) | Self::CurseForgePack(_) | Self::LocalPack(_) | Self::PackUpdate { .. }
-        )
+        self.downloads_pack_archive()
+            || matches!(self, Self::LocalPack(_) | Self::PackUpdate { .. })
     }
 
     pub fn is_java_extract(&self) -> bool {
@@ -396,15 +389,14 @@ impl DownloadKind {
     fn stages(&self, progress: &Progress) -> Vec<Stage> {
         match self {
             Self::Migration(profile) => {
-                let mut stages =
-                    instance_stages(profile.loader.as_ref().map(|loader| loader.loader));
+                let mut stages: Vec<_> = instance_stages(profile.loader.as_ref()).collect();
                 stages.insert(stages.len() - 1, Stage::PackOverrides);
                 stages
             }
             Self::LocalMods { .. } => vec![Stage::ModFiles, Stage::Save],
             Self::Java(_) => vec![Stage::JavaCheck, Stage::JavaFiles, Stage::JavaSetup],
             Self::Instance { loader, .. } | Self::LoaderChange { loader, .. } => {
-                instance_stages(loader.as_ref().map(|loader| loader.loader))
+                instance_stages(loader.as_ref()).collect()
             }
             Self::Mod { .. } | Self::ModUpdates { .. } => {
                 vec![Stage::Metadata, Stage::ModFiles, Stage::Save]
@@ -431,19 +423,15 @@ impl DownloadKind {
             | Self::CurseForgePack(_)
             | Self::LocalPack(_)
             | Self::PackUpdate { .. } => {
-                let mut stages = Vec::new();
-                if !matches!(self, Self::LocalPack(_) | Self::PackUpdate { .. }) {
+                let mut stages = Vec::with_capacity(Stage::ALL.len() + 3);
+                if self.downloads_pack_archive() {
                     stages.push(Stage::PackArchive);
                 }
 
                 if let Some(runtime) = &progress.pack_runtime {
-                    stages.extend(instance_stages(
-                        runtime.loader.as_ref().map(|loader| loader.loader),
-                    ));
+                    stages.extend(instance_stages(runtime.loader.as_ref()));
                 } else if let Self::LocalPack(request) = self {
-                    stages.extend(instance_stages(
-                        request.preview.loader.as_ref().map(|loader| loader.loader),
-                    ));
+                    stages.extend(instance_stages(request.preview.loader.as_ref()));
                 } else {
                     stages.extend(Stage::ALL);
                 }
@@ -476,15 +464,13 @@ impl DownloadKind {
     }
 }
 
-fn instance_stages(loader: Option<Loader>) -> Vec<Stage> {
-    Stage::ALL
-        .into_iter()
-        .filter(|stage| match stage {
-            Stage::Loader => loader.is_some(),
-            Stage::Processors => matches!(loader, Some(Loader::Forge | Loader::NeoForge)),
-            _ => true,
-        })
-        .collect()
+fn instance_stages(loader: Option<&LoaderSelection>) -> impl Iterator<Item = Stage> {
+    let loader = loader.map(|selection| selection.loader);
+    Stage::ALL.into_iter().filter(move |stage| match stage {
+        Stage::Loader => loader.is_some(),
+        Stage::Processors => matches!(loader, Some(Loader::Forge | Loader::NeoForge)),
+        _ => true,
+    })
 }
 
 fn runtime_label(game: &str, loader: Option<&LoaderSelection>) -> String {
@@ -496,6 +482,36 @@ fn runtime_label(game: &str, loader: Option<&LoaderSelection>) -> String {
         ),
         None => tr_format!("Minecraft {game} - 原版", game = game),
     }
+}
+
+fn curseforge_label(preview: bool) -> &'static str {
+    if preview {
+        tr!("CurseForge 预览")
+    } else {
+        "CurseForge"
+    }
+}
+
+fn content_details(
+    target: Option<&Instance>,
+    kind: modrinth::ContentKind,
+    folder: Option<&str>,
+) -> (String, String) {
+    let title = if kind == modrinth::ContentKind::DataPack && folder.is_none() {
+        tr!("下载数据包").to_owned()
+    } else {
+        tr_format!("安装{}", ResourceKind::from(kind).label())
+    };
+    let world = folder
+        .and_then(|folder| {
+            target?
+                .worlds
+                .iter()
+                .find(|world| world.record.folder == folder)
+        })
+        .map_or_else(String::new, |world| format!(" - {}", world.record.name));
+
+    (title, world)
 }
 
 impl Download {
@@ -574,59 +590,16 @@ pub struct DownloadPage<'a> {
 }
 
 impl DownloadPage<'_> {
-    pub fn download_page(&self, id: ItemId, cx: &App) -> PageScaffold {
-        let back = Button::back("back-from-download", self.parent.title())
-            .on_click(self.actions.click(Action::Back));
-        let Some(job) = self.downloads.iter().find(|job| job.id == id) else {
-            let mut page = PageScaffold::new("no-downloads", tr!("下载"), DESKTOP_MAIN_PADDING);
-            page.place_back(back);
-            return page.body(empty(tr!("暂无活动下载。"), cx));
+    fn description(&self, job: &Download) -> (String, String) {
+        let id = job.id;
+        let mod_configuration = |game: &str, loader: Loader| {
+            let name = self
+                .library
+                .instance(id)
+                .map_or("", |target| target.name.as_str());
+            format!("{name} - Minecraft {game} - {}", loader.label())
         };
-
-        let colors = palette(cx);
-        let (paused, cancelling, error) = match &job.state {
-            DownloadState::Running {
-                paused, cancelling, ..
-            } => (*paused, *cancelling, None),
-            DownloadState::Failed(error) => (false, false, Some(error.as_str())),
-        };
-        let actions = row()
-            .gap(SPACE_S2)
-            .child(
-                Button::new("cancel-download", tr!("取消任务"))
-                    .tile()
-                    .variant(ButtonVariant::Danger)
-                    .size(ControlSize::Small)
-                    .state(ButtonState::disabled_if(
-                        cancelling
-                            || (error.is_none()
-                                && job.progress.stage == Stage::Save
-                                && matches!(job.kind, DownloadKind::PackUpdate { .. })),
-                    ))
-                    .on_click(self.actions.click(Action::Cancel(id))),
-            )
-            .children(error.is_none().then(|| {
-                Button::new(
-                    "pause-download",
-                    if paused { tr!("继续") } else { tr!("暂停") },
-                )
-                .tile()
-                .variant(ButtonVariant::Outline)
-                .size(ControlSize::Small)
-                .state(ButtonState::disabled_if(
-                    cancelling || job.progress.stage == Stage::Save,
-                ))
-                .on_click(self.actions.click(Action::Toggle(id)))
-            }))
-            .children(error.is_some().then(|| {
-                Button::new("retry-download", tr!("重试"))
-                    .tile()
-                    .variant(ButtonVariant::Primary)
-                    .size(ControlSize::Small)
-                    .on_click(self.actions.click(Action::Retry(id)))
-            }));
-
-        let (page_title, configuration) = match &job.kind {
+        match &job.kind {
             DownloadKind::LocalPack(request) => (
                 tr!("导入本地整合包").into(),
                 runtime_label(&request.preview.game, request.preview.loader.as_ref()),
@@ -661,45 +634,21 @@ impl DownloadPage<'_> {
                 tr!("更换 Mod 加载器").into(),
                 runtime_label(&version.id, loader.as_ref()),
             ),
-            DownloadKind::Mod { request, .. } => {
-                let name = self
-                    .library
-                    .instance(id)
-                    .map_or("", |target| target.name.as_str());
-
-                (
-                    tr!("安装模组").into(),
-                    format!(
-                        "{name} - Minecraft {} - {}",
-                        request.game,
-                        request.loader.label()
-                    ),
-                )
-            }
+            DownloadKind::Mod { request, .. } => (
+                tr!("安装模组").into(),
+                mod_configuration(&request.game, request.loader),
+            ),
             DownloadKind::ModUpdates { request, .. } => {
-                let name = self
-                    .library
-                    .instance(id)
-                    .map_or("", |target| target.name.as_str());
+                let mut selected = request.inputs.iter().filter(|input| input.selected);
+                let title = if selected.nth(1).is_some() {
+                    tr!("批量更新模组")
+                } else {
+                    tr!("更新模组")
+                };
 
                 (
-                    if request
-                        .inputs
-                        .iter()
-                        .filter(|input| input.selected)
-                        .nth(1)
-                        .is_some()
-                    {
-                        tr!("批量更新模组")
-                    } else {
-                        tr!("更新模组")
-                    }
-                    .into(),
-                    format!(
-                        "{name} - Minecraft {} - {}",
-                        request.game,
-                        request.loader.label()
-                    ),
+                    title.into(),
+                    mod_configuration(&request.game, request.loader),
                 )
             }
             DownloadKind::Pack(request) => (
@@ -715,11 +664,7 @@ impl DownloadPage<'_> {
                     || {
                         format!(
                             "{} - {}",
-                            if request.client.preview() {
-                                tr!("CurseForge 预览")
-                            } else {
-                                "CurseForge"
-                            },
+                            curseforge_label(request.client.preview()),
                             request.release.name
                         )
                     },
@@ -735,33 +680,13 @@ impl DownloadPage<'_> {
                 let target = self.library.instance(id);
                 let name = target.map_or("", |target| target.name.as_str());
 
-                let source = if request.client.preview() {
-                    tr!("CurseForge 预览")
-                } else {
-                    "CurseForge"
-                };
-
+                let source = curseforge_label(request.client.preview());
                 let (title, detail) = match &request.target {
                     ResourceTarget::Mod { loader, .. } => {
                         (tr!("安装模组").into(), format!(" - {}", loader.label()))
                     }
                     ResourceTarget::Content { kind, world, .. } => {
-                        let title = if *kind == modrinth::ContentKind::DataPack && world.is_none() {
-                            tr!("下载数据包").into()
-                        } else {
-                            tr_format!("安装{}", ResourceKind::from(*kind).label())
-                        };
-
-                        let detail = world
-                            .as_deref()
-                            .and_then(|folder| {
-                                target?
-                                    .worlds
-                                    .iter()
-                                    .find(|world| world.record.folder == folder)
-                            })
-                            .map_or_else(String::new, |world| format!(" - {}", world.record.name));
-                        (title, detail)
+                        content_details(target, *kind, world.as_deref())
                     }
                     ResourceTarget::World => (tr!("导入世界存档").into(), String::new()),
                 };
@@ -774,23 +699,11 @@ impl DownloadPage<'_> {
             DownloadKind::Content { request, .. } => {
                 let target = self.library.instance(id);
                 let name = target.map_or("", |target| target.name.as_str());
-                let world = request
-                    .world
-                    .as_deref()
-                    .and_then(|folder| {
-                        target?
-                            .worlds
-                            .iter()
-                            .find(|world| world.record.folder == folder)
-                    })
-                    .map_or_else(String::new, |world| format!(" - {}", world.record.name));
+                let (title, world) =
+                    content_details(target, request.kind, request.world.as_deref());
 
                 (
-                    if request.kind == modrinth::ContentKind::DataPack && request.world.is_none() {
-                        tr!("下载数据包").into()
-                    } else {
-                        tr_format!("安装{}", ResourceKind::from(request.kind).label())
-                    },
+                    title,
                     format!(
                         "{name}{world} - Minecraft {} - {}",
                         request.game, request.version.version_number
@@ -805,282 +718,43 @@ impl DownloadPage<'_> {
                         format!("{} - Minecraft {}", target.name, target.version)
                     }),
             ),
-        };
-
-        let fraction = job.fraction().filter(|_| error.is_none());
-
-        let progress_label = if job.progress.stage == Stage::PackArchive {
-            tr!("整合包下载进度")
-        } else if job.kind.is_java_extract() {
-            tr!("解包进度")
-        } else {
-            tr!("文件进度")
-        };
-
-        let waiting =
-            (fraction.is_none() && error.is_none() && !paused && !cancelling).then(|| {
-                match job.progress.stage {
-                    Stage::PackArchive => tr!("正在获取整合包文件…"),
-                    Stage::Metadata if job.kind.is_pack() => tr!("正在读取整合包清单与依赖…"),
-                    Stage::Processors => tr!("正在运行加载器安装处理器…"),
-                    Stage::PackOverrides => tr!("正在应用整合包配置…"),
-                    Stage::Save => tr!("正在保存安装结果…"),
-                    #[cfg(not(target_os = "android"))]
-                    Stage::JavaCheck => tr!("正在验证可用的 Java 运行时…"),
-                    #[cfg(target_os = "android")]
-                    Stage::JavaCheck => tr!("正在检查内置 Java…"),
-                    #[cfg(target_os = "android")]
-                    Stage::JavaFiles => tr!("正在解包 Java…"),
-                    Stage::JavaSetup => tr!("正在解压并检查 Java…"),
-                    _ if matches!(job.kind, DownloadKind::World { .. }) => tr!("正在检查存档文件…"),
-                    _ => tr!("正在准备下载文件…"),
-                }
-            });
-        let failure = error.map(|message| {
-            let phase = job.kind.stage_label(job.progress.stage);
-            let item = job.progress.file.as_deref().unwrap_or(&job.title);
-            let details = tr_format!(
-                "{}\n失败阶段 - {phase}\n{item}\n\n{message}",
-                job.title,
-                phase = phase,
-                item = item,
-                message = message
-            );
-
-            panel_on(self.surface, cx)
-                .id("install-error")
-                .role(Role::Alert)
-                .border_color(colors.danger)
-                .child(
-                    row()
-                        .justify_between()
-                        .child(TEXT_H3.apply(status(
-                            tr_format!("失败 - {phase}", phase = phase),
-                            StatusTone::Danger,
-                            cx,
-                        )))
-                        .child(
-                            Button::new("copy-install-error", tr!("复制错误详情"))
-                                .tile()
-                                .variant(ButtonVariant::Outline)
-                                .size(ControlSize::Small)
-                                .on_click(self.actions.click(Action::CopyError(details))),
-                        ),
-                )
-                .child(TEXT_CAPTION.apply(muted(item.to_owned(), cx)))
-                .child(
-                    column()
-                        .id("install-error-detail")
-                        .gap(SPACE_S1)
-                        .max_h(BUTTON_LARGE * 3.)
-                        .overflow_y_scroll()
-                        .children(
-                            message
-                                .lines()
-                                .map(|line| TEXT_BODY.apply(div().child(line.to_owned()))),
-                        ),
-                )
-        });
-        let summary = panel_on(self.surface, cx)
-            .flex_1()
-            .flex_grow(1.3)
-            .min_w_0()
-            .p(SPACE_S6)
-            .gap(SPACE_S6)
-            .child(
-                column()
-                    .gap(SPACE_S1)
-                    .child(TEXT_H2.apply(div().child(job.title.clone())))
-                    .child(TEXT_CAPTION.apply(muted(configuration, cx)))
-                    .children(
-                        (matches!(
-                            job.kind,
-                            DownloadKind::Instance { .. } | DownloadKind::LoaderChange { .. }
-                        ) || job.kind.is_pack())
-                        .then(|| match job.source {
-                            GameDownloadSource::Official => None,
-                            GameDownloadSource::Bmclapi => {
-                                Some(tr!("游戏文件优先使用 BMCLAPI 镜像"))
-                            }
-                            GameDownloadSource::Auto => {
-                                Some(tr!("自动选择游戏文件下载源（官方源 / BMCLAPI 镜像）"))
-                            }
-                        })
-                        .flatten()
-                        .map(|label| TEXT_CAPTION.apply(muted(label, cx))),
-                    ),
-            )
-            .children(error.is_none().then(|| {
-                column()
-                    .gap(SPACE_S1)
-                    .id("install-current")
-                    .role(Role::Status)
-                    .child(status(job.stage(), job.tone(), cx))
-                    .children(job.progress.file.as_ref().map(|file| {
-                        TEXT_BODY.apply(
-                            div()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(file.clone()),
-                        )
-                    }))
-            }))
-            .child(
-                column()
-                    .gap(SPACE_S2)
-                    .children(fraction.map(|fraction| {
-                        column()
-                            .gap(SPACE_S2)
-                            .child(
-                                row()
-                                    .items_baseline()
-                                    .justify_between()
-                                    .child(TEXT_CAPTION.apply(muted(progress_label, cx)))
-                                    .child(TEXT_DISPLAY.apply(div().child(job.percent()))),
-                            )
-                            .child(progress("download-progress", progress_label, fraction, cx))
-                    }))
-                    .children(
-                        waiting.map(|message| loading_indicator("install-preparing", message, cx)),
-                    )
-                    .children((job.progress.total_files > 0).then(|| {
-                        TEXT_CAPTION.apply(muted(
-                            tr_format!(
-                                "{} {}/{} 个文件",
-                                if matches!(job.kind, DownloadKind::World { .. }) {
-                                    tr!("已复制")
-                                } else {
-                                    tr!("已校验")
-                                },
-                                job.progress.files,
-                                job.progress.total_files
-                            ),
-                            cx,
-                        ))
-                    }))
-                    .children(
-                        (job.progress.total_bytes > 0 || job.progress.bytes > 0).then(|| {
-                            let transferred = job.progress.bytes as f64 / (1024. * 1024.);
-                            let total = job.progress.total_bytes as f64 / (1024. * 1024.);
-
-                            let label = if total > 0. {
-                                format!("{transferred:.1} / {total:.1} MiB")
-                            } else {
-                                tr_format!("已接收 {transferred:.1} MiB", transferred = transferred)
-                            };
-
-                            TEXT_CAPTION.apply(muted(label, cx))
-                        }),
-                    ),
-            );
-        let queue_stage = job.kind.queue_stage(job.progress.stage);
-        let selection_fill =
-            bamboo_design::design_system::panel_selection_fill(self.surface, colors);
-        let queue = panel_on(self.surface, cx)
-            .flex_1()
-            .p(SPACE_S6)
-            .child(TEXT_H3.apply(div().child(tr!("安装任务"))))
-            .child(
-                div()
-                    .id("install-task-list")
-                    .role(Role::List)
-                    .aria_label(tr!("安装任务"))
-                    .children(job.kind.stages(&job.progress).into_iter().enumerate().map(
-                        |(index, stage)| {
-                            let current = stage == queue_stage;
-                            let (state, tone) = match stage.cmp(&queue_stage) {
-                                std::cmp::Ordering::Less => (tr!("已完成"), StatusTone::Success),
-                                std::cmp::Ordering::Equal
-                                    if matches!(job.tone(), StatusTone::Active) =>
-                                {
-                                    (tr!("进行中"), StatusTone::Active)
-                                }
-                                std::cmp::Ordering::Equal => (job.stage(), job.tone()),
-                                std::cmp::Ordering::Greater => (tr!("等待中"), StatusTone::Neutral),
-                            };
-
-                            row()
-                                .id(("install-task", index))
-                                .role(Role::ListItem)
-                                .relative()
-                                .justify_between()
-                                .min_h(INSTALL_TASK_ROW_HEIGHT)
-                                .px(SPACE_S2)
-                                .py(SPACE_S1)
-                                .border_t(STROKE_DIVIDER)
-                                .border_color(colors.border)
-                                .when(current, |row| {
-                                    row.rounded(RADIUS_CONTROL).bg(selection_fill).child(
-                                        state_feedback(
-                                            job.pause_changed_at,
-                                            div()
-                                                .absolute()
-                                                .left(STROKE_SELECTION)
-                                                .top(gpui_kit::relative(0.3))
-                                                .bottom(gpui_kit::relative(0.3))
-                                                .w(STROKE_SELECTION)
-                                                .rounded_full()
-                                                .bg(if paused && !cancelling {
-                                                    colors.warning
-                                                } else {
-                                                    colors.accent
-                                                }),
-                                        ),
-                                    )
-                                })
-                                .child(TEXT_BODY.apply(
-                                    div().min_w_0().flex_1().child(job.kind.queue_label(stage)),
-                                ))
-                                .child(
-                                    status(state, tone, cx)
-                                        .when(!matches!(tone, StatusTone::Active), |text| {
-                                            TEXT_CAPTION.apply(text)
-                                        })
-                                        .flex_shrink_0(),
-                                )
-                        },
-                    )),
-            );
-
-        let mut page = PageScaffold::new(("download-page", id), page_title, DESKTOP_MAIN_PADDING);
-        page.place_back(back);
-
-        page.frame_width(INSTALL_DESKTOP_MAX_WIDTH)
-            .actions(actions)
-            .body(
-                column()
-                    .gap(SPACE_S4)
-                    .children((self.downloads.len() > 1).then(|| {
-                        row()
-                            .flex_wrap()
-                            .children(self.downloads.iter().map(|other| {
-                                let other_id = other.id;
-
-                                Button::new(("download-task", other_id), other.title.clone())
-                                    .tile()
-                                    .variant(ButtonVariant::Outline)
-                                    .size(ControlSize::Small)
-                                    .surface_opacity(self.surface_opacity)
-                                    .selected(other_id == id)
-                                    .on_click(self.actions.click(Action::Open(other_id)))
-                            }))
-                    }))
-                    .children(failure)
-                    .child(
-                        row()
-                            .gap(SPACE_S6)
-                            .items_start()
-                            .child(summary)
-                            .child(queue),
-                    ),
-            )
+        }
     }
 }
 
 #[cfg(test)]
-mod rate_tests {
+mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn data_pack_labels_follow_world_selection_even_if_the_target_is_missing() {
+        use bamboo_ui_model::model::WorldSave;
+        use modrinth::ContentKind::DataPack;
+
+        let mut item = Instance::new(1, "Test".into(), "1.21".into(), Loader::Vanilla, None);
+        item.worlds.push(WorldSave {
+            id: 2,
+            record: world::WorldRecord {
+                name: "Island".into(),
+                folder: "world".into(),
+            },
+        });
+        let install = tr_format!("安装{}", ResourceKind::Data.label());
+
+        assert_eq!(
+            content_details(Some(&item), DataPack, None),
+            (tr!("下载数据包").into(), String::new())
+        );
+        assert_eq!(
+            content_details(Some(&item), DataPack, Some("world")),
+            (install.clone(), " - Island".into())
+        );
+        assert_eq!(
+            content_details(None, DataPack, Some("world")),
+            (install, String::new())
+        );
+    }
 
     #[test]
     fn transfer_rate_never_carries_bytes_into_a_new_stage_or_retry() {

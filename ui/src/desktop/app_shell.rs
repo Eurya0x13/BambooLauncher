@@ -715,7 +715,7 @@ impl Render for AppShell {
             ),
             Route::Multiplayer if staged => PageScaffold::new("multiplayer", "", px(0.)),
             Route::Multiplayer => self.multiplayer_page(cx),
-            Route::Download(id) => self.download_page(id, cx),
+            Route::Download(id) => self.download_page(id, chrome, window, cx),
             Route::Launch(_) if staged => PageScaffold::new("launch-stage", "", px(0.)),
             Route::Launch(id) => self.missing_launch_page(id, cx),
             Route::Settings => {
