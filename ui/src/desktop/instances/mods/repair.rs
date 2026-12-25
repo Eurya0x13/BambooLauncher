@@ -6,6 +6,7 @@ impl AppShell {
     pub(super) fn find_repair(
         &mut self,
         id: ItemId,
+        index: usize,
         target: diagnostics::RepairTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -45,7 +46,7 @@ impl AppShell {
             }
         };
 
-        self.detail.mods.repair = Some(cx.spawn_in(window, async move |view, cx| {
+        let task = cx.spawn_in(window, async move |view, cx| {
             let result = loop {
                 if let Some(done) = job.result() {
                     break done;
@@ -71,7 +72,8 @@ impl AppShell {
                     Ok(plan) => view.review_repair(id, plan, window, cx),
                 }
             });
-        }));
+        });
+        self.detail.mods.repair = Some((index, task));
         cx.notify();
     }
 
@@ -88,7 +90,7 @@ impl AppShell {
 
         let mut lines = Vec::new();
 
-        if instance.shared_directory.is_some() {
+        if cfg!(target_os = "android") && instance.shared_directory.is_some() {
             lines.push(tr!("该实例使用共享游戏目录。请核对其中的文件。").to_owned());
         }
 
@@ -97,12 +99,28 @@ impl AppShell {
             if index == 0
                 && let Some((old, version)) = plan.original()
             {
+                if !cfg!(target_os = "android") {
+                    let title = tr_format!("替换「{}」", new.name);
+                    lines.push(format!(
+                        "{title}\n{version} → {}\n{} → {}",
+                        new.version, old.filename, new.filename
+                    ));
+                    continue;
+                }
                 lines.push(tr_format!(
                     "替换 {} {} → {} - {} → {}",
                     new.name,
                     version,
                     new.version,
                     old.filename,
+                    new.filename
+                ));
+            } else if !cfg!(target_os = "android") {
+                lines.push(format!(
+                    "{} · {} {}\n{}",
+                    tr!("添加"),
+                    new.name,
+                    new.version,
                     new.filename
                 ));
             } else {
@@ -134,7 +152,7 @@ impl AppShell {
 
         self.confirm(
             tr!("修复模组依赖"),
-            description,
+            super::shared_warning(instance, description),
             lines,
             button,
             variant,

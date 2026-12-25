@@ -934,9 +934,21 @@ impl AppShell {
         true
     }
 
+    /// A nested page replaces its trigger. Leave focus on the stable shell so
+    /// keyboard navigation still works after the outgoing button is unmounted.
+    pub(super) fn move_detail_page(
+        &mut self,
+        offset: gpui_kit::Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.page_focus.focus(window, cx);
+        self.page_motion = Some(PageMotion::slide_from(offset));
+    }
+
     pub(super) fn step_back_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.detail.tab == DetailTab::Mods
-            && (self.dismiss_mod_audit(cx) || self.clear_mod_selection(cx))
+            && (self.dismiss_mod_audit(window, cx) || self.clear_mod_selection(cx))
         {
             return;
         }
@@ -1186,7 +1198,13 @@ impl AppShell {
                 spacious,
                 cx,
             )),
-            DetailTab::Mods => self.mods_page(page, instance, short, cx),
+            DetailTab::Mods => self.mod_workspace(
+                page,
+                instance,
+                None,
+                layout.width < px(820.) * scale || safe_height < px(510.) * scale,
+                cx,
+            ),
             DetailTab::Content => self.content_page(page, instance, short, cx),
             DetailTab::Tools => self.tools_page(page, id, layout, spacious, cx),
             DetailTab::Logs => self.instance_logs(page, id, compact_header, short, cx),

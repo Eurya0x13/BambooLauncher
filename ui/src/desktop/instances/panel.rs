@@ -14,7 +14,6 @@ pub(super) const PANEL_INSET: f32 = if cfg!(target_os = "android") {
 #[cfg(target_os = "android")]
 const STAGE_ROW_INSET: f32 = logical::SPACE_TIGHT;
 
-#[cfg(target_os = "android")]
 pub(super) fn panel_rule(cx: &App) -> Div {
     div()
         .flex_shrink_0()

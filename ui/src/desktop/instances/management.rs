@@ -2,7 +2,7 @@
 use super::*;
 use crate::desktop::widgets::menu;
 use gpui_kit::{AnyElement, ClipboardItem, MouseButton};
-use mods::ModAction;
+use mods::{ModAction, ModRequest};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy)]
@@ -70,6 +70,16 @@ impl Command {
 }
 
 impl Target {
+    pub(super) fn reveal(
+        self,
+        instance: ItemId,
+        view: &mut AppShell,
+        window: &mut Window,
+        cx: &mut Context<AppShell>,
+    ) {
+        self.run(instance, Command::File, view, window, cx);
+    }
+
     pub(super) fn wrap(
         self,
         instance: ItemId,
@@ -128,11 +138,17 @@ impl Target {
                     let (label, icon) = action.label();
                     let owner = owner.clone();
 
-                    menu::entry(
+                    let danger = action == Command::Remove;
+                    let files = i != 0 && action == Command::CopyName;
+                    menu::item(
                         i,
-                        label,
-                        icon,
-                        action == Command::Remove,
+                        label.into(),
+                        menu::Kind::Action {
+                            glyph: icon,
+                            detail: None,
+                            danger,
+                            divider: danger || (!cfg!(target_os = "android") && files),
+                        },
                         popup.clone(),
                         cx,
                         move |window, cx| {
@@ -287,7 +303,7 @@ impl Target {
                     Remove => ModAction::Remove,
                     _ => return,
                 };
-                view.apply_mod_action(id, kind, Some(mid), window, cx);
+                view.apply_mod_action(id, ModRequest::One(kind, mid), window, cx);
             }
             (Self::Asset(aid), Remove) => view.remove_content(id, aid, window, cx),
             (Self::World(wid), Packs) => {
