@@ -52,13 +52,6 @@ impl Project {
     ) {
         view.resources.quick = false;
 
-        if view.resources.pane == Pane::Results {
-            view.resources.pane = Pane::Detail;
-            view.resources.filters_expanded = false;
-            view.resources.wheel.set(None);
-            view.page_motion = Some(PageMotion::slide_from(SPACE_S3));
-            cx.notify();
-        }
         match self {
             Self::Modrinth(id) => view.select_modrinth_project(id.clone(), refresh, window, cx),
             Self::CurseForge(id) => view.select_curseforge_project(*id, refresh, window, cx),
@@ -78,8 +71,6 @@ impl Project {
         owner: WeakEntity<AppShell>,
         item: &ResourceRow<'_>,
         row: impl IntoElement + 'static,
-        opacity: f32,
-        inset: Option<Pixels>,
     ) -> AnyElement {
         let selected = item.selected;
         let name = item.title.to_owned();
@@ -89,9 +80,9 @@ impl Project {
             .tile()
             .full_width()
             .variant(ButtonVariant::Ghost)
-            .surface_opacity(opacity)
-            .selected_row(selected)
-            .when_some(inset, |button, inset| button.padding(inset, px(0.)))
+            .surface_opacity(if selected { 0. } else { 1. })
+            .when(selected, |button| button.selected_in_content(true))
+            .padding(SPACE_S0, SPACE_S0)
             .on_click(move |_, window, cx| {
                 let _ = click_owner.update(cx, |view, cx| project.select(view, false, window, cx));
             });
@@ -197,16 +188,6 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn narrow_results_open_only_on_demand_and_keep_detail_on_redraw() {
-        use super::super::Pane;
-        assert_eq!(Pane::Split.resize(true), Pane::Results);
-        assert_eq!(Pane::Results.resize(true), Pane::Results);
-        assert_eq!(Pane::Detail.resize(true), Pane::Detail);
-        assert_eq!(Pane::Detail.resize(false), Pane::Split);
-        assert_eq!(Pane::Results.resize(false), Pane::Split);
-    }
-
     #[test]
     fn project_links_are_scoped_to_the_source_and_category() {
         use ResourceKind::*;

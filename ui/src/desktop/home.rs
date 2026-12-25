@@ -744,7 +744,7 @@ impl AppShell {
                     .h(px(m.height))
                     .id("landscape-home")
                     .role(Role::Main)
-                    .child(self.home_bar(m, false, window, cx))
+                    .child(self.home_bar(m, window, cx))
                     .child(body),
             )
     }

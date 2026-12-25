@@ -1,15 +1,11 @@
 use std::{sync::Arc, time::Instant};
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, IntoElement, ParentElement as _, Stateful, Styled as _, Window,
-    div,
+    AnyElement, App, Context, Div, IntoElement, ParentElement as _, Styled as _, Window, div,
 };
 
 use crate::{
-    design_system::{
-        Button, ButtonVariant, Choice, ControlSize, IconName, StatusTone, palette, scrollable,
-        select_field_on, status, tokens::*,
-    },
+    design_system::{Button, ButtonVariant, Choice, ControlSize, StatusTone, status, tokens::*},
     minecraft::{
         modrinth::{self, ContentKind, ProjectType},
         pack_games,
@@ -18,10 +14,8 @@ use crate::{
 
 use super::{
     super::{
-        assets::resource_mark,
         model::{Instance, WorldSave},
-        page_scaffold::{PageActivity, PageScaffold},
-        widgets::{column, empty, field_row, labels, muted, reset_scroll, row},
+        widgets::{column, empty, muted, row},
     },
     AppShell, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE, SearchAction, Sort,
     install::InstallIssue,
@@ -47,7 +41,6 @@ impl AppShell {
                 match versions {
                     Ok(versions) => {
                         view.resources.remote.game_versions = versions;
-                        view.resources.remote.version_labels.get_mut().take();
                         if view.resources.source() == ResourceSource::Modrinth
                             && view.resources.kind != ResourceKind::Pack
                         {
@@ -123,7 +116,6 @@ impl AppShell {
                 entry.status = match result {
                     Ok((catalog, index)) => {
                         remote.game_versions = catalog;
-                        remote.version_labels.get_mut().take();
                         entry.games = index.supported().map(str::to_owned).collect();
                         Remote::Ready(())
                     }
@@ -136,11 +128,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn pack_game_feedback(
-        &self,
-        page: &mut PageScaffold,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn pack_game_retry(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if self.resources.kind != ResourceKind::Pack {
             return None;
         }
@@ -150,7 +138,6 @@ impl AppShell {
             return None;
         }
         match entry.map(|entry| &entry.status) {
-            Some(Remote::Ready(())) => None,
             Some(Remote::Failed(_)) => Some(
                 row()
                     .child(status(tr!("读取整合包版本失败"), StatusTone::Danger, cx))
@@ -165,21 +152,8 @@ impl AppShell {
                     )
                     .into_any_element(),
             ),
-            Some(Remote::Loading) => {
-                page.add_activity(PageActivity::new(
-                    "pack-games-loading",
-                    tr!("正在读取整合包支持的版本…"),
-                ));
-                None
-            }
-            Some(Remote::Idle) | None => None,
+            _ => None,
         }
-    }
-
-    /// The scene panel reports only a failed read of the pack versions.
-    pub(super) fn pack_game_retry(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let mut page = PageScaffold::new("pack-games", "", SPACE_S1);
-        self.pack_game_feedback(&mut page, cx)
     }
 
     pub(super) fn refresh_modrinth_search(
@@ -225,7 +199,6 @@ impl AppShell {
         }
         state.release_icons(cx);
         self.resources.results_shown = None;
-        self.resources.detail_changed = None;
         state.key = Some(search.clone());
         state.results = Remote::Loading;
         state.project = None;
@@ -263,7 +236,7 @@ impl AppShell {
                     Err(error) => Remote::Failed(format!("{error:#}")),
                 };
                 view.resources.results_shown = first.as_ref().map(|_| Instant::now());
-                if view.resources.pane == super::Pane::Split
+                if !view.compact_resources(window)
                     && let Some(first) = first
                 {
                     view.select_modrinth_project(first, false, window, cx);
@@ -284,18 +257,18 @@ impl AppShell {
     ) {
         let state = &mut self.resources.remote;
         if !retry && state.project.as_deref() == Some(&project) {
+            state.project = None;
+            state.versions_task = None;
+            self.resources.wheel.set(None);
+            cx.notify();
             return;
         }
         let Some(search) = state.key.clone() else {
             return;
         };
-        self.resources.detail_changed = (state.project.is_some() && !retry).then(Instant::now);
         state.project = Some(project.clone());
-        state.expanded_versions = None;
-        state.version_labels.get_mut().take();
         state.versions = Remote::Loading;
-        self.resources.shown_versions = super::VERSION_STEP;
-        reset_scroll(&self.resources.inspector_scroll);
+        self.resources.picker = Default::default();
         self.resources.release.update(cx, |field, cx| {
             field.set_items(Vec::new(), window, cx);
             field.set_selected_value(&None, window, cx);
@@ -366,12 +339,10 @@ impl AppShell {
 
     pub(super) fn modrinth_results(
         &self,
-        compact: bool,
-        edge: gpui_kit::Pixels,
+        layout: super::stage::ListLayout,
         cx: &Context<Self>,
     ) -> (Option<super::ResourcePager>, Div) {
         let resource = self.resources.kind;
-        let kind = resource.modrinth().expect("Modrinth category");
         let label = resource.label();
         let state = &self.resources.remote;
         let list = column().gap(SPACE_S2);
@@ -379,7 +350,7 @@ impl AppShell {
             Remote::Idle | Remote::Loading => {
                 return (
                     None,
-                    super::skeleton::results(tr!("正在搜索 Modrinth…"), compact, cx),
+                    super::skeleton::results(tr!("正在搜索 Modrinth…"), cx),
                 );
             }
             Remote::Failed(error) => {
@@ -415,22 +386,33 @@ impl AppShell {
             hint: None,
         };
         let owner = cx.weak_entity();
-        let surface_opacity = self.appearance.workspace_surface_opacity();
         let list = self.resource_results_list(
             "resource-results",
             tr_format!("{label}列表", label = label),
-            &header,
-            edge,
             move |index, _, cx| {
                 let row = owner.upgrade().and_then(|view| {
-                    let state = &view.read(cx).resources.remote;
+                    let view = view.read(cx);
+                    let state = &view.resources.remote;
                     let Remote::Ready(page) = &state.results else {
                         return None;
                     };
                     let project = page.hits.get(index)?;
                     let id = project.project_id.clone();
                     let owner = owner.clone();
-                    Some(Self::resource_row(
+                    let game = super::stage::latest_game(
+                        project.game_versions.iter().map(String::as_str),
+                        state.key.as_ref().and_then(|s| s.game.as_deref()),
+                    );
+                    let loader = state.key.as_ref().and_then(|s| s.loader).or_else(|| {
+                        super::Loader::ALL.into_iter().find(|loader| {
+                            project
+                                .display_categories
+                                .iter()
+                                .any(|tag| loader.label().eq_ignore_ascii_case(tag))
+                        })
+                    });
+                    let selected = state.project.as_deref() == Some(id.as_str());
+                    Some(super::stage::result_row(
                         ResourceRow {
                             id: &project.project_id,
                             title: &project.title,
@@ -438,18 +420,16 @@ impl AppShell {
                             source: "Modrinth",
                             icon: project_icon(&project.slug),
                             remote_icon: project.icon_url.as_deref(),
-                            labels: project_labels(project, kind),
-                            selected: view.read(cx).resources.pane == super::Pane::Split
-                                && state.project.as_deref() == Some(id.as_str()),
-                            stage: view.read(cx).stage_row_state(
-                                &id,
-                                project.downloads,
-                                state.project.as_deref() == Some(id.as_str()),
-                                cx,
-                            ),
+                            selected,
                         },
-                        compact,
-                        surface_opacity,
+                        view.stage_row_state(
+                            layout,
+                            &id,
+                            project.downloads,
+                            selected,
+                            (game, loader.map(super::Loader::label)),
+                            cx,
+                        ),
                         cx,
                         owner,
                         super::actions::Project::Modrinth(id),
@@ -459,175 +439,6 @@ impl AppShell {
             },
         );
         (Some(header), list)
-    }
-
-    pub(super) fn modrinth_inspector(
-        &self,
-        inspector: Stateful<Div>,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let field_surface = self.appearance.workspace_surface(cx);
-        let resources = &self.resources;
-        let kind = resources.kind.modrinth().expect("Modrinth category");
-        let download_only =
-            kind == ProjectType::Content(ContentKind::DataPack) && resources.world_id(cx).is_none();
-        let label = resources.kind.label();
-        let state = &resources.remote;
-        let Some(project) = state.project() else {
-            return inspector.child(
-                column()
-                    .p(DESKTOP_INSPECTOR_PADDING)
-                    .child(self.detail_section(IconName::Info, tr!("资源详情"), cx))
-                    .child(empty(
-                        tr_format!("选择{label}查看可用版本。", label = label),
-                        cx,
-                    )),
-            );
-        };
-        let mut body = column()
-            .children(
-                (!self.resources.showing_detail())
-                    .then(|| self.detail_section(IconName::Info, tr!("资源详情"), cx)),
-            )
-            .child(
-                row()
-                    .child(resource_mark(
-                        project.icon_url.as_deref(),
-                        project_icon(&project.slug),
-                        RESOURCE_RESULT_THUMBNAIL_SIZE,
-                        cx,
-                    ))
-                    .child(TEXT_H2.apply(div().min_w_0().child(project.title.clone()))),
-            )
-            .child(labels(project_labels(project, kind), false, cx))
-            .child(super::resource_source_details(
-                "Modrinth",
-                project.author.as_deref(),
-                project.downloads,
-                cx,
-            ))
-            .child(muted(project.description.clone(), cx))
-            .children(
-                (kind == ProjectType::Content(ContentKind::DataPack)).then(|| {
-                    select_field_on(
-                        "resource-world",
-                        tr!("目标存档"),
-                        tr!("选择存档"),
-                        &resources.world,
-                        field_surface,
-                        cx,
-                    )
-                }),
-            );
-        match &state.versions {
-            Remote::Idle | Remote::Loading => {
-                body = body.child(super::skeleton::versions(cx));
-            }
-            Remote::Failed(error) => {
-                let project_id = project.project_id.clone();
-                body = body
-                    .child(status(
-                        tr_format!("读取{label}版本失败", label = label),
-                        StatusTone::Danger,
-                        cx,
-                    ))
-                    .child(TEXT_CAPTION.apply(muted(error.clone(), cx)))
-                    .child(
-                        Button::new("retry-modrinth-versions", tr!("重试"))
-                            .tile()
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.select_modrinth_project(project_id.clone(), true, window, cx);
-                            })),
-                    );
-            }
-            Remote::Ready(versions) if versions.is_empty() => {
-                body = body.child(empty(
-                    tr_format!("这个{label}没有匹配当前筛选的可安装版本。", label = label),
-                    cx,
-                ));
-            }
-            Remote::Ready(_) => {
-                body = body.child(select_field_on(
-                    "resource-release",
-                    tr!("版本"),
-                    tr!("选择版本"),
-                    &resources.release,
-                    field_surface,
-                    cx,
-                ));
-            }
-        }
-        let selected = self.picked_modrinth_version(cx);
-        if let Some(release) = selected {
-            body = body.child(
-                div()
-                    .child(self.minecraft_versions(release, cx))
-                    .children(match kind {
-                        ProjectType::Content(ContentKind::Shader) => Some(field_row(
-                            tr!("所需光影加载器"),
-                            shader_requirement(release),
-                            cx,
-                        )),
-                        ProjectType::Content(ContentKind::ResourcePack | ContentKind::DataPack) => {
-                            None
-                        }
-                        _ => Some(field_row(
-                            tr!("加载器"),
-                            release.loaders.join(tr!("、")),
-                            cx,
-                        )),
-                    })
-                    .child(field_row(
-                        tr!("发布日期"),
-                        release
-                            .date_published
-                            .split('T')
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        cx,
-                    ))
-                    .children(release.download_file(kind).map(|file| {
-                        field_row(
-                            tr!("文件大小"),
-                            format!("{:.1} MiB", file.size as f64 / 1_048_576.),
-                            cx,
-                        )
-                    }))
-                    .children(
-                        (kind == ProjectType::Content(ContentKind::Shader)).then(|| {
-                            TEXT_CAPTION
-                                .apply(muted(shader_hint(release), cx))
-                                .pt(SPACE_S2)
-                        }),
-                    ),
-            );
-        }
-        let issue = selected.and_then(|version| self.modrinth_issue(kind, version, cx));
-        let pack_job = selected
-            .filter(|_| kind == ProjectType::Pack)
-            .and_then(|version| self.pack_download(&version.id));
-        inspector
-            .child(
-                scrollable(
-                    "resource-inspector-scroll",
-                    &resources.inspector_scroll,
-                    super::state_feedback(
-                        self.resources.detail_changed,
-                        body.p(DESKTOP_INSPECTOR_PADDING),
-                    ),
-                )
-                .flex_1(),
-            )
-            .children(selected.map(|_| {
-                self.resource_install_footer(
-                    issue.as_ref(),
-                    pack_job,
-                    download_only,
-                    cx,
-                    Self::install_modrinth_selection,
-                )
-            }))
     }
 
     pub(super) fn modrinth_issue(
@@ -681,82 +492,6 @@ impl AppShell {
             .selected_value()
             .and_then(Option::as_deref)?;
         self.resources.remote.release(id)
-    }
-
-    fn minecraft_versions(&self, release: &modrinth::Version, cx: &Context<Self>) -> Div {
-        let state = &self.resources.remote;
-        let mut labels = state.version_labels.borrow_mut();
-        if labels.as_ref().is_some_and(|(id, _)| id != &release.id) {
-            *labels = None;
-        }
-        let (_, display) = labels.get_or_insert_with(|| {
-            (
-                release.id.clone(),
-                state.game_versions.supported_labels(&release.game_versions),
-            )
-        });
-        let expanded = state.expanded_versions.as_deref() == Some(release.id.as_str());
-        let id = release.id.clone();
-        let releases = if display.releases.is_empty() {
-            vec!["—".to_owned()]
-        } else {
-            display.releases.clone()
-        };
-        div()
-            .child(field_row(
-                tr!("Minecraft 版本"),
-                version_tokens(releases),
-                cx,
-            ))
-            .children((!display.special.is_empty()).then(|| {
-                let summary = display
-                    .special
-                    .iter()
-                    .map(|(kind, versions)| tr_format!("{} {} 个", kind.label(), versions.len()))
-                    .collect();
-                column()
-                    .gap(SPACE_S2)
-                    .py(SPACE_S2)
-                    .border_b(STROKE_DIVIDER)
-                    .border_color(palette(cx).border)
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(TEXT_DETAIL.apply(muted(tr!("特殊版本"), cx)))
-                            .child(
-                                Button::new(
-                                    "resource-special-versions",
-                                    if expanded {
-                                        tr!("收起")
-                                    } else {
-                                        tr!("展开")
-                                    },
-                                )
-                                .tile()
-                                .size(ControlSize::Small)
-                                .variant(ButtonVariant::Ghost)
-                                .selected(expanded)
-                                .on_click(cx.listener(
-                                    move |view, _, _, cx| {
-                                        let state = &mut view.resources.remote;
-                                        state.expanded_versions = (!expanded).then(|| id.clone());
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    )
-                    .child(TEXT_CAPTION.apply(version_tokens(summary)))
-                    .children(expanded.then(|| {
-                        column().gap(SPACE_S2).children(display.special.iter().map(
-                            |(kind, versions)| {
-                                column()
-                                    .gap(SPACE_S1)
-                                    .child(TEXT_CAPTION.apply(muted(kind.label(), cx)))
-                                    .child(TEXT_DETAIL.apply(version_tokens(versions.clone())))
-                            },
-                        ))
-                    }))
-            }))
     }
 
     fn mod_target(&self, version: &modrinth::Version, cx: &App) -> Result<&Instance, InstallIssue> {

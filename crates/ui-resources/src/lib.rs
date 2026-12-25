@@ -18,10 +18,8 @@ use bamboo_ui_model::{
     catalog::ResourceKind,
     model::{Instance, ItemId, Library, WorldSave},
 };
-use bamboo_ui_widgets::{column, muted, row};
-use gpui_kit::{
-    App, Div, Entity, ListState, ParentElement as _, Pixels, ScrollHandle, Styled as _, Window, px,
-};
+use bamboo_ui_widgets::{column, row};
+use gpui_kit::{App, Entity, ListState, Pixels, Window, px};
 use std::{
     cell::{Cell, RefCell},
     cmp::Reverse,
@@ -79,43 +77,6 @@ impl ResourceBrowser {
             self.wheel.set(None);
         }
     }
-}
-
-pub fn resource_source_details<'a>(
-    source: &str,
-    authors: impl IntoIterator<Item = &'a str>,
-    downloads: Option<u64>,
-    cx: &App,
-) -> Div {
-    let authors = authors
-        .into_iter()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .collect::<Vec<_>>()
-        .join(tr!("、"));
-    column()
-        .gap(SPACE_S1)
-        .child(TEXT_CAPTION.apply(muted(source.to_owned(), cx)))
-        .children((!authors.is_empty() || downloads.is_some()).then(|| {
-            row()
-                .items_baseline()
-                .flex_wrap()
-                .gap_x(SPACE_S3)
-                .gap_y(SPACE_S1)
-                .children((!authors.is_empty()).then(|| {
-                    TEXT_CAPTION.apply(
-                        muted(tr_format!("作者 {authors}", authors = authors), cx)
-                            .min_w_0()
-                            .max_w_full(),
-                    )
-                }))
-                .children(downloads.map(|count| {
-                    TEXT_CAPTION.apply(
-                        muted(tr_format!("下载 {} 次", group_digits(count)), cx)
-                            .whitespace_nowrap(),
-                    )
-                }))
-        }))
 }
 
 pub fn group_digits(count: u64) -> String {
@@ -190,8 +151,26 @@ pub enum SearchAction {
     Retry,
 }
 
-pub const VERSION_STEP: usize = 20;
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// Project-local state. The actual release ID remains in ResourceBrowser::release.
+pub struct VersionPicker {
+    pub expanded: bool,
+    pub game: Option<String>,
+    pub games_scroll: gpui_kit::UniformListScrollHandle,
+    pub files_scroll: gpui_kit::UniformListScrollHandle,
+}
+
+impl Default for VersionPicker {
+    fn default() -> Self {
+        Self {
+            expanded: false,
+            game: None,
+            games_scroll: gpui_kit::UniformListScrollHandle::new(),
+            files_scroll: gpui_kit::UniformListScrollHandle::new(),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct ResourceOrigin {
@@ -236,26 +215,7 @@ pub fn sync_menu<T: Clone + PartialEq + 'static>(
     });
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub enum Pane {
-    #[default]
-    Split,
-    Results,
-    Detail,
-}
-
-impl Pane {
-    pub fn resize(self, narrow: bool) -> Self {
-        match (self, narrow) {
-            (_, false) => Self::Split,
-            (Self::Split, true) => Self::Results,
-            _ => self,
-        }
-    }
-}
-
 pub struct ResourceBrowser {
-    pub pane: Pane,
     pub kind: ResourceKind,
     pub menu_items: ResourceMenuItems,
     pub filters_expanded: bool,
@@ -274,13 +234,10 @@ pub struct ResourceBrowser {
     pub curseforge: curseforge_browser::CurseForgeBrowser,
     pub results_scroll: ListState,
     pub wheel: Rc<Cell<Option<WheelSlide>>>,
-    pub inspector_scroll: ScrollHandle,
     pub results_shown: Option<Instant>,
-    pub detail_changed: Option<Instant>,
     /// A row asked to install before its versions were known.
     pub quick: bool,
-    /// Every newly selected project starts with one short page of versions.
-    pub shown_versions: usize,
+    pub picker: VersionPicker,
 }
 
 impl ResourceBrowser {
@@ -334,18 +291,7 @@ impl ResourceBrowser {
         self.reset_result_rows(0);
     }
 
-    pub fn adapt_panes(&mut self, narrow: bool) {
-        self.pane = self.pane.resize(narrow);
-    }
-
-    pub fn showing_detail(&self) -> bool {
-        self.pane == Pane::Detail
-    }
-
     pub fn reset_result_rows(&mut self, count: usize) {
-        if self.showing_detail() {
-            self.pane = Pane::Results;
-        }
         self.wheel.set(None);
         self.results_scroll.reset(count);
     }
@@ -379,6 +325,10 @@ impl ResourceBrowser {
     pub fn set_filters_default(&self, window: &mut Window, cx: &mut App) {
         self.query
             .update(cx, |field, cx| field.set_value("", window, cx));
+        self.set_filter_choices_default(window, cx);
+    }
+
+    pub fn set_filter_choices_default(&self, window: &mut Window, cx: &mut App) {
         self.game.update(cx, |field, cx| {
             field.set_selected_value(&GameFilter::Follow, window, cx)
         });
@@ -425,7 +375,7 @@ impl ResourceBrowser {
             .filter(|&id| library.instance(id).is_some())
             .or(library.home)
             .or_else(|| library.instances.first().map(|instance| instance.id));
-        let items = library
+        let mut items = library
             .instances
             .iter()
             .map(|instance| {
@@ -439,7 +389,10 @@ impl ResourceBrowser {
                     ),
                 )
             })
-            .collect();
+            .collect::<Vec<_>>();
+        if items.is_empty() {
+            items.push(Choice::localized(None, "无可选实例"));
+        }
         sync_menu(
             &self.target,
             &self.menu_items.targets,
@@ -577,33 +530,22 @@ impl ResourceBrowser {
         if target.is_some() {
             game_choices.push(Choice::localized(GameFilter::All, "全部版本"));
         }
-        let mut games: Vec<_> = if source == ResourceSource::CurseForge {
-            self.curseforge
-                .games(
-                    curseforge_browser::project_type(self.kind),
-                    self.search_loader(library, cx),
-                )
-                .collect()
+        if source == ResourceSource::CurseForge {
+            let games = self.curseforge.games(
+                curseforge_browser::project_type(self.kind),
+                self.search_loader(library, cx),
+            );
+            game_choices.extend(version_choices(games));
         } else if self.kind == ResourceKind::Pack {
-            self.remote
-                .pack_game_options(self.search_loader(library, cx))
-                .to_vec()
+            let games = self
+                .remote
+                .pack_game_options(self.search_loader(library, cx));
+            game_choices.extend(version_choices(games.iter().map(String::as_str)));
         } else {
-            library
-                .instances
-                .iter()
-                .map(|instance| instance.version.clone())
-                .chain(self.remote.game_versions.names.iter().cloned())
-                .collect()
-        };
-        games.sort_unstable_by(|a, b| b.cmp(a));
-        games.dedup();
-        games.sort_by_cached_key(|game| Reverse(version_order(game)));
-        game_choices.extend(
-            games
-                .into_iter()
-                .map(|game| Choice::new(GameFilter::Exact(game.clone()), game)),
-        );
+            let installed = library.instances.iter().map(|item| item.version.as_str());
+            let remote = self.remote.game_versions.names.iter().map(String::as_str);
+            game_choices.extend(version_choices(installed.chain(remote)));
+        }
         sync_menu(
             &self.game,
             &self.menu_items.games,
@@ -620,10 +562,42 @@ impl ResourceBrowser {
     }
 }
 
+fn version_choices<'a>(
+    games: impl Iterator<Item = &'a str>,
+) -> impl Iterator<Item = Choice<GameFilter>> {
+    // Sorting labels first removes duplicates before parsing and breaks numeric ties consistently.
+    let mut labels: Vec<_> = games.collect();
+    labels.sort_unstable_by(|a, b| b.cmp(a));
+    labels.dedup();
+    labels.sort_by_cached_key(|game| Reverse(version_order(game)));
+
+    labels
+        .into_iter()
+        .map(|game| Choice::new(GameFilter::Exact(game.to_owned()), game.to_owned()))
+}
+
 pub fn version_order(version: &str) -> [u32; 3] {
     let mut result = [0; 3];
     for (index, segment) in version.split('.').take(3).enumerate() {
         result[index] = segment.parse().unwrap_or_default();
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_menu_orders_numeric_ties_by_label_and_drops_duplicates() {
+        let names = ["1.9", "1.21.0", "24w40a", "1.21", "1.9", "1.21.1", "24w40b"];
+        let games: Vec<_> = version_choices(names.into_iter())
+            .map(|choice| choice.text().to_string())
+            .collect();
+
+        assert_eq!(
+            games,
+            ["1.21.1", "1.21.0", "1.21", "1.9", "24w40b", "24w40a"]
+        );
+    }
 }

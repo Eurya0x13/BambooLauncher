@@ -88,6 +88,7 @@ pub(crate) struct AppShell {
     pub(super) settings_tab: SettingsTab,
     #[cfg(not(target_os = "android"))]
     pub(super) scope_marker: crate::design_system::NavigationMarker,
+    pub(super) kind_marker: crate::design_system::NavigationMarker,
     pub(super) settings_nav: super::settings::SettingsNav,
     pub(super) settings_scroll: ScrollHandle,
     pub(super) game_settings: GameSettings,
@@ -228,6 +229,7 @@ impl AppShell {
             settings_tab: SettingsTab::default(),
             #[cfg(not(target_os = "android"))]
             scope_marker: Default::default(),
+            kind_marker: Default::default(),
             settings_nav: super::settings::SettingsNav::new(window, cx),
             settings_scroll: ScrollHandle::new(),
             game_settings: GameSettings::new(game_settings),
@@ -395,7 +397,7 @@ impl AppShell {
                 true
             }
             Route::Resources => {
-                if !self.return_to_results(cx) && !self.leave_resources_origin(window, cx) {
+                if !self.leave_resources_origin(window, cx) {
                     self.navigate_back(Route::Home, window, cx);
                 }
 
@@ -642,49 +644,26 @@ impl AppShell {
         ]
     }
 
-    pub(super) fn header_filters(
-        &self,
-        show_filters: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(super) fn header_filters(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let clear_filters = match self.route {
             Route::Instances => self.instance_list.filters_active(cx),
-            Route::Resources if !self.resources.showing_detail() => {
-                self.resources.filters_active(cx)
-            }
+            Route::Resources => self.resources.filters_active(cx),
             _ => false,
         };
 
-        row()
-            .gap_0()
-            .children(show_filters.then(|| {
-                let expanded = self.resources.filters_expanded;
-                let label = if expanded {
-                    tr!("收起筛选")
-                } else {
-                    tr!("展开筛选")
-                };
+        row().gap_0().children(clear_filters.then(|| {
+            Button::topbar_icon("clear-page-filters", tr!("清除筛选"), IconName::FunnelX)
+                .tile()
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.page_focus.focus(window, cx);
 
-                Button::topbar_icon("resource-filter-disclosure", label, IconName::Funnel)
-                    .selected(expanded)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.resources.filters_expanded = !expanded;
-                        cx.notify();
-                    }))
-            }))
-            .children(clear_filters.then(|| {
-                Button::topbar_icon("clear-page-filters", tr!("清除筛选"), IconName::FunnelX)
-                    .tile()
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.page_focus.focus(window, cx);
-
-                        match view.route {
-                            Route::Instances => view.clear_instance_filters(window, cx),
-                            Route::Resources => view.clear_resource_filters(window, cx),
-                            _ => {}
-                        }
-                    }))
-            }))
+                    match view.route {
+                        Route::Instances => view.clear_instance_filters(window, cx),
+                        Route::Resources => view.clear_resource_filters(window, cx),
+                        _ => {}
+                    }
+                }))
+        }))
     }
 }
 
@@ -744,19 +723,7 @@ impl Render for AppShell {
         );
         let compact_header = layout.compact;
         let workspace_width = layout.width;
-        self.resources
-            .adapt_panes(!staged && layout.single_pane_resources(self.appearance.ui_scale()));
-        let show_filters = self.route == Route::Resources
-            && cfg!(target_os = "android")
-            && !self.resources.showing_detail()
-            && (safe_height < COMPACT_RESOURCES_HEIGHT
-                || workspace_width
-                    < RESOURCE_FILTER_MIN_COLUMN_WIDTH * 4. + SPACE_S4 * 3. + gutter * 2.);
-
-        // The instance page owns its disclosure at every width.
-        if self.route == Route::Resources && !show_filters {
-            self.resources.filters_expanded = false;
-        }
+        let stage_resources = self.route == Route::Resources;
 
         if staged {
             self.sync_character(window, cx);
@@ -773,15 +740,7 @@ impl Render for AppShell {
             Route::Detail(id) if staged => self.instance_panel(id, wings, chrome, cx),
             Route::Detail(id) => self.instance_detail(id, layout, safe_height, cx),
             Route::Create => self.create_page(window, chrome, cx),
-            Route::Resources if staged => PageScaffold::new("resources-page", "", px(0.)),
-            Route::Resources => self.resources_page(
-                workspace_width,
-                show_filters,
-                compact_header,
-                gutter,
-                window,
-                cx,
-            ),
+            Route::Resources => PageScaffold::new("resources-page", "", px(0.)),
             Route::Multiplayer if staged => PageScaffold::new("multiplayer", "", px(0.)),
             Route::Multiplayer => self.multiplayer_page(cx),
             Route::Download(id) => self.download_page(id, chrome, window, cx),
@@ -860,7 +819,7 @@ impl Render for AppShell {
             Route::Skins | Route::Accounts if staged => self
                 .accounts_stage(wings, chrome, window, cx)
                 .into_any_element(),
-            Route::Resources if staged => self
+            Route::Resources => self
                 .resources_stage(wings, chrome, window, cx)
                 .into_any_element(),
             Route::Settings => self.settings_stage(chrome, window, cx).into_any_element(),
@@ -874,7 +833,7 @@ impl Render for AppShell {
                 .pr(right)
                 .pt(top)
                 .flex_none()
-                .child(self.home_bar(chrome, show_filters, window, cx))
+                .child(self.home_bar(chrome, window, cx))
         });
         let content = match self.route {
             Route::Instances => self.island_content(),
@@ -1038,6 +997,9 @@ impl Render for AppShell {
             )
             .when(self.route == Route::Instances, |el| {
                 el.on_key_down(cx.listener(Self::instance_keys))
+            })
+            .when(stage_resources, |el| {
+                el.on_key_down(cx.listener(Self::resource_keys))
             })
             .children(home)
             .children(departing)

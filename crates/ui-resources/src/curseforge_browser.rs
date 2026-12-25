@@ -2,7 +2,7 @@ use super::{Loader, modrinth_browser::Remote};
 use bamboo_curseforge::curseforge::{
     self, Category, Client, Project, ProjectType, Release, Search,
 };
-use bamboo_design::design_system::{Choice, SelectFieldState, select_field_on};
+use bamboo_design::design_system::{Choice, SelectFieldState};
 use gpui_kit::{App, Entity, Task, Window};
 use std::{
     collections::{HashMap, HashSet},
@@ -72,31 +72,12 @@ impl CurseForgeBrowser {
         }
     }
 
-    pub fn games(
-        &self,
-        kind: ProjectType,
-        loader: Option<Loader>,
-    ) -> impl Iterator<Item = String> + '_ {
+    pub fn games(&self, kind: ProjectType, loader: Option<Loader>) -> impl Iterator<Item = &str> {
         self.available_games
             .get(&(kind, loader))
             .into_iter()
             .flatten()
-            .cloned()
-    }
-
-    pub fn category_field(
-        &self,
-        background: gpui_kit::Hsla,
-        cx: &App,
-    ) -> impl gpui_kit::IntoElement {
-        select_field_on(
-            "curseforge-category",
-            tr!("分类"),
-            tr!("全部分类"),
-            &self.category,
-            background,
-            cx,
-        )
+            .map(String::as_str)
     }
 
     pub fn category_id(&self, cx: &App) -> Option<u32> {

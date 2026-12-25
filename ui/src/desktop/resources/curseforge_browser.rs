@@ -1,14 +1,9 @@
 use std::{sync::Arc, time::Instant};
 
-use gpui_kit::{
-    App, Context, Div, IntoElement, ParentElement as _, Stateful, Styled as _, Window, div,
-};
+use gpui_kit::{App, Context, Div, IntoElement, ParentElement as _, Styled as _, Window, div};
 
 use crate::{
-    design_system::{
-        Button, ButtonVariant, Choice, IconName, StatusTone, scrollable, select_field_on, status,
-        tokens::*,
-    },
+    design_system::{Button, ButtonVariant, Choice, StatusTone, status, tokens::*},
     minecraft::{
         curseforge::{
             self, Client, PAGE_SIZE, Project, ProjectType, Release, ResourceTarget, Search,
@@ -19,14 +14,14 @@ use crate::{
 };
 
 use super::{
-    super::widgets::{column, empty, field_row, labels, muted, reset_scroll},
+    super::widgets::{column, empty, muted},
     AppShell, Instance, Loader, ResourceKind, ResourceRow, ResourceSource, SEARCH_DEBOUNCE,
     SearchAction, Sort, WorldSave,
     install::{InstallIssue, cached_data_pack},
 };
 
 use bamboo_ui_resources::curseforge_browser::*;
-use bamboo_ui_resources::modrinth_browser::{Remote, version_tokens};
+use bamboo_ui_resources::modrinth_browser::Remote;
 
 impl AppShell {
     fn load_curseforge_pack_games(
@@ -194,7 +189,6 @@ impl AppShell {
         });
         let state = &mut self.resources.curseforge;
         self.resources.results_shown = None;
-        self.resources.detail_changed = None;
         state.key = Some(search.clone());
         state.results = Remote::Loading;
         state.clear_versions();
@@ -236,7 +230,7 @@ impl AppShell {
                 view.resources.reset_result_rows(count);
                 view.resources.refresh_options(&view.library, window, cx);
                 view.resources.results_shown = first.map(|_| Instant::now());
-                if view.resources.pane == super::Pane::Split
+                if !view.compact_resources(window)
                     && let Some(project) = first
                 {
                     view.select_curseforge_project(project, false, window, cx);
@@ -257,17 +251,19 @@ impl AppShell {
     ) {
         let state = &mut self.resources.curseforge;
         if !retry && state.project == Some(id) {
+            state.project = None;
+            state.versions_task = None;
+            self.resources.wheel.set(None);
+            cx.notify();
             return;
         }
         let (Ok(Some(client)), Some(search)) = (&state.client, state.key.clone()) else {
             return;
         };
         let client = client.clone();
-        self.resources.detail_changed = (state.project.is_some() && !retry).then(Instant::now);
         state.project = Some(id);
         state.versions = Remote::Loading;
-        self.resources.shown_versions = super::VERSION_STEP;
-        reset_scroll(&self.resources.inspector_scroll);
+        self.resources.picker = Default::default();
         self.resources.release.update(cx, |field, cx| {
             field.set_items(Vec::new(), window, cx);
             field.set_selected_value(&None, window, cx);
@@ -334,8 +330,7 @@ impl AppShell {
 
     pub(super) fn curseforge_results(
         &self,
-        compact: bool,
-        edge: gpui_kit::Pixels,
+        layout: super::stage::ListLayout,
         cx: &Context<Self>,
     ) -> (Option<super::ResourcePager>, Div) {
         let state = &self.resources.curseforge;
@@ -345,7 +340,7 @@ impl AppShell {
             Remote::Idle | Remote::Loading => {
                 return (
                     None,
-                    super::skeleton::results(tr!("正在搜索 CurseForge…"), compact, cx),
+                    super::skeleton::results(tr!("正在搜索 CurseForge…"), cx),
                 );
             }
             Remote::Failed(error) => {
@@ -395,22 +390,41 @@ impl AppShell {
             );
         }
         let owner = cx.weak_entity();
-        let surface_opacity = self.appearance.workspace_surface_opacity();
         let list = self.resource_results_list(
             "curseforge-results",
             format!("CurseForge {label}"),
-            &header,
-            edge,
             move |index, _, cx| {
                 let row = owner.upgrade().and_then(|view| {
-                    let state = &view.read(cx).resources.curseforge;
+                    let view = view.read(cx);
+                    let state = &view.resources.curseforge;
                     let Remote::Ready(page) = &state.results else {
                         return None;
                     };
                     let project = page.data.get(index)?;
                     let id = project.id;
                     let owner = owner.clone();
-                    Some(Self::resource_row(
+                    let key = state.key.as_ref();
+                    let loader = key.and_then(|s| s.loader);
+                    let game = super::stage::latest_game(
+                        project.games(loader),
+                        key.and_then(|s| s.game.as_deref()),
+                    );
+                    let loader = loader.or_else(|| {
+                        [
+                            Loader::Forge,
+                            Loader::Fabric,
+                            Loader::Quilt,
+                            Loader::NeoForge,
+                        ]
+                        .into_iter()
+                        .find(|&loader| {
+                            project
+                                .games(Some(loader))
+                                .any(|version| Some(version) == game.as_deref())
+                        })
+                    });
+                    let selected = state.project == Some(id);
+                    Some(super::stage::result_row(
                         ResourceRow {
                             id: &id.to_string(),
                             title: &project.name,
@@ -418,22 +432,16 @@ impl AppShell {
                             source: state.label(),
                             icon: None,
                             remote_icon: None,
-                            labels: project
-                                .categories
-                                .iter()
-                                .map(|category| category.name.as_str())
-                                .collect(),
-                            selected: view.read(cx).resources.pane == super::Pane::Split
-                                && state.project == Some(id),
-                            stage: view.read(cx).stage_row_state(
-                                &state.record_id(id),
-                                project.download_count,
-                                state.project == Some(id),
-                                cx,
-                            ),
+                            selected,
                         },
-                        compact,
-                        surface_opacity,
+                        view.stage_row_state(
+                            layout,
+                            &state.record_id(id),
+                            project.download_count,
+                            selected,
+                            (game, loader.map(Loader::label)),
+                            cx,
+                        ),
                         cx,
                         owner,
                         super::actions::Project::CurseForge(id),
@@ -443,145 +451,6 @@ impl AppShell {
             },
         );
         (Some(header), list)
-    }
-
-    pub(super) fn curseforge_inspector(
-        &self,
-        inspector: Stateful<Div>,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let field_surface = self.appearance.workspace_surface(cx);
-        let state = &self.resources.curseforge;
-        let kind = project_type(self.resources.kind);
-        let label = self.resources.kind.label();
-        let is_data_pack = kind == ProjectType::Content(ContentKind::DataPack);
-        let Some(project) = state.project() else {
-            return inspector.child(
-                column()
-                    .p(DESKTOP_INSPECTOR_PADDING)
-                    .child(self.detail_section(IconName::Info, tr!("资源详情"), cx))
-                    .child(empty(
-                        tr_format!("选择{label}查看可用版本。", label = label),
-                        cx,
-                    )),
-            );
-        };
-        let mut body = column()
-            .children(
-                (!self.resources.showing_detail())
-                    .then(|| self.detail_section(IconName::Info, tr!("资源详情"), cx)),
-            )
-            .child(TEXT_H2.apply(div().child(project.name.clone())))
-            .child(labels(
-                project
-                    .categories
-                    .iter()
-                    .map(|category| category.name.as_str()),
-                false,
-                cx,
-            ))
-            .child(super::resource_source_details(
-                state.label(),
-                project.authors.iter().map(|author| author.name.as_str()),
-                project.download_count,
-                cx,
-            ))
-            .child(muted(project.summary.clone(), cx))
-            .children(is_data_pack.then(|| {
-                select_field_on(
-                    "resource-world",
-                    tr!("目标存档"),
-                    tr!("选择存档"),
-                    &self.resources.world,
-                    field_surface,
-                    cx,
-                )
-            }));
-        body = match &state.versions {
-            Remote::Idle | Remote::Loading => body.child(super::skeleton::versions(cx)),
-            Remote::Failed(error) => {
-                let id = project.id;
-                body.child(status(
-                    tr!("读取 CurseForge 版本失败"),
-                    StatusTone::Danger,
-                    cx,
-                ))
-                .child(TEXT_CAPTION.apply(muted(error.clone(), cx)))
-                .child(
-                    Button::new("retry-curseforge-files", tr!("重试"))
-                        .tile()
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.select_curseforge_project(id, true, window, cx)
-                        })),
-                )
-            }
-            Remote::Ready(versions) if versions.is_empty() => body.child(empty(
-                tr_format!("这个{label}没有匹配当前筛选的可安装版本。", label = label),
-                cx,
-            )),
-            Remote::Ready(_) => body.child(select_field_on(
-                "curseforge-release",
-                tr!("版本"),
-                tr!("选择版本"),
-                &self.resources.release,
-                field_surface,
-                cx,
-            )),
-        };
-        let release = self.curseforge_release(cx);
-        if let Some(file) = release {
-            body = body.child(
-                div()
-                    .child(field_row(
-                        tr!("版本标签"),
-                        version_tokens(file.game_versions.clone()),
-                        cx,
-                    ))
-                    .children(
-                        (kind == ProjectType::Content(ContentKind::Shader)).then(|| {
-                            field_row(tr!("所需光影加载器"), shader_requirement(file), cx)
-                        }),
-                    )
-                    .child(field_row(
-                        tr!("发布日期"),
-                        file.file_date
-                            .split('T')
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        cx,
-                    ))
-                    .child(field_row(
-                        tr!("文件大小"),
-                        format!("{:.1} MiB", file.size as f64 / 1_048_576.),
-                        cx,
-                    )),
-            );
-        }
-        inspector
-            .child(
-                scrollable(
-                    "resource-inspector-scroll",
-                    &self.resources.inspector_scroll,
-                    super::state_feedback(
-                        self.resources.detail_changed,
-                        body.p(DESKTOP_INSPECTOR_PADDING),
-                    ),
-                )
-                .flex_1(),
-            )
-            .children(release.map(|file| {
-                let issue = self.curseforge_issue(project, file, cx);
-                self.resource_install_footer(
-                    issue.as_ref(),
-                    (kind == ProjectType::Pack)
-                        .then(|| self.curseforge_pack_download(file.id))
-                        .flatten(),
-                    is_data_pack && self.resources.world_id(cx).is_none(),
-                    cx,
-                    Self::install_curseforge_selection,
-                )
-            }))
     }
 
     pub(super) fn curseforge_issue(

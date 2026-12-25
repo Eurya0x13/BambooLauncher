@@ -1,42 +1,15 @@
-use gpui_kit::{Context, ParentElement as _, PathPromptOptions, Styled as _, Window};
+use gpui_kit::{Context, PathPromptOptions, Window};
 
 use crate::{
-    design_system::{Button, ButtonState, ButtonVariant, ControlSize, IconName, tokens::*},
+    design_system::{ButtonState, ButtonVariant, IconName},
     desktop::widgets::menu,
     minecraft::world::{WorldRequest, WorldSource},
 };
 
 use super::stage::chip_face;
-use super::{AppShell, ItemId, ResourceKind, Route, row};
+use super::{AppShell, ItemId, ResourceKind, Route};
 
 impl AppShell {
-    pub(super) fn world_import_actions(&self, cx: &Context<Self>) -> gpui_kit::Div {
-        let target = self.resources.target(&self.library, cx);
-        let disabled = target
-            .is_none_or(|instance| instance.directory.is_none() || self.instance_busy(instance.id));
-
-        row()
-            .gap(SPACE_S2)
-            .child(
-                Button::new("world-import-zip", tr!("导入 ZIP"))
-                    .tile()
-                    .size(ControlSize::Medium)
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(disabled))
-                    .on_click(
-                        cx.listener(|view, _, window, cx| view.pick_world(false, window, cx)),
-                    ),
-            )
-            .child(
-                Button::new("world-import-folder", tr!("导入存档文件夹"))
-                    .tile()
-                    .size(ControlSize::Medium)
-                    .variant(ButtonVariant::Outline)
-                    .state(ButtonState::disabled_if(disabled))
-                    .on_click(cx.listener(|view, _, window, cx| view.pick_world(true, window, cx))),
-            )
-    }
-
     pub(super) fn world_import_menu(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
         let target = self.resources.target(&self.library, cx);
         let ready =

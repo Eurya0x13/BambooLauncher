@@ -135,6 +135,7 @@ pub(super) fn bar_title(route: Route) -> Option<&'static str> {
         Route::Instances
         | Route::Detail(_)
         | Route::Create
+        | Route::Resources
         | Route::Multiplayer
         | Route::Settings => Some(route.title()),
         _ => None,
@@ -338,7 +339,6 @@ impl AppShell {
     pub(in crate::desktop) fn home_bar(
         &mut self,
         m: Layout,
-        show_filters: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -347,7 +347,7 @@ impl AppShell {
         // The label names the page, so wide phones use the same icon strip.
         let icons = PhoneBar::applies(m) || m.width < 900. * m.scale;
         let tight = m.width < 500. * m.scale;
-        let phone_bar = PhoneBar::new(m).filter(|_| self.route != Route::Resources);
+        let phone_bar = PhoneBar::new(m);
         let (logo, sensor) = motion_zone("home-logo", 600, window, cx);
         let logo_size = if compact { 1.13 } else { 1.48 };
         let brand = row()
@@ -439,9 +439,8 @@ impl AppShell {
         let tools = row()
             .gap(if tight { SPACE_S0 } else { SPACE_MICRO })
             .when(
-                self.route == Route::Resources
-                    || (!cfg!(target_os = "android") && self.route != Route::Home),
-                |el| el.child(self.header_filters(show_filters, cx)),
+                !cfg!(target_os = "android") && self.route != Route::Home,
+                |el| el.child(self.header_filters(cx)),
             )
             .children(tasks)
             .when(!tight, |el| {
@@ -495,7 +494,7 @@ impl AppShell {
         let pad = if tight { 5. } else { m.inset };
         let room = (m.width - 2. * pad - nav_width - 8.) * 0.5;
         let min_side = if compact { 228. } else { 370. };
-        let actions = (f32::from(busy) + f32::from(show_filters)) * (side + 2.);
+        let actions = f32::from(busy) * (side + 2.);
         let center = !tight && room >= (min_side + actions).max(210. * m.scale);
         let lanes = match phone_bar {
             Some(bar) => Some((bar.brand, bar.tools)),
@@ -514,7 +513,7 @@ impl AppShell {
             .pr(px(pad))
             .gap(SPACE_S1)
             .justify_between()
-            .when(!tight || !show_filters, |el| el.child(brand))
+            .child(brand)
             .child(nav)
             .child(tools)
     }

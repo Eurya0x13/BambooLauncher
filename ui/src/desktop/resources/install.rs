@@ -1,15 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{App, Context, Div, ParentElement as _, Styled as _, Window};
-
-use crate::{
-    design_system::{Button, ButtonState, ButtonVariant, StatusTone, progress, status, tokens::*},
-    minecraft::modrinth::{ContentKind, PackDirectory},
-};
-
-use crate::desktop::staging::stage_action;
-
-use super::{AppShell, Instance, ItemId, Route, WorldSave, column, row};
+use super::{AppShell, Instance, ItemId, Route, WorldSave};
+use crate::minecraft::modrinth::{ContentKind, PackDirectory};
+use gpui_kit::App;
 
 pub(super) enum InstallIssue {
     Target,
@@ -75,97 +68,6 @@ impl AppShell {
             .origin
             .filter(|origin| origin.instance == id)
             .map_or(Route::Instances, |origin| origin.return_route)
-    }
-
-    pub(super) fn resource_install_footer(
-        &self,
-        issue: Option<&InstallIssue>,
-        pack_job: Option<ItemId>,
-        download_only: bool,
-        cx: &Context<Self>,
-        install: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> Div {
-        let installed = matches!(issue, Some(InstallIssue::ProjectInstalled));
-        let action = match (installed, download_only) {
-            (true, true) => tr!("已下载"),
-            (true, false) => tr!("已安装"),
-            (false, true) => tr!("下载到实例"),
-            (false, false) => self.resources.kind.install_action(),
-        };
-        let footer = column()
-            .gap(SPACE_S2)
-            .flex_shrink_0()
-            .px(DESKTOP_INSPECTOR_PADDING)
-            .py(SPACE_S3)
-            .border_t(STROKE_DIVIDER)
-            .border_color(self.appearance.workspace_divider(cx));
-        let job = pack_job.or_else(|| {
-            matches!(issue, Some(InstallIssue::Busy))
-                .then(|| self.resources.target_id(cx))
-                .flatten()
-        });
-
-        if let Some((id, (label, tone, fraction))) =
-            job.and_then(|id| self.download_feedback(id).map(|feedback| (id, feedback)))
-        {
-            let action = if matches!(tone, StatusTone::Danger) {
-                tr!("查看错误")
-            } else {
-                tr!("查看进度")
-            };
-
-            let caption = fraction.map_or(label.clone(), |fraction| {
-                format!("{label} - {:.0}%", fraction * 100.)
-            });
-            return footer
-                .child(status(caption, tone, cx))
-                .children(fraction.map(|fraction| {
-                    progress("resource-download-bar", tr!("下载文件进度"), fraction, cx)
-                        .h(INSTALL_TILE_METER_HEIGHT)
-                }))
-                .child(
-                    row().justify_end().child(
-                        Button::new("resource-download-status", action)
-                            .tile()
-                            .variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.open_download(id, window, cx)
-                            })),
-                    ),
-                );
-        }
-
-        let staged = self.appearance.staged;
-        let ready = issue.is_none();
-        let button = if staged {
-            stage_action("resource-install", action, installed, ready, cx)
-        } else {
-            Button::new("resource-install", action)
-                .tile()
-                .variant(ButtonVariant::Primary)
-        };
-
-        footer
-            .children(issue.map(|issue| {
-                status(
-                    issue.message(),
-                    if installed {
-                        StatusTone::Success
-                    } else {
-                        StatusTone::Warning
-                    },
-                    cx,
-                )
-            }))
-            .child(
-                row().justify_end().child(
-                    button
-                        .state(ButtonState::disabled_if(issue.is_some()))
-                        .on_click(
-                            cx.listener(move |view, _, window, cx| install(view, window, cx)),
-                        ),
-                ),
-            )
     }
 }
 

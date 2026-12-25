@@ -229,6 +229,11 @@ fn phone_settings(free: f32) -> (f32, f32) {
     (rail, free - rail - 16.)
 }
 
+/// The phone catalog leaves a touchable strip of the scene beside the list.
+fn phone_resources(free: f32) -> f32 {
+    (free * 0.82).clamp(469., 855.).min(free - 72.)
+}
+
 /// The room controls and the live players share the phone equally.
 fn phone_multiplayer(free: f32) -> f32 {
     (free * 0.5).clamp(315., 520.)
@@ -266,12 +271,30 @@ impl Wings {
     }
 
     fn resources(width: f32, scale: f32) -> Self {
-        Self::split(width, scale, |free| {
-            (
-                (free * 0.456).clamp(540., 700.),
-                (free * 0.265).clamp(320., 420.),
-            )
-        })
+        if cfg!(target_os = "android") {
+            return Self::split(width, scale, |free| (phone_resources(free), 0.));
+        }
+
+        let w = width / scale;
+        let inset = if w <= 930. {
+            18.
+        } else if w <= 1240. {
+            24.
+        } else {
+            40.
+        };
+        let river = if w <= 930. {
+            92.
+        } else {
+            ((w - 880.) * 0.46 + 104.).clamp(104., 440.)
+        };
+
+        Self {
+            inset: inset * scale,
+            left: (w - inset - river) * scale,
+            right: 0.,
+            scale,
+        }
     }
 
     fn accounts(width: f32, scale: f32) -> Self {
@@ -411,7 +434,7 @@ impl AppShell {
         #[cfg(not(target_os = "android"))]
         let (width, fits) = {
             let size = window.viewport_size();
-            let single = self.route == Route::Multiplayer
+            let single = matches!(self.route, Route::Resources | Route::Multiplayer)
                 && f32::from(size.width) >= 880. * scale
                 && f32::from(size.height) >= 480. * scale;
             (f32::from(size.width), single || self.fits_stage(window))
@@ -421,7 +444,7 @@ impl AppShell {
             let (_, _, width, _) = crate::desktop::app_shell::mobile_viewport(window);
             let fits = match self.route {
                 Route::Detail(_) => self.mobile_detail_fits(window),
-                Route::Multiplayer => self.mobile_stage_fits(window),
+                Route::Resources | Route::Multiplayer => self.mobile_stage_fits(window),
                 _ => false,
             };
             (width, fits)
@@ -606,7 +629,9 @@ impl AppShell {
             // but never present that viewport as a window-sized outgoing frame.
             self.release_scene(window, cx);
         }
-        let phone_panel = cfg!(target_os = "android") && self.route == Route::Settings;
+        // Phone settings and narrow resources use enter_from without a scene.
+        let phone_panel =
+            cfg!(target_os = "android") && matches!(self.route, Route::Settings | Route::Resources);
         let entering_panel = phone_panel && !staged && self.home.tide.route != Some(self.route);
         self.update_flight(staged, window, cx);
         let changed = next.map(|s| s.set) != self.home.tide.current.map(|s| s.set);
@@ -809,7 +834,7 @@ impl AppShell {
             use crate::desktop::staging::{BOTTOM, RESOURCE_HEAD, TOP};
 
             let resources = scenery.set == Set::Resources;
-            let head = if resources { RESOURCE_HEAD } else { 0. };
+            let head = if resources { RESOURCE_HEAD + 82. } else { 0. };
             // Stay inside the rounded corners and the antialiased panel stroke.
             let inset = 20. * wings.scale;
             let top = home.header + (TOP + head) * wings.scale + inset;
@@ -819,7 +844,7 @@ impl AppShell {
                 width: (w - 2. * inset) / width,
                 height: (height - top - BOTTOM * wings.scale - inset) / height,
             };
-            let right = matches!(scenery.set, Set::Instance(_) | Set::Resources);
+            let right = matches!(scenery.set, Set::Instance(_));
 
             [
                 (resources && !cfg!(target_os = "android")).then(|| panel(wings.inset, wings.left)),
@@ -978,6 +1003,50 @@ impl AppShell {
                 );
             return Wash { wallpaper, shade };
         }
+        if matches!(self.home.tide.last.map(|s| s.set), Some(Set::Resources)) {
+            // Keep the controls on paper and feather the river into its right edge.
+            let edge = wings.inset + wings.left;
+            let layer = || div().absolute().inset_0();
+            let fade = |angle, start, end| {
+                linear_gradient(
+                    angle,
+                    linear_color_stop(shade, start),
+                    linear_color_stop(shade.opacity(0.), end),
+                )
+            };
+            let paper = layer()
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(px(edge))
+                        .bg(shade),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(edge))
+                        .top_0()
+                        .h_full()
+                        .right_0()
+                        .bg(fade(90., 0., 0.34)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .w_full()
+                        .h(METRIC_FADE_SCENE_TOP * wings.scale)
+                        .bg(fade(180., 60. / logical::METRIC_FADE_SCENE_TOP, 1.)),
+                );
+            return Wash {
+                wallpaper: None,
+                shade: paper,
+            };
+        }
+
         let (height, fade) = (120., 0.26);
         let edge = wings.inset + wings.left;
         let layer = || div().absolute().inset_0();
@@ -1256,9 +1325,28 @@ mod tests {
             assert!((rail + body + 16. - free).abs() < 0.01);
             assert!(rail >= 156. && body >= 376.);
 
+            let list = phone_resources(free);
+            assert!(list >= 469. && free - list >= 72.);
+
             // The scene keeps 28 px of air beside the room controls.
             let room = phone_multiplayer(free);
             assert!(room >= 315. && free - room - 28. >= 217.);
+        }
+    }
+
+    #[test]
+    fn resources_keep_the_pond_beside_the_list_at_every_scale() {
+        for (width, inset, river) in [(880., 18., 92.), (1440., 40., 361.6), (1920., 40., 440.)] {
+            for scale in [1., 1.25, 1.5, 2.] {
+                let wings = Wings::resources(width * scale, scale);
+                let edge = (wings.inset + wings.left) / scale;
+                let slot = wings.slot(width * scale, 480. * scale);
+                let center = slot.center()[0] / scale;
+
+                assert_eq!(wings.inset / scale, inset);
+                assert!((width - edge - river).abs() < 0.01);
+                assert!(center > edge + river * 0.34 && center < width - inset);
+            }
         }
     }
 

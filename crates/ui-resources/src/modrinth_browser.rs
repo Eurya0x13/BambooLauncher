@@ -1,9 +1,8 @@
 use super::Loader;
-use bamboo_design::design_system::tokens::*;
 use bamboo_modrinth::modrinth::{self, ContentKind, PackDirectory, ProjectType};
 use bamboo_ui_assets::ModrinthIcon;
-use gpui_kit::{App, Div, ParentElement as _, Styled as _, Task, div};
-use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Instant};
+use gpui_kit::{App, Task};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 const MOD_CATEGORIES: &[(&str, &str)] = &[
     ("adventure", "冒险"),
@@ -124,7 +123,6 @@ pub struct ModrinthBrowser {
     pub offset: usize,
     pub game_versions: modrinth::GameVersions,
     pub requested_game_versions: bool,
-    pub version_labels: RefCell<Option<(String, modrinth::SupportedGameVersions)>>,
     pub pack_games: HashMap<Option<Loader>, PackGameOptions>,
     pub key: Option<modrinth::Search<'static>>,
     pub results: Remote<modrinth::Page>,
@@ -132,7 +130,6 @@ pub struct ModrinthBrowser {
     pub project: Option<String>,
     pub versions: Remote<Vec<Arc<modrinth::Version>>>,
     pub versions_task: Option<Task<()>>,
-    pub expanded_versions: Option<String>,
 }
 
 #[derive(Default)]
@@ -201,22 +198,6 @@ pub fn project_labels(project: &modrinth::Project, kind: ProjectType) -> Vec<&'s
                 .map(|(_, label)| tr!(label))
         })
         .collect()
-}
-
-pub fn version_tokens(labels: Vec<String>) -> Div {
-    let len = labels.len();
-    div()
-        .flex()
-        .flex_wrap()
-        .max_w_full()
-        .min_w_0()
-        .gap(SPACE_S1)
-        .children(labels.into_iter().enumerate().map(|(index, mut label)| {
-            if index + 1 < len {
-                label.push('、');
-            }
-            div().whitespace_nowrap().child(label)
-        }))
 }
 
 pub fn shader_requirement(version: &modrinth::Version) -> String {
