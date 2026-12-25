@@ -105,43 +105,56 @@ if [[ -n "$release_tag" ]]; then
     key_pass="${BAMBOO_ANDROID_KEY_PASSWORD:?missing key password}"
     unset BAMBOO_ANDROID_STORE_PASSWORD BAMBOO_ANDROID_KEY_PASSWORD
 fi
-gpui_version_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-gpui-0.3.12.patch"
-gpui_upgrade_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-gpui-0.3.14.patch"
-keyboard_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-keyboard-editor.patch"
-hint_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-editor-hint.patch"
-first_present_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-first-present.patch"
-document_tree_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-document-tree.patch"
-looper_wake_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-looper-wake.patch"
-touch_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-touch.patch"
-back_patch="$android_dir/third_party/gpui-mobile/gpui-mobile-system-back.patch"
-if ! git -C "$mobile" apply --unidiff-zero --reverse --check "$gpui_upgrade_patch" 2>/dev/null && \
-   ! git -C "$mobile" apply --reverse --check "$gpui_version_patch" 2>/dev/null; then
-    git -C "$mobile" apply "$gpui_version_patch"
-fi
-if ! git -C "$mobile" apply --reverse --check "$hint_patch" 2>/dev/null; then
-    if ! git -C "$mobile" apply --reverse --check "$keyboard_patch" 2>/dev/null; then
-        git -C "$mobile" apply "$keyboard_patch"
+gpui_patches="$android_dir/third_party/gpui-mobile"
+apply_mobile_patches() (
+    cd -- "$1"
+    local name patch upgrade="$gpui_patches/gpui-mobile-gpui-0.3.14.patch"
+    local -a flags
+    for name in gpui-0.3.12 inline-ime first-present document-tree looper-wake gpui-0.3.14 \
+            system-back touch; do
+        patch="$gpui_patches/gpui-mobile-$name.patch"
+        flags=()
+        if [[ "$name" == gpui-0.3.12 ]] &&
+            git apply --unidiff-zero --reverse --check "$upgrade" 2>/dev/null; then
+            continue
+        fi
+        if [[ "$patch" == "$upgrade" ]]; then
+            flags=(--unidiff-zero)
+        fi
+        if ! git apply "${flags[@]}" --reverse --check "$patch" 2>/dev/null; then
+            git apply "${flags[@]}" "$patch"
+        fi
+    done
+)
+
+# Only migrate files identical to the previous validation checkout. Never reset local edits.
+migrate_mobile_input() (
+    cd -- "$mobile"
+    local revision=7548ebc4b24f00494af9976af8852c7163ded9ce
+    local old=eb1c9b99ee8672210a4fd82680c349481de10a27cb957ec06113db8aebf5a2fb
+    local clean="$staging/mobile-input" path
+    local java=example/android/gradle/app/src/main/java/dev/gpui/mobile
+    local -a files=("$java/GpuiInputActivity.java" src/android/{jni,text_input,window}.rs)
+    if [[ "$(git rev-parse HEAD)" != "$revision" ||
+            "$(sha256sum "${files[@]}" | sha256sum)" != "$old  -" ]]; then
+        echo "Unrecognized GPUI input changes in $mobile. Preserving local files." >&2
+        exit 1
     fi
-    git -C "$mobile" apply "$hint_patch"
+    mkdir "$clean"
+    git archive "$revision" Cargo.toml src/android "$java" | tar -x -C "$clean"
+    GIT_CEILING_DIRECTORIES="$staging" apply_mobile_patches "$clean"
+    for path in "${files[@]}"; do
+        mv -- "$clean/$path" "$path"
+    done
+)
+
+ime_patch="$gpui_patches/gpui-mobile-inline-ime.patch"
+if ! git -C "$mobile" apply --reverse --check "$ime_patch" 2>/dev/null &&
+    ! git -C "$mobile" apply --check "$ime_patch" 2>/dev/null; then
+    migrate_mobile_input
 fi
-if ! git -C "$mobile" apply --reverse --check "$first_present_patch" 2>/dev/null; then
-    git -C "$mobile" apply "$first_present_patch"
-fi
-if ! git -C "$mobile" apply --reverse --check "$document_tree_patch" 2>/dev/null; then
-    git -C "$mobile" apply "$document_tree_patch"
-fi
-if ! git -C "$mobile" apply --reverse --check "$looper_wake_patch" 2>/dev/null; then
-    git -C "$mobile" apply "$looper_wake_patch"
-fi
-if ! git -C "$mobile" apply --unidiff-zero --reverse --check "$gpui_upgrade_patch" 2>/dev/null; then
-    git -C "$mobile" apply --unidiff-zero "$gpui_upgrade_patch"
-fi
-if ! git -C "$mobile" apply --reverse --check "$back_patch" 2>/dev/null; then
-    git -C "$mobile" apply "$back_patch"
-fi
-if ! git -C "$mobile" apply --reverse --check "$touch_patch" 2>/dev/null; then
-    git -C "$mobile" apply "$touch_patch"
-fi
+apply_mobile_patches "$mobile"
+
 launcher="$probe_dir/launcher"
 mkdir -p -- "$launcher"
 python3 - "$launcher_sources/launcher.Cargo.toml" "$launcher/Cargo.toml" "$project_dir" <<'PY'
@@ -277,7 +290,6 @@ java_inputs=(
     "$java_sources/$room_package/RoomService.java" "$java_sources/$room_package/RoomConnection.java"
     "$java_sources/$room_package/IslandMotion.java"
     "$java_sources/com/eurya0x13/bamboo/launcher/LauncherActivity.java"
-    "$java_sources/com/eurya0x13/bamboo/launcher/KeyboardEditor.java"
     "$java_sources/dev/bamboo/game/GameActivity.java"
     "$java_sources/dev/bamboo/game/GamePerformanceManager.java"
     "$java_sources/dev/bamboo/game/CapturePermission.java"

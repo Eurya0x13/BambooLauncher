@@ -53,13 +53,6 @@ impl Appearance {
         let colors = palette(cx);
         crate::android::set_native_appearance(
             cx,
-            [
-                colors.surface_raised,
-                colors.text,
-                colors.text_muted,
-                colors.accent,
-            ]
-            .map(android_argb),
             crate::android::StartupAppearance {
                 colors: [
                     colors.canvas,

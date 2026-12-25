@@ -1,0 +1,398 @@
+diff --git a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
+index ac45129..a053691 100644
+--- a/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
++++ b/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
+@@ -2,6 +2,7 @@ package dev.gpui.mobile;
+
+ import android.app.NativeActivity;
+ import android.content.pm.PackageManager;
++import android.os.Build;
+ import android.os.Bundle;
+ import android.text.Editable;
+ import android.text.InputType;
+@@ -9,6 +10,7 @@ import android.text.Selection;
+ import android.text.TextWatcher;
+ import android.view.KeyEvent;
+ import android.view.ViewGroup;
++import android.view.WindowInsets;
+ import android.view.inputmethod.BaseInputConnection;
+ import android.view.inputmethod.EditorInfo;
+ import android.view.inputmethod.InputConnection;
+@@ -32,47 +34,75 @@ public class GpuiInputActivity extends NativeActivity {
+         super.onCreate(state);
+     }
+
+-    public void gpuiShowKeyboard(int keyboardType, long session) {
++    private long lastSession;
++
++    public void gpuiShowKeyboard(int keyboardType, long session, boolean multiline,
++            boolean masked) {
+         runOnUiThread(() -> {
++            if (session < lastSession || isFinishing() || isDestroyed()) return;
++            lastSession = session;
+             if (input == null) {
+                 input = new InputProxy();
+                 input.setAlpha(0f);
+                 input.setPadding(0, 0, 0, 0);
++                input.setSaveEnabled(false);
++                input.setImportantForAutofill(InputProxy.IMPORTANT_FOR_AUTOFILL_NO);
++                input.setImportantForAccessibility(InputProxy.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                 addContentView(input, new ViewGroup.LayoutParams(1, 1));
+             }
+             input.reset(session);
+-            int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
++            int type = InputType.TYPE_CLASS_TEXT;
+             switch (keyboardType) {
+-                case 1: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
++                case 1: type |= InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+                 case 2: type = InputType.TYPE_CLASS_PHONE; break;
+                 case 3: type = InputType.TYPE_CLASS_NUMBER; break;
+-                case 4: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
+-                case 5: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL; break;
++                case 4: type |= InputType.TYPE_TEXT_VARIATION_URI; break;
++                case 5:
++                    type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
++                    break;
++                default:
++                    if (masked) type |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
++                    else if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+             }
+             input.setInputType(type);
+-            input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
++            input.setImeOptions(EditorInfo.IME_FLAG_NO_FULLSCREEN
++                    | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
++                    | (multiline ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE));
+             input.requestFocus();
+-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+-            imm.restartInput(input);
+-            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
++            input.post(() -> {
++                if (session != lastSession || !input.isAttachedToWindow() || !input.hasFocus()) {
++                    return;
++                }
++                InputMethodManager ime = getSystemService(InputMethodManager.class);
++                ime.restartInput(input);
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
++                        && input.getWindowInsetsController() != null) {
++                    input.getWindowInsetsController().show(WindowInsets.Type.ime());
++                } else {
++                    ime.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
++                }
++            });
+         });
+     }
+
+     public void gpuiHideKeyboard(long session) {
+         runOnUiThread(() -> {
++            if (session < lastSession) return;
++            lastSession = session;
+             if (input == null) return;
+             input.reset(session);
+-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+-            imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
++            getSystemService(InputMethodManager.class)
++                    .hideSoftInputFromWindow(input.getWindowToken(), 0);
+             input.clearFocus();
+         });
+     }
+
+     public void gpuiResetComposition(long session) {
+         runOnUiThread(() -> {
+-            if (input == null) return;
++            if (session < lastSession || input == null) return;
++            lastSession = session;
+             input.reset(session);
+-            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).restartInput(input);
++            getSystemService(InputMethodManager.class).restartInput(input);
+         });
+     }
+
+@@ -80,9 +110,18 @@ public class GpuiInputActivity extends NativeActivity {
+         private long session;
+         private int depth;
+         private boolean marked;
++        private boolean imeVisible;
+
+         InputProxy() {
+             super(GpuiInputActivity.this);
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++                setOnApplyWindowInsetsListener((view, insets) -> {
++                    boolean visible = insets.isVisible(WindowInsets.Type.ime());
++                    if (imeVisible && !visible && hasFocus()) nativeIme(session, 5, "", 0, 0);
++                    imeVisible = visible;
++                    return insets;
++                });
++            }
+             addTextChangedListener(new TextWatcher() {
+                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                 public void onTextChanged(CharSequence s, int start, int before, int count) {}
+@@ -128,7 +167,8 @@ public class GpuiInputActivity extends NativeActivity {
+         }
+
+         @Override public boolean onKeyPreIme(int code, KeyEvent event) {
+-            if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
++            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R
++                    && code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                 nativeIme(session, 5, "", 0, 0);
+             }
+             return super.onKeyPreIme(code, event);
+@@ -203,11 +243,15 @@ public class GpuiInputActivity extends NativeActivity {
+                 @Override public boolean sendKeyEvent(KeyEvent event) {
+                     if (connectionSession != session) return false;
+                     if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+-                        if (event.getAction() == KeyEvent.ACTION_DOWN) deleteSurroundingText(1, 0);
++                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
++                            deleteSurroundingTextInCodePoints(1, 0);
++                        }
+                         return true;
+                     }
+                     if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+-                        if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
++                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
++                            performEditorAction(getImeOptions() & EditorInfo.IME_MASK_ACTION);
++                        }
+                         return true;
+                     }
+                     return super.sendKeyEvent(event);
+@@ -217,6 +261,8 @@ public class GpuiInputActivity extends NativeActivity {
+                     if (action == EditorInfo.IME_ACTION_DONE) {
+                         finishComposingText();
+                         nativeIme(session, 4, "", 0, 0);
++                        getSystemService(InputMethodManager.class)
++                                .hideSoftInputFromWindow(getWindowToken(), 0);
+                         return true;
+                     }
+                     return commitText("\n", 1);
+diff --git a/src/android/jni.rs b/src/android/jni.rs
+index c72bf2f..0fe7b9d 100644
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -1562,8 +1562,10 @@ pub(crate) fn keyboard_dismissed() -> bool {
+ /// Show the keyboard [`keyboard_hidden_by_user`] took away again.
+ pub(crate) fn reshow_dismissed_keyboard() {
+     let dismissed = DISMISSED_KEYBOARD.lock().expect("poisoned").take();
+-    if let Some(keyboard_type) = dismissed {
+-        show_keyboard_android(keyboard_type);
++    match dismissed {
++        Some(crate::KeyboardType::Default) => super::text_input::request_keyboard(),
++        Some(keyboard_type) => show_keyboard_android(keyboard_type),
++        None => {}
+     }
+ }
+
+@@ -1575,15 +1577,28 @@ pub(crate) fn restore_keyboard() {
+     let keyboard_type = *SHOWN_KEYBOARD.lock().expect("poisoned");
+     if let Some(keyboard_type) = keyboard_type {
+         log::info!("restore_keyboard: re-showing {keyboard_type:?} on the new Activity");
+-        show_keyboard_android(keyboard_type);
++        match keyboard_type {
++            crate::KeyboardType::Default => super::text_input::request_keyboard(),
++            other => show_keyboard_android(other),
++        }
+     }
+ }
+
++pub use super::text_input::set_masked_input_provider;
++
+ /// Show the UI-thread EditText proxy supplied by GpuiInputActivity.
+ ///
+ /// Unlike NativeActivity's key-event-only connection, its InputConnection
+ /// supports composing text, commits and Unicode surrounding-text deletion.
+ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
++    show_keyboard_for_input(keyboard_type, false, false);
++}
++
++pub(super) fn show_keyboard_for_input(
++    keyboard_type: crate::KeyboardType,
++    multiline: bool,
++    masked: bool,
++) {
+     *SHOWN_KEYBOARD.lock().expect("poisoned") = Some(keyboard_type);
+     *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
+     let kind = match keyboard_type {
+@@ -1600,8 +1615,13 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
+         env.call_method(
+             &activity,
+             jni::jni_str!("gpuiShowKeyboard"),
+-            jni::jni_sig!("(IJ)V"),
+-            &[JValue::Int(kind), JValue::Long(session as i64)],
++            jni::jni_sig!("(IJZZ)V"),
++            &[
++                JValue::Int(kind),
++                JValue::Long(session as i64),
++                JValue::Bool(multiline),
++                JValue::Bool(masked),
++            ],
+         )
+         .map_err(|e| e.to_string())?;
+         Ok(())
+@@ -1618,6 +1638,7 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
+ ///
+ /// Invalidates queued IME callbacks and clears the native composition buffer.
+ pub fn hide_keyboard_android() {
++    super::text_input::cancel_keyboard_request();
+     *SHOWN_KEYBOARD.lock().expect("poisoned") = None;
+     *DISMISSED_KEYBOARD.lock().expect("poisoned") = None;
+     let session = super::text_input::new_session();
+diff --git a/src/android/text_input.rs b/src/android/text_input.rs
+index 9fb7639..a9c3c2c 100644
+--- a/src/android/text_input.rs
++++ b/src/android/text_input.rs
+@@ -1,7 +1,8 @@
+ //! UI-thread IME events are queued, then applied on GPUI's native thread.
+
+ use gpui::{
+-    DispatchEventResult, KeyDownEvent, Keystroke, Modifiers, PlatformInput, PlatformInputHandler,
++    DispatchEventResult, FocusId, KeyDownEvent, Keystroke, Modifiers, PlatformInput,
++    PlatformInputHandler,
+ };
+ use parking_lot::Mutex;
+ use std::{
+@@ -15,6 +16,50 @@ static SESSION: AtomicU64 = AtomicU64::new(0);
+ static COMPOSING: AtomicBool = AtomicBool::new(false);
+ static EVENTS: Mutex<VecDeque<ImeEvent>> = Mutex::new(VecDeque::new());
+
++type MaskedInputProvider = Rc<dyn Fn(FocusId) -> bool>;
++
++thread_local! {
++    static MASKED: RefCell<Option<MaskedInputProvider>> = const { RefCell::new(None) };
++}
++
++static REQUESTED: AtomicBool = AtomicBool::new(false);
++
++/// Only input traits cross JNI when focus changes. GPUI owns the actual text and selection.
++pub fn set_masked_input_provider(provider: MaskedInputProvider) {
++    MASKED.with(|slot| *slot.borrow_mut() = Some(provider));
++}
++
++pub(super) fn request_keyboard() {
++    REQUESTED.store(true, Ordering::Release);
++    crate::mark_text_input_dirty();
++}
++
++pub(super) fn cancel_keyboard_request() {
++    REQUESTED.store(false, Ordering::Release);
++}
++
++pub(super) fn show_requested_keyboard(
++    slot: &Rc<RefCell<Option<PlatformInputHandler>>>,
++    multiline: bool,
++) {
++    if !REQUESTED.swap(false, Ordering::AcqRel) {
++        return;
++    }
++    // Query the focused field between frames, without borrowing the GPUI window.
++    let Some(mut handler) = slot.borrow_mut().take() else {
++        return;
++    };
++    if handler.query_accepts_focused_text_input() {
++        let masked = handler.focus_id().is_some_and(|id| {
++            MASKED.with(|slot| slot.borrow().clone()).is_some_and(|f| f(id))
++        });
++        super::jni::show_keyboard_for_input(crate::KeyboardType::Default, multiline, masked);
++    }
++    if slot.borrow().is_none() {
++        *slot.borrow_mut() = Some(handler);
++    }
++}
++
+ pub(super) struct ImeEvent {
+     pub session: u64,
+     pub kind: i32,
+@@ -47,18 +92,17 @@ pub(super) fn drain(
+             continue;
+         }
+         if event.kind == 5 {
+-            // The user hid the keyboard (back) but the input keeps focus: unlike 4 this
+-            // is not an Escape, which would close whatever owns the field (a search
+-            // overlay, with its query). See `jni::keyboard_hidden_by_user`.
++            // Dismissing the IME keeps the search and its owning surface open.
+             finish_composition(slot);
+             super::jni::keyboard_hidden_by_user();
+             continue;
+         }
+         if event.kind == 4 {
+             finish_composition(slot);
++            super::jni::keyboard_hidden_by_user();
+             input(PlatformInput::KeyDown(KeyDownEvent {
+                 keystroke: Keystroke {
+-                    key: "escape".into(),
++                    key: "enter".into(),
+                     key_char: None,
+                     modifiers: Modifiers::default(),
+                 },
+diff --git a/src/android/window.rs b/src/android/window.rs
+index b602f37..39d9ad4 100644
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -46,7 +46,7 @@ use raw_window_handle::{
+     AndroidDisplayHandle, AndroidNdkWindowHandle, HasDisplayHandle, HasWindowHandle,
+     RawDisplayHandle, RawWindowHandle,
+ };
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::collections::HashMap;
+ use std::ffi::c_void;
+ use std::ptr::NonNull;
+@@ -1444,6 +1444,8 @@ pub struct AndroidPlatformWindow {
+     window: Arc<AndroidWindow>,
+     display: Option<Rc<dyn PlatformDisplay>>,
+     input_handler: Rc<RefCell<Option<PlatformInputHandler>>>,
++    editor_focus: Option<gpui::FocusId>,
++    multiline_editor: Rc<Cell<bool>>,
+     ime_input_callback:
+         Arc<Mutex<Box<dyn FnMut(gpui::PlatformInput) -> DispatchEventResult + Send>>>,
+     title: String,
+@@ -1456,6 +1458,8 @@ impl AndroidPlatformWindow {
+             window,
+             display,
+             input_handler: Rc::new(RefCell::new(None)),
++            editor_focus: None,
++            multiline_editor: Rc::new(Cell::new(false)),
+             ime_input_callback: Arc::new(Mutex::new(Box::new(|_| DispatchEventResult::default()))),
+             title: String::new(),
+         }
+@@ -1562,6 +1566,11 @@ impl PlatformWindow for AndroidPlatformWindow {
+     }
+
+     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
++        let focus = input_handler.focus_id();
++        if self.editor_focus.is_some() && focus != self.editor_focus {
++            super::text_input::request_keyboard();
++        }
++        self.editor_focus = focus;
+         *self.input_handler.borrow_mut() = Some(input_handler);
+     }
+
+@@ -1572,13 +1581,18 @@ impl PlatformWindow for AndroidPlatformWindow {
+     fn text_input_state_changed(&self, change: gpui::TextInputStateChange) {
+         match change {
+             gpui::TextInputStateChange::FocusGained => {
+-                super::jni::show_keyboard_android(crate::KeyboardType::Default);
++                super::text_input::request_keyboard();
+             }
+             gpui::TextInputStateChange::FocusLost => super::jni::hide_keyboard_android(),
+             _ => {}
+         }
+     }
+
++    fn set_text_input_configuration(&mut self, config: gpui::TextInputConfiguration) {
++        self.multiline_editor
++            .set(config.input_action == gpui::TextInputAction::Enter);
++    }
++
+     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
+         let handlers =
+             super::accessibility::Handlers::new(callbacks, self.window.host.get().copied());
+@@ -1652,9 +1666,11 @@ impl PlatformWindow for AndroidPlatformWindow {
+     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
+         let input_handler = Rc::clone(&self.input_handler);
+         let input_callback = Arc::clone(&self.ime_input_callback);
++        let multiline_editor = Rc::clone(&self.multiline_editor);
+         let mut callback = callback;
+         let callback: Box<dyn FnMut(RequestFrameOptions)> = Box::new(move |options| {
+             super::text_input::drain(&input_handler, &mut **input_callback.lock());
++            super::text_input::show_requested_keyboard(&input_handler, multiline_editor.get());
+             callback(options);
+         });
+         // PlatformWindow gives us Box<dyn FnMut(...)> (not Send).

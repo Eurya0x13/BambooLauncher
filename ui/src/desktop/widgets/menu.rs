@@ -538,12 +538,14 @@ impl Rows {
         let natural = natural + 2. * inset;
         let viewport = window.viewport_size();
         #[cfg(target_os = "android")]
-        let edge = {
+        let (edge, keyboard) = {
             let safe = bamboo_design::android_insets::logical(window).0;
-            f32::from(safe.top + safe.bottom)
+            let keyboard = bamboo_design::android_insets::ime_inset(window);
+            let bottom = safe.bottom.max(keyboard);
+            (f32::from(safe.top + bottom), keyboard)
         };
         #[cfg(not(target_os = "android"))]
-        let edge = 0.;
+        let (edge, keyboard) = (0., px(0.));
 
         let width = width.min(f32::from(viewport.width) - 18.);
         let available = f32::from(viewport.height) - 20. - edge;
@@ -710,7 +712,9 @@ impl Rows {
         div()
             .relative()
             .w(px(width))
-            .h(px(height))
+            // The anchor resolver fits this full envelope to the window. Only the panel
+            // is painted, leaving the software keyboard below the search and its rows.
+            .h(px(height) + keyboard)
             .when(cfg!(target_os = "android"), |el| {
                 // A tap outside dismisses the popup. Never also activate a card underneath.
                 let popup = popup.clone();

@@ -9,6 +9,7 @@ struct Cutout {
     insets: [i32; 4],
     side_bounds: [[i32; 2]; 2],
     waterfall: [i32; 2],
+    ime_bottom: i32,
 }
 
 struct CutoutState {
@@ -21,6 +22,7 @@ static CUTOUT: Mutex<CutoutState> = Mutex::new(CutoutState {
         insets: [0; 4],
         side_bounds: [[0; 2]; 2],
         waterfall: [0; 2],
+        ime_bottom: 0,
     },
     updates: None,
 });
@@ -72,18 +74,28 @@ pub fn logical(window: &Window) -> (Edges<Pixels>, Edges<Pixels>) {
     )
 }
 
-pub fn update_cutout(insets: [i32; 4], side_bounds: [[i32; 2]; 2], waterfall: [i32; 2]) {
+/// Transient occlusion must not change page breakpoints or the size of a live scene.
+pub fn ime_inset(window: &Window) -> Pixels {
+    let cutout = CUTOUT.lock().unwrap_or_else(|e| e.into_inner()).physical;
+    px(cutout.ime_bottom.max(0) as f32 / window.scale_factor())
+}
+
+pub fn update_cutout(
+    insets: [i32; 4],
+    side_bounds: [[i32; 2]; 2],
+    waterfall: [i32; 2],
+    ime_bottom: i32,
+) {
     let mut state = CUTOUT.lock().unwrap_or_else(|e| e.into_inner());
     let physical = Cutout {
         insets,
         side_bounds,
         waterfall,
+        ime_bottom,
     };
 
     if state.physical != physical {
         state.physical = physical;
-        log::info!("Display cutout insets (px) {insets:?}, side bounds {side_bounds:?}");
-
         if let Some(updates) = &state.updates {
             let _ = updates.try_send(());
         }

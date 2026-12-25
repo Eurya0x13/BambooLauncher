@@ -42,6 +42,8 @@ struct Notice {
 
 pub(super) use bamboo_ui_model::Route;
 pub(crate) struct AppShell {
+    #[cfg(target_os = "android")]
+    keyboard_reveal: crate::android::KeyboardReveal,
     pub(super) route: Route,
     pub(super) library: Library,
     pub(super) instance_list: InstanceList,
@@ -154,6 +156,8 @@ impl AppShell {
         .detach();
 
         let mut view = Self {
+            #[cfg(target_os = "android")]
+            keyboard_reveal: Default::default(),
             route: Route::Home,
             library,
             instance_list,
@@ -956,6 +960,13 @@ impl Render for AppShell {
         #[cfg(not(target_os = "android"))]
         let viewport = viewport.children(self.java_dialog(window, cx));
 
-        viewport.children(self.appearance_dialog(window, cx))
+        let viewport = viewport.children(self.appearance_dialog(window, cx));
+
+        #[cfg(target_os = "android")]
+        let viewport = viewport
+            .relative()
+            .top(-self.keyboard_reveal.offset(window, cx));
+
+        viewport
     }
 }

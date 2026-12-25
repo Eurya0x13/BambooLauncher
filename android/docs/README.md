@@ -25,6 +25,9 @@ Build Tools 36.0.0、NDK 30.0.16138531、CMake、Ninja 和 Rust 的
 
 验证目录提供 `gpui-mobile/` 的 `7548ebc4b24f00494af9976af8852c7163ded9ce`
 检出与 `apk/validation.jks`。构建脚本会应用 GPUI 0.3.14 适配和 Android 平台补丁。
+启动器输入框通过 `gpui-mobile-inline-ime.patch` 接入系统输入法。构建会自动迁移
+与旧版补丁完全一致的缓存。若检出带有其他输入修改，脚本会停止并保留这些修改。
+验收步骤见[横屏软键盘编辑](../../ui/docs/DESIGN_SYSTEM.md#横屏软键盘编辑)。
 从仓库根目录执行以下命令，将 `PATH_TO_VALIDATION` 替换为验证目录。
 
 ```sh

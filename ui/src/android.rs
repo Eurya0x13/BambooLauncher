@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui_kit::component::{WindowExt as _, input::AnyInputState};
 use gpui_kit::{
-    App, AppContext as _, Application, FocusId, Global, SharedString, WindowOptions, init,
-    open_window,
+    App, AppContext as _, Application, FocusId, Global, Pixels, Window, WindowOptions, init,
+    open_window, px,
 };
 
 use crate::{
@@ -12,6 +12,47 @@ use crate::{
 };
 
 pub use crate::android_insets::update_cutout;
+
+/// The system sees the input proxy, so GPUI must reveal the actual field in its own surface.
+#[derive(Default)]
+pub(crate) struct KeyboardReveal {
+    inset: Pixels,
+    lift: Pixels,
+}
+
+impl KeyboardReveal {
+    pub(crate) fn offset(&mut self, window: &mut Window, cx: &mut App) -> Pixels {
+        use crate::design_system::tokens::SPACE_S3;
+
+        let inset = crate::android_insets::ime_inset(window);
+        if inset != self.inset {
+            self.inset = inset;
+            self.lift = px(0.);
+            // Give anchored menus a frame to fit their content above the IME first.
+            if inset > px(0.) {
+                window.request_animation_frame();
+            }
+            return self.lift;
+        }
+        if inset == px(0.) {
+            return px(0.);
+        }
+        let bounds = match window.focused_input(cx) {
+            Some(AnyInputState::Input(s)) => Some(s.read(cx).input_bounds()),
+            Some(AnyInputState::Textarea(s)) => s.read(cx).cursor_layout().map(|(b, _)| b),
+            Some(AnyInputState::Editor(s)) => s.read(cx).cursor_layout().map(|(b, _)| b),
+            _ => None,
+        };
+        // The previous frame already includes the pan. Work in unshifted coordinates
+        // so opening the keyboard does not make the field oscillate across frames.
+        let visible = window.viewport_size().height - inset;
+        self.lift = bounds.map_or(px(0.), |bounds| {
+            let bottom = bounds.bottom() + self.lift;
+            (bottom + SPACE_S3 - visible).clamp(px(0.), inset)
+        });
+        self.lift
+    }
+}
 
 pub use bamboo_design::android::{Navigation, StartupAppearance, set_can_handle_back};
 pub use bamboo_design::touch::observe_touch;
@@ -84,7 +125,7 @@ pub(crate) fn pending_back() -> async_channel::Receiver<()> {
     BACK.1.clone()
 }
 
-type NativeEditorHintProvider = Rc<dyn Fn(FocusId) -> Option<SharedString>>;
+type MaskedInputProvider = Rc<dyn Fn(FocusId) -> bool>;
 
 pub fn run(
     application: Application,
@@ -93,9 +134,9 @@ pub fn run(
     installer: Installer,
     pin: fn(&str, &str) -> Result<(), String>,
     resolve: fn(i64) -> String,
-    native_appearance: fn([i32; 4], StartupAppearance),
+    native_appearance: fn(StartupAppearance),
     navigation: Navigation,
-    set_native_editor_hint_provider: fn(NativeEditorHintProvider),
+    set_masked_input_provider: fn(MaskedInputProvider),
 ) {
     application.with_assets(LauncherAssets).run(move |cx| {
         cx.set_global(installer);
@@ -111,31 +152,24 @@ pub fn run(
         Appearance::Dark.apply(cx);
         open_window(WindowOptions::default(), cx, |window, cx| {
             let window_context = window.to_async(cx);
-            set_native_editor_hint_provider(Rc::new(move |focus| {
+            set_masked_input_provider(Rc::new(move |focus| {
                 window_context
                     .clone()
                     .update(|window, cx| {
                         if !focus.is_focused(window) {
-                            return None;
+                            return false;
                         }
-
-                        let presentation = match window.focused_input(cx)? {
-                            AnyInputState::Input(state) => state.read(cx).presentation(),
-                            AnyInputState::Textarea(state) => state.read(cx).presentation(),
-                            AnyInputState::Editor(state) => state.read(cx).presentation(),
-                            AnyInputState::Otp(_) => return None,
-                        };
-
-                        // The GPUI host carries only an edit hint across JNI.
-                        // Reserve a non-printing prefix for masked native inputs.
-                        if presentation.is_masked() {
-                            Some(format!("\u{1}{}", presentation.placeholder()).into())
-                        } else {
-                            Some(presentation.placeholder().clone())
+                        match window.focused_input(cx) {
+                            Some(AnyInputState::Input(s)) => s.read(cx).presentation().is_masked(),
+                            Some(AnyInputState::Textarea(s)) => {
+                                s.read(cx).presentation().is_masked()
+                            }
+                            Some(AnyInputState::Editor(s)) => s.read(cx).presentation().is_masked(),
+                            Some(AnyInputState::Otp(_)) => true,
+                            None => false,
                         }
                     })
-                    .ok()
-                    .flatten()
+                    .unwrap_or(true)
             }));
             cx.new(|cx| AppShell::new(window, cx))
         })

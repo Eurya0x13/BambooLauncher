@@ -59,7 +59,7 @@ fn android_main(app: AndroidApp) {
             publish_back: set_can_handle_back,
             long_press: long_press_feedback,
         },
-        activity::set_native_editor_hint_provider,
+        activity::set_masked_input_provider,
     );
 }
 
@@ -422,9 +422,7 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeLau
     LAUNCHER_SURFACE.store(surface, Ordering::Release);
 }
 
-fn set_native_appearance(editor: [i32; 4], startup: StartupAppearance) {
-    activity::set_native_editor_colors(editor);
-
+fn set_native_appearance(startup: StartupAppearance) {
     if let Err(error) = activity::with_env(|env| {
         let activity = activity::activity(env)?;
         let colors = env
@@ -571,10 +569,12 @@ extern "system" fn Java_com_eurya0x13_bamboo_launcher_LauncherActivity_nativeDis
     right_end: jint,
     waterfall_left: jint,
     waterfall_right: jint,
+    ime_bottom: jint,
 ) {
     bamboo_ui::android::update_cutout(
         [left, top, right, bottom],
         [[left_start, left_end], [right_start, right_end]],
         [waterfall_left, waterfall_right],
+        ime_bottom,
     );
 }

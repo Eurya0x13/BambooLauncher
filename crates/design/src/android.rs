@@ -30,15 +30,11 @@ pub fn long_press_feedback(cx: &App) {
     (cx.global::<BackHandler>().navigation.long_press)();
 }
 
-struct NativeAppearance(fn([i32; 4], StartupAppearance));
+struct NativeAppearance(fn(StartupAppearance));
 
 impl Global for NativeAppearance {}
 
-pub fn register(
-    cx: &mut App,
-    navigation: Navigation,
-    native_appearance: fn([i32; 4], StartupAppearance),
-) {
+pub fn register(cx: &mut App, navigation: Navigation, native_appearance: fn(StartupAppearance)) {
     cx.set_global(BackHandler {
         enabled: None,
         navigation,
@@ -46,6 +42,6 @@ pub fn register(
     cx.set_global(NativeAppearance(native_appearance));
 }
 
-pub(crate) fn set_native_appearance(cx: &App, editor: [i32; 4], startup: StartupAppearance) {
-    (cx.global::<NativeAppearance>().0)(editor, startup);
+pub(crate) fn set_native_appearance(cx: &App, startup: StartupAppearance) {
+    (cx.global::<NativeAppearance>().0)(startup);
 }

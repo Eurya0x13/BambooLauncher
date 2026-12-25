@@ -7,13 +7,11 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.Typeface;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -22,7 +20,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
-import android.provider.Settings;
 import android.util.AtomicFile;
 import android.util.Log;
 import android.view.DisplayCutout;
@@ -47,8 +44,6 @@ import dev.bamboo.game.GameActivity;
 import dev.bamboo.game.LayoutEditorActivity;
 
 public final class LauncherActivity extends GpuiInputActivity {
-    private static final int EDITOR_CLOSED = 6;
-    private static final int EDITOR_CHANGED = 7;
     // Native completion can arrive after an Activity is recreated in the same process.
     private static long nextLauncherSurface;
     private long launcherSurface;
@@ -59,9 +54,6 @@ public final class LauncherActivity extends GpuiInputActivity {
     private boolean islandVisible;
     private boolean screenOff;
     private View launcherCover;
-    private KeyboardEditor editor;
-    private Typeface editorFont;
-    private long lastKeyboardSession;
     private volatile long gameId;
     private final BroadcastReceiver screenPower = new BroadcastReceiver() {
         @Override
@@ -77,7 +69,6 @@ public final class LauncherActivity extends GpuiInputActivity {
                     intent.getIntExtra(GameActivity.GAME_RESULT, RESULT_CANCELED));
         }
     };
-    private int[] editorColors = {0xff282828, 0xffe3e3e3, 0xffc6c6c6, 0xff8bd6b6};
     private int[] startupColors;
     private boolean reduceMotion;
     private float startupPadding;
@@ -89,7 +80,7 @@ public final class LauncherActivity extends GpuiInputActivity {
 
     private static native void nativeDisplayCutout(int left, int top, int right, int bottom,
             int leftStart, int leftEnd, int rightStart, int rightEnd,
-            int waterfallLeft, int waterfallRight);
+            int waterfallLeft, int waterfallRight, int imeBottom);
 
     private static native void nativeGameResult(long id, int result);
 
@@ -156,7 +147,9 @@ public final class LauncherActivity extends GpuiInputActivity {
                 }
 
                 int navLeft = 0, navRight = 0, navBottom = 0;
+                int imeBottom = 0;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
                     Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
                     navLeft = nav.left;
                     navRight = nav.right;
@@ -171,14 +164,18 @@ public final class LauncherActivity extends GpuiInputActivity {
 
                     navLeft = sysLeft;
                     navRight = sysRight;
-                    navBottom = sysBottom;
+                    @SuppressWarnings("deprecation")
+                    int stableBottom = insets.getStableInsetBottom();
+                    navBottom = Math.min(sysBottom, stableBottom);
+                    if (sysBottom > stableBottom) imeBottom = sysBottom;
                 }
 
                 nativeDisplayCutout(
                         Math.max(safeLeft, navLeft), safeTop,
                         Math.max(safeRight, navRight), Math.max(safeBottom, navBottom),
                         leftStart, leftEnd, rightStart, rightEnd,
-                        Math.max(waterfallLeft, navLeft), Math.max(waterfallRight, navRight));
+                        Math.max(waterfallLeft, navLeft), Math.max(waterfallRight, navRight),
+                        imeBottom);
 
                 return view.onApplyWindowInsets(insets);
             });
@@ -226,7 +223,6 @@ public final class LauncherActivity extends GpuiInputActivity {
         islandMotion.stop();
         unregisterReceiver(screenPower);
         unregisterReceiver(gameFinished);
-        closeEditor(false);
         hideLauncherCover();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -260,11 +256,6 @@ public final class LauncherActivity extends GpuiInputActivity {
     }
 
     private void handleBack() {
-        if (editor != null) {
-            closeEditor(true);
-            return;
-        }
-
         if (canHandleBack) {
             nativeBack();
             return;
@@ -691,107 +682,11 @@ public final class LauncherActivity extends GpuiInputActivity {
         return null;
     }
 
-    public boolean gpuiShowNativeEditor(long session, String text, String hint,
-            int start, int end, boolean multiline) {
-        Configuration config = getResources().getConfiguration();
-        if (config.orientation != Configuration.ORIENTATION_LANDSCAPE) {
-            return false;
-        }
-
-        if (config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO &&
-                Settings.Secure.getInt(getContentResolver(), "show_ime_with_hard_keyboard",
-                    0) == 0) {
-            return false;
-        }
-
-        runOnUiThread(() -> {
-            if (session < lastKeyboardSession) return;
-
-            View decor = getWindow().getDecorView();
-            if (!resumed || isFinishing() || isDestroyed()
-                    || !decor.isAttachedToWindow() || decor.getWindowToken() == null) {
-                nativeIme(session, EDITOR_CLOSED, text, start, end);
-                return;
-            }
-
-            lastKeyboardSession = session;
-            closeEditor(false);
-            super.gpuiHideKeyboard(session);
-
-            if (editorFont == null) {
-                editorFont = Typeface.createFromAsset(getAssets(), "GoogleSans-Regular.ttf");
-            }
-
-            KeyboardEditor next = new KeyboardEditor(this, text, hint, start, end, multiline,
-                    editorFont, (value, selectionStart, selectionEnd, closed) -> {
-                        if (closed) {
-                            editor = null;
-                        }
-
-                        nativeIme(session, closed ? EDITOR_CLOSED : EDITOR_CHANGED,
-                                value, selectionStart, selectionEnd);
-                    });
-            editor = next;
-            applyEditorColors();
-
-            if (!next.show()) {
-                if (editor == next) editor = null;
-                nativeIme(session, EDITOR_CLOSED, text, start, end);
-            }
-        });
-
-        return true;
-    }
-
-    public void gpuiSetNativeEditorColors(int surface, int text, int muted, int accent) {
-        runOnUiThread(() -> {
-            editorColors = new int[] {surface, text, muted, accent};
-            applyEditorColors();
-        });
-    }
-
-    @Override
-    public void gpuiShowKeyboard(int keyboardType, long session) {
-        runOnUiThread(() -> {
-            if (session < lastKeyboardSession) return;
-
-            lastKeyboardSession = session;
-            closeEditor(false);
-            super.gpuiShowKeyboard(keyboardType, session);
-        });
-    }
-
-    @Override
-    public void gpuiHideKeyboard(long session) {
-        runOnUiThread(() -> {
-            if (session < lastKeyboardSession) return;
-
-            lastKeyboardSession = session;
-            closeEditor(false);
-            super.gpuiHideKeyboard(session);
-        });
-    }
-
     @Override
     protected void onPause() {
         resumed = false;
         islandMotion.stop();
         hideLauncherCover();
-        closeEditor(true);
         super.onPause();
-    }
-
-    private void closeEditor(boolean accept) {
-        if (editor == null) return;
-
-        KeyboardEditor closing = editor;
-        editor = null;
-        closing.close(accept);
-    }
-
-    private void applyEditorColors() {
-        if (editor != null) {
-            editor.setColors(editorColors[0], editorColors[1], editorColors[2], editorColors[3]);
-        }
     }
 }
