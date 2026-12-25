@@ -67,9 +67,11 @@
 
 [常规概览 · 1280 × 800](instance-overview-light.png) 展示启动设置与逐行内容预览。[工具页 · 1280 × 800](instance-tools.png) 左侧列出用途，右侧只展开当前工具。健康检查启动前显示检查范围。在短窗口中，左栏可独立滚至「桌面快捷方式」。[深色英文 · 1680 × 940](instance-overview-dark-en.png) 下六个标签保持单行。修改整理草稿后切到概览再返回，仍显示该草稿。英文返回按钮按内容加宽，两种语言下的按钮高度和右侧留白相同。
 
-## 账户列表
+## 历史账户列表
 
-| [原布局 · 1280 × 580](accounts-before.png) | [当前布局 · 1280 × 580](accounts-light.png) |
+以下截图记录旧列表的两次迭代。桌面和 Android 现已共用[角色与衣柜工作区](../DESIGN_SYSTEM.md#账户管理)。
+
+| [原布局 · 1280 × 580](accounts-before.png) | [旧列表 · 1280 × 580](accounts-light.png) |
 | --- | --- |
 | ![原布局的独立磁贴和右端勾号](accounts-before.png) | ![共用外框，使用中紧跟账户名](accounts-light.png) |
 
