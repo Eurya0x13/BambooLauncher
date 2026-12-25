@@ -34,10 +34,14 @@ opt-level = 1
 opt-level = 2
 
 [profile.release]
+opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+[profile.release.package.bamboo-ui-home]
+opt-level = 3
 
 [profile.fast]
 inherits = "release"
@@ -182,6 +186,7 @@ debug = 2
 split-debuginfo = "unpacked"
 
 [profile.fast.package.bamboo-ui-home]
+opt-level = 1
 debug = 2
 split-debuginfo = "unpacked"
 
