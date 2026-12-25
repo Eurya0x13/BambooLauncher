@@ -35,6 +35,8 @@ pub fn run_desktop() {
         let bounds = Bounds::centered(None, initial_size, cx);
         open_window(
             WindowOptions {
+                #[cfg(target_os = "linux")]
+                app_id: Some("com.eurya0x13.BambooLauncher".into()),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Bamboo Launcher".into()),
                     ..Default::default()
