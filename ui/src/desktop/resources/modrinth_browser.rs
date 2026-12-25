@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    design_system::{Button, ButtonVariant, Choice, ControlSize, StatusTone, status, tokens::*},
+    design_system::{Button, ButtonVariant, ControlSize, StatusTone, status, tokens::*},
     minecraft::{
         modrinth::{self, ContentKind, ProjectType},
         pack_games,
@@ -204,10 +204,7 @@ impl AppShell {
         state.project = None;
         state.versions = Remote::Idle;
         state.versions_task = None;
-        self.resources.release.update(cx, |field, cx| {
-            field.set_items(Vec::new(), window, cx);
-            field.set_selected_value(&None, window, cx);
-        });
+        self.resources.picker.release = None;
         state.search_task = Some(cx.spawn_in(window, async move |view, cx| {
             let executor = cx.background_executor();
             if action == SearchAction::Type {
@@ -269,10 +266,6 @@ impl AppShell {
         state.project = Some(project.clone());
         state.versions = Remote::Loading;
         self.resources.picker = Default::default();
-        self.resources.release.update(cx, |field, cx| {
-            field.set_items(Vec::new(), window, cx);
-            field.set_selected_value(&None, window, cx);
-        });
         state.versions_task = Some(cx.spawn_in(window, async move |view, cx| {
             let requested = project.clone();
             let game = search.game.clone();
@@ -309,23 +302,8 @@ impl AppShell {
                                 ProjectType::Pack => false,
                             });
                         }
-                        let selected = versions.first().map(|version| version.id.clone());
-                        view.resources.release.update(cx, |field, cx| {
-                            field.set_items(
-                                versions
-                                    .iter()
-                                    .map(|version| {
-                                        Choice::new(
-                                            Some(version.id.clone()),
-                                            version.version_number.clone(),
-                                        )
-                                    })
-                                    .collect(),
-                                window,
-                                cx,
-                            );
-                            field.set_selected_value(&selected, window, cx);
-                        });
+                        view.resources.picker.release =
+                            versions.first().map(|version| version.id.clone());
                         Remote::Ready(versions)
                     }
                     Err(error) => Remote::Failed(format!("{error:#}")),
@@ -464,7 +442,7 @@ impl AppShell {
                 .remote
                 .project()
                 .is_some_and(|p| p.project_id == id)
-            && self.picked_modrinth_version(cx).is_some_and(|version| {
+            && self.picked_modrinth_version().is_some_and(|version| {
                 version.download_file(kind).is_some()
                     && (kind != ProjectType::Pack || self.pack_download(&version.id).is_none())
                     && self.modrinth_issue(kind, version, cx).is_none()
@@ -484,13 +462,8 @@ impl AppShell {
         }
     }
 
-    pub(super) fn picked_modrinth_version(&self, cx: &App) -> Option<&Arc<modrinth::Version>> {
-        let id = self
-            .resources
-            .release
-            .read(cx)
-            .selected_value()
-            .and_then(Option::as_deref)?;
+    pub(super) fn picked_modrinth_version(&self) -> Option<&Arc<modrinth::Version>> {
+        let id = self.resources.picker.release.as_deref()?;
         self.resources.remote.release(id)
     }
 
@@ -552,7 +525,7 @@ impl AppShell {
     ) {
         let (Some(project), Some(version)) = (
             self.resources.remote.project(),
-            self.picked_modrinth_version(cx),
+            self.picked_modrinth_version(),
         ) else {
             return;
         };
@@ -621,7 +594,7 @@ impl AppShell {
     fn confirm_modrinth_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(project), Some(version)) = (
             self.resources.remote.project(),
-            self.picked_modrinth_version(cx),
+            self.picked_modrinth_version(),
         ) else {
             return;
         };
@@ -674,7 +647,7 @@ impl AppShell {
     fn confirm_modrinth_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(project), Some(version)) = (
             self.resources.remote.project(),
-            self.picked_modrinth_version(cx),
+            self.picked_modrinth_version(),
         ) else {
             return;
         };

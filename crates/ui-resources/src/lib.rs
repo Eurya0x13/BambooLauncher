@@ -153,9 +153,10 @@ pub enum SearchAction {
 
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// Project-local state. The actual release ID remains in ResourceBrowser::release.
+/// Browsing game groups leaves the selected release unchanged.
 pub struct VersionPicker {
     pub expanded: bool,
+    pub release: Option<String>,
     pub game: Option<String>,
     pub games_scroll: gpui_kit::UniformListScrollHandle,
     pub files_scroll: gpui_kit::UniformListScrollHandle,
@@ -165,6 +166,7 @@ impl Default for VersionPicker {
     fn default() -> Self {
         Self {
             expanded: false,
+            release: None,
             game: None,
             games_scroll: gpui_kit::UniformListScrollHandle::new(),
             files_scroll: gpui_kit::UniformListScrollHandle::new(),
@@ -228,7 +230,6 @@ pub struct ResourceBrowser {
     pub loader: Entity<SelectFieldState<LoaderFilter>>,
     pub category: Entity<SelectFieldState<Option<&'static str>>>,
     pub sort: Entity<SelectFieldState<Sort>>,
-    pub release: Entity<SelectFieldState<Option<String>>>,
     pub world: Entity<SelectFieldState<Option<ItemId>>>,
     pub remote: modrinth_browser::ModrinthBrowser,
     pub curseforge: curseforge_browser::CurseForgeBrowser,

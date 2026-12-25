@@ -108,9 +108,6 @@ pub(super) fn new_browser(window: &mut Window, cx: &mut Context<AppShell>) -> Re
     let category = resource_filter(None, window, cx);
     let sort = new_select(Sort::choices(&Sort::MODRINTH), Sort::Relevance, window, cx);
     watch_results(&sort, window, cx);
-    let release = new_select(Vec::new(), None, window, cx);
-    cx.subscribe(&release, |_, _, _: &SelectEvent<_>, cx| cx.notify())
-        .detach();
     let world = new_select(Vec::new(), None, window, cx);
     cx.subscribe(&world, |_, _, _: &SelectEvent<_>, cx| cx.notify())
         .detach();
@@ -130,7 +127,6 @@ pub(super) fn new_browser(window: &mut Window, cx: &mut Context<AppShell>) -> Re
         loader,
         category,
         sort,
-        release,
         world,
         remote: ModrinthBrowser::default(),
         curseforge: CurseForgeBrowser::new(category_field),

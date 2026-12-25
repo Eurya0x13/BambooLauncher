@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Instant};
 use gpui_kit::{App, Context, Div, IntoElement, ParentElement as _, Styled as _, Window, div};
 
 use crate::{
-    design_system::{Button, ButtonVariant, Choice, StatusTone, status, tokens::*},
+    design_system::{Button, ButtonVariant, StatusTone, status, tokens::*},
     minecraft::{
         curseforge::{
             self, Client, PAGE_SIZE, Project, ProjectType, Release, ResourceTarget, Search,
@@ -183,10 +183,7 @@ impl AppShell {
             return;
         }
         self.load_curseforge_categories(search.kind, client.clone(), window, cx);
-        self.resources.release.update(cx, |field, cx| {
-            field.set_items(Vec::new(), window, cx);
-            field.set_selected_value(&None, window, cx);
-        });
+        self.resources.picker.release = None;
         let state = &mut self.resources.curseforge;
         self.resources.results_shown = None;
         state.key = Some(search.clone());
@@ -264,10 +261,6 @@ impl AppShell {
         state.project = Some(id);
         state.versions = Remote::Loading;
         self.resources.picker = Default::default();
-        self.resources.release.update(cx, |field, cx| {
-            field.set_items(Vec::new(), window, cx);
-            field.set_selected_value(&None, window, cx);
-        });
         state.versions_task = Some(cx.spawn_in(window, async move |view, cx| {
             let requested = search.clone();
             let result = cx
@@ -303,20 +296,7 @@ impl AppShell {
                             .iter()
                             .find(|file| file.usable())
                             .or(versions.first());
-                        let value = preferred.map(|file| file.id.to_string());
-                        view.resources.release.update(cx, |field, cx| {
-                            field.set_items(
-                                versions
-                                    .iter()
-                                    .map(|file| {
-                                        Choice::new(Some(file.id.to_string()), file.name.clone())
-                                    })
-                                    .collect(),
-                                window,
-                                cx,
-                            );
-                            field.set_selected_value(&value, window, cx);
-                        });
+                        view.resources.picker.release = preferred.map(|file| file.id.to_string());
                         Remote::Ready(versions)
                     }
                     Err(error) => Remote::Failed(format!("{error:#}")),
@@ -475,7 +455,7 @@ impl AppShell {
         };
         self.resources.source() == ResourceSource::CurseForge
             && project.id == id
-            && self.curseforge_release(cx).is_some_and(|file| {
+            && self.curseforge_release().is_some_and(|file| {
                 (self.resources.kind != ResourceKind::Pack
                     || self.curseforge_pack_download(file.id).is_none())
                     && self.curseforge_issue(project, file, cx).is_none()
@@ -494,13 +474,8 @@ impl AppShell {
         }
     }
 
-    pub(super) fn curseforge_release(&self, cx: &App) -> Option<&Arc<Release>> {
-        let id = self
-            .resources
-            .release
-            .read(cx)
-            .selected_value()
-            .and_then(Option::as_deref)?;
+    pub(super) fn curseforge_release(&self) -> Option<&Arc<Release>> {
+        let id = self.resources.picker.release.as_deref()?;
         self.resources.curseforge.release(id)
     }
 
@@ -510,7 +485,7 @@ impl AppShell {
             &state.client,
             state.project(),
             &state.key,
-            self.curseforge_release(cx),
+            self.curseforge_release(),
         ) else {
             return;
         };
@@ -611,7 +586,7 @@ impl AppShell {
     fn confirm_curseforge_resource(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &self.resources.curseforge;
         let (Ok(Some(client)), Some(project), Some(file)) =
-            (&state.client, state.project(), self.curseforge_release(cx))
+            (&state.client, state.project(), self.curseforge_release())
         else {
             return;
         };

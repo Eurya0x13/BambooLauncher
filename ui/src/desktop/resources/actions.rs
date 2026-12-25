@@ -58,7 +58,7 @@ impl Project {
         }
     }
 
-    // Only offer installation for the exact version shown in the inspector.
+    // Only offer installation for the exact version shown in the expanded row.
     fn installable(&self, view: &AppShell, cx: &App) -> bool {
         match self {
             Self::Modrinth(id) => view.can_install_modrinth(id, cx),

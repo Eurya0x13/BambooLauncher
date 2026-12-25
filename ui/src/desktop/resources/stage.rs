@@ -553,7 +553,7 @@ impl AppShell {
             usable: true,
         });
         let shader = kind == ProjectType::Content(ContentKind::Shader);
-        let picked = self.picked_modrinth_version(cx).map(|version| Picked {
+        let picked = self.picked_modrinth_version().map(|version| Picked {
             id: version.id.clone(),
             compatibility: joined(
                 version.loaders.iter().map(String::as_str),
@@ -592,7 +592,7 @@ impl AppShell {
             usable: file.usable(),
         });
         let kind = self.resources.kind;
-        let picked = self.curseforge_release(cx).map(|file| Picked {
+        let picked = self.curseforge_release().map(|file| Picked {
             id: file.id.to_string(),
             compatibility: file_label(&file.game_versions),
             size: Some(file.size),
@@ -642,7 +642,6 @@ impl AppShell {
         if event.is_held
             || event.keystroke.modifiers != Default::default()
             || self.overlay.is_some()
-            || self.has_tool_dialog()
             || self.has_appearance_dialog()
             || GlobalState::is_in_deferred_context(cx)
             || self.resources.query.focus_handle(cx).is_focused(window)

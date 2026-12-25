@@ -593,8 +593,8 @@ impl AppShell {
                 .full_width()
                 .focus_inside(RELEASE_CURVE)
                 .selected_in_content(on)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.choose_resource_version(&game, &value, window, cx)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.choose_resource_version(&game, &value, cx)
                 }));
                 div()
                     .id(("release-tile", slot))
@@ -686,17 +686,10 @@ impl AppShell {
             )
     }
 
-    fn choose_resource_version(
-        &mut self,
-        game: &str,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.resources.picker.game = Some(game.to_owned());
-        self.resources.release.update(cx, |field, cx| {
-            field.set_selected_value(&Some(id.to_owned()), window, cx);
-        });
+    fn choose_resource_version(&mut self, game: &str, id: &str, cx: &mut Context<Self>) {
+        let picker = &mut self.resources.picker;
+        picker.game = Some(game.to_owned());
+        picker.release = Some(id.to_owned());
         cx.notify();
     }
 
@@ -1039,10 +1032,10 @@ fn option_list(
                 });
                 let button = PickerBar::item(button)
                     .selected_in_content(selected)
-                    .on_click(move |_, window, cx| {
+                    .on_click(move |_, _, cx| {
                         let _ = action.update(cx, |v, cx| {
                             if let Some(value) = &value {
-                                v.choose_resource_version(&game, value, window, cx);
+                                v.choose_resource_version(&game, value, cx);
                             } else if !selected {
                                 let picker = &mut v.resources.picker;
                                 picker.game = Some(game.clone());
